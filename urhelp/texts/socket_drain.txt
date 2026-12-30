@@ -1,0 +1,13 @@
+ur socket drain: stop offering or dialing a name here
+
+Takes no new connection, and lets those that are open come to their end, for a
+while at most. Other devices that offer the name go on.
+
+Examples:
+  ur socket drain build/cache
+      ends what this computer has on build/cache
+  ur socket drain plum-home:build/cache
+      the same in the network plum-home
+
+See also:
+  ur socket

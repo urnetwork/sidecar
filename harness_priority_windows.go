@@ -15,6 +15,9 @@ func harnessCurrentThread() uintptr { return 0 }
 // Lifts nothing: only the lowered thread itself could end its background mode.
 func harnessLiftThread(thread uintptr) func() { return nil }
 
+// Raises nothing: a lowered thread here stays in background mode to its exit.
+func harnessRaiseThread() {}
+
 // THREAD_MODE_BACKGROUND_BEGIN takes a pseudo-handle to the calling
 // thread. Explicitly select BELOW_NORMAL or IDLE for its CPU requests.
 func harnessInstallPriority(priority harnessWorkPriority) {

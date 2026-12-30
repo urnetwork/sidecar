@@ -1,0 +1,20 @@
+ur pro buy: get Pro, by card
+
+Shows the price, asks, then opens the card company's page, where you pay. Your
+card is typed there and never here, and until you pay there nothing is bought.
+ur waits up to 30 minutes for the payment and says when you have Pro. You can
+stop it with Ctrl-C: a payment on that page still counts.
+
+Options:
+  monthly  pay each month
+  yearly   pay each year; ur says how many days are free first, if any are
+
+Examples:
+  ur pro buy monthly
+      the price of a month, then the page to pay on
+  ur pro buy yearly
+      the same for a year
+
+See also:
+  ur pro
+  ur compute buy

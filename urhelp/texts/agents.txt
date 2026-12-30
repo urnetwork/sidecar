@@ -1,0 +1,44 @@
+ur agents: your agents: what each one does, and messages
+
+By itself it lists the agents of all your devices, as ur agents ls does: what
+each is doing, its task, and its newest summary. With a task, or with one of the
+options of a search, it finds the agents that worked on something, with their
+runs. A search ends with status 0 for a match, 1 for none, 2 for a mistake and 3
+where it couldn't read everything in time.
+
+Options:
+  <task>  what the agents worked on, in a few words, in quotes
+  --scope=<scope>
+      where to search: network, which is what you get without it; repo, only the
+      repositories that --repo names; or all, every network this computer is in
+  --repo=<repo>  search only this repository; give it again for another
+  --since=<time>
+      only work since then: a time such as 2026-12-29T15:12:00Z, or how long ago,
+      such as 30m, 24h or 7d; the last 30 days if left out
+  --until=<time>  only work until then, in the same forms; now if left out
+  --more
+      also read the older index, back to --since, or to the start without it;
+      this may take several runs of the command
+  --untrusted=<untrusted>
+      include shows text that came from somebody you don't trust, withhold
+      leaves it out; include in a terminal and withhold elsewhere if left out
+  --limit=<n>  how many agents to show, 50 at most; 10 if left out
+  --wait=<duration>
+      how long to look, 25s at most; 10s in a terminal and 2s elsewhere if left
+      out, and 25s with --more
+  --format=<format>
+      text, json, jsonl (one line of JSON for each agent) or ids (only the ids of
+      the runs); text if left out
+
+Examples:
+  ur agents
+      every agent of yours and what it is doing
+  ur agents "porch light timer" --since=7d
+      who worked on that in the last week
+  ur agents "porch light timer" --repo=lantern --format=json
+      the same in one repository, for a program
+
+See also:
+  ur harness
+  ur run
+  ur search

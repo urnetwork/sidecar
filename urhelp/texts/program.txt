@@ -1,0 +1,28 @@
+ur program: work that agents do again and again, by itself or for you
+
+A program is a run that you keep: which agents do it, on which models, what they
+are told, and what it asks you for. You start it again, put it on a schedule,
+share it or take one from somebody else. ls shows each with its id, which the
+others take.
+
+Options:
+  <program>  the program's id, as ur program ls shows it
+  <share>    the share's id, as ur program show lists it
+  --goal=<text>  have a model write a part or a new version of it for this goal,
+      which you see before you accept; - asks for the goal in the terminal
+  --history  also what was said and done in its runs
+  --model=<choice>  the model of one agent, as in name=model; give it again for
+      another agent
+
+Examples:
+  ur program ls
+      your programs, with their ids
+  ur program run 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      starts one again
+  ur program templates
+      ready-made ones for a repository
+
+See also:
+  ur harness
+  ur agents
+  ur import

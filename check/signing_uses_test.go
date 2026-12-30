@@ -322,6 +322,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "session",
 			why: "connect's sequence TLS key, which every contract to the client commits to",
 		},
+		"skillpack/statement.go ed25519": {
+			row: "statements",
+			why: "the skill library's statement, signed by an ML-DSA-87 release key too, and refused without both",
+		},
 		"smtp_dkim_keys.go rsa-2048": {
 			row: "dkim",
 			why: "each sending domain's RSA-2048 DKIM key (§14.6)",

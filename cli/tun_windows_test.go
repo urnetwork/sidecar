@@ -409,9 +409,9 @@ func TestTunWindowsSetsWhatTheBridgeHolds(t *testing.T) {
 	}
 	held := netip.MustParsePrefix("192.168.7.0/24")
 	world.ipHelper.table = append(world.ipHelper.table, urTunWindowsRoute{dst: held, luid: 0x10, index: 10})
-	conflictCount, err := iface.SetRoutes([]netip.Prefix{netip.MustParsePrefix("100.70.1.2/32"), held})
-	if err != nil || conflictCount != 1 {
-		t.Fatalf("routes: %d %v", conflictCount, err)
+	conflicts, err := iface.SetRoutes([]netip.Prefix{netip.MustParsePrefix("100.70.1.2/32"), held})
+	if err != nil || !slices.Equal(conflicts, []netip.Prefix{held}) {
+		t.Fatalf("routes: %v %v", conflicts, err)
 	}
 	iface.SetRoutes(nil)
 	if calls := world.ipHelper.take(); !slices.Equal(calls, []string{"add route 100.70.1.2/32", "delete route 100.70.1.2/32"}) {
@@ -726,6 +726,37 @@ func TestTunWindowsCarvedHostRoutesFollowTheDefaultRoute(t *testing.T) {
 	want = []string{"delete host route 203.0.113.53 by 198.51.100.1 on 0x20", "add host route 203.0.113.53 by the link on 0x20"}
 	if calls := world.ipHelper.take(); !slices.Equal(calls, want) {
 		t.Fatalf("a default route with no next hop: %v", calls)
+	}
+}
+
+// An adapter that went and came back without the host route this interface put on: a sync puts it on again
+// (tun_host_routes_test.go's root cause, through the interface).
+func TestTunWindowsNetworkThatCameBackGetsItsHostRouteAgain(t *testing.T) {
+	world := newTestWindowsWorld(t)
+	world.ipHelper.table = testWindowsHostTable()
+	iface := world.open(t)
+	if err := iface.SetCarved(testWindowsCarve("203.0.113.53")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"add host route 203.0.113.53 by 192.0.2.1 on 0x10"}
+	for name, sync := range map[string]func() error{
+		"SetExits":  func() error { _, err := iface.SetExits(true); return err },
+		"SetCarved": func() error { return iface.SetCarved(testWindowsCarve("203.0.113.53")) },
+	} {
+		world.ipHelper.replaceRoutes(func(held urTunWindowsRoute) bool { return held.dst == netip.MustParsePrefix("203.0.113.53/32") })
+		world.ipHelper.take()
+		if err := sync(); err != nil {
+			t.Fatal(err)
+		}
+		if calls := world.ipHelper.take(); !slices.Equal(calls, want) {
+			t.Errorf("%s: %v", name, calls)
+		}
+		if err := sync(); err != nil || 0 < len(world.ipHelper.take()) {
+			t.Errorf("%s again wrote what is there: %v", name, err)
+		}
 	}
 }
 

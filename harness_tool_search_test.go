@@ -62,10 +62,10 @@ func TestHarnessSearchMatchesMcpResults(t *testing.T) {
 	mailboxId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_MAILBOX)
 	repoId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	want := &SearchToolResult{
-		Hits: []*SearchToolHit{{HitId: "h1", RepoId: repoId.String(), Network: testNetworkId.String(), Doc: SearchToolDoc{Type: "file", Key: "00"},
+		Hits: []*SearchToolHit{{HitId: "h1", repoId: repoId, Repo: "id:" + repoId.String(), Path: "/evs/id:" + repoId.String() + "/plan.md", Network: testNetworkId.String(), Doc: SearchToolDoc{Type: "file", Key: "00"},
 			Version: 3, Match: "confirmed", By: "text", Partition: "current", Trust: "member", Source: "index", Snippet: "the plan",
-			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"repo": repoId.String(), "path": "plan.md", "version": float64(3)}}}},
-		Coverage: []*SearchToolCoverage{{RepoId: repoId.String(), State: "searched"}},
+			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"path": "/evs/id:" + repoId.String() + "/plan.md", "version": float64(3)}}}},
+		Coverage: []*SearchToolCoverage{{Repo: "id:" + repoId.String(), State: "searched"}},
 		Counts:   SearchToolCounts{Confirmed: 1, Repos: 1},
 		Status:   SearchToolStatus{Complete: true, Trust: "member"},
 	}
@@ -175,7 +175,7 @@ func TestHarnessSearchHitOpensInItsRunOnly(t *testing.T) {
 	}
 	out := &harnessEvsReadOut{}
 	harnessDesignTestEnvelope(t, result, out)
-	if out.Content != "the plan" || out.Path != "plan.md" {
+	if out.Content != "the plan" || out.Path != "/evs/id:"+repoId.String()+"/plan.md" {
 		t.Fatalf("the hit's file: %+v", out)
 	}
 	if _, err := world.call(t, HarnessToolEvsRead, `{"hit":"h1","path":"plan.md"}`); !errors.Is(err, errHarnessHitAlone) {
@@ -272,16 +272,17 @@ func (self *harnessScreenedTestNetwork) ResultMatcher() (func(data []byte, encod
 	}, nil
 }
 
-// The Harness's search answers though the check of a tool's whole result takes most document ids for a secret's value:
-// it refused every search that found such a document. A hit leaves out such an id and keeps every other, and still
-// opens by its hit id. A credential in a hit's text is withheld as ever (ATTACH-12).
+// The Harness's search answers though the check of a tool's whole result takes a document's id for a secret's value, as
+// it does with most of 32 digits in a row and with one that a secret has: it refused every search that found such a
+// document. A hit leaves out such an id and keeps every other, and still opens by its hit id. A credential in a hit's text
+// is withheld as ever (ATTACH-12).
 func TestHarnessSearchLeavesOutDocumentIdsReadAsSecrets(t *testing.T) {
 	for _, outside := range []bool{false, true} {
 		search := newTestSignInSearch(t, outside)
 		inner := newHarnessTestNetwork()
 		inner.search = search.tools
 		inner.repoKinds[search.repoId] = protocol.RepoKind_REPO_KIND_MAILBOX
-		matcher := NewSecretMatcher(nil, nil)
+		matcher := NewSecretMatcher([][]byte{[]byte(ToolIdTextOf(search.codeKey))}, nil)
 		network := &harnessScreenedTestNetwork{harnessTestNetwork: inner, matcher: matcher}
 		harnessWorld := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network})
 		run, err := NewHarnessRun(context.Background(), &HarnessRunArgs{RunId: NewId(), AgentId: NewId(), Runs: harnessWorld.runs})
@@ -290,14 +291,14 @@ func TestHarnessSearchLeavesOutDocumentIdsReadAsSecrets(t *testing.T) {
 		}
 		world := &harnessDesignTestWorld{harnessTestWorld: harnessWorld, network: inner, run: run}
 		want, left := []string{}, 0
-		for _, key := range []string{search.codeKey, search.linkKey, search.noteKey} {
+		for _, key := range []string{ToolIdTextOf(search.codeKey), ToolIdTextOf(search.linkKey), ToolIdTextOf(search.noteKey)} {
 			if matcher.Matches([]byte(`"key":"` + key + `"`)) {
 				key = ""
 				left += 1
 			}
 			want = append(want, key)
 		}
-		if left == 0 {
+		if left != 1 {
 			t.Fatal("the check no longer takes a document id for a secret, so this test shows nothing")
 		}
 		slices.Sort(want)

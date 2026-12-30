@@ -70,6 +70,7 @@ func TestUrPlainReason(t *testing.T) {
 		{reason: "inline records, which format 1 carries only in their locators (QD-735)", plain: "inline records, which format 1 carries only in their locators"},
 		{reason: "no repository notes (old, and Q-1)", plain: "no repository notes (old, and Q-1)"},
 		{reason: "no file a (1).txt", plain: "no file a (1).txt"},
+		{reason: "nothing changed: daemon rpc -32002: the person said no", plain: "nothing changed: the person said no"},
 	} {
 		if plain := urPlainReason(c.reason); plain != c.plain {
 			t.Errorf("%q\n is %q\nnot %q", c.reason, plain, c.plain)

@@ -1,0 +1,17 @@
+ur support auto preview: the reports that would go now
+
+Prints each report on your terminal, exactly as it would be sent, and sends
+nothing.
+
+Options:
+  <code>  one failure alone, by its code; every one that the log holds if left out
+
+Examples:
+  ur support auto preview
+      every report
+  ur support auto preview calendar.write_not_done
+      the report of that failure
+
+See also:
+  ur support auto on
+  ur support logs

@@ -360,7 +360,9 @@ func TestHarnessSubagentWaitsForItsJob(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}, nil)
+	settings := DefaultHarnessSettings()
+	settings.JobReadForegroundLimit = 0
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}, &HarnessArgs{Settings: settings})
 	log := testSubagentLog(t, world)
 	world.router.script(harnessToolsCall([3]string{"one", tool.name, `{"background":true}`}), harnessTextCall("It is running."),
 		harnessTextCall("They are the same."))

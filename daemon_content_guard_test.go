@@ -1060,6 +1060,9 @@ func TestContentGuardIsLeftAsideByTheseAlone(t *testing.T) {
 		"evs_content_guard.go versionPush",     // a push's provenance
 		"evs_local_serve.go ReplayFollowed",    // a replay, which fills the disk; AdmitCaller asks before a caller has it
 		"evs_local_serve.go ServeGit",          // the same, after it asked
+		"skill_library.go PersonRepoNames",     // the person's names of their repositories, as evs_repos gives them
+		"skill_library.go openOwn",             // a skill's file, whose reader Open taints before an untrusted one is given
+		"skill_library.go own",                 // the person's skills for every caller to come; each is judged as it is opened
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

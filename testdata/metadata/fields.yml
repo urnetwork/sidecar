@@ -988,6 +988,7 @@ rows:
   api-15: {planned: M2}
   api-17: {server: [account_preferences]}
   api-18: {server: [network_name_binding, network_name_history, network_name_claim, network_name_case, network_name_case_entry, network_name_report, network_name_restriction, network_name_reserved, network_name_mail]}
+  api-19: {server: [missing_command_tally]}
   sock-1: {server: ["{sg_}", "{sg_}ix"]}
   sock-3: {server: ["{svc_}"]}
   sock-4: {server: ["{sn_}names"]}

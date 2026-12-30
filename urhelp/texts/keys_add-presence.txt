@@ -1,0 +1,16 @@
+ur keys add-presence: have approvals here ask for you in person
+
+Makes a key in this device's authenticator, such as Touch ID, Windows Hello or a
+security key. From then on what you approve here takes your fingerprint, face,
+passcode or a touch, and nothing on this computer can approve in your name. ur
+asks for your yes, then the device for you. ur login offers the same.
+
+Examples:
+  ur keys add-presence
+      registers this device's key
+  ur keys add-presence --network=plum-home
+      the same, where this computer is in several networks
+
+See also:
+  ur keys ls
+  ur approve

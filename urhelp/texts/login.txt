@@ -1,0 +1,37 @@
+ur login: sign in, and bring this computer into your network
+
+Opens ur.io in your browser, where you sign in in any way you like. Approve
+there only if it shows the same code as the terminal. The first computer is in
+at once. A further one waits until another device of yours, or an admin of the
+Team, lets it in: both show the same safety number to compare. ur then offers to
+set up your fingerprint, face or security key for the acts that ask for one.
+
+Options:
+  --invite=<link>   join a Team with the whole link that somebody sent you, in
+      quotes, beside the networks that are here; it goes with neither --replace
+      nor --network
+  --network=<name>  a network that ur has here already, by its name or id, to
+      sign in to again; the one you sign in to if left out
+  --device          show an address and a short code to use on any device with a
+      browser. ur does this by itself over SSH and where there is no screen
+  --separate        where the URnetwork app set this computer up: sign in to ur
+      on its own, as one more device, without being asked
+  --replace         on a computer that was restored or copied from another: go on
+      as that device, which this one then takes the place of
+  --recover         get in with your recovery code alone, where no other device
+      can let this one in. You type its 12 words on the terminal
+
+Examples:
+  ur login
+      signs in through the browser
+  ur login --device
+      signs in on a server, with the browser of your phone
+  ur login --invite="$link"
+      joins a Team, with the link that you were sent in $link
+  ur login --recover
+      signs in, then takes the 12 words of your recovery code
+
+See also:
+  ur setup
+  ur status
+  ur logout

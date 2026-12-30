@@ -1,0 +1,165 @@
+package scriptevs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
+	"github.com/urnetwork/sidecar/urbash"
+)
+
+func init() {
+	sidecar.RegisterHarnessShell(shell{})
+}
+
+// The Harness's shell (sidecar's harness_shell.go): each script by itself, but for its agent's /tmp, which is the agent's
+// workspace (workspace.go), or in memory where that is on no disk.
+type shell struct{}
+
+// Unix names that a command of ur has too. In a script they are Unix's, and ur's come with ur before them.
+var unixNames = []string{"find", "grep", "ls", "open", "rg"}
+
+func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sidecar.HarnessScriptEnd, error) {
+	settings := bash.DefaultSettings()
+	settings.RunTimeout = script.Timeout
+	temporary, ok := script.Temporary.(bash.Files)
+	if !ok && script.Workspace == nil {
+		temporary = bash.NewMemoryFiles(settings, script.Now)
+	}
+	// what the agent keeps from one script to the next: the workspace stays by itself
+	kept := script.Temporary
+	if script.Workspace == nil {
+		kept = temporary
+	} else {
+		files, err := openWorkspaceFiles(script.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		defer files.Close()
+		temporary = files
+	}
+	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// what a command answers with an error ends the script, wherever in it the command stands
+	run := func(ctx context.Context, call *bash.Call, words []string) int {
+		if len(words) == 0 {
+			words = []string{"help"}
+		}
+		stdin, err := commandInput(call)
+		if err != nil {
+			return call.Fail("%s", err)
+		}
+		answer, err := script.Command(sidecar.WithHarnessScriptFolder(ctx, call.Dir), words, stdin)
+		if err != nil {
+			cancel(err)
+			return 1
+		}
+		_, _ = io.WriteString(call.Stdout, answer.Stdout)
+		if answer.Stderr != "" {
+			fmt.Fprintf(call.Stderr, "ur %s: %s\n", words[0], strings.TrimSuffix(answer.Stderr, "\n"))
+		}
+		return answer.Status
+	}
+	commands := map[string]bash.Command{"ur": func(ctx context.Context, call *bash.Call) int { return run(ctx, call, call.Args) }}
+	for _, name := range script.CommandNames {
+		if !contains(unixNames, name) {
+			commands[name] = func(ctx context.Context, call *bash.Call) int {
+				return run(ctx, call, append([]string{name}, call.Args...))
+			}
+		}
+	}
+	var interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	if script.Tunnel != nil {
+		interfaces = func(ctx context.Context) ([]*bash.Interface, error) {
+			view, err := script.Tunnel(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return Interfaces(view, nil), nil
+		}
+	}
+	status, err := urbash.Run(ctx, &urbash.Args{
+		Evs: &Evs{
+			Call: script.Files,
+			Say:  func(text string) { fmt.Fprintf(stderr, "bash: %s\n", text) },
+			Ask: func(_ context.Context, count int) error {
+				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
+			},
+		},
+		Temporary: temporary, Commands: commands, Interfaces: interfaces, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+	}, script.Text)
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end.Status = status
+	if cause := context.Cause(ctx); cause != nil {
+		err = cause
+	} else if err != nil {
+		// a limit is the script's own business, and said to it
+		fmt.Fprintf(stderr, "bash: %s\n", err)
+		err = nil
+	}
+	end.Stdout, end.Stderr = stdout.String(), stderr.String()
+	return end, err
+}
+
+func contains(names []string, name string) bool {
+	for _, one := range names {
+		if one == name {
+			return true
+		}
+	}
+	return false
+}
+
+// What a pipe or a redirection gives a command, nil for nothing: a script here has no standard input of its own, and one that
+// is empty is as good as none.
+func commandInput(call *bash.Call) (*string, error) {
+	content, err := io.ReadAll(io.LimitReader(call.Stdin, commandInputByteCount+1))
+	if err != nil {
+		return nil, err
+	}
+	if commandInputByteCount < len(content) {
+		return nil, errors.New("too much on standard input")
+	}
+	if len(content) == 0 {
+		return nil, nil
+	}
+	text := string(content)
+	return &text, nil
+}
+
+// More than any tool's argument takes.
+const commandInputByteCount = 4 * 1024 * 1024
+
+// Keeps the first and the last half of what is written to it.
+type ends struct {
+	most    int
+	first   []byte
+	last    []byte
+	skipped int
+}
+
+func (self *ends) Write(data []byte) (int, error) {
+	count := len(data)
+	if room := self.most/2 - len(self.first); 0 < room {
+		taken := min(room, len(data))
+		self.first, data = append(self.first, data[:taken]...), data[taken:]
+	}
+	self.last = append(self.last, data...)
+	if past := len(self.last) - self.most/2; 0 < past {
+		self.last, self.skipped = append([]byte{}, self.last[past:]...), self.skipped+past
+	}
+	return count, nil
+}
+
+func (self *ends) String() string {
+	if self.skipped == 0 {
+		return strings.ToValidUTF8(string(self.first)+string(self.last), "�")
+	}
+	return strings.ToValidUTF8(fmt.Sprintf("%s\n[%d bytes left out]\n%s", self.first, self.skipped, self.last), "�")
+}

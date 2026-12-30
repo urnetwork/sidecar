@@ -195,7 +195,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if points == nil {
 		return nil, errMcpRestoreUnavailable
 	}
-	runId, err := sidecar.ParseId(in.RunId)
+	runId, err := sidecar.ParseToolId(in.RunId)
 	if err != nil {
 		return nil, errMcpRestoreRunId
 	}
@@ -242,7 +242,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 		}
 		return out, nil
 	}
-	previewId, err := hex.DecodeString(in.PreviewId)
+	previewId, err := hex.DecodeString(sidecar.ToolIdDigits(in.PreviewId))
 	if err != nil || len(previewId) != restorePreviewIdByteCount {
 		return nil, errMcpRestorePreviewId
 	}
@@ -369,7 +369,7 @@ func mcpRestoreStateOutOf(state *RestoreFileState) *mcpRestoreStateOut {
 // A plan's preview_id and diff, with empty lists to fill.
 func mcpRestorePlanOut(plan *RestorePlan) *mcpRunRestoreOut {
 	out := &mcpRunRestoreOut{
-		PreviewId: hex.EncodeToString(plan.PreviewId),
+		PreviewId: sidecar.ToolIdTextOf(hex.EncodeToString(plan.PreviewId)),
 		Diff:      []*mcpRestoreDiffOut{},
 		Restored:  []string{},
 		Conflicts: []*mcpRestoreConflictOut{},

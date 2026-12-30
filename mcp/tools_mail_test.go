@@ -582,7 +582,7 @@ func TestMailMemberMailReadsAsMember(t *testing.T) {
 	}
 	shown := page.Messages[0]
 	if shown.Id != testMailIdOf(firstRead) || shown.From != testMailAddress("ana") || shown.Subject != "the plan" || shown.Trust != "member" ||
-		shown.TlsLabel != "member-signed" || shown.AttachmentCount != 1 || shown.Repo != env.mailbox.String() || shown.Seen {
+		shown.TlsLabel != "member-signed" || shown.AttachmentCount != 1 || shown.Repo != "id:"+env.mailbox.String() || shown.Seen {
 		t.Errorf("the first message: %+v", shown)
 	}
 	if page.NextCursor == "" {
@@ -869,6 +869,14 @@ func TestMailReadOpensAMailHit(t *testing.T) {
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "mail-1", "id": testMailIdOf(read)}), McpCodeInvalidArguments, "a hit names what it opens")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "moved-1"}), McpCodeInvalidArguments, "the hit is none a live search of this session gave")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "forged"}), McpCodeInvalidArguments, "the hit is none a live search of this session gave")
+
+	// the repository that mail_list has beside the id may stand with it, and has to be the message's
+	beside, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read), "repo": opened.Repo}))
+	if beside.Id != opened.Id {
+		t.Errorf("a message with its repository opened %+v", beside)
+	}
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read), "repo": sidecar.NewId().String()}), McpCodeInvalidArguments, "repo takes the repository that mail_list has")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "mail-1", "repo": opened.Repo}), McpCodeInvalidArguments, "a hit names what it opens")
 }
 
 // Mail to members alone, in an untainted run, goes at once (W): each recipient delivered, no action handed to the
@@ -1277,7 +1285,7 @@ func TestMcpMailSignInWithheld(t *testing.T) {
 	shown, _ := testMailData[mcpMailReadOut](t, shownResponse)
 	if page.Messages[0].SignIn != "code" || page.Messages[0].Subject != "[withheld] is your verification code" ||
 		!strings.Contains(page.Messages[0].Snippet, "(withheld)") || shown.SignIn != "code" || !strings.Contains(shown.Text, "(withheld)") ||
-		page.Messages[0].From == "" || page.Messages[0].TimeMillis == 0 {
+		page.Messages[0].From == "" || page.Messages[0].Time == "" {
 		t.Fatalf("withheld: %+v; %+v", page.Messages[0], shown)
 	}
 	env.mailNetwork.signInMail = sidecar.HarnessSignInMailAllow

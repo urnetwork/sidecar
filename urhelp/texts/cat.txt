@@ -1,0 +1,22 @@
+ur cat: print a file of a repository
+
+Takes the options of cat and prints the newest version as it is. A file is named
+by its address, ur://<network>/<repository>/<path>, or as ur bash has it,
+/evs/<name>/<path>. For a file of this computer use cat itself.
+
+Options:
+  <option>  one of cat, such as -n for line numbers
+  <ur-url-or-/evs-path>  a file; more than one are printed one after another
+
+Examples:
+  ur cat ur://plum-home/lantern/README.md
+      one file
+  ur cat -n /evs/house/garden/plan.md
+      with line numbers
+  ur cat /evs/house/garden/costs.csv | sort
+      for another program
+
+See also:
+  ur ls
+  ur open
+  ur bash

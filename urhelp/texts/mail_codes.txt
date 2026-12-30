@@ -1,0 +1,15 @@
+ur mail codes: the sign-in codes that came by mail in the last hour
+
+Shows each code, newest first, with when it came and to which address, so that
+you needn't open the message. The code of an authenticator that a login keeps
+is ur burner password with --code.
+
+Examples:
+  ur mail codes
+      the codes, the newest first
+  ur mail codes --json
+      the same, for a program
+
+See also:
+  ur burner password
+  ur mail ls

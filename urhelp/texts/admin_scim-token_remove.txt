@@ -1,0 +1,13 @@
+ur admin scim-token remove: end the token, and SCIM with it
+
+Your provider then adds and removes nobody here any more. The people who are in
+the Team stay.
+
+Examples:
+  ur admin scim-token remove
+      ends it
+  ur admin scim-token remove --device
+      the same, from a server
+
+See also:
+  ur admin scim-token

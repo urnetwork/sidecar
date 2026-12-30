@@ -1,0 +1,22 @@
+ur harness reviewer: let a second model check results before you get them
+
+A reviewer reads the task, the result and the evidence, never the conversation.
+What two checks can cost is set aside from the run's budget. Without --agent or
+--program it is for all new runs. ur shows the model and the most it can cost,
+and asks you in the terminal.
+
+Options:
+  <review_model>  auto, which picks a model for each run, a model as ur models
+      lists it, or none to turn it off
+  --agent=<name>  only for new runs of this agent
+  --program=<name>  only for new runs of this program
+  --default  for all new runs, as without --agent and --program
+
+Examples:
+  ur harness reviewer auto
+      a check of every new run's result, after your yes
+  ur harness reviewer none --program=weekly-report
+      none for the program weekly-report
+
+See also:
+  ur harness mentor

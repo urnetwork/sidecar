@@ -1,0 +1,21 @@
+ur repo create: make a git repository in your network
+
+Answers its address, and the git commands to clone it into a new folder or to
+send a repository you have. If it was cut short, run it again with the same name
+to finish it: it never makes a second one. An agent can't do this.
+
+Options:
+  <name>  one short line without a slash; no other repository of yours has it
+  --team  show it in your team's list, where members can ask you for access; it
+      is only yours to see if left out
+
+Examples:
+  ur repo create lantern
+      a repository of your own
+  ur repo create "garden plans" --team
+      one that your team sees in its list
+
+See also:
+  ur repo ls
+  ur git clone
+  ur mount add

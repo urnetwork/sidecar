@@ -58,11 +58,11 @@ type McpErrorData struct {
 	MaxExpiryMillis int64 `json:"max_expiry_millis,omitempty"`
 }
 
-// The drop that took a version: its id, its signer, a repo admin, and its window's end, ms; ids only (I-13).
+// The drop that took a version: its id, its signer, a repo admin, and its window's end; ids only (I-13).
 type McpErrorDrop struct {
-	DropId          string `json:"drop_id"`
-	SignerId        string `json:"signer_id"`
-	NotBeforeMillis int64  `json:"not_before_millis"`
+	DropId    string `json:"drop_id"`
+	SignerId  string `json:"signer_id"`
+	NotBefore string `json:"not_before"`
 }
 
 // err's code and retryable bit when it is a JSON-RPC error, as a handler returns or the wire carries one; ok false
@@ -104,6 +104,8 @@ type McpCall struct {
 	ordinaryFileRepo func(repoId sidecar.Id) bool
 	// When an approved action of this call was done, ms, where that was before the call; 0 for none (noteUse)
 	doneBeforeMillis atomic.Int64
+	// What the call's session calls its repositories, nil until it is asked for (evsPlaces)
+	places *sidecar.EvsPlaces
 }
 
 // Keeps when an action the gate passed for this call was done, where that was before the call: the result's done_before.

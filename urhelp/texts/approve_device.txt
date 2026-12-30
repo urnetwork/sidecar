@@ -1,0 +1,14 @@
+ur approve device: let a new phone or computer of yours into the network
+
+For a device that you set up and that waits. ur shows a long number: compare it
+with the one on the device, and say yes only if they are the same.
+
+Examples:
+  ur approve device 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      lets that device in, after your yes
+  ur approve device 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur devices
+  ur approve browser

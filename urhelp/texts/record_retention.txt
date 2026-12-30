@@ -1,0 +1,17 @@
+ur record retention: how long the record keeps each kind of entry
+
+An entry whose time is over is erased by itself. Each class of entries has a
+time of its own. For your vault you set it, and for the Team's record an admin.
+
+Options:
+  --log=<log>  vault, your own; team, the Team's; or a log's id. vault if left out
+
+Examples:
+  ur record retention show
+      your own record
+  ur record retention set --log=vault --class=capture --keep=90
+      keeps what the agents said and saw for 90 days
+
+See also:
+  ur record erase
+  ur admin directory

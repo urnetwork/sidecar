@@ -1,0 +1,14 @@
+ur support auto off: turn automatic reports off
+
+For ur and every agent, or for one agent alone. ur asks you first, and what
+waits isn't sent. The network's indexer goes on until you turn it off with
+--indexer.
+
+Examples:
+  ur support auto off
+      no more reports by themselves
+  ur support auto off --agent=builder
+      none from that agent
+
+See also:
+  ur support auto on

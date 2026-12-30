@@ -30,7 +30,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // The harnesses an agent can be driven by, by the names of owner decision 818.
@@ -496,7 +495,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	if len(input.images) != 0 {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: "this agent's harness takes text alone, so the pictures were not sent and nothing was started"}
 	}
-	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, origin: input.origin, inbox: input.inbox}
+	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, material: input.material, origin: input.origin, inbox: input.inbox}
 	// the person's message to the agent's inbox that started the run, nil once its turn is over
 	waiting := input.waiting
 	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
@@ -540,6 +539,9 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 // goes. One from the agent's inbox, which waiting or the item's receipt stands for, waits there until the harness has it.
 func (self *HarnessDriven) deliver(ctx context.Context, turn *harnessDrivenTurn, item *harnessQueued, waiting *harnessInboxMessage) (string, error) {
 	agent := turn.agent
+	if item.material != "" {
+		return "", errors.New("this agent's harness takes a prompt alone, so nothing was started: put what you piped in a file and name it")
+	}
 	message := NewHarnessPiUserMessage(item.text, nil, agent.harness.clock.Now().UnixMilli())
 	message.decisions = item.decisions
 	harnessStampPerson(message, item.origin)
@@ -694,7 +696,7 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand, aboutCharCount int) [
 			command.name = name
 		}
 		about, _, _ := strings.Cut(strings.TrimSpace(command.about), "\n")
-		command.about = harnessDrivenCut(harnessDrivenLine(about), aboutCharCount)
+		command.about = harnessCut(harnessDrivenLine(about), aboutCharCount)
 	}
 	return commands
 }
@@ -705,11 +707,3 @@ const (
 	// The line of a command whose pack gives it none that can be shown.
 	harnessDrivenNoAbout = "Its pack doesn't say what it does."
 )
-
-// text cut to count characters, a cut shown by its last one.
-func harnessDrivenCut(text string, count int) string {
-	if utf8.RuneCountInString(text) <= count {
-		return text
-	}
-	return string([]rune(text)[:max(count-1, 0)]) + "…"
-}

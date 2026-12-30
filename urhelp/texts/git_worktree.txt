@@ -1,0 +1,16 @@
+ur git worktree: more than one folder for one repository
+
+Each folder has a branch of its own, and all share one history. So you can work
+on two things at once without a second clone.
+
+Examples:
+  ur git worktree add ../porch
+      a new folder beside this one, with a new branch porch
+  ur git worktree list
+      the folders
+  ur git worktree remove ../porch
+      deletes the folder, and keeps the branch
+
+See also:
+  ur git switch
+  ur jj workspace

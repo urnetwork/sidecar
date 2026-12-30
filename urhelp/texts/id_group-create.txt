@@ -1,0 +1,18 @@
+ur id group-create: make an address whose mail every member of a group reads
+
+ur asks you, and then for an approval. The group's mail is stored once, for all
+of its members. ur id group-add brings them in.
+
+Options:
+  <name>  what stands before the @, such as garden
+  --private  the network's directory doesn't show the group
+
+Examples:
+  ur id group-create garden
+      garden, at your network
+  ur id group-create surprise --private
+      one that the others aren't told of
+
+See also:
+  ur id group-add
+  ur id ls

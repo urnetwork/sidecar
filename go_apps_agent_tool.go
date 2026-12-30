@@ -18,45 +18,58 @@ const (
 	HarnessToolGoRun   = "go_run"
 
 	HarnessGoBuildDescription = "Build a folder of Go in the network's storage into a Go app, one file that runs in a sandbox. repo and path " +
-		"name the folder that has the go.mod, as evs_list names it. Answers the file's sha256, or what in the source is wrong. It adds no " +
+		"name the folder that has the go.mod, as evs_list takes them. Answers the file's sha256, or what in the source is wrong. It adds no " +
 		"module that go.mod doesn't have."
 	HarnessGoRunDescription = "Run a Go app that go_build built, to its end, and get what it printed. sha256 is go_build's: a file that was built " +
 		"again, or whose source changed, is another file. The app has your own rights through the ur packages and no more: no network and none of " +
 		"this computer's files."
 )
 
+// A call names a branch.
+var ErrGoAppRef = errors.New("a Go app is built from its repository's main version: leave @<branch> out")
+
 var goAppSha256Pattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
 
 // The folder that a call names, in one of the network's repos.
 type GoAppFolderArgs struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	Path string `json:"path,omitempty"`
 }
 
+// The folder that the call means, read as the evs tools read a place. A Go app is built of the version that everyone reads.
+func (self *GoAppFolderArgs) Place(places *EvsPlaces) (*EvsPlace, error) {
+	place, err := places.Place(self.Repo, self.Path)
+	switch {
+	case err != nil:
+		return nil, err
+	case place.RepoId == (Id{}):
+		return nil, places.Explained(ErrEvsPlaceRepo, self.Repo, self.Path)
+	case place.Ref != "" && place.Ref != harnessEvsMainRef:
+		return nil, ErrGoAppRef
+	}
+	return &EvsPlace{RepoId: place.RepoId, Path: place.Path}, nil
+}
+
 // The Go app's key.
-func (self *GoAppFolderArgs) Key() (string, error) {
-	repoId, err := harnessEvsRepoId(self.Repo)
+func (self *GoAppFolderArgs) Key(places *EvsPlaces) (string, error) {
+	place, err := self.Place(places)
 	if err != nil {
 		return "", err
 	}
-	folder, err := harnessEvsPath(strings.Trim(self.Path, "/"), true)
-	if err != nil {
-		return "", err
-	}
-	return GoAppKey(repoId, folder), nil
+	return GoAppKey(place.RepoId, place.Path), nil
 }
 
 // go_run's arguments.
 type GoAppRunArgs struct {
-	Repo     string `json:"repo"`
+	Repo     string `json:"repo,omitempty"`
 	Path     string `json:"path,omitempty"`
 	Sha256   string `json:"sha256"`
 	TimeoutS int    `json:"timeout_s,omitempty"`
 }
 
 // The Go app's key, and how long it may run.
-func (self *GoAppRunArgs) Read() (string, time.Duration, error) {
-	key, err := (&GoAppFolderArgs{Repo: self.Repo, Path: self.Path}).Key()
+func (self *GoAppRunArgs) Read(places *EvsPlaces) (string, time.Duration, error) {
+	key, err := (&GoAppFolderArgs{Repo: self.Repo, Path: self.Path}).Key(places)
 	if err != nil {
 		return "", 0, err
 	}

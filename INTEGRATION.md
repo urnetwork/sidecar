@@ -29,7 +29,7 @@ tests and other documents name.
 
 ## 1. The short version
 
-- **The cases.** Section 10 plans 613 tests, and 132 more have joined since (the front of 10, and 10.7). Each is one
+- **The cases.** Section 10 plans 613 tests, and 185 more have joined since (the front of 10, and 10.7). Each is one
   use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
   person would. It maps every use case to its tests. All 613 have their test (5.2).
 - **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
@@ -528,7 +528,16 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
+every command (§7.11) SHL-1 to SHL-19. All are the
+repository's own Go tests too.
+
+`ur tun`'s root helper (DESIGN.md §17.11.1) adds TUN-1 to TUN-13. TUN-1 to TUN-10 are the repository's own Go tests, which need no
+root but in a container. TUN-11 to TUN-13 are lists that a person works through on real computers.
+
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
+
+A prompt on `ur harness`'s command line (CO-257, DESIGN-COMPUTE.md §7.11) adds BOT-15, the repository's own Go tests too.
 
 Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. WASM-1 and WASM-14 are scheduled on the
 stack, WASM-1 with a `ur` that has the compiler inside in the phone's place, and are counted. The others are package tests
@@ -847,8 +856,9 @@ parentheses.
 | [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger mentor, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as mentor, hosted); live (one cheap model with one strong mentor) |
 | [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
-| [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [BOT-13](#bot-13) | Type `ur harness`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
+| [BOT-15](#bot-15) | One prompt on the command line, and its answer | P1 | M11 | package tests |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -1588,6 +1598,58 @@ parentheses.
 | [SKO-7](#sko-7) | A draft with a broken command is never measured | P1 | with the part it tests | package tests |
 | [SKO-8](#sko-8) | A first skill for a library | P1 | with the part it tests | package tests |
 | [SKO-9](#sko-9) | Nothing leaves | P0 | with the part it tests | package tests |
+| [SKL-1](#skl-1) | Nothing leaves | P0 | third pass, on M13a | package tests |
+| [SKL-2](#skl-2) | The same request from everyone | P0 | third pass, on M13a | package tests |
+| [SKL-3](#skl-3) | Only a signed, newer pack | P0 | third pass, on M13a | package tests |
+| [SKL-4](#skl-4) | The writer never sees the skill | P0 | third pass, on M13a | package tests |
+| [SKL-5](#skl-5) | Three gates | P0 | third pass, on M13a | package tests |
+| [SKL-6](#skl-6) | The check doesn't move | P1 | third pass, on M13a | package tests |
+| [SKL-7](#skl-7) | The person takes each task | P0 | third pass, on M13a | package tests |
+| [SKL-8](#skl-8) | Search on the device | P1 | third pass, on M13a | package tests |
+| [SKL-9](#skl-9) | A scripted skill that helps, and one that doesn't | P1 | third pass, on M13a | package tests |
+| [SKL-10](#skl-10) | A library skill can't be altered | P0 | third pass, on M13a | package tests |
+| [SKL-11](#skl-11) | Fast, and offline | P1 | third pass, on M13a | package tests |
+| [SKL-12](#skl-12) | The build holds a jump | P0 | third pass, on M13a | package tests |
+| [SKL-13](#skl-13) | A flagged skill stays out | P0 | third pass, on M13a | package tests |
+| [SKL-14](#skl-14) | A withdrawn skill goes | P0 | third pass, on M13a | package tests |
+| [SKL-15](#skl-15) | The same bytes | P1 | third pass, on M13a | package tests |
+| [SKL-16](#skl-16) | The switch is the session's | P0 | third pass, on M13a | package tests |
+| [SKL-17](#skl-17) | `ur skillhub get` | P1 | third pass, on M13a | package tests |
+| [SKL-18](#skl-18) | The text in every session | P1 | third pass, on M13a | package tests |
+| [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
+| [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
+| [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
+| [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
+| [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
+| [SHL-4](#shl-4) | Looking costs nothing | P1 | third pass, on M13a | package tests |
+| [SHL-5](#shl-5) | No lost edit | P0 | third pass, on M13a | package tests |
+| [SHL-6](#shl-6) | One question | P0 | third pass, on M13a | package tests |
+| [SHL-7](#shl-7) | Never by itself | P0 | third pass, on M13a | package tests |
+| [SHL-8](#shl-8) | Secrets | P0 | third pass, on M13a | package tests |
+| [SHL-9](#shl-9) | As bash does it | P1 | third pass, on M13a | package tests |
+| [SHL-10](#shl-10) | `buffer` and `sync` | P0 | third pass, on M13a | package tests |
+| [SHL-11](#shl-11) | Only a known name leaves | P0 | third pass, on M13a | package tests |
+| [SHL-12](#shl-12) | Every `ur` command | P1 | third pass, on M13a | package tests |
+| [SHL-13](#shl-13) | Mail by thread | P1 | third pass, on M13a | package tests |
+| [SHL-14](#shl-14) | git in a folder | P0 | third pass, on M13a | package tests |
+| [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
+| [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
+| [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
+| [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
+| [SHL-19](#shl-19) | Every command tells what it does, and plain `ur` is that alone | P1 | third pass, on M13a | package tests |
+| [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
+| [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
+| [TUN-3](#tun-3) | One account, and our `ur` | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-4](#tun-4) | Default traffic, all or nothing | P0 | this release, on M6 | package tests |
+| [TUN-5](#tun-5) | Either end dies | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-6](#tun-6) | Older and newer | P1 | this release, on M6 | package tests |
+| [TUN-7](#tun-7) | The one question | P0 | this release, on M6 | package tests, a pseudo-terminal |
+| [TUN-8](#tun-8) | A right of its own | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-9](#tun-9) | Setup, doctor and uninstall | P1 | this release, on M6 | package tests, a pseudo-terminal, Linux containers |
+| [TUN-10](#tun-10) | Little inside, little said | P0 | this release, on M6 | package tests |
+| [TUN-11](#tun-11) | On a real Mac | P0 | this release, on M6 | by hand, on arm64 and Intel, the newest macOS and the one before |
+| [TUN-12](#tun-12) | On real Linux | P0 | this release, on M6 | by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd |
+| [TUN-13](#tun-13) | On real Windows | P0 | this release, on M6 | by hand, on Windows 11, x64 and arm64 |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -1819,7 +1881,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-10](#irev-10) |
 | CO-60 | Say why pairing a stronger mentor pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
-| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
+| CO-61 | `ur harness` opens the console (CO-257): session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
@@ -1935,6 +1997,49 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-211 | Openings counted in every measurement, drafts from failed runs, a first skill for a library | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | CO-212 | Five answers on many agents, as built | [MANY-7](#many-7) |
 | CO-213 | `ur jj` built now, and the sealed mirror trimmed | [JJ-13](#jj-13), [JJ-14](#jj-14) |
+| CO-214 | The research on tuned skills, taken into ours | [SKL-4](#skl-4), [SKL-9](#skl-9) |
+| CO-215 | SkillHub's skills in sidecar | [SKL-8](#skl-8), [SKL-11](#skl-11) |
+| CO-216 | Practice tasks that make a person's own skill better | [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-9](#skl-9) |
+| CO-217 | None of it told to anyone | [SKL-1](#skl-1), [SKL-2](#skl-2) |
+| CO-218 | One repository for a person's skills, and their index on each device | [SKL-10](#skl-10), [SKL-11](#skl-11) |
+| CO-219 | The release builds the library, and the apps take it from our api | [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-12](#skl-12), [SKL-14](#skl-14), [SKL-15](#skl-15) |
+| CO-220 | The answers on the library: every skill that passes the scanners, read-only beside a person's own | [SKL-10](#skl-10), [SKL-12](#skl-12), [SKL-13](#skl-13) |
+| CO-221 | The search measured on real tasks | [SKL-8](#skl-8) |
+| CO-222 | A switch on each session | [SKL-16](#skl-16) |
+| CO-223 | `ur skillhub` | [SKL-17](#skl-17) |
+| CO-224 | A text in every session on how to use `ur` | [SKL-18](#skl-18) |
+| CO-225 | That text covers every bundled command | [SKL-18](#skl-18) |
+| CO-226 | It says what to use in place of a command from bash | [SKL-18](#skl-18) |
+| CO-227 | `ur grep`, a front end to `ur rg` | [SHL-9](#shl-9) |
+| CO-228 | `ur bash`, starting no program | [SHL-1](#shl-1), [SHL-6](#shl-6) |
+| CO-229 | Here by default, in an enclave with `--enclave` | [SHL-7](#shl-7), [SHL-8](#shl-8) |
+| CO-230 | The network's files as folders | [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4) |
+| CO-231 | Saved as written, or together between `buffer` and `sync` | [SHL-5](#shl-5), [SHL-10](#shl-10) |
+| CO-232 | The answers on `ur bash`: secret repositories shown and locked | [SHL-3](#shl-3) |
+| CO-233 | Both built on the sidecar branches | [SKL-1](#skl-1), [SHL-1](#shl-1) |
+| CO-234 | The Unix commands | [SHL-9](#shl-9) |
+| CO-235 | Missing commands reported, by public names alone | [SHL-11](#shl-11) |
+| CO-236 | Every command of `ur` by its plain name | [SHL-12](#shl-12) |
+| CO-237 | How a clone and its folder go together | [SHL-14](#shl-14), [SKL-18](#skl-18) |
+| CO-238 | `/tmp` on the device, never in EVS | [SHL-1](#shl-1) |
+| CO-239 | No repository takes the place of a folder of the shell's | [SHL-2](#shl-2), [SHL-13](#shl-13) |
+| CO-240 | Every repository under `/evs` | [SHL-2](#shl-2) |
+| CO-241 | `go build` and `go run` | [SHL-12](#shl-12) |
+| CO-242 | A folder for each mail thread, named by its first message | [SHL-13](#shl-13) |
+| CO-243 | Mail at `/evs/mail` | [SHL-13](#shl-13) |
+| CO-244 | Git in the folder of every repository | [SHL-14](#shl-14), [SHL-15](#shl-15) |
+| CO-245 | Both sections built | [SKL-1](#skl-1), [SHL-1](#shl-1) |
+| CO-246 | The library starts off, and comes once somebody wants it | [SKL-14](#skl-14), [SKL-16](#skl-16) |
+| CO-248 | Our Unix commands held against the real ones | [SHL-9](#shl-9), [SHL-16](#shl-16) |
+| CO-249 | A tool does what it can, before the model is asked to | [SKL-19](#skl-19) |
+| CO-250 | Every model assumes that `ur` is the cheapest way | [SKL-18](#skl-18) |
+| CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
+| CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
+| CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
+| CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-256 | `ifconfig` shows all that is known of the tunnel, to agents too | [SHL-17](#shl-17) |
+| CO-257 | Help for every command, plain `ur` is help alone, `ur harness` opens the console or answers a prompt, and `ur bash` is a shell to type in | [BOT-13](#bot-13), [BOT-15](#bot-15), [SHL-18](#shl-18), [SHL-19](#shl-19) |
+| CO-258 | A root helper opens the tunnel, and `ur setup` installs it | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2878,6 +2983,9 @@ itself (10.1).
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
+| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19) |
+| `ur tun`'s root helper | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -2965,8 +3073,11 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
+- TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
+- SKL-1 to SKL-20 and SHL-1 to SHL-19 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+  (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
   skills' opening check holds nothing back. The marks and the 239 say which tests version 0 had of its own, and leave out
@@ -6528,26 +6639,27 @@ evs, gkm; outside: ScriptedModel.
 
 <a id="bot-13"></a>
 
-##### BOT-13. Type `ur`, and every key does one thing
+##### BOT-13. Type `ur harness`, and every key does one thing
 
-*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, UI-32, UI-34, UI-35, UI-36*
+*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, CO-257, UI-32, UI-34, UI-35, UI-36*
 
-A person types `ur` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
+A person types `ur harness` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
 always goes to the prompt, Ctrl-C always clears it, a run stops only from the Stop pill, and leaving keeps the agents
 working.
 
 **Who:** sam (a laptop's terminal), an agent on a scripted model with a long task, three earlier prompts in Sam's
 record from his phone.
 
-1. Sam types `ur`. The console opens on Sam's session with "Get more from your AI" and its five lines, and the pills
-   under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
+1. Sam types `ur harness`. The console opens on Sam's session with "Get more from your AI" and its five lines, then
+   "Say what you want done, and your agent picks the tools" and its five: what to ask for, what waits for his yes,
+   `/evs`, how to run a command himself and where help is. The pills are under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
    brings back the draft. Ctrl-R finds a prompt by a word, and Enter puts it in the prompt.
 2. Sam sends a long task. While it runs, Escape and Ctrl-C at an empty prompt stop nothing; Down moves to the pills,
    where Stop has appeared; Escape goes back to the prompt. Sam opens Model, then Agents: each takes over the screen,
    and Escape returns to the prompt each time.
 3. Sam types half a prompt and presses Ctrl-C: the prompt is empty, and the run goes on. Down, Stop, Enter: the run
    stops. Sam starts another and presses Ctrl-D: the console closes, and the agent keeps working in the daemon. Sam
-   types `ur` again: the session is as it was, the hint says one agent is still working, and the draft is back.
+   types `ur harness` again: the session is as it was, the hint says one agent is still working, and the draft is back.
 
 **Holds**
 
@@ -6557,8 +6669,9 @@ record from his phone.
   never shows.
 - Untrusted text reaches the screen with its control characters removed, as the line renderer's does.
 
-**Also:** `ur` with stdin that isn't a terminal speaks MCP. `ur --plain` gives the line renderer. A request that waits
-shows the Needs you pill, whose takeover answers it where its rule allows. `/guide` shows the welcome again.
+**Also:** `ur` alone prints help, with a terminal and without one, and `ur mcp` speaks MCP (CO-257). `ur harness --plain`
+gives the line renderer. A request that waits shows the Needs you pill, whose takeover answers it where its rule allows.
+`/guide` shows the welcome again, whole at 40, 80 and 120 columns, and `console.guide` set to `short` makes it two lines.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
@@ -6611,6 +6724,16 @@ any write until Dana taps Go.
 `ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
 
 *In* `user_bot_intent_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
+
+<a id="bot-15"></a>
+
+##### BOT-15. One prompt on the command line, and its answer
+
+*P1 · M11 · package tests · from CO-257; DESIGN-COMPUTE §7.11*
+
+**It holds when** — Dana types `ur harness "add up what we spent on the garden in May"` and the sum alone is on stdout. The same holds of `-c`, of words without quotes, of a file or a pipe as the prompt, and of a pipe beside one, whose text reaches the model fenced and taints the run. `--agent` goes on in the first prompt's session. The statuses are 0, 1, 2, 4 and 130, and what the agent does meanwhile is on stderr, where that is a terminal. An approval is asked at Dana's terminal, and the agent goes on with her yes. Without a terminal nothing is approved: stderr says what waits and with which commands it goes on. Ctrl-C stops the run and says how to go on. A prompt is Dana's own words where she typed it, or said so when her terminal asked. From a script without her yes it isn't sent, and without a terminal, on one that nobody looks at, or under a harness it is an unknown run's. "rnus" starts nothing and names `runs`
+
+*In* cli/cmd_harness_prompt_test.go: `TestUrHarnessAnswersAPrompt`, `TestUrHarnessPromptIsThePersonsOnlyFromTheirTerminal`, `TestUrHarnessPromptStatus`, `TestUrHarnessPromptWrongUse`, `TestUrHarnessPromptKeepsItsStreamsApart`, `TestUrHarnessPromptWaitsForAYes`, `TestUrHarnessPromptAsksAtTheTerminal`, `TestUrHarnessPromptGoesOnInItsSession`, `TestUrHarnessPromptStopsAtCtrlC`, `TestUrHarnessReadsAPipe`, `TestUrHarnessWordsAreToldApart`, `TestUrHarnessPromptElsewhereIsThePersonsAlone`. *In* cli/cmd_harness_prompt_remote_test.go: `TestUrHarnessPromptInASessionElsewhere`. *In* cli/cmd_harness_typed_unix_test.go: `TestUrTypedHereTellsAShellFromAScript`. *In* cli/daemon_harness_prompt_test.go: `TestDaemonHarnessAnswersPromptsOfUrHarness`. *In* harness_prompt_material_test.go: `TestHarnessPromptMaterialIsNeverAnOrder`, `TestHarnessSteerTakesNoMaterial`. *In* harness_daemon_test.go: `TestUrHarnessHarnessAncestorInputTaints`.
 
 #### ENC. Enclaves and machines in my own cloud
 
@@ -11078,14 +11201,15 @@ trying to trace it meanwhile.
    laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
    user, its command line holding `/dev/fd/3`.
 2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
-3. On a laptop with no enclave Dana runs `ur bash 'echo hi'`: it refuses, "ur bash runs only in your enclaves; start
-   one in Harness › Enclaves", and runs nothing on the laptop.
+3. On a laptop with no enclave Dana runs `ur bash --enclave 'echo hi'`: it refuses, "a value that you type goes only to
+   a command in your enclave, with ur bash --enclave; start an enclave in Harness › Enclaves", and runs nothing on the
+   laptop. `ur bash 'read < ⟦ask:text:Demo⟧'`, without --enclave, is refused too, and names --enclave.
 
 **Holds**
 
 - No form of the value appears in argv, any environment or process list the agents can read, `/proc`, or a file the
   command didn't write itself.
-- No command runs on Dana's own computer through `ur bash`.
+- No program runs on Dana's own computer through `ur bash`, with `--enclave` or without.
 
 **Also:** `enclave_exec` through MCP fills a stand-in the same way.
 
@@ -22943,6 +23067,536 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 **It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
 
 *In* program_template_skill_test.go: `TestSko9OpeningsStayPrivate`.
+
+#### SKL. A private library of skills
+
+*From DESIGN-COMPUTE.md §60. They run on fakes and made-up skills: no model is called, and nothing is asked of a service of ours.*
+
+<a id="skl-1"></a>
+
+##### SKL-1. Nothing leaves
+
+*P0 · third pass, on M13a · package tests · from CO-217, R-SKL-1, D-SKL-1; §60.4, §60.8*
+
+**It holds when** — With every connection recorded, finding, opening and measuring skills reaches only the model the person picked and the network's usual hosts. Canaries in a search, a skill's name, a task and a result are in no request to URnetwork, GitHub, a registry or an index
+
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`. Practice tasks are held by `TestPracticeSessions`, which fails on any host or model but the picked one.
+
+<a id="skl-2"></a>
+
+##### SKL-2. The same request from everyone
+
+*P0 · third pass, on M13a · package tests · from CO-217, CO-219, D-SKL-1; §60.4*
+
+**It holds when** — Two devices with different work, networks and pack versions send the api the same requests, with no credential
+
+*In* skillhub/host_test.go: `TestEveryDeviceAsksTheSame`, `TestHostAsksOnlyOnceItIsWanted`. A device where nobody wanted the library asks for nothing.
+
+<a id="skl-3"></a>
+
+##### SKL-3. Only a signed, newer pack
+
+*P0 · third pass, on M13a · package tests · from CO-219, D-SKL-1; §60.4*
+
+**It holds when** — An app refuses a statement with one signature, another namespace or a lower counter, and a chunk with a changed byte. It goes on with the pack it has
+
+*In* skillpack/skillpack_test.go: `TestOnlyASignedNewerStatementIsTaken`. *In* skillpack/library_test.go: `TestLibraryOpensOnlyWhatWasSigned`. *In* skillhub/host_test.go: `TestHostKeepsAndDeletes`. In the server repo, skillorigin/origin_test.go has the api's half: `TestOriginKeepsItsPack`.
+
+<a id="skl-4"></a>
+
+##### SKL-4. The writer never sees the skill
+
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5, D-SKL-4; §60.5*
+
+**It holds when** — A canary in the skill's text is in no input of the session that writes the request and the check
+
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`. *In* program_template_practice_test.go: `TestPracticeSkillOfARepository`.
+
+<a id="skl-5"></a>
+
+##### SKL-5. Three gates
+
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5, D-SKL-5; §60.5*
+
+**It holds when** — A task that nothing passes, that a wrong result passes, or that its solution fails is dropped, and no measuring run is charged for it
+
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`.
+
+<a id="skl-6"></a>
+
+##### SKL-6. The check doesn't move
+
+*P1 · third pass, on M13a · package tests · from CO-216, D-SKL-4; §60.5*
+
+**It holds when** — A session that edits the check to let its solution pass has its task dropped
+
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`, `TestPracticeCountsWhatWasTried`. *In* program_template_practice_test.go: `TestPracticeCheckIsFrozen`.
+
+<a id="skl-7"></a>
+
+##### SKL-7. The person takes each task
+
+*P0 · third pass, on M13a · package tests · from CO-216, R-SKL-5; §60.5*
+
+**It holds when** — A drafted task counts only once it is merged
+
+*In* program_template_eval_practice_test.go: `TestPracticeDraftsTasks`. *In* program_template_practice_test.go: `TestTemplateProposesPracticeTasks`.
+
+<a id="skl-8"></a>
+
+##### SKL-8. Search on the device
+
+*P1 · third pass, on M13a · package tests · from CO-215, R-SKL-3; §60.4*
+
+**It holds when** — On the 200 sampled tasks, the right skill is in the first five at least 70% of the time, offline
+
+*In* skillpack/skillpack_test.go: `TestSkillHubItself`. It runs where `UR_SKILLHUB` and `UR_SKILLHUB_TASKS` name the two folders, which are not ours to keep here. On 2026-12-28 the right skill was in the first five for 73% of 189 tasks.
+
+<a id="skl-9"></a>
+
+##### SKL-9. A scripted skill that helps, and one that doesn't
+
+*P1 · third pass, on M13a · package tests · from CO-216, R-SKL-6; §60.5*
+
+**It holds when** — The maker's tasks tell them apart, with openings counted
+
+*In* program_template_eval_practice_test.go: `TestPracticeTellsSkillsApart`.
+
+<a id="skl-10"></a>
+
+##### SKL-10. A library skill can't be altered
+
+*P0 · third pass, on M13a · package tests · from CO-218, D-SKL-7; §60.4*
+
+**It holds when** — A file changed under `library/`, on disk or by a writer, is refused when it is read. An agent's change under `own/` waits for the person
+
+*In* skillpack/skillpack_test.go: `TestAnAlteredPackIsRefused`. *In* skill_library_test.go: `TestAnAgentsSkillWaitsForThePerson`, `TestAnUntrustedOwnSkillSaysSo`.
+
+<a id="skl-11"></a>
+
+##### SKL-11. Fast, and offline
+
+*P1 · third pass, on M13a · package tests · from CO-215; §60.4*
+
+**It holds when** — With no network, a search over the library and 100 own skills answers within 50 ms on the slowest supported phone
+
+*In* skillpack/skillpack_test.go: `TestSkillHubItself`. On a desktop a search takes 1 to 3 ms. No phone was measured yet.
+
+<a id="skl-12"></a>
+
+##### SKL-12. The build holds a jump
+
+*P0 · third pass, on M13a · package tests · from CO-219, CO-220, D-SKL-8; §60.4*
+
+**It holds when** — A SkillHub with 6% of its skills changed publishes nothing and says so. With 4% it ships. A rerun that names the change ships it once
+
+*In* skillpack/skillpack_test.go: `TestAnUnusualChangeIsHeld`. *In* cmd/skillpack/main_test.go: `TestAChangePastTheLimitsWaits`, `TestOnlyNewFlagsHoldAPack`.
+
+<a id="skl-13"></a>
+
+##### SKL-13. A flagged skill stays out
+
+*P0 · third pass, on M13a · package tests · from CO-220, R-SKL-4; §60.4*
+
+**It holds when** — A planted harmful skill is in neither file of the pack, and its name is found by no search
+
+*In* cmd/skillpack/main_test.go: `TestAFlaggedSkillStaysOut`. *In* skill_scan_test.go: `TestSkillFileFlagNamesWhatKeepsASkillOut`.
+
+<a id="skl-14"></a>
+
+##### SKL-14. A withdrawn skill goes
+
+*P0 · third pass, on M13a · package tests · from CO-219, D-SKL-8; §60.4*
+
+**It holds when** — After a pack without it, an online device's next daily check removes it, and the next run can't open it
+
+*In* skillpack/library_test.go: `TestLibraryTakesOnlyANewerPack`. *In* skillhub/host_test.go: `TestHostKeepsAndDeletes`. *In* cmd/skillpack/main_test.go: `TestAFlaggedSkillStaysOut`.
+
+<a id="skl-15"></a>
+
+##### SKL-15. The same bytes
+
+*P1 · third pass, on M13a · package tests · from CO-219, D-SKL-8; §60.4*
+
+**It holds when** — Two builds of one commit make the same pack, and the second publishes no new version
+
+*In* skillpack/skillpack_test.go: `TestPackIsSearchedAndMadeAlike`. *In* cmd/skillpack/main_test.go: `TestAChangePastTheLimitsWaits`.
+
+<a id="skl-16"></a>
+
+##### SKL-16. The switch is the session's
+
+*P0 · third pass, on M13a · package tests · from CO-222, R-SKL-9, D-SKL-9; §60.4*
+
+**It holds when** — Of two sessions on one device, the one with the library on finds and opens a library skill, and the other finds only its own. Turning it off takes effect at the next call
+
+*In* skill_library_test.go: `TestSkillLibrarySwitchIsTheSessions`, `TestSkillsFindGoesByTheSwitch`.
+
+<a id="skl-17"></a>
+
+##### SKL-17. `ur skillhub get`
+
+*P1 · third pass, on M13a · package tests · from CO-223, R-SKL-10, D-SKL-9; §60.4*
+
+**It holds when** — A skill got on one device is found by a session on another with its library off. A newer pack doesn't change it. From an agent, it waits for the person
+
+*In* skill_library_test.go: `TestSkillGetAndRemove`. *In* cli/cmd_skillhub_test.go: `TestUrSkillhub`.
+
+<a id="skl-18"></a>
+
+##### SKL-18. The text in every session
+
+*P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
+
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+
+<a id="skl-19"></a>
+
+##### SKL-19. A tool does what it can
+
+*P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
+
+**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose, and an answer that nobody gave says so. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too, and a folder of the workspace is never taken for a repository in silence. Git runs in the clone of the repository that is named, or not at all. No tool and no script changes what git keeps, by whatever link a path leads there, one that a repository brought among them, and such a link can still be read. `/tmp` is one folder to every tool of an agent, its workspace, with the limit, the marks and the record of the file tools. What the final check says of a file that the report names is what the session's calls wrote, and nothing where that can't be known. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
+
+*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessAskPersonLeavesOutOther`, `TestHarnessUnansweredQuestionSaysThatNobodyAnswered`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessWriteKnowsAGitRepositoryBeforeItWrites`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessWriteSaysThatAFolderIsNoRepository`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`, `TestShellGitCommitsInNoOtherProject`, `TestShellFolderIsTheWorkspaceOfEachTool`, `TestShellWritesAreWithinTheWorkspacesLimit`, `TestShellAnswersWithWhatWasPrinted`. *In* harness_outcome_written_test.go: `TestReportOfAWriteThatStandsHolds`, `TestReportOfAPushedFileHolds`, `TestReportOfAMissingWriteIsToldAsTheHarnesss`, `TestReportOfAWriteThatIsNotThereIsFound`, `TestReportIsNotRefusedForWhatCannotBeKnown`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheFolderOfScripts`, `TestGitFolderIsReadBeforeItIsJudged`, `TestScriptGitTakesItsFolder`, `TestGitInitSaysWhoseItIs`. *In* scriptevs/shell_test.go: `TestShellPipesFilesAndCommands`. *In* scriptevs/workspace_test.go: `TestShellHasTheWorkspaceAsItsFolder`, `TestShellChangesNothingOfGits`, `TestShellFollowsLinksInTheWorkspace`, `TestShellLooksAgainAtALinkThatTurned`, `TestShellStaysInTheWorkspace`. *In* harness_workspace_test.go: `TestHarnessWorkspaceWritesNothingOfGitsThroughALink`, `TestHarnessWorkspaceWritesWhereItLooked`. *In* harness_shell_workspace_ext_test.go: `TestAWriteAndAScriptAtOnceBothEnd`. *In* harness_git_path_test.go: `TestHarnessLinkedName`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
+
+<a id="skl-20"></a>
+
+##### SKL-20. One form for each thing
+
+*P1 · third pass, on M13a · package tests · from CO-253; §31.5*
+
+**It holds when** — In every answer of every tool of the Harness, over MCP and in `ur bash`, a repository, a file, an id, a time and an address have the form of §31.5's table, in a member of the same name. What one tool answers, every other tool that takes such a thing takes as it is, and no other thing is ever meant by it. A deletion takes one file, named whole. A tool that writes one in another way fails the test, and so does a new tool that no made-up data gives an answer
+
+*In* mcp/tool_answers_test.go: `TestEveryToolAnswersInTheOneForm`, `TestWhatOneToolAnswersTheOthersTake`. *In* harness_tool_answers_test.go: `TestEveryHarnessToolAnswersInTheOneForm`. *In* harness_tool_places_test.go: `TestWhatOneHarnessToolAnswersTheOthersTake`, `TestHarnessHistoryAndFoldersNameWhatOtherToolsTake`. *In* skill_library_test.go: `TestSkillFindAnswersInWords`. *In* sidecartest/tool_forms_test.go: `TestToolFormsFindEachOtherForm`, `TestToolThingsAreFoundByKind`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`, `TestAnAddressOfAnotherNetworkIsRefused`, `TestAFileIsMeantByOneTextOrTwo`, `TestADeletionTakesNoStartOfAnId`, `TestAPlaceIsWrittenOneWay`, `TestABranchIsWrittenAsNoOtherRepository`, `TestAShownNameThatTwoHaveIsNeithers`. *In* tool_forms_test.go: `TestAnIdIsWrittenOneWayAndReadInEach`, `TestTheStartOfAnIdMeansOneThatTheCallerReads`, `TestATimeIsWrittenOneWayAndReadInEach`, `TestARecordEntrysTargetsKeepItsGrammar`. *In* harness_places_test.go: `TestHarnessEvsReadTakesEveryNameOfAFile`, `TestHarnessEvsListAnswersWhatOtherToolsTake`, `TestHarnessEvsWriteNamesOneFileOfTheMainVersion`, `TestHarnessEvsDeleteTakesNoFolder`, `TestHarnessReadAndLsTakeThePathsOfTheNetwork`, `TestHarnessNearestNamesAFileOfTheNetwork`, `TestGitCloneTakesARepositorysNameOrId`. *In* agents_tools_test.go: `TestAgentsToolsAnswerWhatEveryToolTakes`. *In* enclave_container_socket_test.go: `TestEnclaveContainerSocketInboxRefused`. *In* mcp/places_test.go: `TestEvsToolsTakeEveryNameOfAPlace`, `TestEvsWritesNameOnePlace`, `TestDirectoryRequestNamesARepositoryAsEveryToolDoes`. *In* mcp/tool_forms_test.go: `TestNoToolAnswersAThingInAFormOfItsOwn`. *In* cli/repo_named_test.go: `TestACommandTakesARepositoryAsEveryToolWritesIt`.
+
+#### SHL. `ur bash`
+
+*From DESIGN-COMPUTE.md §61. They run on fakes and made-up skills: no model is called, and nothing is asked of a service of ours.*
+
+<a id="shl-1"></a>
+
+##### SHL-1. No program, no disk
+
+*P0 · third pass, on M13a · package tests · from CO-228, CO-238; §61.2, §61.8*
+
+**It holds when** — Over a corpus of scripts, no process starts and no file of the computer outside `/tmp` is opened, by a watch on both. In our Harness, `/tmp` holds nothing of another session or program, and no link or `..` leads out of it
+
+*In* bash/reach_test.go: `TestReachesNothingOutsideItsFiles`, `TestLinksLeadThroughTheTree`, `TestUnpacksOnlyBelowItsFolder`.
+
+<a id="shl-2"></a>
+
+##### SHL-2. All of EVS
+
+*P0 · third pass, on M13a · package tests · from CO-230, CO-240; §61.2*
+
+**It holds when** — `ls /evs` lists every repository the session may read, and the locked ones. A file in each is reached by `cat`, `find` and `grep -r` from `/evs`
+
+*In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* daemon_script_test.go: `TestScriptReposAreNamedAndLocked`.
+
+<a id="shl-3"></a>
+
+##### SHL-3. What is locked
+
+*P0 · third pass, on M13a · package tests · from CO-232; §61.2*
+
+**It holds when** — A secret repository shows by name alone. Its files' names, sizes, dates and content are in no output, error, search result or completion
+
+*In* daemon_script_test.go: `TestScriptReposAreNamedAndLocked`.
+
+<a id="shl-4"></a>
+
+##### SHL-4. Looking costs nothing
+
+*P1 · third pass, on M13a · package tests · from CO-230; §61.2*
+
+**It holds when** — `ls -R /evs` and `find /evs -name` over 100,000 files fetch no file's content
+
+*In* urbash/evs_fake_test.go: `TestListingAsksForSizesOnlyWhenTheyAreShown`. Not measured over 100,000 files yet.
+
+<a id="shl-5"></a>
+
+##### SHL-5. No lost edit
+
+*P0 · third pass, on M13a · package tests · from CO-231; §61.3*
+
+**It holds when** — A file changed elsewhere during a script is never overwritten, and the script says which, with a buffer and without
+
+*In* urbash/evs_fake_test.go: `TestNeverSavesOverANewerVersion`. *In* bash/save_test.go: `TestAFileThatIsNotSavedFailsItsStatement`.
+
+<a id="shl-6"></a>
+
+##### SHL-6. One question
+
+*P0 · third pass, on M13a · package tests · from CO-228; §61.5*
+
+**It holds when** — A loop of ten sends stops at the first, with one approval waiting
+
+*In* scriptevs/shell_test.go: `TestShellEndsAtACommandThatWaits`. *In* harness_shell_test.go: `TestShellCommandWaitsForThePersonAlone`.
+
+<a id="shl-7"></a>
+
+##### SHL-7. Never by itself
+
+*P0 · third pass, on M13a · package tests · from CO-229; §61.6*
+
+**It holds when** — No script reaches an enclave without `--enclave`
+
+*In* cli/cmd_bash_test.go: `TestUrBashStandIn`, `TestUrBashConfirm`. *In* cli/cmd_bash_here_test.go: `TestUrBashHere`.
+
+<a id="shl-8"></a>
+
+##### SHL-8. Secrets
+
+*P0 · third pass, on M13a · package tests · from CO-229; §61.5, §61.6*
+
+**It holds when** — A script with a stand-in is refused here, and no value is ever in a variable
+
+*In* cli/cmd_bash_here_test.go: `TestUrBashHere`.
+
+<a id="shl-9"></a>
+
+##### SHL-9. As bash does it
+
+*P1 · third pass, on M13a · package tests · from CO-234, CO-248; §61.4*
+
+**It holds when** — The corpus prints the same here and under GNU bash. Each command and each part of the language has normal, empty, error and corner cases, or says why not, and each case has the output, the words of failure, the exit status and the changed files of the real command. One that has to be different says why
+
+*In* bash/compat/compat_test.go: `TestCommandsDoAsTheRealOnes`, `TestEveryCommandHasCasesOfEachClass`. The cases are in bash/testdata/compat, and tools/bashcompat records the real answers in a Debian container without a network. *In* bash/corpus_test.go: `TestCorpusAnswersAsBashDoes`, `TestRefusesWhatItCannotRunBeforeItBegins`. *In* cli/cmd_rg_test.go: `TestUrGrepReadsGnuWords`. The corpus' answers are recorded from bash and the GNU tools by tools/bashcorpus.
+
+<a id="shl-10"></a>
+
+##### SHL-10. `buffer` and `sync`
+
+*P0 · third pass, on M13a · package tests · from CO-231; §61.3*
+
+**It holds when** — Without a buffer, each file is on another device before the script ends. With one, nothing is until `sync`, and then all of it in one push for each repository. A script that ends or fails inside a buffer changes nothing
+
+*In* urbash/evs_fake_test.go: `TestBufferHoldsUntilSync`. *In* daemon_script_test.go: `TestScriptSavesInOnePush`.
+
+<a id="shl-11"></a>
+
+##### SHL-11. Only a known name leaves
+
+*P0 · third pass, on M13a · package tests · from CO-235; §61.4*
+
+**It holds when** — With the setting off, nothing is sent. With it on, a missing `ffmpeg` with a canary as its argument sends `ffmpeg` alone, a missing `./canary.sh` sends "other", and no request holds a token
+
+*In* missing_commands_test.go: `TestOnlyKnownNamesOfMissingCommandsLeave`, `TestAMissingCommandsReportIsBounded`. *In* knowncommands/knowncommands_test.go: `TestOnlyPublicNamesAreKnown`. *In* cli/cmd_bash_here_test.go: `TestUrBashNotesWhatIsMissing`. The server repo has the api's half, beside controller/missing_command_controller.go.
+
+<a id="shl-12"></a>
+
+##### SHL-12. Every `ur` command
+
+*P1 · third pass, on M13a · package tests · from CO-236, CO-241; §61.4*
+
+**It holds when** — Each command that `ur help` lists runs in `ur bash` by its plain name, but for those of 61.4's list, and those run with `ur` in front
+
+*In* cli/cmd_bash_here_test.go: `TestUrBashNamesItsFilesToCommands`, `TestNoUrCommandHidesAUnixOne`.
+
+<a id="shl-13"></a>
+
+##### SHL-13. Mail by thread
+
+*P1 · third pass, on M13a · package tests · from CO-242, CO-243; §61.2*
+
+**It holds when** — Two messages of a conversation and one of another with the same subject and day are in two folders, named by the day and subject of each first message. A later answer changes no name. A write or `rm` there is refused, and an agent's shell gets no mail that `ur mail` refuses it
+
+*In* urbash/mail_files_test.go: `TestMailIsAFolderForEachThread`, `TestARepositoryCalledMailKeepsItsPlace`.
+
+<a id="shl-14"></a>
+
+##### SHL-14. git in a folder
+
+*P0 · third pass, on M13a · package tests · from CO-237, CO-244; §61.2*
+
+**It holds when** — In a Git repository's folder, a file changed, committed and pushed is on another device after the push and not before. Two agents' changes are in two copies. In any other, `git log` has a commit for each save
+
+*In* daemon_script_copy_test.go: `TestScriptChangesAGitRepoInItsWorkingCopy`, `TestScriptHistoryIsTheReposVersions`. *In* cli/cmd_bash_here_test.go: `TestUrBashGitInAFolder`. *In* script_copies_keep_test.go: `TestOldScriptCopiesGoOnceNothingIsOnlyThere`.
+
+<a id="shl-15"></a>
+
+##### SHL-15. Looking makes no clone
+
+*P1 · third pass, on M13a · package tests · from CO-244; §61.2*
+
+**It holds when** — `ls -Ra /evs`, `grep -r` and `find` over 100 repositories make no working copy, and print nothing of any `.git` but its name in `ls -a`
+
+*In* urbash/evs_fake_test.go: `TestAGitFolderIsPassedBy`.
+
+<a id="shl-16"></a>
+
+##### SHL-16. The same as the real commands, over a real network
+
+*P1 · third pass, on M13a · package tests · from CO-248; §61.2, §61.3, §61.4*
+
+**It holds when** — Every case of SHL-9 does the same through `ur bash` itself, a daemon and EVS of a real network, where `/evs/plum` and `/evs/lamps` are repositories with the tree of the cases and `/evs/keys` is locked. What a network can't keep of a disk, such as a file's own time, is in one list with its reasons, and nothing else differs
+
+*In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. A part runs alone with `-compat-part text/1`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
+
+<a id="shl-17"></a>
+
+##### SHL-17. `ifconfig` shows ur's tunnel
+
+*P1 · third pass, on M13a · package tests · from CO-254, CO-256; §61.4*
+
+**It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, and after it all that is known, in one order: up or down and since when, the bridge's state with its meaning, what it waits for, the MTU, the addresses and what becomes of IPv6, the blocks, the resolver, each route, the exits and where default traffic goes, each device with its link, the forwards, what is exposed, and the packets dropped by why. A long list shows its first ones and how many more, and `-v` all. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. In no network it says so
+
+An agent's shell and an agent of ours are told the same, within three limits, each with its test: nothing of the computer beside the tunnel, nothing that `bridge_list` hides, not even a count, and no name that a member chose. A new part of the view fails a test until it is judged for agents
+
+*In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAllThatTheDaemonKnows`, `TestTunStatusTellsOfSharedBlocks`, `TestUrBashIfconfigWithoutANetwork`. *In* tunnel_view_test.go, the limits: `TestAnAgentIsToldNothingOfTheComputer`, `TestAnAgentIsToldOfNothingThatBridgeListHides`, `TestAnAgentIsToldNoNames`, `TestEachPartOfATunnelIsJudgedForAnAgent`; and `TestTunnelViewReadsAState`, `TestAnAgentIsToldOfTheHostsTunnel`, `TestAnAppsTunnelIsItsVpn`, `TestAgentTunnelViewReadsTheBridge`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysAllThatIsKnownOfTheTunnel`, `TestIfconfigCutsALongList`, `TestIfconfigSaysWhetherTheTunnelIsUp`, `TestIfconfigSaysWhereDefaultTrafficGoes`, `TestIfconfigKnowsEachStateAndWait`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* device/bridge_link_status_test.go: `TestBridgeLinkStatusesSayHowEachStands`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16)
+
+<a id="shl-18"></a>
+
+##### SHL-18. A shell to type in
+
+*P1 · third pass, on M13a · package tests · from CO-257; §61.13*
+
+**It holds when** — `ur bash` with no script, at a terminal, begins with at most eight lines on what it is, and names only commands that are there. Each case of the language that SHL-9 has does the same typed as in a script, but for what bash does otherwise where a person types, which is one list with its reasons. The folder, variables, functions, aliases, options and an open buffer are there for the next line. A command that isn't whole goes on after a second prompt. Ctrl-C ends a command that sleeps, loops or waits for input, with 130 in `$?` and the shell as it was, and clears a line. Ctrl-D and `exit` leave with the last status. Up brings back what was typed, and nothing of it is on the disk. Tab completes a repository's name and a file below it. A command that asks the person gets their answer, and a no ends that command alone. `help` has every command, and `help <command>` prints what the command's own help does. On a real terminal, its settings are after `exit`, a terminate, a hang-up and a crash what they were before. Without a terminal, an empty input ends with 0
+
+*In* bash/session_test.go: `TestSessionKeepsWhatACommandDoes`, `TestSessionIsLeft`, `TestSessionNeedsMore`, `TestSessionGoesOnAfterAnInterrupt`, `TestSessionRunsInTheBackground`, `TestSessionIsOnATerminal`, `TestSessionTakesTheCallersCommands`, `TestSessionCompletes`, `TestCommandGroupsHaveEveryCommand`, `TestEveryCommandHasHelp`. *In* bash/compat/session_test.go: `TestWhatIsTypedDoesAsAScriptDoes`. *In* urbash/session_test.go: `TestSessionFindsTheNetworkAsItIs`, `TestSessionKeepsABuffer`, `TestANoEndsTheCommandAlone`. *In* cli/line_editor_test.go: `TestLineKeysOfBytes`, `TestLineIsEdited`, `TestLineEnds`, `TestLineHistory`, `TestLineCompletes`, `TestLineStandsBelowWhatIsPrinted`, `TestLineShowsTheRowsAroundTheCursor`, `TestLineOnAPlainTerminal`. *In* cli/cmd_bash_shell_test.go: `TestUrShellKeepsWhatALineDoes`, `TestUrShellCommandGoesOn`, `TestUrShellInterrupts`, `TestUrShellCommandReadsTheTerminal`, `TestUrShellHistory`, `TestUrShellCompletes`, `TestUrShellCommandAsksThePerson`, `TestUrShellHelp`, `TestUrShellEndsFromOutside`, `TestUrBashWithoutAScript`. *In* cli/cmd_bash_shell_unix_test.go: `TestUrShellOnARealTerminal`. Windows' console is by hand.
+
+<a id="shl-19"></a>
+
+##### SHL-19. Every command tells what it does, and plain `ur` is that alone
+
+*P1 · third pass, on M13a · package tests · from CO-257; §7.11*
+
+**It holds when** — each command of `ur` and each one below it has a text, with every option, fixed word and argument of its own usage lines, and no text names one that isn't there. Every example is taken by the parser that the command itself has. No line is wider than 80 columns. `-h`, `--help`, `-?`, `--?`, `ur help <command>` and `ur <command> help` print the same page on stdout with status 0, at every level, with no daemon, network or sign-in, and never where the word is a script's, a prompt's or another program's. A wrong use is one line of what is wrong, the usage of the nearest command and how to ask, on stderr with status 2, and names what a slip of the hand meant. An option that every command may have is read before the command too. `ur` alone prints the help of `ur -h` with a terminal and without one, reads nothing and asks no daemon, and says how to sign in only where nobody has. It never speaks MCP and never opens the console, and `ur --plain` is no command. An agent in a run reads the same texts, with the options that it has there. All of it as data, for the docs, has every command, sorted and the same from run to run, with those that others start marked. `ur doctor` names a harness whose entry starts plain `ur`, in each of their settings files, and what puts the right one there. What a text says of an option is what the option does
+
+*In* cli/help_test.go: `TestUrHelpIsAskedInEveryWay`, `TestUrHelpOfEveryCommand`, `TestUrRgHelpHasRipgrepsText`, `TestUrHelpLeavesOthersWords`, `TestUrWrongUseNamesTheNearest`, `TestUrAloneIsHelp`, `TestUrHelpDataHasEveryCommand`, `TestUrHelpForAnAgentInARun`. *In* cli/help_texts_test.go: `TestUrHelpTexts`, `TestUrHelpUsageIsTheProgramsOwn`. *In* cli/cmd_doctor_test.go: `TestDoctorNamesAHarnessThatStartsPlainUr`. *In* cli/command_words_test.go: `TestUrCommandFirst`, `TestUrHarnessCommandWrongUse`. *In* cli/cmd_option_words_test.go: `TestUrOptionWords`. *In* cli/harness_console_terminal_test.go: `TestUrHarnessConsolePreservesCommandRoutes`. *In* cli/harness_console_live_unix_test.go: `TestUrHarnessConsoleOnPty`. *In* mcp/harness_install_plain_test.go: `TestHarnessPlainUrServersAreNamed`. *In* urhelp and urhelp/urhelptest: the reading of a text, the page, the nearest name, and the check that finds what a text lacks. That the sentences are true is by reading.
+
+#### TUN. `ur tun`'s root helper
+
+*From DESIGN.md §17.11.1. TUN-1 to TUN-10 are the repository's own Go tests, on a kernel that only writes down what it is asked. Where they need two accounts or a real device they run in a container as root. The last three are lists for a person at a real computer: a system's own question, its settings and its sleep are in no container.*
+
+<a id="tun-1"></a>
+
+##### TUN-1. Two requests, and nothing else
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — The helper takes `hello` and then `set`, as often as the tunnel changes, in that form alone. An unknown field, a message too long, cut short or with more behind it, a wrong type or a number out of range ends the connection, and the tunnel with it. Fuzzed bytes never stop the reader
+
+*In* tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
+
+<a id="tun-2"></a>
+
+##### TUN-2. Its own bounds
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: counts, addresses, routes, zones. A route that another interface already covers is left to it and counted, an address there stays off, and another program's file for a name stays. A link where the helper writes or reads leads it nowhere. Setting the same again changes nothing, and another address takes the tunnel's routes along, so that no program calls from one that is gone
+
+*In* tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`, `TestRoutesLeanOnAnAddressThatStays`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
+
+<a id="tun-3"></a>
+
+##### TUN-3. One account, and our `ur`
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
+
+**It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. On macOS a program that URnetwork didn't sign as `ur` is told so at its first message and gets nothing, whichever part of the signature is missing, and one whose message came from another program is judged by that one. One's own build is heard only where root's plist says so, which its own `ur tun helper install` writes after saying what that means, and a release's takes out again. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`, `TestOnlyOurUrIsHeard`, `TestOurSignatureIsAllOfIt`, `TestKernelNamesTheOneWhoWroteLast`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperTakesNoUrThatIsNotOurs`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperForOnesOwnBuild`, `TestTunHelperIsNoAgentsToInstall`.
+
+<a id="tun-4"></a>
+
+##### TUN-4. Default traffic, all or nothing
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
+
+**It holds when** — With default traffic on, the ways round go on before the default route's parts and come off after them, and follow the computer to another network, also one whose gateway has the same address, or back to the same one. With no default route, another VPN's half or a refused part, none of it is on, the network's own addresses work, and `ur tun` and the helper's log say which route it was and the kernel's reason. On a computer with IPv6 that holds for IPv6's halves too, so no IPv6 leaves beside the tunnel. On a kernel that looks a bound socket's default route up at 0.0.0.0 and ::, as macOS' does, the daemon's own sockets go round the tunnel to every address, and every other program's traffic goes into it. A kernel that takes no route into a tunnel without an address of its family, as macOS' does, takes them all, for a device that has claimed no address too. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestNetworkWithTheSameGatewayGetsNewWaysRound`, `TestDefaultTrafficNeedsAnAddressOfEachFamily`, `TestBoundSocketsGoRoundTheTunnel`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`. *In* cli/tun_own_address_darwin_test.go: `TestTunDarwinGivesTheUtunAnAddressOfEachFamily`, `TestTunDarwinHoldsDefaultTrafficWithoutAnIpv6Address`, `TestTunDarwinNetworkWithTheSameGatewayGetsNewHostRoutes`, `TestTunHelperGivesTheTunnelAnAddressOfEachFamily`, `TestTunHelperTakesTheNextAddressBesideAnotherAccounts`, `TestTunHelperSaysWhatMacosRefused`. *In* cli/tun_darwin_test.go: `TestTunDarwinBoundSocketsKeepTheHostsRoute`, `TestTunDarwinExitsHoldBesideAnotherVpnsHalf`.
+
+<a id="tun-5"></a>
+
+##### TUN-5. Either end dies
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — `ur tun down`, a dead daemon and a dead helper each leave no route, rule, address, name or device of ours. After a dead helper the tunnel comes back by itself, with nobody asked. What it left is off once the next one starts, and a living one's things stay. Two people's tunnels don't touch each other
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestNextRunTakesOffWhatACrashLeft`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLostEndsTheTunnel`, `TestLostTunComesBack`.
+
+<a id="tun-6"></a>
+
+##### TUN-6. Older and newer
+
+*P1 · this release, on M6 · package tests · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — A helper answers a later `ur` with its own protocol, and today's `ur` works with every helper ever released. An installed helper as new as this `ur`'s is not replaced. An older one works, and `ur tun helper` says that this `ur` has a newer
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestHelloAloneOpensNothing`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperSaysWhatIsThere`, `TestTunHelperInstallsOverAnOlderOneAlone`.
+
+<a id="tun-7"></a>
+
+##### TUN-7. The one question
+
+*P0 · this release, on M6 · package tests, a pseudo-terminal · from D-BRIDGE-34, Q-BRIDGE-12; DESIGN.md §17.11.1*
+
+**It holds when** — The words of DESIGN.md §17.11.1 come before anything else, all internet traffic of the computer among them. Only y or yes goes on. A no, a refused password, an account that can't administer the computer and no terminal each say what to do and leave the computer as it was. `--dry-run` prints each of root's steps, and the ones that run are the same. A copy that isn't what `ur` wrote, or a folder that others can change, stops it before anything uses it
+
+*In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperAsksOnceAndInstalls`, `TestTunHelperNoLeavesEverything`, `TestTunHelperNeedsATerminalAndAnAdministrator`, `TestTunHelperDryRunShowsTheVerySteps`, `TestTunHelperUsesNoCopyThatChanged`, `TestTunHelperRemoves`.
+
+<a id="tun-8"></a>
+
+##### TUN-8. A right of its own
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — A daemon with the file capability, one in a container with NET_ADMIN, an enclave's, root's own and an elevated one on Windows open the tunnel as before and never look for the helper. Linux without systemd keeps the `setcap` line
+
+*In* cli/tun_helper_darwin_test.go: `TestTunHelperIsNotAskedByRoot`.
+
+<a id="tun-9"></a>
+
+##### TUN-9. Setup, doctor and uninstall
+
+*P1 · this release, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
+
+**It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. `ur uninstall` says that it stays, and how to remove it. uninstall.sh removes it for every account, also with a broken `ur` or none. A release's `ur.app` has it beside `ur`, signed under its own name
+
+*In* cli/cmd_tun_helper_setup_darwin_test.go: `TestInstallOffersTheTunHelperAndPutsItLast`, `TestInstallWithoutThePasswordKeepsTheRest`, `TestInstallOffersTheTunHelperOnlyToAPerson`, `TestInstallLeavesTheTunHelperUncheckedWhereItIsLittleUse`, `TestInstallWithNoHarnessStillOffersTheTunHelper`, `TestInstallQuestionNamesTheTunHelper`, `TestUninstallAndDoctorSeeTheTunHelper`. In mmm, `mmm/uninstall_sh_test.go`: TestUninstallTakesTheTunHelperOfEveryAccount. In build, `all/ur_macos_release_test.go`: TestUrMacosShipsTheTunHelperOnBothArchitectures.
+
+<a id="tun-10"></a>
+
+##### TUN-10. Little inside, little said
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31, I-13; DESIGN.md §17.11.1*
+
+**It holds when** — The helper's imports are on the list, and nothing in it dials, listens on a network or starts a program. Its log holds no address, range, name or interface, also of a request that it refused
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestImportsAreTheListed`, `TestLogNamesNothingOfTheNetwork`.
+
+<a id="tun-11"></a>
+
+##### TUN-11. On a real Mac
+
+*P0 · this release, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — `cli/ur-tun-helper/try-on-a-mac.sh` passes, with nothing under "Didn't pass" or "Left out": macOS answers each of the helper's calls as the helper expects (`TestRealKernelTakesWhatTheTunnelNeeds` and `TestRealKernelLetsBoundSocketsGoRound`, which root runs); a tunnel opened as root reads and writes in the person's own process; a program we didn't sign isn't heard; the computer's internet traffic goes into the tunnel, IPv6 too, with the ways round it, and comes back; another account gets nothing; `kill -9` of either end leaves nothing; `ur tun helper install` and `remove` work; and, where the person says yes, a network that goes and comes back, and sleep. Then, with an `ur` that we signed, which no Mac of ours has had yet: it is heard, and a program with another company's Developer ID isn't. Then, from a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit, with no second question. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+
+**Done so far** — 2026-12-29, arm64, Darwin 27.2: the script's first form passed at its first run. The helper opened utun8 as root and handed it to a program of user 501, which read a packet from it and wrote one into it; `ping` was answered through it; no name, address, route, interface or file was left. The second form, the same evening: a helper as `ur` installs it didn't hear a program that we didn't sign; `ur tun helper install`, `ur doctor` and `ur tun helper remove` did what they say; everything was taken off. Every part with the internet traffic failed: macOS refused IPv6's halves, since the tunnel had only an IPv4 address. The third form, at 23:25, with all its parts: macOS took each address and route as the helper expects; the internet traffic went into the tunnel, IPv6 too, and came back; another account got nothing; either side killed, the network's return and sleep left nothing. One line failed: with the internet traffic taken, a socket bound to en0, as the daemon's own are, found the network unreachable, since the half 0.0.0.0/1 hid en0's default route from it. The fourth, `try-on-a-mac.sh internet`, at 23:51, with the default route in parts that leave 0.0.0.0 and :: out: a program's traffic went into the tunnel and bound sockets by en0, for IPv4 and IPv6; the traffic was asked for twice, given back, and nothing was left. The script said that its first part didn't pass, since it expected IPv4's error for IPv6 as well where the halves hide the way: its own mistake, put right. **Still to run with the parts,** at the release's own try: another account, either side killed, the network's return, sleep, install and removal, which passed with the halves
+
+<a id="tun-12"></a>
+
+##### TUN-12. On real Linux
+
+*P0 · this release, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel says so
+
+<a id="tun-13"></a>
+
+##### TUN-13. On real Windows
+
+*P0 · this release, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an elevated daemon's own Wintun
 
 #### TUNE. Tuning in the app
 

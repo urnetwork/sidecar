@@ -1,0 +1,13 @@
+ur git-host key: the SSH keys that your agents use at git hosts
+
+One key works on all your devices. ur git-host lists them, each with its id and
+the line to add at your host.
+
+Examples:
+  ur git-host key add
+      makes a new one, after your yes
+  ur git-host key rm laptop
+      removes the key named laptop, after your yes
+
+See also:
+  ur git-host

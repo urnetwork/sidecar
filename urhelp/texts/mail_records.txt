@@ -1,0 +1,19 @@
+ur mail records: check the DNS records that your mail needs
+
+Shows each record of the network's mail names and of your own domains: its
+name, type and state, the value it has to have, and under it the value found
+now where that differs. A line can be copied to your DNS host as it stands. It
+changes nothing.
+
+Options:
+  --check  look the records up again now; without it the last check is shown
+
+Examples:
+  ur mail records
+      each record, as it was found last
+  ur mail records --check
+      looks again, for instance after you changed something at your DNS host
+
+See also:
+  ur mail records fix
+  ur mail status

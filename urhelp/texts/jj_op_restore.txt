@@ -1,0 +1,17 @@
+ur jj op restore: go back to how all was after one step
+
+Changes, bookmarks and files are as they were then. What origin has stays. It is
+a step itself, so ur jj undo takes it back.
+
+Options:
+  <operation>  the step's id, or its first characters, as ur jj op log shows it
+
+Examples:
+  ur jj op restore 3f2a91c04b7d
+      as it was after that step
+  ur jj op restore 3f2a
+      the same, by its first characters
+
+See also:
+  ur jj op log
+  ur jj undo

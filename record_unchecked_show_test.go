@@ -202,20 +202,22 @@ var recordApartReaders = map[string]string{
 
 // Functions that have an `apart` of their own, which is no record's: each by the one expression that is skipped in it.
 var recordOtherAparts = map[string]string{
-	"evs_reseed.go Reseed":                      "run.apart",
-	"evs_reseed_dropped.go askStored":           "self.apart",
-	"evs_reseed_dropped.go holdToStored":        "self.apart",
-	"evs_reseed_dropped.go readWithheld":        "self.apart",
-	"harness_attached_dispatch.go checkTask":    "session.apart",
-	"harness_attached_new_session.go admission": "self.apart",
-	"harness_busy.go Offer":                     "folder.apart",
-	"harness_busy.go beside":                    "folder.apart",
-	"harness_tool_rg.go result":                 "self.apart",
-	"harness_tool_rg.go searchInput":            "self.apart",
-	"storage_back_compare.go readers":           "self.apart",
-	"storage_back_compare.go setSource":         "self.apart",
-	"storage_join_keep.go storageApart":         "component.merge.apart",
-	"storage_upgrade_second.go tellApart":       "component.merge.apart",
+	"evs_reseed.go Reseed":                          "run.apart",
+	"evs_reseed_dropped.go askStored":               "self.apart",
+	"evs_reseed_dropped.go holdToStored":            "self.apart",
+	"evs_reseed_dropped.go readWithheld":            "self.apart",
+	"harness_attached_dispatch.go checkTask":        "session.apart",
+	"harness_attached_new_session.go admission":     "self.apart",
+	"harness_busy.go Offer":                         "folder.apart",
+	"harness_busy.go beside":                        "folder.apart",
+	"harness_tool_grep_gnu.go grep":                 "self.apart",
+	"harness_tool_grep_gnu.go harnessGnuGrepResult": "output.apart",
+	"harness_tool_rg.go result":                     "self.apart",
+	"harness_tool_rg.go searchInput":                "self.apart",
+	"storage_back_compare.go readers":               "self.apart",
+	"storage_back_compare.go setSource":             "self.apart",
+	"storage_join_keep.go storageApart":             "component.merge.apart",
+	"storage_upgrade_second.go tellApart":           "component.merge.apart",
 }
 
 func TestRecordEntriesApartHaveNoOtherReader(t *testing.T) {

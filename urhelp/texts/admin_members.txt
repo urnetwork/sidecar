@@ -1,0 +1,25 @@
+ur admin members: the people of a Team, and what each may do
+
+Lists them: member id, role, email, and who waits for a seat, is suspended or
+still has to sign in through the Team's provider. You agree in your browser.
+Large Teams come a page at a time.
+
+Options:
+  --after=<after>  the page after this member, as the last line of the page says
+  <member_id>      the person's id, as ur admin members shows it first
+  <member>         the person, by email or member id
+  --lose-inboxes   go on although a shared inbox or the Team's record loses its
+      last reader by it, so that nobody can read it any more
+
+Examples:
+  ur admin members
+      everybody, with their roles
+  ur admin members invite dana@plum.example
+      a link for Dana
+  ur admin members role dana@plum.example admin
+      makes Dana an Admin
+
+See also:
+  ur acl role
+  ur admin team
+  ur admin changes

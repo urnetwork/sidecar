@@ -98,7 +98,9 @@ type ProgramTemplateSelection struct {
 	DraftChange bool   `json:"draft_change,omitempty"`
 	DraftModel  string `json:"draft_model,omitempty"`
 	// The library the eval suite writes a first skill for, "" where it measures the repository's own (§54.6).
-	Library       string   `json:"library,omitempty"`
+	Library string `json:"library,omitempty"`
+	// The skill of the repository's that the eval suite drafts practice tasks for and then measures, "" for none (§60.5).
+	Practice      string   `json:"practice,omitempty"`
 	ScheduleId    Id       `json:"schedule_id"`
 	Original      string   `json:"original"`
 	Repository    string   `json:"repository"`
@@ -199,7 +201,7 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
 			return nil, ErrProgramInvalid
 		}
-		if !templateLibraryChoiceFits(template.Id, choice.Library, choice.DraftModel) {
+		if !templateLibraryChoiceFits(template.Id, choice.Library, choice.DraftModel) || !templatePracticeChoiceFits(template.Id, choice.Practice, choice.Library, choice.DraftModel) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.CodeOwner != "" && (template.Id != "ci-gate" || !templateCodeOwnerName().MatchString(choice.CodeOwner)) {
@@ -327,7 +329,7 @@ func (self *Program) templateApproval() *ProgramTemplateApproval {
 	choice := template.Selection
 	release, _ := agentxSha256(template.Sha256)
 	preview, _ := agentxSha256(choice.PreviewSha256)
-	approval := &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update, Library: choice.Library}
+	approval := &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update, Library: choice.Library, Practice: choice.Practice}
 	if choice.DraftChange {
 		approval.DraftChange = true
 		approval.Update = false

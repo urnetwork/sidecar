@@ -12,7 +12,7 @@ From [R:product] §2.2 and PLAN.md, as the directive and the cited owner decisio
 |---|---|---|---|
 | R-CTX-1 | `github.com/urnetwork/sidecar`, public from 2026-11-04, imports only connect; server and sdk import it; new pieces live there | PLAN.md:5-7; owner decision 118 | §4 |
 | R-CTX-2 | `sidecar.Sidecar` holds an authenticated JWT, connect client, api, and encryption key | PLAN.md:14 | §5 |
-| R-CTX-3 | `ur` speaks stdio MCP by default (help on a terminal), as a userspace subprocess of any harness | PLAN.md:17-20; PM:17; owner decision 57 | §16 |
+| R-CTX-3 | `ur mcp` speaks stdio MCP, as a userspace subprocess of any harness; `ur` alone prints help | PLAN.md:17-20; PM:17; owner decision 57, as CO-257 changed it | §16 |
 | R-CTX-4 | One daemon serves many harnesses; runs in cloud containers without TUN or root; dials only allow-listable endpoints | UI:10-19; MK2:537; EXT:172-174; owner decision 49 | §5; §18.9 |
 | R-CTX-5 | `sdk/sidecar.go` exposes key controls and joins the device (ip addr, port forward); the extension runs it as a web worker | PLAN.md:28-31; owner decision 26 | §18 |
 | R-CTX-6 | A sidecar subprotocol carries peer and service messages; services push in real time | PLAN.md:15-16,55,119 | §6 |

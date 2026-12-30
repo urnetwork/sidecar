@@ -1,0 +1,17 @@
+ur compute redeem: add credit with a promotion code
+
+Asks you before it uses the code. The credit pays for models and enclaves, not
+for web search, and ur says when it lapses.
+
+Options:
+  <code>  the code; - asks for it without showing it, so that it doesn't stay in
+      your shell's history
+
+Examples:
+  ur compute redeem SPRING2027
+      adds its credit, after your yes
+  ur compute redeem -
+      asks for the code
+
+See also:
+  ur compute status

@@ -1,0 +1,25 @@
+ur harness plan: the steps of a run, and what comes first
+
+By itself it shows the goal and the numbered steps, under First pass and Later,
+each with how far it is. A change is asked in the terminal first, and holds only
+for the plan as it was shown.
+
+Commands:
+  move <step>  move a step under Later that nobody has started
+  back <step>  put a step that was cut back into the first pass
+
+Options:
+  <step>  the number that the plan shows, or the step's id
+  --before=<step>  the step under Later to put it before; the end of Later if
+      left out
+
+Examples:
+  ur harness plan garden
+      the steps of the run
+  ur harness plan garden move 7 --before=5
+      does step 7 before step 5, after your yes
+  ur harness plan garden back 6
+      step 6 belongs to the first pass again
+
+See also:
+  ur harness deadline

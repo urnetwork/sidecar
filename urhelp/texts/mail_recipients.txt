@@ -1,0 +1,15 @@
+ur mail recipients: the people that mail goes to without another approval
+
+Once you approve a message from one of your addresses to somebody outside the
+network, later mail between the same two addresses goes out without waiting for
+you. That holds until you take it back here.
+
+Examples:
+  ur mail recipients rm dana@plum-home.example sam@post.example
+      mail from dana to sam waits for your approval again
+  ur mail recipients rm garden@plum-home.example shop@seeds.example
+      the same for another two addresses
+
+See also:
+  ur mail send
+  ur approvals

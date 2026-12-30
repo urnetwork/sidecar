@@ -20,6 +20,8 @@
 //	         sync's SetExits, which reads the default routes again, so a route that moved takes them with it, the old
 //	         ones off and new ones on by the gateway it has now. A family's come off once no half of that family is
 //	         left, and all of them at close
+//	lost     an interface that goes down takes the routes by it along, these among them: one that a sync finds gone goes
+//	         on again, also when the same network came back and what is wanted reads as before
 //	whose    only a route this interface put on is ever removed. One whose address another route already holds is
 //	         left to that route. A host route leaves by an interface that outlives the tun, so one a daemon that
 //	         died left behind stays until the host restarts or a person removes it, and reads here as another
@@ -38,11 +40,13 @@ import (
 
 // The host route of one carved address: the next hop it goes by, the host's own default route's of the address's
 // family, not valid where that route names none, and the interface it leaves by, its index on macOS and its luid on
-// Windows.
+// Windows. source is IPv4's on macOS alone: the host's own address on that network, since macOS goes on having programs
+// use the one there was when the route went on, so with another one the route goes on anew.
 type urTunHostRoute struct {
 	address netip.Addr
 	gateway netip.Addr
 	link    uint64
+	source  netip.Addr
 }
 
 // What the platform does for a host route.
@@ -53,6 +57,8 @@ type urTunHostRouteCalls struct {
 	// Whether add's error says a route already holds the address, and remove's that none is there.
 	held func(err error) bool
 	gone func(err error) bool
+	// Whether the host's routes, as wanted was made from them, still have one that this interface put on.
+	there func(hostRoute urTunHostRoute) bool
 }
 
 // The host routes the carved addresses of one family take, IPv4's where ipv4 and IPv6's otherwise (QD-971): one for
@@ -81,7 +87,8 @@ func urTunHostRoutes(carvedAddrs []netip.Addr, ipv4 bool, gateway netip.Addr, li
 }
 
 // Takes off each of onRoutes, the host routes this interface put on, that wanted does not hold as it is, the address
-// or the gateway and interface it goes by, then puts on each of wanted that is not on, and answers what is on after.
+// or the gateway and interface it goes by, then puts on each of wanted that is not on, one that the host lost since
+// among them, and answers what is on after.
 // One already gone is taken as off. One whose address another route has come to hold is left to that route, and is
 // not this interface's to remove; one whose old route would not come off waits for it. What would not go on or come
 // off is counted in the error, and kept as it is for the next call.
@@ -105,16 +112,22 @@ func urTunSetHostRoutes(onRoutes []urTunHostRoute, wanted []urTunHostRoute, call
 	addCount := 0
 	var addErr error
 	for _, hostRoute := range wanted {
-		if slices.ContainsFunc(kept, func(on urTunHostRoute) bool { return on.address == hostRoute.address }) {
+		at := slices.IndexFunc(kept, func(on urTunHostRoute) bool { return on.address == hostRoute.address })
+		if 0 <= at && (kept[at] != hostRoute || calls.there(hostRoute)) {
 			continue
 		}
 		err := calls.add(hostRoute)
 		switch {
+		case 0 <= at && (err == nil || calls.held(err)):
+			// this interface's own, back on, or there all along
 		case err == nil:
 			kept = append(kept, hostRoute)
 		case calls.held(err):
 			// another's route came to hold the address since the table was read
 		default:
+			if 0 <= at {
+				kept = slices.Delete(kept, at, at+1)
+			}
 			if addCount == 0 {
 				addErr = err
 			}

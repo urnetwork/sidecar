@@ -80,8 +80,8 @@ func (self *ProgramStanding) previewTeach(snapshot *ProgramTemplateRepository, l
 	teach.Paths, teach.Reason = templateTeachPaths(snapshot.Files, teach.Skill)
 	tasks, unread := templateOwnTasks(snapshot.Files)
 	teach.UnreadTasks = unread
-	for _, task := range tasks {
-		if task.Library == "" || task.Library == library {
+	for i := range tasks {
+		if tasks[i].countsFor(library, "") {
 			teach.Own++
 		}
 	}

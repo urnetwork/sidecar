@@ -1,0 +1,25 @@
+ur git grep: search the files that git knows, line by line
+
+Searches the files as they are in the folder. The pattern is a regular
+expression as Go and RE2 have them. Status 1 is no match. In a clone with
+--sparse it also gets what isn't here.
+
+Options:
+  <pattern>  what to look for
+  -e <pattern>  the same, for one that begins with a dash; more than one finds
+      lines that have any of them
+  -n  with the number of each line
+  -i  capitals and small letters are the same
+  -l  only the names of the files
+  -F  the pattern as plain text
+  <path>  only this file or folder
+
+Examples:
+  ur git grep -n "porch light"
+      each line, with its number
+  ur git grep -il todo -- docs
+      the files in docs that have it
+
+See also:
+  ur rg
+  ur git log

@@ -238,6 +238,9 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		"support_send", "support_list", "support_read",
 		// reads one skill's text from the release by name: no store, island, pairing or cloud resource (tools_skill.go)
 		"skill_read",
+		// finds a skill on this device, or reads one of the person's own from their skills repo; it writes and moves nothing
+		// (tools_skill_find.go)
+		"skill_find",
 		// These name only this member's admitted sessions or their own
 		// run threads. No repo, cloud, pairing or storage operation.
 		"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",

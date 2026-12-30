@@ -445,8 +445,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 7  |<--result---|            |            |
 8  |            |--coverage->|            |
 
-1  the harness spawns `ur mcp --agent a` (bare `ur` does the same when stdin is not a terminal), which
-   relays to the daemon over a Unix socket that checks the peer uid; tools take a `network` argument
+1  the harness spawns `ur mcp --agent a`, which relays to the daemon over a Unix socket that checks
+   the peer uid; tools take a `network` argument
    defaulting from the project's `.ur` file, else the daemon's only network, and refuse otherwise
    (§5.8; owner decisions 23, 57, 84; §5 D-CORE-9; §16 D-MCP-2)
 2  hooks call `ur hook` (300 ms but for §16.7's exceptions, fail open) and the daemon tails the

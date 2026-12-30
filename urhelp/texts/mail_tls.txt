@@ -1,0 +1,17 @@
+ur mail tls: domains you let mail go to though their server can't be verified
+
+ur sends mail only to a mail server that proves who it is. For a domain whose
+server can't, you can make an exception with an end. Without another word this
+lists the exceptions on this device, each with its end.
+
+Examples:
+  ur mail tls
+      the domains, and until when
+  ur mail tls allow club.example --until=2027-02-01
+      lets mail go to club.example until then
+  ur mail tls end club.example
+      ends that now
+
+See also:
+  ur mail status
+  ur mail waiting

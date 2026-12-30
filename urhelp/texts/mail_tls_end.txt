@@ -1,0 +1,18 @@
+ur mail tls end: take back the exception for one domain
+
+Asks you first. Mail to the domain then goes out only where its server can be
+verified, from now on. A message that waits already keeps what held when it was
+written, for five days at most: ur mail cancel takes it back.
+
+Options:
+  <domain>  the domain, as ur mail tls lists it
+
+Examples:
+  ur mail tls end club.example
+      ends the exception for club.example, after your yes
+  ur mail tls end club.example --network=plum-home
+      ends it for the network plum-home
+
+See also:
+  ur mail tls
+  ur mail waiting

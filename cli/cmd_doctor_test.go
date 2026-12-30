@@ -1033,6 +1033,38 @@ func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
 	}
 }
 
+// A harness whose own entry starts plain ur, which speaks no MCP (CO-257), is named with what puts the right one there.
+// ur's own entry, made plain by hand, is put back by the repair, and is named once.
+func TestDoctorNamesAHarnessThatStartsPlainUr(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	cli := doctor.cli
+	testInstallFile(t, filepath.Join(doctor.env.home, ".codex", "config.toml"), "[mcp_servers.ur]\ncommand = \"ur\"\n", 0600)
+	testInstallFile(t, filepath.Join(doctor.env.home, ".claude.json"), `{"mcpServers": {"sidecar": {"command": "ur", "args": []}}}`, 0600)
+	testInstallFile(t, filepath.Join(doctor.env.home, ".gemini", "config", "mcp_config.json"), `{"mcpServers": {"ur": {"command": "ur"}}}`, 0600)
+	checks := []urDoctorCheck{{name: "harnesses", read: doctor.harnesses}}
+	if err := doctor.report(t.Context(), checks, true, false); err == nil {
+		t.Fatalf("nothing is wrong:\n%s", output)
+	}
+	for _, want := range []string{
+		`codex starts ur alone as its MCP server "ur"`, "Run ur install codex.",
+		`claude starts ur alone as its MCP server "sidecar"`, "Run ur install claude, and take that entry out.",
+		`agy starts ur alone as its MCP server "ur"`, `Give it the argument "mcp" there.`,
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, output)
+		}
+	}
+	urHarnessExecutable = func() (string, error) { return doctor.executable, nil }
+	if code := cli.main(t.Context(), []string{"ur", "install", "codex", "--yes"}); code != 0 {
+		t.Fatalf("install: %d %s", code, cli.stderr)
+	}
+	output.Reset()
+	doctor.report(t.Context(), checks, true, false)
+	if strings.Contains(output.String(), "codex starts ur alone") {
+		t.Errorf("the entry that ur install wrote:\n%s", output)
+	}
+}
+
 // The doctor names the trace of a daemon's last crash, beside what it says of the daemon, and says nothing of one that runs.
 func TestDoctorNamesACrash(t *testing.T) {
 	doctor, output, _ := testUrDoctor(t)

@@ -214,11 +214,11 @@ type harnessSupportSendArgs struct {
 // What support_send answers: queued, approval_pending with the request's id, or declined, and the message's client_ref;
 // the bundle's manifest where it attached one, never the bundle.
 type harnessSupportSendAnswer struct {
-	Outcome    string              `json:"outcome"`
-	ClientRef  string              `json:"client_ref"`
-	ApprovalId string              `json:"approval_id,omitempty"`
-	Entry      string              `json:"entry,omitempty"`
-	Manifest   *SupportLogManifest `json:"manifest,omitempty"`
+	Outcome    string               `json:"outcome"`
+	ClientRef  string               `json:"client_ref"`
+	ApprovalId string               `json:"approval_id,omitempty"`
+	Entry      string               `json:"entry,omitempty"`
+	Manifest   *SupportToolManifest `json:"manifest,omitempty"`
 }
 
 // support_list's arguments.
@@ -229,7 +229,7 @@ type harnessSupportListArgs struct {
 
 // support_list's answer.
 type harnessSupportListAnswer struct {
-	Items []*SupportItemStub `json:"items"`
+	Items []*SupportToolItem `json:"items"`
 }
 
 // support_read's arguments.
@@ -287,7 +287,7 @@ func harnessSupportSend(ctx context.Context, tool *harnessSupportTool, call *Har
 	if err != nil {
 		return nil, tool.error(err)
 	}
-	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: answer.ClientRef, Entry: answer.Entry, Manifest: answer.Manifest}
+	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: SupportToolManifestOf(answer.Manifest)}
 	if answer.ApprovalId != nil {
 		out.ApprovalId = answer.ApprovalId.String()
 		// the request's card in the run's view; the message waits in the outbox for the decision, and the run goes on
@@ -307,7 +307,7 @@ func harnessSupportList(ctx context.Context, tool *harnessSupportTool, call *Har
 	if err != nil {
 		return nil, tool.error(err)
 	}
-	return harnessSupportResult(&harnessSupportListAnswer{Items: items}, HarnessToolTrusted)
+	return harnessSupportResult(&harnessSupportListAnswer{Items: SupportToolItems(items)}, HarnessToolTrusted)
 }
 
 // An item's messages and replies, the run tainted before any of it returns.
@@ -336,7 +336,7 @@ func harnessSupportRead(ctx context.Context, tool *harnessSupportTool, call *Har
 		return nil, tool.error(err)
 	}
 	// untrusted: the model reads it between the untrusted-data markers, each reply from support
-	return harnessSupportResult(read, HarnessToolUntrusted)
+	return harnessSupportResult(SupportToolReadOf(read), HarnessToolUntrusted)
 }
 
 // A tool's answer as the model reads it: its JSON.

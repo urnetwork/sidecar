@@ -1,0 +1,21 @@
+ur mail list: the messages of every folder, newest first, for a program
+
+Answers up to 50 messages of all your folders as JSON: the id, sender, subject,
+first words and flags of each. This is the form that agents use, and it marks
+nothing as read. ur mail ls shows one folder, for people.
+
+Options:
+  --unread  leave out what has been read
+  --alias=<address>  only the mail of one of your addresses, such as
+      dana@plum-home.example; that of all of them if left out
+
+Examples:
+  ur mail list --unread
+      what hasn't been read yet, in every folder
+  ur mail list --alias=dana@plum-home.example --json
+      the mail of one address, for a program
+
+See also:
+  ur mail ls
+  ur mail read
+  ur mail search

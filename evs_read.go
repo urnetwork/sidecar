@@ -80,6 +80,8 @@ var (
 	ErrEvsReceiptGate = errors.New("evs: read receipt gate not wired")
 	// The path is not there at the version read: never created, or removed, its removal's evidence checked.
 	ErrEvsPathAbsent = errors.New("evs: path absent")
+	// A read of a path where a directory stands (EvsOtherKind).
+	errEvsReadFolder = fmt.Errorf("%w: a directory, which List reads", ErrEvsTokenInvalid)
 	// An overlay's path the overlay holds no version of: its base ref answers it, which head mode does not read.
 	ErrEvsOverlayBase = errors.New("evs: path on the overlay's base")
 	// A file past the read's bound (EvsReadArgs.MaxByteCount) by its sealed size, refused before it is read.
@@ -1254,7 +1256,7 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	case verified.Removal != nil, verified.Absent:
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
-		return nil, fmt.Errorf("%w: a directory, which List reads", ErrEvsTokenInvalid)
+		return nil, errEvsReadFolder
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
@@ -1327,6 +1329,17 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	}
 	return info, nil
 }
+
+// A file past what a read takes, with what was learned of it before any of its content was read: its version and its
+// size. It is ErrEvsReadTooLarge.
+type EvsReadTooLargeError struct {
+	Info *EvsFileInfo
+	text string
+}
+
+func (self *EvsReadTooLargeError) Error() string { return self.text }
+
+func (self *EvsReadTooLargeError) Unwrap() error { return ErrEvsReadTooLarge }
 
 // The file info a verified version gives, before its sealed fields are opened.
 func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *EvsFileInfo {

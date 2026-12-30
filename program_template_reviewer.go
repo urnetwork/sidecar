@@ -190,14 +190,13 @@ func (self *ProgramTemplatePreview) ReviewLines() []string {
 		lines = append(lines, name+" · "+self.Reviewers[name].line())
 	}
 	if self.Drafts != nil {
-		library := ""
-		if self.Teach != nil {
-			library = self.Teach.Library
-		}
-		lines = append(lines, self.Drafts.line(library))
+		lines = append(lines, self.Drafts.line(self.evalAim()))
 	}
 	if self.Teach != nil {
 		lines = append(lines, self.Teach.lines()...)
+	}
+	if self.Practice != nil {
+		lines = append(lines, self.Practice.lines()...)
 	}
 	return lines
 }

@@ -1,0 +1,15 @@
+ur account apps: the sites and apps that your account signs in to
+
+Lists the sites you signed in to with URnetwork, and whether your data balance
+pays for them, then the applications you let into your network, each with what
+it may do. You sign in on the terminal for this command alone.
+
+Examples:
+  ur account apps
+      every site and application, with its name
+  ur account apps end https://notes.example
+      forgets that site and stops paying for it
+
+See also:
+  ur account api-keys
+  ur connect

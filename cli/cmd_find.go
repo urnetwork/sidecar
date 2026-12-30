@@ -32,7 +32,9 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		sidecar.FileFindArgs
 		Network string `json:"network,omitempty"`
 		From    string `json:"from,omitempty"`
-	}{Network: urOptionString(options, "--network")}
+		// a repo's files as every tool names them
+		Places bool `json:"places,omitempty"`
+	}{Network: urOptionString(options, "--network"), Places: true}
 	params.Query = strings.Join(urOptionStrings(options, "<words>"), " ")
 	params.Pattern = urOptionString(options, "--pattern")
 	if params.Pattern == "" && strings.ContainsAny(params.Query, "*?[") {

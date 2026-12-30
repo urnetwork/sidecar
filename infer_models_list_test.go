@@ -29,6 +29,7 @@ func testInferModelsList(t *testing.T, tool *inferModelsListTool, ctx context.Co
 	if err != nil {
 		t.Fatal(err)
 	}
+	testHarnessAnswer(inferModelsListToolName, result)
 	answer := &inferModelsListAnswer{}
 	if err := json.Unmarshal([]byte(result.Text), answer); err != nil {
 		t.Fatalf("the answer %q does not read: %v", result.Text, err)

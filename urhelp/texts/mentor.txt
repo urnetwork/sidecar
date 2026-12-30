@@ -1,0 +1,15 @@
+ur mentor: the stronger model that an agent may ask for advice
+
+A mentor is a second model that you pair with an agent's own. The agent does the
+work, asks the mentor where it is unsure, and gets advice. You choose one with
+ur harness mentor, or under Model in ur harness.
+
+Examples:
+  ur mentor ask "Is a retry safe here, or could the invoice go out twice?"
+      one question about the work at hand
+  ur mentor ask "Which of the two failing tests should I fix first?"
+      another, in the same run
+
+See also:
+  ur harness mentor
+  ur models

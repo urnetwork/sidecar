@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +39,10 @@ type templateEvalStored struct {
 	Arms    []string                   `json:"arms"`
 	Report  *ProgramTemplateEvalReport `json:"report"`
 	Drafts  *templateEvalStoredDrafts  `json:"drafts,omitempty"`
-	// Of a library's first skill alone, with the harness whose records say what was opened.
-	Form  SkillTranscriptForm      `json:"form,omitempty"`
+	// Of a skill alone: the other files of its folder, and the harness whose records say what was opened.
+	Files map[string]string   `json:"files,omitempty"`
+	Form  SkillTranscriptForm `json:"form,omitempty"`
+	// Of a library's first skill alone.
 	Teach *templateEvalStoredTeach `json:"teach,omitempty"`
 }
 
@@ -55,7 +58,7 @@ func (self *templateEvalStored) words() string {
 	if self.Teach != nil {
 		return self.Report.teachWords(self.Teach.State)
 	}
-	return self.Report.Words()
+	return self.Report.skillWords()
 }
 
 // How far its skill came, "" for a rule's report.
@@ -114,10 +117,10 @@ func (self *ProgramTemplateEvalRef) evidence(raw []byte, scope ProgramTemplateRe
 	if len(raw) == 0 || settings.templateEval().ReportMaxByteCount < len(raw) || ProgramSha256(sha256.Sum256(raw)) != self.Sha256 || json.Unmarshal(raw, stored) != nil ||
 		stored.Format != templateEvalStoredFormat || stored.Rule != self.Rule || stored.Report == nil || stored.Preview.RuleSha256 != self.RuleSha256 ||
 		stored.Preview.Model != self.Model || stored.Preview.CliVersion != self.CliVersion || stored.Report.Verdict != self.Verdict ||
-		stored.Preview.Library != self.Library || stored.Preview.LibrarySha256 != self.LibrarySha256 || stored.teachState() != self.Teach || self.Teach == "" && len(stored.Arms) < 2 {
+		stored.Preview.Library != self.Library || stored.Preview.LibrarySha256 != self.LibrarySha256 || stored.teachState() != self.Teach || stored.Preview.FolderSha256 != self.FolderSha256 || self.Teach == "" && len(stored.Arms) < 2 {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	evidence := &ProgramTemplateReportEvidence{Scope: scope, Preview: stored.Preview, Tasks: stored.Tasks, Arms: stored.Arms, Report: stored.Report, Form: stored.Form}
+	evidence := &ProgramTemplateReportEvidence{Scope: scope, Preview: stored.Preview, Tasks: stored.Tasks, Arms: stored.Arms, Report: stored.Report, Files: stored.Files, Form: stored.Form}
 	if teach := stored.Teach; teach != nil {
 		evidence.Teach = &ProgramTemplateTeachEvidence{State: teach.State, Source: teach.Source, Paths: teach.Paths}
 	}
@@ -134,11 +137,14 @@ func (self *ProgramTemplateEvalRef) evidence(raw []byte, scope ProgramTemplateRe
 func (self *ProgramTemplateEvalRef) valid() bool {
 	commit, err := hex.DecodeString(cmp.Or(self.Commit, strings.Repeat("0", 40)))
 	verdicts := []string{"helps", "hurts", "costs more for nothing", "no detectable difference"}
+	if path.Base(self.Rule) == skillFileName {
+		verdicts = append(verdicts, templateVerdictRare)
+	}
 	if self.Library != "" {
 		if !templateLibraryFits(self.Library) || self.LibrarySha256 == (ProgramSha256{}) {
 			return false
 		}
-		if verdicts = append(verdicts, templateVerdictRare); self.Teach != templateTeachMeasured {
+		if self.Teach != templateTeachMeasured {
 			// nothing was measured, so there is no text and nothing is claimed of one
 			if self.Teach != templateTeachNotNeeded && self.Teach != templateTeachDropped || self.RuleSha256 != (ProgramSha256{}) {
 				return false
@@ -166,7 +172,7 @@ func (self *templateEvaluation) keep(ctx context.Context, rule *templateEvalRule
 	}
 	ref := &ProgramTemplateEvalRef{Rule: rule.name(), RuleSha256: stored.Preview.RuleSha256, Model: stored.Preview.Model, CliVersion: stored.Preview.CliVersion, Settings: self.cell.Settings,
 		Runs: stored.Preview.Runs, SpreadPpm: stored.Report.spreadPpm(), AtMillis: at.UnixMilli(), Verdict: stored.Report.Verdict, Words: stored.words(),
-		Library: stored.Preview.Library, LibrarySha256: stored.Preview.LibrarySha256, Teach: stored.teachState(),
+		Library: stored.Preview.Library, LibrarySha256: stored.Preview.LibrarySha256, Teach: stored.teachState(), FolderSha256: stored.Preview.FolderSha256,
 		File: templateEvalFolder + rule.file(), Sha256: sha256.Sum256(raw)}
 	if ref.Commit, err = self.rooms.EvalKeep(ctx, map[string]string{ref.File: string(raw)}, "Report on "+templateDeliveryLine(rule.name(), 200)+"\n\n"+ref.Words); err != nil {
 		return nil, err

@@ -1,0 +1,53 @@
+ur install: give ur to Codex, Claude Code, Grok and others here
+
+Adds ur to an agent's own settings, so that it can use your files, mail and
+search, asks you before anything leaves, and has its sessions recorded in your
+network. With no name it lists the agents that it found here, for you to pick.
+You see each change before it is written, and say yes once. Run it again to put
+ur's settings back. It takes codex, claude and grok; agy, which is Antigravity,
+comes with a later release.
+
+Options:
+  <harness>  codex, claude or grok, one or several; all that are here are listed
+      if left out
+  --all      every one that is here, without the list
+  --yes      write without asking. An agent can't use it
+  --dry-run  show the changes and write none
+  --diff     with several agents: every changed line. With one named agent these
+      are always shown
+  --agent=<name>
+      the name that its sessions go by in your network, such as laptop-codex
+  --project  set it up for the folder you are in and not for your home, in files
+      that you commit, for everybody who works on it
+  --plugin   for claude alone, in your home: prepare ur as a plugin of Claude
+      Code, which stays off until you turn it on there
+  --cloud-key-file=<path>
+      with --project: the file in the cloud machine that will hold the key which
+      a session there signs in with. Only the path is written. Not for grok
+  --record-required
+      stop the agent's actions while ur can't record them. This is always so
+      where your Team requires it
+  --gateway  also send its model calls through ur, so that it can use the models
+      you chose in ur, private ones too. For codex and claude
+  --default  with --gateway: make those the models that it starts with. ur
+      uninstall <harness> --gateway puts back what it had
+  --network=<net>
+      with --gateway: the network whose models it uses, where this computer is
+      in more than one
+
+Examples:
+  ur install
+      lists what is here, and sets up what you pick
+  ur install codex claude
+      sets up these two, after one yes
+  ur install claude --gateway --default
+      Claude Code starts with the models you chose in ur
+  ur install codex --project
+      writes the settings into this folder, to be committed
+  ur install --all --dry-run
+      shows what would change, and changes nothing
+
+See also:
+  ur uninstall
+  ur doctor
+  ur setup

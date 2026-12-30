@@ -1,0 +1,20 @@
+ur jj show: one change with its description and what it did
+
+Also its id, the id of its commit, its bookmarks, its author, and when it was
+made.
+
+Options:
+  <rev>  the change; the current one if left out
+  -s | --stat | --name-only  names with a letter for what happened, a count for
+      each, or only names
+  --context <n>  how many lines to show around each change; 3 if left out
+
+Examples:
+  ur jj show
+      the current change
+  ur jj show @- --stat
+      the one before it, with a count for each file
+
+See also:
+  ur jj log
+  ur jj diff

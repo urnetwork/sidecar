@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -199,7 +200,8 @@ func runUrBridgeShareDevice(ctx context.Context, cli *urCli, network string, dev
 		return &urExitError{code: urExitFailed, err: fmt.Errorf("not confirmed: %s stays as it is", device)}
 	}
 	params := &sidecar.DaemonBridgeShareParams{Network: network, Device: device, Unshare: unshare}
-	waited := false
+	settings := urBridgeCommandSettings
+	waited, prompted := time.Duration(0), false
 	for {
 		reply := &sidecar.DaemonBridgeShareReply{}
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeShare, params, true, reply); err != nil {
@@ -216,16 +218,20 @@ func runUrBridgeShareDevice(ctx context.Context, cli *urCli, network string, dev
 			}
 			return nil
 		}
-		if waited {
+		if !prompted {
+			if err := askUrApproval(ctx, cli, *reply.ApprovalPendingId); err != nil {
+				return err
+			}
+			prompted = true
+		}
+		if settings.ApprovalWaitTimeout <= waited {
 			return &urExitError{code: urExitFailed, err: fmt.Errorf("approval %s is still pending: run this again once it is decided", reply.ApprovalPendingId)}
 		}
-		if err := askUrApproval(ctx, cli, *reply.ApprovalPendingId); err != nil {
+		// as callUrBridgeFiling does: a decided use is answered from its record, so asking again shares nothing twice
+		if err := urBridgeWait(ctx, settings.ApprovalPollInterval); err != nil {
 			return err
 		}
-		if err := urBridgeWait(ctx, urBridgeCommandSettings.ApprovalWaitTimeout); err != nil {
-			return err
-		}
-		waited = true
+		waited += max(settings.ApprovalPollInterval, time.Millisecond)
 	}
 }
 

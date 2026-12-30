@@ -1,0 +1,13 @@
+ur admin idp repair require: stop requiring a provider that keeps you out
+
+It has one form, ur admin idp repair require off. For an Owner whom the Team's
+provider keeps out.
+
+Examples:
+  ur admin idp repair require off
+      lets everybody sign in their own way
+  ur admin idp repair require off --network=plum-home
+      the same, where you are in several Teams
+
+See also:
+  ur admin idp repair

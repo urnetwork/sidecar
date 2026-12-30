@@ -44,6 +44,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -105,7 +106,7 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 	case MailFolderWordArchive:
 		folder = MailFolderArchive
 	default:
-		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, archive, all or label", ErrMailClientInvalid)
+		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, archive or all", ErrMailClientInvalid)
 	}
 	if (folder == MailFolderLabel) != (label != "") {
 		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)
@@ -166,8 +167,10 @@ type MailInboxMessage struct {
 	CategoryLabel string `json:"category_label,omitempty"`
 	// The sealed receive time, ms since the epoch.
 	TimeMillis uint64 `json:"time_millis"`
-	From       string `json:"from"`
-	Subject    string `json:"subject"`
+	// One for the messages of a conversation, in hex (MailParsed.ThreadKey).
+	ThreadKey string `json:"thread_key,omitempty"`
+	From      string `json:"from"`
+	Subject   string `json:"subject"`
 	// The text's start, at most 200 bytes.
 	Snippet         string `json:"snippet"`
 	ByteCount       uint64 `json:"byte_count"`
@@ -402,6 +405,7 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		flags = &MailFlags{}
 	}
 	message := &MailInboxMessage{
+		ThreadKey:       hex.EncodeToString(entry.GetThreadKey()),
 		Id:              MailMessageRef{Month: MailYearMonthOf(entry.GetTime()), Id: mailEntryId(entry)}.String(),
 		RepoId:          viewEntry.RepoId,
 		Address:         entry.GetAddress(),

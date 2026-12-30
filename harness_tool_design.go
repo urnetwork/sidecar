@@ -263,7 +263,8 @@ func (self *harnessDesignResult) toolResult(network harnessDesignNetwork, data a
 	return result, nil
 }
 
-// args decoded into v as MCP's framework takes them: an object of v's keys and no other, refused with constant text.
+// args decoded into v as MCP's framework takes them: an object of v's keys and no other, refused by v's own names and what
+// each takes, never with a word of the call.
 func harnessDesignArgs(args []byte, v any) error {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = []byte("{}")
@@ -271,10 +272,10 @@ func harnessDesignArgs(args []byte, v any) error {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
-		return errHarnessDesignArguments
+		return harnessArgumentsRefused(errHarnessDesignArguments, err, v)
 	}
 	if decoder.More() {
-		return errHarnessDesignArguments
+		return fmt.Errorf("%w: %s", errHarnessDesignArguments, harnessToolNotOneObject)
 	}
 	return nil
 }
@@ -387,7 +388,21 @@ func (self *harnessDesignTool) Execute(ctx context.Context, callId string, args 
 	if err != nil {
 		return nil, err
 	}
-	return self.execute(ctx, self, call, network, args)
+	result, err := self.execute(ctx, self, call, network, args)
+	return result, harnessDesignCheckedError(network, err)
+}
+
+// err as the model may read it. One that names files or repositories of the network is checked for secrets as a result is,
+// and says only what kind of refusal it is where one is found or the check can't be made.
+func harnessDesignCheckedError(network harnessDesignNetwork, err error) error {
+	said := (*ToolArgumentError)(nil)
+	if !errors.As(err, &said) {
+		return err
+	}
+	if matches, matcherErr := network.ResultMatcher(); matcherErr != nil || matches([]byte(err.Error())) {
+		return said.refusal
+	}
+	return err
 }
 
 // The Harness's clock's now, for §8's checks.

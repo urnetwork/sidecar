@@ -60,7 +60,7 @@ func (self *HarnessRun) stageWorkWithLock(call *HarnessPiToolCall, settings *Age
 		Id string `json:"step"`
 	}
 	if call.Name == AgentToolWorkItems && len(call.Arguments) <= settings.ToolArgumentByteCount {
-		_ = json.Unmarshal(call.Arguments, &step)
+		_ = json.Unmarshal(call.workArguments(settings), &step)
 	}
 	staged := &HarnessRun{runId: self.runId, agentId: self.agentId, runs: self.runs}
 	work, next := &self.work, &staged.work
@@ -139,6 +139,9 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 				// The committed plan still holds the steps this report cuts.
 				behind = self.deadlineFit(self.harness.clock.Now()).BehindMinutes
 				staged.work.markCuts(behind)
+			}
+			if !result.isError {
+				result.text += self.firstPlanNote(&staged.work)
 			}
 		}
 		var clocks []HarnessItemDeadline
@@ -523,7 +526,7 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 				return time.Time{}, ErrHarnessWorkHistory
 			}
 			call := calls[callIndex]
-			report, err := decodeAgentWorkUpdate(name, call.Arguments, settings)
+			report, err := decodeAgentWorkUpdate(name, call.workArguments(settings), settings)
 			if err != nil {
 				return time.Time{}, ErrHarnessWorkHistory
 			}

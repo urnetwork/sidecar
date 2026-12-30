@@ -189,6 +189,9 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	if err := harnessToolArgs(args, read); err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(read.Path) {
+		return harnessReadPlace(ctx, read, self.documents)
+	}
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {
 		return nil, err
@@ -211,21 +214,36 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	if err == nil && info.IsDir() {
 		return nil, fmt.Errorf("%s is a directory", held)
 	}
-	startLine := 0
-	if read.Offset != nil && 1 < *read.Offset {
-		startLine = int(*read.Offset) - 1
-	}
-	limitLines := -1
-	if read.Limit != nil {
-		limitLines = max(0, int(*read.Limit))
-	}
-	// stream the file: count every line as Pi's split does, keep what read returns and no more
-	maxLines, maxBytes := self.settings.ReadLineCount, self.settings.OutputByteCount
 	digest := sha256.New()
 	content, note, err := harnessReadableFile(self.documents, held, io.TeeReader(file, digest))
 	if err != nil {
 		return nil, err
 	}
+	text, err := read.window(content, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	if note != "" {
+		text += "\n\n" + note
+	}
+	// every line was counted, so the whole file has passed
+	workspace.names.noteDigest(held, info, digest.Sum(nil))
+	workspace.names.localActivity(ctx, callId, held, 2)
+	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+}
+
+// The lines of content that the call asks for, as Pi's read returns them. It reads content to its end.
+func (self *harnessReadArgs) window(content io.Reader, settings *HarnessSettings) (string, error) {
+	startLine := 0
+	if self.Offset != nil && 1 < *self.Offset {
+		startLine = int(*self.Offset) - 1
+	}
+	limitLines := -1
+	if self.Limit != nil {
+		limitLines = max(0, int(*self.Limit))
+	}
+	// stream the file: count every line as Pi's split does, keep what read returns and no more
+	maxLines, maxBytes := settings.ReadLineCount, settings.OutputByteCount
 	reader := bufio.NewReader(content)
 	totalLines := 0
 	selectedCount := 0
@@ -235,7 +253,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	for {
 		text, eof, err := harnessReadLine(reader, maxBytes+1)
 		if err != nil {
-			return nil, harnessWorkspaceError(err)
+			return "", harnessWorkspaceError(err)
 		}
 		lineIndex := totalLines
 		totalLines += 1
@@ -267,7 +285,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 		}
 	}
 	if totalLines <= startLine {
-		return nil, fmt.Errorf("Offset %d is beyond end of file (%d lines total)", startLine+1, totalLines)
+		return "", fmt.Errorf("Offset %d is beyond end of file (%d lines total)", startLine+1, totalLines)
 	}
 	startLineDisplay := startLine + 1
 	text := ""
@@ -291,13 +309,7 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
-	if note != "" {
-		text += "\n\n" + note
-	}
-	// every line was counted, so the whole file has passed
-	workspace.names.noteDigest(held, info, digest.Sum(nil))
-	workspace.names.localActivity(ctx, callId, held, 2)
-	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+	return text, nil
 }
 
 // One line of reader, as Pi's split on newline gives it, keeping at most keep bytes of it and reading past the rest,
@@ -365,6 +377,9 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(write.Path) {
+		return nil, errHarnessNetworkWrite
+	}
 	held, err := harnessWorkspacePath(write.Path)
 	if err != nil {
 		return nil, err
@@ -375,6 +390,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if held == "." {
 		return nil, fmt.Errorf("%w: the workspace itself is no file", ErrHarnessWorkspacePath)
 	}
+	note := harnessNewFolderNote(ctx, workspace, held)
 	err = workspace.withMutation(held, func() error {
 		// Classify the file that actually stands at the front of the
 		// write queue. An earlier snapshot may predate another write.
@@ -406,7 +422,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted, writtenPath: write.Path}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
 // One replacement.
@@ -422,6 +438,8 @@ type harnessEditArgs struct {
 	documents FileDocuments
 	Path      string
 	Edits     []*harnessEditReplacement
+	// What of the edits apply read another way than it was written.
+	readSo []string
 }
 
 // The arguments of an edit call.
@@ -459,73 +477,6 @@ func harnessParseEditArgs(args []byte) (*harnessEditArgs, error) {
 		return nil, errors.New("Edit tool input is invalid. edits must contain at least one replacement.")
 	}
 	return parsed, nil
-}
-
-// A matched replacement.
-type harnessEditMatch struct {
-	editIndex int
-	at        int
-	length    int
-	newText   string
-}
-
-// content with edits applied, each matched exactly and once against content as it was, never overlapping, refused
-// with Pi's errors otherwise (edit-diff.js's applyEditsToNormalizedContent without its fuzzy fallback).
-func harnessApplyEdits(content string, edits []*harnessEditReplacement, path string) (string, error) {
-	total := len(edits)
-	label := func(index int) string {
-		if total == 1 {
-			return "the text"
-		}
-		return fmt.Sprintf("edits[%d]", index)
-	}
-	matches := []*harnessEditMatch{}
-	for i, edit := range edits {
-		oldText := strings.ReplaceAll(strings.ReplaceAll(edit.OldText, "\r\n", "\n"), "\r", "\n")
-		newText := strings.ReplaceAll(strings.ReplaceAll(edit.NewText, "\r\n", "\n"), "\r", "\n")
-		if oldText == "" {
-			if total == 1 {
-				return "", fmt.Errorf("oldText must not be empty in %s.", path)
-			}
-			return "", fmt.Errorf("edits[%d].oldText must not be empty in %s.", i, path)
-		}
-		count := strings.Count(content, oldText)
-		switch {
-		case count == 0 && total == 1:
-			return "", fmt.Errorf("Could not find the exact text in %s. The old text must match exactly including all whitespace and newlines.", path)
-		case count == 0:
-			return "", fmt.Errorf("Could not find edits[%d] in %s. The oldText must match exactly including all whitespace and newlines.", i, path)
-		case 1 < count && total == 1:
-			return "", fmt.Errorf("Found %d occurrences of the text in %s. The text must be unique. Please provide more context to make it unique.", count, path)
-		case 1 < count:
-			return "", fmt.Errorf("Found %d occurrences of %s in %s. Each oldText must be unique. Please provide more context to make it unique.", count, label(i), path)
-		}
-		matches = append(matches, &harnessEditMatch{editIndex: i, at: strings.Index(content, oldText), length: len(oldText), newText: newText})
-	}
-	slices.SortFunc(matches, func(a *harnessEditMatch, b *harnessEditMatch) int { return a.at - b.at })
-	for i := 1; i < len(matches); i += 1 {
-		previous, current := matches[i-1], matches[i]
-		if current.at < previous.at+previous.length {
-			return "", fmt.Errorf("edits[%d] and edits[%d] overlap in %s. Merge them into one edit or target disjoint regions.",
-				previous.editIndex, current.editIndex, path)
-		}
-	}
-	builder := strings.Builder{}
-	last := 0
-	for _, match := range matches {
-		builder.WriteString(content[last:match.at])
-		builder.WriteString(match.newText)
-		last = match.at + match.length
-	}
-	builder.WriteString(content[last:])
-	edited := builder.String()
-	if edited == content {
-		if total == 1 {
-			return "", fmt.Errorf("No changes made to %s. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.", path)
-		}
-		return "", fmt.Errorf("No changes made to %s. The replacements produced identical content.", path)
-	}
-	return edited, nil
 }
 
 // A line diff of before and after for the edit card: each changed line, its number, - for before and + for after,
@@ -591,6 +542,63 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	return edit.execute(ctx, callId)
 }
 
+// The bytes of the file named so with the edits applied, and its text before and after them, as the edit's diff has both.
+func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte) (content []byte, before string, after string, err error) {
+	self.readSo = nil
+	lines, isDocument, err := harnessDocumentLines(self.documents, name, data)
+	if err != nil {
+		return nil, "", "", err
+	}
+	raw := string(data)
+	if isDocument {
+		raw = lines
+	}
+	bom := ""
+	if strings.HasPrefix(raw, "\uFEFF") {
+		bom = "\uFEFF"
+		raw = strings.TrimPrefix(raw, bom)
+	}
+	crlf := false
+	if lf := strings.Index(raw, "\n"); 0 <= lf && 0 < lf && raw[lf-1] == '\r' {
+		crlf = true
+	}
+	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	original := normalized
+	appendNewline := self.patch && !strings.HasSuffix(normalized, "\n")
+	if appendNewline {
+		original += "\n"
+	}
+	if self.patch {
+		for _, block := range self.Edits {
+			if at := strings.Index(original, block.OldText); at > 0 && original[at-1] != '\n' {
+				return nil, "", "", errors.New("patch context must match complete lines")
+			}
+		}
+	}
+	edited, readSo, err := harnessApplyEdits(original, self.Edits, name)
+	if err != nil {
+		return nil, "", "", err
+	}
+	self.readSo = readSo
+	if appendNewline {
+		edited = strings.TrimSuffix(edited, "\n")
+	}
+	written := edited
+	if crlf {
+		written = strings.ReplaceAll(edited, "\n", "\r\n")
+	}
+	if err := harnessFileSyntax(ctx, name, bom+written); err != nil {
+		return nil, "", "", err
+	}
+	content = []byte(bom + written)
+	if isDocument {
+		if content, err = harnessDocumentWith(self.documents, name, data, written); err != nil {
+			return nil, "", "", err
+		}
+	}
+	return content, normalized, edited, nil
+}
+
 // Applies one validated edit in the workspace's mutation queue.
 func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*HarnessToolResult, error) {
 	edit := self
@@ -598,72 +606,31 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	if err != nil {
 		return nil, err
 	}
+	if isEvsPlaceText(edit.Path) {
+		return nil, errHarnessNetworkWrite
+	}
 	held, err := harnessWorkspacePath(edit.Path)
 	if err != nil {
 		return nil, err
 	}
+	// what each text below calls the file
+	edit.Path = held
 	var details []byte
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
 		if err != nil {
 			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, harnessMissingFile(ctx, workspace, held, err))
 		}
-		lines, isDocument, err := harnessDocumentLines(edit.documents, held, data)
+		content, before, after, err := edit.apply(ctx, held, data)
 		if err != nil {
 			return err
-		}
-		raw := string(data)
-		if isDocument {
-			raw = lines
-		}
-		bom := ""
-		if strings.HasPrefix(raw, "\uFEFF") {
-			bom = "\uFEFF"
-			raw = strings.TrimPrefix(raw, bom)
-		}
-		crlf := false
-		if lf := strings.Index(raw, "\n"); 0 <= lf && 0 < lf && raw[lf-1] == '\r' {
-			crlf = true
-		}
-		normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
-		original := normalized
-		appendNewline := edit.patch && !strings.HasSuffix(normalized, "\n")
-		if appendNewline {
-			original += "\n"
-		}
-		if edit.patch {
-			for _, block := range edit.Edits {
-				if at := strings.Index(original, block.OldText); at > 0 && original[at-1] != '\n' {
-					return errors.New("patch context must match complete lines")
-				}
-			}
-		}
-		edited, err := harnessApplyEdits(original, edit.Edits, edit.Path)
-		if err != nil {
-			return err
-		}
-		if appendNewline {
-			edited = strings.TrimSuffix(edited, "\n")
-		}
-		written := edited
-		if crlf {
-			written = strings.ReplaceAll(edited, "\n", "\r\n")
-		}
-		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
-			return err
-		}
-		content := []byte(bom + written)
-		if isDocument {
-			if content, err = harnessDocumentWith(edit.documents, held, data, written); err != nil {
-				return err
-			}
 		}
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, 3)
-		diff, firstChangedLine := harnessEditDiff(normalized, edited)
+		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
 		return nil
 	})
@@ -672,6 +639,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	}
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
+		readSo:      edit.readSo,
 		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
 		Details:     details,
 		Trust:       HarnessToolTrusted,
@@ -719,6 +687,9 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 	ls := &harnessLsArgs{}
 	if err := harnessToolArgs(args, ls); err != nil {
 		return nil, err
+	}
+	if isEvsPlaceText(ls.Path) {
+		return harnessListPlace(ctx, ls)
 	}
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {
@@ -772,7 +743,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 		results = append(results, entry.Name()+suffix)
 	}
 	if len(results) == 0 {
-		return &HarnessToolResult{Text: "(empty directory)", Trust: HarnessToolTrusted}, nil
+		return &HarnessToolResult{Text: harnessEmptyFolderText(ctx, held), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(strings.Split(strings.Join(results, "\n"), "\n"), len(results), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")

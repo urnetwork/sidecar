@@ -1,0 +1,20 @@
+ur mail block: refuse mail from the sender of a message
+
+Shows who that is and asks you. Their mail is refused from then on, and they
+are told that it wasn't delivered. What came already stays. A sender of mail to
+a burner or a group can't be blocked this way: ur burner pause and burn stop a
+burner's mail.
+
+Options:
+  <message>  any message of that sender, by the id that ur mail ls shows
+  --unsubscribe  also ask their list to stop, where the message offers a safe way
+
+Examples:
+  ur mail block 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      blocks its sender, after your yes
+  ur mail block 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --unsubscribe
+      leaves the list too
+
+See also:
+  ur mail unblock
+  ur mail cleanup

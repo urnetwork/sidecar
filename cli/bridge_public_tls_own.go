@@ -77,9 +77,9 @@ func parseUrBridgeOwnPage(cli *urCli, publish string, domain string, cname bool,
 		page.mode = sidecar.DnsCustomHostModeWeak
 	}
 	if expires != "" {
-		duration, err := time.ParseDuration(expires)
-		if err != nil || duration <= 0 {
-			return nil, urBridgePublicTlsRefusal("--expires takes a duration such as 24h")
+		duration, err := urDaysDuration(expires)
+		if err != nil {
+			return nil, urBridgePublicTlsRefusal("--expires takes a duration such as 24h or 7d")
 		}
 		page.expiresMs = duration.Milliseconds()
 	}

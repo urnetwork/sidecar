@@ -1,0 +1,23 @@
+ur mount listen: where git over http and ssh reaches your repositories here
+
+It says where the two listen. At first that is every address of this computer,
+so that other devices on its networks reach them, with the repository's secret
+or a registered SSH key. Naming addresses narrows it at once, and only a person
+can. ur asks you first.
+
+Options:
+  <ip>  an address of this computer to listen on; several are fine; where they
+      listen now is shown if left out
+  --all  every address again
+
+Examples:
+  ur mount listen
+      where they listen now
+  ur mount listen 127.0.0.1
+      only programs on this computer, after your yes
+  ur mount listen --all
+      every address again, after your yes
+
+See also:
+  ur mount add
+  ur listeners

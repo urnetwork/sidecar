@@ -345,8 +345,25 @@ func searchMcpShown(view *SearchHit, hit *SearchToolHit) bool {
 	return hit != nil && view.Repo != (Id{}) && view.Ref != (Id{}) && view.Version != 0 && view.DocKey != ([16]byte{}) &&
 		!view.Withheld && view.Trust.shown() && !view.Tainted && !view.Outside && view.By == "" &&
 		(view.State == SearchVerified || view.State == SearchConfirmed) && !hit.Stub && hit.Match == "confirmed" &&
-		hit.Indexer == "" && hit.RepoId == view.Repo.String() && hit.Ref == view.Ref.String() &&
-		hit.Version == view.Version && hit.Doc.Key == hex.EncodeToString(view.DocKey[:])
+		hit.Indexer == "" && hit.isIn(view.Repo, view.Ref) &&
+		hit.Version == view.Version && (hit.Doc.Key == hex.EncodeToString(view.DocKey[:]) || hit.Doc.Key == ToolIdText(view.DocKey))
+}
+
+func (self *SearchToolHit) isIn(repoId Id, refId Id) bool {
+	heldRepoId, heldRefId, err := self.Place()
+	return err == nil && heldRepoId == repoId && heldRefId == refId
+}
+
+// Whether the row is of the hit's repo and ref.
+func (self *SearchToolCoverage) covers(hit *SearchToolHit) bool {
+	repoId, refId, err := hit.Place()
+	if err != nil {
+		return false
+	}
+	if self.repoId == (Id{}) {
+		return self.RepoId == repoId.String() && self.RefId == refId.String()
+	}
+	return self.repoId == repoId && self.RefId == refId.String()
 }
 
 // A hit this device's scan found on a ref with no index, which the coverage names once and by the scan's own reason.
@@ -356,7 +373,7 @@ func searchMcpScanned(view *SearchHit, hit *SearchToolHit, coverage []*SearchToo
 	}
 	covered := false
 	for _, row := range coverage {
-		if row != nil && row.RepoId == hit.RepoId && row.RefId == hit.Ref {
+		if row != nil && row.covers(hit) {
 			if covered || row.State != scan.reason {
 				return false
 			}
@@ -382,7 +399,7 @@ func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchT
 	document := searchMcpDocument{ref: SearchHitRef{Version: view.Version}, pin: pin}
 	covered := false
 	for _, row := range coverage {
-		if row != nil && row.RepoId == hit.RepoId && row.RefId == hit.Ref {
+		if row != nil && row.covers(hit) {
 			if covered || row.State != "searched" || !document.covers(pin, row.IndexedThrough) {
 				return false
 			}
@@ -462,8 +479,9 @@ func searchMcpBind(result any, arrays []searchMcpHits, running *Sidecar, network
 				return nil
 			}
 			doc, err := json.Marshal(hit.Doc)
-			key, decodeErr := hex.DecodeString(hit.Doc.Key)
-			if decodeErr != nil || len(key) != indexIdByteCount || hex.EncodeToString(key) != hit.Doc.Key {
+			// as either form of the answer has it
+			key, keyErr := ParseId(hit.Doc.Key)
+			if keyErr != nil || hex.EncodeToString(key.Bytes()) != hit.Doc.Key && key.String() != hit.Doc.Key {
 				return nil
 			}
 			if err != nil || !bytes.HasSuffix(doc, []byte(`"key":"`+hit.Doc.Key+`"}`)) {

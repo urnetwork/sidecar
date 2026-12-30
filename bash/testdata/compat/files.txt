@@ -1,0 +1,2540 @@
+# Commands that list, copy, move, link, take away and pack files, and that tell of them.
+# A case that makes an archive takes it away again, since its bytes hold times and may differ: it unpacks or lists it first.
+# Dates come from the tree or are set in the case. What a container's disk says of itself (inodes, free space) is left out.
+
+## ls
+normal: ls
+normal: ls dir logs
+normal: ls -a dir
+normal: ls -A dir
+normal: ls -l --time-style=long-iso logs dir
+normal: ls -la --time-style=+ dir
+normal: ls -lh --time-style=long-iso rows.txt a.txt src
+normal: ls -R src docs
+normal: ls -lR --time-style=+%F src
+normal: ls -d */
+normal: ls -d dir a.txt
+normal: ls -ld --time-style=long-iso dir
+normal: ls -F /tmp/work
+normal: ls -p
+normal: ls --file-type /tmp/work
+normal: ls -S | head -5
+normal: ls -Sr | tail -3
+normal: ls -t | head -3
+normal: ls -ltr --time-style=+%F a.txt b.txt long.txt dir/in.txt
+normal: ls -r dir logs
+normal: ls -X a.txt bin.dat shop.json lines.json stock.csv dir
+normal: cd /tmp/work/hollow; touch v1.10 v1.9 v1.2 v1.02 w-3 w-20; ls -v; ls
+normal: ls -C [a-z]*.txt
+normal: ls -x -w 40 [a-z]*.txt
+normal: ls -m [a-z]*.txt
+normal: ls -1 logs
+normal: ls -s a.txt rows.txt empty.txt
+normal: ls -s src
+normal: ls -sh rows.txt logs
+normal: ls -Q logs 'with space.txt'
+normal: ls -g --time-style=long-iso a.txt
+normal: ls -o --time-style=long-iso a.txt
+normal: ls -lG --time-style=long-iso a.txt
+normal: ls -n --time-style=long-iso a.txt
+normal: ls -l --author --time-style=long-iso a.txt
+normal: ls --full-time a.txt
+normal: ls -l --time-style=full-iso b.txt
+normal: ls -l --time-style=iso a.txt | sed 's/ [0-9][0-9]-[0-9][0-9] .*a/ WHEN a/'
+normal: ls -l --time-style='+%d.%m.%Y %H:%M' a.txt b.txt
+normal: ls --group-directories-first
+normal: ls --group-directories-first -r
+normal: ls --sort=size a.txt b.txt rows.txt long.txt
+normal: ls --sort=time a.txt b.txt rows.txt
+normal: ls --sort=extension logs a.txt stock.csv
+normal: ls --sort=version versions.txt a.txt
+normal: ls --sort=width a.txt sorted2.txt b.txt
+normal: ls --format=single-column logs
+normal: ls --format=commas logs dir
+normal: ls --format=long --time-style=+%F dir
+normal: ls -I '*.txt' -I '*.dat'
+normal: ls --ignore='[a-m]*'
+normal: ls --hide='*.txt'
+normal: ls -a --hide='*.txt' dir
+normal: cd /tmp/work/hollow; touch x x~ y~; ls -B; ls
+normal: ls -l --block-size=K --time-style=+%F rows.txt a.txt
+normal: ls -l --si --time-style=+%F rows.txt a.txt
+normal: ls -k -s rows.txt
+normal: ls -i a.txt | wc -w
+normal: ls --indicator-style=slash
+normal: ls --color=never dir
+normal: ls --color=auto dir
+normal: ls --color=always /tmp/work
+normal: ls --color /tmp/work/hollow a.txt
+normal: ls /evs
+normal: ls -F /evs
+normal: ls /evs/plum/dir /evs/lamps /tmp/work
+normal: TIME_STYLE=long-iso ls -l a.txt
+normal: ls -lc a.txt | wc -l
+normal: touch new; ls -l new | sed 's/[A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]/WHEN/'
+normal: touch -d '2020-02-03 04:05:06' old.txt; ls -l old.txt
+normal: touch -d '2020-02-03 04:05:06' dir/*; ls -l dir
+normal: touch -d '2040-02-13 04:05:06' later.txt; ls -l later.txt
+normal: TERM=xterm ls --color=always /tmp/work
+normal: LS_COLORS='di=34:ln=36:*.txt=32' ls --color=always /tmp/work
+normal: ls -1 | wc -l
+normal: ls -A /evs/plum | wc -l
+normal: ls -t [a-z]*.txt | head -1
+normal: ls -d */ | tr -d /
+normal: ls -1 --color=never logs docs
+normal: ls -lt --time-style=+%F logs/one.log a.txt b.txt
+empty: ls /tmp/work/hollow
+empty: ls -l /tmp/work/hollow
+empty: ls -a /tmp/work/hollow
+empty: ls -R /tmp/work/hollow
+empty: ls -s /tmp/work/hollow
+empty: ls -m /tmp/work/hollow
+empty: ls -C /tmp/work/hollow
+empty: ls /tmp/work/hollow dir
+empty: ls -I '*' dir
+empty: nothing=; ls $nothing dir
+empty: ls -l --time-style=+%F empty.txt
+error: ls missing.txt
+error: ls missing.txt a.txt nowhere dir
+error: ls -l missing.txt
+error: ls -d missing.txt
+error: ls ''
+error: ls a.txt/
+error: ls a.txt/x
+error: ls missing/x
+error: ls /evs/keys
+error: ls -l /evs/keys
+error: ls /evs/keys logs
+error: ls /evs/keys/x
+error: ls -R /evs/keys
+error: ls --no-such-option
+error: ls -y
+error: ls -w
+error: ls -w x a.txt
+error: ls -T x a.txt
+error: ls -I
+error: ls --sort=nope a.txt
+error: ls -l --time-style=nope a.txt
+error: ls --color=nope a.txt
+error: ls --format=nope a.txt
+error: ls --indicator-style=nope a.txt
+error: ls --time=nope a.txt
+error: ls --block-size=nope a.txt
+error: ls --all=x
+error: ls *.nope
+corner: ls -- -dash.txt
+corner: ls -dash.txt
+corner: ls *
+corner: ls ./*.txt | head -3
+corner: ls 'a*b.txt' a*b.txt
+corner: ls b.txt a.txt b.txt
+corner: ls dir/ ./dir dir//in.txt
+corner: ls .
+corner: ls ..
+corner: ls -d .
+corner: ls -d / /evs /tmp
+corner: ls dir/..  | head -2
+corner: ls /tmp/work/link
+corner: ls -l --time-style=+%F /tmp/work/link | sed 's/[0-9-]* \/tmp/WHEN \/tmp/'
+corner: ls -lL --time-style=+%F /tmp/work/link
+corner: ls /tmp/work/tree
+corner: ls -d /tmp/work/tree
+corner: ls /tmp/work/tree/
+corner: ls -l --time-style=+ /tmp/work
+corner: ls -l --time-style=+ /tmp/work/tree
+corner: ls -l --time-style=+%F /tmp/work/tree/
+corner: ls -lH --time-style=+%F /tmp/work/tree
+corner: ls -F /tmp/work/tree
+corner: ls -L /tmp/work
+corner: ls -LF /tmp/work
+corner: ls /tmp/work/broken
+corner: ls -L /tmp/work/broken
+corner: ls -R /tmp/work
+corner: ls -RL /tmp/work/tree
+corner: cd /tmp/work; ln -s loop loop; ls -d loop; ls -L loop
+corner: ls | head -1
+corner: ls -a | grep '^\.'
+corner: ls -rt a.txt b.txt long.txt logs/one.log
+corner: ls -t dir logs
+corner: ls -tS a.txt b.txt rows.txt
+corner: ls -aA dir
+corner: ls -lC dir
+corner: ls -l1 --time-style=+ dir
+corner: ls -Cl1 --time-style=+ dir
+corner: ls -w 1 -C logs
+corner: ls -w 0 -m [a-z]*.txt
+corner: ls -C logs/one.log a.txt
+corner: ls -Ss a.txt rows.txt
+corner: COLUMNS=30 ls -C logs dir a.txt b.txt
+corner: cd /tmp/work/hollow; touch "$(printf 'new\nline')" "$(printf 'tab\there')" "$(printf 'caf\303\251')" "it's" 'q"q' 'back\slash'; ls; ls -b; ls -q; ls -Q
+corner: cd /tmp/work/hollow; touch "$(printf 'new\nline')" "it's" 'two words' plain; ls --quoting-style=shell; ls --quoting-style=shell-always; ls --quoting-style=shell-escape; ls --quoting-style=c; ls --quoting-style=escape; ls -N
+corner: cd /tmp/work/hollow; touch b A a B _ .z 1 ./-; ls -A
+corner: ls --zero logs | od -c
+corner: ls --size --reverse a.txt rows.txt
+corner: ls --rev logs
+corner: ls --si
+corner: ls -h a.txt
+corner: ls -lk --time-style=+%F rows.txt
+corner: cd /tmp/work; touch big; truncate -s 1500000 big; ls -lh --time-style=+ big; ls -l --si --time-style=+ big; ls -l --block-size=1000 --time-style=+ big; ls -l --block-size=M --time-style=+ big; ls -l "--block-size='1" --time-style=+ big
+corner: ls -l --time-style=+%F a.txt rows.txt dir
+corner: ls -d dir/*
+corner: ls -d .*
+corner: ls -ld --time-style=+%F dir/deep dir/in.txt
+corner: chmod 755 a.txt; ls -F a.txt b.txt; ls -l --time-style=+ a.txt b.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: ls dir > dir/list; cat dir/list
+corner: ls -d /evs/keys
+corner: ls --time-style=nope a.txt
+corner: cd /tmp/work/hollow; touch "$(printf 'x\377')"; ls; ls -b; rm x*
+corner: for f in $(ls logs); do echo "<$f>"; done
+corner: ls -l --time-style=+ /evs/plum/dir /tmp/work/link | cat
+corner: ls a.txt a.txt/ dir
+corner: ls -R dir missing 2>&1
+corner: ls -ld --time-style=+ /evs/plum /evs/lamps
+
+## dir
+normal: dir
+normal: dir dir logs
+normal: dir -l --time-style=+%F logs
+normal: dir -a dir
+normal: dir -1 logs
+normal: dir -w 30 logs src
+empty: dir /tmp/work/hollow
+error: dir missing.txt
+error: dir --no-such-option
+error: dir /evs/keys
+corner: dir 'with space.txt' a.txt
+corner: cd /tmp/work/hollow; touch 'two words' "$(printf 'new\nline')"; dir
+corner: dir -d dir
+corner: dir -R src
+corner: dir | cat
+
+## vdir
+normal: vdir --time-style=+%F logs
+normal: vdir -a --time-style=+ dir
+normal: vdir -h --time-style=+%F rows.txt
+normal: vdir -d --time-style=long-iso dir a.txt
+normal: vdir -1 --time-style=+%F logs
+empty: vdir /tmp/work/hollow
+error: vdir missing.txt
+error: vdir /evs/keys
+error: vdir --no-such-option
+corner: vdir --time-style=+%F 'with space.txt' ./-dash.txt
+corner: cd /tmp/work/hollow; touch 'two words' "$(printf 'new\nline')"; vdir --time-style=+
+corner: vdir --time-style=+ /tmp/work
+corner: touch -d '2020-02-03 04:05:06' old.txt; vdir old.txt
+
+## cp
+normal: cp a.txt new.txt
+normal: cp a.txt b.txt; cat b.txt
+normal: cp a.txt dir
+normal: cp a.txt b.txt dir/
+normal: cp dir/in.txt .
+normal: cp logs/*.log dir
+normal: cp ./*.txt dir
+normal: cp -r src copy
+normal: cp -r src dir
+normal: cp -R src/. copied
+normal: cp -r src/ copy/
+normal: cp -a dir /tmp/keep; stat -c '%n %y' /tmp/keep/in.txt /tmp/keep/deep /tmp/keep/deep/d.txt
+normal: cp -v a.txt /evs/lamps/
+normal: cp -v a.txt b.txt dir
+normal: cp -rv logs /tmp | sort
+normal: cp -av src/pkg /tmp/work
+normal: cp -t dir a.txt b.txt
+normal: cp --target-directory=dir a.txt
+normal: cp -T src copy
+normal: cp -rT src copy
+normal: cp -rT src dir
+normal: cp -u a.txt b.txt; cat b.txt
+normal: cp -u b.txt a.txt; cat a.txt
+normal: cp --update=none a.txt b.txt; echo $?; cat b.txt
+normal: cp --update=all b.txt a.txt; cat a.txt
+normal: cp --update=older b.txt a.txt; cat a.txt
+normal: cp --update=none-fail a.txt b.txt; echo $?; cat b.txt
+normal: cp -n a.txt b.txt; echo $?; cat b.txt
+normal: cp -nv a.txt b.txt; cp -nv a.txt new.txt
+normal: cp -f a.txt b.txt; cat b.txt
+normal: cp --remove-destination a.txt b.txt; cat b.txt
+normal: cp -b a.txt b.txt; cat b.txt~
+normal: cp --backup=numbered a.txt b.txt; cp --backup=numbered noend.txt b.txt; ls b.txt*
+normal: cp -b -S .bak a.txt b.txt; ls b.txt*
+normal: cp -bv a.txt b.txt
+normal: cp --parents src/pkg/add.go /tmp/work/hollow
+normal: cp -r --parents src/pkg /tmp/work/hollow
+normal: cp -p a.txt new.txt; stat -c %y new.txt
+normal: cp --preserve=timestamps a.txt new.txt; stat -c %y new.txt
+normal: cp --preserve=all b.txt new.txt; stat -c %y new.txt
+normal: cp -a --no-preserve=timestamps a.txt new.txt; test new.txt -nt a.txt && echo newer
+normal: cp -s /evs/plum/a.txt /tmp/work/short; cat /tmp/work/short
+normal: cd /tmp/work; cp -s t.txt short; cat short
+normal: cd /tmp/work; cp -l t.txt hard; echo more >> t.txt; cat hard
+normal: cp -x -r src copy
+normal: cp --reflink=auto --sparse=never a.txt new.txt
+normal: cp --attributes-only a.txt new.txt; wc -c new.txt
+normal: cp -L /tmp/work/link new.txt; cat new.txt
+normal: cp -P /tmp/work/link /tmp/work/hollow; ls -F /tmp/work/hollow
+normal: cp -d /tmp/work/link /tmp/work/hollow
+normal: cp -r /tmp/work /tmp/copy
+normal: cp -rL /tmp/work/tree /tmp/copy
+normal: cp -rH /tmp/work/tree /tmp/copy
+normal: cp -r /evs/lamps/parts /evs/plum/dir /tmp/work/hollow
+normal: cp -r /evs/plum/docs /evs/lamps
+normal: cp /tmp/work/t.txt /evs/lamps/t.txt
+normal: cp /dev/null b.txt; wc -c b.txt
+normal: echo y | cp -i a.txt b.txt; cat b.txt
+normal: echo n | cp -i a.txt b.txt; echo $?; cat b.txt
+normal: cp a.txt{,.bak}
+normal: cp b.txt dir/ && cat dir/b.txt
+normal: mkdir -p out && cp -r src/* out/
+normal: for f in a b; do cp "$f.txt" "/tmp/work/$f.old"; done
+normal: cp -r dir /evs/lamps/ && rm -rf dir
+normal: cp -R /evs/lamps/parts/. docs
+normal: printf 'more\n' > /tmp/work/new; cp /tmp/work/new a.txt; cat a.txt
+normal: cp -rn /evs/lamps/. .; cat b.txt
+normal: cp -ru /evs/lamps/. /evs/plum; cat b.txt
+empty: cp empty.txt new.txt; wc -c new.txt
+empty: cp empty.txt b.txt; wc -c b.txt
+empty: cp -r /tmp/work/hollow /tmp/other
+empty: cp -r /tmp/work/hollow dir
+empty: cp -r /tmp/work/hollow/. dir
+error: cp
+error: cp a.txt
+error: cp missing.txt new.txt
+error: cp missing.txt a.txt dir
+error: cp a.txt missing.txt b.txt dir
+error: cp dir new
+error: cp dir a.txt /tmp/work/hollow
+error: cp a.txt missing/new.txt
+error: cp a.txt missing/
+error: cp a.txt b.txt long.txt
+error: cp a.txt b.txt missing
+error: cp a.txt b.txt missing/
+error: cp -r dir a.txt
+error: cp -r dir src a.txt
+error: cp -T a.txt dir
+error: cp -T dir a.txt long.txt
+error: cp a.txt /evs/new.txt
+error: cp -r dir /evs/new
+error: cp a.txt /evs
+error: cp a.txt ..
+error: cp a.txt /evs/keys/new.txt
+error: cp a.txt /evs/keys
+error: cp /evs/keys/x new.txt
+error: cp -r /evs/keys new
+error: cp a.txt a.txt
+error: cp a.txt ./a.txt
+error: cp a.txt /evs/plum
+error: cp dir/in.txt dir
+error: cp -r dir dir; echo $?; rm -r dir/dir
+error: cp -r dir dir/deep; echo $?; rm -r dir/deep/dir
+error: cp -r src src/pkg/new; echo $?; rm -r src/pkg/new
+error: cp a.txt dir/in.txt/new
+error: cp a.txt/ new.txt
+error: cp '' new.txt
+error: cp a.txt ''
+error: cp --no-such-option a.txt new.txt
+error: cp -y a.txt new.txt
+error: cp -t
+error: cp -t missing a.txt
+error: cp -t b.txt a.txt
+error: cp -t dir
+error: cp -t dir -T a.txt
+error: cp --update=nope a.txt b.txt
+error: cp --backup=nope a.txt b.txt
+error: cp --preserve=nope a.txt b.txt
+error: cp --reflink=nope a.txt b.txt
+error: cp --sparse=nope a.txt b.txt
+error: cp --parents src/pkg/add.go new.txt
+error: cp /evs/lamps/a.txt a.txt dir
+error: cp -ls a.txt /tmp/work/new
+error: cp a.txt "$(printf 'x%.0s' {1..300})"
+error: cp /tmp/work/hollow/* dir
+error: cp -r src /evs/keys
+error: cp -r src docs /evs
+error: cp a.txt b.txt /evs/keys
+error: cp -r src missing/new
+error: cp -r dir/in.txt/ new
+corner: cp -- -dash.txt new.txt
+corner: cp ./-dash.txt dir
+corner: cp -dash.txt new.txt
+corner: cp 'with space.txt' 'other name.txt'
+corner: cp 'a*b.txt' star.txt; cat star.txt
+corner: cp a*b.txt dir
+corner: cp *.txt dir
+corner: cp bin.dat new.dat; cmp bin.dat new.dat
+corner: cp noend.txt new.txt; cat new.txt
+corner: cp a.txt /tmp/work/link; cat /tmp/work/t.txt
+corner: cp a.txt /tmp/work/broken
+corner: cp -f a.txt /tmp/work/broken
+corner: cp --remove-destination a.txt /tmp/work/broken
+corner: cp a.txt /tmp/work/tree; cat dir/a.txt
+corner: cp a.txt /tmp/work/tree/new.txt
+corner: cp /tmp/work/link new.txt; cat new.txt
+corner: cp /tmp/work/broken new.txt
+corner: cp -r /tmp/work/broken /tmp/work/hollow
+corner: cp /tmp/work/tree/in.txt .
+corner: cp /tmp/work/tree new
+corner: cp -r /tmp/work/tree /tmp/work/hollow
+corner: cp -r /tmp/work/tree/ /tmp/work/hollow
+corner: cp -r /tmp/work/tree/. new
+corner: cp -r /tmp/work/tree new
+differs: EVS keeps no links, symbolic or hard
+corner: ln -s /evs/plum/a.txt /tmp/work/self; cp a.txt /tmp/work/self
+corner: ln -s /evs/plum/a.txt /tmp/work/self; cp /tmp/work/self a.txt
+corner: cp -r /evs/plum/. /evs/lamps; cat /evs/lamps/b.txt
+corner: cp -r . /tmp/all; ls -A /tmp/all | wc -l
+corner: cp -r dir/* /tmp/work/hollow
+corner: cp a.txt b.txt a.txt dir
+corner: cp - new.txt
+corner: echo hi > -; cp - new.txt; cat new.txt
+corner: echo typed | cp /dev/stdin new.txt; cat new.txt
+corner: cp a.txt new.txt/
+corner: cp -r src new/
+corner: cp -r a.txt new.txt
+corner: cp -r src/pkg src/main.go dir
+corner: cp -rf src copy; cp -rf src copy
+corner: mkdir copy; cp -r src copy; cp -r src/* copy
+corner: cp a.txt b.txt dir 'missing one' 2>&1
+corner: cp a.txt b.txt /tmp/work/link
+corner: cp --strip-trailing-slashes /tmp/work/tree/ /tmp/work/hollow
+corner: cp -r --no-target-directory /tmp/work/hollow dir
+corner: mkdir x; echo in > x/dir; cp -r dir x
+corner: cp -u missing.txt b.txt
+corner: cp -u a.txt new.txt
+corner: chmod 755 a.txt; cp a.txt new.txt; test -x new.txt && echo runs
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 000 a.txt; cp a.txt new.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: cp -r /evs/lamps /evs/plum
+corner: cp -r /evs /tmp/evs
+corner: cp -r /evs/plum/dir /evs/plum/src /evs/lamps && ls -R /evs/lamps
+corner: cp -r docs/ /tmp/work/tree/
+corner: cp a.txt /tmp/work/hollow/../new.txt
+corner: cp empty.txt a.txt b.txt; echo $?
+corner: cp -r /tmp/work/. .; ls -F hollow link
+differs: EVS keeps no links, symbolic or hard
+corner: cp -rL /tmp/work new; echo $?
+corner: cd /tmp/work; cp /evs/plum/tree/../a.txt q; cp tree/../a.txt q; echo $?; mv q tree/../q; echo $?; ls -d /evs/plum/q; mkdir tree/../made; rm -r /evs/plum/made /evs/plum/q; cat tree/../b.txt
+corner: cd /tmp/work; ln t.txt h; cp -a h t.txt hollow; stat -c '%h %n' hollow/h hollow/t.txt; cp h t.txt; echo $?; mv h t.txt; echo $?; ls
+corner: cd /tmp/work; cp -r tree new; readlink new; cp -rL tree new2; ls new2; cp link l2; stat -c %F l2; cp -P link l3; stat -c %N l3; cp broken x; echo $?; cp t.txt broken; echo $?; rm -r new new2 l2 l3
+corner: cd /tmp/work; umask 077; cp /evs/plum/a.txt x; stat -c %a x; chmod 750 x; cp x y; stat -c %a y; cp -p x z; stat -c %a z; cp --no-preserve=mode -a x w; stat -c %a w; rm x y z w
+
+## mv
+normal: mv a.txt new.txt
+normal: mv a.txt b.txt; cat b.txt
+normal: mv a.txt dir
+normal: mv a.txt b.txt dir/
+normal: mv dir/in.txt .
+normal: mv dir folder
+normal: mv dir src
+normal: mv dir/deep .
+normal: mv logs/*.log docs
+normal: mv a.txt /evs/lamps/new.txt
+normal: mv a.txt /evs/lamps; cat /evs/lamps/a.txt
+normal: mv dir /evs/lamps
+normal: mv src /evs/lamps/parts/code
+normal: mv /evs/lamps/parts docs/parts
+normal: mv /tmp/work/t.txt .
+normal: mv logs /tmp/work/hollow
+normal: mv a.txt dir /tmp
+normal: mv -v a.txt new.txt
+normal: mv -v a.txt b.txt dir
+normal: mv -v dir folder
+normal: mv -t dir a.txt b.txt
+normal: mv --target-directory=/evs/lamps a.txt b.txt
+normal: mv -T dir folder
+normal: mv -n a.txt b.txt; echo $?
+normal: mv -n a.txt new.txt
+normal: mv -u a.txt b.txt; cat b.txt
+normal: mv -u b.txt a.txt; echo $?
+normal: mv --update=none a.txt b.txt; echo $?
+normal: mv --update=none-fail a.txt b.txt; echo $?
+normal: mv -f a.txt b.txt; cat b.txt
+normal: mv -b a.txt b.txt
+normal: mv --backup=numbered a.txt b.txt; mv --backup=numbered noend.txt b.txt; ls b.txt*
+normal: mv -bS .bak a.txt b.txt
+normal: mv --exchange a.txt b.txt; cat a.txt
+normal: mv --no-copy a.txt new.txt
+normal: mv a.txt new.txt; stat -c %y new.txt
+normal: mv a.txt /evs/lamps/new.txt; stat -c %y /evs/lamps/new.txt
+normal: mv a.txt /tmp/work/new.txt; stat -c %y /tmp/work/new.txt
+normal: echo y | mv -i a.txt b.txt; cat b.txt
+normal: echo n | mv -i a.txt b.txt; echo $?
+normal: mv b.txt{,.old}
+normal: mv a.txt /tmp/work/x; mv b.txt a.txt; mv /tmp/work/x b.txt; cat a.txt b.txt
+normal: new=$(mktemp); sed 's/one/ONE/' b.txt > "$new" && mv "$new" b.txt; cat b.txt
+normal: mv src docs /evs/lamps && ls -F /evs/lamps
+normal: mkdir -p old && mv [a-c]*.txt old/ && ls old
+normal: mv dir/deep/d.txt /evs/lamps/parts/
+normal: mv /evs/lamps/b.txt b.txt; cat b.txt
+empty: mv empty.txt new.txt
+empty: mv empty.txt b.txt; wc -c b.txt
+empty: mv /tmp/work/hollow /tmp/other
+empty: mv /tmp/work/hollow dir
+empty: mkdir none; mv none dir/none; ls dir
+error: mv
+error: mv a.txt
+error: mv missing.txt new.txt
+error: mv missing.txt a.txt dir
+error: mv a.txt missing/new.txt
+error: mv a.txt missing/
+error: mv dir missing/new
+error: mv a.txt b.txt long.txt
+error: mv a.txt b.txt missing
+error: mv a.txt /evs/new.txt
+error: mv dir /evs/new
+error: mv a.txt /evs
+error: mv a.txt ..
+error: mv /evs/plum /tmp/work/new
+error: mv /evs/plum /evs/lamps
+error: mv /evs/plum /evs/other
+error: mv /evs/keys /tmp/work/new
+error: mv a.txt /evs/keys
+error: mv a.txt /evs/keys/new.txt
+error: mv /evs/keys/x new.txt
+error: mv a.txt a.txt
+error: mv a.txt ./a.txt
+error: mv a.txt .
+error: mv dir dir
+error: mv dir dir/deep
+error: mv dir dir/deep/new
+error: mv dir a.txt
+error: mv -T a.txt dir
+error: mv -T dir src
+error: mkdir x x/dir; echo in > x/dir/y; mv dir x
+error: mkdir x; echo in > x/dir; mv dir x
+error: mkdir -p x/a.txt; mv a.txt x
+error: mv . new
+error: mv .. new
+error: mv dir/. new
+error: mv a.txt/ new.txt
+error: mv '' new.txt
+error: mv a.txt ''
+error: mv --no-such-option a.txt new.txt
+error: mv -r dir new
+error: mv -t
+error: mv -t missing a.txt
+error: mv -t b.txt a.txt
+error: mv -t dir
+error: mv --update=nope a.txt b.txt
+error: mv --backup=nope a.txt b.txt
+error: mv /evs/lamps/a.txt a.txt dir
+error: mv a.txt b.txt /evs
+error: mv src docs /evs/keys
+error: mv /evs/lamps/parts /evs/parts
+error: mv dir/in.txt dir/deep/d.txt missing
+error: mv a.txt dir/in.txt/new
+corner: mv -- -dash.txt new.txt
+corner: mv ./-dash.txt dir
+corner: mv 'with space.txt' 'other name.txt'
+corner: mv 'a*b.txt' star.txt
+corner: mv *.json dir
+corner: mv a.txt new.txt/
+corner: mv dir/ folder/
+corner: mv dir folder/
+corner: mv a.txt dir/new.txt; mv dir/new.txt a.txt; cat a.txt
+corner: mv dir/* dir/.hid .; ls -A dir
+corner: mv dir/in.txt dir/.hid dir/deep; mv dir/deep/* .; ls -A dir
+corner: mv dir/deep/d.txt .; ls -A dir; ls dir/deep
+corner: mv /tmp/work/link /tmp/work/hollow; cat /tmp/work/hollow/link
+corner: mv /tmp/work/link new
+differs: EVS keeps no links, symbolic or hard
+corner: mv /tmp/work/broken /tmp/work/hollow
+corner: mv /tmp/work/tree /tmp/work/moved; ls /tmp/work/moved
+corner: mv /tmp/work/tree/ /tmp/work/moved
+corner: mv /tmp/work/tree/in.txt /tmp/work
+corner: mv a.txt /tmp/work/tree; ls dir
+corner: mv a.txt /tmp/work/link; cat /tmp/work/t.txt /tmp/work/link
+corner: mv a.txt /tmp/work/broken
+corner: mv -T a.txt /tmp/work/tree
+corner: mv src /tmp/work/tree
+corner: mv dir /tmp/work/tree
+corner: ln -s /evs/plum/a.txt /tmp/work/self; mv a.txt /tmp/work/self; cat /tmp/work/self
+corner: ln -s /evs/plum/a.txt /tmp/work/self; mv /tmp/work/self a.txt
+corner: mv a.txt b.txt a.txt dir
+corner: mv a.txt missing.txt b.txt dir
+corner: mv dir/in.txt/ new
+corner: mv -nf a.txt b.txt; mv -fn noend.txt b.txt; cat b.txt
+corner: mv -v a.txt /tmp/work/new.txt
+corner: mv -v src /evs/lamps | sort
+corner: mv --strip-trailing-slashes /tmp/work/tree/ /tmp/work/moved
+corner: mkdir x x/dir; mv dir x
+corner: mkdir empty; mv -T dir empty
+corner: mkdir empty; mv empty /evs/lamps
+corner: mv bin.dat /evs/lamps; od -c /evs/lamps/bin.dat
+corner: for f in logs/*.log; do mv "$f" "${f%.log}.old"; done; ls logs
+corner: cd dir; mv ../a.txt .; mv in.txt ..; ls
+corner: mv /evs/lamps/* /tmp/work; ls -A /evs/lamps
+corner: mv /tmp/work /evs/plum/work
+differs: EVS keeps no links, symbolic or hard
+corner: mv /tmp/work/hollow /tmp/work/link /evs/lamps; ls -F /evs/lamps
+differs: EVS keeps no links, symbolic or hard
+corner: mv logs /evs/lamps; mv /evs/lamps/logs .; ls logs
+corner: mv src/pkg/add.go .; ls -A src src/pkg
+corner: mv -n a.txt b.txt dir; mv -n /evs/lamps/a.txt dir; cat dir/a.txt
+corner: mv dir/deep/d.txt dir; rmdir dir/deep; ls dir
+corner: cd /tmp/work; ln -s t.txt l; mv l hollow; readlink hollow/l; ln t.txt h; mv h t.txt; echo $?; ls; rm hollow/l; mv hollow tree; echo $?; ls /evs/plum/dir; mv tree/hollow .; mv broken b2; readlink b2
+corner: mkdir e; mv -T src e; ls e; mv -T e docs; echo $?; mv e e/x; echo $?; mv a.txt b.txt/; echo $?; mv a.txt nofolder/; echo $?; mv a.txt b.txt words.txt; echo $?; mv -t docs a.txt; ls docs
+
+## rm
+normal: rm a.txt
+normal: rm a.txt b.txt
+normal: rm -r dir
+normal: rm -R dir
+normal: rm -rf dir logs a.txt
+normal: rm logs/*.log
+normal: rm -v a.txt b.txt
+normal: rm -rv src/pkg
+normal: rm -rv src | sort
+normal: rm -rv dir | sort
+normal: rm -f a.txt
+normal: rm -d /tmp/work/hollow
+normal: rm -dv /tmp/work/hollow
+normal: rm --recursive --force docs
+normal: rm /evs/lamps/a.txt /tmp/work/t.txt dir/in.txt
+normal: echo y | rm -i a.txt
+normal: echo n | rm -i a.txt; echo $?
+normal: printf 'y\ny\ny\ny\n' | rm -ri src/pkg
+normal: printf 'y\nn\n' | rm -i a.txt b.txt
+normal: echo y | rm -I a.txt b.txt long.txt noend.txt
+normal: echo n | rm -Ir dir
+normal: rm --interactive=never a.txt
+normal: echo y | rm --interactive=always a.txt
+normal: rm --one-file-system -r src
+normal: rm --preserve-root -r src
+normal: rm -rf out; mkdir out; ls -d out
+normal: rm -f logs/*.log && rmdir logs
+normal: rm dir/in.txt dir/.hid dir/deep/d.txt; ls -A dir
+normal: rm -rf /evs/lamps/parts /tmp/work/hollow
+normal: rm -rf -- dir
+empty: rm -f
+empty: rm -rf
+empty: rm -f missing.txt
+empty: rm -rf missing nowhere/x
+empty: rm empty.txt
+empty: rm -r /tmp/work/hollow
+empty: rm -rf /tmp/work/hollow/*
+empty: nothing=; rm -f $nothing
+empty: rm -f ''
+empty: rm -f a.txt/x
+error: rm
+error: rm -r
+error: rm missing.txt
+error: rm a.txt missing.txt b.txt
+error: rm dir
+error: rm -f dir
+error: rm dir a.txt
+error: rm -d dir
+error: rm /evs/plum
+error: rm -d /evs/plum
+error: rm /evs/keys
+error: rm -r /evs/keys
+error: rm -rf /evs/keys
+error: rm -f /evs/keys/x
+error: rm /evs/keys/x
+error: rm .
+error: rm -r .
+error: rm -rf ..
+error: rm -r dir/.
+error: rm -rf dir/..
+error: rm -r /
+error: rm -rf /
+error: rm ''
+error: rm a.txt/
+error: rm a.txt/x
+error: rm --no-such-option a.txt
+error: rm -y a.txt
+error: rm --interactive=nope a.txt
+error: rm *.nope
+corner: rm -- -dash.txt
+corner: rm ./-dash.txt
+corner: rm -dash.txt
+corner: rm *.txt; ls
+corner: rm 'a*b.txt'; ls a*
+corner: rm a*b.txt
+corner: rm 'with space.txt'
+corner: rm with space.txt
+corner: rm /tmp/work/link; cat /tmp/work/t.txt
+corner: rm /tmp/work/broken
+corner: rm /tmp/work/tree; ls dir
+corner: rm -r /tmp/work/tree; ls dir
+corner: rm -r /tmp/work/tree/
+corner: rm -rf /tmp/work/tree/*; ls -A dir
+corner: rm /tmp/work/tree/in.txt; ls dir
+corner: rm -rf /tmp/work; ls dir /tmp
+corner: rm a.txt a.txt
+corner: rm -rf dir/deep dir/deep dir
+corner: rm dir/deep/d.txt; ls -A dir; ls dir/deep
+corner: rm src/pkg/add.go; rmdir src/pkg; ls src
+corner: rm -rf dir/*; ls -A dir
+corner: rm -rf dir/* dir/.hid; ls -A dir; test -d dir && echo there
+corner: rm -rf /evs/plum 2>&1; ls -A
+differs: a script can't remove a repository, and its files are left as they are
+corner: rm -rf /evs/lamps; ls -A /evs/lamps
+differs: a script can't remove a repository, and its files are left as they are
+corner: rm -rf /evs/plum/*; ls -A
+corner: rm -rf /evs/*/a.txt; ls /evs
+corner: rm -fr dir missing a.txt
+corner: rm -if missing.txt
+corner: rm -fi missing.txt
+corner: echo | rm -i a.txt; ls a.txt
+corner: rm -i a.txt < /dev/null; ls a.txt
+corner: yes | rm -ri dir > /dev/null 2>&1; ls dir
+corner: chmod 444 a.txt; rm -f a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: rm -r dir a.txt/x src
+corner: cd dir; rm -rf ../dir/deep; ls -A
+corner: cat < a.txt; rm a.txt; cat a.txt
+corner: touch -- -rf; rm *; ls
+corner: rm -rf /tmp/*; ls -A /tmp
+corner: rm -rf /evs 2>&1 | sort; ls /evs
+differs: a script can't remove a repository, and its files are left as they are
+corner: rm -rf dir/deep/; ls -A dir
+corner: rm -r link /tmp/work/link; ls /tmp/work
+corner: rm -rf /evs/lamps/* /tmp/work/*; ls /evs/lamps /tmp/work
+corner: cd dir/deep; rm d.txt; ls -A; cd ..; rmdir deep; ls -A
+corner: rm -r .; echo $?; rm -rf src/..; echo $?; rm -r /; echo $?; rm ''; echo $?; rm -rf ''; echo $?; rm words.txt/; echo $?; yes | rm -ri src > /dev/null 2>&1; ls src; rm -d docs; echo $?
+corner: rm -r dir; ls dir; mkdir dir; echo new > dir/in.txt; ls dir; rm -r dir; ls -d dir
+
+## rmdir
+normal: rmdir /tmp/work/hollow
+normal: mkdir new; rmdir new
+normal: mkdir one two; rmdir one two
+normal: mkdir -p x/y/z; rmdir -p x/y/z
+normal: mkdir -p x/y/z; rmdir --parents --verbose x/y/z
+normal: mkdir new; rmdir -v new
+normal: mkdir -p x/y; rmdir x/y x
+empty: rmdir --ignore-fail-on-non-empty dir; echo $?
+empty: mkdir -p x/y; echo in > x/f; rmdir -p --ignore-fail-on-non-empty x/y; echo $?; ls x
+error: rmdir
+error: rmdir missing
+error: rmdir a.txt
+error: rmdir dir
+error: rmdir dir logs
+error: mkdir -p x/y; echo in > x/f; rmdir -p x/y
+error: rmdir /evs/plum
+error: rmdir /evs/keys
+error: rmdir /evs/keys/x
+error: rmdir --ignore-fail-on-non-empty missing
+error: rmdir ''
+error: rmdir .
+error: rmdir --no-such-option dir
+error: rmdir -r dir
+error: mkdir one two; rmdir one missing two
+corner: mkdir new; rmdir new/
+corner: mkdir 'two words' ./-d; rmdir 'two words' -- -d
+corner: rmdir /tmp/work/tree
+corner: rmdir /tmp/work/tree/
+corner: ln -s hollow /tmp/work/way; rmdir /tmp/work/way
+corner: ln -s hollow /tmp/work/way; rmdir /tmp/work/way/
+corner: rm dir/deep/d.txt; rmdir dir/deep; ls -A dir
+corner: rm logs/*; rmdir logs; ls
+corner: mkdir new; cd new; rmdir ../new; echo $?
+corner: mkdir -p x/y; rmdir -p ./x/y
+corner: mkdir -p x/y; rmdir x/y/../y; ls x
+corner: mkdir -p a/d/e; rmdir -v a/d/e; rmdir a.txt; echo $?; mkdir x y; rmdir x/ y/; mkdir z; rmdir z/.; echo $?; rmdir z/..; echo $?; rmdir --ignore-fail-on-non-empty dir; echo $?; rmdir -p a/d; echo $?; rmdir z; ls -d a z
+corner: mkdir x; echo 1 > x/f; rm x/f; ls -A x; rmdir x; ls x; mkdir x; echo 2 > x/g; cat x/*
+
+## mkdir
+normal: mkdir new
+normal: mkdir one two three
+normal: mkdir dir/new
+normal: mkdir -p x/y/z
+normal: mkdir --parents x/y x/z
+normal: mkdir -v new
+normal: mkdir -pv x/y/z
+normal: mkdir -pv dir/new/more
+normal: mkdir -p out/{src,docs}/v{1,2}
+normal: mkdir /tmp/new /evs/lamps/new
+normal: mkdir -m 755 new; stat -c %a new
+normal: mkdir -m 700 /tmp/new; stat -c %a /tmp/new
+normal: mkdir -p -m 700 /tmp/new/more; stat -c %a /tmp/new /tmp/new/more
+normal: mkdir --mode=u=rwx,go= /tmp/new; stat -c %a /tmp/new
+normal: mkdir new; echo in > new/f; cat new/f
+empty: mkdir new; ls -A new
+empty: mkdir -p dir; echo $?
+empty: mkdir new; echo new/*
+error: mkdir
+error: mkdir -p
+error: mkdir ''
+error: mkdir dir
+error: mkdir a.txt
+error: mkdir missing/new
+error: mkdir a.txt/new
+error: mkdir -p a.txt
+error: mkdir -p a.txt/new
+error: mkdir /evs/new
+error: mkdir -p /evs/new/more
+error: mkdir /evs/keys/new
+error: mkdir -p /evs/keys/new
+error: mkdir -p /evs/keys/new/more
+error: mkdir /evs/keys
+error: mkdir -m zz new
+error: mkdir -m
+error: mkdir -m 999 new
+error: mkdir --no-such-option new
+error: mkdir -x new
+error: mkdir one dir two
+error: mkdir "$(printf 'x%.0s' {1..300})"
+corner: mkdir new new
+corner: mkdir new/
+corner: mkdir -p new/ dir/ /
+corner: mkdir -p /evs/plum /evs
+corner: mkdir -p x//y///z
+corner: mkdir -p x/../y
+corner: mkdir -p ./x/./y
+corner: mkdir 'two words' ./-d
+corner: mkdir -- -d
+corner: mkdir two words
+corner: mkdir /tmp/work/broken
+corner: mkdir -p /tmp/work/broken
+corner: mkdir /tmp/work/tree/new; ls dir
+corner: mkdir -p /tmp/work/tree
+corner: mkdir .
+corner: mkdir -p . ..
+corner: mkdir /
+corner: mkdir new new/more; ls new
+corner: mkdir "$(printf 'new\nline')"
+corner: mkdir -p x/y; mkdir -pv x/y/z
+corner: mkdir "it's"; mkdir "it's"
+corner: umask 077; mkdir /tmp/new; stat -c %a /tmp/new
+
+## mkfifo
+normal: mkfifo /tmp/work/pipe; test -p /tmp/work/pipe && echo pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+normal: mkfifo -m 600 /tmp/work/pipe; stat -c '%a %F' /tmp/work/pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+normal: mkfifo /tmp/work/pipe; echo through > /tmp/work/pipe & sleep 1; cat /tmp/work/pipe; rm /tmp/work/pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+normal: mkfifo one two; ls -F one two; rm one two
+differs: there are no named pipes here, since a script's commands all run inside one program
+error: mkfifo
+error: mkfifo a.txt
+error: mkfifo missing/pipe
+error: mkfifo /evs/pipe
+error: mkfifo /evs/keys/pipe
+error: mkfifo -m zz pipe
+error: mkfifo --no-such-option pipe
+error: mkfifo -m
+error: mkfifo ''
+corner: mkfifo ./-p 'two words'; rm ./-p 'two words'
+differs: there are no named pipes here, since a script's commands all run inside one program
+corner: mkfifo pipe; mkfifo pipe; rm pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+corner: mkfifo a.txt pipe; rm pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+corner: mkfifo /tmp/work/broken
+none: empty; it has no input, and without a name it is a mistake
+
+## mknod
+normal: mknod /tmp/work/pipe p; test -p /tmp/work/pipe && echo pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+normal: mknod -m 600 /tmp/work/pipe p; stat -c '%a %F' /tmp/work/pipe
+differs: there are no named pipes here, since a script's commands all run inside one program
+error: mknod
+error: mknod x
+error: mknod x p 1 3
+error: mknod x c
+error: mknod x c 1
+error: mknod x c 1 3
+error: mknod x b 7 0
+error: mknod x z
+error: mknod x c one 3
+error: mknod a.txt p
+error: mknod missing/x p
+error: mknod /evs/x p
+error: mknod --no-such-option x p
+error: mknod -m zz x p
+corner: mknod x p extra
+corner: mknod ./-x p; rm ./-x
+differs: there are no named pipes here, since a script's commands all run inside one program
+corner: mknod x u 1 3
+none: empty; it has no input, and without a name it is a mistake
+
+## ln
+normal: ln -s t.txt /tmp/work/new; cat /tmp/work/new
+normal: ln -s /evs/plum/a.txt /tmp/work/new; cat /tmp/work/new
+normal: ln -s /evs/plum/src /tmp/work/code; ls /tmp/work/code
+normal: cd /tmp/work; ln -s hollow way; ls -d way; touch way/f; ls hollow
+normal: ln -sf /evs/plum/b.txt /tmp/work/link; cat /tmp/work/link
+normal: ln -sfn /evs/plum/src /tmp/work/tree; ls /tmp/work/tree
+normal: ln -sfT /evs/plum/src /tmp/work/tree; ls /tmp/work/tree
+normal: ln -sr dir/in.txt /tmp/work/new; readlink /tmp/work/new; cat /tmp/work/new
+normal: ln -s --relative /tmp/work/t.txt /tmp/work/hollow/up; readlink /tmp/work/hollow/up
+normal: ln -sv /evs/plum/a.txt /tmp/work/new
+normal: ln -sv /evs/plum/a.txt /evs/plum/b.txt /tmp/work/hollow
+normal: ln -st /tmp/work/hollow /evs/plum/a.txt /evs/plum/b.txt
+normal: ln -s --target-directory=/tmp/work/hollow /evs/plum/a.txt
+normal: cd /tmp/work/hollow; ln -s ../t.txt; cat t.txt
+normal: cd /tmp/work; ln t.txt hard; echo more >> t.txt; cat hard
+normal: cd /tmp/work; ln -v t.txt hard; stat -c %h t.txt
+normal: ln a.txt new.txt; cat new.txt
+differs: EVS keeps no links, symbolic or hard
+normal: ln -f a.txt b.txt; cat b.txt
+differs: EVS keeps no links, symbolic or hard
+normal: ln -s a.txt new.txt; cat new.txt
+differs: EVS keeps no links, symbolic or hard
+normal: ln -s dir folder; ls folder
+differs: EVS keeps no links, symbolic or hard
+normal: cd /tmp/work; ln -sb broken link; ls; readlink link
+normal: cd /tmp/work; ln -s -S .old broken link; ls
+normal: cd /tmp/work; ln -s --backup=numbered broken link; ls
+normal: cd /tmp/work; echo y | ln -si broken link; readlink link
+normal: cd /tmp/work; echo n | ln -si broken link; echo $?; readlink link
+normal: mkdir /tmp/v1 /tmp/v2; ln -s v1 /tmp/now; ln -sfn v2 /tmp/now; readlink /tmp/now; ls -F /tmp
+normal: cd /tmp/work; ln t.txt h; stat -c '%h %n' t.txt h; echo more >> h; cat t.txt; rm t.txt; stat -c %h h; cat h
+empty: ln -s /tmp/work/hollow /tmp/work/none; ls /tmp/work/none
+empty: cd /tmp/work; touch none; ln -s none way; cat way
+error: ln
+error: ln -s
+error: ln missing.txt new.txt
+error: ln dir /tmp/work/new
+error: ln a.txt b.txt
+error: ln -s /evs/plum/a.txt /tmp/work/t.txt
+error: ln -s /evs/plum/a.txt /tmp/work/link
+error: ln -s '' /tmp/work/new
+error: ln -s a.txt /tmp/work/missing/new
+error: ln -s a.txt b.txt /tmp/work/t.txt
+error: ln -s a.txt b.txt /tmp/work/missing
+error: ln -s /evs/plum/a.txt /evs/new
+error: ln -s a.txt /evs/keys/new
+error: ln -s a.txt
+error: cd /tmp/work; ln -s t.txt t.txt
+error: cd /tmp/work; ln -sf t.txt t.txt
+error: ln -s -t
+error: ln -s -t /tmp/work/missing a.txt
+error: ln -s -t a.txt b.txt
+error: ln --no-such-option a.txt new
+error: ln -r a.txt /tmp/work/new
+error: ln -sfT a.txt /tmp/work/hollow
+corner: ln -s nowhere /tmp/work/new; cat /tmp/work/new
+corner: cd /tmp/work; ln -s two one; ln -s one two; cat one; ls
+corner: cd /tmp/work; ln -s 'with space' 'new link'; readlink 'new link'
+corner: cd /tmp/work; ln -s -- -t new; readlink new
+corner: cd /tmp/work; ln -s t.txt ./-new; cat ./-new
+corner: ln -sf /evs/plum/src /tmp/work/tree; ls /tmp/work/tree/
+differs: EVS keeps no links, symbolic or hard
+corner: ln -s /evs/plum/src/ /tmp/work/code; readlink /tmp/work/code; ls /tmp/work/code
+corner: ln -s /evs/plum/a.txt /tmp/work/hollow; ls -F /tmp/work/hollow
+corner: ln -s . /tmp/work/self; ls /tmp/work/self/self/t.txt
+corner: cd /tmp/work; ln -sr t.txt hollow; readlink hollow/t.txt
+corner: cd /tmp/work; ln -sr . here; readlink here
+corner: cd /tmp/work; ln -srf nowhere/more broken; readlink broken
+corner: cd /tmp/work; ln link hard; ls -F
+corner: cd /tmp/work; ln -L link hard; ls -F
+corner: cd /tmp/work; ln -P link hard; ls -F
+corner: cd /tmp/work; ln -sf nowhere hollow; ls hollow
+corner: ln -s a.txt b.txt a.txt /tmp/work/hollow
+corner: ln -s a.txt /tmp/work/new/
+corner: cd /tmp/work; ln -sv t.txt "it's"
+corner: ln -sf a.txt dir
+differs: EVS keeps no links, symbolic or hard
+corner: cd /tmp/work; ln t.txt h; ln t.txt h; echo $?; ln -f t.txt h; echo $?; ln t.txt; echo $?; ln hollow d; echo $?; ln -L link hl; stat -c %h hl; ln -P link hl2; stat -c %F hl2; ln nofile x; echo $?
+
+## link
+normal: cd /tmp/work; link t.txt hard; echo more >> hard; cat t.txt
+normal: link a.txt new.txt; cat new.txt
+differs: EVS keeps no links, symbolic or hard
+empty: link empty.txt new.txt; wc -c new.txt
+differs: EVS keeps no links, symbolic or hard
+error: link
+error: link a.txt
+error: link a.txt new.txt more.txt
+error: link missing.txt new.txt
+error: link a.txt b.txt
+error: link dir new
+error: link a.txt missing/new.txt
+error: link a.txt /evs/new.txt
+error: link --no-such-option a.txt new.txt
+error: link /evs/keys/x new.txt
+corner: link -- -dash.txt new.txt
+differs: EVS keeps no links, symbolic or hard
+corner: link 'with space.txt' 'other name.txt'
+differs: EVS keeps no links, symbolic or hard
+corner: cd /tmp/work; link link hard; ls -F
+corner: cd /tmp/work; link t.txt broken
+
+## unlink
+normal: unlink a.txt
+normal: unlink /tmp/work/link; cat /tmp/work/t.txt
+normal: unlink /evs/lamps/parts/list.txt
+empty: unlink empty.txt
+error: unlink
+error: unlink a.txt b.txt
+error: unlink missing.txt
+error: unlink dir
+error: unlink /tmp/work/hollow
+error: unlink /evs/keys/x
+error: unlink /evs/keys
+error: unlink /evs/plum
+error: unlink ''
+error: unlink -f a.txt
+error: unlink --no-such-option
+error: unlink a.txt/
+corner: unlink -- -dash.txt
+corner: unlink 'with space.txt'
+corner: unlink 'a*b.txt'; ls a*
+corner: unlink /tmp/work/tree; ls dir
+corner: unlink /tmp/work/tree/
+corner: unlink /tmp/work/broken
+corner: unlink dir/deep/d.txt; ls -A dir
+
+## install
+normal: install a.txt new.txt; cat new.txt; stat -c %a new.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: install -m 644 a.txt new.txt; stat -c %a new.txt
+normal: install -m 755 src/main.go /tmp/work/main; test -x /tmp/work/main && echo runs
+normal: install -d x/y z
+normal: install -dv x/y
+normal: install -D a.txt x/y/new.txt
+normal: install -Dm644 a.txt /tmp/work/usr/share/a.txt; stat -c %a /tmp/work/usr/share/a.txt
+normal: install -Dv a.txt x/y/new.txt
+normal: install a.txt b.txt dir
+normal: install -t dir a.txt b.txt
+normal: install -Dt x/y a.txt b.txt
+normal: install -v a.txt new.txt
+normal: install -v a.txt b.txt dir
+normal: install -p a.txt new.txt; stat -c %y new.txt
+normal: install --preserve-timestamps --mode=600 a.txt /tmp/work/new; stat -c '%a %y' /tmp/work/new
+normal: install a.txt b.txt; cat b.txt
+normal: install -T a.txt new.txt
+normal: install -b a.txt b.txt; cat b.txt~
+normal: install -b -S .old a.txt b.txt; ls b.txt*
+normal: install -C a.txt new.txt; install -Cv a.txt new.txt
+normal: install --directory --mode=700 /tmp/work/new; stat -c %a /tmp/work/new
+empty: install empty.txt new.txt; wc -c new.txt
+empty: install /dev/null new.txt; wc -c new.txt
+empty: install -d dir; echo $?
+error: install
+error: install a.txt
+error: install -d
+error: install missing.txt new.txt
+error: install missing.txt a.txt dir
+error: install dir new
+error: install dir a.txt /tmp/work/hollow
+error: install a.txt missing/new.txt
+error: install a.txt b.txt missing
+error: install a.txt b.txt long.txt
+error: install -t missing a.txt
+error: install -d a.txt
+error: install -d a.txt/x
+error: install -d /evs/new
+error: install a.txt /evs/new.txt
+error: install a.txt /evs/keys/new.txt
+error: install a.txt a.txt
+error: install -m zz a.txt new.txt
+error: install -m
+error: install --no-such-option a.txt new.txt
+error: install -T a.txt dir
+error: install -D a.txt /evs/new/x.txt
+error: install -o nosuch a.txt new.txt
+error: install -r src new
+corner: install -- -dash.txt new.txt
+corner: install 'with space.txt' 'other name.txt'
+corner: install /tmp/work/link new.txt; cat new.txt
+corner: install a.txt /tmp/work/link; ls -F /tmp/work; cat /tmp/work/t.txt
+corner: install -D a.txt new.txt
+corner: install -Dv a.txt dir/deep/more/new.txt
+corner: install -d 'two words' ./-d
+corner: install -d -m 755 x/y; stat -c %a x x/y
+corner: install a.txt b.txt a.txt dir
+corner: install -o user -g user a.txt new.txt
+corner: install a.txt new.txt/
+
+## touch
+normal: touch new.txt; wc -c new.txt
+normal: touch one two dir/three
+normal: touch a.txt; cat a.txt
+normal: touch a.txt; test a.txt -nt b.txt && echo newer
+normal: touch -d '2026-03-01 12:30' a.txt; stat -c %y a.txt
+normal: touch -d 2026-03-01 new.txt; stat -c %y new.txt
+normal: touch --date='2026-03-01 12:30:45' a.txt b.txt; stat -c '%n %y' a.txt b.txt
+normal: touch -d 2026-03-01T04:05:06Z a.txt; stat -c %y a.txt
+normal: touch -d '2026-03-01 04:05:06 +0200' a.txt; stat -c %y a.txt
+normal: touch -d '2026-03-01T04:05:06.123456789Z' a.txt; stat -c %y a.txt
+normal: touch -d @86400 a.txt; stat -c %y a.txt
+normal: touch -d @1700000000.5 a.txt; stat -c %Y a.txt
+normal: touch -d '1 Mar 2026 5pm' a.txt; stat -c %y a.txt
+normal: touch -d 'Mar 1 2026 17:05' a.txt; stat -c %y a.txt
+normal: touch -d 'Sun, 01 Mar 2026 04:05:06 +0000' a.txt; stat -c %y a.txt
+normal: touch -d '2026-03-01 3 days ago' a.txt; stat -c %y a.txt
+normal: touch -d '2026-01-31 +1 month' a.txt; stat -c %y a.txt
+normal: touch -d '2026-03-01 12:00 2 hours ago' a.txt; stat -c %y a.txt
+normal: touch -t 202603011230 a.txt; stat -c %y a.txt
+normal: touch -t 202603011230.45 a.txt; stat -c %y a.txt
+normal: touch -t 2603011230 a.txt; stat -c %y a.txt
+normal: touch -r a.txt b.txt; stat -c %y b.txt
+normal: touch --reference=a.txt new.txt; stat -c %y new.txt
+normal: touch -r a.txt -d '-1 day' b.txt; stat -c %y b.txt
+normal: touch -m -d 2026-03-01 a.txt; stat -c %y a.txt
+normal: touch -a -d 2026-03-01 a.txt; stat -c %y a.txt
+normal: touch -am -d 2026-03-01 a.txt; stat -c %y a.txt
+normal: touch --time=modify -d 2026-03-01 a.txt; stat -c %y a.txt
+normal: touch --time=access -d 2026-03-01 a.txt; stat -c %y a.txt
+normal: touch -c a.txt missing.txt; echo $?
+normal: touch /evs/lamps/new.txt /tmp/work/new.txt
+normal: touch {1..5}.log
+normal: touch -d 2026-03-01 dir; stat -c %y dir
+normal: for day in '2026-03-01 +1 day' 'Mar 1 2026' '2026/3/1 5pm' '2026-03-01T12:30:45.123456789Z' '2026-03-01 12:30:45 +0530' '@1700000000.5' 'Sun, 01 Mar 2026 12:00:00 +0000'; do touch -d "$day" a.txt; stat -c %y a.txt; done
+empty: touch -c missing.txt
+empty: touch --no-create missing.txt nowhere.txt; echo $?
+empty: touch empty.txt; wc -c empty.txt
+empty: touch new.txt; cat new.txt
+empty: touch -c missing/new.txt
+error: touch
+error: touch -c
+error: touch missing/new.txt
+error: touch a.txt/new
+error: touch a.txt/
+error: touch new.txt/
+error: touch ''
+error: touch /evs/new.txt
+error: touch /evs/keys/new.txt
+error: touch /evs/keys
+error: touch /evs
+error: touch -d nope a.txt
+error: touch -d '2026-13-01' a.txt
+error: touch -d '2026-02-30' a.txt
+error: touch -t nope a.txt
+error: touch -t 2026 a.txt
+error: touch -t 202613011230 a.txt
+error: touch -t 202603011230.99 a.txt
+error: touch -r missing.txt a.txt
+error: touch -d
+error: touch -r a.txt -t 202603011230 b.txt
+error: touch --time=nope a.txt
+error: touch --no-such-option a.txt
+error: touch -y a.txt
+error: touch one missing/two three
+error: touch "$(printf 'x%.0s' {1..300})"
+error: for day in 2026-02-30 12:61 2026-060 2026-13-01 99999999999999 x; do touch -d "$day" a.txt; echo $?; done
+corner: touch -- -new
+corner: touch ./-new 'two words'
+corner: touch -new
+corner: touch new new
+corner: touch /tmp/work/broken; ls -F /tmp/work
+corner: touch -c /tmp/work/broken; ls -F /tmp/work
+corner: touch -d 2026-03-01 /tmp/work/link; stat -c %y /tmp/work/t.txt
+corner: touch -h -d 2026-03-01 /tmp/work/link; stat -c %y /tmp/work/t.txt /tmp/work/link
+corner: touch -d 2026-03-01 /tmp/work/tree; stat -c %y dir
+corner: touch /tmp/work/tree/new; ls dir
+corner: touch - > /tmp/work/new; echo $?; ls ./-*
+corner: touch dir/; echo $?
+corner: touch .; echo $?
+corner: touch -t 7001010000 a.txt; stat -c %y a.txt
+corner: touch -t 6812312359 a.txt; stat -c %y a.txt
+corner: touch -d 1960-01-01 a.txt; stat -c '%y %Y' a.txt
+corner: touch -d '2026-02-28 +1 day' a.txt; stat -c %y a.txt
+corner: touch -d '20260301' a.txt; stat -c %y a.txt
+corner: touch -d '20260301 1230' a.txt; stat -c %y a.txt
+corner: touch -d '3/1/2026' a.txt; stat -c %y a.txt
+corner: touch -d '2026-03-01 noon' a.txt; stat -c %y a.txt
+corner: touch -d '2026-03-01 12:00 EST' a.txt; stat -c %y a.txt
+corner: touch -d '' a.txt; stat -c %y a.txt | cut -c12-19
+corner: touch -d now a.txt; test a.txt -nt b.txt && echo newer
+corner: touch -d yesterday x; touch -d tomorrow y; test x -ot y && echo older
+corner: TZ=EST5 touch -d '2026-03-01 12:00' a.txt; stat -c %y a.txt
+corner: TZ=America/New_York touch -d '2026-07-01 12:00' a.txt; stat -c %y a.txt
+corner: touch "$(printf 'new\nline')"
+corner: touch -f a.txt; cat a.txt
+corner: touch -cd 2026-03-01 a.txt missing.txt; stat -c %y a.txt
+corner: chmod 444 a.txt; touch a.txt; echo $?
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: for stamp in 202603011230.45 6903011230 2603011230 202613011230 2026030112 202603011230.61 ''; do touch -t "$stamp" a.txt; stat -c %y a.txt; done
+corner: touch -r b.txt -d '+1 day' a.txt; stat -c %y a.txt; TZ=America/New_York touch -d '2026-07-01 12:00' a.txt; stat -c %y a.txt; TZ=America/New_York stat -c %y a.txt; touch -h -d 2026-02-02 /tmp/work/link; stat -c %y /tmp/work/link
+
+## truncate
+normal: truncate -s 5 a.txt; cat a.txt
+normal: truncate -s 0 a.txt; wc -c a.txt
+normal: truncate --size=5 a.txt b.txt; cat a.txt b.txt
+normal: truncate -s +5 b.txt; od -c b.txt
+normal: truncate -s -5 b.txt; od -c b.txt
+normal: truncate -s 1K new.bin; wc -c new.bin
+normal: truncate -s 1KB new.bin; wc -c new.bin
+normal: truncate -s 2M new.bin; wc -c new.bin
+normal: truncate -s '<10' a.txt b.txt; wc -c a.txt b.txt
+normal: truncate -s '>20' a.txt b.txt; wc -c a.txt b.txt
+normal: truncate -s %16 a.txt; wc -c a.txt
+normal: truncate -s /16 a.txt; wc -c a.txt
+normal: truncate -r b.txt a.txt; cat a.txt
+normal: truncate --reference=b.txt new.bin; od -c new.bin
+normal: truncate -r b.txt -s +2 a.txt; cat a.txt
+normal: truncate -c -s 5 a.txt missing.txt; echo $?
+empty: truncate -s 0 empty.txt; wc -c empty.txt
+empty: truncate -s 0 new.txt; wc -c new.txt
+empty: truncate -c -s 5 missing.txt; echo $?
+empty: truncate -s 3 empty.txt; od -c empty.txt
+error: truncate
+error: truncate a.txt
+error: truncate -s 5
+error: truncate -s nope a.txt
+error: truncate -s '' a.txt
+error: truncate -s 5Q5 a.txt
+error: truncate -s
+error: truncate -s 5 dir
+error: truncate -s 5 missing/new.txt
+error: truncate -s 5 /evs/new.txt
+error: truncate -s 5 /evs/keys/x
+error: truncate -r missing.txt a.txt
+error: truncate -r b.txt -s 5 a.txt
+error: truncate -s %0 a.txt
+error: truncate -s /0 a.txt
+error: truncate -o a.txt
+error: truncate --no-such-option -s 5 a.txt
+error: truncate -s 5 dir a.txt
+corner: truncate -s -100 a.txt; wc -c a.txt
+corner: truncate -s 3 utf8.txt bin.dat; od -c bin.dat
+corner: truncate -s 4 utf8.txt; od -c utf8.txt
+corner: truncate -s 5 /tmp/work/link; cat /tmp/work/t.txt
+corner: truncate -s 5 -- -dash.txt; cat ./-dash.txt
+corner: truncate -s 5 'with space.txt' 'a*b.txt'
+corner: truncate -s 0x10 a.txt; wc -c a.txt
+corner: truncate -s 010 a.txt; wc -c a.txt
+corner: truncate -s ' 5' a.txt; wc -c a.txt
+corner: truncate -o -s 1 new.bin; wc -c new.bin
+corner: truncate -s 1kB new.bin; wc -c new.bin
+corner: truncate -s 1b new.bin; wc -c new.bin
+corner: truncate -s '< 10' a.txt; wc -c a.txt
+corner: truncate -s 9E new.bin
+corner: truncate -s 5 /tmp/work/broken; ls -F /tmp/work
+
+## stat
+normal: stat -c %s a.txt
+normal: stat -c '%n %s %F' a.txt dir /tmp/work/link empty.txt
+normal: stat -c '%a %A' a.txt dir
+normal: stat -c '%U:%G %u:%g' a.txt
+normal: stat -c %y a.txt b.txt
+normal: stat -c %Y a.txt b.txt
+normal: stat -c %h a.txt
+normal: stat -c %h dir src logs
+normal: stat -c %N a.txt /tmp/work/link 'with space.txt'
+normal: stat -c '%b %B %o' a.txt rows.txt empty.txt dir
+normal: stat -c %s dir
+normal: stat --format='%s bytes' rows.txt
+normal: stat --printf='%n:%s\n' a.txt b.txt
+normal: stat --printf '%s' a.txt
+normal: stat --printf='%n\t%s\n' logs/*.log
+normal: stat -L -c '%n %F %s' /tmp/work/link
+normal: stat --dereference -c %F /tmp/work/tree
+normal: stat a.txt | sed -n '1,2p;4p;6p'
+normal: stat dir | sed -n '1,2p;4p;6p'
+normal: stat /tmp/work/link | sed -n '1,2p;4p'
+normal: stat -t a.txt | cut -d' ' -f1-6
+normal: stat -c '%f' a.txt dir /tmp/work/link
+normal: stat -c %F /evs /tmp /dev/null
+normal: stat -c %a /tmp /evs /evs/plum
+differs: nobody owns /tmp and /evs here, and their modes say what a script may do in them
+normal: stat -c '%.3s|%5.3s|%-6.4s|%.2n|%.3Y|%.F|%.3X|%#a|%05a' a.txt; stat --printf 'a\tb\x41\101\n' a.txt; stat --printf=%n a.txt b.txt
+empty: stat -c %s empty.txt
+empty: stat -c %F empty.txt /tmp/work/hollow
+empty: stat -c '' a.txt | od -c
+empty: stat --printf='' a.txt
+error: stat
+error: stat missing.txt
+error: stat -c %s missing.txt
+error: stat -c %s a.txt missing.txt b.txt
+error: stat ''
+error: stat a.txt/
+error: stat a.txt/x
+error: stat /evs/keys/x
+error: stat -c
+error: stat --no-such-option a.txt
+error: stat -y a.txt
+error: stat -L /tmp/work/broken
+error: stat -f missing.txt
+error: stat -c %s *.nope
+error: stat -c 'a%5' a.txt; echo $?; stat -c '%-' a.txt; stat --printf 'x%5.' a.txt; echo $?
+corner: stat -c '%n %F' /evs/keys
+corner: stat -c %s -- -dash.txt
+corner: stat -c %s -dash.txt
+corner: stat -c '%n' a*b.txt 'a*b.txt'
+corner: stat -c '%% %n %' a.txt
+corner: stat -c '%q %n' a.txt
+corner: stat -c '[%10s] [%-10s] [%010s]' a.txt
+corner: stat -c '[%8n] [%-8n] [%.3n]' a.txt
+corner: stat -c '%.3y|%.0Y|%.3Y' a.txt
+corner: stat -c '%#a %#f %04a' a.txt
+corner: stat -c '%n\t%s\n' a.txt
+corner: stat --printf='\x41\101\\\"%s\n' a.txt
+corner: stat --printf='no end' a.txt
+corner: stat -c %N "$(printf 'new\nline')" 2>&1
+corner: cd /tmp/work/hollow; touch "it's" "$(printf 'new\nline')"; stat -c %N *
+corner: stat -c '%F %s' /tmp/work/broken /tmp/work/link /tmp/work/tree
+corner: stat -c %F /tmp/work/tree/
+corner: stat -c %F /tmp/work/tree/in.txt
+corner: stat -c %s - < a.txt
+corner: stat -c %n ./a.txt dir/../a.txt /evs//plum/a.txt
+corner: stat -c %d:%i a.txt a.txt | uniq | wc -l
+corner: stat -c %m a.txt
+differs: /evs is mounted for itself here
+corner: stat -c %s a.txt -c %n b.txt
+corner: size=$(stat -c%s a.txt); echo $((size * 2))
+corner: stat -c '%X' a.txt | grep -c '^[0-9]*$'
+corner: chmod 755 a.txt; stat -c '%a %A' a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 1777 /tmp/work; stat -c '%a %A' /tmp/work
+corner: stat -c '%5J|%%5|100%' a.txt; stat -c '%' a.txt; stat -c '' a.txt; cd /tmp/work; stat -c '%N %F %s %a' link hollow; stat -L -c '%N %F %s' link; stat -L broken
+
+## du
+normal: du src
+normal: du dir | sort -k2
+normal: du -a src/pkg
+normal: du -s dir
+normal: du -sh dir
+normal: du -s src docs logs
+normal: du -sc src docs logs
+normal: du -c a.txt rows.txt
+normal: du -b a.txt
+normal: du -sb dir
+normal: du -ab src/pkg
+normal: du -h rows.txt
+normal: du -hs .
+normal: du -k rows.txt
+normal: du -m rows.txt
+normal: du -d 1 src
+normal: du --max-depth=0 src
+normal: du -d1 | sort -k2
+normal: du --apparent-size a.txt rows.txt
+normal: du --apparent-size -s src
+normal: du -S src
+normal: du -a --exclude='*.go' src
+normal: du -a --exclude=pkg src
+normal: du -0 -s src docs | od -c
+normal: du --block-size=1 rows.txt
+normal: du -B 1K rows.txt
+normal: du -B1M -s src
+normal: du --si -s src
+normal: du --inodes -s src
+normal: du --inodes src/pkg
+normal: du -x -s src
+normal: du --time --time-style=+%F -s logs/one.log
+normal: du --threshold=5K src
+normal: printf 'a.txt\0rows.txt\0' | du --files0-from=-
+normal: du -sk ./* | sort -k2 | head -5
+normal: du -s [a-z]* | sort -nr -k1,1 -k2 | head -4
+empty: du empty.txt
+empty: du /tmp/work/hollow
+empty: du -sh /tmp/work/hollow
+empty: du -b empty.txt
+empty: du --exclude='*' src
+error: du missing.txt
+error: du missing.txt a.txt nowhere
+error: du ''
+error: du /evs/keys
+error: du /evs/keys/x
+error: du -s /evs/keys a.txt
+error: du -d nope src
+error: du -d
+error: du -s -a src
+error: du -s -d 1 src
+error: du --block-size=nope a.txt
+error: du --no-such-option
+error: du -y a.txt
+error: du a.txt/x
+error: du -t x a.txt; echo $?; du --threshold=x a.txt; echo $?
+corner: du a.txt a.txt
+corner: du src src/pkg
+corner: du src/pkg src
+corner: du -l a.txt a.txt
+corner: du -- -dash.txt
+corner: du 'with space.txt'
+corner: du /tmp/work/link
+corner: du -L /tmp/work/link
+corner: du -D /tmp/work/link
+corner: du /tmp/work/tree
+corner: du /tmp/work/tree/
+corner: du -L /tmp/work/tree
+corner: du -s /tmp/work
+corner: du /tmp/work/broken
+corner: cd /tmp/work; ln t.txt hard; du -s .; du -c t.txt hard
+corner: du -s /evs 2>&1
+corner: du -sh a.txt empty.txt dir | cut -f1
+corner: cd /tmp/work; truncate -s 5000 big; du big; du -b big; du -h --apparent-size big
+differs: a file here has no holes, so all of it counts
+corner: du -bh rows.txt
+corner: du src/
+corner: du ./src
+corner: cd src; du
+corner: cd /tmp/work/hollow; du
+corner: du -d -1 src
+corner: du -s -d 0 src
+corner: cd /tmp/work; ln t.txt h; du -b t.txt h; du --count-links -b t.txt h; du -bs .; rm h
+
+## df
+normal: df /evs/plum | wc -l
+normal: df /evs/plum | awk 'NR == 1 { print $1, $NF } NR == 2 { print NF, $NF }'
+differs: /evs is mounted for itself here
+normal: df --output=target /evs/plum
+differs: /evs is mounted for itself here
+normal: df -h . | awk 'NR == 1 { print $2, $3, $4, $5 }'
+normal: df -P . | awk 'NR == 1 { print $2, $5 }'
+normal: df -k . | awk 'NR == 2 { print ($2 > 0), ($4 >= 0), ($5 ~ /%$/) }'
+differs: EVS doesn't tell how much a repository may hold
+normal: df --output=pcent . | sed 1d | tr -d ' 0-9'
+differs: EVS doesn't tell how much a repository may hold
+normal: df -i . | awk 'NR == 1 { print $2, $3, $4, $5 }'
+normal: df -h --total . | awk 'END { print $1 }'
+normal: df -T . | awk 'NR == 1 { print $2 }'
+empty: df -t nosuchtype
+error: df missing.txt
+error: df missing.txt . | wc -l
+error: df ''
+error: df --no-such-option
+error: df -y
+error: df --output=nope .
+error: df -B nope .
+error: df -t overlay -x overlay .
+error: df /evs/keys/x
+error: df --output=target -P .
+corner: df a.txt | awk 'END { print $NF }'
+differs: /evs is mounted for itself here
+corner: df a.txt b.txt | wc -l
+corner: df /tmp /evs | wc -l
+corner: df 'with space.txt' | wc -l
+corner: df -- -dash.txt | wc -l
+corner: df /evs/keys | wc -l
+corner: df --output=file a.txt dir/in.txt; for b in 1024 1M 1MB 512 2000 1k KB 1 5M 3K; do df -B $b . | head -1 | tr -s ' ' | cut -d' ' -f2; done
+
+## chmod
+normal: chmod +x a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod 755 a.txt; test -x a.txt && echo runs
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod 644 a.txt b.txt; stat -c %a a.txt b.txt
+normal: chmod u+x a.txt; stat -c %A a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod a+rx a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod 600 /tmp/work/t.txt; stat -c %a /tmp/work/t.txt
+normal: chmod go-r /tmp/work/t.txt; stat -c %a /tmp/work/t.txt
+normal: chmod u=rwx,go=rx /tmp/work/t.txt; stat -c %a /tmp/work/t.txt
+normal: chmod a=r /tmp/work/t.txt; stat -c %a /tmp/work/t.txt
+normal: chmod -R 755 src; stat -c '%a %n' src src/main.go src/pkg/add.go
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod -R u+rwX,go+rX src; stat -c '%a %n' src src/main.go
+normal: chmod -v 755 a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod -v 644 a.txt
+normal: chmod -c 755 a.txt b.txt; chmod -c 755 a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod -Rv 755 src/pkg
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod --reference=dir a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+normal: chmod g=u /tmp/work/t.txt; stat -c %a /tmp/work/t.txt
+normal: printf '#!/bin/sh\necho ran $1\n' > run.sh; chmod +x run.sh; ./run.sh now
+normal: cd /tmp/work; chmod +x t.txt; stat -c '%a %A' t.txt; chmod 640 t.txt; stat -c '%a %A' t.txt; chmod u=rwx,go=rx t.txt; stat -c %a t.txt; chmod g-r,o= t.txt; stat -c %a t.txt; chmod a=u t.txt; stat -c %A t.txt
+normal: cd /tmp/work; chmod -v 755 t.txt; chmod -v 755 t.txt; chmod -c 755 t.txt; chmod -c 600 t.txt
+normal: cd /tmp/work; mkdir -p d/e; touch d/e/f; chmod -R 700 d; stat -c '%a %n' d d/e d/e/f; chmod -R a-x+X d; chmod -R go+r d; stat -c '%a %n' d d/e d/e/f; rm -r d
+normal: cd /tmp/work; chmod --reference=hollow t.txt; stat -c %a t.txt
+empty: chmod 644 empty.txt; echo $?
+empty: chmod -f 755 missing.txt; echo $?
+empty: chmod -c 644 a.txt
+empty: chmod 755 /tmp/work/hollow; echo $?
+error: chmod
+error: chmod 755
+error: chmod a.txt
+error: chmod missing.txt
+error: chmod 755 missing.txt
+error: chmod +x missing.txt a.txt
+error: chmod zz a.txt
+error: chmod 888 a.txt
+error: chmod 77777 a.txt
+error: chmod u+q a.txt
+error: chmod '' a.txt
+error: chmod 755 /evs/keys
+error: chmod 755 /evs/keys/x
+error: chmod 755 /evs
+error: chmod --no-such-option 755 a.txt
+error: chmod 755 a.txt/x
+error: chmod -R 755 missing
+corner: chmod 000 a.txt; cat a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 444 a.txt; echo more >> a.txt; cat a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod -w a.txt; stat -c %A a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod -x dir/in.txt; stat -c %a dir/in.txt
+corner: chmod 644 dir; ls dir
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 755 -- -dash.txt; stat -c %a ./-dash.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 755 'with space.txt' 'a*b.txt'; stat -c %a 'with space.txt'
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 755 /tmp/work/link; stat -c %a /tmp/work/t.txt
+corner: chmod 755 /tmp/work/broken
+corner: chmod -R 755 /tmp/work; stat -c '%a %n' /tmp/work/t.txt dir/in.txt
+corner: chmod 1777 /tmp/work; stat -c %a /tmp/work
+corner: chmod 4755 a.txt; stat -c '%a %A' a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod 7 a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: chmod +X a.txt dir; stat -c %a a.txt dir
+corner: chmod u+x,g+x a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: umask 077; chmod +x a.txt; stat -c %a a.txt
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: cd /tmp/work; chmod 000 t.txt; cat t.txt; echo $?; echo x >> t.txt; echo $?; cp t.txt n; echo $?; mv t.txt m; echo $?; rm -f m; echo $?
+corner: cd /tmp/work; chmod 444 t.txt; echo x > t.txt; echo $?; cat t.txt; cp -f /evs/plum/a.txt t.txt; stat -c %a t.txt; cat t.txt
+corner: cd /tmp/work; mkdir -p d/e; echo 1 > d/f; chmod 555 d; touch d/g; echo $?; rm d/f; echo $?; mv d/f x; echo $?; mkdir d/h; echo $?; rmdir d/e; echo $?; rm -r d; echo $?; ls d; chmod 755 d; rm -r d
+corner: cd /tmp/work; mkdir d; echo 1 > d/f; chmod 111 d; ls d; echo $?; cat d/f; chmod 444 d; cat d/f; echo $?; chmod 700 d; rm -r d
+corner: cd /tmp/work; chmod o-w,+t t.txt; stat -c '%a %A' t.txt; chmod ug+s t.txt; stat -c '%a %A' t.txt; chmod =rw t.txt; stat -c %a t.txt; chmod 1777 hollow; stat -c '%a %A' hollow
+corner: cd /tmp/work; umask 027; touch a; mkdir b; stat -c '%a %n' a b; umask u=rwx,g=,o=; umask; echo x > c; mkdir -p d/e; stat -c '%a %n' c d d/e; mkdir -m 755 f; install -d g; stat -c '%a %n' f g; rm -r a b c d f g
+
+## chown
+normal: chown user a.txt; echo $?
+normal: chown user:user a.txt dir; stat -c %U:%G a.txt
+normal: chown 1000:1000 a.txt; echo $?
+normal: chown -R user dir; echo $?
+normal: chown -v user a.txt
+normal: chown -c user a.txt
+normal: chown :user a.txt; echo $?
+normal: chown user: a.txt; echo $?
+normal: chown --reference=b.txt a.txt; echo $?
+normal: chown --from=user user a.txt; echo $?
+empty: chown user empty.txt; echo $?
+empty: chown '' a.txt; echo $?
+error: chown
+error: chown user
+error: chown a.txt
+error: chown user missing.txt
+error: chown nosuch a.txt
+error: chown user:nosuch a.txt
+error: chown root a.txt
+error: chown root:root a.txt b.txt
+error: chown -R root dir/deep
+error: chown user /evs/keys
+error: chown user /evs/keys/x
+error: chown --no-such-option user a.txt
+error: chown -f root a.txt; echo $?
+corner: chown user -- -dash.txt; echo $?
+corner: chown user missing.txt a.txt
+corner: chown -h user /tmp/work/link /tmp/work/broken; echo $?
+corner: chown user /tmp/work/broken
+corner: chown $(id -u):$(id -g) a.txt; echo $?
+corner: chown user.user a.txt; echo $?
+corner: chown 99999 a.txt
+
+## chgrp
+normal: chgrp user a.txt; echo $?
+normal: chgrp 1000 a.txt dir; stat -c %G a.txt
+normal: chgrp -R user dir; echo $?
+normal: chgrp -v user a.txt
+normal: chgrp --reference=b.txt a.txt; echo $?
+empty: chgrp user empty.txt; echo $?
+empty: chgrp '' a.txt; echo $?
+error: chgrp
+error: chgrp user
+error: chgrp user missing.txt
+error: chgrp nosuch a.txt
+error: chgrp root a.txt
+error: chgrp user /evs/keys
+error: chgrp --no-such-option user a.txt
+corner: chgrp user -- -dash.txt; echo $?
+corner: chgrp -h user /tmp/work/broken; echo $?
+corner: chgrp user missing.txt a.txt
+
+# Its names are random, so a case says whether one looks right, and takes away what it made.
+
+## mktemp
+normal: f=$(mktemp); case $f in /tmp/tmp.??????????) echo right;; *) echo "$f";; esac; test -f "$f" && echo file; rm "$f"
+normal: d=$(mktemp -d); case $d in /tmp/tmp.??????????) echo right;; *) echo "$d";; esac; test -d "$d" && echo folder; rmdir "$d"
+normal: f=$(mktemp /tmp/work/new.XXXXXX); echo "${#f}"; ls /tmp/work/new.* | wc -l; rm "$f"
+normal: f=$(mktemp new.XXX); case $f in new.???) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp -t new.XXXX); case $f in /tmp/new.????) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp -p /tmp/work); case $f in /tmp/work/tmp.??????????) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp --tmpdir=/tmp/work new.XXXX); case $f in /tmp/work/new.????) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp --tmpdir new.XXXX); case $f in /tmp/new.????) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp --suffix=.txt); case $f in /tmp/tmp.??????????.txt) echo right;; *) echo "$f";; esac; rm "$f"
+normal: f=$(mktemp --suffix=.txt new.XXXX); case $f in new.????.txt) echo right;; *) echo "$f";; esac; rm "$f"
+normal: d=$(mktemp -d /tmp/work/new.XXXX); test -d "$d" && echo folder; touch "$d/f" && rm -r "$d"
+normal: f=$(mktemp -u); case $f in /tmp/tmp.??????????) echo right;; *) echo "$f";; esac; test -e "$f" || echo not made
+normal: a=$(mktemp); b=$(mktemp); test "$a" != "$b" && echo two; rm "$a" "$b"
+normal: f=$(mktemp) && printf 'held\n' > "$f" && cat "$f"; rm "$f"
+empty: f=$(mktemp); wc -c < "$f"; rm "$f"
+empty: d=$(mktemp -d); ls -A "$d"; rmdir "$d"
+error: mktemp new
+error: mktemp new.X
+error: mktemp new.XX
+error: mktemp /tmp/missing/new.XXXX
+error: mktemp -d /tmp/missing/new.XXXX
+error: mktemp a.XXXX b.XXXX
+error: mktemp /evs/new.XXXX
+error: mktemp -d /evs/new.XXXX
+error: mktemp /evs/keys/new.XXXX
+error: mktemp -q /tmp/missing/new.XXXX; echo $?
+error: mktemp --no-such-option
+error: mktemp --suffix=/x new.XXXX
+error: mktemp --suffix=.txt new.XXXX.y
+error: mktemp -p /tmp/work /new.XXXX
+error: mktemp -t sub/new.XXXX
+error: mktemp ''
+corner: f=$(mktemp XXXX.txt); case $f in ????.txt) echo right;; *) echo "$f";; esac; rm -f "$f"
+corner: f=$(mktemp 'two words.XXXX'); case $f in 'two words.'????) echo right;; *) echo "$f";; esac; rm "$f"
+corner: f=$(mktemp XXXaXXXX); case $f in XXXa????) echo right;; *) echo "$f";; esac; rm "$f"
+corner: f=$(mktemp ./-new.XXXX); case $f in ./-new.????) echo right;; *) echo "$f";; esac; rm "$f"
+corner: export TMPDIR=/tmp/work; f=$(mktemp); case $f in /tmp/work/tmp.??????????) echo right;; *) echo "$f";; esac; rm "$f"
+corner: TMPDIR=/tmp/missing mktemp -u | sed 's/\..*//'
+corner: TMPDIR=/tmp/missing mktemp 2>&1 | sed 's/tmp\.[^'"'"']*/tmp.WHAT/'
+corner: f=$(mktemp); stat -c %a "$f"; rm "$f"
+corner: d=$(mktemp -d); stat -c %a "$d"; rmdir "$d"
+corner: mktemp -u new.XXXX | wc -c; ls new.* 2>&1
+corner: f=$(mktemp dir/new.XXXX); test -f "$f" && echo "${f%.*}"; rm "$f"
+corner: trap 'rm -f "$f"; echo cleaned' EXIT; f=$(mktemp); test -f "$f" && echo made
+
+## realpath
+normal: realpath a.txt
+normal: realpath dir/in.txt .
+normal: realpath dir/../a.txt
+normal: realpath /tmp/work/link
+normal: realpath /tmp/work/tree/in.txt
+normal: realpath -e a.txt
+normal: realpath -m missing/x/y
+normal: realpath -s /tmp/work/link
+normal: realpath --no-symlinks /tmp/work/tree/../t.txt
+normal: realpath --relative-to=/evs/plum/dir a.txt
+normal: realpath --relative-to=. /evs/lamps/a.txt src/main.go
+normal: realpath --relative-base=/evs/plum a.txt /evs/lamps/a.txt
+normal: realpath --relative-to=src --relative-base=. a.txt /tmp/work/t.txt
+normal: realpath -z a.txt dir | od -c
+normal: realpath --canonicalize-missing /x/../y
+normal: realpath *.log logs/*.log
+empty: realpath -q missing/x; echo $?
+empty: realpath -q -e missing.txt; echo $?
+empty: realpath --relative-to=. .
+error: realpath
+error: realpath ''
+error: realpath missing/x
+error: realpath -e missing.txt
+error: realpath -e a.txt missing.txt b.txt
+error: realpath a.txt/x
+error: realpath a.txt/
+error: realpath /evs/keys/x
+error: realpath --no-such-option a.txt
+error: realpath --relative-to=missing/x a.txt
+error: realpath --relative-to
+error: cd /tmp/work; ln -s loop loop; realpath loop
+error: realpath -e /tmp/work/broken
+corner: realpath missing.txt
+corner: realpath missing/
+corner: realpath /tmp/work/broken
+corner: realpath /
+corner: realpath //evs///plum//a.txt
+corner: realpath /../..
+corner: realpath dir/
+corner: realpath -- -dash.txt
+corner: realpath 'with space.txt' 'a*b.txt'
+corner: realpath -L /tmp/work/tree/..
+corner: realpath -P /tmp/work/tree/..
+corner: realpath -s /tmp/work/tree/..
+corner: realpath -m a.txt/x
+corner: cd /tmp/work/tree; realpath .; realpath ..; realpath -s .
+corner: realpath --relative-to=/ a.txt
+corner: realpath --relative-to=a.txt b.txt
+corner: realpath /evs/keys /evs
+
+## readlink
+normal: readlink /tmp/work/link
+normal: readlink /tmp/work/tree /tmp/work/link
+normal: readlink -f /tmp/work/link
+normal: readlink -f /tmp/work/tree/in.txt
+normal: readlink -f a.txt dir
+normal: readlink -e /tmp/work/link
+normal: readlink -m missing/x/y
+normal: readlink -n /tmp/work/link; echo .
+normal: readlink -z /tmp/work/link | od -c
+normal: readlink --canonicalize dir/../a.txt
+normal: readlink /tmp/work/broken
+empty: readlink a.txt; echo $?
+empty: readlink missing.txt; echo $?
+empty: readlink -q dir; echo $?
+empty: readlink -f missing/x/y; echo $?
+empty: readlink -e /tmp/work/broken; echo $?
+error: readlink
+error: readlink -v a.txt
+error: readlink -v missing.txt
+error: readlink -v dir /tmp/work/link
+error: readlink -fv missing/x/y
+error: readlink -ev missing.txt
+error: readlink -v /evs/keys/x
+error: readlink --no-such-option a.txt
+error: readlink ''
+error: readlink -v ''
+corner: readlink -f missing.txt
+corner: readlink -f /tmp/work/broken
+corner: readlink -n /tmp/work/link /tmp/work/tree
+corner: readlink /tmp/work/tree/; echo $?
+corner: readlink -f /tmp/work/tree/
+corner: readlink -f .
+corner: cd /tmp/work; ln -s loop loop; readlink loop; readlink -f loop; echo $?; readlink -m loop; echo $?
+corner: cd /tmp/work; ln -s 'two words' new; readlink new
+corner: cd "$(dirname "$(readlink -f /tmp/work/tree/in.txt)")" && pwd
+corner: readlink -f a.txt/x; echo $?
+
+## basename
+normal: basename /evs/plum/a.txt
+normal: basename a.txt .txt
+normal: basename /evs/plum/a.txt .txt
+normal: basename -a /x/a.txt y/b.txt c
+normal: basename -s .txt /x/a.txt y/b.txt c.log
+normal: basename --suffix=.txt --multiple a.txt b.txt
+normal: basename -z a.txt | od -c
+normal: basename -az a b | od -c
+normal: for f in logs/*.log; do basename "$f" .log; done
+empty: basename ''
+empty: basename -a '' x
+empty: basename '' .txt
+error: basename
+error: basename a b c
+error: basename --no-such-option a
+error: basename -a
+error: basename -s
+error: basename -s .txt
+corner: basename /
+corner: basename //
+corner: basename ///
+corner: basename dir/
+corner: basename /x//y///
+corner: basename .txt .txt
+corner: basename a.txt a.txt
+corner: basename a.txt txt
+corner: basename a.txt .TXT
+corner: basename a.txt ''
+corner: basename a.txt.txt .txt
+corner: basename -- -dash.txt
+corner: basename -- -dash.txt .txt
+corner: basename '/x/with space.txt'
+corner: basename '/x/a*b.txt' '*b.txt'
+corner: basename "$(printf 'x/new\nline')"
+corner: basename . ..
+corner: basename ..
+corner: basename / /
+corner: basename a.txt -a
+corner: basename -s .txt a.txt/
+
+## dirname
+normal: dirname /evs/plum/a.txt
+normal: dirname a.txt
+normal: dirname dir/in.txt logs/one.log /x
+normal: dirname -z x/y z | od -c
+normal: dirname --zero x/y | od -c
+normal: cd "$(dirname /evs/plum/dir/in.txt)" && pwd
+empty: dirname ''
+error: dirname
+error: dirname --no-such-option x
+error: dirname -a x/y
+corner: dirname /
+corner: dirname //
+corner: dirname //x
+corner: dirname /x
+corner: dirname dir/
+corner: dirname x/y/
+corner: dirname x//y
+corner: dirname x//y//z//
+corner: dirname .
+corner: dirname ..
+corner: dirname ./x
+corner: dirname ../x/..
+corner: dirname -- -d/x
+corner: dirname 'two words/x y'
+
+## pathchk
+normal: pathchk a.txt dir/in.txt; echo $?
+normal: pathchk missing/x/y; echo $?
+normal: pathchk -p dir/in.txt; echo $?
+normal: pathchk --portability dir/in.txt; echo $?
+empty: pathchk new.txt
+error: pathchk
+error: pathchk ''
+error: pathchk -p ''
+error: pathchk -P ''
+error: pathchk -p 'with space.txt'
+error: pathchk -p a*b.txt
+error: pathchk -P -- -dash.txt
+error: pathchk --portability -- x/-dash.txt
+error: pathchk a.txt/x
+error: pathchk /evs/keys/x
+error: pathchk "$(printf 'x%.0s' {1..300})"
+error: pathchk -p a_name_that_is_too_long.txt
+error: pathchk -p "$(printf 'x/%.0s' {1..200})"
+error: pathchk --no-such-option x
+error: pathchk a.txt/x b.txt '' dir
+corner: pathchk -- -dash.txt; echo $?
+corner: pathchk 'with space.txt' 'a*b.txt'; echo $?
+corner: pathchk -p "$(printf 'caf\303\251')"
+corner: pathchk /tmp/work/broken; echo $?
+corner: pathchk / . ..; echo $?
+corner: pathchk -P -p a; echo $?
+
+## pwd
+normal: pwd
+normal: cd dir/deep; pwd
+normal: cd /tmp/work/tree; pwd; pwd -L; pwd -P
+normal: cd /tmp/work/tree; cd ..; pwd
+normal: cd /tmp/work/tree; cd -P ..; pwd
+normal: cd dir; echo "$PWD $OLDPWD"; cd -; pwd
+normal: (cd dir; pwd); pwd
+normal: here=$(pwd); cd /tmp; echo "$here"; pwd
+normal: cd /tmp/work/tree; /bin/pwd
+normal: cd /tmp/work/tree; env pwd
+normal: cd /tmp/work/tree; /bin/pwd -L; /bin/pwd -P
+empty: pwd > /dev/null
+empty: cd /tmp/work/hollow; pwd; ls -A
+error: pwd -x
+error: pwd --no-such-option
+error: cd missing; pwd
+error: cd a.txt; pwd
+error: cd /evs/keys; pwd
+error: env pwd --no-such-option
+corner: pwd extra words
+corner: pwd -LP
+corner: cd /; pwd
+corner: cd //; pwd
+differs: a second slash in front means nothing here, which POSIX leaves to the system
+corner: cd /evs; pwd; ls
+corner: cd ../lamps; pwd; cd ../../..; pwd
+corner: mkdir 'two words'; cd 'two words'; pwd
+corner: mkdir -p /tmp/new; cd /tmp/new; rmdir /tmp/new; pwd
+corner: PWD=/x; pwd; cd dir; echo $PWD
+corner: env pwd extra
+corner: cd /tmp/work/tree; mv in.txt ../; pwd; ls /tmp/work
+
+## tree
+normal: tree src
+normal: tree
+normal: tree src docs
+normal: tree -a dir
+normal: tree -L 1
+normal: tree -L 2 src
+normal: tree -d
+normal: tree -f src
+normal: tree -F /tmp/work
+normal: tree --noreport src
+normal: tree --dirsfirst
+normal: tree --filesfirst dir
+normal: tree -P '*.go'
+normal: tree -P '*.go' --prune
+normal: tree -I '*.txt'
+normal: tree -I 'dir|logs|*.txt'
+normal: tree -s src
+normal: tree -h src
+normal: tree -p src
+normal: tree -u -g src
+normal: tree -D --timefmt '%Y-%m-%d' src
+normal: tree -i src
+normal: tree -if src
+normal: tree -Q src
+normal: tree -r src
+normal: tree -t logs src
+normal: tree -n src
+normal: tree -C src
+normal: tree -J src
+normal: tree -X src
+normal: tree --du src
+normal: tree --charset=utf-8 src
+normal: tree --charset utf-8 dir
+normal: tree -v logs
+normal: tree --sort=size logs
+normal: tree --filelimit 1 src
+normal: tree -o /tmp/work/out src; cat /tmp/work/out
+normal: tree --matchdirs -P 'dir*'; tree -P 'dir*'; tree --matchdirs -P 'src'; tree --matchdirs -I 'dir*' -d; tree --matchdirs -P 'src' --prune; tree --matchdirs -P 'src|*.md' --prune
+normal: printf 'a/b/c\na/d\ne\n./f/g/\n/h/i\na/b/c\n\n' | tree --fromfile; printf 'a/b\n' > list; tree --fromfile list; printf 'x/y\n' | tree --fromfile . ; tree --fromfile nofile; echo $?; printf 'a/b\na/c\n' | tree --fromfile -J; printf 'a/b\na/c\n' | tree --fromfile -a -f -i --noreport; rm list
+normal: find src -type f | sort | tree --fromfile; find . -name '*.go' | tree --fromfile --noreport
+empty: tree /tmp/work/hollow
+empty: tree -d logs
+empty: tree -P nothing src/pkg
+empty: tree -d /tmp/work/hollow
+error: tree missing
+error: tree a.txt
+error: tree missing src
+error: tree /evs/keys
+error: tree --no-such-option
+error: tree -y
+error: tree -L 0
+error: tree -L x
+error: tree -L
+error: tree -P
+error: tree ''
+error: tree --sort=x src; echo $?
+corner: tree /tmp/work
+corner: tree /tmp/work/tree
+corner: tree -l /tmp/work
+corner: tree -a /tmp/work/hollow
+corner: tree dir/
+corner: tree ./src
+corner: tree -L 1 /evs
+corner: tree -a -L 1 | tail -1
+corner: mkdir 'two words'; touch 'two words/x y'; tree 'two words'
+corner: cd /tmp/work/hollow; touch "$(printf 'new\nline')" "$(printf 'caf\303\251')"; tree
+corner: tree src > src/list; cat src/list
+corner: tree src | head -2
+corner: cd src/pkg; tree ..
+corner: tree -L1 -d
+corner: tree -aL 1 dir
+corner: printf 'a/.h/b\n.x\nq\n./.y\n./z\n' | tree --fromfile; printf 'a/.h/b\n.x\nq\n./.y\n' | tree -a --fromfile; printf 'a/b\na\nc/\nc/d\ne//f\n../g\n' | tree --fromfile; printf 'b\na\nB\n' | tree --fromfile -F; printf 'a/b\nc\n' | tree --fromfile -d; printf 'a/b\nc.go\nd/e.go\n' | tree --fromfile -P '*.go' --prune; printf 'a/b\nc.go\nd/e.go\n' | tree --fromfile -I 'a|e*' -L 1; printf '' | tree --fromfile; printf 'a/b/c\n' | tree --fromfile -X
+
+## file
+normal: file a.txt
+normal: file a.txt dir bin.dat empty.txt shop.json
+normal: file src/main.go src/pkg/add.go
+normal: file docs/readme.md docs/conf.ini
+normal: file stock.csv
+normal: file shop.json lines.json bad.json
+normal: file logs/one.log
+normal: file utf8.txt crlf.txt
+normal: file -b a.txt
+normal: file --brief dir
+normal: file -i a.txt dir utf8.txt bin.dat
+normal: file --mime a.txt
+normal: file --mime-type a.txt shop.json empty.txt
+normal: file --mime-encoding a.txt utf8.txt bin.dat
+normal: file -b --mime-type a.txt
+normal: file /tmp/work/link /tmp/work/tree
+normal: file -L /tmp/work/link /tmp/work/tree
+normal: printf '#!/bin/sh\necho hi\n' > x; printf '#!/usr/bin/env python3\nprint(1)\n' > y; printf '#!/bin/bash\necho hi\n' > z; file x y z; file -i x y z
+normal: gzip -c a.txt > x.gz; file -b x.gz | cut -d, -f1; file -b --mime-type x.gz; rm x.gz
+normal: gzip -n < a.txt > x.gz; file x.gz; rm x.gz
+normal: tar cf x.tar a.txt; file x.tar; file -b --mime-type x.tar; rm x.tar
+normal: zip -q x.zip a.txt; file x.zip; file -b --mime-type x.zip; rm x.zip
+normal: bzip2 -k a.txt; file a.txt.bz2; rm a.txt.bz2
+differs: not yet: nothing here packs with bzip2, only unpacks
+normal: printf '\211PNG\r\n\032\n\0\0\0\rIHDR\0\0\0\020\0\0\0\010\010\006\0\0\0' > x.png; file x.png; file -i x.png
+normal: printf 'GIF89a\020\0\010\0\0\0\0' > x.gif; file x.gif
+normal: printf '%%PDF-1.4\n%%x\n' > x.pdf; file x.pdf; file --mime-type x.pdf
+normal: printf '<!DOCTYPE html>\n<html><body>hi</body></html>\n' > x.html; file x.html; file -i x.html
+normal: printf '<?xml version="1.0"?>\n<a/>\n' > x.xml; file x.xml; file -i x.xml
+normal: printf '#include <stdio.h>\nint main(void) { return 0; }\n' > x.c; file x.c
+normal: printf 'import os\n\ndef f():\n    return os.getcwd()\n' > x.py; file x.py
+normal: printf 'SELECT 1;\n' > x.sql; file x.sql
+normal: printf '\0asm\001\0\0\0' > x.wasm; file x.wasm
+normal: printf 'a.txt\ndir\n' | file -f -
+normal: file - < a.txt
+normal: cat shop.json | file -
+normal: file -F ' ->' a.txt dir
+normal: file -N a.txt empty.txt
+normal: file --extension a.txt
+normal: gzip -nc a.txt > x.gz; file -z x.gz; rm x.gz
+normal: printf '\377\330\377\340\0\020JFIF\0\001\001\0\0\001\0\001\0\0' > x.jpg; file x.jpg; file -i x.jpg
+normal: printf '\177ELF\002\001\001\0\0\0\0\0\0\0\0\0\002\0\076\0\001\0\0\0' > x; file x | cut -c1-25; file --mime-type x
+normal: xz -k b.txt; file b.txt.xz; file --mime-type b.txt.xz; rm b.txt.xz
+differs: not yet: nothing here packs or unpacks xz
+normal: printf 'RIFF\044\0\0\0WAVEfmt ' > x.wav; file x.wav
+normal: printf '#!/usr/bin/env node\nconsole.log(1)\n' > x; printf '#!/usr/bin/perl\nprint 1;\n' > y; printf '#!/usr/bin/env bash\necho\n' > z; file x y z
+normal: cd /tmp/work/hollow; for s in sh bash zsh python3 perl ruby node awk; do printf "#!/usr/bin/$s\nx\n" > $s; printf "#!/usr/bin/env $s\nx\n" > e_$s; done; printf '#!/bin/sh\n' > sh2; file *; file --mime-type *; rm *
+normal: cd /tmp/work/hollow; printf 'package main\n\nfunc main() {\n}\n' > a.go; printf 'def f(a):\n    return a\n' > b.py; printf 'const x = require("fs");\n' > c.js; printf '#include <x.h>\nint main() {}\n' > d.c; printf 'public class Foo {\n}\n' > e.java; printf 'all: x\n\tcc x.c\n' > f; printf '<?php echo 1;\n' > g; printf '<!DOCTYPE html>\n' > h; printf '# Title\n' > i.md; printf 'a: 1\n' > j.yaml; file *; file --mime-type *; rm *
+normal: cd /tmp/work/hollow; printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' > a; printf 'BEGIN:VCARD\r\nVERSION:3.0\r\n' > b; printf 'From: a@b.c\nSubject: x\n\nhi\n' > c; printf 'MIME-Version: 1.0\r\nFrom: x\r\n' > d; printf 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n' > e; printf 'From a@b Sat\nSubject: x\n' > f; printf 'ssh-ed25519 AAAA x\n' > g; printf -- '-----BEGIN CERTIFICATE-----\n' > h; file *; file --mime-type *; rm *
+normal: cd /tmp/work/hollow; printf 'BZh91AY&SY' > a; printf '\3757zXZ\0\0\004\346\326\264\106' > b; printf '\050\265\057\375\004\000' > c; printf '\0\0\0\030ftypmp42\0\0\0\0mp42isom' > d; printf 'RIFF\044\0\0\0WEBPVP8 ' > e; printf 'wOF2\0\1\0\0' > f; printf '%%PDF-1.7\n<< /Type /Pages /Count 12 >>\n' > g; printf 'ID3\003\0\0\0\0\0\012aaaaaaaaaa\377\373\220\144' > h; printf 'PACK\0\0\0\002\0\0\0\003' > i; file *; file --mime-type *; rm *
+empty: file empty.txt
+empty: file -i empty.txt
+empty: file /tmp/work/hollow
+empty: file - < /dev/null
+error: file missing.txt
+error: file missing.txt a.txt; echo $?
+error: file -E missing.txt; echo $?
+error: file /evs/keys/x
+error: file ''
+error: file --no-such-option a.txt
+error: file a.txt/x
+corner: file newline.txt noend.txt blank.txt
+corner: file -- -dash.txt
+corner: file 'with space.txt' 'a*b.txt'
+corner: file /tmp/work/broken; file -L /tmp/work/broken
+corner: file /evs/keys /evs
+corner: file /dev/null
+corner: file -0 a.txt | od -c
+corner: printf x > x; printf '\0' > y; printf '\377\376h\0i\0' > z; file x y z
+corner: printf '\357\273\277with a mark\n' > x; file x
+corner: printf 'x%.0s' {1..2000} > x; file x
+corner: printf 'one\rtwo\r' > x; printf 'one\ntwo\r\n' > y; file x y
+corner: printf 'esc \033[1mbold\033[0m\n' > x; file x
+corner: printf 'caf\351\n' > x; file x; file -i x
+corner: file -bi utf8.txt
+corner: file ./* | head -4
+corner: file * 2>&1 | head -1
+corner: cd /tmp/work/hollow; printf 'x\n' > "$(printf 'n\nl')"; printf 'x\n' > "$(printf 'caf\303\251')"; printf 'x\n' > 'sp ace'; file *; file -0 *; file -N *; rm n*; file -r *; rm *
+corner: printf 'caf\351' > x; file x; printf '\303\251\351' > x; file x; printf 'x\303' > x; file x; printf 'a,b,c\n1,2,3\n' > x; file x; printf 'a,b,c\n1,2\n' > x; file x; printf '{"a":1}\n{"b":2}\n' > x; file x; printf '{"a":1}\nx\n' > x; file x; rm x
+corner: gzip -nc a.txt > x.gz; file -z x.gz; file -Z x.gz; file -zi x.gz; gzip -nc empty.txt > x.gz; file -z x.gz; file -m nofile a.txt; echo $?; rm x.gz
+corner: cd /tmp/work/hollow; printf 'class A {\n  constructor() { this.x = 1 }\n}\n' > 1; printf 'export class A {\n  x = 1;\n}\n' > 2; printf 'class A extends B {\n}\n' > 3; printf 'class A: B {\n}\n' > 4; printf 'class A {}\n' > 5; printf 'class A { }' > 6; printf 'export default function f() {}\n' > 7; printf 'import React from "react";\nclass A {\n}\n' > 8; printf 'export const x = 1;\n' > 9; printf '"use strict";\nvar x = 1;\n' > a; printf 'const x = await import("y");\n' > b; printf "import { a } from 'b';\n" > c; printf "import 'b';\n" > d; printf 'function f() {\n  return 1;\n}\nmodule.exports = f;\n' > e; printf 'import * as x from "y"\n' > f; printf 'export { a };\n' > g; printf 'type A = {\n x: number;\n};\n' > h; printf 'interface A {\n  x: number;\n}\n' > i; printf 'let x = require("y")\n' > j; printf 'const { a } = require("y");\n' > k; printf 'var x = require("y");\n' > l; file *; rm *
+corner: cd /tmp/work/hollow; printf 'import os\nimport sys\n\ndef main():\n    pass\n' > 1; printf 'import os\n\nprint(os)\n' > 2; printf 'from x import y\n' > 3; printf 'from . import y\n' > 4; printf 'from .x import y\n' > 5; printf 'def main():\n    pass\n' > 6; printf 'class A(B):\n    def f(self):\n        pass\n' > 7; printf 'class A:\n    x = 1\n' > 8; printf '    def f(self):\n' > 9; printf 'def f(a: int) -> str:\n    pass\n' > a; printf 'async def f():\n    pass\n' > b; printf '# x\nimport os\n' > c; printf 'with open("x") as f:\n    pass\n' > d; printf 'try:\n    x\nfinally:\n    y\n' > e; printf "'''doc'''\n" > f; printf 'x = """a"""\n' > g; printf 'import os.path as p\n' > h; printf 'import a, b\n' > i; printf 'def f(*a, **k):\n    pass\n' > j; printf "if __name__ == '__main__':\n    f()\n" > k; file *; rm *
+
+## tar
+normal: tar cf x.tar a.txt b.txt; tar tf x.tar; rm x.tar
+normal: tar -cf x.tar a.txt; tar -tvf x.tar; rm x.tar
+normal: tar czf x.tgz a.txt b.txt; tar tzf x.tgz; tar tf x.tgz; rm x.tgz
+normal: tar cjf x.tbz a.txt; tar tjf x.tbz; tar tf x.tbz; rm x.tbz
+differs: not yet: nothing here packs with bzip2, only unpacks
+normal: tar cJf x.txz a.txt; tar tJf x.txz; tar tf x.txz; rm x.txz
+differs: not yet: nothing here packs or unpacks xz
+normal: tar caf x.tar.gz a.txt; gzip -t x.tar.gz && tar tf x.tar.gz; rm x.tar.gz
+normal: tar cf x.tar dir; tar tf x.tar | sort; rm x.tar
+normal: tar cf - src | tar tf - | sort
+normal: tar cf - src | tar xf - -C /tmp/work/hollow
+normal: tar cf - a.txt b.txt | (cd /tmp/work/hollow && tar xf -)
+normal: tar czf /tmp/x.tgz docs; tar xzf /tmp/x.tgz -C /tmp/work; rm /tmp/x.tgz
+normal: tar cvf x.tar a.txt b.txt; rm x.tar
+normal: tar cf x.tar src/pkg; tar xvf x.tar -C /tmp/work; rm x.tar
+normal: tar tvf <(tar cf - src/pkg)
+normal: tar cf - src/pkg | tar tvf -
+normal: tar cf - a.txt b.txt | tar xf - -O
+normal: tar cf - a.txt b.txt | tar xOf - b.txt
+normal: tar cf - a.txt b.txt | tar xf - -C /tmp/work b.txt
+normal: tar cf - src | tar xf - -C /tmp/work src/pkg
+normal: tar cf - src docs | tar xf - -C /tmp/work --strip-components=1
+normal: tar cf - -C dir in.txt | tar tf -
+normal: tar -C dir -cf - . | tar tf - | sort
+normal: tar cf - -C dir in.txt -C deep d.txt | tar tf -
+normal: tar cf - --exclude='*.go' src | tar tf - | sort
+normal: tar cf - --exclude=pkg --exclude=main.go src | tar tf -
+normal: tar cf - --exclude=dir/deep dir | tar tf - | sort
+normal: printf '*.log\ndeep\n' > /tmp/work/not; tar cf - -X /tmp/work/not dir logs | tar tf - | sort
+normal: printf 'a.txt\ndir/in.txt\n' | tar cf - -T - | tar tf -
+normal: printf 'a.txt\0with space.txt\0' | tar cf - --null -T - | tar tf -
+normal: tar cf - --sort=name dir src | tar tf -
+normal: tar cf - --no-recursion dir | tar tf -
+normal: tar cf - --transform='s,^src,code,' src | tar tf - | sort
+normal: tar cf - src | tar xf - -C /tmp/work --transform='s/^src/code/'
+normal: tar cf - --owner=root --group=root --mtime='2026-01-02 03:04:05' a.txt | tar tvf -
+normal: tar cf - --owner=0 --group=0 --numeric-owner a.txt | tar tvf -
+normal: tar cf - --mode=600 a.txt | tar tvf -
+normal: tar cf x.tar a.txt; tar rf x.tar b.txt; tar tf x.tar; rm x.tar
+normal: tar cf x.tar a.txt; tar uf x.tar a.txt b.txt; tar tf x.tar; rm x.tar
+normal: tar cf x.tar a.txt b.txt; tar --delete -f x.tar a.txt; tar tf x.tar; rm x.tar
+normal: tar cf x.tar a.txt; tar df x.tar; echo $?; echo more >> a.txt; tar df x.tar; echo $?; rm x.tar
+normal: tar cf - a.txt b.txt | tar tf - --wildcards 'a*'
+normal: tar cf - src docs | tar xf - -C /tmp/work --wildcards '*.go'
+normal: tar --create --file=x.tar a.txt; tar --list --verbose --file=x.tar; tar --extract --file x.tar --directory /tmp/work; rm x.tar
+normal: tar cf - a.txt | tar xf - -C /tmp/work; stat -c %y /tmp/work/a.txt
+normal: tar cf - a.txt | tar xmf - -C /tmp/work; test /tmp/work/a.txt -nt a.txt && echo newer
+normal: tar cf - a.txt | tar xf - -C /tmp/work --one-top-level=new
+normal: tar cf - --remove-files a.txt | tar tf -
+normal: tar cf - -C /tmp/work link tree broken | tar tvf - | sed 's/ [0-9-]\{10\} [0-9:]* / WHEN /'
+normal: tar chf - -C /tmp/work link | tar tvf -
+normal: tar cf - -C /tmp/work link t.txt | tar xf - -C /tmp/work/hollow; ls -F /tmp/work/hollow
+normal: tar cf - a.txt b.txt | sha256sum; tar --sort=name -cf - src docs | sha256sum; tar --format=ustar -cf - a.txt | sha256sum; tar --mtime='2020-01-01 UTC' --sort=name --owner=0 --group=0 --numeric-owner -cf - src | sha256sum
+normal: tar czf - a.txt | tar tzvf -; tar czf - a.txt b.txt | tar xzO; tar cf - src | (cd /tmp/work && tar xf -); find /tmp/work/src | sort
+normal: cd /tmp/work; ln t.txt h1; tar cf x.tar t.txt h1; tar tvf x.tar; mkdir o; tar xf x.tar -C o; stat -c '%n %h' o/h1 o/t.txt; rm -r o h1 x.tar
+normal: cd /tmp/work; echo 1 > e.sh; chmod 4755 e.sh; mkdir d; chmod 700 d; tar cf x.tar e.sh d; rm -r e.sh d; tar xf x.tar; stat -c '%n %a' e.sh d; umask 077; rm -r e.sh d; tar xf x.tar; stat -c '%n %a' e.sh d; rm -r e.sh d; tar xpf x.tar; stat -c '%n %a' e.sh d; rm -r e.sh d x.tar
+normal: tar cf x.tar --mode=600 --owner=root --group=x:7 a.txt; tar tvf x.tar; tar --numeric-owner -tvf x.tar; rm x.tar
+normal: base64 -d <<< QlpoOTFBWSZTWWv+cf8AAJ57hsIQAUBAAX+AAAh2597QAACAIAAIMAC5thqmmEADQGhkNHlBqnkaagBoAAABJFT9JBkA9TZQPUA0yseTUOZi5gAaSEkYSRsG3s7EBgMJA5OzFYUi8cgtV5GOIci8FQ0icGGCkF04CuBgNR5oKYDCvAVQQVXEkIY1jgDRALNi0K8npBtdpBMQDcz1UeH4SwBfNQyQLBAUoBhQXUKyFT8ZFFOBIP4u5IpwoSDX/OP+ > x.tbz; tar tjf x.tbz; tar tf x.tbz; tar xOf x.tbz b.txt; file x.tbz; tar tf - < x.tbz; echo $?; rm x.tbz
+empty: tar cf - empty.txt | tar tvf -
+empty: tar cf - -C /tmp/work hollow | tar tf -
+empty: tar cf - -T /dev/null | tar tf -; echo $?
+empty: tar cf - -T /dev/null | wc -c
+empty: tar cf - --exclude='*' src | tar tf -; echo $?
+empty: tar cf - empty.txt | tar xf - -C /tmp/work; wc -c /tmp/work/empty.txt
+empty: tar rf missing.tar; echo $?
+error: tar
+error: tar f x.tar
+error: tar cf x.tar
+error: tar cf
+error: tar cf - missing.txt | tar tf -
+error: tar cf - a.txt missing.txt b.txt | tar tf -
+error: tar cf /dev/null missing.txt; echo $?
+error: tar tf missing.tar
+error: tar xf missing.tar
+error: tar tf a.txt
+error: tar xf a.txt
+error: tar xzf a.txt
+error: tar tzf <(tar cf - a.txt)
+error: tar tf dir
+error: tar cf - a.txt | tar xf - -C /tmp/work missing.txt
+error: tar cf - a.txt b.txt | tar tf - b.txt missing.txt
+error: tar cf - a.txt | tar xf - -C missing
+error: tar cf - a.txt | tar xf - -C a.txt
+error: tar cf - -C missing a.txt
+error: tar cf /evs/x.tar a.txt
+error: tar cf missing/x.tar a.txt
+error: tar cf /evs/keys/x.tar a.txt
+error: tar cf /dev/null /evs/keys; echo $?
+error: tar tf /evs/keys/x.tar
+error: tar cf - a.txt | tar xf - -C /evs
+error: tar --no-such-option
+error: tar cyf x.tar a.txt
+error: tar cxf x.tar a.txt
+error: tar cf - rows.txt | head -c 1000 | tar tf -
+error: tar cf - rows.txt | head -c 1000 | tar xf - -C /tmp/work; wc -c /tmp/work/rows.txt
+error: tar czf - rows.txt | head -c 200 | tar tzf -
+error: tar cf - src | tar xf - -C /tmp/work --strip-components=x
+error: tar cf /dev/null -T missing.txt
+error: tar cf /dev/null -X missing.txt a.txt
+error: tar cf - a.txt | tar xf - -C /tmp/work/broken
+error: mkdir -p /tmp/work/new/a.txt/x; tar cf - a.txt | tar xf - -C /tmp/work/new
+error: tar tf empty.txt; echo $?
+error: tar czf y.tgz a.txt; tar rf y.tgz b.txt; echo $?; tar rzf y.tgz b.txt; echo $?; tar tf y.tgz -f x.tar; echo $?; rm y.tgz
+corner: tar cf - /evs/plum/a.txt | tar tf -
+corner: tar cf - /evs/plum/dir/in.txt | tar xf - -C /tmp/work
+corner: tar cPf - /evs/plum/a.txt | tar tPf -
+corner: tar cf - ../lamps/a.txt | tar tf -
+corner: tar cf - ./a.txt ./src/main.go | tar tf -
+corner: tar cf - src/ | tar tf - | sort
+corner: tar cf - -- -dash.txt | tar tf -
+corner: tar cf - 'with space.txt' 'a*b.txt' | tar tf -
+corner: tar cf - 'with space.txt' | tar xf - -C /tmp/work; cat '/tmp/work/with space.txt'
+corner: tar cf - a.txt a.txt | tar tf -
+corner: tar cf x.tar x.tar a.txt; tar tf x.tar; rm x.tar
+corner: tar cf - a.txt | tar xf - -C /tmp/work; echo other > /tmp/work/a.txt; tar cf - a.txt | tar xf - -C /tmp/work; cat /tmp/work/a.txt
+corner: echo mine > /tmp/work/a.txt; tar cf - a.txt b.txt | tar xkf - -C /tmp/work; echo $?; cat /tmp/work/a.txt
+corner: echo mine > /tmp/work/a.txt; tar cf - a.txt b.txt | tar xf - -C /tmp/work --skip-old-files; echo $?; cat /tmp/work/a.txt
+corner: echo mine > /tmp/work/a.txt; touch -d 2030-01-01 /tmp/work/a.txt; tar cf - a.txt | tar xf - -C /tmp/work --keep-newer-files; echo $?; cat /tmp/work/a.txt
+corner: tar cvf - a.txt b.txt > /dev/null
+corner: tar cvf - a.txt | tar tvf -
+corner: tar cvvf - src/pkg > /dev/null
+corner: tar cf - a.txt | tar xvvf - -C /tmp/work
+corner: cd /tmp/work; ln t.txt hard; tar cf - t.txt hard | tar tvf -
+corner: cd /tmp/work; mkdir -p "$(printf 'x%.0s' {1..120})"; touch "$(printf 'x%.0s' {1..120})/new"; tar cf - x* | tar tf - | wc -c
+corner: cd /tmp/work/hollow; touch "$(printf 'new\nline')" "$(printf 'caf\303\251')" 'back\slash'; tar cf - * | tar tf -
+corner: tar cf - src | tar tf - src/pkg
+corner: tar cf - src | tar tf - src/pkg/
+corner: tar cf - src | tar tf - pkg
+corner: tar cf - src | tar tf - 'src/*'
+corner: tar cf - src docs | tar tf - docs/readme.md src/main.go
+corner: tar cf - src docs | tar xf - -C /tmp/work --strip-components=2
+corner: tar cf - src docs | tar xvf - -C /tmp/work --strip-components=1 | sort
+corner: tar cf - src docs | tar xvf - -C /tmp/work --strip-components=1 --show-transformed-names | sort
+corner: tar cf - a.txt | tar xf - -C /tmp/work/link 2>&1
+corner: echo old > /tmp/work/hollow/x; ln -s x /tmp/work/hollow/a.txt; tar cf - a.txt | tar xf - -C /tmp/work/hollow; ls -F /tmp/work/hollow; cat /tmp/work/hollow/x
+corner: tar cf - a.txt | wc -c
+corner: tar cf - a.txt | od -An -c -N 5
+corner: tar xf - < /dev/null; echo $?
+corner: tar czf x.tar.gz a.txt; gunzip x.tar.gz; tar tf x.tar; rm x.tar
+corner: tar cf x.tar a.txt; tar tzf x.tar; echo $?; rm x.tar
+corner: tar cf - bin.dat | tar xOf - | cmp - bin.dat && echo same
+corner: tar cf - dir | tar xf - -C /tmp/work; ls -A /tmp/work/dir
+corner: tar cf - . | tar tf - | head -1
+corner: tar -c -f - a.txt | tar -x -f - -C /tmp/work -v
+corner: tar -tf x.tar 2>/dev/null; echo $?
+corner: tar cf - -C /tmp/work/tree . | tar tf - | sort
+corner: tar cf - -C /tmp/work tree/ | tar tf - | sort
+corner: chmod 755 a.txt; tar cf - a.txt | tar tvf -
+differs: EVS keeps no modes, so a repository's file is one that anybody of it may read and write
+corner: tar cf /tmp/work/new.tar logs && tar xf /tmp/work/new.tar -C dir && rm /tmp/work/new.tar; ls dir/logs
+corner: tar cf x.tar src --exclude='*.go'; echo $?; tar tf x.tar | sort; tar cf x.tar --exclude='*.go' src; echo $?; tar tf x.tar | sort; tar tf x.tar src --exclude=pkg; echo $?; rm x.tar
+corner: tar cf y.tar --exclude=src/ src; tar tf y.tar | sort; tar cf y.tar --exclude='src/*' src; tar tf y.tar; tar cf y.tar --exclude=/src src; tar tf y.tar | sort; tar cf y.tar --anchored --exclude=pkg src; tar tf y.tar | sort; tar cf y.tar --no-wildcards --exclude='*.go' src; tar tf y.tar | sort; rm y.tar
+corner: tar cf x.tar -C missing a.txt; echo $?; stat -c %s x.tar; tar cf x.tar a.txt; tar tf x.tar -C missing; echo $?; tar xf x.tar -C missing nope; echo $?; rm x.tar
+corner: cd /tmp/work; tar cf x.tar t.txt; tar cf y.tar hollow; cat x.tar y.tar | tar tf -; cat x.tar y.tar | tar tif -; tar -b 1 -cf w.tar t.txt; stat -c %s w.tar; tar -b 0 -cf w.tar t.txt; echo $?; rm *.tar
+corner: cd /tmp/work; L=$(printf 'n%.0s' {1..120}); mkdir $L; touch -d '2026-12-01 10:00 UTC' $L/$L; tar cf - $L/$L | sha256sum; tar cf x.tar $L/$L; tar --format=ustar -cf y.tar $L/$L; echo $?; rm -r $L; tar xf x.tar; ls $L | wc -c; rm -r $L *.tar
+corner: cd /tmp/work; tar cf x.tar t.txt hollow; tar xf x.tar --one-top-level=t.txt; echo $?; tar xf x.tar --one-top-level; ls x; tar cf x.tar --remove-files t.txt nope; echo $?; ls t.txt; rm -r x x.tar
+corner: cd /tmp/work; tar cf x.tar t.txt; chmod 555 hollow; tar xf x.tar -C hollow; echo $?; chmod 000 t.txt; tar cf x.tar t.txt; echo $?; tar cf x.tar --ignore-failed-read t.txt hollow; echo $?; chmod 755 hollow; chmod 644 t.txt; rm x.tar
+
+## zip
+normal: zip x.zip a.txt; rm x.zip
+normal: zip x.zip a.txt rows.txt empty.txt; rm x.zip
+normal: zip x a.txt; ls x*; rm x.zip
+normal: zip -r x.zip src | sed 's/deflated [0-9]*/deflated SOME/' | sort; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -r x.zip dir logs > /dev/null; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -l x.zip; rm x.zip
+normal: zip -qr x.zip . -x '*.txt'; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -qr x.zip src docs -i '*.go'; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -qr x.zip src docs -x '*.go' '*.ini'; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -j x.zip dir/in.txt dir/deep/d.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -0 x.zip rows.txt; rm x.zip
+normal: zip -9 x.zip a.txt; rm x.zip
+normal: zip -q x.zip a.txt; zip x.zip b.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -q x.zip a.txt; echo more >> a.txt; zip x.zip a.txt; unzip -p x.zip; rm x.zip
+normal: zip -q x.zip a.txt b.txt; zip -d x.zip a.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -q x.zip a.txt; zip -u x.zip a.txt b.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -q x.zip a.txt; touch -d 2030-01-01 a.txt; zip -f x.zip a.txt b.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -m x.zip a.txt; ls a.txt; unzip -p x.zip; rm x.zip
+normal: printf 'a.txt\ndir/in.txt\n' | zip x.zip -@; rm x.zip
+normal: zip -T x.zip a.txt; rm x.zip
+normal: zip -rD x.zip src | sed 's/deflated [0-9]*/deflated SOME/' | sort; rm x.zip
+normal: cd /tmp/work; zip -y x.zip link; unzip -q x.zip -d hollow; ls -F hollow; rm x.zip
+normal: cd /tmp/work; zip x.zip link; unzip -p x.zip; rm x.zip
+normal: zip -q - a.txt | wc -c | awk '{ print ($1 > 100) }'
+normal: zip -v x.zip a.txt | head -1; rm x.zip
+normal: echo a note | zip -qz x.zip a.txt; unzip -z x.zip; rm x.zip
+normal: zip -sf -r x.zip src | sort
+normal: zip -q x.zip a.txt rows.txt; unzip -Z x.zip | head -2; zip -v x.zip b.txt; rm x.zip
+normal: zip x.zip src -r --exclude '*.go' | sort; zip --quiet x.zip a.txt; zip --junk-paths x.zip docs/readme.md; zip --delete x.zip a.txt; unzip -Z1 x.zip | sort; rm x.zip
+normal: zip -h
+normal: find src -name '*.go' | sort | zip -@ x.zip; zip -r y.zip docs logs -x '*.log' | sort; rm x.zip y.zip
+empty: zip x.zip empty.txt; unzip -l x.zip | tail -1; rm x.zip
+empty: cd /tmp/work; zip -r x.zip hollow; unzip -Z1 x.zip; rm x.zip
+error: zip x.zip
+error: zip x.zip missing.txt
+error: zip x.zip missing.txt a.txt; echo $?; rm x.zip
+error: zip a.txt b.txt
+error: zip /evs/x.zip a.txt
+error: zip missing/x.zip a.txt
+error: zip /evs/keys/x.zip a.txt
+error: zip --no-such-option x.zip a.txt
+error: zip -d missing.zip a.txt
+error: zip -q x.zip a.txt; zip -d x.zip b.txt; echo $?; rm x.zip
+error: zip x.zip < /dev/null; echo $?
+error: zip -u missing.zip; echo $?; zip -f new.zip a.txt; echo $?; zip -e x.zip a.txt; echo $?; zip x.zip -b; echo $?; ls *.zip
+corner: zip x.zip -- -dash.txt; unzip -Z1 x.zip; rm x.zip
+corner: zip x.zip 'with space.txt' 'a*b.txt'; unzip -Z1 x.zip; rm x.zip
+corner: zip x.zip a.txt a.txt; rm x.zip
+corner: zip x.zip dir/in.txt logs/../a.txt ./b.txt; unzip -Z1 x.zip; rm x.zip
+corner: zip x.zip /evs/plum/a.txt; unzip -Z1 x.zip; rm x.zip
+corner: zip -j x.zip a.txt /evs/lamps/a.txt; echo $?; rm -f x.zip
+corner: zip -r x.zip src x.zip | sed 's/deflated [0-9]*/deflated SOME/' | sort; rm x.zip
+corner: zip -q x.zip bin.dat; unzip -p x.zip | cmp - bin.dat && echo same; rm x.zip
+corner: zip x.old a.txt; ls x*; rm x.old
+corner: echo typed | zip x.zip -; unzip -l x.zip | tail -1; unzip -p x.zip; rm x.zip
+corner: zip -rq x.zip src/; unzip -Z1 x.zip | sort; rm x.zip
+corner: zip -q x.zip dir; unzip -Z1 x.zip; rm x.zip
+corner: zip x.zip dir; echo $?; rm -f x.zip
+corner: zip -r x.zip /evs/keys; echo $?; rm -f x.zip
+corner: zip -q x.zip a.txt; zip x.zip -d a.txt; echo $?; stat -c %s x.zip; unzip -l x.zip; rm x.zip
+corner: cd /tmp/work; chmod 000 t.txt; echo hi > u; zip x.zip t.txt u; echo $?; unzip -Z1 x.zip; zip -q y.zip t.txt; echo $?; chmod 644 t.txt; rm *.zip u
+
+## unzip
+normal: zip -q x.zip a.txt b.txt; unzip x.zip -d /tmp/work/new; rm x.zip
+normal: zip -qr x.zip src; unzip -q x.zip -d /tmp/work; rm x.zip
+normal: zip -q /tmp/x.zip a.txt dir/in.txt; cd /tmp/work; unzip ../x.zip; rm ../x.zip
+normal: zip -q x.zip rows.txt dir/in.txt empty.txt; unzip -l x.zip; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -v x.zip | awk '{ print $1, $NF }'; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -l x.zip a.txt; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -p x.zip b.txt; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -c x.zip; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -t x.zip; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -tq x.zip; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -tqq x.zip; echo $?; rm x.zip
+normal: zip -q x.zip a.txt; echo mine > a.txt; unzip -o x.zip; cat a.txt; rm x.zip
+normal: zip -q x.zip a.txt b.txt; rm b.txt; echo mine > a.txt; unzip -n x.zip; cat a.txt; rm x.zip
+normal: zip -q x.zip a.txt; unzip -u x.zip -d /tmp/work; unzip -u x.zip -d /tmp/work; rm x.zip
+normal: zip -q x.zip a.txt; touch -d 2020-01-01 a.txt; unzip -uo x.zip; stat -c %y a.txt; rm x.zip
+normal: zip -qr x.zip src; unzip -j x.zip -d /tmp/work/new | sort; rm x.zip
+normal: zip -qr x.zip src docs; unzip -q x.zip '*.go' -d /tmp/work; rm x.zip
+normal: zip -qr x.zip src docs; unzip -q x.zip -x '*.go' '*.ini' -d /tmp/work; rm x.zip
+normal: zip -q x.zip a.txt b.txt; unzip -Z1 x.zip; rm x.zip
+normal: zip -q x.zip a.txt; unzip -Z x.zip | sed 's/, [0-9]* bytes compressed.*//; s/Zip file size: [0-9]*/Zip file size: SOME/'; rm x.zip
+normal: zip -q x.zip a.txt; unzip -Z -h x.zip | sed 's/: [0-9]* bytes/: SOME bytes/'; rm x.zip
+normal: zip -q x.zip a.txt; unzip x -d /tmp/work; rm x.zip
+normal: zip -q x.zip a.txt; unzip -d /tmp/work x.zip; stat -c %y /tmp/work/a.txt; rm x.zip
+normal: zip -qr x.zip src; unzip x.zip -d /tmp/work | sort; rm x.zip
+normal: zip -q x.zip a.txt b.txt; zip -q y.zip b.txt; unzip -l '*.zip' | grep -c Archive; rm x.zip y.zip
+normal: zip -q x.zip a.txt rows.txt src; unzip -v x.zip; unzip -Zl x.zip; unzip -Zm x.zip; unzip -Zt x.zip; unzip -Zh x.zip; rm x.zip
+normal: zip -9q x.zip rows.txt; zip -1q y.zip rows.txt; unzip -Zs x.zip; unzip -Zs y.zip; rm x.zip y.zip
+normal: cd /tmp/work; mkdir -p d/e; echo 1 > d/f; chmod 700 d/e; chmod 755 d/f; touch -d '2020-01-02 03:04:06' d/f d/e d; zip -qr x.zip d; rm -r d; umask 077; unzip -q x.zip; stat -c '%n %a %y' d d/e d/f; rm -r d x.zip
+normal: cd /tmp/work; zip -qry x.zip link broken tree; unzip x.zip -d hollow; ls -F hollow; rm x.zip
+normal: unzip
+normal: zip -q x.zip a.txt; unzip -tq x.zip a.txt; unzip -a x.zip -d /tmp/work; rm x.zip
+empty: zip -q x.zip empty.txt; unzip x.zip -d /tmp/work; unzip -p x.zip; rm x.zip
+empty: printf 'PK\005\006\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > x.zip; unzip -l x.zip; echo $?; unzip x.zip; echo $?; rm x.zip
+empty: zip -q x.zip a.txt; unzip -qq x.zip -d /tmp/work; rm x.zip
+error: unzip missing.zip
+error: unzip missing
+error: unzip a.txt
+error: unzip empty.txt
+error: unzip dir
+error: unzip -l a.txt; echo $?
+error: unzip /evs/keys/x.zip
+error: zip -q x.zip a.txt; unzip x.zip nope.txt -d /tmp/work; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip x.zip a.txt nope.txt -d /tmp/work; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip -p x.zip nope.txt; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip -l x.zip nope.txt; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip x.zip -d /evs/new; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip x.zip -d a.txt; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip x.zip -d /tmp/work/new/more; echo $?; rm x.zip
+error: zip -q x.zip rows.txt; head -c 300 x.zip > y.zip; unzip -t y.zip; echo $?; rm x.zip y.zip
+error: zip -q0 x.zip a.txt; LC_ALL=C sed -i 's/gamma/gAmma/' x.zip; unzip -t x.zip; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip -Q x.zip > /dev/null 2>&1; echo $?; rm x.zip
+error: zip -q x.zip a.txt; unzip x.zip -o; echo $?; unzip x.zip -l; echo $?; unzip x.zip -d; echo $?; unzip '*.zap'; echo $?; unzip -Z a.txt; echo $?; unzip -p a.txt; echo $?; rm x.zip
+corner: zip -q x.zip a.txt; unzip x.zip < /dev/null; echo $?; rm x.zip
+corner: zip -q x.zip a.txt; echo n | unzip x.zip; echo $?; rm x.zip
+corner: zip -q x.zip a.txt; echo mine > a.txt; echo y | unzip x.zip; echo $?; cat a.txt; rm x.zip
+corner: zip -q x.zip a.txt; echo A | unzip x.zip > /dev/null; echo $?; rm x.zip
+corner: zip -q x.zip a.txt; printf 'r\nnew.txt\n' | unzip x.zip; echo $?; ls new.txt; rm x.zip
+corner: zip -q x.zip 'with space.txt' 'a*b.txt'; unzip x.zip -d /tmp/work; rm x.zip
+corner: zip -q x.zip -- -dash.txt; unzip x.zip -d /tmp/work; rm x.zip
+corner: zip -q x.zip dir/in.txt; unzip x.zip -d /tmp/work; rm x.zip
+corner: cd /tmp/work; zip -q x.zip hollow; unzip x.zip -d new; rm x.zip
+corner: zip -q x.zip bin.dat; unzip -q x.zip -d /tmp/work; cmp bin.dat /tmp/work/bin.dat && echo same; rm x.zip
+corner: zip -q x.zip crlf.txt; unzip -aq x.zip -d /tmp/work; od -c /tmp/work/crlf.txt; rm x.zip
+corner: zip -q x.zip a.txt; unzip -L x.zip -d /tmp/work; rm x.zip
+corner: zip -q x.zip words.txt; unzip -C -p x.zip WORDS.TXT | head -1; rm x.zip
+corner: zip -q x.zip a.txt; cat x.zip | unzip -p /dev/stdin 2>&1 | head -3; rm x.zip
+corner: zip -q x.zip a.txt b.txt; unzip -q x.zip -d /tmp/work a.txt b.txt; rm x.zip
+corner: zip -q x.zip ../lamps/b.txt; unzip x.zip -d /tmp/work/new; echo $?; rm x.zip
+corner: zip -q x.zip a.txt b.txt; unzip x.zip a.txt -d /tmp/work b.txt; unzip x.zip -d /tmp/work/hollow b.txt; unzip -qo x.zip -x a.txt -d /tmp/work; ls /tmp/work /tmp/work/hollow; rm x.zip
+corner: zip -q x.zip a.txt; printf garbage | cat - x.zip > y.zip; unzip -t y.zip; echo $?; unzip -l y.zip; echo $?; file y.zip; rm x.zip y.zip
+corner: cd /tmp/work; zip -q x.zip t.txt; chmod 555 hollow; unzip x.zip -d hollow; echo $?; chmod 755 hollow; rm x.zip
+
+## gzip
+normal: gzip a.txt; ls a.txt*; gunzip a.txt.gz; cat a.txt
+normal: gzip -k a.txt; ls a.txt*; zcat a.txt.gz; rm a.txt.gz
+normal: gzip -c a.txt | gunzip
+normal: gzip < a.txt | gzip -d
+normal: cat a.txt b.txt | gzip | zcat
+normal: gzip a.txt b.txt; ls *.gz; gzip -d a.txt.gz b.txt.gz
+normal: gzip -c a.txt b.txt | gzip -dc
+normal: gzip -9 rows.txt; gzip -d rows.txt
+normal: gzip -1c rows.txt | gzip -dc | cmp - rows.txt && echo same
+normal: gzip --fast -c a.txt | zcat; gzip --best -c b.txt | zcat
+normal: gzip -k rows.txt; gzip -l rows.txt.gz | awk '{ print $2, $4 }'; rm rows.txt.gz
+normal: gzip -k a.txt; gzip -t a.txt.gz; echo $?; gzip -tv a.txt.gz; rm a.txt.gz
+normal: gzip -r logs; ls logs; gzip -dr logs; ls logs
+normal: gzip -S .z a.txt; ls a.txt*; gzip -d -S .z a.txt.z
+normal: gzip -v a.txt 2>&1 | sed 's/[0-9.-]*%/SOME%/'; gzip -dv a.txt.gz 2>&1 | sed 's/[0-9.-]*%/SOME%/'
+normal: gzip -kv empty.txt b.txt; rm empty.txt.gz b.txt.gz
+normal: gzip a.txt; stat -c %y a.txt.gz; gzip -d a.txt.gz; stat -c %y a.txt
+normal: gzip -c a.txt > x.gz; gzip -d x.gz; cat x
+normal: gzip -c a.txt > x.gz; gzip -dN x.gz; ls x* a.txt; rm -f x.gz
+normal: gzip -nc a.txt | od -An -tx1 -N 4
+normal: gzip --decompress --stdout --keep <(gzip -c a.txt)
+normal: gzip -kf a.txt; gzip -kf a.txt; ls a.txt*; rm a.txt.gz
+normal: for level in 1 2 5 6 9; do gzip -nc$level rows.txt | sha256sum; done; seq 1 100000 | gzip -n | sha256sum; seq 1 100000 | gzip -n9 | sha256sum; head -c 300000 /dev/zero | gzip -n | sha256sum
+empty: gzip -c empty.txt | zcat | wc -c
+empty: printf '' | gzip | gzip -d; echo $?
+empty: gzip empty.txt; gzip -l empty.txt.gz | awk '{ print $2, $4 }'; gzip -d empty.txt.gz
+empty: gzip -r /tmp/work/hollow; echo $?
+empty: gzip -d < /dev/null; echo $?
+error: gzip missing.txt
+error: gzip missing.txt a.txt; ls a.txt*; gzip -d a.txt
+error: gzip dir
+error: gzip -d a.txt
+error: gzip -dc a.txt
+error: gzip -d missing.gz
+error: gzip -t a.txt
+error: cp a.txt x.gz; gzip -d x.gz; ls x*
+error: cp a.txt x.gz; gzip -t x.gz; echo $?
+error: gzip -k a.txt; gzip -k a.txt < /dev/null; echo $?; rm a.txt.gz
+error: gzip -k a.txt; gzip -d a.txt.gz < /dev/null; echo $?; rm a.txt.gz
+error: gzip -c rows.txt | head -c 100 > x.gz; gzip -t x.gz; echo $?; gzip -dc x.gz | head -1; rm x.gz
+error: gzip -c rows.txt | head -c 100 > x.gz; gzip -d x.gz; ls x*; rm x.gz
+error: gzip /evs/keys/x
+error: gzip /evs/keys
+error: gzip --no-such-option a.txt
+error: gzip -y a.txt
+error: gzip -S
+error: gzip ''
+error: gzip a.txt/x
+corner: gzip -- -dash.txt; ls ./-dash*; gzip -d -- -dash.txt.gz
+corner: gzip 'with space.txt'; ls with*; gzip -d 'with space.txt.gz'
+corner: gzip 'a*b.txt'; ls a*; gzip -d a*b.txt.gz
+corner: (gzip -c a.txt; gzip -c b.txt) | gzip -d
+corner: (gzip -c a.txt; echo trash) | gzip -d; echo $?
+corner: (gzip -c a.txt; printf '\0\0\0\0') | gzip -d; echo $?
+corner: gzip -c a.txt > x.tgz; gzip -d x.tgz; ls x*
+corner: gzip -c a.txt > x; gzip -d x; echo $?; gzip -dc x; rm x
+corner: gzip /tmp/work/link; echo $?; ls /tmp/work
+corner: gzip -c /tmp/work/link | zcat
+corner: gzip -f /tmp/work/link; ls -F /tmp/work; zcat /tmp/work/link.gz; rm /tmp/work/link.gz
+corner: gzip -k a.txt; echo y | gzip a.txt; echo $?; ls a.txt*; rm a.txt.gz
+corner: gzip -c bin.dat | gzip -d | cmp - bin.dat && echo same
+corner: gzip -dcf a.txt
+corner: gzip -fc a.txt | gzip -dcf | head -1
+corner: gzip a.txt a.txt; echo $?; ls a.txt*; gunzip a.txt.gz
+corner: gzip -c - < a.txt | zcat
+corner: gzip -kr dir; ls -A dir dir/deep; rm dir/*.gz dir/.*.gz dir/deep/*.gz
+corner: gzip -c a.txt b.txt > x.gz; gzip -l x.gz | awk '{ print $2, $4 }'; rm x.gz
+corner: gzip -c a.txt > x.gz; gzip x.gz; echo $?; rm x.gz
+corner: gzip -nc bin.dat | sha256sum; gzip -nc empty.txt | od -An -tx1; cd /tmp/work; chmod 640 t.txt; gzip t.txt; stat -c '%a %n' t.txt.gz; gunzip t.txt.gz; stat -c '%a %y' t.txt; ln t.txt h; gzip h; echo $?; rm h
+
+## gunzip
+normal: gzip a.txt; gunzip a.txt.gz; cat a.txt; ls a.txt*
+normal: gzip a.txt; gunzip a.txt; ls a.txt*
+normal: gzip -c b.txt | gunzip
+normal: gzip -c a.txt | gunzip -c -
+normal: gzip -k a.txt; gunzip -c a.txt.gz; rm a.txt.gz
+normal: gzip -c a.txt > x.gz; gunzip -k x.gz; ls x*; rm x.gz
+normal: gzip a.txt b.txt; gunzip *.gz; ls a.txt b.txt
+normal: gzip -k a.txt; echo mine > a.txt; gunzip -f a.txt.gz; cat a.txt
+normal: gzip -r logs; gunzip -r logs; ls logs
+normal: gzip -k a.txt; gunzip -t a.txt.gz; echo $?; rm a.txt.gz
+empty: gzip empty.txt; gunzip empty.txt.gz; wc -c empty.txt
+empty: gunzip < /dev/null; echo $?
+error: gunzip missing.gz
+error: gunzip missing
+error: gunzip a.txt
+error: gunzip dir
+error: gunzip < a.txt
+error: cp a.txt x.gz; gunzip x.gz; echo $?
+error: gzip -k a.txt; gunzip a.txt.gz < /dev/null; echo $?; rm a.txt.gz
+error: gzip -c a.txt | head -c 20 | gunzip > /dev/null
+error: gunzip --no-such-option
+error: gunzip /evs/keys/x.gz
+error: printf '\037\213' | gunzip
+error: gzip -c a.txt | sed 's/$/x/' | gunzip > /dev/null 2>&1; echo $?
+corner: gzip -c a.txt > ./-x.gz; gunzip -- -x.gz; cat ./-x
+corner: gzip -c a.txt > 'two words.gz'; gunzip 'two words.gz'; cat 'two words'
+corner: gzip -c a.txt > x.tgz; gunzip x.tgz; ls x*
+corner: gzip -c a.txt > x.Z; gunzip x.Z; ls x*
+corner: gzip -c a.txt > /tmp/work/x.gz; ln -s x.gz /tmp/work/y.gz; gunzip /tmp/work/y.gz; echo $?; gunzip -c /tmp/work/y.gz; rm /tmp/work/x.gz
+corner: gunzip a.txt b.txt; echo $?
+corner: gzip a.txt; gunzip missing.gz a.txt.gz; echo $?; ls a.txt*
+
+## zcat
+normal: gzip -k a.txt; zcat a.txt.gz; rm a.txt.gz
+normal: gzip -c a.txt | zcat
+normal: gzip -k a.txt; zcat < a.txt.gz; rm a.txt.gz
+normal: gzip -k a.txt b.txt; zcat a.txt.gz b.txt.gz; rm a.txt.gz b.txt.gz
+normal: gzip a.txt; zcat a.txt; gunzip a.txt
+normal: gzip -c rows.txt > x.gz; zcat x.gz | tail -1; rm x.gz
+normal: gzip -c rows.txt > x.gz; zcat x.gz | head -2; rm x.gz
+empty: gzip -c empty.txt | zcat; echo $?
+empty: zcat < /dev/null; echo $?
+error: zcat missing.gz
+error: zcat a.txt
+error: zcat < a.txt
+error: zcat dir
+error: gzip -k b.txt; zcat missing.gz b.txt.gz; echo $?; rm b.txt.gz
+error: gzip -c rows.txt | head -c 100 | zcat | head -1
+error: gzip -c rows.txt | head -c 100 | zcat > /dev/null; echo $?
+error: zcat --no-such-option
+error: zcat /evs/keys/x.gz
+corner: zcat -f a.txt
+corner: gzip -k a.txt; zcat -f a.txt.gz b.txt; rm a.txt.gz
+corner: gzip -c a.txt > ./-x.gz; zcat -- -x.gz; rm ./-x.gz
+corner: (gzip -c a.txt; gzip -c b.txt) | zcat
+corner: gzip -c a.txt > x; zcat x; rm x
+corner: gzip -c a.txt | zcat - - | wc -l
+
+# What it leaves is random unless it writes zeros or takes the file away.
+
+## shred
+normal: shred -u a.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -u a.txt b.txt; ls
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -n 0 -z b.txt; wc -c b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -x -n 0 -z b.txt; od -c b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -x b.txt; wc -c b.txt; rm b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -n 1 -v b.txt; rm b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -zuv -n 1 b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred --iterations=1 --remove --zero a.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred --remove=unlink a.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: shred -s 10 -n 0 -z a.txt; od -c a.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+normal: cd /tmp/work; shred -n 0 -z t.txt; stat -c %s t.txt; od -An -c t.txt | head -1; shred -zuv -n 0 t.txt; ls t.txt; echo $?
+normal: cd /tmp/work; shred -v -n 2 -x t.txt; stat -c %s t.txt; rm t.txt
+empty: shred empty.txt; wc -c empty.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+empty: shred -u empty.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+error: shred
+error: shred missing.txt
+error: shred missing.txt a.txt; echo $?; rm a.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+error: shred dir
+error: shred -u dir
+error: shred -n nope a.txt
+error: shred -s nope a.txt
+error: shred -n
+error: shred --no-such-option a.txt
+error: shred --remove=nope a.txt
+error: shred /evs/keys/x
+error: shred -u /evs/plum
+error: cd /tmp/work; shred hollow; echo $?; chmod 444 t.txt; shred t.txt; echo $?; shred -f -n 0 -z -x t.txt; stat -c '%a %s' t.txt
+corner: shred -u -- -dash.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+corner: shred -u 'with space.txt' 'a*b.txt'
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+corner: shred -u /tmp/work/link; ls -F /tmp/work
+corner: shred -u /tmp/work/broken
+corner: chmod 444 a.txt; shred -n 1 a.txt; echo $?; chmod 444 b.txt; shred -fu b.txt
+differs: EVS keeps a file's history, so writing over it would erase nothing, and shred says so
+corner: cd /tmp/work; shred -n 0 -z link; stat -c %s t.txt; shred -u -n 0 link; ls -F
+
+## sync
+normal: sync; echo $?
+normal: sync a.txt; echo $?
+normal: sync a.txt b.txt dir; echo $?
+normal: sync -d a.txt; echo $?
+normal: sync -f a.txt; echo $?
+normal: echo more >> a.txt; sync; cat a.txt
+empty: sync
+empty: sync empty.txt /tmp/work/hollow
+error: sync missing.txt
+error: sync missing.txt a.txt nowhere
+error: sync --data
+error: sync -d -f a.txt
+error: sync --no-such-option
+error: sync /evs/keys
+error: sync /evs/keys/x
+error: sync ''
+corner: sync -- -dash.txt; echo $?
+corner: sync /tmp/work/link /tmp/work/tree; echo $?
+corner: sync /tmp/work/broken
+corner: sync 'with space.txt' -f; echo $?
+
+## dd
+normal: dd if=a.txt of=new.txt status=none; cat new.txt
+normal: dd if=a.txt status=none
+normal: dd status=none < a.txt
+normal: dd < a.txt > new.txt 2> /dev/null; cat new.txt
+normal: dd if=a.txt of=new.txt status=noxfer
+normal: dd if=a.txt of=new.txt 2>&1 | sed 's/copied, .*/copied/'
+normal: dd if=rows.txt of=/dev/null bs=1024 2>&1 | sed 's/copied, .*/copied/'
+normal: dd if=a.txt bs=5 count=2 status=none
+normal: dd if=a.txt bs=1 skip=6 count=4 status=none
+normal: dd if=a.txt bs=1 skip=6 count=4 status=noxfer
+normal: dd if=b.txt of=a.txt conv=notrunc status=none; cat a.txt
+normal: dd if=b.txt of=a.txt bs=1 seek=6 conv=notrunc status=none; cat a.txt
+normal: dd if=b.txt of=a.txt bs=1 seek=6 status=none; cat a.txt
+normal: dd if=/dev/zero of=new.bin bs=1K count=3 status=none; wc -c new.bin
+normal: dd if=/dev/zero of=new.bin bs=1M count=2 status=noxfer; wc -c new.bin
+normal: dd if=/dev/zero bs=4 count=2 status=none | od -c
+normal: dd if=a.txt conv=ucase status=none
+normal: dd if=words.txt conv=lcase status=none
+normal: dd if=a.txt conv=swab status=none
+normal: dd if=b.txt bs=5 conv=sync status=none | od -c
+normal: dd if=b.txt ibs=3 obs=5 status=noxfer
+normal: dd if=b.txt cbs=5 conv=block status=none | od -c
+normal: printf 'one  two  ' | dd cbs=5 conv=unblock status=none
+normal: dd if=a.txt of=b.txt oflag=append conv=notrunc status=none; cat b.txt
+normal: dd if=a.txt iflag=skip_bytes,count_bytes bs=4 skip=6 count=4 status=none
+normal: dd if=a.txt skip=6B count=4B status=none
+normal: printf 'one\n' | dd conv=ebcdic status=none | dd conv=ascii status=none
+normal: cat rows.txt | dd bs=100 count=1 iflag=fullblock status=none | wc -c
+normal: dd if=a.txt bs=1 iseek=6 count=4 status=none
+normal: dd if=a.txt of=new.txt bs=1 oseek=2 count=3 status=none; od -c new.txt
+normal: dd if=a.txt of=new.txt conv=fsync status=none; cat new.txt
+normal: dd if=a.txt of=new.txt conv=fdatasync,sync bs=40 status=none; wc -c new.txt
+normal: cd /tmp/work; dd if=t.txt of=o conv=ebcdic status=none; od -An -tx1 o; printf 'ab\ncdef\n' | dd conv=block cbs=4 status=none | od -An -c; printf 'ab  cdef' | dd conv=unblock cbs=4 status=none; printf abc | dd conv=ucase,swab status=none; echo; printf ab | dd conv=sync bs=5 status=none | od -An -c; rm o
+empty: dd if=empty.txt of=new.txt status=noxfer; wc -c new.txt
+empty: dd if=/dev/null of=a.txt status=none; wc -c a.txt
+empty: dd if=a.txt count=0 status=noxfer
+empty: dd if=a.txt of=new.txt count=0 status=none; wc -c new.txt
+empty: printf '' | dd status=none
+error: dd if=missing.txt status=none
+error: dd if=dir status=none
+error: dd if=a.txt of=dir status=none
+error: dd if=a.txt of=missing/new.txt status=none
+error: dd if=a.txt of=/evs/new.txt status=none
+error: dd if=/evs/keys/x status=none
+error: dd if=a.txt of=/evs/keys/x status=none
+error: dd if=a.txt nope
+error: dd if=a.txt nope=1
+error: dd if=a.txt bs=nope
+error: dd if=a.txt bs=0
+error: dd if=a.txt bs=
+error: dd if=a.txt count=-1
+error: dd if=a.txt conv=nope
+error: dd if=a.txt iflag=nope
+error: dd if=a.txt status=nope
+error: dd if=a.txt conv=ucase,lcase
+error: dd --no-such-option
+error: dd if= status=none
+error: dd if=a.txt of= status=none
+error: dd if=a.txt of=b.txt conv=excl status=none
+error: dd if=a.txt of=new.txt conv=nocreat status=none
+corner: dd if=a.txt bs=1K skip=5 status=none; echo $?
+corner: dd if=b.txt of=new.bin bs=4 seek=2 status=none; od -c new.bin
+corner: dd if=a.txt of=a.txt status=none; wc -c a.txt
+corner: dd if=a.txt of=a.txt conv=notrunc status=none; wc -c a.txt
+corner: dd if=-dash.txt status=none
+corner: dd if='with space.txt' of='a*b.txt' status=none; cat 'a*b.txt'
+corner: dd if=/tmp/work/link of=/tmp/work/tree/new status=none; ls dir
+corner: dd if=a.txt of=/tmp/work/broken status=none; ls -F /tmp/work
+corner: dd if=bin.dat of=new.dat bs=3 status=none; cmp bin.dat new.dat && echo same
+corner: dd if=rows.txt bs=2x5 count=1 status=none; echo
+corner: dd if=rows.txt bs=1w count=1 status=none | wc -c; dd if=rows.txt bs=1b count=1 status=none | wc -c; dd if=rows.txt bs=1kB count=1 status=none | wc -c
+corner: dd if=rows.txt bs=0x10 count=1 status=none 2>&1 | wc -c
+corner: dd if=a.txt if=b.txt status=none
+corner: dd if=/dev/zero count=2 2>/dev/null | wc -c
+corner: dd if=rows.txt bs=1 count=5 status=none | tr '[:lower:]' '[:upper:]'; echo
+corner: yes | dd bs=2 count=3 status=none
+corner: dd if=a.txt of=new.txt seek=1 count=0 status=none; wc -c new.txt
+corner: dd if=noend.txt conv=ucase,notrunc of=b.txt status=none; cat b.txt
+corner: cd /tmp/work; printf 0123456789 > z; dd if=t.txt of=z conv=notrunc bs=1 seek=3 count=2 status=none; cat z; echo; dd if=t.txt bs=4 count=1 iflag=skip_bytes skip=2 status=none; echo; dd if=t.txt of=z bs=1 seek=2 count=2 status=none; cat z; rm z

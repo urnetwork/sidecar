@@ -379,7 +379,7 @@ func (self *harnessClaudeLink) finished(event *harnessClaudeEvent) {
 		if said == "" {
 			said = event.Subtype
 		}
-		ended <- fmt.Errorf("the harness's turn failed: %s", harnessDrivenCut(harnessDrivenLine(turn.agent.run.checkedText(said)), harnessDrivenQuestionCharCount))
+		ended <- fmt.Errorf("the harness's turn failed: %s", harnessCut(harnessDrivenLine(turn.agent.run.checkedText(said)), harnessDrivenQuestionCharCount))
 		return
 	}
 	if !self.shown {
@@ -477,7 +477,7 @@ func harnessClaudeAct(request *harnessClaudeRequest, toolNameCharCount int) *har
 	case "WebFetch", "WebSearch":
 		act.wants = "Claude Code wants to use the web."
 	default:
-		act.wants = "Claude Code wants to use " + harnessDrivenCut(harnessDrivenLine(request.ToolName), toolNameCharCount) + "."
+		act.wants = "Claude Code wants to use " + harnessCut(harnessDrivenLine(request.ToolName), toolNameCharCount) + "."
 	}
 	act.shown, _ = harnessDrivenArguments(request.Input)
 	if act.shown == "" {

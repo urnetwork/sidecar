@@ -1,0 +1,30 @@
+ur history drop: delete the old versions of files, and keep the newest
+
+Shows what would be freed and what stays, and then asks you to type the path.
+Until 7 days later ur history cancel takes it back; after that nothing does. An
+agent can't do this. A locked repository refuses it.
+
+Options:
+  <repo_path>  a file as <repo_id>:<path>; more than one are fine, all of the
+      same repository
+  --recursive  the path is a folder: every file below it
+  --follow  also the paths that a file had before it was renamed or moved
+  --now  without the 7 days; asks you to type now as well
+  --dry-run  show what would go, and drop nothing
+  --confirm=<path>  the path to confirm, for a script; never answers --now
+  --detach  only work out what would go, and print the command that goes on from
+      there
+  --resume=<preview_id>  go on from what --detach worked out
+
+Examples:
+  ur history drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4:raw.zip --dry-run
+      what would go
+  ur history drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4:raw.zip --follow
+      with the names it had before
+  ur history drop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4:photos --recursive
+      every file below photos
+
+See also:
+  ur history cancel
+  ur evs erase
+  ur evs lock

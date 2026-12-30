@@ -209,7 +209,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v134; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v135; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -786,7 +786,11 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # api-7 direct_links, and the roles that follow a group at a Team's sign-in provider; api-9 the earlier statement that a share's
 # statement carries for its signer; api-11 a signed act on a member as its request carries it; smtp-2 the plan's limit that a
 # held or refused mail met; and compute-2 whether a chargeback or a refund reversed a lot.
-# v134, updated 2026-12-30 for a sign-in code that a team's own sign-in provider made (§7.6), adds no row: api-11 names it, and
+# v134, updated 2026-12-30 for the public skills and the commands that ur bash is missing (DESIGN-COMPUTE §60.4, §61.4), adds
+# api-19. compute-12: the model routes serve the library's files too, and api answers with their signed statement, the same for
+# everyone, so we learn that an address asked and nothing that anybody searches for. api-19 is the count, by day and by names
+# that are public already, of a report that a person turns on. Written, and in no release.
+# v135, updated 2026-12-30 for a sign-in code that a team's own sign-in provider made (§7.6), adds no row: api-11 names it, and
 # whether one did.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -975,6 +979,13 @@ api-18:
   why: decide who may have a name, tell both sides, and never give a later holder another network's mail
   ttl: a binding while the name has it; changes of hands and ended claims 395 d; a case, with its entries, reports and restrictions, 395 d after it closes; a reserved name while the decision stands; which network first received mail at an address, for good
   owner: DESIGN-NAMES.md
+api-19:
+  service: api (POST /bash/missing-commands), taskworker (removing old days)
+  store: missing_command_tally; the route's per-address limit on api-3's {address_<hash>} histories, under the route's own key prefix
+  sees: "how often scripts of ur bash asked for a command that it doesn't have, in total a day, by the names of Debian's and Homebrew's packages, and in how many reports; any other name only as one more of other, which is neither stored nor logged. Of a report's sender nothing: no member, network, device or token. A device sends one a day at most, and only once its person has turned that on"
+  why: which commands to add (DESIGN-COMPUTE §61.4, CO-235)
+  ttl: 400 d
+  owner: DESIGN-COMPUTE §61.4
 sock-1:
   service: sockets
   store: Redis {sg_<network_id>_<h16(name)>} (listener fields m, r, i and e, and x, a removal's tombstone; version v) and its lease-ordered ZSET (suffix ix)
@@ -1617,11 +1628,11 @@ compute-11:
   ttl: the hourly counts 400 days; no report kept
   owner: DESIGN-COMPUTE §14.6 (§21.8)
 compute-12:
-  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n})
-  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
-  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history"
-  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278)
-  ttl: while a supported release's manifest names the file
+  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}, and GET api/skills/pack)
+  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix; for the skill library, each api process's own copy of the last two packs from apt.ur.io, in an unlinked temporary file
+  sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history; that an address asked for the skill library's statement or its files, which a device does only where somebody wanted the library; never which one it has, a skill or a search"
+  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278); the library of public skills, which a device searches by itself (§60.4)
+  ttl: while a supported release's manifest names the file; a skill pack until two newer ones are out
   owner: DESIGN-COMPUTE §14.6 (§6.5)
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row

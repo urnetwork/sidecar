@@ -1,0 +1,17 @@
+ur agents stop: stop an agent of ur's Harness on this computer
+
+Ends what the agent is doing and closes its run. What it wrote stays, and ur
+harness continue goes on from there.
+
+Options:
+  <agent>  the agent's name, or its id where two have the same name
+
+Examples:
+  ur agents stop lantern-fix
+      ends its run
+  ur agents stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the same by the agent's id
+
+See also:
+  ur harness continue
+  ur agents revoke

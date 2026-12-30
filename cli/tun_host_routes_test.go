@@ -141,6 +141,8 @@ func TestTunSetHostRoutesFollowsWhatIsWanted(t *testing.T) {
 		},
 		held: func(err error) bool { return errors.Is(err, errHeld) },
 		gone: func(err error) bool { return errors.Is(err, errGone) },
+		// nothing is lost
+		there: func(hostRoute urTunHostRoute) bool { return true },
 	}
 	stays := hostRoute("203.0.113.1", gateway)
 	leaves := hostRoute("203.0.113.2", gateway)
@@ -189,5 +191,42 @@ func TestTunSetHostRoutesFollowsWhatIsWanted(t *testing.T) {
 	calls = nil
 	if on, err = urTunSetHostRoutes(on, nil, platform); err != nil || 0 < len(on) || 0 < len(calls) {
 		t.Fatalf("on %v after %v: %v", on, calls, err)
+	}
+}
+
+// The root cause of a carved address nobody reached once an interface had been down: the host drops the routes by it, a
+// host route of this one's among them, and with the same network back what is wanted reads as what is on. One the host's routes no longer have goes on again, and one that is there after all stays this interface's.
+func TestTunSetHostRoutesPutsALostOneOnAgain(t *testing.T) {
+	errHeld := errors.New("held")
+	hostRoute := func(address string) urTunHostRoute {
+		return urTunHostRoute{address: netip.MustParseAddr(address), gateway: netip.MustParseAddr("192.0.2.1"), link: 4}
+	}
+	stays, lost, refused, unread := hostRoute("203.0.113.1"), hostRoute("203.0.113.2"), hostRoute("203.0.113.3"), hostRoute("203.0.113.4")
+	addErrs := map[urTunHostRoute]error{refused: errors.New("refused"), unread: errHeld}
+	added := []urTunHostRoute{}
+	platform := &urTunHostRouteCalls{
+		add: func(hostRoute urTunHostRoute) error {
+			added = append(added, hostRoute)
+			return addErrs[hostRoute]
+		},
+		remove: func(hostRoute urTunHostRoute) error { return nil },
+		held:   func(err error) bool { return errors.Is(err, errHeld) },
+		gone:   func(err error) bool { return false },
+		there:  func(hostRoute urTunHostRoute) bool { return hostRoute == stays },
+	}
+	wanted := []urTunHostRoute{stays, lost, refused, unread}
+	on, err := urTunSetHostRoutes(slices.Clone(wanted), wanted, platform)
+	if !slices.Equal(added, []urTunHostRoute{lost, refused, unread}) {
+		t.Fatalf("put on again: %v", added)
+	}
+	if !slices.Equal(on, []urTunHostRoute{stays, lost, unread}) || err == nil || !strings.Contains(err.Error(), "1 host routes") {
+		t.Fatalf("on %v: %v", on, err)
+	}
+	// what was refused is not on, so the next call tries it, whatever the host's routes read
+	delete(addErrs, refused)
+	platform.there = func(hostRoute urTunHostRoute) bool { return true }
+	added = nil
+	if on, err = urTunSetHostRoutes(on, wanted, platform); err != nil || !slices.Equal(added, []urTunHostRoute{refused}) || len(on) != 4 {
+		t.Fatalf("the next call: added %v, on %v: %v", added, on, err)
 	}
 }

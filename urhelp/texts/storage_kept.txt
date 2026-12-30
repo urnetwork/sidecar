@@ -1,0 +1,18 @@
+ur storage kept: old storage that is still on this device
+
+What a sign-out left because it couldn't be read, and what this device had
+before it was started over. Other devices may still need it, so nothing deletes
+it but you, here.
+
+Options:
+  delete <id>  delete one for good, after your yes
+
+Examples:
+  ur storage kept
+      what there is, each with its id
+  ur storage kept delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      one of them, after your yes
+
+See also:
+  ur storage left
+  ur logout

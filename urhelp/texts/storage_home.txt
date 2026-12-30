@@ -1,0 +1,16 @@
+ur storage home: move your storage from URnetwork to this computer
+
+Works once no plan keeps it there. ur says what moves, that this device alone
+has it then, and what is in the way, and asks you first. It goes on by itself
+when you end the command.
+
+Examples:
+  ur storage home
+      after your yes
+  ur storage home --network=plum-home
+      that of the network plum-home
+
+See also:
+  ur storage copies
+  ur storage cancel
+  ur storage status

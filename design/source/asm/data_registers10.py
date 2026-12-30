@@ -739,7 +739,7 @@ D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-S
  'D-MAIL-21': 'Prior receivers serve through uncharged market grace. Move mail first. Lapse deposits respect the '
               'former cap. Ingest waits.',
  'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
-Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')
+Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'No: it prints help, with a terminal and without one. `ur mcp` speaks MCP, and `ur harness` opens the console (CO-257).')
 
 # Who goes on with a store's move whose device is lost (owner decisions 1292, 1593 and 1620).
 assert 'D-EVS-83' not in D
@@ -801,3 +801,24 @@ Q.update({
     'Q-KEYS-15': (Q['Q-KEYS-15'][0], '(b) no cap on member devices.' + _ONE),
     'Q-KEYS-16': (Q['Q-KEYS-16'][0], '(a), owner decision 182: a group of its own.' + _ONE),
 })
+
+# Owner decisions 1718 to 1722 (2026-12-29): `ur tun`'s root helper, §17.11.1, and its four questions.
+for _k in ('D-BRIDGE-31', 'D-BRIDGE-32', 'D-BRIDGE-33', 'D-BRIDGE-34'):
+    assert _k not in D, (_k, 'row exists')
+for _k in ('Q-BRIDGE-12', 'Q-BRIDGE-13', 'Q-BRIDGE-14', 'Q-BRIDGE-15'):
+    assert _k not in Q, (_k, 'row exists')
+D['D-BRIDGE-31'] = ("A root helper opens `ur tun`'s device and sets addresses, routes and names by two requests, each "
+                    "held to its bounds.")
+D['D-BRIDGE-32'] = "The helper hears one account; the one yes at its installation covers default traffic, and says so."
+D['D-BRIDGE-33'] = ("One run is one tunnel, the connection its lease: either end's death takes all off; protocol 1 stays; "
+                    "no self-update.")
+D['D-BRIDGE-34'] = ("The helper is installed on a yes on /dev/tty and the system's own question, never by an agent; "
+                    "packages carry it off.")
+Q['Q-BRIDGE-12'] = ("Does default traffic through the helper need a yes of its own?",
+                    "(b), owner decision 1719: one yes covers all, and the question says so.")
+Q['Q-BRIDGE-13'] = ("How does a repaired helper get in where ur's own update has no root step?",
+                    "(a), owner decision 1721: the password once more, only when the helper itself must change.")
+Q['Q-BRIDGE-14'] = ("Does the Windows helper bring `wintun.dll`?",
+                    "(a), owner decision 1722: yes, the pinned one, once counsel has read its license.")
+Q['Q-BRIDGE-15'] = ("Does a release wait for the helper's review?",
+                    "(b), owner decision 1720: the first release waits, on all three systems, and we review in house.")

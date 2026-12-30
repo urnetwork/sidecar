@@ -7,9 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -25,7 +25,7 @@ const harnessAskPersonSchema = `{
       "type": "object", "additionalProperties": false, "required": ["question", "header", "options"],
       "properties": {
         "question": {"type": "string", "minLength": 1, "maxLength": 300},
-        "header": {"type": "string", "minLength": 1, "maxLength": 12},
+        "header": {"type": "string", "minLength": 1, "description": "A title of a word or two."},
         "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
           "type": "object", "additionalProperties": false, "required": ["label", "description"],
           "properties": {
@@ -42,8 +42,9 @@ const harnessAskPersonSchema = `{
   }
 }`
 
-const harnessAskPersonDescription = "Read first. Ask only when blocked on a choice that belongs to the person, " +
-	"changes what happens next, and cannot be answered by the repository, the record, or the person's instructions. " +
+const harnessAskPersonDescription = "The person's time is worth far more than any command, so search their files and read first. " +
+	"Ask only when blocked on a choice that belongs to the person, " +
+	"changes what happens next, and cannot be answered by their files, the repository, the record, or the person's instructions. " +
 	"Ask about their desired outcome before taking any action the answer would change. Never ask if a plan is ready. " +
 	"Put the recommended choice first. The Harness adds a free-text Other choice. Question and choice indices start at zero. " +
 	"Otherwise, take a sensible default and name it. When a recommendation is taken for an unattended or timed-out question, " +
@@ -95,19 +96,29 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(args, &fields) != nil {
-		return nil, ErrHarnessQuestionInvalid
+		return nil, fmt.Errorf("%w: %s", ErrHarnessQuestionInvalid, harnessToolNotOneObject)
 	}
 	if fields["withdraw"] == nil && fields["why"] != nil {
-		return nil, fmt.Errorf("%w: why goes with withdraw alone; say in a question why it matters", ErrHarnessQuestionInvalid)
+		// beside questions it was left out as the call was read (harnessAskPersonForms), so here there is nothing to ask
+		return nil, fmt.Errorf(`%w: "why" goes with "withdraw", the id of a pending question. To ask, give "questions"`, ErrHarnessQuestionInvalid)
 	}
 	if fields["withdraw"] != nil {
 		var withdraw struct {
 			Id  Id     `json:"withdraw"`
 			Why string `json:"why"`
 		}
-		if len(fields) != 2 || json.Unmarshal(args, &withdraw) != nil || withdraw.Id == (Id{}) ||
-			!validHarnessQuestionText(withdraw.Why, 300, false) {
-			return nil, ErrHarnessQuestionInvalid
+		switch {
+		case fields["questions"] != nil:
+			return nil, fmt.Errorf(`%w: "withdraw" and "questions" are two calls. Ask in one and withdraw in another`, ErrHarnessQuestionInvalid)
+		case json.Unmarshal(args, &withdraw) != nil || withdraw.Id == (Id{}):
+			return nil, fmt.Errorf(`%w: "withdraw" is the id of a pending question, as ask_person answered it`, ErrHarnessQuestionInvalid)
+		case strings.TrimSpace(withdraw.Why) == "":
+			return nil, fmt.Errorf(`%w: "withdraw" needs "why", what you decided instead`, ErrHarnessQuestionInvalid)
+		case len(fields) != 2:
+			return nil, fmt.Errorf(`%w: "withdraw" goes with "why" alone`, ErrHarnessQuestionInvalid)
+		}
+		if issue := harnessQuestionTextIssue("why", withdraw.Why, 300, false); issue != "" {
+			return nil, fmt.Errorf("%w%s", ErrHarnessQuestionInvalid, issue)
 		}
 		return self.harness.questions.withdraw(call, withdraw.Id, withdraw.Why)
 	}
@@ -130,7 +141,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	// The maximum valid text, even if encoded using Unicode escapes, fits here.
 	if len(args) > 256*1024 || !utf8.Valid(args) {
-		return nil, ErrHarnessQuestionInvalid
+		return nil, fmt.Errorf("%w: the call is past 256 KiB or no UTF-8", ErrHarnessQuestionInvalid)
 	}
 	var request struct {
 		Questions []HarnessQuestion `json:"questions"`
@@ -138,10 +149,13 @@ func decodeHarnessQuestions(args []byte) ([]HarnessQuestion, error) {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return nil, errors.Join(ErrHarnessQuestionInvalid, err)
+		return nil, harnessArgumentsRefused(ErrHarnessQuestionInvalid, err, request)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, ErrHarnessQuestionInvalid
+		return nil, fmt.Errorf("%w: %s", ErrHarnessQuestionInvalid, harnessToolNotOneObject)
+	}
+	for i := range request.Questions {
+		request.Questions[i].Header = harnessQuestionHeader(request.Questions[i].Header)
 	}
 	if err := validateHarnessQuestions(request.Questions); err != nil {
 		return nil, err

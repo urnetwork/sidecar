@@ -1,0 +1,23 @@
+ur app-daemon: what the URnetwork app runs to find or start ur
+
+The URnetwork app starts this by itself, to use the ur daemon of this computer.
+For yourself, use ur status, ur install-daemon and ur update. It prints one line
+of JSON: what answers, and which releases the daemon and this ur have.
+
+Options:
+  look     say what runs now, and start nothing
+  start    start the daemon where none runs, as ur install-daemon set it up, or
+      until nothing uses it
+  restart  end a daemon of another release, and start this one
+  --app-version=<version>
+      the app's own release. A daemon of another one is named, and not used
+
+Examples:
+  ur app-daemon look --app-version=2026.12.29
+      what runs now, as one line of JSON
+  ur app-daemon start --app-version=2026.12.29
+      what the app runs when it opens
+
+See also:
+  ur status
+  ur install-daemon

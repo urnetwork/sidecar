@@ -1,0 +1,19 @@
+ur agents answer: say yes or no to a teammate who asks for your session
+
+Shows what they ask for and what a yes gives them, and asks you to confirm. Run
+it on the computer where the session is.
+
+Options:
+  <request>  the id that ur agents asked shows
+  --yes      let them, until the time they asked for
+  --no       don't
+
+Examples:
+  ur agents answer 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --yes
+      gives them what they asked for, after you confirm
+  ur agents answer 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --no
+      they get nothing
+
+See also:
+  ur agents asked
+  ur agents end

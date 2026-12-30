@@ -1,0 +1,16 @@
+ur cloud resize: give a server more or less processors, or a larger disk
+
+Shows the new price and asks you. The server stops while it is done. What you
+don't name stays as it is.
+
+Options:
+  --disk=<gib>  its new disk in GiB; a disk only grows
+
+Examples:
+  ur cloud resize 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --size=cpu-4
+      four processors, after your yes
+  ur cloud resize 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --disk=200
+      a disk of 200 GiB
+
+See also:
+  ur cloud

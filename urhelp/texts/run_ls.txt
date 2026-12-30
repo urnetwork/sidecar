@@ -1,0 +1,14 @@
+ur run ls: the tasks you gave to connected sessions
+
+Shows each task's id, whether it waits, works or has ended, the session, its
+last words, and its result once there is one.
+
+Examples:
+  ur run ls
+      every task, with its id
+  ur run ls --json
+      the same, for a program
+
+See also:
+  ur run show
+  ur run stop

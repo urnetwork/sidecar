@@ -1,0 +1,23 @@
+ur pair: let two devices reach each other's services, on Community
+
+On Community each device keeps storage and settings of its own. Two that are
+paired reach each other's services, each by the rules of the one that offers
+them. Neither gets the other's keys, files or settings. Pairing takes a yes on
+both, after you compared one number on their screens.
+
+Options:
+  <device>  a device by its name, its id, or the first 8 characters or more of
+      its id, as ur pair ls shows it
+
+Examples:
+  ur pair ls
+      what is paired, and what could be
+  ur pair add kitchen
+      pairs this device with the one named kitchen
+  ur pair rm kitchen
+      ends that
+
+See also:
+  ur devices
+  ur listeners
+  ur storage

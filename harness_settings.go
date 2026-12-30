@@ -71,6 +71,9 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
 	DeliveryReview *DeliveryReviewSettings
+	// What ur help <command> tells an agent, for the command's words and its usage line as the agent has it. Nil, or an
+	// empty answer, leaves the usage line alone. ur's daemon has the texts of ur's own help here.
+	CommandText func(command []string, usage string) string `json:"-"`
 	// Per-host sample cadence, headroom and placement settings (§35).
 	Hosts HarnessHostSettings
 	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
@@ -278,6 +281,9 @@ type HarnessSettings struct {
 	ToolCallSlowAfter time.Duration
 	// The foreground and active job limits of a single agent (§34.6).
 	JobForegroundLimit time.Duration
+	// How long a call that only reads stays with its turn though the model sent it to the background: 5 seconds. Most are
+	// done by then, and a job's result costs the model a turn of its own. Non-positive makes it a job at once.
+	JobReadForegroundLimit time.Duration
 	// Interval between progress checks for a running job. Non-positive uses the default.
 	JobProgressInterval time.Duration
 	// How often a read waiting for a store that can't be reached asks it again, where the store's client doesn't wait
@@ -381,6 +387,11 @@ type HarnessSettings struct {
 	// How much of a file's start grep reads for a NUL, as ripgrep looks for binary files, skipping one that holds it:
 	// 8 KiB. Non-positive skips no file as binary.
 	GrepBinaryProbeByteCount int
+
+	// The shell on a person's own device (harness_shell.go): how long one script runs, and the most bytes that each of its
+	// outputs keeps, of which the middle goes.
+	ScriptTimeout         time.Duration
+	ScriptOutputByteCount int
 
 	// §7.5's enclave profile (HARN-M14-05; D-HARN-31, Q-HARN-29): bash runs a command for the timeout_s its call
 	// names, whole seconds from BashMinTimeout to BashMaxTimeout, 1 second to 24 hours, or for BashTimeout where the
@@ -626,7 +637,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "find", "rg", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
+			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolSkillFind, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -640,6 +651,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
+		JobReadForegroundLimit:  5 * time.Second,
 		JobProgressInterval:     5 * time.Second,
 		StoreRetryInterval:      5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
@@ -681,6 +693,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 		GrepFileByteCount: 16 * 1024 * 1024,
 
 		GrepBinaryProbeByteCount: 8 * 1024,
+
+		ScriptTimeout:         60 * time.Second,
+		ScriptOutputByteCount: 64 * 1024,
 
 		BashTimeout:         120 * time.Second,
 		BashMinTimeout:      time.Second,

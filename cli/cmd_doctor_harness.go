@@ -196,11 +196,35 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 		}
 		findings = append(findings, self.harness(ctx, seal, required)...)
 	}
+	plain := map[string]bool{}
+	for _, location := range urHarnessLocations() {
+		for _, server := range mcp.HarnessPlainUrServers(location.binary, self.env.home, cli.installLocations(location.binary, self.env.home), cli.ingest) {
+			if server.Replaced && installed[location.binary] {
+				// the repair above puts ur install's entry back
+				continue
+			}
+			plain[location.binary] = true
+			findings = append(findings, urDoctorFailure(self.plainUr(location.binary, server)))
+		}
+	}
 	rows, _ := cli.findHarnesses(self.env.home)
 	for _, row := range rows {
-		if !installed[row.binary] && !strings.Contains(row.label, "config only:") {
+		if !installed[row.binary] && !plain[row.binary] && !strings.Contains(row.label, "config only:") {
 			findings = append(findings, urDoctorNote(row.binary+" is found and not set up. Run "+self.command("install "+row.binary)+"."))
 		}
 	}
 	return findings
+}
+
+// What to do about an entry of a harness that starts plain ur, which prints help and speaks no MCP (CO-257). ur install
+// writes the right one under its own name, in the place of one of that name.
+func (self *urDoctor) plainUr(harness string, server *mcp.HarnessPlainUr) string {
+	said := fmt.Sprintf("%s starts ur alone as its MCP server %q in %s, and ur alone only prints help. ", harness, server.Server, urInstallPath(self.env.home, server.Path))
+	if mcp.HarnessReleased(harness, self.cli.ingest) != nil {
+		return said + `Give it the argument "mcp" there.`
+	}
+	if server.Replaced {
+		return said + "Run " + self.command("install "+harness) + "."
+	}
+	return said + "Run " + self.command("install "+harness) + ", and take that entry out."
 }

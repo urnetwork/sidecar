@@ -157,7 +157,7 @@ func (self *testScanDelivery) searched(t *testing.T, session Id, view *SearchHit
 func (self *testScanDelivery) answer(t *testing.T, session Id, stream *searchEngineStream, view *SearchHit, edits ...func(result *SearchToolResult)) (*SearchToolResult, []byte) {
 	t.Helper()
 	result := &SearchToolResult{
-		Hits:     []*SearchToolHit{self.tools.toolHitOf(session, view, nil, nil)},
+		Hits:     []*SearchToolHit{self.tools.toolHitOf(&SearchToolEnv{Session: session}, view, nil)},
 		Coverage: []*SearchToolCoverage{{RepoId: self.repo.String(), RefId: self.ref.String(), State: self.scan.reason}},
 	}
 	for _, edit := range edits {

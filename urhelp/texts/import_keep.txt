@@ -1,0 +1,14 @@
+ur import keep: keep a skill pack that URnetwork warned about
+
+Shows the warning and asks you. The pack then stays as it is, and the warning
+doesn't come again.
+
+Examples:
+  ur import keep garden-skills
+      after your yes
+  ur import keep garden-skills --network=plum-home
+      the one of the network plum-home
+
+See also:
+  ur import list
+  ur import update

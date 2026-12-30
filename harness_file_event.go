@@ -111,7 +111,7 @@ func (self *HarnessFile) Line() string {
 
 // What a waiting save waits for, as the person calls it: the host that holds the file, or the store of a repo's.
 func (self *HarnessFile) holder() string {
-	if strings.HasPrefix(self.Location, "ur://") {
+	if isEvsPlaceText(self.Location) {
 		return "the store"
 	}
 	return strings.TrimPrefix(self.Location, "enclave:")

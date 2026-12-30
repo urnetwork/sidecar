@@ -36,11 +36,6 @@ import (
 // ur infer's form.
 const urInferUsage = "  ur infer --model=<name> [--reasoning=<effort>] [--file=<path>] [--network=<net>] <prompt>"
 
-// ur infer --help's examples.
-const urInferExamples = "  ur infer --model=<name> \"Say hello\"                       one prompt\n" +
-	"  ur infer --model=<name> --file=notes.txt \"Sum this up\"  the prompt, then the file's text, as one message\n" +
-	"  ur infer --model=<name> --file=- \"Sum this up\"          the same with what standard input holds"
-
 // The bytes of a daemon request that are not the call's params: its method, its id and its other fields, with room.
 const urInferEnvelopeByteCount = 1024
 
@@ -54,11 +49,10 @@ const urInferAcknowledgeAnswer = "i understand"
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:     "infer",
-		usage:    urInferUsage,
-		examples: urInferExamples,
-		summary:  "one prompt to a model, its answer as terminal text, recorded as a model_call",
-		run:      runUrInfer,
+		name:    "infer",
+		usage:   urInferUsage,
+		summary: "one prompt to a model, its answer as terminal text, recorded as a model_call",
+		run:     runUrInfer,
 	})
 }
 

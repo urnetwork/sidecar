@@ -100,6 +100,8 @@ type ProgramTemplateRunResult struct {
 	ChangesEnded *ProgramTemplateEndedPull   `json:"changes_ended,omitempty"`
 	// The eval suite's newest report on each rule, this run's and the earlier ones' that still stand (§41.19).
 	Reports []ProgramTemplateEvalRef `json:"reports,omitempty"`
+	// The last drafting of a skill's practice tasks, this run's or an earlier one's, nil for none (§60.5).
+	Practice *ProgramTemplatePracticeRun `json:"practice,omitempty"`
 	// What a first run or an update installed in a repository on a git host, nil for any other run (§41.29).
 	Install *ProgramTemplateInstallRecord `json:"install,omitempty"`
 }
@@ -484,6 +486,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		case len(result.Reports) != 0:
 			// a rule whose report fell out is measured again
 			result.Reports = result.Reports[:len(result.Reports)-1]
+		case result.Practice != nil:
+			// the tasks themselves are in the pull request and the repository
+			result.Practice = nil
 		default:
 			return nil, ErrProgramInvalid
 		}
@@ -495,7 +500,7 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 	result := *self
 	result.Checks, result.Notes, result.Standing = slices.Clone(self.Checks), slices.Clone(self.Notes), slices.Clone(self.Standing)
 	result.Refusals, result.Failures = slices.Clone(self.Refusals), slices.Clone(self.Failures)
-	result.Reports = slices.Clone(self.Reports)
+	result.Reports, result.Practice = slices.Clone(self.Reports), self.Practice.clone()
 	if self.Score != nil {
 		score := *self.Score
 		result.Score = &score
@@ -534,7 +539,7 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		result.Fixed < 0 || result.Left < 0 || result.Attempts < 0 || result.Millis < 0 {
 		return nil
 	}
-	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() || result.Changes != nil && !result.Changes.valid() || !result.Ended.valid() || !result.ChangesEnded.valid() || !result.Install.valid() {
+	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() || result.Changes != nil && !result.Changes.valid() || !result.Ended.valid() || !result.Practice.valid() || !result.ChangesEnded.valid() || !result.Install.valid() {
 		return nil
 	}
 	for _, note := range result.Notes {

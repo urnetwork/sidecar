@@ -1,0 +1,12 @@
+ur git stash pop: bring back the newest changes that you put aside
+
+They are merged into your files as they are now. Where that ends in a conflict,
+they also stay put aside.
+
+Examples:
+  ur git stash pop
+      the newest ones
+
+See also:
+  ur git stash
+  ur git stash drop

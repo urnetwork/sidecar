@@ -1,0 +1,14 @@
+ur compute paygo: credit that is added by itself when it runs low
+
+Shows whether your card adds credit by itself, at which balance, and the most it
+may add in a month.
+
+Examples:
+  ur compute paygo
+      how it is set
+  ur compute paygo on --cap=100
+      turns it on, for 100 dollars a month at most
+
+See also:
+  ur compute buy
+  ur compute billing

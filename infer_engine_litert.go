@@ -20,7 +20,8 @@
 //   - One conversation lives on one engine and an engine runs one call at a time (#2807): the helper's pool keeps it so.
 //     A cancel calls litert_lm_conversation_cancel_process, the one call a stream allows from outside it, and the
 //     conversation is then only deleted.
-//   - No speculative decoding, so never multi-token prediction with clone (#4641), and no clone.
+//   - No speculative decoding, so never multi-token prediction with clone (#4641, #5301).
+//   - What the library does with copies of a conversation is told at inferEngineLiteRtOpening, which alone makes some.
 //   - Nothing is written: the engine keeps no cache of the weights it packs, since its confinement gives it no place to
 //     write one, and by default it would put one beside the model.
 //   - The library logs nothing below a fatal fault: its log lines hold parts of the messages and tools it is given, and
@@ -37,6 +38,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -97,6 +100,8 @@ type inferEngineLiteRtApi struct {
 	conversationConfigDelete      func(config uintptr)
 	conversationCreate            func(engine uintptr, config uintptr, out *uintptr) int32
 	conversationDelete            func(conversation uintptr)
+	conversationClone             func(conversation uintptr, out *uintptr) int32
+	conversationRender            func(conversation uintptr, messageJson string, out **byte) int32
 	conversationSendStream        func(conversation uintptr, messageJson string, extraContext uintptr, args uintptr, callback uintptr, callbackData uintptr) int32
 	conversationCancel            func(conversation uintptr) int32
 	conversationGetTokenCount     func(conversation uintptr, out *uintptr) int32
@@ -152,6 +157,8 @@ func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
 		{name: "litert_lm_conversation_config_delete", function: &self.conversationConfigDelete},
 		{name: "litert_lm_conversation_create", function: &self.conversationCreate},
 		{name: "litert_lm_conversation_delete", function: &self.conversationDelete},
+		{name: "litert_lm_conversation_clone", function: &self.conversationClone},
+		{name: "litert_lm_conversation_render_message_to_string", function: &self.conversationRender},
 		{name: "litert_lm_conversation_send_message_stream", function: &self.conversationSendStream},
 		{name: "litert_lm_conversation_cancel_process", function: &self.conversationCancel},
 		{name: "litert_lm_conversation_get_token_count", function: &self.conversationGetTokenCount},
@@ -377,6 +384,15 @@ type inferEngineLiteRtModel struct {
 
 // See inferEngineModel.
 func (self *inferEngineLiteRtModel) open(config *inferEngineConversationConfig) (inferEngineConversation, error) {
+	conversation, err := self.create(config)
+	if err != nil {
+		return nil, err
+	}
+	return conversation, nil
+}
+
+// A conversation of config's, which reads nothing until its first message.
+func (self *inferEngineLiteRtModel) create(config *inferEngineConversationConfig) (*inferEngineLiteRtConversation, error) {
 	api := self.api
 	conversationConfig := uintptr(0)
 	if err := api.do("litert_lm_conversation_config_create", func() int32 { return api.conversationConfigCreate(&conversationConfig) }); err != nil {
@@ -420,13 +436,15 @@ func (self *inferEngineLiteRtModel) open(config *inferEngineConversationConfig) 
 			return nil, err
 		}
 	}
-	switch config.Mode {
-	case inferEngineModeTools:
+	if config.Tools != nil {
 		if err := api.do("litert_lm_conversation_config_set_tools", func() int32 {
 			return api.conversationConfigSetTools(conversationConfig, string(config.Tools))
 		}); err != nil {
 			return nil, err
 		}
+	}
+	switch config.Mode {
+	case inferEngineModeTools:
 		if err := api.do("litert_lm_conversation_config_set_enable_constrained_decoding", func() int32 {
 			return api.conversationConfigSetDecoding(conversationConfig, true)
 		}); err != nil {
@@ -498,6 +516,9 @@ type inferEngineLiteRtConversation struct {
 	conversation uintptr
 	// schema mode: the JSON schema each answer follows
 	schema string
+	// a copy of an opening that was sent nothing yet, and about how many tokens it has that an earlier call read
+	unsent            bool
+	openingTokenCount uint64
 
 	// held through each call of the library that a cancel could meet, since it takes one call on a handle at a time; never
 	// while a stream is waited for
@@ -507,7 +528,8 @@ type inferEngineLiteRtConversation struct {
 	streaming bool
 }
 
-// The tokens the conversation holds, 0 where the engine doesn't say.
+// The tokens the conversation holds, 0 where the engine doesn't say. A copy of an opening isn't asked before its first
+// message (inferEngineLiteRtOpening).
 func (self *inferEngineLiteRtConversation) tokenCount() uint64 {
 	count := uintptr(0)
 	if self.model.api.conversationGetTokenCount(self.conversation, &count) != inferEngineLiteRtStatusOk {
@@ -551,7 +573,11 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 			return nil, err
 		}
 	}
-	heldTokenCount := self.tokenCount()
+	heldTokenCount := self.openingTokenCount
+	if !self.unsent {
+		heldTokenCount = self.tokenCount()
+	}
+	self.unsent = false
 	stream := &inferEngineLiteRtStream{chunk: chunk, done: make(chan struct{}), broken: make(chan struct{})}
 	key := func() uintptr {
 		backend.stateLock.Lock()
@@ -635,4 +661,189 @@ func (self *inferEngineLiteRtConversation) end(stream *inferEngineLiteRtStream) 
 // See inferEngineConversation.
 func (self *inferEngineLiteRtConversation) close() {
 	self.model.api.conversationDelete(self.conversation)
+}
+
+// The text the model would read were message sent now: for a conversation that was sent nothing, all of it from its start.
+func (self *inferEngineLiteRtConversation) render(message json.RawMessage) (string, error) {
+	var text *byte
+	if err := self.model.api.do("litert_lm_conversation_render_message_to_string", func() int32 {
+		return self.model.api.conversationRender(self.conversation, string(message), &text)
+	}); err != nil {
+		return "", err
+	}
+	return inferEngineLiteRtString(text), nil
+}
+
+// A copy of the conversation as it is, for a schema of its own.
+func (self *inferEngineLiteRtConversation) clone(schema string) (*inferEngineLiteRtConversation, error) {
+	conversation := uintptr(0)
+	if err := self.model.api.do("litert_lm_conversation_clone", func() int32 {
+		return self.model.api.conversationClone(self.conversation, &conversation)
+	}); err != nil {
+		return nil, err
+	}
+	return &inferEngineLiteRtConversation{model: self.model, conversation: conversation, schema: schema}, nil
+}
+
+// An opening in LiteRT-LM v0.21.0, whose C API reads no opening on its own: a conversation reads its system text and tools
+// with its first message (#3948), and Gemma 4's template refuses to be read in parts (has_pending_message). What the
+// library does is that the copies of one conversation share what any of them has read. A copy's text is compared with the
+// tokens that are shared, and only what differs is read, on a context of the copy's own as soon as another copy is further
+// along. So an opening is two conversations:
+//
+//	blank   was sent nothing, and never is. Every copy is made of it, so a copy has no message of anybody's before it, and
+//	        the model reads the same text as in a conversation of its own
+//	reader  a copy that was sent an empty message, for the opening to be read. It is there as long as the opening is: it is
+//	        further along than a copy that starts, so none of them changes what it has read
+//
+// A context at its start has nothing to restore, so the library clears the shared one when it changes from another context
+// to that of a copy that has read nothing (RestoreContext, its executor's). It changes to the reader's first, then, which
+// asking for the reader's count of tokens does, and no call but the send may come between that and a copy's first message.
+type inferEngineLiteRtOpening struct {
+	blank  *inferEngineLiteRtConversation
+	reader *inferEngineLiteRtConversation
+	// how the reader is sent its message
+	args *inferEngineSendArgs
+	// whether there was a copy: the first is made in the call that read the opening, which reused nothing
+	copied bool
+	// what the model reads before and after the text of a first message
+	before string
+	after  string
+}
+
+// A first message's text that no template changes, to see what is put around it.
+const inferEngineLiteRtProbe = "QZPROBEZQ"
+
+// A message of the person's with text.
+func inferEngineLiteRtUserMessage(text string) (json.RawMessage, error) {
+	return json.Marshal(&inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: text}}})
+}
+
+// See inferEngineModel.
+func (self *inferEngineLiteRtModel) opening(config *inferEngineConversationConfig) (inferEngineOpening, error) {
+	alone := *config
+	alone.History, alone.Schema = nil, nil
+	blank, err := self.create(&alone)
+	if err != nil {
+		return nil, err
+	}
+	// the library answers what it reads: one token, and with no tool, whose call would be cut short
+	opening := &inferEngineLiteRtOpening{blank: blank, args: &inferEngineSendArgs{MaxOutput: 1}}
+	if config.Mode == inferEngineModeTools {
+		opening.args.ToolChoice = "none"
+	}
+	if err := func() error {
+		probe, err := inferEngineLiteRtUserMessage(inferEngineLiteRtProbe)
+		if err != nil {
+			return err
+		}
+		text, err := blank.render(probe)
+		if err != nil {
+			return err
+		}
+		var found bool
+		if opening.before, opening.after, found = strings.Cut(text, inferEngineLiteRtProbe); !found {
+			return errInferEngineOpeningUnfit
+		}
+		opening.reader, err = blank.clone("")
+		return err
+	}(); err != nil {
+		opening.close()
+		return nil, err
+	}
+	return opening, nil
+}
+
+// See inferEngineOpening. A copy takes no earlier turns, only a message, and an agent's first call has several of the
+// person's side: its instructions, the note on its situation, the prompt. So the text of all the turns, as the engine itself
+// renders them, is sent as one message's, the marks between the turns in it. It is held against what the model would read
+// in a conversation of its own, to the byte. Text alone goes this way.
+func (self *inferEngineLiteRtOpening) first(config *inferEngineConversationConfig, message json.RawMessage) (json.RawMessage, error) {
+	if config.History == nil {
+		return message, nil
+	}
+	turns := []*inferEngineMessage{}
+	if err := json.Unmarshal(config.History, &turns); err != nil {
+		return nil, err
+	}
+	last := &inferEngineMessage{}
+	if err := json.Unmarshal(message, last); err != nil {
+		return nil, err
+	}
+	for _, turn := range append(turns, last) {
+		if slices.ContainsFunc(turn.Content, func(part *inferEngineContentPart) bool { return part.Type == "image" }) {
+			return nil, errInferEngineOpeningUnfit
+		}
+	}
+	whole, err := func() (string, error) {
+		// nothing is written in it, and what holds an answer to a tool's form takes a second to make
+		rendered := *config
+		rendered.Mode = inferEngineModePlain
+		conversation, err := self.blank.model.create(&rendered)
+		if err != nil {
+			return "", err
+		}
+		defer conversation.close()
+		return conversation.render(message)
+	}()
+	if err != nil {
+		return nil, err
+	}
+	text, begins := strings.CutPrefix(whole, self.before)
+	text, ends := strings.CutSuffix(text, self.after)
+	if !begins || !ends {
+		return nil, errInferEngineOpeningUnfit
+	}
+	first, err := inferEngineLiteRtUserMessage(text)
+	if err != nil {
+		return nil, err
+	}
+	if rendered, err := self.blank.render(first); err != nil {
+		return nil, err
+	} else if rendered != whole {
+		return nil, errInferEngineOpeningUnfit
+	}
+	return first, nil
+}
+
+// See inferEngineOpening.
+func (self *inferEngineLiteRtOpening) read() error {
+	message, err := inferEngineLiteRtUserMessage("")
+	if err != nil {
+		return err
+	}
+	_, err = self.reader.send(message, self.args, func(chunk *inferEngineChunk) {})
+	return err
+}
+
+// See inferEngineOpening.
+func (self *inferEngineLiteRtOpening) cancel() {
+	self.reader.cancel()
+}
+
+// See inferEngineOpening.
+func (self *inferEngineLiteRtOpening) copy(config *inferEngineConversationConfig) (inferEngineConversation, error) {
+	// changes to the reader's context
+	tokenCount := self.reader.tokenCount()
+	if tokenCount == 0 {
+		return nil, newInferError(InferErrorEngineFailed, "the opening was not read")
+	}
+	conversation, err := self.blank.clone(string(config.Schema))
+	if err != nil {
+		return nil, err
+	}
+	conversation.unsent = true
+	if self.copied {
+		conversation.openingTokenCount = tokenCount
+	}
+	self.copied = true
+	return conversation, nil
+}
+
+// See inferEngineOpening.
+func (self *inferEngineLiteRtOpening) close() {
+	if self.reader != nil {
+		self.reader.close()
+	}
+	self.blank.close()
 }

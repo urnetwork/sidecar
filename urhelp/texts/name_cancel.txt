@@ -1,0 +1,13 @@
+ur name cancel: take back your claim on a name
+
+It works while the claim is open. ur asks you first.
+
+Examples:
+  ur name cancel
+      takes it back, after your yes
+  ur name cancel --network=plum-home
+      the claim of the network plum-home
+
+See also:
+  ur name
+  ur name claim

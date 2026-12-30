@@ -100,6 +100,9 @@ type ProgramTemplateEvalReport struct {
 	High          float64                    `json:"high"`
 	WordingSpread float64                    `json:"wording_spread"`
 	Verdict       string                     `json:"verdict"`
+	// Of a skill's tasks, those that say nothing of it: every run passed without it, or none passed with it (§60.5).
+	TooEasy int `json:"too_easy,omitempty"`
+	TooHard int `json:"too_hard,omitempty"`
 }
 
 // The task list is frozen before opening any snapshot. Each arm starts from
@@ -533,6 +536,7 @@ func (self *templateEvalPlan) work(ctx context.Context, worker templateEvalWorke
 func (self *ProgramTemplateEvalReport) cluster(tasks []ProgramEvalTask) {
 	baseline, rule := self.Arms[0], self.Arms[1]
 	self.Verdict = templateVerdictNone
+	self.countUntold()
 	self.Gain = rule.Metrics.Success - baseline.Metrics.Success
 	clusters := map[string]float64{}
 	for i, task := range tasks {

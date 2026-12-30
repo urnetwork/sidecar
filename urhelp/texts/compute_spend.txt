@@ -1,0 +1,18 @@
+ur compute spend: what the balance went to
+
+Shows each service's cost in all and for the last days, and calls on your own
+plans, which cost nothing here.
+
+Options:
+  --by=<dim>  split it by provider, model, enclave, member or agent; an agent's
+      is for the last days alone
+
+Examples:
+  ur compute spend
+      each service
+  ur compute spend --by=agent
+      what each agent cost lately
+
+See also:
+  ur compute charges
+  ur compute budget

@@ -44,7 +44,7 @@ func TestThreadSessionHereScopesAndMarksContext(t *testing.T) {
 	if err != nil || len(filed) != 2 {
 		t.Fatalf("file %v %v", filed, err)
 	}
-	id, err := threadReviewParseId(filed[1])
+	id, err := ParseToolId(filed[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestThreadOpenBeforeAnAgentsWorkStandsAsItWas(t *testing.T) {
 	clock.Advance(time.Hour)
 	source := ThreadSource{Kind: ThreadSourceSession, Harness: "claude", Session: "session", Folder: root}
 	filed, err := world.harness.FileSessionThreads(ctx, source, clock.Now().UnixMilli(), filing("ledger"))
-	if err != nil || !slices.Equal(filed, []string{threadReviewId(attached.Thread.Id)}) || held(attached.Thread.Id).EntryId != attached.EntryId {
+	if err != nil || !slices.Equal(filed, []string{attached.Thread.Id.String()}) || held(attached.Thread.Id).EntryId != attached.EntryId {
 		t.Fatalf("a session filed over the person's thread: %v, %v", filed, err)
 	}
 }

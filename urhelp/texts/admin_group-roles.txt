@@ -1,0 +1,24 @@
+ur admin group-roles: roles that follow the groups at your company's sign-in
+
+If your Team signs in through a provider such as Okta or Entra, a role can
+follow a group there. This lists the groups, the role that each stands for, who
+waits for one and who left a group and still has it. Nobody gets a role by the
+provider's word alone: an Owner or Admin gives it.
+
+Options:
+  <role>    a role, by its name or id, as ur acl role shows it; not owner
+  <group>   a group at the provider, by its name
+  <person>  somebody of the Team, by email or member id; may be given more than
+      once
+  --lose-inboxes  go on although a shared inbox or the Team's record loses its
+      last reader by it, so that nobody can read it any more
+
+Examples:
+  ur admin group-roles
+      the groups, their roles and who waits
+  ur admin group-roles follow it-admin helpdesk
+      the role IT admin follows the group helpdesk
+
+See also:
+  ur admin idp
+  ur acl role

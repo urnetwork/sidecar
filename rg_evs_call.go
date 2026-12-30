@@ -19,6 +19,8 @@ import (
 // Arguments are argv, including -- and repeated flags, never shell code.
 type RgArgs struct {
 	Args []string `json:"args"`
+	// The words are GNU grep's: its options, its patterns and its output (DESIGN-COMPUTE §32.4).
+	Grep bool `json:"grep,omitempty"`
 }
 
 // The output includes any omission notices and the command's trusted status.
@@ -31,7 +33,7 @@ type RgResult struct {
 	Untrusted bool   `json:"untrusted,omitempty"`
 }
 
-// A caller outside the local harness may supply only ur:// paths.
+// A caller outside the local harness may supply only paths of /evs and addresses.
 func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error) {
 	if self == nil || in == nil {
 		return nil, errHarnessDesignNotAllowed
@@ -48,12 +50,21 @@ func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error)
 
 // Preserve the engine's exit status, trust and output for every caller.
 func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResult, error) {
-	input, err := json.Marshal(in)
+	input, err := json.Marshal(&RgArgs{Args: in.Args})
 	if err != nil {
 		return nil, err
 	}
-	result, err := self.Execute(ctx, "", input, nil)
+	search := self.searchInput
+	if in.Grep {
+		search = func(ctx context.Context, input []byte) (*HarnessToolResult, error) {
+			return self.grep(ctx, input, defaultRgGnuSettings())
+		}
+	}
+	result, err := self.settled(ctx, func() (*HarnessToolResult, error) { return search(ctx, input) })
 	if err != nil {
+		return nil, err
+	}
+	if result, err = self.projectResult(ctx, result); err != nil {
 		return nil, err
 	}
 	out := &RgResult{}
@@ -87,7 +98,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 	if err != nil {
 		return nil, err
 	}
-	access := &RgAccess{Now: clock.Now(), Secret: credentials, Shown: tokens}
+	access := &RgAccess{Now: clock.Now(), Secret: credentials, Shown: tokens, Places: harnessPlacesOf(ctx, network, clock.Now())}
 	kinds := map[Id]protocol.RepoKind{}
 	for _, id := range network.RepoIds() {
 		kind := network.RepoKind(id)
@@ -104,7 +115,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 		if err != nil {
 			continue
 		}
-		access.Repos = append(access.Repos, &RgRepo{Remote: remote, IdUrl: EvsRepoIdUrl(identity, id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
+		access.Repos = append(access.Repos, &RgRepo{RepoId: id, Remote: remote, IdUrl: EvsRepoIdUrl(identity, id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName
@@ -178,7 +189,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 		return output.result(self.settings.OutputByteCount)
 	}
 	if workspace != nil && args.sortsFiles() {
-		output.diagnostic(true, "rg: --sortr and --sort by a time order the files of ur:// paths. Search the workspace in a call of its own.\n")
+		output.diagnostic(true, "rg: --sortr and --sort by a time order the files of /evs. Search the workspace in a call of its own.\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 	tool := *self
@@ -279,9 +290,9 @@ func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 		if dir, ok := root.(*rgEvsDirectory); ok {
 			withheld += dir.ref.withheld
 			if dir.ref.offline {
-				self.diagnostic(false, "[sidecar] searched ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, ": this device can't reach its store.\n")
+				self.diagnostic(false, "[sidecar] searched ", dir.ref.shown, " ", dir.ref.coverage, ": this device can't reach its store.\n")
 			} else if dir.ref.coverage != "" {
-				self.diagnostic(false, "[sidecar] ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, "\n")
+				self.diagnostic(false, "[sidecar] ", dir.ref.shown, " ", dir.ref.coverage, "\n")
 			}
 		}
 	}
@@ -293,11 +304,14 @@ func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 // Resolve all operands together and pin each distinct ref before walking.
 // Both command syntaxes must use the same authority and read boundary.
 func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, access *RgAccess, options rgWalkOptions, args *rgArgs, query *SearchQuery, output *harnessRgOutput) (*harnessWorkspace, error) {
-	var err error
 	roots := map[string]int{}
 	var workspace *harnessWorkspace
-	for _, raw := range args.Paths {
-		if !strings.HasPrefix(raw, "ur://") {
+	paths, err := access.expand(args.Paths)
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range paths {
+		if !isEvsPlaceText(raw) {
 			if self.access != nil {
 				return nil, errHarnessDesignNotAllowed
 			}
@@ -339,7 +353,7 @@ func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, acce
 		plan.operands = append(plan.operands, operand)
 	}
 	if len(plan.roots) == 0 {
-		return nil, errors.New("rg needs a ur:// path")
+		return nil, errors.New("rg needs a path of /evs")
 	}
 	if args.IncludeUntrusted {
 		if access.Taint == nil {

@@ -222,11 +222,15 @@ const mcpEvsIndexName = ".ur-index"
 var (
 	errMcpEvsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no evs client for the network yet: run ur status in your own terminal", true)
 	errMcpEvsRepo        = NewMcpError(McpCodeInvalidArguments, "repo is a repo's id", false)
-	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path is names joined by /, with no empty name", false)
+	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is", false)
 	errMcpEvsHeld        = NewMcpError(McpCodeRefused, sidecar.ErrHarnessVersionHeld.Error(), false)
 	errMcpEvsHoldUnknown = NewMcpError(McpCodeUnavailable, "this enclave cannot check now which files its sponsor has released to it, so it reads none: send the same call again later", true)
 	errMcpEvsErased      = NewMcpError(McpCodeFailedPrecondition, "this version was erased", false)
 	errMcpEvsAbsent      = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path", false)
+	errMcpEvsNoVersion   = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path in that version: evs_history lists its versions", false)
+	errMcpEvsFile        = NewMcpError(McpCodeInvalidArguments, "a file stands at that path: evs_read reads it", false)
+	errMcpEvsFolder      = NewMcpError(McpCodeInvalidArguments, "a folder stands at that path: evs_list lists it", false)
+	errMcpEvsNoFolder    = NewMcpError(McpCodeInvalidArguments, sidecar.ErrEvsDeleteFolder.Error(), false)
 	errMcpEvsConflict    = NewMcpError(McpCodeFailedPrecondition, "the path moved past base_version: read it again and write on its version", false)
 	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
@@ -258,15 +262,6 @@ var (
 	errMcpEvsPushBase    = NewMcpError(McpCodeInvalidArguments, "base_push_id is the push_id that evs_read or evs_history gave with base_version", false)
 	errMcpEvsQueuedBase  = NewMcpError(McpCodeFailedPrecondition, "an agent-config file's write is outward and is made on a version its store holds, never on a queued change: write it again once the queued change has landed", false)
 )
-
-// The repo a call names, its id parsed.
-func mcpEvsRepoId(text string) (sidecar.Id, error) {
-	repoId, err := sidecar.ParseId(text)
-	if err != nil || repoId == (sidecar.Id{}) {
-		return sidecar.Id{}, errMcpEvsRepo
-	}
-	return repoId, nil
-}
 
 // A path a call names: names joined by /, none empty, "" the root alone where root is allowed.
 func mcpEvsPath(path string, root bool) (string, error) {
@@ -342,8 +337,15 @@ func mcpEvsError(err error) error {
 		// on Community, what the store's holder alone answers while it is away (the header's community row)
 		return mcpHolderOfflineError(offline)
 	}
+	if isFile, isDirectory := sidecar.EvsOtherKind(err); isFile {
+		return errMcpEvsFile
+	} else if isDirectory {
+		return errMcpEvsFolder
+	}
 	var conflict *sidecar.EvsPathConflictError
 	switch {
+	case errors.Is(err, sidecar.ErrEvsDeleteFolder):
+		return errMcpEvsNoFolder
 	case errors.Is(err, sidecar.ErrHarnessVersionHeld):
 		return errMcpEvsHeld
 	case errors.Is(err, sidecar.ErrHarnessHoldUnavailable):
@@ -401,7 +403,7 @@ func mcpEvsError(err error) error {
 const mcpCanonicalActionVersionVersioning = 2
 
 // What a pending drop's version reads with (§16.5): the drop is named beside it.
-const mcpEvsDropPendingWarning = "a drop lists this version: from not_before_millis its history is dropped, and it reads no more"
+const mcpEvsDropPendingWarning = "a drop lists this version: from not_before its history is dropped, and it reads no more"
 
 // The state evs_read gives this device's queued change of a path (the header's community row).
 const mcpEvsQueuedState = "queued"
@@ -422,7 +424,7 @@ func mcpEvsVersioningName(versioning uint32) string {
 func mcpEvsDroppedError(drop *sidecar.EvsDropState) *McpError {
 	refusal := *errMcpEvsDropped
 	refusal.Drop = &McpErrorDrop{
-		DropId: drop.DropId.String(), SignerId: drop.SignerSidecarId.String(), NotBeforeMillis: drop.NotBefore.UnixMilli(),
+		DropId: drop.DropId.String(), SignerId: drop.SignerSidecarId.String(), NotBefore: sidecar.ToolTimeText(drop.NotBefore),
 	}
 	return &refusal
 }
@@ -461,14 +463,22 @@ var (
 	}
 )
 
-// evs_repos takes nothing but the network.
-type mcpEvsReposIn struct{}
+// evs_repos lists nothing but the network, and takes a word of a repository's name too (sidecar.ToolArgumentsUndeclared).
+type mcpEvsReposIn struct {
+	Query string `json:"query,omitempty"`
+}
 
 // One repo this sidecar may read.
 type mcpEvsRepoOut struct {
-	RepoId string `json:"repo_id"`
-	Kind   string `json:"kind"`
-	Write  bool   `json:"write"`
+	// Its name as this person knows it, id:<id> where it has none of its own.
+	Repo string `json:"repo"`
+	// Its folder in the network; absent for one that is locked.
+	Path  string `json:"path,omitempty"`
+	Id    string `json:"id"`
+	Kind  string `json:"kind"`
+	Write bool   `json:"write"`
+	// A secret repo, named and never opened.
+	Locked bool `json:"locked,omitempty"`
 	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
 	Url string `json:"url,omitempty"`
 	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
@@ -478,6 +488,8 @@ type mcpEvsRepoOut struct {
 // evs_repos' data.
 type mcpEvsReposOut struct {
 	Repos []*mcpEvsRepoOut `json:"repos"`
+	// What a query picked of them.
+	Note string `json:"note,omitempty"`
 	// Where the network's store lives, read-only (D-MCP-37); absent where the network reports none.
 	Store *mcpEvsStoreOut `json:"store,omitempty"`
 }
@@ -507,10 +519,10 @@ type mcpEvsStoreOut struct {
 	Grace *mcpEvsGraceOut `json:"grace,omitempty"`
 }
 
-// A grace: chosen (a chosen downgrade) or lapse, and when the hosted copies are deleted, ms.
+// A grace: chosen (a chosen downgrade) or lapse, and when the hosted copies are deleted.
 type mcpEvsGraceOut struct {
-	Kind      string `json:"kind"`
-	EndMillis int64  `json:"end_millis"`
+	Kind    string `json:"kind"`
+	EndTime string `json:"end_time"`
 }
 
 // The store a status names, as evs_repos shows it.
@@ -531,14 +543,14 @@ func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
 	store.Reachable = hosted || state.HolderThis || state.HolderReachable
 	if state.GraceKind != "" {
 		// never its reason: the network's billing is its Owner's and Billing admins', no agent's (§20.7)
-		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndMillis: state.GraceEnd.UnixMilli()}
+		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndTime: sidecar.ToolTimeText(state.GraceEnd)}
 	}
 	return store
 }
 
 // A repo and path, as evs_list, evs_history and evs_delete's arguments start.
 type mcpEvsListIn struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	// A directory, "" for the root.
 	Path string `json:"path,omitempty"`
 	// Names the search index's files too (§11.14).
@@ -549,7 +561,7 @@ type mcpEvsListIn struct {
 type mcpEvsEntryOut struct {
 	Held bool   `json:"held,omitempty"`
 	Name string `json:"name"`
-	// file, directory, symlink or gitlink
+	// file, directory, symlink or gitlink; in /evs, repo or locked repo
 	Kind string `json:"kind"`
 	// A file's setting, on, off or index (§11.7); empty for a directory.
 	Versioning string `json:"versioning,omitempty"`
@@ -557,14 +569,17 @@ type mcpEvsEntryOut struct {
 
 // evs_list's data.
 type mcpEvsListOut struct {
-	Path        string            `json:"path"`
-	HeadVersion uint64            `json:"head_version"`
+	// Absent for /evs, whose entries are the repositories.
+	Repo string `json:"repo,omitempty"`
+	Path string `json:"path"`
+	// The repository's newest version, which is none of a file's.
+	RepoVersion uint64            `json:"repo_version,omitempty"`
 	Entries     []*mcpEvsEntryOut `json:"entries"`
 }
 
 // evs_history's arguments.
 type mcpEvsHistoryIn struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	Path string `json:"path"`
 }
 
@@ -574,7 +589,7 @@ type mcpEvsVersionOut struct {
 	CommitVersion uint64 `json:"commit_version"`
 	PushId        string `json:"push_id"`
 	SignerId      string `json:"signer_id"`
-	TimeMillis    int64  `json:"time_millis"`
+	Time          string `json:"time"`
 	Removed       bool   `json:"removed,omitempty"`
 	// on, off or index (§11.7): the version's setting
 	Versioning string `json:"versioning"`
@@ -582,17 +597,18 @@ type mcpEvsVersionOut struct {
 	// DROP whose window has not ended; dropped (§11.9); lost, its content gone with the store that held it; or
 	// provisional, its content not back yet while the history returns to that store
 	State string `json:"state"`
-	// A listed version's drop, its signer and its window's end, ms; empty for any other version.
-	DropId          string `json:"drop_id,omitempty"`
-	DropSignerId    string `json:"drop_signer_id,omitempty"`
-	NotBeforeMillis int64  `json:"not_before_millis,omitempty"`
+	// A listed version's drop, its signer and its window's end; empty for any other version.
+	DropId       string `json:"drop_id,omitempty"`
+	DropSignerId string `json:"drop_signer_id,omitempty"`
+	NotBefore    string `json:"not_before,omitempty"`
 }
 
 // evs_history's data.
 type mcpEvsHistoryOut struct {
 	Held        bool                `json:"held,omitempty"`
+	Repo        string              `json:"repo"`
 	Path        string              `json:"path"`
-	HeadVersion uint64              `json:"head_version"`
+	RepoVersion uint64              `json:"repo_version"`
 	Versions    []*mcpEvsVersionOut `json:"versions"`
 }
 
@@ -610,14 +626,15 @@ type mcpEvsReadIn struct {
 // evs_read's data, and ur://evs's.
 type mcpEvsReadOut struct {
 	Held          bool   `json:"held,omitempty"`
+	Repo          string `json:"repo"`
 	Path          string `json:"path"`
 	Version       uint64 `json:"version"`
 	CommitVersion uint64 `json:"commit_version"`
 	// the push that made the version, which a write on it names as base_push_id; empty for a queued change
-	PushId     string `json:"push_id,omitempty"`
-	SignerId   string `json:"signer_id"`
-	TimeMillis int64  `json:"time_millis"`
-	Size       uint64 `json:"size"`
+	PushId   string `json:"push_id,omitempty"`
+	SignerId string `json:"signer_id"`
+	Time     string `json:"time,omitempty"`
+	Size     uint64 `json:"size"`
 	// utf-8, or base64 for bytes that are not
 	Encoding string `json:"encoding"`
 	// between the untrusted markers where the version reads untrusted
@@ -627,17 +644,17 @@ type mcpEvsReadOut struct {
 	// kept, drop_pending for a version a DROP lists whose window has not ended, which reads with a warning, or on
 	// Community queued: this device's change of the path waiting in the write queue, which a later write names as
 	// base_queue_id, version 0 since the holder has not given it one
-	State           string `json:"state"`
-	DropId          string `json:"drop_id,omitempty"`
-	DropSignerId    string `json:"drop_signer_id,omitempty"`
-	NotBeforeMillis int64  `json:"not_before_millis,omitempty"`
-	QueueId         string `json:"queue_id,omitempty"`
-	Warning         string `json:"warning,omitempty"`
+	State        string `json:"state"`
+	DropId       string `json:"drop_id,omitempty"`
+	DropSignerId string `json:"drop_signer_id,omitempty"`
+	NotBefore    string `json:"not_before,omitempty"`
+	QueueId      string `json:"queue_id,omitempty"`
+	Warning      string `json:"warning,omitempty"`
 }
 
 // evs_write's arguments.
 type mcpEvsWriteIn struct {
-	Repo    string `json:"repo"`
+	Repo    string `json:"repo,omitempty"`
 	Path    string `json:"path"`
 	Content string `json:"content"`
 	// The path's version the content was made on, 0 for a path that does not stand.
@@ -655,7 +672,7 @@ type mcpEvsWriteIn struct {
 
 // evs_delete's arguments.
 type mcpEvsDeleteIn struct {
-	Repo        string `json:"repo"`
+	Repo        string `json:"repo,omitempty"`
 	Path        string `json:"path"`
 	BaseVersion uint64 `json:"base_version"`
 	// Both as evs_write's.
@@ -705,7 +722,7 @@ var _ mcpEvsDropPreviewRepo = (*sidecar.EvsRepo)(nil)
 
 // evs_drop_preview's arguments.
 type mcpEvsDropPreviewIn struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	Path string `json:"path"`
 	// The paths the file had before too, as git pushes moved it.
 	Follow bool `json:"follow,omitempty"`
@@ -713,7 +730,9 @@ type mcpEvsDropPreviewIn struct {
 
 // evs_drop_preview's data: §11.13's dry run of a drop of the path's history now.
 type mcpEvsDropPreviewOut struct {
-	// The dry run's id, hex, which a person's drop names; empty where the lists did not match.
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	// The dry run's id, which a person's drop names; empty where the lists did not match.
 	PreviewId string `json:"preview_id,omitempty"`
 	// The versions a drop now would list, and the bytes evs's resolve reported.
 	Versions    uint64 `json:"versions"`
@@ -767,11 +786,25 @@ type mcpEvsWriteOut struct {
 	// written; approval_pending with approval_id; or on Community queued, with queue_id and the queue's count of
 	// changes waiting, no version, since the holder gives it at delivery
 	Status     string `json:"status"`
+	Repo       string `json:"repo"`
+	Path       string `json:"path"`
 	Version    uint64 `json:"version,omitempty"`
 	PushId     string `json:"push_id,omitempty"`
 	ApprovalId string `json:"approval_id,omitempty"`
 	QueueId    string `json:"queue_id,omitempty"`
 	QueueCount int    `json:"queue_count,omitempty"`
+}
+
+// What a write or a deletion of place answered, naming what it wrote.
+func mcpEvsWritten(call *McpCall, place *sidecar.EvsPlace) func(out *mcpEvsWriteOut, err error) (*mcpEvsWriteOut, error) {
+	return func(out *mcpEvsWriteOut, err error) (*mcpEvsWriteOut, error) {
+		if err != nil || out == nil {
+			return out, err
+		}
+		places := call.evsPlaces()
+		out.Repo, out.Path = places.Repo(place.RepoId), places.File(*place)
+		return out, nil
+	}
 }
 
 // The answer of a write the write queue holds.
@@ -918,7 +951,13 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 			// EVS_DROPPED, naming the drop by its id and signer in the answer's data (§16.5)
 			return nil, mcpEvsDroppedError(&dropped.Drop)
 		}
-		return nil, mcpEvsError(err)
+		switch {
+		case hit != "":
+			return nil, mcpEvsError(err)
+		case ref.Version != 0 && errors.Is(err, sidecar.ErrEvsPathAbsent):
+			return nil, errMcpEvsNoVersion
+		}
+		return nil, mcpEvsAbsentError(ctx, call, repo, &sidecar.EvsPlace{RepoId: repoId, Ref: ref.RefName, Path: path}, err)
 	}
 	if hit != "" {
 		current, err := mcpHitOfKind(call, hit, sidecar.IndexDocFile)
@@ -930,7 +969,7 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		}
 	}
 	uri := McpEvsUri(repoId, path) + "?network=" + call.NetworkId.String() + "&version=" + strconv.FormatUint(info.Version, 10)
-	if ref.RefName != "" {
+	if ref.RefName != "" && hit != "" {
 		if info.RefId != ref.RefId || info.Version != ref.Version {
 			return nil, errMcpHitUnknown
 		}
@@ -940,16 +979,21 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		// a queued change has no version to pin: the path's own resource reads it while it waits
 		uri = McpEvsUri(repoId, path)
 	}
-	result.SetResource(uri)
+	if ref.RefName == "" || hit != "" {
+		// a resource's address names no branch
+		result.SetResource(uri)
+	}
 	// the cache's copy names its holder (§16.5's offline row)
 	result.SetOffline(info.Offline)
 	self.meter(ctx, call, info, int64(content.buffer.Len()), report, result)
+	places := call.evsPlaces()
 	out := &mcpEvsReadOut{Held: info.Held,
-		Path:          path,
+		Repo:          places.Repo(repoId),
+		Path:          places.File(sidecar.EvsPlace{RepoId: repoId, Ref: ref.RefName, Path: path}),
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
 		SignerId:      info.SignerSidecarId.String(),
-		TimeMillis:    info.Time.UnixMilli(),
+		Time:          sidecar.ToolTimeText(info.Time),
 		Size:          info.Size,
 		Encoding:      "utf-8",
 		Versioning:    mcpEvsVersioningName(info.Versioning),
@@ -962,14 +1006,14 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		// a pending drop's version reads, with its drop named and a warning (§16.5's format-2 text)
 		out.State = sidecar.EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
-		out.NotBeforeMillis = drop.NotBefore.UnixMilli()
+		out.NotBefore = sidecar.ToolTimeText(drop.NotBefore)
 		out.Warning = mcpEvsDropPendingWarning
 	}
 	if queued := info.Queued; queued != nil {
 		// This device's own change has no version, signer or time from the holder. It reads untrusted even if it
 		// carries a limited-use mark from the queue.
 		out.State, out.QueueId = mcpEvsQueuedState, queued.QueueId.String()
-		out.SignerId, out.TimeMillis = identity.SidecarId.String(), 0
+		out.SignerId, out.Time = identity.SidecarId.String(), ""
 	}
 	text := content.buffer.String()
 	if !utf8.ValidString(text) {
@@ -1079,6 +1123,11 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 			if 0 < len(matches) {
 				return nil, errMcpEvsSecret
 			}
+		}
+	}
+	if remove {
+		if err := sidecar.EvsRemovesFile(ctx, repo, path); err != nil {
+			return nil, mcpEvsError(err)
 		}
 	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {
@@ -1250,8 +1299,8 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpEvsReposIn]{
 		Name: "evs_repos",
 		Tier: McpTierRead,
-		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. " +
-			"Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. " +
+		Description: "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. " +
+			"Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now. " +
 			"store says where the network's store lives, read-only: its mode, its holder and whether it is reachable, the changes waiting for it, and whether it is full.",
 		// the listing names repos, each judged by the guard as it is named
 		Targets: func(call *McpCall, in *mcpEvsReposIn) ([]McpTarget, error) { return nil, nil },
@@ -1262,38 +1311,12 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return nil, errMcpEvsUnavailable
 		}
 		result.SetSource("evs:repos")
-		now := mcpCallNow(call)
-		out := &mcpEvsReposOut{Repos: []*mcpEvsRepoOut{}}
-		repoIds := McpGuardOmit(network.RepoIds(), func(repoId sidecar.Id) McpTarget {
-			return mcpEvsTarget(call, repoId, McpRepoName, "")
-		})
-		rows := map[sidecar.Id]*mcpEvsRepoOut{}
-		kinds := map[sidecar.Id]protocol.RepoKind{}
-		for _, repoId := range repoIds {
-			readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ)[0].Resource, now)
-			if !installed {
-				return nil, errMcpNoPolicy
-			}
-			if !readable.Allowed {
-				continue
-			}
-			writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE)[0].Resource, now)
-			kind := network.RepoKind(repoId)
-			row := &mcpEvsRepoOut{RepoId: repoId.String(), Kind: mcpRepoKindName(kind), Write: writable.Allowed}
-			out.Repos = append(out.Repos, row)
-			if sidecar.EvsRepoKindHasRemote(kind) {
-				rows[repoId] = row
-				kinds[repoId] = kind
-			}
+		repos, err := mcpEvsRepoRows(call, network)
+		if err != nil {
+			return nil, err
 		}
-		// the remotes of the rows named above, the config repo's and an unreadable repo's never asked
-		if len(kinds) != 0 {
-			for repoId, remote := range network.EvsRepoRemotes(kinds) {
-				if row, ok := rows[repoId]; ok {
-					row.Url, row.RefMode = remote.Url, remote.RefMode
-				}
-			}
-		}
+		out := &mcpEvsReposOut{}
+		out.Repos, out.Note = sidecar.PickRepos(repos, in.Query, func(row *mcpEvsRepoOut) (string, string) { return row.Id, row.Repo })
 		if state := mcpStorageStatus(call); state != nil {
 			out.Store = mcpEvsStoreOf(state)
 		}
@@ -1305,25 +1328,29 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Tier:        McpTierRead,
 		Description: "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked.",
 		Targets: func(call *McpCall, in *mcpEvsListIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
-			if err != nil {
+			place, err := mcpEvsPlace(call, in.Repo, in.Path, true)
+			if err != nil || place.RepoId == (sidecar.Id{}) {
+				// /evs names repos, each judged by the guard as it is named
 				return nil, err
 			}
-			path, err := mcpEvsPath(in.Path, true)
-			if err != nil {
-				return nil, err
-			}
-			return []McpTarget{mcpEvsTarget(call, repoId, McpRepoList, path)}, nil
+			return []McpTarget{mcpEvsPlaceTarget(call, place, McpRepoList)}, nil
 		},
 		Access: func(call *McpCall, in *mcpEvsListIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
-			if err != nil {
+			place, err := mcpEvsPlace(call, in.Repo, in.Path, true)
+			if err != nil || place.RepoId == (sidecar.Id{}) {
 				return nil, err
 			}
-			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ), nil
+			return mcpEvsAccess(place.RepoId, protocol.AclAction_ACL_ACTION_READ), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsListIn, result *McpResult) (*mcpEvsListOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		place, err := mcpEvsPlace(call, in.Repo, in.Path, true)
+		if err != nil {
+			return nil, err
+		}
+		repoId := place.RepoId
+		if repoId == (sidecar.Id{}) {
+			return mcpEvsRootList(call, result)
+		}
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
@@ -1331,16 +1358,21 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		result.Member()
 		result.SetSource("evs:" + repoId.String())
 		// each file's setting read too (§16.5's format-2 text), and the index's root only when asked
-		listing, err := repo.List(ctx, &sidecar.EvsReadArgs{Path: in.Path, Settings: true, IndexFiles: in.IncludeIndex})
+		listed := mcpEvsReadArgs(place)
+		listed.Settings, listed.IndexFiles = true, in.IncludeIndex
+		listing, err := repo.List(ctx, listed)
 		if err != nil {
-			return nil, mcpEvsError(err)
+			return nil, mcpEvsAbsentError(ctx, call, repo, place, err)
 		}
 		entries := McpGuardOmit(listing.Entries, func(entry *sidecar.EvsListEntry) McpTarget {
-			return mcpEvsTarget(call, repoId, McpRepoList, mcpEvsJoin(in.Path, string(entry.Name)))
+			child := *place
+			child.Path = mcpEvsJoin(place.Path, string(entry.Name))
+			return mcpEvsPlaceTarget(call, &child, McpRepoList)
 		})
-		out := &mcpEvsListOut{Path: in.Path, HeadVersion: listing.HeadVersion, Entries: []*mcpEvsEntryOut{}}
+		places := call.evsPlaces()
+		out := &mcpEvsListOut{Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: listing.HeadVersion, Entries: []*mcpEvsEntryOut{}}
 		for _, entry := range entries {
-			full := mcpEvsJoin(in.Path, string(entry.Name))
+			full := mcpEvsJoin(place.Path, string(entry.Name))
 			if !in.IncludeIndex && (full == mcpEvsIndexName || strings.HasPrefix(full, mcpEvsIndexName+"/")) {
 				continue
 			}
@@ -1358,36 +1390,38 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Tier:        McpTierRead,
 		Description: "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path.",
 		Targets: func(call *McpCall, in *mcpEvsHistoryIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			place, err := mcpEvsPlace(call, in.Repo, in.Path, false)
 			if err != nil {
 				return nil, err
 			}
-			path, err := mcpEvsPath(in.Path, false)
-			if err != nil {
-				return nil, err
-			}
-			return []McpTarget{mcpEvsTarget(call, repoId, McpRepoRead, path)}, nil
+			return []McpTarget{mcpEvsPlaceTarget(call, place, McpRepoRead)}, nil
 		},
 		Access: func(call *McpCall, in *mcpEvsHistoryIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			place, err := mcpEvsPlace(call, in.Repo, in.Path, false)
 			if err != nil {
 				return nil, err
 			}
-			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ), nil
+			return mcpEvsAccess(place.RepoId, protocol.AclAction_ACL_ACTION_READ), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsHistoryIn, result *McpResult) (*mcpEvsHistoryOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		place, err := mcpEvsPlace(call, in.Repo, in.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		repoId := place.RepoId
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
 		}
 		result.Member()
 		result.SetSource("evs:" + repoId.String())
-		history, err := repo.History(ctx, &sidecar.EvsReadArgs{Path: in.Path})
+		history, err := repo.History(ctx, mcpEvsReadArgs(place))
 		if err != nil {
-			return nil, mcpEvsError(err)
+			return nil, mcpEvsAbsentError(ctx, call, repo, place, err)
 		}
-		out := &mcpEvsHistoryOut{Held: history.Held, Path: in.Path, HeadVersion: history.HeadVersion, Versions: []*mcpEvsVersionOut{}}
+		places := call.evsPlaces()
+		out := &mcpEvsHistoryOut{Held: history.Held, Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: history.HeadVersion,
+			Versions: []*mcpEvsVersionOut{}}
 		for _, version := range history.Versions {
 			state := version.State
 			if state == "" {
@@ -1398,7 +1432,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 				CommitVersion: version.CommitVersion,
 				PushId:        version.PushId.String(),
 				SignerId:      version.SignerSidecarId.String(),
-				TimeMillis:    version.Time.UnixMilli(),
+				Time:          sidecar.ToolTimeText(version.Time),
 				Removed:       version.Removed,
 				Versioning:    mcpEvsVersioningName(version.Versioning),
 				State:         state,
@@ -1406,7 +1440,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			if version.DropId != (sidecar.Id{}) {
 				// a listed version names its drop, its signer and its window's end (§16.5)
 				shown.DropId, shown.DropSignerId = version.DropId.String(), version.DropSignerId.String()
-				shown.NotBeforeMillis = version.DropNotBefore.UnixMilli()
+				shown.NotBefore = sidecar.ToolTimeText(version.DropNotBefore)
 			}
 			out.Versions = append(out.Versions, shown)
 		}
@@ -1452,26 +1486,26 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		// a dry run reads the path's history, so the guard's read rows hold: never a secret repo, the config's
 		// contents, the team directory, a mailbox's vault/ or rcpt/ families or the index's files
 		Targets: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpTarget, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			place, err := mcpEvsWritePlace(call, in.Repo, in.Path, true)
 			if err != nil {
 				return nil, err
 			}
-			path, err := mcpEvsPath(in.Path, false)
-			if err != nil {
-				return nil, err
-			}
-			return []McpTarget{mcpEvsTarget(call, repoId, McpRepoRead, path)}, nil
+			return []McpTarget{mcpEvsPlaceTarget(call, place, McpRepoRead)}, nil
 		},
 		// an admin-scoped sidecar's alone (§16.5), as evs's preview route takes an admin's alone (§11.20)
 		Access: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpAccess, error) {
-			repoId, err := mcpEvsRepoId(in.Repo)
+			place, err := mcpEvsWritePlace(call, in.Repo, in.Path, true)
 			if err != nil {
 				return nil, err
 			}
-			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_ADMIN), nil
+			return mcpEvsAccess(place.RepoId, protocol.AclAction_ACL_ACTION_ADMIN), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDropPreviewIn, result *McpResult) (*mcpEvsDropPreviewOut, error) {
-		repoId, _ := mcpEvsRepoId(in.Repo)
+		place, err := mcpEvsWritePlace(call, in.Repo, in.Path, true)
+		if err != nil {
+			return nil, err
+		}
+		repoId, places := place.RepoId, call.evsPlaces()
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
 			return nil, err
@@ -1481,10 +1515,10 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return nil, errMcpEvsUnavailable
 		}
 		result.SetSource("evs:" + repoId.String())
-		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{in.Path}, Follow: in.Follow})
+		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{place.Path}, Follow: in.Follow})
 		if errors.Is(err, sidecar.ErrEvsDropListMismatch) {
 			// the history moved under the walk: evs resolved another count, and nothing else is reported
-			return &mcpEvsDropPreviewOut{}, nil
+			return &mcpEvsDropPreviewOut{Repo: places.Repo(repoId), Path: places.File(*place)}, nil
 		}
 		if err != nil {
 			return nil, mcpEvsDropPreviewError(err)
@@ -1493,7 +1527,11 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		found := []McpTarget{}
 		paths := []*mcpEvsDropPreviewPath{}
 		for _, lineage := range preview.Lineages {
-			paths = append(paths, &mcpEvsDropPreviewPath{Path: lineage.Path, LaterPath: lineage.LaterPath, Versions: uint64(lineage.DropPath.GetCount())})
+			dropped := &mcpEvsDropPreviewPath{Path: places.Path(repoId, lineage.Path), Versions: uint64(lineage.DropPath.GetCount())}
+			if lineage.LaterPath != "" {
+				dropped.LaterPath = places.Path(repoId, lineage.LaterPath)
+			}
+			paths = append(paths, dropped)
 			found = append(found, mcpEvsTarget(call, repoId, McpRepoRead, lineage.Path))
 		}
 		for _, left := range preview.LeftOut {
@@ -1505,29 +1543,26 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return nil, refusal
 		}
 		return &mcpEvsDropPreviewOut{
-			PreviewId: hex.EncodeToString(preview.PreviewId), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
+			Repo: places.Repo(repoId), Path: places.File(*place),
+			PreviewId: sidecar.ToolIdTextOf(hex.EncodeToString(preview.PreviewId)), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
 			SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, Young: preview.YoungBytes, ListMatch: true,
 			Stays: preview.Stays(), Paths: paths,
 		}, nil
 	})
 
 	writeTargets := func(call *McpCall, repoText string, pathText string, operation McpRepoOperation) ([]McpTarget, error) {
-		repoId, err := mcpEvsRepoId(repoText)
+		place, err := mcpEvsWritePlace(call, repoText, pathText, operation == McpRepoDelete)
 		if err != nil {
 			return nil, err
 		}
-		path, err := mcpEvsPath(pathText, false)
-		if err != nil {
-			return nil, err
-		}
-		return []McpTarget{mcpEvsTarget(call, repoId, operation, path)}, nil
+		return []McpTarget{mcpEvsPlaceTarget(call, place, operation)}, nil
 	}
-	writeAccess := func(repoText string) ([]McpAccess, error) {
-		repoId, err := mcpEvsRepoId(repoText)
+	writeAccess := func(call *McpCall, repoText string, pathText string, operation McpRepoOperation) ([]McpAccess, error) {
+		place, err := mcpEvsWritePlace(call, repoText, pathText, operation == McpRepoDelete)
 		if err != nil {
 			return nil, err
 		}
-		return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE), nil
+		return mcpEvsAccess(place.RepoId, protocol.AclAction_ACL_ACTION_WRITE), nil
 	}
 
 	AddTool(catalog, &McpToolSpec[mcpEvsWriteIn]{
@@ -1539,12 +1574,14 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Targets: func(call *McpCall, in *mcpEvsWriteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoWrite)
 		},
-		Access: func(call *McpCall, in *mcpEvsWriteIn) ([]McpAccess, error) { return writeAccess(in.Repo) },
+		Access: func(call *McpCall, in *mcpEvsWriteIn) ([]McpAccess, error) {
+			return writeAccess(call, in.Repo, in.Path, McpRepoWrite)
+		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsWriteIn, result *McpResult) (*mcpEvsWriteOut, error) {
 		switch in.Versioning {
 		case sidecar.EvsVersioningKeepSetting, sidecar.EvsVersioningOn, sidecar.EvsVersioningOff:
 		default:
-			return nil, errMcpInvalidArguments
+			return nil, mcpArgumentsRefused(`"versioning" is on or off, or left out.`)
 		}
 		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
 		if err != nil {
@@ -1554,8 +1591,11 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result)
+		place, err := mcpEvsWritePlace(call, in.Repo, in.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		return mcpEvsWritten(call, place)(mcpEvsWrite(ctx, call, place.RepoId, place.Path, in.BaseVersion, basePushId, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result))
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpEvsDeleteIn]{
@@ -1567,7 +1607,9 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Targets: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoDelete)
 		},
-		Access: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpAccess, error) { return writeAccess(in.Repo) },
+		Access: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpAccess, error) {
+			return writeAccess(call, in.Repo, in.Path, McpRepoDelete)
+		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDeleteIn, result *McpResult) (*mcpEvsWriteOut, error) {
 		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
 		if err != nil {
@@ -1577,9 +1619,77 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
+		place, err := mcpEvsWritePlace(call, in.Repo, in.Path, true)
+		if err != nil {
+			return nil, err
+		}
+		return mcpEvsWritten(call, place)(mcpEvsWrite(ctx, call, place.RepoId, place.Path, in.BaseVersion, basePushId, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result))
 	})
+}
+
+// Each repo that evs_repos names: those the sidecar may read, then the secret ones, locked.
+func mcpEvsRepoRows(call *McpCall, network McpEvsNetwork) ([]*mcpEvsRepoOut, error) {
+	now := mcpCallNow(call)
+	places := call.evsPlaces()
+	repos := []*mcpEvsRepoOut{}
+	repoIds := McpGuardOmit(network.RepoIds(), func(repoId sidecar.Id) McpTarget {
+		return mcpEvsTarget(call, repoId, McpRepoName, "")
+	})
+	rows := map[sidecar.Id]*mcpEvsRepoOut{}
+	kinds := map[sidecar.Id]protocol.RepoKind{}
+	for _, repoId := range repoIds {
+		readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ)[0].Resource, now)
+		if !installed {
+			return nil, errMcpNoPolicy
+		}
+		if !readable.Allowed {
+			continue
+		}
+		writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE)[0].Resource, now)
+		kind := network.RepoKind(repoId)
+		row := &mcpEvsRepoOut{Repo: places.Repo(repoId), Path: places.Path(repoId, ""), Id: sidecar.ToolIdText(repoId), Kind: mcpRepoKindName(kind), Write: writable.Allowed}
+		repos = append(repos, row)
+		if sidecar.EvsRepoKindHasRemote(kind) {
+			rows[repoId] = row
+			kinds[repoId] = kind
+		}
+	}
+	// the remotes of the rows named above, the config repo's and an unreadable repo's never asked
+	if len(kinds) != 0 {
+		for repoId, remote := range network.EvsRepoRemotes(kinds) {
+			if row, ok := rows[repoId]; ok {
+				row.Url, row.RefMode = remote.Url, remote.RefMode
+			}
+		}
+	}
+	for _, repoId := range network.RepoIds() {
+		if network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_SECRET {
+			repos = append(repos, &mcpEvsRepoOut{Repo: places.Repo(repoId), Id: sidecar.ToolIdText(repoId), Kind: mcpRepoKindName(protocol.RepoKind_REPO_KIND_SECRET), Locked: true})
+		}
+	}
+	return repos, nil
+}
+
+// The entries of /evs: the repositories, as evs_repos names them.
+func mcpEvsRootList(call *McpCall, result *McpResult) (*mcpEvsListOut, error) {
+	network, ok := call.Network.(McpEvsNetwork)
+	if !ok {
+		return nil, errMcpEvsUnavailable
+	}
+	repos, err := mcpEvsRepoRows(call, network)
+	if err != nil {
+		return nil, err
+	}
+	result.SetSource("evs:repos")
+	out := &mcpEvsListOut{Path: call.evsPlaces().File(sidecar.EvsPlace{}), Entries: []*mcpEvsEntryOut{}}
+	for _, repo := range repos {
+		entry := &mcpEvsEntryOut{Name: repo.Repo, Kind: "repo"}
+		if repo.Locked {
+			entry.Kind = "locked repo"
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return out, nil
 }
 
 // A directory's path and a child's name joined.

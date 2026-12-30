@@ -583,7 +583,7 @@ func TestTeamFindKeepsFencedLabelsAndCountsOpaqueMatches(t *testing.T) {
 		}
 		// The find consumes the grouping contract and never returns hit handles from Top.
 		groups[0].Top = nil
-		group := (&SearchTools{}).toolGroupOf(Id{}, groups[0], reader, access.Env.Fence)
+		group := (&SearchTools{}).toolGroupOf(&SearchToolEnv{Fence: access.Env.Fence}, groups[0], reader)
 		return &SearchAgentsToolResult{Complete: true, Tainted: view.untrusted, Groups: []*SearchToolGroup{group}}, nil
 	}
 	session := &testAgentsCaller{}

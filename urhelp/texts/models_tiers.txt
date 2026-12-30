@@ -1,0 +1,24 @@
+ur models tiers: who can read your work, and what you allow
+
+Shows the three privacy tiers, what each means, which sellers are in it, whether
+it is on, and whether you have accepted the page. Nothing goes to a model
+outside this computer before you do. A model whose tier is off isn't used or
+listed. on and off ask you in the terminal first, and hold on all your devices.
+
+Options:
+  <tier>
+      enterprise, for local models and hardware with a known keeper; light, for
+      protected hardware of others; or not_private, for sellers that can read
+      what you send
+  on   use the models of this tier
+  off  don't; at least one tier stays on
+
+Examples:
+  ur models tiers
+      the page as it stands
+  ur models tiers off not_private
+      no seller that can read your work, after your yes
+
+See also:
+  ur models
+  ur disclosures

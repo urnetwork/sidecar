@@ -8,8 +8,9 @@
 //	file      file:<path>: read reads; write and edit write. ls, find, grep and rg read the directory they name as a
 //	          workspace:<dir>, which holds every file beneath it, so a listing never overlaps a write under it
 //	repo      repo:<root>: git status, log, diff, show and grep read; every other git command writes
-//	evs       evs:<repo>/<path>: evs_read, evs_list and evs_history read; evs_write and evs_delete write; a read by a
-//	          search hit, which names no path, reads every evs: key
+//	evs       evs:<repo's id>/<path>, however a call names the repo: evs_read, evs_list and evs_history read, and read, ls,
+//	          find, grep and rg on a path of /evs; evs_write and evs_delete write; a read by a search hit, which names no
+//	          path, reads every evs: key
 //	workspace workspace:<dir>: bash reads its workspace for a command on the read-only list and writes it otherwise;
 //	          a read-only pipeline whose only writes are > or >> to plain names, or tee's, writes those names as file:
 //	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
@@ -26,7 +27,7 @@
 //	          was called by
 //	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
 //	          own, so it only keeps the order of its own agent's calls
-//	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	none      result_read, skill_read, skill_find, web_search, web_fetch, compute_balance: nothing the run shares
 //	turn      ask_person, work_plan, work_items, tools_load, context_edit: the turn's own, which run in call order with
 //	          their batch and touch nothing a job or another agent of the workspace does
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
@@ -104,7 +105,11 @@ func harnessToolTurnWide(tool HarnessTool) bool {
 // named as such a child is spelled, so a name is looked up in the order the call itself will: agent_stop and a wait for
 // one agent ask the caller's children elsewhere first, agent_prompt and a wait for several the agents here.
 func (self *harnessAgent) callKeys(tool HarnessTool, args []byte) []HarnessToolKey {
-	return harnessCallKeysNamed(tool, args, func(name string, childrenFirst bool) string {
+	var places *EvsPlaces
+	if network := self.harness.network; network != nil {
+		places = harnessPlacesOf(context.Background(), network, self.harness.clock.Now())
+	}
+	return harnessCallKeysNamed(tool, args, places, func(name string, childrenFirst bool) string {
 		childId, child, err := self.linkedChildById(name)
 		linked := err == nil && child != nil
 		if linked && childrenFirst {
@@ -119,11 +124,12 @@ func (self *harnessAgent) callKeys(tool HarnessTool, args []byte) []HarnessToolK
 
 // The keys one call touches whoever makes it, as the file header says.
 func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
-	return harnessCallKeysNamed(tool, args, func(name string, _ bool) string { return harnessAgentKeyName(tool, name) })
+	return harnessCallKeysNamed(tool, args, nil, func(name string, _ bool) string { return harnessAgentKeyName(tool, name) })
 }
 
-// harnessCallKeys, an agent: key named by agentKey, told whether the call asks its caller's children elsewhere first.
-func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name string, childrenFirst bool) string) []HarnessToolKey {
+// harnessCallKeys, an agent: key named by agentKey, told whether the call asks its caller's children elsewhere first, and
+// every spelling of a place in the network made one by places, nil for a caller that has no network.
+func harnessCallKeysNamed(tool HarnessTool, args []byte, places *EvsPlaces, agentKey func(name string, childrenFirst bool) string) []HarnessToolKey {
 	if harnessToolTurnWide(tool) {
 		return []HarnessToolKey{}
 	}
@@ -143,21 +149,30 @@ func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name stri
 		return named.Path
 	}
 	switch tool.Name() {
+	case "read", "write", "edit", "ls":
+		if name := path(); isEvsPlaceText(name) {
+			return []HarnessToolKey{harnessPlaceKey(places, "", name, tool.Name() == "write" || tool.Name() == "edit")}
+		}
+	}
+	switch tool.Name() {
 	case "read":
 		return []HarnessToolKey{harnessFileKey(path(), false)}
 	case "write", "edit":
 		return []HarnessToolKey{harnessFileKey(path(), true)}
-	case "ls", "find", "grep":
+	case "ls":
 		return []HarnessToolKey{harnessWorkspaceKey(path(), false)}
-	case "rg":
+	case "find", "grep", "rg":
 		var command struct {
 			Args []string `json:"args"`
 		}
-		keys := []HarnessToolKey{harnessWorkspaceKey(path(), false)}
+		keys := []HarnessToolKey{}
+		if !isEvsPlaceText(path()) {
+			keys = append(keys, harnessWorkspaceKey(path(), false))
+		}
 		if json.Unmarshal(args, &command) == nil {
-			for _, arg := range command.Args {
-				if remote, ok := strings.CutPrefix(arg, "ur://"); ok {
-					keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(strings.Trim(remote, "/"))})
+			for _, arg := range append(command.Args, path()) {
+				if isEvsPlaceText(arg) {
+					keys = append(keys, harnessPlaceKey(places, "", arg, false))
 				}
 			}
 		}
@@ -171,7 +186,7 @@ func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name stri
 		}
 		keys := make([]HarnessToolKey, 0, len(scope.Repos))
 		for _, repo := range scope.Repos {
-			keys = append(keys, HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(repo)})
+			keys = append(keys, harnessPlaceKey(places, repo, "", false))
 		}
 		return keys
 	case "calendar_list", "calendar_add", "calendar_update", "calendar_delete":
@@ -264,10 +279,10 @@ func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name stri
 	case "ui_request":
 		return []HarnessToolKey{{Kind: "screen", Writes: true}}
 	case HarnessToolEvsRead, HarnessToolEvsList, HarnessToolEvsHistory:
-		return []HarnessToolKey{harnessEvsKey(args, false)}
+		return []HarnessToolKey{harnessEvsKey(places, args, false)}
 	case HarnessToolEvsWrite, HarnessToolEvsDelete:
-		return []HarnessToolKey{harnessEvsKey(args, true)}
-	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, WebSearchToolName, "web_fetch",
+		return []HarnessToolKey{harnessEvsKey(places, args, true)}
+	case HarnessToolEvsRepos, HarnessToolResultRead, HarnessToolSkillRead, HarnessToolSkillFind, WebSearchToolName, "web_fetch",
 		"compute_balance", "models_list", "listeners_list":
 		return []HarnessToolKey{}
 	}
@@ -311,16 +326,33 @@ func harnessWorkspaceKey(name string, writes bool) HarnessToolKey {
 }
 
 // An evs: key for an evs tool's repo and path; every evs: key where it names no path.
-func harnessEvsKey(args []byte, writes bool) HarnessToolKey {
+func harnessEvsKey(places *EvsPlaces, args []byte, writes bool) HarnessToolKey {
 	var named struct {
 		Repo string `json:"repo"`
 		Path string `json:"path"`
 	}
-	if json.Unmarshal(args, &named) != nil || named.Repo == "" {
+	if json.Unmarshal(args, &named) != nil || named.Repo == "" && named.Path == "" {
 		return HarnessToolKey{Kind: string(harnessKeyEvs), Name: "", Writes: writes}
 	}
-	path := strings.Trim(strings.ReplaceAll(named.Path, "\\", "/"), "/")
-	return HarnessToolKey{Kind: string(harnessKeyEvs), Name: strings.ToLower(named.Repo + "/" + path), Writes: writes}
+	return harnessPlaceKey(places, named.Repo, named.Path, writes)
+}
+
+// An evs: key for a place of the network, by the repo's id, so that a file has one key however a call names it. Every
+// evs: key where the place doesn't read, and the text itself where there is no network to read it by.
+func harnessPlaceKey(places *EvsPlaces, repo string, path string, writes bool) HarnessToolKey {
+	key := HarnessToolKey{Kind: string(harnessKeyEvs), Writes: writes}
+	path = strings.ReplaceAll(path, "\\", "/")
+	if places == nil {
+		text := strings.TrimPrefix(strings.TrimPrefix(repo+"/"+path, "/"), gitRemoteScheme)
+		key.Name = strings.ToLower(strings.Trim(text, "/"))
+		return key
+	}
+	place, err := places.Place(repo, path)
+	if err != nil || place.RepoId == (Id{}) {
+		return key
+	}
+	key.Name = strings.ToLower(strings.TrimSuffix(place.RepoId.String()+"/"+place.Path, "/"))
+	return key
 }
 
 // The commands §34.6 reads as reading only, alone or piped into one another.

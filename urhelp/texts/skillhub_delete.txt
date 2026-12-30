@@ -1,0 +1,13 @@
+ur skillhub delete: take the library off this computer
+
+Frees about 50 MB, and new sessions no longer use the guides. Those that you
+made your own skills stay. ur skillhub update downloads the library again.
+
+Examples:
+  ur skillhub delete
+      the library is gone from this computer
+  ur skillhub delete --json
+      the same, with how things stand as JSON
+
+See also:
+  ur skillhub

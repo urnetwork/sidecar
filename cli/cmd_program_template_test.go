@@ -76,6 +76,34 @@ func TestUrProgramTemplateInstall(t *testing.T) {
 	}
 }
 
+// A skill to practice goes to the daemon with the model that drafts its tasks, and the preview prints both before anybody
+// is asked. A library can't be taught beside it.
+func TestUrProgramTemplatePractice(t *testing.T) {
+	asked := []sidecar.ProgramTemplateRequest{}
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodProgramTemplatePreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			var request sidecar.ProgramTemplateRequest
+			if err := json.Unmarshal(call.Params, &request); err != nil {
+				return nil, err
+			}
+			asked = append(asked, request)
+			return &sidecar.ProgramTemplatePreview{Name: "Eval suite", Drafts: &sidecar.ProgramTemplateDraftQuote{Model: "drafter", Label: "A1", ExtraNanoUsd: 600_000_000},
+				Practice: &sidecar.ProgramTemplatePracticePreview{Skill: request.Practice, Path: ".agents/skills/lanterns/SKILL.md", TasksPath: ".ur/evals/tasks", Needed: 9, Drafts: 12, Sessions: 36, DraftNanoUsd: 7_200_000_000, MeasuredOn: 9, Runs: 81}}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	args := []string{"ur", "program", "new", "--template=evals", "--repo=acme/service", "--drafts=drafter", "--practice=lanterns", "--dry-run"}
+	if code := cli.main(t.Context(), args); code != urExitOk || len(asked) != 1 || asked[0].Practice != "lanterns" || asked[0].DraftModel != "drafter" || asked[0].Library != "" ||
+		!strings.Contains(stdout.String(), "Practices the skill lanterns: drafter (A1) reads the repository") || !strings.Contains(stdout.String(), "Drafts 12 tasks in at most 36 sessions, for up to $7.20") {
+		t.Fatalf("%d asked %+v, stdout %q stderr %q", code, asked, stdout.String(), stderr.String())
+	}
+	if code := cli.main(t.Context(), append(args, "--teach=widgetkit")); code == urExitOk || len(asked) != 1 {
+		t.Error("a library and a skill were asked for together")
+	}
+}
+
 // The file supplies its name. The review service supplies its separate provenance.
 func TestUrProgramTemplateImportLabel(t *testing.T) {
 	sheet := &sidecar.ProgramImportReview{FileKind: sidecar.ProgramKindTemplate, Name: "Guardrails", TemplateOrigin: "changed from Guardrails 1.0\u202e"}

@@ -22,8 +22,9 @@ type ProgramTemplateDraftSettings struct {
 	Repository string `json:"repository"`
 	Version    string `json:"version"`
 	DraftModel string `json:"draft_model,omitempty"`
-	// The library it teaches, which a change of the model keeps, "" for none.
-	Library string `json:"library,omitempty"`
+	// The library it teaches or the skill it practices, which a change of the model keeps, "" for none.
+	Library  string `json:"library,omitempty"`
+	Practice string `json:"practice,omitempty"`
 }
 
 // Only an unmodified installed eval release can use this short review.
@@ -189,7 +190,7 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*programTemplateDraftChange, error) {
 	if request.Template != "evals" || !request.DraftChange || request.Update || request.ProgramId == nil || *request.ProgramId == (Id{}) ||
 		request.EntryId == nil || *request.EntryId == (Id{}) || request.ReviewerModel != "" || request.ReviewerQuote != "" ||
-		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.Library != "" || request.CodeOwner != "" {
+		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.Library != "" || request.Practice != "" || request.CodeOwner != "" {
 		return nil, ErrProgramInvalid
 	}
 	if self.program.TemplateHost == nil {
@@ -247,16 +248,20 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	if err := program.checkedTemplateReceipt(ctx, repo); err != nil {
 		return nil, err
 	}
-	library := program.Template.Selection.Library
-	if !templateLibraryChoiceFits(preview.Template, library, request.DraftModel) {
-		// a skill needs a model to write it
+	library, skill := program.Template.Selection.Library, program.Template.Selection.Practice
+	if !templateLibraryChoiceFits(preview.Template, library, request.DraftModel) || !templatePracticeChoiceFits(preview.Template, skill, library, request.DraftModel) {
+		// a skill needs a model to write it, and its practice one to draft the tasks
 		return nil, ErrProgramInvalid
 	}
-	preview.Drafts, err = self.quoteDrafts(repo, preview.Template, request.DraftModel, library)
+	preview.Drafts, err = self.quoteDrafts(repo, preview.Template, request.DraftModel, library, skill)
 	if err != nil {
 		return nil, err
 	}
 	preview.Teach, err = self.previewTeach(repo, library, request.DraftModel, preview.RunNanoUsd)
+	if err != nil {
+		return nil, err
+	}
+	preview.Practice, err = self.previewPractice(repo, skill, request.DraftModel, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}

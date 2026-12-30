@@ -1,0 +1,21 @@
+ur mail unsubscribe: ask the list that sent a message to stop
+
+Asks you first, and then the list, which learns no more than the address that
+it wrote to, and not your IP address. Only a message that proves where it is
+from and offers a safe way is answered so. Other mail from the sender still
+comes: ur mail block refuses that. Status 1 says that the list wasn't asked, or
+refused.
+
+Options:
+  <message>  the id that ur mail ls shows first on each line
+
+Examples:
+  ur mail unsubscribe 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends the list that this message is from, after your yes
+  ur mail unsubscribe 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same for a message in the network plum
+
+See also:
+  ur mail block
+  ur mail rule
+  ur mail cleanup

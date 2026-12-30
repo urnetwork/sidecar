@@ -1366,6 +1366,7 @@ func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBoo
 	settings.Instance = instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	settings.Harness.CommandText = urAgentCommandText
 	return settings
 }
 
@@ -1729,6 +1730,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory
+	skills := &urSkillsHost{}
 	closeLocalInference := func() {}
 	if !ephemeral && urlsErr == nil {
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
@@ -1868,6 +1870,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrNetworkLabels(running, nil, log)
 			// the person's Go apps, which run here from now on (daemon_go_apps.go)
 			startUrGoApps(running, stateDirectory, log)
+			// the skills an agent finds here (daemon_skills.go)
+			skills.start(ctx, running, stateDirectory, log)
+			// what ifconfig shows the network's own agents of the tunnel (tun_status.go)
+			network.shownTunnel().serve(running)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

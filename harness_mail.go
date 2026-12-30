@@ -103,6 +103,8 @@ type HarnessMailToolsArgs struct {
 	SignInMail func(ctx context.Context) HarnessSignInMail
 	// The member's mailbox, which a reference names; nil names none.
 	MailboxId func() (Id, error)
+	// What the answers call a message's repo; nil calls each by its id.
+	Places func(ctx context.Context) *EvsPlaces
 }
 
 // See the file header.
@@ -111,6 +113,7 @@ type HarnessMailTools struct {
 	mail       func() (*MailClient, error)
 	signInMail func(ctx context.Context) HarnessSignInMail
 	mailboxId  func() (Id, error)
+	places     func(ctx context.Context) *EvsPlaces
 
 	stateLock sync.Mutex
 	// each run's reads, the oldest run first in order
@@ -163,7 +166,11 @@ func NewHarnessMailTools(args *HarnessMailToolsArgs) (*HarnessMailTools, error) 
 	if mailboxId == nil {
 		mailboxId = func() (Id, error) { return Id{}, errHarnessMailUnavailable }
 	}
-	return &HarnessMailTools{settings: settings, mail: args.Mail, signInMail: signInMail, mailboxId: mailboxId,
+	places := args.Places
+	if places == nil {
+		places = func(ctx context.Context) *EvsPlaces { return NewEvsPlaces(&EvsPlacesArgs{}) }
+	}
+	return &HarnessMailTools{settings: settings, mail: args.Mail, signInMail: signInMail, mailboxId: mailboxId, places: places,
 		runIdReads: map[Id]*harnessMailRun{}}, nil
 }
 
@@ -183,6 +190,9 @@ func newSidecarHarnessMailTools(sidecar *Sidecar) (*HarnessMailTools, error) {
 	return NewHarnessMailTools(&HarnessMailToolsArgs{
 		Settings: settings,
 		Mail:     sidecar.Mail,
+		Places: func(ctx context.Context) *EvsPlaces {
+			return harnessPlacesOf(ctx, &harnessSidecarNetwork{sidecar: sidecar}, sidecar.clock.Now())
+		},
 		SignInMail: func(ctx context.Context) HarnessSignInMail {
 			read, err := sidecar.ModelsKey(ctx)
 			if err != nil || read == nil || read.Unreadable || read.Key == nil {
@@ -224,9 +234,11 @@ func (self *HarnessMailTools) runWithLock(runId Id) *harnessMailRun {
 
 // One message as mail_list gives it to the model.
 type harnessMailListed struct {
-	Id              string   `json:"id"`
-	Repo            string   `json:"repo"`
-	TimeMillis      uint64   `json:"time_millis"`
+	Id   string `json:"id"`
+	Repo string `json:"repo"`
+	// The record's and the card's, in the details. The model reads time.
+	TimeMillis      uint64   `json:"time_millis,omitempty"`
+	Time            string   `json:"time,omitempty"`
 	From            string   `json:"from"`
 	Subject         string   `json:"subject"`
 	Snippet         string   `json:"snippet"`
@@ -243,6 +255,16 @@ type harnessMailListed struct {
 	Address string `json:"address,omitempty"`
 }
 
+// The message as the model reads it: with its time and its repo as every tool writes them (CO-253).
+func (self *harnessMailListed) shown(places *EvsPlaces) *harnessMailListed {
+	shown := *self
+	shown.TimeMillis, shown.Time = 0, ToolMillisText(int64(self.TimeMillis))
+	if repoId, err := ParseId(self.Repo); err == nil {
+		shown.Repo = places.Repo(repoId)
+	}
+	return &shown
+}
+
 // mail_list's result.
 type harnessMailListOut struct {
 	Messages   []*harnessMailListed `json:"messages"`
@@ -253,7 +275,9 @@ type harnessMailListOut struct {
 
 // mail_read's arguments: a message's id, or a search hit standing for it.
 type harnessMailReadIn struct {
-	Id       string `json:"id,omitempty"`
+	Id string `json:"id,omitempty"`
+	// Taken and not declared (harnessToolTaken).
+	Repo     string `json:"repo,omitempty"`
 	Hit      string `json:"hit,omitempty"`
 	Start    int    `json:"start,omitempty"`
 	MaxChars int    `json:"max_chars,omitempty"`
@@ -267,17 +291,17 @@ type harnessMailHeaderOut struct {
 
 // One attachment, never its bytes.
 type harnessMailAttachmentOut struct {
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	ByteCount uint64 `json:"byte_count"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Size uint64 `json:"size"`
 }
 
 // mail_read's result: what the model reads, none of it a mark that changes.
 type harnessMailReadOut struct {
-	Id         string                  `json:"id"`
-	Repo       string                  `json:"repo"`
-	TimeMillis uint64                  `json:"time_millis"`
-	Headers    []*harnessMailHeaderOut `json:"headers"`
+	Id      string                  `json:"id"`
+	Repo    string                  `json:"repo"`
+	Time    string                  `json:"time"`
+	Headers []*harnessMailHeaderOut `json:"headers"`
 	// The window of the body read.
 	Text       string `json:"text"`
 	Start      int    `json:"start"`
@@ -294,8 +318,10 @@ type harnessMailReadOut struct {
 	InvitationUnread bool `json:"invitation_unread,omitempty"`
 	// code or link where the message is sign-in mail, its text withheld.
 	SignIn string `json:"sign_in,omitempty"`
-	// the address it landed at, for the details alone
-	address string
+	// the address it landed at, its repo and its time, for the details alone
+	address    string
+	repoId     Id
+	timeMillis uint64
 }
 
 // The reference a result's details carry (§23.11), which the recorder keeps in place of its text.
@@ -353,7 +379,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	}
 	in := &harnessMailListIn{}
 	if err := harnessToolArgs(raw, in); err != nil {
-		return nil, errHarnessMailArgs
+		return nil, refusalSaying(errHarnessMailArgs, err.Error())
 	}
 	client, err := self.mail()
 	if err != nil {
@@ -377,6 +403,8 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	}()
 	reference := &harnessMailReferenceOut{RepoId: self.mailboxHex(), MessageIds: []string{}}
 	out := &harnessMailListOut{Messages: []*harnessMailListed{}}
+	listedMessages := []*harnessMailListed{}
+	places := self.places(ctx)
 	if remaining <= 0 {
 		out.CapReached = true
 		return harnessMailResult(out, false, &harnessMailDetails{Kind: HarnessToolMailList, MailReference: reference})
@@ -385,7 +413,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	if in.Cursor != "" {
 		cursor, err := harnessMailParseCursor(in.Cursor)
 		if err != nil {
-			return nil, errHarnessMailArgs
+			return nil, refusalNaming(errHarnessMailArgs, err, "cursor", "an earlier page's next_cursor")
 		}
 		args.After = cursor
 	}
@@ -424,7 +452,8 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		}
 		listed := harnessMailListedOf(entry)
 		listed.SignIn = string(signIn.Class)
-		out.Messages = append(out.Messages, listed)
+		out.Messages = append(out.Messages, listed.shown(places))
+		listedMessages = append(listedMessages, listed)
 		reference.MessageIds = append(reference.MessageIds, listed.Id)
 	}
 	capped := func() bool {
@@ -443,7 +472,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	case page.Next != nil:
 		out.NextCursor = harnessMailCursorText(page.Next)
 	}
-	return harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailList, MailReference: reference, Messages: out.Messages})
+	return harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailList, MailReference: reference, Messages: listedMessages})
 }
 
 // mail_list's arguments, as MCP's mail_list takes them.
@@ -499,10 +528,13 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 		return nil, errHarnessMailNoRun
 	}
 	in := &harnessMailReadIn{}
-	if err := harnessToolArgs(raw, in); err != nil || in.Start < 0 || in.MaxChars < 0 {
-		return nil, errHarnessMailArgs
+	if err := harnessToolArgs(raw, in); err != nil {
+		return nil, refusalSaying(errHarnessMailArgs, err.Error())
 	}
-	month, messageId, hitRepoId, err := harnessMailReadOf(env, in)
+	if in.Start < 0 || in.MaxChars < 0 {
+		return nil, refusalSaying(errHarnessMailArgs, "start takes 0 or more, and max_chars 1 or more")
+	}
+	month, messageId, namedRepoId, err := self.readOf(ctx, env, in)
 	if err != nil {
 		return nil, err
 	}
@@ -532,8 +564,11 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	if err != nil {
 		return nil, err
 	}
-	if hitRepoId != nil && out.Repo != hitRepoId.String() {
-		// the member's mail holds the id in another repo than the hit names: nothing of it is shown
+	if namedRepoId != nil && out.repoId != *namedRepoId {
+		// the member's mail holds the id in another repo than the one named: nothing of it is shown
+		if in.Hit == "" {
+			return nil, refusalOfMember(errHarnessMailArgs, "repo", MailTakesRepo)
+		}
 		return nil, errHarnessHitUnknown
 	}
 	if untrusted {
@@ -545,14 +580,14 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	self.NoteRead(env.RunId, out.Id, true)
 	// the repo the message is in, the mailbox's or a group's
 	repoHex := self.mailboxHex()
-	if repoId, err := ParseId(out.Repo); err == nil {
-		repoHex = hex.EncodeToString(repoId[:])
+	if out.repoId != (Id{}) {
+		repoHex = hex.EncodeToString(out.repoId[:])
 	}
 	reference := &harnessMailReferenceOut{RepoId: repoHex, MessageIds: []string{out.Id}, Start: in.Start, MaxChars: maxChars,
 		SignInWithheld: withheld}
 	// for the UI, and the summary card (harness_mail_summary.go): the message as a list names it, its sender, subject,
 	// time and trust, and where it landed, but no flag or label, which a read leaves out
-	read := &harnessMailListed{Id: out.Id, Repo: out.Repo, TimeMillis: out.TimeMillis, Labels: []string{}, Trust: out.Trust,
+	read := &harnessMailListed{Id: out.Id, Repo: out.repoId.String(), TimeMillis: out.timeMillis, Labels: []string{}, Trust: out.Trust,
 		TlsLabel: out.TlsLabel, SignIn: out.SignIn, Address: out.address}
 	for _, header := range out.Headers {
 		switch {
@@ -566,13 +601,26 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 		Messages: []*harnessMailListed{read}})
 }
 
-// The message a mail_read names, by id or by hit: its month and id, and for a hit the repo the hit names.
-func harnessMailReadOf(env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
+// What mail_read says of a repo that the message isn't in.
+const MailTakesRepo = "the repository that mail_list has beside the message's id, or nothing"
+
+// The message a mail_read names, by id or by hit: its month and id, and the repo that the call or its hit names.
+func (self *HarnessMailTools) readOf(ctx context.Context, env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
 	if in.Hit == "" {
-		month, messageId, err := harnessMailParseId(in.Id)
-		return month, messageId, nil, err
+		month, messageId, err := harnessMailParseId(self.NotedId(env.RunId, in.Id))
+		if err != nil {
+			return month, messageId, nil, refusalNaming(errHarnessMailArgs, err, "id", "a message's id as mail_list wrote it, <yyyymm>/<id>, or give hit, a search hit of mail")
+		}
+		if in.Repo == "" {
+			return month, messageId, nil, nil
+		}
+		repoId, err := self.places(ctx).RepoId(in.Repo)
+		if err != nil {
+			return month, messageId, nil, refusalOfMember(errHarnessMailArgs, "repo", MailTakesRepo)
+		}
+		return month, messageId, &repoId, nil
 	}
-	if in.Id != "" {
+	if in.Id != "" || in.Repo != "" {
 		return 0, Id{}, nil, errHarnessHitAlone
 	}
 	if env.OpenHit == nil {
@@ -607,8 +655,10 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 	}
 	out := &harnessMailReadOut{
 		Id:               month.String() + "/" + messageId.String(),
-		Repo:             read.RepoId.String(),
-		TimeMillis:       read.Entry.GetTime(),
+		Repo:             self.places(ctx).Repo(read.RepoId),
+		Time:             ToolMillisText(int64(read.Entry.GetTime())),
+		repoId:           read.RepoId,
+		timeMillis:       read.Entry.GetTime(),
 		Headers:          []*harnessMailHeaderOut{},
 		Text:             read.Window,
 		Start:            read.Start,
@@ -635,7 +685,7 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 	for _, attachment := range read.Attachments {
 		if attachment != nil {
 			out.Attachments = append(out.Attachments, &harnessMailAttachmentOut{Name: attachment.Name, Type: attachment.Type,
-				ByteCount: attachment.ByteCount})
+				Size: attachment.ByteCount})
 		}
 	}
 	return out, untrusted, withheld, nil
@@ -673,11 +723,39 @@ func harnessMailParseId(text string) (MailYearMonth, Id, error) {
 	if !ok {
 		return 0, Id{}, errHarnessMailArgs
 	}
-	messageId, err := ParseId(idText)
-	if err != nil || messageId == (Id{}) {
+	messageId, err := ParseToolId(idText)
+	if err != nil {
 		return 0, Id{}, errHarnessMailArgs
 	}
 	return month, messageId, nil
+}
+
+// The whole id of a message of runId's that text gives without its month, where one message the run listed or read has it.
+// Any other text stays.
+func (self *HarnessMailTools) NotedId(runId Id, text string) string {
+	messageId, err := ParseToolId(text)
+	if err != nil {
+		return text
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runIdReads[runId]
+	if run == nil {
+		return text
+	}
+	found := ""
+	for id := range run.messages {
+		if strings.HasSuffix(id, "/"+messageId.String()) {
+			if found != "" {
+				return text
+			}
+			found = id
+		}
+	}
+	if found == "" {
+		return text
+	}
+	return found
 }
 
 // Keeps a message the run listed, or whole where it read its text, the oldest dropped past MailRunMessageMaxCount.

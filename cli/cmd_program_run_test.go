@@ -272,7 +272,7 @@ func TestUrProgramRunTemplate(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "program", "run", id}); code != urExitOk || len(fake.calls()) != 1 {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
-	if out := stdout.String(); !strings.HasPrefix(out, "Started template Guardrails on enclave build1, run ") || strings.Contains(out, "ur harness") {
+	if out := stdout.String(); !strings.HasPrefix(out, "Started template Guardrails on enclave build1, run ") || !strings.Contains(out, "ur program show "+id+";") || strings.Contains(out, "ur harness") {
 		t.Fatalf("printed %q", out)
 	}
 	if asked := tty.written.String(); !strings.Contains(asked, "Run template Guardrails now, in the enclave its schedule names and within its budget?") {

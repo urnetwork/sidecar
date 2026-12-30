@@ -82,6 +82,11 @@ func (self *inferEngineFixtureModel) open(config *inferEngineConversationConfig)
 	return &inferEngineFixtureConversation{model: self, config: config, canceled: make(chan struct{})}, nil
 }
 
+// See inferEngineModel. A script reads nothing, so there is nothing to keep.
+func (self *inferEngineFixtureModel) opening(config *inferEngineConversationConfig) (inferEngineOpening, error) {
+	return nil, errInferEngineOpeningUnfit
+}
+
 // See inferEngineModel. A script holds nothing to free.
 func (self *inferEngineFixtureModel) close() {}
 

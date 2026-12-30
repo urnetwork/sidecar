@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A git tool over a fresh workspace and run, committing as clientId, its remotes refused.
@@ -121,8 +123,52 @@ func TestToolDetailsForDiffAndStatus(t *testing.T) {
 	}
 	// a second worktree: a command naming none is asked for -C
 	world.git("-C", "other", "init")
-	if _, err := world.tool.worktreeOf(world.workspace, &GitParsedArgs{Command: "status", Args: []string{"status"}}); !errors.Is(err, errGitToolWhichWorktree) {
+	if _, err := world.tool.worktreeOf(world.workspace, &GitParsedArgs{Command: "status", Args: []string{"status"}}); !errors.Is(err, errGitToolWhichWorktree) ||
+		err.Error() != "fatal: not a git repository: name the worktree with -C, which is one of other and repo" {
 		t.Fatalf("a command naming no worktree among two: %v", err)
+	}
+}
+
+// SKL-19. In a workspace without a worktree, git names the repositories that it could clone. A flag that it lacks is
+// answered with the ones there are, and one that only has less of the history come is no reason to refuse a clone.
+func TestGitToolSaysWhatThereIs(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	network := newTestHarnessNamedNetwork("lantern", "house")
+	world.tool.harness = &Harness{network: network, clock: RealClock{}}
+	call := NewHarnessCall(&HarnessCallArgs{Run: world.run, AgentName: "agent one", Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: HarnessToolGit, Workspace: world.workspace})
+	_, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil)
+	if want := "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are lantern"; !errors.Is(err, errGitToolWhichWorktree) || err.Error() != want {
+		t.Errorf("git status answered %v, not %q", err, want)
+	}
+	// one whose writer this device can't tell yet may be Git's, and where none is Git's the answer has where the files are
+	for mode, want := range map[string]string{"": "Your person's are house and lantern", scriptRefModeFile: "Your person's files are in no Git repository: read and write them in /evs/house and /evs/lantern"} {
+		network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+			remotes := map[Id]EvsRepoRemote{}
+			for repoId := range kinds {
+				remotes[repoId] = EvsRepoRemote{RefMode: mode}
+			}
+			return remotes
+		}
+		if _, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("git status with repositories of %q answered %v, not %q", mode, err, want)
+		}
+	}
+	text, details := world.git("clone", "--mirror", "lantern")
+	if details.ExitCode != 129 || !strings.HasPrefix(text, "git clone: '--mirror' is not supported by ur git; supported: clone ") || !strings.Contains(text, "--branch <branch>") {
+		t.Errorf("git clone --mirror answered %d: %s", details.ExitCode, text)
+	}
+	for _, argv := range [][]string{{"--depth=1"}, {"--depth", "1", "-q", "--single-branch", "--branch", "main"}} {
+		parsed, err := gitParseArgs(append(append([]string{"clone"}, argv...), "ur://orchard/lantern", "lamp"))
+		if err != nil || gitCloneDirectory(parsed.Args) != "lamp" || slices.Contains(parsed.Args, "1") {
+			t.Errorf("git clone %q: %+v, %v", argv, parsed, err)
+			continue
+		}
+		if want := "git clone: went on without --depth" + map[bool]string{true: " and --single-branch"}[2 < len(argv)] + ": the whole history comes\n"; parsed.Note() != want {
+			t.Errorf("git clone %q says %q", argv, parsed.Note())
+		}
+	}
+	if command, at := gitRemoteWord([]string{"clone", "--depth", "1", "lantern"}); command != "clone" || at != 3 {
+		t.Errorf("the repository of a clone is word %d", at)
 	}
 }
 
@@ -259,6 +305,14 @@ func TestGitToolTierInAHarness(t *testing.T) {
 	} {
 		if got := runTier.RunTier(nil, []byte(args)); got != tier {
 			t.Errorf("%s: tier %s, want %s", args, got, tier)
+		}
+	}
+	for args, want := range map[string]bool{`{"args":["clone","ur://orchard/lantern"]}`: true, `{"args":["fetch"]}`: true, `{"args":["pull"]}`: false,
+		`{"args":["commit","-m","clone"]}`: false, `{"args":["worktree","add","clone"]}`: false, `{}`: false,
+		// what git doesn't take opens nothing: the agent reads what there is, and no word of a plan (SKL-19)
+		`{"args":["clone","--mirror","ur://orchard/lantern"]}`: true, `{"args":["rebase","main"]}`: true} {
+		if tool.(harnessFetchingTool).fetches([]byte(args)) != want {
+			t.Errorf("%s only fetches: want %v", args, want)
 		}
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Profile: HarnessProfileEnclave, ToolCallId: "c", ToolName: HarnessToolGit})

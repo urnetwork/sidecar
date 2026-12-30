@@ -13,10 +13,11 @@ import (
 )
 
 var (
-	skillInlineCode  = regexp.MustCompile("`([^`\n]+)`")
-	skillBareCommand = regexp.MustCompile(`\bur[ \t]+[a-z][a-z0-9-]*(?:[ \t]+[^ \t\r\n,;()]+)*`)
-	skillArgument    = regexp.MustCompile(`<[^<>]+>`)
-	skillIdentifier  = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
+	skillInlineCode    = regexp.MustCompile("`([^`\n]+)`")
+	skillBareCommand   = regexp.MustCompile(`\bur[ \t]+[a-z][a-z0-9-]*(?:[ \t]+[^ \t\r\n,;()]+)*`)
+	skillArgument      = regexp.MustCompile(`<[^<>]+>`)
+	skillOptionalValue = regexp.MustCompile(`--[a-z-]+\[=[^\]]*\]`)
+	skillIdentifier    = regexp.MustCompile(`\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b`)
 )
 
 // Answer codes and argument or result fields that the current skills mention.
@@ -37,8 +38,16 @@ func skillCommandRegistered(command string) bool {
 	if registered == nil {
 		return false
 	}
+	// docopt has no form for an option whose value may be left out, so the usage is read as the command writes the option
+	usage := skillOptionalValue.ReplaceAllStringFunc(registered.usage, func(option string) string {
+		name, _, _ := strings.Cut(option, "[=")
+		if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, name+"=") }) {
+			return name + "=<value>"
+		}
+		return name
+	})
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	_, err := parser.ParseArgs("Usage:\n"+registered.usage+"\n", args[1:], "")
+	_, err := parser.ParseArgs("Usage:\n"+usage+"\n", args[1:], "")
 	return err == nil
 }
 
@@ -97,8 +106,8 @@ func TestSkillSurface(t *testing.T) {
 			}
 		}
 	}
-	planted := "Try `ur bash`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
-	want := []string{"unknown_tool", "ur bash", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
+	planted := "Try `ur web-search`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
+	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown", "ur web-search"}
 	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
 		t.Errorf("planted references reported as %q, want %q", got, want)
 	}

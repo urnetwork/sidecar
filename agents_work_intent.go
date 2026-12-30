@@ -109,21 +109,23 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 	if err := checkAgentWorkText(goal, "the goal", settings.IntentGoalCharCount, true); err != nil {
 		return nil, err
 	}
-	ask, err := decodeAgentWorkIntentText(self.Ask, "ask", settings.IntentTextCharCount)
+	ask, err := readAgentWorkIntentText(self.Ask, "ask")
 	if err != nil {
 		return nil, err
 	}
-	done, err := decodeAgentWorkIntentText(self.Done, "done", settings.IntentTextCharCount)
+	done, err := readAgentWorkIntentText(self.Done, "done")
 	if err != nil {
 		return nil, err
 	}
-	intent := &agentWorkIntent{Ask: ask, Done: done}
+	intent := &agentWorkIntent{Ask: harnessCut(ask, settings.IntentTextCharCount), Done: harnessCut(done, settings.IntentTextCharCount)}
 	if len(self.FirstPass) != 0 {
 		intent.FirstPass, err = decodeAgentWorkArray[string](self.FirstPass, settings.FirstPassCount, "first_pass")
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range intent.FirstPass {
+		for i, item := range intent.FirstPass {
+			item = fitAgentWorkText(item, settings.IntentItemCharCount)
+			intent.FirstPass[i] = item
 			if err := checkAgentWorkText(item, "a first-pass item", settings.IntentItemCharCount, true); err != nil {
 				return nil, err
 			}
@@ -136,10 +138,10 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 		}
 		for i, item := range intent.Later {
 			if strings.TrimSpace(item.Text) == "" || strings.TrimSpace(item.Why) == "" ||
-				utf8.RuneCountInString(item.Text)+utf8.RuneCountInString(item.Why) > settings.IntentItemCharCount ||
 				item.Kind != agentWorkIntentDo && item.Kind != agentWorkIntentOffer {
-				return nil, fmt.Errorf("%w: later item %d needs text, why and a do or offer kind within %d characters", ErrAgentToolArguments, i+1, settings.IntentItemCharCount)
+				return nil, fmt.Errorf("%w: later item %d needs text, why and a do or offer kind", ErrAgentToolArguments, i+1)
 			}
+			intent.Later[i].Text, intent.Later[i].Why = fitAgentWorkPair(item.Text, item.Why, settings.IntentItemCharCount)
 		}
 	}
 	intent.Deadline, err = decodeAgentWorkIntentText(self.Deadline, "deadline", settings.IntentItemCharCount)
@@ -156,10 +158,12 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 		}
 		seen := map[string]bool{}
 		for i, ask := range intent.Asks {
+			ask.Text = harnessCut(ask.Text, settings.IntentAskCharCount)
+			ask.Answered = harnessCut(ask.Answered, settings.IntentAskCharCount)
+			intent.Asks[i] = ask
 			key := strings.ToLower(strings.Join(strings.Fields(ask.Text), " "))
-			if key == "" || seen[key] || utf8.RuneCountInString(ask.Text) > settings.IntentAskCharCount ||
-				utf8.RuneCountInString(ask.Answered) > settings.IntentAskCharCount || (ask.Answered != "" && strings.TrimSpace(ask.Answered) == "") {
-				return nil, fmt.Errorf("%w: asks entry %d needs a distinct request and an optional answer location, each up to %d characters", ErrAgentToolArguments, i+1, settings.IntentAskCharCount)
+			if key == "" || seen[key] || (ask.Answered != "" && strings.TrimSpace(ask.Answered) == "") {
+				return nil, fmt.Errorf("%w: asks entry %d needs a distinct request and an optional answer location", ErrAgentToolArguments, i+1)
 			}
 			seen[key] = true
 		}
@@ -170,11 +174,10 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 			return nil, err
 		}
 		for i, item := range intent.Also {
-			if strings.TrimSpace(item.Text) == "" || settings.IntentItemCharCount < utf8.RuneCountInString(item.Text) ||
-				(item.Kind != agentWorkIntentDo && item.Kind != agentWorkIntentOffer) {
-				return nil, fmt.Errorf("%w: also entry %d needs text of at most %d characters and a do or offer kind",
-					ErrAgentToolArguments, i+1, settings.IntentItemCharCount)
+			if strings.TrimSpace(item.Text) == "" || (item.Kind != agentWorkIntentDo && item.Kind != agentWorkIntentOffer) {
+				return nil, fmt.Errorf("%w: also entry %d needs text and a do or offer kind", ErrAgentToolArguments, i+1)
 			}
+			intent.Also[i].Text = harnessCut(item.Text, settings.IntentItemCharCount)
 		}
 	}
 	if len(self.Unclear) != 0 {
@@ -196,61 +199,84 @@ func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings)
 	return intent, nil
 }
 
-// Reads one optional, bounded UTF-8 string and keeps its exact contents.
-func decodeAgentWorkIntentText(raw jsontext.Value, field string, maxCharCount int) (string, error) {
+// Reads one optional UTF-8 string and keeps its exact contents.
+func readAgentWorkIntentText(raw jsontext.Value, field string) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
 	}
 	var text string
-	if raw.Kind() != jsontext.KindString || jsonv2.Unmarshal(raw, &text) != nil || maxCharCount < utf8.RuneCountInString(text) {
+	if raw.Kind() != jsontext.KindString || jsonv2.Unmarshal(raw, &text) != nil {
+		return "", fmt.Errorf("%w: %s must be text", ErrAgentToolArguments, field)
+	}
+	return text, nil
+}
+
+// Reads one that must also fit in maxCharCount whole: a time, or a question the person answers.
+func decodeAgentWorkIntentText(raw jsontext.Value, field string, maxCharCount int) (string, error) {
+	text, err := readAgentWorkIntentText(raw, field)
+	if err != nil {
+		return "", err
+	}
+	if maxCharCount < utf8.RuneCountInString(text) {
 		return "", fmt.Errorf("%w: %s must be text of at most %d characters", ErrAgentToolArguments, field, maxCharCount)
 	}
 	return text, nil
 }
 
-// Requires one disposition per issue and bounds the whole item to maxCharCount.
+// Two texts that share the room of maxCharCount: the second gets up to half of it, or what the first leaves.
+func fitAgentWorkPair(first string, second string, maxCharCount int) (string, string) {
+	second = harnessCut(second, max(maxCharCount/2, maxCharCount-utf8.RuneCountInString(first)))
+	return harnessCut(first, maxCharCount-utf8.RuneCountInString(second)), second
+}
+
+// Requires one disposition per issue, and fits the item in maxCharCount. A question is the person's to answer, so it is
+// never cut.
 func (self agentWorkIntentUnclearArgs) decode(maxCharCount int) (agentWorkIntentUnclear, error) {
 	hasDefault, hasQuestion := len(self.Default) != 0, len(self.Question) != 0
 	if hasDefault == hasQuestion || strings.TrimSpace(self.Text) == "" {
 		return agentWorkIntentUnclear{}, fmt.Errorf("%w: name an issue and give exactly one default or question", ErrAgentToolArguments)
 	}
-	item := agentWorkIntentUnclear{Text: self.Text}
-	answer, field := &item.Default, "default"
-	raw := self.Default
 	if hasQuestion {
-		answer, field, raw = &item.Question, "question", self.Question
+		question, err := decodeAgentWorkIntentText(self.Question, "question", maxCharCount-1)
+		if err != nil {
+			return agentWorkIntentUnclear{}, err
+		}
+		if strings.TrimSpace(question) == "" {
+			return agentWorkIntentUnclear{}, fmt.Errorf("%w: a question needs text", ErrAgentToolArguments)
+		}
+		return agentWorkIntentUnclear{Text: harnessCut(self.Text, maxCharCount-utf8.RuneCountInString(question)), Question: question}, nil
 	}
-	value, err := decodeAgentWorkIntentText(raw, field, maxCharCount)
+	taken, err := readAgentWorkIntentText(self.Default, "default")
 	if err != nil {
 		return agentWorkIntentUnclear{}, err
 	}
-	if strings.TrimSpace(value) == "" || maxCharCount < utf8.RuneCountInString(self.Text)+utf8.RuneCountInString(value) {
-		return agentWorkIntentUnclear{}, fmt.Errorf("%w: the issue and its nonempty %s must total at most %d characters",
-			ErrAgentToolArguments, field, maxCharCount)
+	if strings.TrimSpace(taken) == "" {
+		return agentWorkIntentUnclear{}, fmt.Errorf("%w: a default needs text", ErrAgentToolArguments)
 	}
-	*answer = value
-	return item, nil
+	text, taken := fitAgentWorkPair(self.Text, taken, maxCharCount)
+	return agentWorkIntentUnclear{Text: text, Default: taken}, nil
 }
 
-// The optional model-facing members, with the same item limits as the decoder.
+// The optional model-facing members. A bound that the decoder fits a text to is not a rule here, where it would refuse
+// the call (CO-249).
 func agentWorkIntentSchema(settings *AgentWorkSettings) string {
-	return fmt.Sprintf(`"ask":{"type":"string","maxLength":%[1]d,"description":"The person's request in their words."},`+
-		`"asks":{"type":"array","maxItems":%[7]d,"description":"Each request in the person's words. In your last plan give where you answered it, or file the request with thread_file.","items":{"type":"object","properties":{`+
-		`"text":{"type":"string","maxLength":%[8]d},"answered":{"type":"string","maxLength":%[8]d}},"required":["text"],"additionalProperties":false}},`+
-		`"done":{"type":"string","maxLength":%[1]d,"description":"What the result must be and how to check it."},`+
-		`"first_pass":{"type":"array","maxItems":%[9]d,"items":{"type":"string","maxLength":%[3]d}},`+
+	return fmt.Sprintf(`"ask":{"type":"string","description":"The person's request in their words."},`+
+		`"asks":{"type":"array","maxItems":%[6]d,"description":"Each request in the person's words. In your last plan give where you answered it, or file the request with thread_file.","items":{"type":"object","properties":{`+
+		`"text":{"type":"string"},"answered":{"type":"string"}},"required":["text"],"additionalProperties":false}},`+
+		`"done":{"type":"string","description":"What the result must be and how to check it."},`+
+		`"first_pass":{"type":"array","maxItems":%[7]d,"items":{"type":"string"}},`+
 		`"estimate":{"type":"integer","minimum":1,"description":"The first pass in minutes."},`+
-		`"deadline":{"type":"string","maxLength":%[3]d,"description":"The agreed time, or propose from the first-pass estimate."},`+
-		`"later":{"type":"array","maxItems":%[10]d,"items":{"type":"object","properties":{`+
-		`"text":{"type":"string","maxLength":%[3]d},"why":{"type":"string","maxLength":%[3]d},`+
-		`"kind":{"type":"string","enum":[%[5]q,%[6]q]}},"required":["text","why","kind"],"additionalProperties":false}},`+
-		`"also":{"type":"array","maxItems":%[2]d,"items":{"type":"object","properties":{`+
-		`"text":{"type":"string","maxLength":%[3]d},"kind":{"type":"string","enum":[%[5]q,%[6]q]}},`+
+		`"deadline":{"type":"string","maxLength":%[2]d,"description":"The agreed time, or propose from the first-pass estimate."},`+
+		`"later":{"type":"array","maxItems":%[8]d,"items":{"type":"object","properties":{`+
+		`"text":{"type":"string"},"why":{"type":"string"},`+
+		`"kind":{"type":"string","enum":[%[4]q,%[5]q]}},"required":["text","why","kind"],"additionalProperties":false}},`+
+		`"also":{"type":"array","maxItems":%[1]d,"items":{"type":"object","properties":{`+
+		`"text":{"type":"string"},"kind":{"type":"string","enum":[%[4]q,%[5]q]}},`+
 		`"required":["text","kind"],"additionalProperties":false}},`+
-		`"unclear":{"type":"array","maxItems":%[4]d,"description":"Give an issue and exactly one default or question, totaling at most %[3]d characters.",`+
-		`"items":{"type":"object","properties":{"text":{"type":"string","maxLength":%[3]d},`+
-		`"default":{"type":"string","maxLength":%[3]d},"question":{"type":"string","maxLength":%[3]d}},`+
+		`"unclear":{"type":"array","maxItems":%[3]d,"description":"Give an issue and exactly one default or question.",`+
+		`"items":{"type":"object","properties":{"text":{"type":"string"},`+
+		`"default":{"type":"string"},"question":{"type":"string","maxLength":%[9]d}},`+
 		`"required":["text"],"additionalProperties":false}}`,
-		settings.IntentTextCharCount, settings.IntentAlsoCount, settings.IntentItemCharCount, settings.IntentUnclearCount,
-		agentWorkIntentDo, agentWorkIntentOffer, settings.IntentAskCount, settings.IntentAskCharCount, settings.FirstPassCount, settings.LaterCount)
+		settings.IntentAlsoCount, settings.IntentItemCharCount, settings.IntentUnclearCount,
+		agentWorkIntentDo, agentWorkIntentOffer, settings.IntentAskCount, settings.FirstPassCount, settings.LaterCount, settings.IntentItemCharCount-1)
 }

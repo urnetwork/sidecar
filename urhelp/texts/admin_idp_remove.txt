@@ -1,0 +1,20 @@
+ur admin idp remove: disconnect a sign-in provider
+
+People then sign in their own way. Those whose access had ended already stay out
+until you let them back in: ur admin idp readmit. If it was the last provider,
+its sign-in is no longer required. ur asks for your yes, and you agree in your
+browser.
+
+Options:
+  --dry-run  only say what would happen: who would lose the Team unless they sign
+      in another way, and whose access would no longer end by itself
+
+Examples:
+  ur admin idp remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --dry-run
+      what it would do, and to whom
+  ur admin idp remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      does it, after your yes
+
+See also:
+  ur admin idp
+  ur admin idp readmit

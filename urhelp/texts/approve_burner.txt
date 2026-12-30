@@ -1,0 +1,19 @@
+ur approve burner: let a browser read one mailbox for a short time
+
+The browser gets nothing else, and its access ends by itself. Compare the number
+that ur shows with the one in the browser, and say yes only if they are the
+same.
+
+Options:
+  <mailbox_repo_id>  the mailbox's id
+  --for=<duration>  how long, in minutes or hours, such as 30m or 2h
+
+Examples:
+  ur approve burner $BROWSER $MAILBOX --for=30m
+      half an hour, with the browser's id and the mailbox's
+  ur approve burner $BROWSER $MAILBOX --for=2h
+      the same for two hours
+
+See also:
+  ur burner
+  ur approve browser

@@ -73,23 +73,13 @@ func urHarnessCommandParams(args []string) (*sidecar.HarnessCommandParams, bool,
 // Only commands whose grammar declares an input consume stdin. Even a pipe has a finite upper
 // bound, taken from the same local transport that will carry the request.
 func (self *urCli) runHarnessCommand(ctx context.Context, args []string, usage string, readsStdin bool) int {
-	for _, word := range args {
-		if word == "--" {
-			break
-		}
-		if word == "--help" || word == "-h" {
-			fmt.Fprintln(self.stdout, usage)
-			return urExitOk
-		}
-	}
 	params, wantJson, err := urHarnessCommandParams(args)
 	if err != nil {
-		fmt.Fprintln(self.stderr, usage)
-		return urExitUsage
+		return self.wrongUse(args)
 	}
 	if readsStdin {
 		if self.stdin == nil || self.stdinIsTerminal() {
-			fmt.Fprintln(self.stderr, usage)
+			fmt.Fprintf(self.stderr, "ur %s %s reads its text from stdin, as in: %s\n", args[0], args[1], usage)
 			return urExitUsage
 		}
 		maxLength := sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount
@@ -108,6 +98,9 @@ func (self *urCli) runHarnessCommand(ctx context.Context, args []string, usage s
 	}
 	reply := &sidecar.HarnessCommandReply{}
 	if err := self.callDaemon(ctx, sidecar.HarnessDaemonMethodCommand, params, false, reply); err != nil {
+		if refused, ok := errors.AsType[*sidecar.DaemonRpcError](err); ok && strings.HasPrefix(refused.Message, "Usage: ") {
+			return self.wrongUse(args)
+		}
 		return self.commandExit(args[0], err)
 	}
 	if err := urPrintHarnessCommand(self.stdout, reply, wantJson); err != nil {

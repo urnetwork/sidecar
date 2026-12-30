@@ -34,8 +34,9 @@ func TestAgentWorkIntentToolSchema(t *testing.T) {
 	}
 	properties := schema.Properties
 	also, unclear := properties["also"], properties["unclear"]
-	if !reflect.DeepEqual(schema.Required, []string{"goal"}) || properties["goal"].MaxLength != 120 ||
-		properties["ask"].MaxLength != 300 || properties["done"].MaxLength != 300 ||
+	// no bound of a text that the decoder fits itself, which would refuse the call before it is read
+	if !reflect.DeepEqual(schema.Required, []string{"goal"}) || properties["goal"].MaxLength != 0 ||
+		properties["ask"].MaxLength != 0 || properties["done"].MaxLength != 0 || properties["deadline"].MaxLength != 120 ||
 		also.MaxItems != 5 || unclear.MaxItems != 3 || also.Items == nil || unclear.Items == nil {
 		t.Fatalf("intent declaration: %s", tool.Schema())
 	}
@@ -43,9 +44,9 @@ func TestAgentWorkIntentToolSchema(t *testing.T) {
 	if steps.Items == nil || !reflect.DeepEqual(steps.Items.Properties["pass"].Enum, []json.RawMessage{json.RawMessage("1"), json.RawMessage(`"later"`)}) {
 		t.Fatalf("work pass declaration: %s", tool.Schema())
 	}
-	if also.Items.Properties["text"].MaxLength != 120 || !reflect.DeepEqual(also.Items.Properties["kind"].Enum, []json.RawMessage{json.RawMessage(`"do"`), json.RawMessage(`"offer"`)}) ||
-		unclear.Items.Properties["text"].MaxLength != 120 || unclear.Items.Properties["default"].MaxLength != 120 ||
-		unclear.Items.Properties["question"].MaxLength != 120 {
+	if also.Items.Properties["text"].MaxLength != 0 || !reflect.DeepEqual(also.Items.Properties["kind"].Enum, []json.RawMessage{json.RawMessage(`"do"`), json.RawMessage(`"offer"`)}) ||
+		unclear.Items.Properties["text"].MaxLength != 0 || unclear.Items.Properties["default"].MaxLength != 0 ||
+		unclear.Items.Properties["question"].MaxLength != 119 {
 		t.Fatalf("intent item declaration: %s", tool.Schema())
 	}
 }
@@ -80,12 +81,8 @@ func TestAgentWorkIntentCharacterAndListBounds(t *testing.T) {
 		field string
 		value any
 	}{
-		{field: "goal", value: goal + "界"},
-		{field: "ask", value: intent.Ask + "界"},
-		{field: "done", value: intent.Done + "界"},
-		{field: "also", value: []agentWorkIntentAlso{{Kind: "do", Text: strings.Repeat("界", 121)}}},
 		{field: "also", value: append(intent.Also, intent.Also[0])},
-		{field: "unclear", value: []agentWorkIntentUnclear{{Text: strings.Repeat("界", 119), Question: "界界"}}},
+		{field: "unclear", value: []agentWorkIntentUnclear{{Text: "Branch", Question: strings.Repeat("界", 120)}}},
 		{field: "unclear", value: append(intent.Unclear, intent.Unclear[0])},
 	} {
 		before := args[row.field]
@@ -94,6 +91,37 @@ func TestAgentWorkIntentCharacterAndListBounds(t *testing.T) {
 			t.Fatalf("%s exceeded its bound with error %v", row.field, err)
 		}
 		args[row.field] = before
+	}
+}
+
+// A text past its room is cut, with … for its last character, and the plan is taken. The shipped local model sent a plan
+// twice whose one step was too long, and lost two turns to it (CO-249). A question is never cut.
+func TestAgentWorkPlanFitsLongTexts(t *testing.T) {
+	settings := DefaultAgentWorkSettings()
+	long := strings.Repeat("界", 400)
+	cut := func(count int) string { return strings.Repeat("界", count-1) + "…" }
+	args := map[string]any{"goal": long, "ask": long, "done": long, "first_pass": []string{long, "Find\neach 30"}, "deadline": "in an hour",
+		"asks":    []map[string]string{{"text": long, "answered": long}},
+		"later":   []map[string]string{{"text": long, "why": long, "kind": "do"}, {"text": "Tidy up", "why": long, "kind": "offer"}},
+		"also":    []map[string]string{{"text": long, "kind": "do"}},
+		"unclear": []map[string]string{{"text": long, "default": long}, {"text": long, "question": "Which branch?"}},
+		"steps":   []map[string]string{{"id": "one", "title": long, "state": "doing", "note": long}}}
+	got, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(testAgentWorkJson(t, args)), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &agentWorkIntent{Ask: cut(300), Done: cut(300), FirstPass: []string{cut(120), "Find each 30"}, Deadline: "in an hour",
+		Asks:    []AgentWorkAsk{{Text: cut(200), Answered: cut(200)}},
+		Later:   []agentWorkLaterItem{{Text: cut(60), Why: cut(60), Kind: "do"}, {Text: "Tidy up", Why: cut(113), Kind: "offer"}},
+		Also:    []agentWorkIntentAlso{{Text: cut(120), Kind: "do"}},
+		Unclear: []agentWorkIntentUnclear{{Text: cut(60), Default: cut(60)}, {Text: cut(107), Question: "Which branch?"}}}
+	if got.Plan.Goal != cut(120) || got.Plan.Steps[0].Title != cut(120) || got.Plan.Steps[0].Note != cut(200) || !reflect.DeepEqual(got.Intent, want) {
+		t.Fatalf("a plan of long texts: %+v, %+v", got.Plan, got.Intent)
+	}
+	items, err := decodeAgentWorkUpdate(AgentToolWorkItems, []byte(testAgentWorkJson(t, map[string]any{"step": "one",
+		"items": []map[string]string{{"id": "a", "name": long, "state": "done", "note": long}}})), settings)
+	if err != nil || items.Items.Items[0].Name != cut(120) || items.Items.Items[0].Note != cut(200) {
+		t.Fatalf("an item of long texts: %+v, %v", items, err)
 	}
 }
 
@@ -201,8 +229,8 @@ func TestAgentWorkIntentLegacyNormalization(t *testing.T) {
 		t.Fatalf("legacy custom goal limit changed: %v", err)
 	}
 	args["done"] = "Checked."
-	if _, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(testAgentWorkJson(t, args)), settings); !errors.Is(err, ErrAgentToolArguments) {
-		t.Fatalf("custom settings expanded the intent goal limit: %v", err)
+	if got, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(testAgentWorkJson(t, args)), settings); err != nil || got.Plan.Goal != strings.Repeat("界", 119)+"…" {
+		t.Fatalf("custom settings expanded the intent goal limit: %+v, %v", got, err)
 	}
 }
 
@@ -214,7 +242,7 @@ func TestHarnessWorkIntentReopensThroughExistingReceipts(t *testing.T) {
 	harnessWorkPrompt(t, world, agent,
 		[3]string{"old", AgentToolWorkPlan, `{"goal":"Legacy check"}`},
 		[3]string{"new", AgentToolWorkPlan, `{"goal":"Check current output","ask":"Original words","done":"Read the result."}`},
-		[3]string{"refused", AgentToolWorkPlan, `{"goal":"Check current output","done":null}`},
+		[3]string{"refused", AgentToolWorkPlan, `{"goal":"Check current output","done":["Read it.","Run it."]}`},
 	)
 	before := testAgentWorkIntentOf(agent.Run())
 	if before == nil || before.Ask != "Original words" || before.Done != "Read the result." {

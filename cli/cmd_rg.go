@@ -13,7 +13,14 @@ import (
 
 // Register the command and its daemon operation together.
 func init() {
-	registerUrCommand(&urCommand{name: "rg", usage: "  ur rg [--network=<net>] <rg-argument>...", summary: "search text in readable ur:// files", raw: runUrRg})
+	registerUrCommand(&urCommand{
+		name: "rg", usage: "  ur rg [--network=<net>] <rg-argument>...", summary: "search text in readable ur:// files",
+		raw: func(ctx context.Context, cli *urCli, args []string) int { return runUrRg(ctx, cli, args, false) },
+	})
+	registerUrCommand(&urCommand{
+		name: "grep", usage: "  ur grep [--network=<net>] <grep-argument>...", summary: "the same search with GNU grep's options, patterns and output",
+		raw: func(ctx context.Context, cli *urCli, args []string) int { return runUrRg(ctx, cli, args, true) },
+	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
 		network, ok := target.(*urDaemonNetwork)
 		if !ok || network.daemon == nil {
@@ -24,8 +31,9 @@ func init() {
 }
 
 // The daemon owns the selected network and resolves trusted process
-// ancestry before disclosing untrusted output.
-func runUrRg(ctx context.Context, cli *urCli, args []string) int {
+// ancestry before disclosing untrusted output. grep reads the words as GNU
+// grep's: rg gives -r and -E other meanings, and would search without an error.
+func runUrRg(ctx context.Context, cli *urCli, args []string, grep bool) int {
 	params := struct {
 		sidecar.RgArgs
 		Network string `json:"network,omitempty"`
@@ -35,6 +43,7 @@ func runUrRg(ctx context.Context, cli *urCli, args []string) int {
 		args = args[1:]
 	}
 	params.Args = args
+	params.Grep = grep
 	result, err := sidecar.RgLocal(ctx, &params.RgArgs, func(ctx context.Context, params *sidecar.DaemonRgSparseParams, result *sidecar.DaemonRgSparseResult) error {
 		return cli.callDaemon(ctx, sidecar.DaemonMethodRgSparse, params, false, result)
 	})
@@ -43,7 +52,7 @@ func runUrRg(ctx context.Context, cli *urCli, args []string) int {
 		err = cli.callDaemon(ctx, sidecar.DaemonMethodRg, &params, false, result)
 	}
 	if err != nil {
-		fmt.Fprintln(cli.stderr, urTerminalText(err.Error()))
+		fmt.Fprintln(cli.stderr, urTerminalText(urPlainReason(err.Error())))
 		return 2
 	}
 	print := func(out io.Writer, printed string, terminal bool) {
