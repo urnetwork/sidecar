@@ -165,34 +165,36 @@ func (self *Sidecar) storageLeftLogs(state *ConfigState, names map[string]string
 }
 
 // The queue's changes and the record's logs that stay with a store that left this device, on the network's store it came
-// to since too, and what an import set aside (evs_imported_aside.go).
-func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*storageLeftLog, error) {
+// to since too, and what an import set aside (evs_imported_aside.go). The queue is the one they were read from, nil where
+// this device has no client: one that is removed meanwhile answers no client any more.
+func (self *Sidecar) storageLeft() (*evsQueue, []*evsQueueRecord, map[string]string, []*storageLeftLog, error) {
 	client := self.EvsClient()
 	inUse, initialized := self.storageJoinInUse()
 	if !initialized || client == nil || self.StorageJoinRebinding() {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
+	queue := client.writeQueue()
 	island := inUse.Mode == StorageModeIsland || self.storageNamedOwnIsland(inUse)
 	state, err := self.verifiedConfigState()
 	if err != nil && !island {
 		// no state of the network's log yet, as while its holder is away: which store a change is for is not judged
-		records, names, err := client.writeQueue().aside()
-		return records, names, nil, err
+		records, names, err := queue.aside()
+		return queue, records, names, nil, err
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	records, names, err := client.writeQueue().leftBehind(state.genesisChain, island)
+	records, names, err := queue.leftBehind(state.genesisChain, island)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	logs, err := self.storageLeftLogs(state, names)
-	return records, names, logs, err
+	return queue, records, names, logs, err
 }
 
 // What stays on this device for a store that left it, the queue's in the order made, then the record's logs.
 func (self *Sidecar) StorageLeft() ([]*StorageLeftItem, error) {
-	records, names, logs, err := self.storageLeft()
+	_, records, names, logs, err := self.storageLeft()
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +253,7 @@ func (self *Sidecar) ExportStorageLeft(ctx context.Context, dir string, origin S
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
 	}
-	records, names, logs, err := self.storageLeft()
+	queue, records, names, logs, err := self.storageLeft()
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +261,7 @@ func (self *Sidecar) ExportStorageLeft(ctx context.Context, dir string, origin S
 	if len(records) == 0 && len(logs) == 0 {
 		return &StorageLeftExport{Items: []*StorageLeftItem{}}, nil
 	}
-	out := &storageLeftExporter{record: self.Record, queue: self.EvsClient().writeQueue(), names: names, export: &StorageLeftExport{}}
+	out := &storageLeftExporter{record: self.Record, queue: queue, names: names, export: &StorageLeftExport{}}
 	if out.export.Dir, err = storageLeftFolder(dir, "kept-"+self.clock.Now().UTC().Format("20060102-150405")); err != nil {
 		return nil, err
 	}
