@@ -208,7 +208,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  SKL-1 to SKL-20 and SHL-1 to SHL-17 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
+  SKL-1 to SKL-20 and SHL-1 to SHL-18 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1126,7 +1126,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-17. All are the
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-18. All are the
 repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
@@ -2219,6 +2219,7 @@ parentheses.
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
+| [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2606,6 +2607,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-257 | `ur bash` in a terminal is a shell to type in, which begins by saying what it is | [SHL-18](#shl-18) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3547,7 +3549,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17) |
+| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -23922,6 +23924,16 @@ model that caches by itself.
 **It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, with the device's own address, the block, the routes, the resolver, where default traffic goes and the bridge's state, and leaves out what isn't known. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. An agent's shell gets no routes, resolver, exits or counts, and an agent of ours what `bridge_list` answers. In no network it says so
 
 *In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAnAgentLess`, `TestTunExitsHaveNames`, `TestUrBashIfconfigWithoutANetwork`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysWhatIsKnownOfTheTunnel`, `TestIfconfigSaysWhereDefaultTrafficGoes`. *In* tunnel_view_test.go: `TestAgentTunnelViewIsBridgeLists`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16).
+
+<a id="shl-18"></a>
+
+##### SHL-18. A shell to type in
+
+*P1 · third pass, on M13a · package tests · from CO-257; §61.13*
+
+**It holds when** — `ur bash` with no script, at a terminal, begins with at most eight lines on what it is, and names only commands that are there. Each case of the language that SHL-9 has does the same typed as in a script, but for what bash does otherwise where a person types, which is one list with its reasons. The folder, variables, functions, aliases, options and an open buffer are there for the next line. A command that isn't whole goes on after a second prompt. Ctrl-C ends a command that sleeps, loops or waits for input, with 130 in `$?` and the shell as it was, and clears a line. Ctrl-D and `exit` leave with the last status. Up brings back what was typed, and nothing of it is on the disk. Tab completes a repository's name and a file below it. A command that asks the person gets their answer, and a no ends that command alone. `help` has every command, and `help <command>` prints what the command's own help does. On a real terminal, its settings are after `exit`, a terminate, a hang-up and a crash what they were before. Without a terminal, an empty input ends with 0
+
+*In* bash/session_test.go: `TestSessionKeepsWhatACommandDoes`, `TestSessionIsLeft`, `TestSessionNeedsMore`, `TestSessionGoesOnAfterAnInterrupt`, `TestSessionRunsInTheBackground`, `TestSessionIsOnATerminal`, `TestSessionTakesTheCallersCommands`, `TestSessionCompletes`, `TestCommandGroupsHaveEveryCommand`, `TestEveryCommandHasHelp`. *In* bash/compat/session_test.go: `TestWhatIsTypedDoesAsAScriptDoes`. *In* urbash/session_test.go: `TestSessionFindsTheNetworkAsItIs`, `TestSessionKeepsABuffer`, `TestANoEndsTheCommandAlone`. *In* cli/line_editor_test.go: `TestLineKeysOfBytes`, `TestLineIsEdited`, `TestLineEnds`, `TestLineHistory`, `TestLineCompletes`, `TestLineStandsBelowWhatIsPrinted`, `TestLineShowsTheRowsAroundTheCursor`, `TestLineOnAPlainTerminal`. *In* cli/cmd_bash_shell_test.go: `TestUrShellKeepsWhatALineDoes`, `TestUrShellCommandGoesOn`, `TestUrShellInterrupts`, `TestUrShellCommandReadsTheTerminal`, `TestUrShellHistory`, `TestUrShellCompletes`, `TestUrShellCommandAsksThePerson`, `TestUrShellHelp`, `TestUrShellEndsFromOutside`, `TestUrBashWithoutAScript`. *In* cli/cmd_bash_shell_unix_test.go: `TestUrShellOnARealTerminal`. Windows' console is by hand.
 
 #### TUNE. Tuning in the app
 

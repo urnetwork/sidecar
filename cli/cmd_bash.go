@@ -17,6 +17,7 @@ import (
 const urBashMethod = sidecar.HumanBashMethod
 
 const urBashUsage = `Usage:
+  ur bash [--network=<net>]
   ur bash [--network=<net>] <script> [<argument>...]
   ur bash [--network=<net>] -c <script> [<name> [<argument>...]]
   ur bash [--network=<net>] <file> [<argument>...]
@@ -26,6 +27,8 @@ const urBashUsage = `Usage:
 
 Runs a bash script inside ur. Its files are the network's: /evs/<name> is a repository, and /tmp is this computer's
 own /tmp. It has the Unix commands and every command of ur by its plain name, and starts no program.
+
+Without a script, in a terminal, it is a shell to type in: help lists what is there, and exit leaves.
 
   buffer ... sync   hold the changes between them, and save them together
 
@@ -40,7 +43,7 @@ you are in or else for new ones. --missing alone shows what waits and what was s
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "bash",
-		usage:   "  ur bash [--network=<net>] [-c] <script> [<argument>...]\n  ur bash --enclave[=<name>] [--network=<net>] [--] <command>\n  ur bash --missing[=(on|off)] [--network=<net>]",
+		usage:   "  ur bash [--network=<net>]\n  ur bash [--network=<net>] [-c] <script> [<argument>...]\n  ur bash --enclave[=<name>] [--network=<net>] [--] <command>\n  ur bash --missing[=(on|off)] [--network=<net>]",
 		summary: "run a bash script over the network's files, here with ur's own commands, or in your enclave",
 		raw:     runUrBash,
 	})
