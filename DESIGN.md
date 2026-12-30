@@ -2127,7 +2127,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v133; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v134; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2703,6 +2703,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # api-11 has with a sign-in code whether a sign-in through a team's provider made it. api-18 has in the case of a claim who the
 # claimant is, whom they act for and where to write to them, and says when that address goes, and a reporter's words and
 # address. Written, and in no release.
+# v134, updated 2026-12-30 for a chargeback's review (DESIGN-COMPUTE §9.11), adds no row. compute-2 keeps when a chargeback took a
+# lot's money back, and who of our staff reviewed it, when and under which reference. Written, and in no release.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -3464,7 +3466,7 @@ compute-1:
 compute-2:
   service: api (the billing, promotion code and terms routes) and taskworker (compute_promo_lapse, compute_auto_renew)
   store: compute_lot, compute_promo_code, compute_promo_redemption, compute_payer, compute_payer_day and compute_terms (MG-C1); Redis {cmpk_<network_id>} (a network's failed promotion code redemptions this UTC day)
-  sees: "per lot: network, kind, market, the market's reference, amounts, times, reversal or lapse, and a self-serve refund's amount (DESIGN-COMPUTE §9.12); per promotion code, a keyed hash of it, its campaign, value, cap, count, last day and who made it; per redemption, the code, the network, the lot, the redeeming sidecar's opaque id and the time; per payer, apart from any network: a keyed hash of a card's fingerprint or an App Store account's appTransactionId, its first purchase day and each day's sum (§9.11); a crypto lot's invoice id, never its sender, whom the rail unlinks once final (§48.8); per network, the compute terms' version and the clauses it accepted, with the accepting user and time (compute_terms, §21.9); a network's failed promotion code redemptions this UTC day (§9.11)"
+  sees: "per lot: network, kind, market, the market's reference, amounts, times, reversal or lapse, and a self-serve refund's amount (DESIGN-COMPUTE §9.12); a chargeback's time, and of its review the time, the reviewer's opaque id and the reference (§9.11); per promotion code, a keyed hash of it, its campaign, value, cap, count, last day and who made it; per redemption, the code, the network, the lot, the redeeming sidecar's opaque id and the time; per payer, apart from any network: a keyed hash of a card's fingerprint or an App Store account's appTransactionId, its first purchase day and each day's sum (§9.11); a crypto lot's invoice id, never its sender, whom the rail unlinks once final (§48.8); per network, the compute terms' version and the clauses it accepted, with the accepting user and time (compute_terms, §21.9); a network's failed promotion code redemptions this UTC day (§9.11)"
   why: credits and what paid for them, refunds and reversals, promotion codes, and the payer limits that bound what a stolen card can buy (DESIGN-COMPUTE §9.4, §9.5, §9.11, §9.12); the web search clause the broker admits a search under (§21.9)
   ttl: "lots, promotion codes and redemptions 7 years (financial records); a payer's first day 2 years, its days 30 days; the compute terms' acceptances for the network's life, deleted with it; failed redemptions a network a UTC day, a day"
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.11, §21.9)
@@ -38077,7 +38079,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v133, updated 2026-12-30 for a team's sign-in codes and who claims a name), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 10 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-2, gkm-3, gkm-5, gkm-6, gkm-10, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v134, updated 2026-12-30 for a chargeback's review), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 10 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-2, gkm-3, gkm-5, gkm-6, gkm-10, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

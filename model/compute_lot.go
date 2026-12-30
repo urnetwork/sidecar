@@ -10,12 +10,13 @@
 //	ComputeUncoveredChargesInTx     the network's charges no unreversed lot fully paid, oldest first: an overrun's
 //	ComputeOverrunLotsInTx          the lots that may pay an overrun, in §9.4's draw order, promotions never among them,
 //	                                pay-as-you-go blocks last (§48.9)
-//	ComputeLotReverseInTx           a lot reversed: its remaining removed, reversed_time set
+//	ComputeLotReverseInTx           a lot reversed: its remaining removed, reversed_time set, a chargeback's kept
 //	ComputeLotLapseInTx             a promotion lapsed: what is left kept as lapsed_nano_usd, nothing left
 //	ComputeNetworkPromotionsInTx    the network's promotional lots with something left
 //	ComputeNetworkLoadsInTx         what a network loaded in a UTC day and in its first purchase's window
 //	ComputePaidLotsInTx             its unreversed paid lots: the oldest's time and their lifetime sum
 //	ComputeChargebackSuspendedInTx  whether a chargeback suspended it
+//	ComputeChargebackReviewInTx     that suspension ended by a person's review, with who and why
 //
 // A paid lot is a purchase or a subscription grant, bought with money; a promotion and an operator's adjustment are
 // not. A lot holds no payer, and no row here joins a payer to a network (§9.11, compute-2).
@@ -260,13 +261,15 @@ func ComputeOverrunLotsInTx(env operator.Env, ctx context.Context, tx operator.D
 	return computeLotQuery(ctx, tx, sql, args...)
 }
 
-// Reverses lotId in tx (§9.12): reversed_time now, its remaining removed. The lot as it stands after; a lot already
-// reversed is answered as it stands.
-func ComputeLotReverseInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id, now time.Time) (*ComputeLot, error) {
+// Reverses lotId in tx (§9.12): reversed_time now, its remaining removed, and chargeback_time where a chargeback took its
+// money back. The lot as it stands after; a lot already reversed is answered as it stands, but for a chargeback that
+// comes after a refund, which it keeps too.
+func ComputeLotReverseInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id, chargeback bool, now time.Time) (*ComputeLot, error) {
 	lots, err := computeLotQuery(ctx, tx, `
-		UPDATE compute_lot SET reversed_time = $2, remaining_nano_usd = 0
-		WHERE lot_id = $1 AND reversed_time IS NULL
-		RETURNING `+computeLotColumns, lotId, now.UTC())
+		UPDATE compute_lot SET reversed_time = coalesce(reversed_time, $2), remaining_nano_usd = 0,
+			chargeback_time = CASE WHEN $3 THEN $2::timestamptz END
+		WHERE lot_id = $1 AND (reversed_time IS NULL OR $3 AND chargeback_time IS NULL)
+		RETURNING `+computeLotColumns, lotId, now.UTC(), chargeback)
 	if err != nil {
 		return nil, err
 	}
@@ -413,13 +416,13 @@ func ComputePaidLotsInTx(env operator.Env, ctx context.Context, tx operator.DbTx
 	return paid, rows.Err()
 }
 
-// Whether a chargeback suspended networkId's compute (§9.11): it holds a reversed Stripe lot. A Stripe purchase is
-// reversed only by a chargeback, a refund of one being a self-serve refund's refunded_nano_usd (§9.12), while a store's
-// refund reverses its lot and suspends nothing past what the balance says (a reading the report names). A
-// chargeback's suspension stands until a person reviews it, which nothing here undoes.
+// Whether a chargeback suspends networkId's compute (§9.11): one took back what paid for a lot, and no person has reviewed
+// it since. A refund reverses its lot, whoever made it, and suspends nothing past what the balance says (§9.12).
 func ComputeChargebackSuspendedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (bool, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT EXISTS (SELECT 1 FROM compute_lot WHERE network_id = $1 AND market = $2 AND reversed_time IS NOT NULL)
+		SELECT EXISTS (
+			SELECT 1 FROM compute_lot
+			WHERE network_id = $1 AND market = $2 AND chargeback_time IS NOT NULL AND chargeback_review_time IS NULL)
 	`, networkId, int16(ComputeMarketStripe))
 	if err != nil {
 		return false, err
@@ -432,4 +435,24 @@ func ComputeChargebackSuspendedInTx(env operator.Env, ctx context.Context, tx op
 		}
 	}
 	return suspended, rows.Err()
+}
+
+// The longest review reference a lot keeps, as a search's record does (ComputeSearchSettings).
+const ComputeChargebackReviewReferenceMaxByteCount = 128
+
+// Ends the suspension of the chargebacks that stand on networkId's lots, once a person of the staff looked at them
+// (§9.11): each keeps who, when and under which reference. How many it ended; none left changes nothing, so a retry
+// keeps the first review. The lots stay reversed. The caller holds the network's fence.
+func ComputeChargebackReviewInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, staffId operator.Id, reference string, now time.Time) (int64, error) {
+	if networkId == (operator.Id{}) || staffId == (operator.Id{}) || !computeSearchReviewReferenceValid(reference, ComputeChargebackReviewReferenceMaxByteCount) {
+		return 0, fmt.Errorf("%w: a review names its network, its reviewer and a printable reference of at most %d bytes", ErrComputeLotArgs, ComputeChargebackReviewReferenceMaxByteCount)
+	}
+	result, err := tx.Exec(ctx, `
+		UPDATE compute_lot SET chargeback_review_time = $2, chargeback_review_staff_id = $3, chargeback_review_ref = $4
+		WHERE network_id = $1 AND chargeback_time IS NOT NULL AND chargeback_review_time IS NULL
+	`, networkId, now.UTC(), staffId, reference)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected, nil
 }

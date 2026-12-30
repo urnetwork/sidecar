@@ -290,13 +290,13 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 
 // compute_lot's columns, in the order computeLotScan reads them.
 const computeLotColumns = `lot_id, network_id, kind, market, market_ref, amount_nano_usd, remaining_nano_usd, create_time,
-	expire_time, reversed_time, lapsed_nano_usd, refunded_nano_usd`
+	expire_time, reversed_time, lapsed_nano_usd, refunded_nano_usd, chargeback_time`
 
 func computeLotScan(rows operator.DbRows) (*ComputeLot, error) {
 	lot := &ComputeLot{}
 	var kind, market int16
 	err := rows.Scan(&lot.LotId, &lot.NetworkId, &kind, &market, &lot.MarketRef, &lot.AmountNanoUsd, &lot.RemainingNanoUsd,
-		&lot.CreateTime, &lot.ExpireTime, &lot.ReversedTime, &lot.LapsedNanoUsd, &lot.RefundedNanoUsd)
+		&lot.CreateTime, &lot.ExpireTime, &lot.ReversedTime, &lot.LapsedNanoUsd, &lot.RefundedNanoUsd, &lot.ChargebackTime)
 	if err != nil {
 		return nil, err
 	}

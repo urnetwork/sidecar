@@ -63,6 +63,9 @@ type ComputeLot struct {
 	LapsedNanoUsd *int64
 	// A self-serve refund's amount back to the card (§9.12; compute-plan-money-schema-gaps, QD-1252).
 	RefundedNanoUsd *int64
+	// When a chargeback took its money back, beside reversed_time; nil for a refund's reversal. It suspends the
+	// network's compute until a person's review (ComputeChargebackReviewInTx).
+	ChargebackTime *time.Time
 }
 
 // compute_charge: one charge of one kind (§9.4, §9.6), partitioned by its UTC day.
