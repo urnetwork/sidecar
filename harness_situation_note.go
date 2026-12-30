@@ -14,8 +14,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// What the note says where nobody could answer a question. Models asked, and took the silence for a yes.
-const harnessSituationNobody = "Nobody is there to answer questions now. What stays open goes in your last message."
+// What the note says where nobody could answer a question. Models asked, and took the silence for a yes, or ended the run
+// with work left that they could have done.
+const harnessSituationNobody = "Nobody is there to answer now. First do all they asked that needs no answer from them: your last message ends the run."
 
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {

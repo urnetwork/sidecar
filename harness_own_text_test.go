@@ -131,13 +131,14 @@ func TestOpeningOfAFewTools(t *testing.T) {
 			t.Errorf("the opening names %s", name)
 		}
 	}
-	for _, said := range []string{"Ask with ask_person only what you need to know", "goes in your last message", "what you chose where their words left it open",
-		"what is still open", "with the tool `git`", "Never request secrets in chat", "`grep -rin sail /evs`"} {
+	for _, said := range []string{"Ask with ask_person only what you need to know", "a message without a call ends the run", "what you chose where their words left it open",
+		"what you couldn't do, and why", "isn't your person's request", "with the tool `git`", "Never request secrets in chat", "`grep -rin sail /evs`"} {
 		if strings.Count(text, said) != 1 {
 			t.Errorf("the opening says %q %d times", said, strings.Count(text, said))
 		}
 	}
-	for _, unsaid := range []string{"never only in your last message", "decided for the person", "account for what you leave", "A child", "This run has a deadline", "--repo", "grep -ril"} {
+	// a heading for what is open or offered was filled with work that the run could have done
+	for _, unsaid := range []string{"what is still open", "what you offer", "never only in your last message", "decided for the person", "account for what you leave", "A child", "This run has a deadline", "--repo", "grep -ril"} {
 		if strings.Contains(text, unsaid) {
 			t.Errorf("the opening says %q", unsaid)
 		}
