@@ -93,6 +93,7 @@ func (self *urHarnessLiveScreen) redrawRun() {
 	view, input := self.view, &self.input
 	if self.newRenderer != nil {
 		view.renderer = self.newRenderer()
+		view.tellTunedEnd()
 	}
 	if view.work != nil {
 		view.work = newUrHarnessWorkView(view.agent.Agent, view.agent.Run)
@@ -114,14 +115,14 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
 		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Folder: urHarnessFolder(), Watch: true}
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Folder: urHarnessFolder(), Watch: true, TellTunedEnd: true}
 	args.combination.apply(params)
 	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent
 	}
 	if args.file != nil && args.file.agent != "" {
 		// Returning from the file view reattaches the same agent. It cannot start a different task or pair.
-		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: args.file.agent, Watch: true}
+		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: args.file.agent, Watch: true, TellTunedEnd: true}
 	}
 	if params.Agent == "" && params.Task == "" && resume.Task.Label() != "" {
 		params.Task = string(resume.Task)
@@ -154,6 +155,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 			return sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
 		}
 		view.renderer = newRenderer()
+		view.tellTunedEnd()
 		screen := &urHarnessLiveScreen{newRenderer: newRenderer, modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		screen.input.privacy = &urHarnessConsolePrivacy{ctx: ctx, cli: self, network: args.network}
 		frame := &screen.input.frame
@@ -184,7 +186,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		if screen.nextAgent == "" {
 			return nil
 		}
-		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: screen.nextAgent, Watch: true}
+		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: screen.nextAgent, Watch: true, TellTunedEnd: true}
 		resume = urHarnessConsoleSession{}
 	}
 }

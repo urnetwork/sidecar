@@ -216,6 +216,91 @@ func TestHarnessTunedOutOfDate(t *testing.T) {
 	counts(false, HarnessTunedStaleModel, "another model behind the name")
 }
 
+// TUNE-14. That the person's settings ended is said once on a device: to the person, by the first caller that shows it, and
+// not again for another agent, after a restart or for a second reason that comes to the same. Another tuning that ends, and
+// settings that a removed device changed, are news again. A device that can't note it says it all the same.
+func TestHarnessTunedEndIsToldOnce(t *testing.T) {
+	const signed, changed = `"measured_on":"2026-12-14","parse_gates":true`, `"measured_on":"2026-12-20","parse_gates":false`
+	world, config, entry := newTestTunedWorld(t, signed)
+	backend, _ := newTestOsBackend(t)
+	instance, _, _ := newTestRunStoreOn(t, backend)
+	store, err := instance.Store(&testNetworkId).Directory(harnessComponentName, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var storeErr error
+	restart := func() {
+		world.harness.openRuns = &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, storeErr }}
+	}
+	restart()
+	methods := newTestHarnessDaemonMethods(&harnessTestWorld{harness: world.harness}, map[int64]bool{200: true})
+	person, model := &testHarnessCaller{pid: 100, confirmed: true}, &testHarnessCaller{pid: 200, confirmed: true}
+	open := func(caller *testHarnessCaller, params *HarnessAgentParams) *HarnessAgentReply {
+		t.Helper()
+		reply := &HarnessAgentReply{}
+		if err := caller.call(methods[HarnessDaemonMethodAgent], params, reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	start := func(tell bool) *HarnessAgentParams {
+		return &HarnessAgentParams{Model: testTunedModel, RunBudgetUsd: "1.00", TellTunedEnd: tell}
+	}
+	hears := func(reply *HarnessAgentReply, stale HarnessTunedStale, why string) {
+		t.Helper()
+		if end := reply.TunedEnd; stale == "" && end != nil || stale != "" && (end == nil || end.Model != testTunedModel || end.Stale != stale) {
+			t.Fatalf("%s: told %+v, want %q", why, end, stale)
+		}
+	}
+	use := func(settings HarnessTunedSettings) {
+		t.Helper()
+		if err := setHarnessTuned(t.Context(), config.store, testTunedModel, testTunedRow(entry, settings), testMemberConfigConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hears(open(person, start(true)), "", "no settings of the person's")
+	use(HarnessTunedSettings{Guards: HarnessSwitchOn})
+	hears(open(person, start(true)), "", "settings that count")
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, changed), nil)
+	silent := open(person, start(false))
+	hears(silent, "", "a caller that shows nothing")
+	hears(open(model, start(true)), "", "a harness's caller")
+	hears(open(&testHarnessCaller{pid: 100}, start(true)), "", "a caller that no person confirmed")
+	hears(open(person, &HarnessAgentParams{Agent: silent.Agent, TellTunedEnd: true}), HarnessTunedStaleRelease, "the first caller that shows it")
+	hears(open(person, &HarnessAgentParams{Agent: silent.Agent, TellTunedEnd: true}), "", "the same agent again")
+	hears(open(person, start(true)), "", "another agent")
+	restart()
+	hears(open(person, start(true)), "", "after a restart")
+	revisions := harnessTunedRevisions
+	t.Cleanup(func() { harnessTunedRevisions = revisions })
+	harnessTunedRevisions = HarnessTunedRevisions()
+	harnessTunedRevisions["guards"]++
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, signed), nil)
+	hears(open(person, start(true)), "", "another reason that comes to the same")
+	harnessTunedRevisions = revisions
+
+	use(HarnessTunedSettings{Guards: HarnessSwitchOff})
+	hears(open(person, start(true)), "", "another tuning, which counts")
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, changed), nil)
+	hears(open(person, start(true)), HarnessTunedStaleRelease, "another tuning that ended")
+	hears(open(person, start(true)), "", "another tuning that ended, again")
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, signed), nil)
+	mine := bytes.Clone(config.vault.versions[len(config.vault.versions)-1].data)
+	config.vault.put(config.laptop, bytes.ReplaceAll(mine, []byte(config.phone.String()), []byte(config.laptop.String())))
+	config.authority.consented[config.laptop] = false
+	hears(open(person, start(true)), HarnessTunedStaleDevice, "settings that a removed device changed")
+	hears(open(person, start(true)), "", "settings that a removed device changed, again")
+
+	use(HarnessTunedSettings{ParseGates: HarnessSwitchOff})
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, changed), nil)
+	storeErr = ErrSidecarStoreFailed
+	hears(open(person, start(true)), HarnessTunedStaleRelease, "a device that can't note it")
+	storeErr = nil
+	hears(open(person, start(true)), HarnessTunedStaleRelease, "the note it couldn't make")
+	hears(open(person, start(true)), "", "once noted")
+}
+
 // TUNE-13. A row last changed on a device the person removed doesn't count, and neither does one below a version such a
 // device wrote. The release's settings do, until the person sets the row again: no other change of theirs brings back
 // what the removed device may have taken back. Only a device that was removed is called one.

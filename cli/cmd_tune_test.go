@@ -295,3 +295,68 @@ func TestUrTunedLine(t *testing.T) {
 		t.Fatalf("%q", line)
 	}
 }
+
+// TUNE-14. What ur says once where the person's own settings ended: for which model, that the release's are used, and how to
+// tune again where a tuning would help.
+func TestUrTunedEndText(t *testing.T) {
+	if text := urTunedEndText(nil); text != "" {
+		t.Errorf("none ended: %q", text)
+	}
+	for stale, want := range map[sidecar.HarnessTunedStale]string{
+		sidecar.HarnessTunedStaleModel:   "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleRelease: "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleHarness: "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleDevice:  "Your settings for engy-glm-5.2 were last changed on a device that can no longer change them. The release's settings are used.",
+		sidecar.HarnessTunedStaleOther:   "Your settings for engy-glm-5.2 were last changed by something other than your devices. The release's settings are used.",
+	} {
+		if text := urTunedEndText(&sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: stale}); text != want {
+			t.Errorf("%s: %q", stale, text)
+		}
+	}
+}
+
+// TUNE-14. A person's line view asks the daemon whether their own settings ended, and shows it once. One with no person at it,
+// or with JSON for a program, doesn't ask, so the news waits for one that shows it.
+func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		args   []string
+		person bool
+		tells  bool
+	}{
+		{name: "a person", args: []string{"ur", "harness"}, person: true, tells: true},
+		{name: "a person with JSON", args: []string{"ur", "harness", "--json"}, person: true},
+		{name: "no terminal", args: []string{"ur", "harness"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := newTestUrHarnessDaemon()
+			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			if test.tells {
+				fake.agent.TunedEnd = &sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: sidecar.HarnessTunedStaleRelease}
+			}
+			tty := &testUrHarnessTty{lines: make(chan string, 1)}
+			tty.lines <- "/quit"
+			cli.openTty = func() (urTty, error) { return tty, nil }
+			if !test.person {
+				cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+				cli.stdin = strings.NewReader("/quit\n")
+			}
+			if code := cli.main(t.Context(), test.args); code != urExitOk {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			agents := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
+			params := &sidecar.HarnessAgentParams{}
+			if len(agents) != 1 || json.Unmarshal(agents[0].params, params) != nil || params.TellTunedEnd != test.tells {
+				t.Fatalf("asked with %+v", agents)
+			}
+			want := 0
+			if test.tells {
+				want = 1
+			}
+			if count := strings.Count(stdout.String()+stderr.String(), "Your settings for engy-glm-5.2 no longer fit this version."); count != want {
+				t.Fatalf("said %d times: %q %q", count, stdout, stderr)
+			}
+		})
+	}
+}
