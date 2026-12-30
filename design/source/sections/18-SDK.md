@@ -2316,7 +2316,7 @@ Some limits stay. A phone or a browser holds storage and receives mail only whil
 - *Accepting a provider's disclosure (owner decision 1186; not in the code yet, 2026-12-24)* takes the passkey too, once for each acceptance: the disclosure says what that provider sees, and later runs go to it without asking. Withdrawing it takes none. One press that accepts and saves takes one passkey, whose sentence names both.
 - *Two acts that count as one of these saves.* "Always use this other provider" in a run counts as saving the models, and going on with a paused check of a template counts as saving a program.
 
-**After a card payment page was opened in the browser (owner decision 1184; not in the code yet, 2026-12-24),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
+**After a card payment page was opened in the browser (owner decision 1184; built, in no released app),** every app's plans or credits sheet shows that payment alone. DESIGN-COMPUTE.md §48.18 holds the rule.
 
 **ur.io/app in a narrow window (owner decision 1182; not in the code yet, 2026-12-24).** Below 760 px, which zooming to 300% or 400% reaches as well, the side menu of the app with five tabs becomes a rail of icons, 56 px wide, each with an accessible name. What stands under the menu goes behind one button at the rail's foot, and the beta line folds to its tag. No page scrolls sideways at 320 px. People without Sidecar keep today's menu.
 
