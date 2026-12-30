@@ -150,6 +150,23 @@ func TestProgramSaveThatLostItsRaceIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A version of the same program that is saved while the person is asked stands: what they confirm holds nothing of it.
+func TestProgramSaveLeavesAVersionSavedMeanwhile(t *testing.T) {
+	world := newTestProgramSaves(t)
+	world.person.Open(func() {
+		if _, err := world.list.Favorite(t.Context(), world.program.Id, true, true); err != nil {
+			t.Errorf("the program's star while the person is asked: %v", err)
+		}
+		world.flush()
+	})
+	if err := world.pick("another-model", "mentor-model"); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Fatalf("over a version saved meanwhile: %v", err)
+	}
+	if program := world.newest().Program; len(world.person.Asked()) != 1 || !program.Favorite || program.Agents[0].Spec.Model != "example-model" {
+		t.Fatalf("asked %v, the newest %+v", world.person.Asked(), program)
+	}
+}
+
 // Whoever adds a way to save a program names its save first: until then a browser refuses it.
 func TestProgramSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	world := newTestProgramSaves(t)
