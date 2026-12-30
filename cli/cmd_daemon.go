@@ -1537,13 +1537,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if cli.inApp == nil {
-		crashed, err := crashFile.start(stateDirectory)
-		if err != nil {
-			log.Warningf("[ur]a crash of this daemon will leave no trace: %s", err)
-		}
-		if crashed {
-			log.Warningf("[ur]the daemon before this one crashed, and ur doctor names its trace")
-		}
+		// an app's process has a crash file of its own (the sdk's crash_output.go)
+		startUrDaemonCrashFile(crashFile, stateDirectory, log)
 	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)

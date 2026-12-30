@@ -24,6 +24,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // Under <state>/log.
@@ -78,6 +80,18 @@ func (self *urDaemonCrashFile) start(stateDirectory string) (crashed bool, err e
 	}
 	self.path = path
 	return crashed, nil
+}
+
+// Starts file for the daemon of stateDirectory, which says to log what came of the one before it and that a crash of its own
+// would leave nothing.
+func startUrDaemonCrashFile(file *urDaemonCrashFile, stateDirectory string, log sidecar.Logger) {
+	crashed, err := file.start(stateDirectory)
+	if err != nil {
+		log.Warningf("[ur]a crash of this daemon will leave no trace: %s", err)
+	}
+	if crashed {
+		log.Warningf("[ur]the daemon before this one crashed, and ur doctor names its trace")
+	}
 }
 
 // The daemon ends in order, its lock still held: takes the empty file away, and the folder where nothing else is in it.
