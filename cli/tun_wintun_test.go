@@ -11,8 +11,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -118,4 +121,17 @@ func (self *testWintunUnreadable) Read(p []byte) (int, error) {
 
 func (self *testWintunUnreadable) Seek(offset int64, whence int) (int64, error) {
 	return 0, nil
+}
+
+// ur-tun-helper shares no code with ur, so it has the pins a second time.
+func TestTunHelperHoldsWintunToTheSamePins(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("ur-tun-helper", "windows", "install_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for goarch, pin := range defaultUrWintunPins().DllSha256 {
+		if !strings.Contains(string(source), fmt.Sprintf("%q: %q,", goarch, strings.ToLower(pin))) {
+			t.Errorf("the helper has another pin for %s", goarch)
+		}
+	}
 }
