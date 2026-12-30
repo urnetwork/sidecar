@@ -2,7 +2,7 @@
 
 2026-12-29. The design is [DESIGN.md §17.11.1](DESIGN.md#17111-the-tunnel-helper), with `ur setup`'s part in DESIGN-COMPUTE.md §38.7 to §38.16. The owner decided for the helper (1700, CO-258), that one yes covers all it can do (1701), and that the whole first release of `ur` waits for its review, which we do in house (1702). It isn't replaced without a password (1703), and brings `wintun.dll` once counsel has read its license (1704).
 
-**Built for macOS,** on `feature/tun-helper` in sidecar, mmm and build: the helper, with the check that `ur` is ours; the daemon's side; `ur tun helper`; the row in `ur install` and so in `ur setup`; `ur doctor`'s check; uninstall.sh; the release's signing and packing. The helper ran as root on the owner's Mac three times on 2026-12-29, by `cli/ur-tun-helper/try-on-a-mac.sh`. All of it passed but one line: while the tunnel has the internet traffic, `ur`'s own sockets, bound to the computer's interface, reached nothing. That is mended, and `try-on-a-mac.sh internet` tries it alone. It waits for its run.
+**Built for macOS,** on `feature/tun-helper` in sidecar, mmm and build: the helper, with the check that `ur` is ours; the daemon's side; `ur tun helper`; the row in `ur install` and so in `ur setup`; `ur doctor`'s check; uninstall.sh; the release's signing and packing. The helper ran as root on the owner's Mac four times on 2026-12-29, by `cli/ur-tun-helper/try-on-a-mac.sh`, and all of its parts have passed. Not all with the same routes: until the third run the default route went on in halves, which hid the way from `ur`'s own sockets. The fourth ran with today's parts, and tried the internet traffic and those sockets alone. The rest is on the list for the release's own try (INTEGRATION.md, TUN-11).
 
 ## The way to the release
 
@@ -10,7 +10,7 @@ All three systems stand before the first release, each with its tries on real co
 
 | # | Part | Where | Lines | Its review can start |
 |---|---|---|---:|---|
-| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,356, built | now. The rest of `try-on-a-mac.sh` runs beside it |
+| 1 | macOS: the helper and the wire | `cli/ur-tun-helper`, `tunhelper` | 1,367, built | now |
 | 2 | macOS: the daemon's side, `ur tun helper`, the question, setup and doctor | `cli/tun_helper_darwin.go`, `cli/tun_own_address_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go`, `cli/cmd_tun_helper_setup.go` | 1,170, built | the plist and root's steps go with 1 |
 | 3 | Linux with systemd: the same program over netlink, two unit templates; connect's sockets bound to an interface | sidecar, connect | 700 | once it runs on Ubuntu and Fedora |
 | 4 | Windows: the service, the packets' pipe, installing itself | sidecar | 1,300 | once it runs on Windows 11 |
@@ -20,7 +20,9 @@ The order is Mac, Linux, Windows. Windows is the longest and sets the date.
 
 ## For the reviewer
 
-Two folders, 1,356 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first, then `main`, `caller`, `tunnel`, `left` and `kernel`.
+The Mac's review can begin. Read `96227db5d` or a later commit of `feature/tun-helper`.
+
+Two folders, 1,367 lines: `cli/ur-tun-helper` and `tunhelper`. `go list -deps` shows the standard library, `golang.org/x/net/route` and `golang.org/x/sys/unix`. No code of `ur`'s is in the program. Read `tunhelper.go` first (259 lines), then `main_darwin.go` (188), `caller` (106), `tunnel` (353), `left` (165) and `kernel` (296). The Linux and Windows helpers are other files. Of these they change `tunhelper.go` alone, by a few lines each.
 
 You know the project, so some questions won't come up by themselves. Please read as if the caller were an enemy: assume that every message was written by a program that wants root, or wants the computer's traffic without the person's yes. Trust no comment, and nothing that `ur` is said to do.
 
@@ -79,8 +81,8 @@ It never opens a file that the person can write, except to see whether one in `/
 `go test ./ur-tun-helper` in `cli`, and `go test ./tunhelper`, take seconds and need no root.
 
 - **Shown:** every bound, at its edge and past it; the order in which things go on and off; that only the difference is changed; what a crash leaves and the next run takes off; that links aren't followed; each part of the signature by itself; that the real kernel names the program that wrote last; the imports; the log. `FuzzRead` ran 20 seconds with no crash.
-- **Shown on a real Mac, by the owner, in three runs:** a tunnel as root, its packets in the person's process, an address, a route and a name, and nothing left; a program that isn't `ur` not heard; `ur tun helper install` and `remove` for real; default traffic, IPv6 too, with the ways round; a second account; either side killed; the network's return; sleep.
-- **Not shown until the script is run again:** that `ur`'s own bound sockets go round the tunnel while it has the default traffic.
+- **Shown on a real Mac, by the owner, with the helper as it is:** default traffic, IPv4 and IPv6, with the ways round; `ur`'s own bound sockets round the tunnel; asked for twice, given back, and nothing left.
+- **Shown there with the default route in halves, before `189a17554`:** a tunnel as root, its packets in the person's process, an address, a route and a name; a program that isn't `ur` not heard; `ur tun helper install` and `remove` for real; a second account; either side killed; the network's return; sleep. What takes the routes off is the same code, for 18 routes now where there were 4.
 - **Not shown by anything yet:** an `ur` with our signature being heard, since no Mac of ours has one; Intel; the macOS before this one; what System Settings calls the helper; a program signed with somebody's own certificate that names our team.
 - **Never shown by these tests:** that the kernel's answers are right, or that the numbers copied from Apple's headers are. They run on a kernel that writes down what it is asked and refuses what we know xnu to refuse. The second and the third run are what that costs: the test's kernel took a route that macOS doesn't, and never asked where a bound socket goes, so every test passed and the Mac didn't. It now does both as xnu does. For the second, xnu's own `rt_lookup_common` and `radix.c`, compiled as a program, gave the same answers as the test's kernel for every address in `TestBoundSocketsGoRoundTheTunnel`, with the halves and with our parts. `TestRealKernelTakesWhatTheTunnelNeeds` asks macOS itself, by the helper's own calls, when root runs it: it is the script's first part.
 
