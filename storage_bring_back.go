@@ -158,6 +158,14 @@ func (self *storageBack) openTakeout() *storageBackTakeout {
 	return self.takeout
 }
 
+// Whether this device's stores are closed, and whether a takeout is open, both at one moment: a close says the first before
+// it lets go of the takeout.
+func (self *storageBack) takeoutStands() (locked bool, isOpen bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.locked, self.takeout != nil
+}
+
 // Keeps takeout open, or lets go of the one that is for a nil one. Nothing reads that one any more.
 func (self *storageBack) setTakeout(takeout *storageBackTakeout, close func()) {
 	self.stateLock.Lock()
@@ -287,7 +295,12 @@ func (self *Sidecar) resumeStorageBack() {
 	if err != nil || record.Step == storageBackStepNone || back.running() != "" {
 		return
 	}
-	if record.SourceKind == StorageBringBackTakeout && back.openTakeout() == nil {
+	locked, isOpen := back.takeoutStands()
+	if locked {
+		// the stores closed again before this ran: what the record says goes on, or is told, once they open
+		return
+	}
+	if record.SourceKind == StorageBringBackTakeout && !isOpen {
 		// its files aren't open any more, and this device opens no picked folder by itself
 		cut := record.Step == storageBackStepBringing
 		if record.Step != storageBackStepDone {

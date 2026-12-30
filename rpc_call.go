@@ -144,6 +144,9 @@ type rpcPending struct {
 	// a call's: word that this side's gate refused the peer's answer to it (noteAnswerRefused). nil for a Hello's,
 	// whose HelloResult and Error pass the gate closed (helloExchange).
 	answerRefused chan struct{}
+	// a Hello's: word that the peer lost the session the Hello went on, and with it what it had left to answer
+	// (endHelloWaits). nil for a call's, whose request the peer may have run.
+	sessionLost chan struct{}
 }
 
 // Registers a request to clientId under requestId, whose answer is resultType; remove takes it away. A
@@ -153,6 +156,8 @@ func (self *Subprotocol) addPending(clientId connect.Id, requestId uint64, resul
 	pending := &rpcPending{responses: make(chan *rpcResponse, 1), resultType: resultType}
 	if resultType != protocol.MessageType_HELLO_RESULT {
 		pending.answerRefused = make(chan struct{}, 1)
+	} else {
+		pending.sessionLost = make(chan struct{}, 1)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -226,7 +231,8 @@ func (self *Subprotocol) noteAnswerRefused(sourceId connect.Id, requestId uint64
 // Waits for pending's response, until deadline at most on this side's clock, a wait for that time itself (QD-1425),
 // ctx, or the Subprotocol's end. A deadline reached is DEADLINE_EXCEEDED with requestId, which the caller retries
 // with. An answer this side's gate refused ends the wait as UNAUTHENTICATED with requestId, which Call meets with a
-// fresh Hello, unless a response the gate took came beside it.
+// fresh Hello, unless a response the gate took came beside it. So does the peer's lost session end a Hello's, as
+// UNAVAILABLE, which runHello meets with one more Hello.
 func (self *Subprotocol) awaitPending(ctx context.Context, pending *rpcPending, deadline time.Time, requestId uint64) (*rpcResponse, error) {
 	select {
 	case response := <-pending.responses:
@@ -238,6 +244,13 @@ func (self *Subprotocol) awaitPending(ctx context.Context, pending *rpcPending, 
 		default:
 		}
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, RequestId: requestId}
+	case <-pending.sessionLost:
+		select {
+		case response := <-pending.responses:
+			return response, nil
+		default:
+		}
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, RequestId: requestId}
 	case <-ClockAfterAt(self.clock, deadline):
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED, RequestId: requestId}
 	case <-ctx.Done():

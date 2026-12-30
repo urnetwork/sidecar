@@ -1039,6 +1039,18 @@ func (self *MailWorld) AwaitTimerAt(at time.Time) {
 	}
 }
 
+// Waits until something waits for the time at itself (sidecar.ClockAfterAt), as a wake hold's next find does. Another
+// timer due then says nothing of it: the store probe's bound (evsservice's StoreProbeTimeout) is as long as the router's
+// WakeHoldFindInterval, so a probe that starts at a miss has one due at that miss's next find.
+func (self *MailWorld) AwaitDeadlineAt(at time.Time) {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.StepTimeout)
+	defer cancel()
+	if err := self.Clock.AwaitDeadline(ctx, at); err != nil {
+		self.t.Fatalf("nothing waited for %v: %v", at, err)
+	}
+}
+
 // How many of the clock's timers are set for at.
 func (self *MailWorld) timerCountAt(at time.Time) int {
 	pending, _ := self.Clock.WatchTimers()

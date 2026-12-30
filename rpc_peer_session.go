@@ -6,6 +6,7 @@
 // gate lost its Hello with this side too, and a peer restarted under its kept generation shows the same C15 key, so
 // nothing else would end this side's Hello before HelloCacheTimeout. A stream open made under the ended Hello and
 // rejected INVALID goes once more under a fresh one (stream_open.go), as a call answers the gate's UNAUTHENTICATED.
+// A Hello still in flight waits for an answer the peer no longer has, and runs once more at once (rpc_hello.go).
 // An edge runs no Hello and keeps no subscription.
 //
 // A peer that restarted holds none of the streams this side had open with it either, and its answers to this side's other
@@ -49,11 +50,29 @@ func connectPeerSessionLost(client *connect.Client) func(lost func(peerId connec
 	}
 }
 
-// Ends the Hello with peerId, whose connect session with this client is gone, and the streams that end with it, and has
-// the peer asked about the rest: the next call or open to it runs a fresh Hello. Called from connect's callbacks, so it
-// only takes the state locks, queues the resets for the stream sender and wakes the keepalive.
+// Ends the wait of the Hello in flight toward peerId, if there is one, for its answer: the peer lost the session it went
+// on. Only takes the state lock, and never blocks.
+func (self *Subprotocol) endHelloWaits(peerId connect.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for key, pending := range self.pendingRequests {
+		if key.peerId != peerId || pending.sessionLost == nil {
+			continue
+		}
+		select {
+		case pending.sessionLost <- struct{}{}:
+		default:
+			// told already
+		}
+	}
+}
+
+// Ends the Hello with peerId, whose connect session with this client is gone, the one in flight with it, and the streams
+// that end with it, and has the peer asked about the rest: the next call or open to it runs a fresh Hello. Called from
+// connect's callbacks, so it only takes the state locks, queues the resets for the stream sender and wakes the keepalive.
 func (self *Subprotocol) peerSessionLost(peerId connect.Id) {
 	self.forgetPeer(peerId)
+	self.endHelloWaits(peerId)
 	self.resetPeerStreams(peerId, protocol.StreamResetCode_RST_PEER_TIMEOUT, func(stream *SubprotocolStream) bool {
 		if !stream.endsWithSession {
 			return false

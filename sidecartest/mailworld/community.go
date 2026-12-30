@@ -693,7 +693,9 @@ func (self *MailCommunityWorld) StartTlsHeld(mta *sidecartest.ScriptedMta, confi
 			findTime, endTime, held = self.holdFindTime(first)
 			return held
 		})
-		self.AdvanceTo(findTime)
+		// the hold's own wait, which it sets only after the miss
+		self.Mail.AwaitDeadlineAt(findTime)
+		self.Mail.Clock.AdvanceTo(findTime)
 		if findTime.Equal(endTime) {
 			break
 		}
