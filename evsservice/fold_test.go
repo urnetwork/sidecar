@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -1660,6 +1661,102 @@ func TestParseLogPageRefusesTamperedPages(t *testing.T) {
 		if first != want[0] || last != want[1] || EvsLogPageOf(first) != page || EvsLogPageOf(last) != page {
 			t.Errorf("page %d holds %d to %d", page, first, last)
 		}
+	}
+}
+
+// A repo that moved away and came back has its versions in other batches. A process that kept a log page from before finds
+// nothing where that page puts a version, and then reads it by the page as it is now.
+func TestReadTakesALogPageAnewOnceItsRecordIsFoundNowhere(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	for version := uint64(1); version <= EvsWindowPageOutEntryCount+1; version += 1 {
+		plan := fixture.plan()
+		fixture.create(plan, fmt.Sprintf("file %d", version))
+		fixture.requireCommitted(fixture.push(plan), version)
+		fixture.awaitStepEights()
+	}
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	var before *LogPage
+	engines := [2]*EvsEngine{}
+	for i := range engines {
+		engine, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		if before, err = engine.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0); err != nil {
+			t.Fatal(err)
+		}
+		engines[i] = engine
+	}
+	engine, cancels := engines[0], engines[1]
+
+	// away and back: each version of the page in another batch, which the page now names
+	window := []byte{}
+	for _, entry := range before.Entries {
+		object, err := fixture.cluster.Get(fixture.ctx, PlaceBatchKey(entry.Place))
+		if err != nil {
+			t.Fatal(err)
+		}
+		batchBytes, err := io.ReadAll(object.Body)
+		object.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.cluster.Delete(fixture.ctx, PlaceBatchKey(entry.Place)); err != nil {
+			t.Fatal(err)
+		}
+		now := *entry
+		now.Place = proto.Clone(entry.Place).(*protocol.EvsPlace)
+		now.Place.Seq += 1000
+		if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, PlaceBatchKey(now.Place), batchBytes, nil); err != nil {
+			t.Fatal(err)
+		}
+		window = append(window, now.Encode()...)
+	}
+	after, err := BuildLogPage(repoId, refId, 0, before.FirstChain, window, before.Statements)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.cluster.Delete(fixture.ctx, LogPageKey(repoId, refId, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, LogPageKey(repoId, refId, 0), after.Bytes, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// a reader takes a record that is said to be missing for one that never comes
+	body, err := proto.Marshal(&protocol.EvsReadRequest{
+		RefId: refId.Bytes(), PinVersion: fixture.head().Version(),
+		Pushes: []*protocol.EvsReadPush{{PushId: before.Entries[1].PushId.Bytes(), Version: 2}, {PushId: before.Entries[62].PushId.Bytes(), Version: 63}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := decodeReadFrames(t, fixture.requestOn(engine, http.MethodPost, "/read", fixture.token(fixture.check.signerId), body).Body.Bytes())
+	if !reply.ended || len(reply.objects) != 2 {
+		t.Fatalf("a read of two records: %d, ended %v", len(reply.objects), reply.ended)
+	}
+	for _, object := range reply.objects {
+		if object.GetMissing() {
+			t.Errorf("the record of push %x is said to be missing", object.GetId())
+		}
+	}
+	pushes := newReadPushes(engine, fixture.ctx, fixture.cluster, repoId, refId, fixture.head().Head)
+	push, err := pushes.at(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pushes.readRecord(push); err != nil || push.payload == nil {
+		t.Errorf("a version's changes: %v", err)
+	}
+
+	// the cancel of a DROP is refused by the old page's place, and its next try goes by the page as it is
+	if _, err := cancels.dropBody(fixture.ctx, fixture.cluster, repoId, refId, 2, before.Entries[1]); !errors.Is(err, ErrEvsRecordEvacuated) {
+		t.Errorf("a DROP whose batch is gone: %v", err)
+	}
+	if page, err := cancels.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0); err != nil || placesEqual(page.Entries[1].Place, before.Entries[1].Place) {
+		t.Errorf("after a DROP whose record was found nowhere the process still goes by the page it kept: %v", err)
 	}
 }
 

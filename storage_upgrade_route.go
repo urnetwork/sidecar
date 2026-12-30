@@ -99,6 +99,8 @@ type storageHostedRepos struct {
 	refusedCount int
 	// How often the list was dropped (clear). An answer to a question from before that is about a store the device has left.
 	droppedCount int
+	// The device goes over to a store of its own (goOver), and the log it has read is still that of the store it leaves.
+	goesOver bool
 }
 
 // The list as it is on the disk.
@@ -333,6 +335,38 @@ func (self *storageHostedRepos) clear() {
 	self.keepWithLock()
 }
 
+// Drops the list as the device goes over to a store of its own. Until it went over nothing is asked: what the log at hand
+// says of a move is about the store that it leaves.
+func (self *storageHostedRepos) goOver() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.goesOver = true
+	}()
+	self.clear()
+}
+
+// The device has read the log of the store that it went over to, or stays with the one it was leaving.
+func (self *storageHostedRepos) wentOver() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.goesOver = false
+}
+
+// What the log says of a move, nil for nothing to ask by, and how often the list was dropped before the log was looked at.
+func (self *storageHostedRepos) look() (view *storageHostedView, droppedCount int) {
+	goesOver := false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		droppedCount, goesOver = self.droppedCount, self.goesOver
+	}()
+	if goesOver {
+		return nil, droppedCount
+	}
+	return self.args.View(), droppedCount
+}
+
 // Whether a move is known of, from the log or from what a store said. Without one the hosted store is never asked.
 func (self *storageHostedRepos) moving(view *storageHostedView) bool {
 	if self.merging() {
@@ -352,7 +386,7 @@ func (self *storageHostedRepos) wake() {
 
 // Asks anew what is at the hosted service, while a move is under way and unless that was asked just now.
 func (self *storageHostedRepos) wakeFor(silent bool) {
-	view := self.args.View()
+	view, droppedCount := self.look()
 	if view == nil || !self.moving(view) {
 		return
 	}
@@ -374,7 +408,7 @@ func (self *storageHostedRepos) wakeFor(silent bool) {
 	go func() {
 		defer func() { <-self.asking }()
 		ctx := self.args.Ctx()
-		err := self.askHeld(ctx, view)
+		err := self.askHeld(ctx, view, droppedCount)
 		if err == nil {
 			err = self.settle(ctx, view)
 		}
@@ -396,7 +430,7 @@ func (self *storageHostedRepos) restedWithLock() bool {
 // Asks the hosted store and waits, for a call that the store at home didn't answer. Nothing where it was asked too short a
 // time ago (restedWithLock), or where no move is known of.
 func (self *storageHostedRepos) ask(ctx context.Context) {
-	view := self.args.View()
+	view, droppedCount := self.look()
 	if view == nil || !self.moving(view) {
 		return
 	}
@@ -414,19 +448,27 @@ func (self *storageHostedRepos) ask(ctx context.Context) {
 	if !rested {
 		return
 	}
-	if err := self.askHeld(ctx, view); err != nil && ctx.Err() == nil {
+	if err := self.askHeld(ctx, view, droppedCount); err != nil && ctx.Err() == nil {
 		self.args.Log.Infof("[storage]the hosted store was not asked what moved: %s", err)
 	}
 }
 
-// One question, by the caller that holds asking. The answer adds to the list. Without one the list stays as it was.
-func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHostedView) error {
-	droppedCount := func() int {
+// One question, by the caller that holds asking and looked at the log. The answer adds to the list. Without one the list
+// stays as it was. Nothing is asked where the list was dropped since the look: the caller may have waited for another one's
+// question, while the device went over to another store.
+func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHostedView, droppedCount int) error {
+	dropped := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.droppedCount != droppedCount {
+			return true
+		}
 		self.askedAt, self.askedSources, self.askOwed = self.args.Clock.Now(), slices.Clone(view.sources), false
-		return self.droppedCount
+		return false
 	}()
+	if dropped {
+		return nil
+	}
 	askCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer self.args.Clock.AfterFunc(storageHostedReposAskTimeout, cancel)()
