@@ -6,18 +6,26 @@ package sidecar
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
+	connectprotocol "github.com/urnetwork/connect/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -141,6 +149,140 @@ func TestSidecarForegroundPauseDrainsItemAndResumesUnlocked(t *testing.T) {
 	awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
 	if local.ForegroundPaused() || first.args.ClientId != second.args.ClientId || resumed.Identity.Generation != 1 || instance.holdCount.Load() != 0 {
 		t.Fatal("returning did not resume the same client and release the pause hold")
+	}
+}
+
+// The api of a phone that sleeps while its client still reports the contracts it closed: it takes each report and answers
+// none before release. Every other request is answered at once.
+type heldReportApi struct {
+	reported chan struct{}
+	release  chan struct{}
+	// what became of a report's request: true for answered, false for one the phone gave up
+	ended chan bool
+}
+
+// Answers a request, a report once it is released.
+func (self *heldReportApi) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	// read whole, so the server sees the client go
+	body, _ := io.ReadAll(request.Body)
+	if request.URL.Path == closeReportTestPath && closesContract(body) {
+		self.reported <- struct{}{}
+		select {
+		case <-self.release:
+			defer func() { self.ended <- true }()
+		case <-request.Context().Done():
+			self.ended <- false
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte("{}"))
+}
+
+// Whether a control request's pack closes a contract.
+func closesContract(body []byte) bool {
+	var control connect.ConnectControlArgs
+	if json.Unmarshal(body, &control) != nil {
+		return false
+	}
+	packed, err := base64.StdEncoding.DecodeString(control.Pack)
+	pack := &connectprotocol.Pack{}
+	if err != nil || proto.Unmarshal(packed, pack) != nil {
+		return false
+	}
+	return slices.ContainsFunc(pack.Frames, func(frame *connectprotocol.Frame) bool {
+		return frame.GetMessageType() == connectprotocol.MessageType_TransferCloseContract
+	})
+}
+
+// A component that says when it is closed, which the Sidecar's end does before it lets the client strategy go.
+type closeSignalComponent struct {
+	*testComponent
+	closed chan struct{}
+}
+
+func (self *closeSignalComponent) Close() {
+	close(self.closed)
+}
+
+// A phone's client reports the contracts it closed as it ends, and connect tries each for up to a minute where api does
+// not answer, as after the network went away with the sleep. The pause doesn't wait for that: a push's window would be
+// over, and a person who opens the app would look at one that is offline, before the app might run again. The reports
+// bill the relayed bytes, so they go on beside the next client, and the Sidecar's close waits for them.
+func TestSidecarForegroundPauseLeavesItsClientsReportsBehind(t *testing.T) {
+	api := &heldReportApi{reported: make(chan struct{}, 8), release: make(chan struct{}), ended: make(chan bool, 8)}
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	instance, enrollment := newTestEnrolledInstance(t)
+	// connect's own platform, whose client reports by itself
+	settings := testSidecarSettings(nil)
+	settings.ApiUrl = "http://api.example"
+	// one route, so a report that waits for its answer is not sent again by another
+	settings.Connect.ClientStrategySettings.EnableResilient = false
+	// nothing but the api's answer, or the phone's own end, ends a report
+	settings.Connect.ClientStrategySettings.ConnectSettings.RequestTimeout = 10 * sidecarTestTimeout
+	settings.Connect.ClientStrategySettings.ConnectSettings.ConnectTimeout = 10 * sidecarTestTimeout
+	settings.Connect.CloseReportTimeout = 10 * sidecarTestTimeout
+	settings.Connect.ClientStrategySettings.DialContextSettings = &connect.DialContextSettings{
+		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+			if host, _, err := net.SplitHostPort(address); err != nil || host != "api.example" {
+				return nil, errors.New("only api answers in this test")
+			}
+			return new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+		},
+		PacketConnFactory: func(context.Context) (net.PacketConn, error) {
+			return nil, errors.New("only api answers in this test")
+		},
+	}
+	component := &closeSignalComponent{testComponent: newTestComponent("reports-test"), closed: make(chan struct{})}
+	host := &foregroundTestHost{
+		testSidecarHost: &testSidecarHost{store: instance.Store(&enrollment.networkId)},
+		policy:          SidecarForegroundSettings{ForegroundOnly: true},
+	}
+	local, err := NewSidecar(context.Background(), host, []SidecarComponent{component}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(func() { close(api.release) })
+	t.Cleanup(func() {
+		release()
+		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+		defer cancel()
+		if err := local.CloseAndWait(ctx); err != nil {
+			t.Errorf("closing the test app role: %v", err)
+		}
+	})
+
+	first := component.awaitAttached(t, 1)
+	first.Client.ContractManager().CloseContract(connect.NewId(), 121, 7)
+	local.SetForeground(false)
+	testAwait(t, api.reported, "report of the contract that the paused client closed")
+	// the pause ends while the report has no answer
+	awaitForegroundGenerationStopped(t, local)
+
+	// a push opens its window while the report is under way
+	_, end, err := local.OpenForegroundWindow(SidecarWindowWake, sidecarTestTimeout.Milliseconds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := component.awaitAttached(t, 2)
+	if local.ForegroundPaused() || second.Client == first.Client {
+		t.Fatal("the push's window ran no client of its own")
+	}
+	end()
+	awaitForegroundGenerationStopped(t, local)
+	select {
+	case answered := <-api.ended:
+		t.Fatalf("the report ended, answered %t, with its api silent", answered)
+	default:
+	}
+
+	// the Sidecar's close leaves the report its way to api until it is answered
+	local.Close()
+	testAwait(t, component.closed, "close of the Sidecar's component")
+	release()
+	if !testAwait(t, api.ended, "end of the report") {
+		t.Fatal("the closing Sidecar gave up a report that its api was answering")
 	}
 }
 

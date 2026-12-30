@@ -243,6 +243,10 @@ type SidecarPlatformClient struct {
 	EndDeviceLimitHold func()
 	// Ends the client and what connects it, and joins them, ctx bounding the wait.
 	CloseAndWait func(ctx context.Context) error
+	// CloseAndWait but for the client's last requests to api, the reports of the contracts it closed, which go on by
+	// themselves: connect tries each for up to a minute where api does not answer. awaitReports joins them. Nil for a
+	// platform whose client has none.
+	CloseLeavingReports func(ctx context.Context) (awaitReports func(ctx context.Context) error, returnErr error)
 }
 
 // A SidecarPlatform that also carries SidecarApi's requests, as sidecartest's in-process api answers them: NewSidecar
@@ -271,6 +275,9 @@ func (self connectSidecarPlatform) OpenClient(ctx context.Context, args *Sidecar
 		args.Auth,
 		args.PlatformTransportSettings,
 	)
+	closeClient := func(ctx context.Context) error {
+		return errors.Join(transport.CloseAndWait(ctx), client.CloseAndWait(ctx))
+	}
 	return &SidecarPlatformClient{
 		Client: client,
 		SetAuth: func(auth *connect.ClientAuth) {
@@ -288,11 +295,13 @@ func (self connectSidecarPlatform) OpenClient(ctx context.Context, args *Sidecar
 		},
 		EndDeviceLimitHold: transport.ClientLimitBackoff().Reset,
 		CloseAndWait: func(ctx context.Context) error {
-			return errors.Join(
-				transport.CloseAndWait(ctx),
-				client.CloseAndWait(ctx),
-				oob.CloseAndWait(ctx),
-			)
+			return errors.Join(closeClient(ctx), oob.CloseAndWait(ctx))
+		},
+		CloseLeavingReports: func(ctx context.Context) (func(ctx context.Context) error, error) {
+			err := closeClient(ctx)
+			// takes no more, and lets what it took go on
+			oob.Close()
+			return oob.CloseAndWait, err
 		},
 	}, nil
 }
@@ -403,6 +412,9 @@ type sidecarConnectLeg struct {
 	budget *SubprotocolBudget
 	// The device key's lock, the certificate source and the self-signed leaves (tls_self_signed.go).
 	tls *tlsDeviceState
+	// The contract reports of clients that ended at a pause, which strategy carries until they end. The run loop alone
+	// adds and waits.
+	reports sync.WaitGroup
 
 	stateLock  sync.Mutex
 	components []SidecarComponent
@@ -604,7 +616,8 @@ func (self *sidecarConnectLeg) subprotocolStats() SidecarSubprotocolStats {
 	return generation.leg.subprotocolStats()
 }
 
-// Closes each component once, and the client strategy. The last generation has ended.
+// Closes each component once, and the client strategy after the reports that pauses left to it, which the Sidecar's end
+// bounds (CloseReportContext). The last generation has ended.
 func (self *sidecarConnectLeg) close() {
 	components := func() []SidecarComponent {
 		self.stateLock.Lock()
@@ -617,6 +630,7 @@ func (self *sidecarConnectLeg) close() {
 	for _, component := range components {
 		component.Close()
 	}
+	self.reports.Wait()
 	self.closeStrategy()
 }
 
@@ -708,8 +722,9 @@ func (self *sidecarConnectGeneration) subprotocolStats() SidecarSubprotocolStats
 	return self.subprotocol.Stats()
 }
 
-// Detaches every component, then closes the dispatcher, the client and its connection, and the api, joining each.
-func (self *sidecarConnectGeneration) closeAndWait() {
+// Detaches every component, then closes the dispatcher, the client and its connection, and the api, joining each. At a
+// pause it leaves the client's contract reports to the leg.
+func (self *sidecarConnectGeneration) closeAndWait(pause bool) {
 	self.detachAll()
 	if self.watchStarted.Load() {
 		<-self.watchDone
@@ -717,7 +732,15 @@ func (self *sidecarConnectGeneration) closeAndWait() {
 	}
 	self.pushClient.Close()
 	self.subprotocol.Close()
-	self.closePlatform()
+	if closeClient := self.platformClient.CloseLeavingReports; pause && closeClient != nil {
+		awaitReports, err := closeClient(context.Background())
+		if err != nil {
+			self.leg.sidecar.log.Warningf("[sidecar]generation %d's client did not close cleanly: %s", self.generation.generation, err)
+		}
+		self.leg.reports.Go(func() { awaitReports(context.Background()) })
+	} else {
+		self.closePlatform()
+	}
 	self.api.Close()
 	if self.watchStarted.Load() {
 		// its reads end with the api, and its waits with the generation and the client

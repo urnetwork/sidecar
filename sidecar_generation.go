@@ -65,8 +65,9 @@ type sidecarLegGeneration interface {
 	// When its client next tries, held off because the network was at its plan's number of devices, and the limit with
 	// its numbers once they are known; zero for not so.
 	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
-	// Ends the client and everything on it and joins them. The generation's ctx has already ended.
-	closeAndWait()
+	// Ends the client and everything on it and joins them. The generation's ctx has already ended. pause says that the
+	// app may run again at any moment, so what the client still tells api goes on beside the next generation.
+	closeAndWait(pause bool)
 }
 
 // What the run loop starts a generation from: an identity the keychain holds, with its token and ClientKey seed.
@@ -451,6 +452,18 @@ func (self *Sidecar) generationRefusedOf(sidecarId Id, generation int64) bool {
 // then the refresher. The token and signer leave SidecarApi with it, and so does every cached service token. Runs on
 // the run loop only.
 func (self *Sidecar) stopGeneration() {
+	self.endGeneration(false)
+}
+
+// stopGeneration at a pause of the app role. A push or the person may let the app run again at once, and until this
+// returns it does not (pauseGeneration); a client whose network went away as it slept has contract reports to send for
+// up to a minute, which it therefore leaves to the leg.
+func (self *Sidecar) stopGenerationAtPause() {
+	self.endGeneration(true)
+}
+
+// See stopGeneration and stopGenerationAtPause.
+func (self *Sidecar) endGeneration(pause bool) {
 	var generation *sidecarGeneration
 	func() {
 		self.stateLock.Lock()
@@ -482,7 +495,7 @@ func (self *Sidecar) stopGeneration() {
 		<-generation.replacedDone
 	}
 	if generation.leg != nil {
-		generation.leg.closeAndWait()
+		generation.leg.closeAndWait(pause)
 	}
 	if manager := generation.tokenManager.Load(); manager != nil {
 		manager.closeAndWait()
