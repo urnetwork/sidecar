@@ -826,6 +826,7 @@ func harnessNoteFirst(texts []string, settings *HarnessNoteSettings) string {
 	return harnessNoteList(shown, len(texts)-len(shown))
 }
 
+// Texts as they are shown, and how many more there are.
 func harnessNoteList(shown []string, more int) string {
 	text := strings.Join(shown, ", ")
 	if 0 < more {

@@ -26,8 +26,16 @@ import (
 	"unicode/utf8"
 )
 
-// The reason of urbash for a repository that isn't there.
-var harnessNoRepositoryPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^there is no repository "([^"]+)"`) })
+// The repository that a reason of urbash's says isn't there, "" for any other reason.
+func harnessNoRepositoryOf(reason string) string {
+	if text, ok := strings.CutPrefix(reason, "there is no repository "); ok {
+		if quoted, err := strconv.QuotedPrefix(text); err == nil {
+			name, _ := strconv.Unquote(quoted)
+			return name
+		}
+	}
+	return ""
+}
 
 // What a script couldn't change, before the lines that say what it did.
 func (self *harnessShellNoter) withAbsent(lines []string) []string {
@@ -37,11 +45,11 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 			continue
 		}
 		isTried = isTried || slices.ContainsFunc(one.names, isEvsPlaceText)
-		found := harnessNoRepositoryPattern().FindStringSubmatch(one.reason)
-		if found == nil {
+		absent := harnessNoRepositoryOf(one.reason)
+		if absent == "" {
 			continue
 		}
-		repo = cmp.Or(repo, found[1])
+		repo = cmp.Or(repo, absent)
 		if one.command == "mv" && len(one.names) == 2 && !slices.Contains(moved, one.names[0]) {
 			moved = append(moved, one.names[0])
 		}

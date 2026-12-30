@@ -137,12 +137,12 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		name string
 		said func(t *testing.T, name string) string
 	}{
-		{"a word of a command", func(t *testing.T, name string) string { return harnessNoteWord(name) }},
-		{"a new file", changed(func(at string) *harnessChange {
+		{name: "a word of a command", said: func(t *testing.T, name string) string { return harnessNoteWord(name) }},
+		{name: "a new file", said: changed(func(at string) *harnessChange {
 			after := "one\ntwo\n"
 			return &harnessChange{path: at, after: &after, beside: []string{path.Base(at), "b.md"}, isGiven: func(string) bool { return true }}
 		})},
-		{"the tables that a new file was made from", func(t *testing.T, name string) string {
+		{name: "the tables that a new file was made from", said: func(t *testing.T, name string) string {
 			at := EvsPlace{RepoId: NewId(), Path: name + ".csv"}
 			noter := &harnessShellNoter{places: NewEvsPlaces(&EvsPlacesArgs{}), memory: &harnessRunMemory{}, seen: &harnessShellSeen{reads: []*harnessShellRead{
 				{place: harnessShellPlace{repoId: at.RepoId, path: at.Path}, version: &ScriptVersion{}, content: []byte("who,sum\nOrin,2\n")},
@@ -153,28 +153,28 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &after, isGiven: func(string) bool { return true },
 				readPaths: noter.readBefore(&harnessShellSave{readCount: 2}), tables: noter.tablesBefore()}}, 0, settings, testUnchecked)
 		}},
-		{"a file in a folder with this name", changed(func(at string) *harnessChange {
+		{name: "a file in a folder with this name", said: changed(func(at string) *harnessChange {
 			after := "one\n"
 			return &harnessChange{path: at + "/a.md", after: &after, beside: []string{}}
 		})},
-		{"a changed file", changed(func(at string) *harnessChange { return testChange(at, "one\ntwo\n", "one\nthree\n") })},
-		{"a file written over", changed(func(at string) *harnessChange { return testChange(at, "one\n", "two\n") })},
-		{"an emptied file", changed(func(at string) *harnessChange { return testChange(at, "one\n", "") })},
-		{"a file with a newline more", changed(func(at string) *harnessChange { return testChange(at, "one", "one\n") })},
-		{"a file with blank lines more", changed(func(at string) *harnessChange { return testChange(at, "one\ntwo\n", "one\n\ntwo\n") })},
-		{"a file of bytes", changed(func(at string) *harnessChange { return testChange(at, "\xff\x00", "\xff") })},
-		{"a file saved again", changed(func(at string) *harnessChange { return testChange(at, "one\n", "one\n") })},
-		{"a changed file whose text isn't known", changed(func(at string) *harnessChange { return &harnessChange{path: at, stood: true} })},
-		{"a moved file", changed(func(at string) *harnessChange {
+		{name: "a changed file", said: changed(func(at string) *harnessChange { return testChange(at, "one\ntwo\n", "one\nthree\n") })},
+		{name: "a file written over", said: changed(func(at string) *harnessChange { return testChange(at, "one\n", "two\n") })},
+		{name: "an emptied file", said: changed(func(at string) *harnessChange { return testChange(at, "one\n", "") })},
+		{name: "a file with a newline more", said: changed(func(at string) *harnessChange { return testChange(at, "one", "one\n") })},
+		{name: "a file with blank lines more", said: changed(func(at string) *harnessChange { return testChange(at, "one\ntwo\n", "one\n\ntwo\n") })},
+		{name: "a file of bytes", said: changed(func(at string) *harnessChange { return testChange(at, "\xff\x00", "\xff") })},
+		{name: "a file saved again", said: changed(func(at string) *harnessChange { return testChange(at, "one\n", "one\n") })},
+		{name: "a changed file whose text isn't known", said: changed(func(at string) *harnessChange { return &harnessChange{path: at, stood: true} })},
+		{name: "a moved file", said: changed(func(at string) *harnessChange {
 			return &harnessChange{path: at, stood: true, removed: true, movedTo: at + "/" + path.Base(at), beside: []string{path.Base(at)}, isLast: true}
 		})},
-		{"a file moved out of the network", changed(func(at string) *harnessChange {
+		{name: "a file moved out of the network", said: changed(func(at string) *harnessChange {
 			return &harnessChange{path: at, stood: true, removed: true, movedTo: "/tmp/" + path.Base(at), isOutside: true}
 		})},
-		{"a deleted file", changed(func(at string) *harnessChange {
+		{name: "a deleted file", said: changed(func(at string) *harnessChange {
 			return &harnessChange{path: at + "/a.md", stood: true, version: 2, removed: true, origin: at, isLast: true, isFolderGone: true}
 		})},
-		{"many moved files", func(t *testing.T, name string) string {
+		{name: "many moved files", said: func(t *testing.T, name string) string {
 			moved := []*harnessChange{}
 			for i := range 40 {
 				moved = append(moved, &harnessChange{path: fmt.Sprintf("/evs/shed/%s/%d%s", name, i, name), stood: true, removed: true,
@@ -182,61 +182,85 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			}
 			return harnessChangedText(moved, 0, settings, testUnchecked)
 		}},
-		{"many deleted files", func(t *testing.T, name string) string {
+		{name: "many deleted files", said: func(t *testing.T, name string) string {
 			deleted := []*harnessChange{}
 			for i := range 40 {
 				deleted = append(deleted, &harnessChange{path: fmt.Sprintf("/evs/shed/%s/%d%s", name, i, name), stood: true, removed: true})
 			}
 			return harnessChangedText(deleted, 0, settings, testUnchecked)
 		}},
-		{"a table without the header of the one it was made from", func(t *testing.T, name string) string {
+		{name: "a table without the header of the one it was made from", said: func(t *testing.T, name string) string {
 			after := "Orin,2\nWren,3\n"
 			return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &after, isGiven: func(string) bool { return true },
 				sources: []*harnessRememberedTable{{name: "/evs/shed/" + name + ".csv", header: "who,sum"}}}}, 0, settings, testUnchecked)
 		}},
-		{"a file that the run moved", remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/a.md") })},
-		{"a file that the run deleted", remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/c.md") })},
-		{"a file that the run moved and deleted", remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/d.md") })},
-		{"a folder that the run emptied", remembered(func(memory *harnessRunMemory, at string) string { return memory.emptiedText(at) })},
-		{"a held deletion", func(t *testing.T, name string) string {
+		{name: "a file that the run moved", said: remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/a.md") })},
+		{name: "a file that the run deleted", said: remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/c.md") })},
+		{name: "a file that the run moved and deleted", said: remembered(func(memory *harnessRunMemory, at string) string { return memory.goneText(at + "/d.md") })},
+		{name: "a folder that the run emptied", said: remembered(func(memory *harnessRunMemory, at string) string { return memory.emptiedText(at) })},
+		{name: "a held deletion", said: func(t *testing.T, name string) string {
 			return (&harnessHeldDeletion{names: []string{"/evs/shed/" + name}, origins: []string{"/evs/attic/" + name}, by: "a mail"}).text()
 		}},
-		{"where a replaced text still stands", func(t *testing.T, name string) string {
+		{name: "where a replaced text still stands", said: func(t *testing.T, name string) string {
 			look := &harnessStillLook{searchedCount: 3, locked: []string{name}, found: []*harnessFoundLine{{name: "/evs/shed/" + name, number: 4, line: "the mill"}}}
 			return look.said("mill", testUnchecked, settings)
 		}},
-		{"near matches in files", near(false, true)},
-		{"files of which none has a word", near(false, false)},
-		{"near names", near(true, false)},
-		{"a file's versions", func(t *testing.T, name string) string {
+		{name: "near matches in files", said: near(false, true)},
+		{name: "files of which none has a word", said: near(false, false)},
+		{name: "a replacement that went into longer numbers", said: func(t *testing.T, name string) string {
+			repoId, at := NewId(), "/evs/shed/"+name+".md"
+			places := NewEvsPlaces(&EvsPlacesArgs{Names: func() (map[Id]string, error) { return map[Id]string{repoId: "shed"}, nil },
+				Kinds: func() map[Id]protocol.RepoKind {
+					return map[Id]protocol.RepoKind{repoId: protocol.RepoKind_REPO_KIND_GENERAL}
+				}})
+			noter := &harnessShellNoter{places: places, memory: &harnessRunMemory{}, seen: &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: testUnchecked,
+				saves: []*harnessShellSave{{place: harnessShellPlace{repoId: repoId, path: name + ".md"}, content: []byte("Dock 9\nDock 93\nDock 94\n"), made: []harnessShellMade{{call: 1, version: 4}}}},
+				replaced: []*harnessShellReplaced{{text: "Pier 6", wholeCount: 1, partCount: 2, odd: []*harnessOddPlace{
+					{name: at, number: 2, line: "Pier 63", to: 7, isNumber: true}, {name: at, number: 3, line: "Pier 64", to: 7, isNumber: true}}}}}}
+			text := strings.Join(noter.oddReplacements(), "\n")
+			if !strings.Contains(text, "ur evs undo ") {
+				t.Errorf("it says no way back: %s", text)
+			}
+			return text
+		}},
+		{name: "a repository that a script didn't find", said: func(t *testing.T, name string) string {
+			world := newTestNoteWorld(t)
+			_, result := world.answer(t, "mv", func(script *testNoteScript) {
+				script.end.Status, script.end.Stderr = 1, "mv: no\n"
+				script.script.Watch.Failed("mv", []string{"/evs/shed/" + name, "/evs/" + name}, fmt.Sprintf("there is no repository %q. There is one: shed", name))
+			})
+			return result.Changed
+		}},
+		{name: "near names", said: near(true, false)},
+		{name: "a file's versions", said: func(t *testing.T, name string) string {
 			before, after := "one\ntwo\n", "one\n"
 			versions := []*harnessFileVersion{{version: 4, time: "2026-05-04T09:30Z", text: &after}, {version: 2, time: "2026-05-03T09:30Z", text: &before}}
 			return harnessHistoryText("/evs/shed/"+name, versions, 1, settings) + "\n" + harnessOlderText("/evs/shed/"+name, versions, settings)
 		}},
-		{"the names in a folder", func(t *testing.T, name string) string { return listed(name).names() }},
-		{"what a folder holds", func(t *testing.T, name string) string { return listed(name).holds() }},
-		{"a saved file", func(t *testing.T, name string) string {
+		{name: "the names in a folder", said: func(t *testing.T, name string) string { return listed(name).names() }},
+		{name: "what a folder holds", said: func(t *testing.T, name string) string { return listed(name).holds() }},
+		{name: "a saved file", said: func(t *testing.T, name string) string {
 			return (&harnessEvsWriteOut{Status: "written", Path: "/evs/shed/" + name, Version: 4}).changeText()
 		}},
-		{"a file saved in a copy", func(t *testing.T, name string) string {
+		{name: "a file saved in a copy", said: func(t *testing.T, name string) string {
 			return (&harnessEvsWriteOut{Status: harnessEvsUnpushedState, Path: "/evs/shed/" + name}).changeText() + "\n" + ScriptUnpushedText("/evs/"+name)
 		}},
-		{"repositories, for one that isn't there", func(t *testing.T, name string) string {
+		{name: "repositories, for one that isn't there", said: func(t *testing.T, name string) string {
 			return "there " + evsAre([]string{name, "shed"}) + ": " + harnessPlainNames([]string{"/evs/" + name, name})
 		}},
-		{"a file that the person saved", func(t *testing.T, name string) string {
+		{name: "a file that the person saved", said: func(t *testing.T, name string) string {
 			return fileNoticeText(&protocol.FileLink{Path: "/evs/shed/" + name, Version: 4}, day, "+1 −0 lines", "+one\n")
 		}},
-		{"a device that is offline", func(t *testing.T, name string) string {
+		{name: "a device that is offline", said: func(t *testing.T, name string) string {
 			return (&harnessHolderOfflineError{offline: &EvsHolderOfflineError{Holder: name}}).Error()
 		}},
-		{"a branch that isn't pushed", thread(ThreadWhatUnpushed)},
-		{"a branch that isn't merged", thread(ThreadWhatUnmerged)},
-		{"a repository with changes", thread(ThreadWhatUncommitted)},
-		{"a worktree", thread(ThreadWhatWorktree)},
-		{"a repository of jj's", thread(ThreadWhatChange)},
-		{"a stash", thread(ThreadWhatStash)},
-		{"a list of mail", func(t *testing.T, name string) string {
+		{name: "a branch that isn't pushed", said: thread(ThreadWhatUnpushed)},
+		{name: "a branch that isn't merged", said: thread(ThreadWhatUnmerged)},
+		{name: "a repository with changes", said: thread(ThreadWhatUncommitted)},
+		{name: "a worktree", said: thread(ThreadWhatWorktree)},
+		{name: "a repository of jj's", said: thread(ThreadWhatChange)},
+		{name: "a stash", said: thread(ThreadWhatStash)},
+		{name: "a list of mail", said: func(t *testing.T, name string) string {
 			data, err := json.Marshal(&harnessMailListOut{Messages: []*harnessMailListed{{Id: "a1", Repo: name, From: name, Subject: name, Snippet: name}, {Id: "a2", Repo: "mail"}}})
 			if err != nil {
 				t.Fatal(err)
@@ -244,38 +268,38 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			text, _, _ := harnessMailListText(&HarnessToolResult{Text: string(data)})
 			return text
 		}},
-		{"a column that a table goes by", func(t *testing.T, name string) string {
+		{name: "a column that a table goes by", said: func(t *testing.T, name string) string {
 			return harnessTableOrder(&ToolTable{Header: name, Columns: []string{name}, Rows: [][]string{{"2026-05-04"}, {"2026-05-05"}, {"2026-05-06"}}})
 		}},
-		{"ur calc with a column of this name", calc("count(nothing)")},
-		{"ur calc by a column of this name", calc("sum(COLUMN)", "--where", "COLUMN = none")},
-		{"ur calc on a column of texts", calc("sum(who)", "sum(COLUMN)", "--by", "who")},
-		{"ur calc on a file that isn't there", func(t *testing.T, name string) string {
+		{name: "ur calc with a column of this name", said: calc("count(nothing)")},
+		{name: "ur calc by a column of this name", said: calc("sum(COLUMN)", "--where", "COLUMN = none")},
+		{name: "ur calc on a column of texts", said: calc("sum(who)", "sum(COLUMN)", "--by", "who")},
+		{name: "ur calc on a file that isn't there", said: func(t *testing.T, name string) string {
 			return testCalcSays(t, map[string]string{"/evs/shed/" + name: "who,sum\nOrin,2\n"}, "sum(sum)", "/evs/shed/"+name+"s")
 		}},
-		{"write", tool("write", `{"path":"NAME","content":"one"}`, "")},
-		{"write over a folder", tool("write", `{"path":"NAME","content":"one"}`, ".")},
-		{"read of a folder", tool("read", `{"path":"NAME"}`, ".")},
-		{"edit of nothing", tool("edit", `{"path":"NAME/on.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
-		{"edit", tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
-		{"edit without its text", tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
-		{"ls", tool("ls", `{"path":"."}`, ".")},
-		{"ls of a file", tool("ls", `{"path":"NAME/in.md"}`, ".")},
-		{"ls of nothing", tool("ls", `{"path":"NAME"}`, "")},
-		{"git in a folder that isn't there", git("-C", "lamp/NAME", "status")},
-		{"git in none of several folders", func(t *testing.T, name string) string {
+		{name: "write", said: tool("write", `{"path":"NAME","content":"one"}`, "")},
+		{name: "write over a folder", said: tool("write", `{"path":"NAME","content":"one"}`, ".")},
+		{name: "read of a folder", said: tool("read", `{"path":"NAME"}`, ".")},
+		{name: "edit of nothing", said: tool("edit", `{"path":"NAME/on.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
+		{name: "edit", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
+		{name: "edit without its text", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
+		{name: "ls", said: tool("ls", `{"path":"."}`, ".")},
+		{name: "ls of a file", said: tool("ls", `{"path":"NAME/in.md"}`, ".")},
+		{name: "ls of nothing", said: tool("ls", `{"path":"NAME"}`, "")},
+		{name: "git in a folder that isn't there", said: git("-C", "lamp/NAME", "status")},
+		{name: "git in none of several folders", said: func(t *testing.T, name string) string {
 			which := &gitWhichWorktreeError{folder: name, clones: []string{name}, repos: []string{"/evs/" + name, "/evs/lantern"}, program: "git", command: "status"}
 			return which.Error() + "; " + (&gitWhichWorktreeError{folders: []string{name}}).Error()
 		}},
-		{"git add of nothing", git("-C", "lamp", "add", "NAME")},
-		{"git rm of nothing", git("-C", "lamp", "rm", "NAME")},
-		{"git mv of nothing", git("-C", "lamp", "mv", "NAME", "b.md")},
-		{"git restore of nothing", git("-C", "lamp", "restore", "NAME")},
-		{"git show of nothing", git("-C", "lamp", "show", "NAME")},
-		{"git clone over a folder", git("clone", "lantern", "else")},
-		{"git clone over a folder with this name", git("clone", "lantern", "else/NAME")},
-		{"git clone over a clone", git("clone", "lantern", "held/NAME")},
-		{"git clone into a folder with this name", git("clone", "lantern", "new/NAME")},
+		{name: "git add of nothing", said: git("-C", "lamp", "add", "NAME")},
+		{name: "git rm of nothing", said: git("-C", "lamp", "rm", "NAME")},
+		{name: "git mv of nothing", said: git("-C", "lamp", "mv", "NAME", "b.md")},
+		{name: "git restore of nothing", said: git("-C", "lamp", "restore", "NAME")},
+		{name: "git show of nothing", said: git("-C", "lamp", "show", "NAME")},
+		{name: "git clone over a folder", said: git("clone", "lantern", "else")},
+		{name: "git clone over a folder with this name", said: git("clone", "lantern", "else/NAME")},
+		{name: "git clone over a clone", said: git("clone", "lantern", "held/NAME")},
+		{name: "git clone into a folder with this name", said: git("clone", "lantern", "new/NAME")},
 	} {
 		// the worlds of a kind end with it
 		if !t.Run(kind.name, func(t *testing.T) {

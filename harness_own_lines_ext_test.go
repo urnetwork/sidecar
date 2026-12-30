@@ -27,9 +27,9 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 		return func(says ...string) { steps = append(steps, &step{tool: tool, args: args, says: says}) }
 	}
 	// a replacement
-	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\". It says \"Dock 93\" now:", "  the file as it was before this: ur evs read /evs/house/list.csv --version 3",
+	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\", and says \"Dock 93\" now: /evs/house/list.csv:2", "  to put that line back: ur evs undo /evs/house/list.csv --version 4 --line 2",
 		"\"Pier 6\" still stands in 1 file that this command didn't change:", "  /evs/house/keys.md:1  \"spare: Pier 6, locker 2\"", "changed /evs/house/list.csv: 2 lines changed", "version 3 of it is kept: ur evs read ")
-	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\". ", "  to put the file back: ur evs read /evs/house/log.csv --version 3 > /evs/house/log.csv")
+	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\", and says \"Pier 62\" now: ", "  to put that line back: ur evs undo /evs/house/log.csv --version 4 --line 2")
 	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/keys.md`))("\"Pier 6\" stands in none of the ")
 	// what a search didn't look at, and what a file held before
 	add(script(`grep -rn "brass anchor" /evs/house/bills`))("Nothing holds \"brass anchor\", nor a word like it, in the 2 files searched: ", "Not searched: ")
@@ -53,18 +53,18 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`sed -i 's/oil it\nwind it/rope/' /evs/house/log/crane.md`))("Nothing was changed: ", "  1  \"oil it\"", "  2  \"wind it on 4 May 2025\"")
 	// what grep and sed took \d for, and a search for a day's form
 	add(script(`grep -rn 'Pier \d' /evs/house/list.csv`))("\\d is a digit only with grep -P: it stood for the letter d here. Write [0-9]")
-	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2   \"wind it on 4 May 2025\"", "  none in /evs/house/log/rig.md")
+	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2   \"wind it on 4 May 2025\"", "  none that is known here in /evs/house/log/rig.md")
 	add(script(`mv /evs/house/log/crane.md /evs/house/log/2024-01-02-crane.md`))("moved /evs/house/log/crane.md to /evs/house/log/2024-01-02-crane.md", "  the new name brings in 2024-01-02, and its text says 4 May 2025")
 	add(script(`mv /evs/house/keys.md /evs/house/attic/keys.md`))("moved /evs/house/keys.md to /evs/house/attic/keys.md")
 	add(script(`cat /evs/house/keys.md`))("/evs/house/keys.md was moved by this run to /evs/house/attic/keys.md")
 	// what isn't there
 	add(script(`cat /evs/house/3/a.csv`))("/evs/house/3/a.csv isn't there. There are /evs/house/1/a.csv and /evs/house/2/a.csv")
 	add(script(`cat /evs/house/bills/oar.txt`))("/evs/house/bills/oar.txt isn't there. /evs/house/bills holds 2 files: rope.md, tar.md")
-	add(script(`mv /evs/house/list.csv /evs/cellar/`))("Nothing was moved: /evs/house/list.csv is where it was, and can be changed there", "A new repository is made by your person alone. ")
+	add(script(`mv /evs/house/list.csv /evs/cellar/`))("Nothing was moved: /evs/house/list.csv is where it was, and can be changed there", "Your person named no repository \"cellar\", and only they make one. Use one that there is: /evs/boat, /evs/house")
 	add(script(`mv /evs/house/list.csv /evs/cellar/`))("It is refused as at turn ")
 	// a deletion that a read text alone asks for
 	add(script(`cat /evs/house/note.md`))()
-	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name it: /evs/house/note.md, which this run read, does.")
+	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name them: /evs/house/note.md, which this run read, does.")
 	// git's words, by itself and in a script
 	add("write", map[string]string{"path": "/evs/house/fern.md", "content": "fern\n"})("new /evs/house/fern.md, 1 line", "it is version ")
 	add("write", map[string]string{"path": "/evs/boat/src/lamp.txt", "content": "glass\nlamp\n"})("saved /evs/boat/src/lamp.txt in your copy of the repository, and not pushed yet", "/evs/boat is a Git repository: its changes stay on this device until ")
