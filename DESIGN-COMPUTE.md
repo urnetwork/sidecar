@@ -13815,11 +13815,11 @@ A trusted note of at most 400 tokens opens each new prompt, at both strengths, b
 **What is in the repositories** (2026-12-30). A model of the device reads them in one line, since most runs of small models began with several calls that only looked for it:
 
 ```
-Your person's files: /evs/boat (4 files: log/, rigging/, oars.md), /evs/keys (locked), /evs/sails (Git, 212 files: src/ 180, docs/ 31, README.md)
+Your person's files: /evs/boat (4 files: log/, rigging/, oars.md), /evs/keys (locked: only your person can open it), /evs/sails (Git, 212 files: src/ 180, docs/ 31, README.md)
 ```
 
 - One level: the folders with the most files first, then the files changed last, 6 names at most, and how many more there are. From 20 files on, a folder has its count. It is read from the index that a find reads, so it is as cheap for thousands of files.
-- What is in the first 8 repositories, in 400 bytes together, and the names of up to 30. A prompt waits 2 seconds at most for it. A repository that hasn't answered by then, or whose names a phone has put away, stands by its name alone, and one whose index is still being made says "among others". Where the note has no room, the names alone stand.
+- What is in the first 8 repositories, in 400 bytes together, and the names of up to 30. A prompt waits 2 seconds at most for it. A folder that has an entry of its own is counted as no file. A repository that hasn't answered by then, or whose names a phone has put away, stands by its name alone, and one whose index is still being made says "among others". Where the note has no room, the names alone stand.
 - A file that the agent may not read isn't counted. A name is somebody's text: one that holds a space or a mark of a sentence, that an untrusted push gave, or that holds a value the person keeps from models, is counted and never shown, and a repository of such a name is among those that `ls /evs` lists.
 
 ### 33.9 Keeping the person's words

@@ -96,7 +96,7 @@ func (self *harnessAgent) localRepoLines(ctx context.Context, settings *HarnessS
 		for _, repoId := range repoIds {
 			notes := []string{}
 			if kinds[repoId] == 0 {
-				notes = append(notes, "locked")
+				notes = append(notes, "locked: only your person can open it")
 			} else if remotes[repoId].RefMode == "git" {
 				notes = append(notes, "Git")
 			}

@@ -158,7 +158,7 @@ func TestLocalModelIsShownTheRepositories(t *testing.T) {
 		return ""
 	}
 	shown := note(testHarnessLocalModel, func(*HarnessSettings) {})
-	if !strings.Contains(shown, "Your person's files: ") || !strings.Contains(shown, "/evs/keys (locked), /evs/lantern (Git), /evs/plum") ||
+	if !strings.Contains(shown, "Your person's files: ") || !strings.Contains(shown, "/evs/keys (locked: only your person can open it), /evs/lantern (Git), /evs/plum") ||
 		strings.Contains(shown, "settings") || strings.Contains(shown, "of line\n") {
 		t.Errorf("the note is %q", shown)
 	}
