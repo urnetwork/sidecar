@@ -35,6 +35,8 @@ type GitRunArgs struct {
 	opened func(repository *GitRepository)
 	// Installed only by the local Harness, never by the command parser.
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
+	// Why files may not be removed now, asked by rm before it removes any. nil asks nobody.
+	removes func(repository *GitRepository, paths []string) error
 	// Told what a clone made, and what it wasn't made for. Installed only by the local Harness.
 	cloned func(cloned *gitCloned)
 	// Told of an add that ended well, with its paths from the worktree's top, none for the whole of it. Installed only by the
@@ -527,6 +529,9 @@ func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {
 		return err
+	}
+	if args.removes != nil {
+		rmArgs.allows = func(paths []string) error { return args.removes(repository, paths) }
 	}
 	removed, err := repository.Rm(ctx, rmArgs)
 	if err != nil {

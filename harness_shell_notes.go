@@ -154,6 +154,8 @@ type harnessShellSeen struct {
 	keptByteCount int64
 	// The older versions of files that it read.
 	olderReads []*harnessOlderRead
+	// What commands of ur gave it to read.
+	texts []*harnessReadText
 	// What was said of its commands, each once, and how much more there was.
 	said          []string
 	moreSaidCount int
@@ -479,6 +481,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	for _, read := range self.seen.reads {
 		self.memory.lookedIn(self.places.Path(read.place.repoId, ""))
 	}
+	self.readTexts()
 	if self.isInVain {
 		// last, since it may take the longest and matters the least
 		notes.near = strings.TrimSpace(notes.near + "\n" + self.notSearched(ctx))

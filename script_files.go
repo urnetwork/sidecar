@@ -203,6 +203,8 @@ type scriptFiles struct {
 	// repository's, nil for none, and makes it.
 	agentCopy func(ctx context.Context, repoId Id) (scriptCopy, error)
 	makeCopy  func(ctx context.Context, repoId Id) error
+	// Why nothing of a save is made now, nil where it may be (harness_held_deletion.go).
+	held func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal
 	// Whether a change is the first of the agent's run in a repository's working copy.
 	firstUnpushed func(repoId Id) bool
 }

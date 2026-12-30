@@ -38,6 +38,11 @@ type harnessRunMemory struct {
 	isPlaceChanged bool
 	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
 	looked map[string]bool
+	// What the run read of files, mail and pages, each as far as it was shown it (harness_held_deletion.go).
+	texts         []*harnessReadText
+	textByteCount int
+	// The files whose deletion waits for the person.
+	heldNames map[string]bool
 	// The turn at hand, nil in a memory of no agent's.
 	turn func() int
 }

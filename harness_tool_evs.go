@@ -1467,6 +1467,11 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err != nil {
 		return nil, err
 	}
+	if call.agent != nil && (plan.remove || len(plan.content) == 0 && plan.base != 0) {
+		if held := call.agent.heldDeletion([]string{plan.file}, nil); held != nil {
+			return nil, refusalSaying(errHarnessDeletionHeld, held.text())
+		}
+	}
 	copied := false
 	defer func() {
 		if err == nil && !copied {

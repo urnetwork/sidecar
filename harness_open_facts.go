@@ -191,7 +191,7 @@ func (self *harnessShellNoter) failed() {
 			// a file of the run's own that didn't get to its person
 			name, until = one.names[1], harnessOpenUntilThere
 		}
-		if !isEvsPlaceText(name) || one.reason == "File exists" {
+		if !isEvsPlaceText(name) || one.reason == "File exists" || until == harnessOpenUntilGone && self.memory.isHeldDeletion(name) {
 			continue
 		}
 		how := one.command

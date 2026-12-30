@@ -614,6 +614,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	result := GitRun(ctx, &GitRunArgs{
 		cloned: func(made *gitCloned) { cloned = made },
 		added:  func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
+		removes: func(repository *GitRepository, paths []string) error {
+			return call.heldGitDeletion(ctx, repository, paths)
+		},
 		observedBranch: func(repository *GitRepository, commit *GitCommitResult, push *GitPushResult) {
 			call.run.noteProgramGit(repository, commit, push)
 			call.wrotePushed(ctx, repository, push)

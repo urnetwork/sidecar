@@ -80,6 +80,8 @@ type HarnessScriptAnswer struct {
 	said string
 	// The older version of a file that it read, nil for none.
 	older *harnessOlderRead
+	// What it gave to read, for a later call that deletes what it speaks of.
+	read *harnessReadText
 }
 
 type HarnessScriptEnd struct {
@@ -175,6 +177,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
+	files.held = func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal {
+		return call.agent.heldSave(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, params)
+	}
 	if !harnessCopyAway(call) {
 		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
 			copied, err := harnessCopyOf(harnessCallContext(ctx, call), self.harness.network, repoId)
@@ -220,6 +225,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 			if answer != nil {
 				seen.noteSaid(answer.said)
 				seen.noteOlder(answer.older)
+				seen.noteText(answer.read)
 			}
 			return answer, err
 		},
@@ -334,6 +340,11 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 	case DaemonMethodScriptSave:
 		in := &ScriptSaveParams{}
 		reply, err = serve(in, func() (any, error) {
+			if self.held != nil {
+				if refusal := self.held(ctx, in); refusal != nil {
+					return &ScriptSaveReply{Refusal: refusal}, nil
+				}
+			}
 			reply, err := self.save(ctx, in)
 			self.seen.noteSave(in, reply)
 			return reply, err
@@ -594,6 +605,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 				answer.Stdout, answer.said = list, strings.TrimSpace(answer.said+"\n"+note)
 			}
 		}
+		answer.read = harnessTextRead(command.name, words[len(prefix):], answer.Stdout, ran.result.Trust != HarnessToolTrusted)
 		if command.tool == HarnessToolEvsHistory {
 			if history := self.historyText(ctx, outer, ran.result.Text); history != "" {
 				answer.Stdout = history + "\n"

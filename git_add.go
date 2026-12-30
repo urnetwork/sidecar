@@ -222,6 +222,8 @@ type GitRmArgs struct {
 	Cached    bool
 	Recursive bool
 	Force     bool
+	// Asked with all that would go, before any does. nil allows it.
+	allows func(paths []string) error
 }
 
 // Removes paths from the index, and from the worktree unless Cached: see the file header's rm row. Answers the paths
@@ -288,6 +290,11 @@ func (self *GitRepository) Rm(ctx context.Context, args *GitRmArgs) ([]string, e
 			if !slices.Contains(removed, entry.Path) {
 				removed = append(removed, entry.Path)
 			}
+		}
+	}
+	if args.allows != nil {
+		if err := args.allows(removed); err != nil {
+			return nil, err
 		}
 	}
 	for _, name := range removed {

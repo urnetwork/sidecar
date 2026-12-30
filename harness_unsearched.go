@@ -139,14 +139,14 @@ func (self *harnessAgent) mailbox(ctx context.Context, timeout time.Duration) (b
 	return box, true
 }
 
-// The names of a repository's files, up to a bound. nil where they aren't known.
-func (self *harnessQuietLook) allNames(ctx context.Context, places *EvsPlaces, repoId Id, most int) (names []string, isMore bool) {
+// The names of a folder's files, and of those of the folders in it, up to a bound. nil where they aren't known.
+func (self *harnessQuietLook) allNames(ctx context.Context, places *EvsPlaces, in harnessShellPlace, most int) (names []string, isMore bool) {
 	names = []string{}
-	folders := []string{""}
+	folders := []string{in.path}
 	for len(folders) != 0 {
 		folder := folders[0]
 		folders = folders[1:]
-		held := self.names(ctx, harnessShellPlace{repoId: repoId, path: folder})
+		held := self.names(ctx, harnessShellPlace{repoId: in.repoId, path: folder})
 		if held == nil || ctx.Err() != nil {
 			return nil, false
 		}
@@ -158,7 +158,7 @@ func (self *harnessQuietLook) allNames(ctx context.Context, places *EvsPlaces, r
 				}
 				continue
 			}
-			if names = append(names, places.File(EvsPlace{RepoId: repoId, Path: child})); most <= len(names) {
+			if names = append(names, places.File(EvsPlace{RepoId: in.repoId, Path: child})); most <= len(names) {
 				return names, true
 			}
 		}
@@ -197,7 +197,7 @@ func (self *harnessShellNoter) notSearched(ctx context.Context) string {
 	}
 	for _, repoId := range repoIds {
 		root, count := self.places.Path(repoId, ""), len(said)
-		names, isMore := self.look.allNames(ctx, self.places, repoId, settings.InsideCount)
+		names, isMore := self.look.allNames(ctx, self.places, harnessShellPlace{repoId: repoId}, settings.InsideCount)
 		left := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return looked[name] })
 		isTouched := len(left) < len(names) || slices.ContainsFunc(folders, func(folder string) bool { return strings.HasPrefix(folder+"/", root+"/") })
 		switch {
