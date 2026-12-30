@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/internal/fileevents"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -60,7 +59,12 @@ func TestUrFileFolderNativeReplay(t *testing.T) {
 	stop()
 	checkpoint()()
 	data, ok := store.Contents("watch-cursor")
-	var cursor fileevents.Cursor
+	// as fileevents.Cursor is saved. The type itself stays out of reach: at a release sidecar's path ends in /vN and cli's
+	// doesn't, so cli may not import what is internal there.
+	var cursor struct {
+		Volume [16]byte
+		Event  uint64
+	}
 	if !ok || json.Unmarshal(data, &cursor) != nil || cursor.Volume == ([16]byte{}) || cursor.Event == 0 {
 		t.Fatal("no saved volume and event")
 	}
