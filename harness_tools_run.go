@@ -356,6 +356,9 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 			if issue == "" {
 				return nil
 			}
+			if spec.Name == HarnessToolAskPerson && !harnessWithdraws(call.Arguments) {
+				issue = harnessQuestionNotAsked + ". " + issue
+			}
 			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn,
 				refused: HarnessRefusedCallArguments, leaveOut: leaveOut}
 		}

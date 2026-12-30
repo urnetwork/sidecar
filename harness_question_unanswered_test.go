@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,51 @@ func TestThreadOfAQuestionThatTimesOutStaysOpen(t *testing.T) {
 	world.harness.threads.questionAnswered(t.Context(), world.card, world.card.unanswered(world.clock.Now(), HarnessQuestionTimeout))
 	if threads := world.counted(t); len(threads) != 1 || threads[0].Id != world.thread.Id {
 		t.Errorf("the open threads are %+v", threads)
+	}
+}
+
+// SKL-19. Every question that is refused begins by saying that it wasn't asked, for its limit, for its arguments and for
+// what the tool itself finds. Those that nobody was there for take none of the limit from the person who comes later.
+func TestHarnessRefusedQuestionSaysThatItWasNotAsked(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	records := func(attended ...bool) []harnessQuestionRecord {
+		held := []harnessQuestionRecord{}
+		for _, there := range attended {
+			held = append(held, harnessQuestionRecord{Request: HarnessQuestionRequest{Attended: there}})
+		}
+		return held
+	}
+	turn := harnessQuestionTurn{strength: HarnessStrengthStrong}
+	for _, test := range []struct {
+		records  []harnessQuestionRecord
+		attended bool
+		want     string
+	}{
+		{records: records(false, false)},
+		{records: records(false, false, false), want: "this run has asked 3, and nobody was there. Go on with the rest, and say what is open in your last message."},
+		{records: records(false, false, false), attended: true},
+		{records: records(true, false, true, false), attended: true},
+		{records: records(false, true, true, true), attended: true, want: "this run has asked 3 already. Go on"},
+		{records: records(true, true, false), want: "this run has asked 3 already. Go on"},
+	} {
+		err := turn.limited(settings, test.records, test.attended)
+		if (err == nil) != (test.want == "") || err != nil && (!errors.Is(err, ErrHarnessQuestionCap) || !strings.HasPrefix(err.Error(), harnessQuestionNotAsked+": "+test.want)) {
+			t.Errorf("%d questions, attended %t: %v", len(test.records), test.attended, err)
+		}
+	}
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world.router.script(harnessToolsCall([3]string{"unread", HarnessToolAskPerson, `{"questions":"Which boat?"}`}),
+		harnessToolsCall([3]string{"broken", HarnessToolAskPerson, strings.Replace(testHarnessAskDeletion, `"label":"Keep it"`, `"label":"Delete it"`, 1)}),
+		harnessToolsCall([3]string{"back", HarnessToolAskPerson, `{"withdraw":3,"why":"settled"}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent(t, nil), "File the new receipts.")
+	requests := world.router.made()
+	last := requests[len(requests)-1]
+	for _, id := range []string{"unread", "broken"} {
+		if text := testHarnessAskToolText(t, last, id); !strings.HasPrefix(text, harnessQuestionNotAsked) {
+			t.Errorf("%s reads %q", id, text)
+		}
+	}
+	if text := testHarnessAskToolText(t, last, "back"); strings.Contains(text, harnessQuestionNotAsked) {
+		t.Errorf("a question that is taken back reads %q", text)
 	}
 }

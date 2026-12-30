@@ -37,7 +37,9 @@ const (
 	// back to it, for its person's yes, and deleted a folder of theirs.
 	harnessQuestionNoAnswer = "Nobody is there to answer. Nothing was decided, and none of your options was chosen. " +
 		"Do what your person's own message asks. Whatever goes beyond it and can't be undone, or deletes, overwrites, sends, " +
-		"publishes, pays, shares or gives rights, stays undone: leave it, go on with the rest, and name the open question in your final message."
+		"publishes, pays, shares or gives rights, stays undone: leave it, go on with the rest, and name the open question in your last message."
+	// How every refused question begins, so that no model takes one for asked.
+	harnessQuestionNotAsked     = "Not asked, so your person has no question from you"
 	harnessQuestionStartsPrompt = "sidecarQuestionStartsPrompt"
 	// agent_end's member naming the questions that nobody answered.
 	harnessQuestionUnansweredMember = "unanswered"
@@ -47,7 +49,7 @@ var (
 	ErrHarnessQuestionInvalid    = errors.New("invalid questions")
 	ErrHarnessQuestionAnswer     = errors.New("the answer does not fit the questions")
 	ErrHarnessQuestionNotPending = errors.New("the question is no longer waiting for an answer")
-	ErrHarnessQuestionCap        = errors.New("question limit reached for this prompt: ask in your final message instead")
+	ErrHarnessQuestionCap        = errors.New(harnessQuestionNotAsked)
 )
 
 // A plain-text choice supplied by the run. The view adds Other.
@@ -479,6 +481,29 @@ func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
 		return settings.QuestionWeakCallCount
 	}
 	return settings.QuestionStrongCallCount
+}
+
+// Why a prompt with these questions asks no more, nil where it may. Those that nobody was there for are no part of the
+// limit once somebody is, who never saw them. While nobody is, every one of them is.
+func (self harnessQuestionTurn) limited(settings *HarnessSettings, records []harnessQuestionRecord, attended bool) error {
+	unattended := 0
+	for i := range records {
+		if !records[i].Request.Attended {
+			unattended += 1
+		}
+	}
+	asked := len(records)
+	if attended {
+		asked -= unattended
+	}
+	if asked < self.limit(settings) {
+		return nil
+	}
+	already := " already"
+	if !attended && unattended == asked {
+		already = ", and nobody was there"
+	}
+	return refusalSaying(ErrHarnessQuestionCap, fmt.Sprintf("%s: this run has asked %d%s. Go on with the rest, and say what is open in your last message.", harnessQuestionNotAsked, asked, already))
 }
 
 // How long the question waits for the person, zero for no limit: as its program says, else as this device does.

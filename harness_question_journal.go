@@ -357,9 +357,9 @@ func newHarnessQuestionJournal(openRuns HarnessOpenRuns, settings *HarnessSettin
 }
 
 // The most calls one prompt document holds: the larger of the two strengths' caps, so a prompt
-// asked at either strength reads back.
+// asked at either strength reads back, once for those that nobody was there for and once for the person who came later.
 func (self *harnessQuestionJournal) recordCount() int {
-	return max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
+	return 2 * max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
 }
 
 // The most bytes one prompt document takes, written or read.
@@ -549,14 +549,15 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 		}
 	}
 	if record == nil {
-		if len(prompt.Records) >= turn.limit(self.harness.settings) {
-			return nil, nil, ErrHarnessQuestionCap
+		attended := call.Attached() || 0 < turn.waits
+		if err := turn.limited(self.harness.settings, prompt.Records, attended); err != nil {
+			return nil, nil, err
 		}
 		now := self.harness.clock.Now().UTC()
 		record = &harnessQuestionRecord{Turn: identity, TurnCount: turn.turnCount, CallId: call.ToolCallId(),
 			Request: HarnessQuestionRequest{
 				Id: NewId(), AgentId: call.AgentId(), RunId: runId, Questions: questions,
-				AskedAt: now, Attended: call.Attached() || 0 < turn.waits, Tainted: call.Run().Tainted(),
+				AskedAt: now, Attended: attended, Tainted: call.Run().Tainted(),
 			},
 		}
 		if !record.Request.Attended {

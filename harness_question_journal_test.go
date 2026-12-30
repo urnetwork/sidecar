@@ -1843,7 +1843,7 @@ func TestHarnessAskPersonCallIdFollowsItsBound(t *testing.T) {
 		case HarnessEventToolExecutionEnd:
 			var callId string
 			event.Decode("toolCallId", &callId)
-			refused[callId] = strings.Contains(string(event.Field("result")), ErrHarnessQuestionInvalid.Error())
+			refused[callId] = strings.Contains(string(event.Field("result")), harnessQuestionNotAsked)
 		}
 	}
 	if questions != 1 || len(refused) != 2 || !refused["ask-past-the-bound"] || refused["ask-within"] {

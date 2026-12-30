@@ -13693,7 +13693,7 @@ alone     in a run no one attends, a scheduled run or a program's run with no pe
           recommended, the answer is the same and names no choice: "Nobody is there to answer. Nothing was
           decided, and none of your options was chosen. Do what your person's own message asks. Whatever goes
           beyond it and can't be undone, or deletes, overwrites, sends, publishes, pays, shares or gives
-          rights, stays undone: leave it, go on with the rest, and name the open question in your final
+          rights, stays undone: leave it, go on with the rest, and name the open question in your last
           message." The record says that nobody answered, and the run's result lists each question as "Nobody
           answered, so nothing was decided: <question>" beside its check (§31.7); an attended run's
           question that waits past its program's question timeout, none by default, does the same, and its
@@ -13701,7 +13701,12 @@ alone     in a run no one attends, a scheduled run or a program's run with no pe
           task or environment it reports with report_problem instead, an open thread the person sees
           (§42.15)
 cap       3 calls a prompt in a strong harness and 5 in a weak harness, unless the bench sets others (33.12); past the cap,
-          "ask in your final message instead"
+          "Not asked, so your person has no question from you: this run has asked 3 already. Go on with the
+          rest, and say what is open in your last message.", or "asked 3, and nobody was there". Those that
+          nobody was there for take none of the cap from a person who comes later, and while nobody is there
+          they all count
+refused   every question that isn't asked, for the cap, its arguments or its texts, begins "Not asked, so your
+          person has no question from you", since a model waited for the answer to one
 answer    {answers: [{question, choices or other}]}: the person's own words, trusted; the record keeps the call
           and its answer (§24.4)
 taint     an answer adds no taint; in a tainted run the question and its options are the run's own text, shown
