@@ -577,17 +577,16 @@ func openStorageWholePush(ctx context.Context, sidecar *Sidecar, source StorageS
 	if push.service = component.Service(); push.service == nil || push.service.networkId != identity.NetworkId {
 		return nil, ErrStorageStoreUnreachable
 	}
-	follower := sidecar.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrStorageRefused
+	client, err := sidecar.storageMoveFollows()
+	if err != nil {
+		return nil, err
 	}
-	if err := follower.Client().CatchUp(ctx); err != nil && !configLogMoved(err) {
+	if err := client.CatchUp(ctx); err != nil && !configLogMoved(err) {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if _, err := sidecar.storageWholeSourceState(source); err != nil {
 		return nil, err
 	}
-	var err error
 	if push.from, err = sidecar.storageMigrationClient(ctx, source); err != nil {
 		return nil, err
 	}
@@ -855,11 +854,11 @@ func (self *Sidecar) followPushedStore(ctx context.Context, destination StorageS
 	if uses() {
 		return nil
 	}
-	follower := self.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return errors.Join(errStorageMigrateRetryPending, ErrStorageRefused)
+	client, err := self.storageMoveFollows()
+	if err != nil {
+		return err
 	}
-	if err := follower.Client().CatchUp(ctx); err != nil && !configLogMoved(err) {
+	if err := client.CatchUp(ctx); err != nil && !configLogMoved(err) {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	self.leaveHeldStore(ctx)
