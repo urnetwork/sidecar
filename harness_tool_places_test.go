@@ -168,7 +168,7 @@ func TestWhatOneHarnessToolAnswersTheOthersTake(t *testing.T) {
 				// the address was understood, and a folder isn't what a deletion takes
 				continue
 			}
-			for _, refused := range []string{"outside the workspace", "/evs is your person's network", "no repository has this name", "more than one repository",
+			for _, refused := range []string{"outside the workspace", "/evs is your person's network", "no repository has the name", "more than one repository",
 				"which repository?", "names two places", "name two places", "path is names joined", "address is another network's", "Arguments ", "the arguments do not read", " takes "} {
 				if strings.Contains(text, refused) {
 					t.Errorf("%s, which a tool answered, is refused: %s", id, text)

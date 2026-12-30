@@ -41,7 +41,7 @@ func TestEvsToolsTakeEveryNameOfAPlace(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"visits.md": "/evs/<repository>/<path>", "/evs/zebra/visits.md": "no repository has this name", "ur://fig-home/family/visits.md": "ur://" + network + "/",
+		"visits.md": "/evs/<repository>/<path>", "/evs/zebra/visits.md": `no repository has the name or id "zebra"`, "ur://fig-home/family/visits.md": "ur://" + network + "/",
 		"/evs/mail/visits.md": "mail_read",
 	} {
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"path": path}), McpCodeInvalidArguments, want)

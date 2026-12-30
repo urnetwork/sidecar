@@ -9,6 +9,7 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -63,13 +64,7 @@ func (self *EvsPlaces) Explained(err error, repo string, path string) error {
 			return refusalSaying(ErrEvsPlaceRepo, "which repository? Give the path as /evs/<repository>/<path>: there "+evsAre(repos))
 		}
 	case errors.Is(err, ErrRepoNameUnknown):
-		repos := self.readable()
-		if nearest := harnessNearestNames(evsRepoGiven(repo, path), repos); 0 < len(nearest) {
-			return refusalSaying(ErrRepoNameUnknown, "no repository has this name or id: the nearest "+evsAre(nearest))
-		}
-		if 0 < len(repos) {
-			return refusalSaying(ErrRepoNameUnknown, "no repository has this name or id: there "+evsAre(repos))
-		}
+		return self.unknownRepo(evsRepoGiven(repo, path))
 	case errors.Is(err, ErrRepoNameShared):
 		given, ids := evsRepoGiven(repo, path), []string{}
 		called, calledErr := self.called()
@@ -88,6 +83,23 @@ func (self *EvsPlaces) Explained(err error, repo string, path string) error {
 		}
 	}
 	return err
+}
+
+// The most of a name that a refusal repeats.
+const evsRepoGivenCharCount = 80
+
+// given names no repository. It says what it looked for, since a call may be read otherwise than it was meant.
+func (self *EvsPlaces) unknownRepo(given string) error {
+	text, repos := ErrRepoNameUnknown.Error(), self.readable()
+	if given != "" {
+		text = "no repository has the name or id " + strconv.Quote(threadTextCut(given, evsRepoGivenCharCount))
+	}
+	if nearest := harnessNearestNames(given, repos); 0 < len(nearest) {
+		text += ": the nearest " + evsAre(nearest)
+	} else if 0 < len(repos) {
+		text += ": there " + evsAre(repos)
+	}
+	return refusalSaying(ErrRepoNameUnknown, text)
 }
 
 // names as a sentence ends with them: `is "club"`, `are "club" and "family"`.

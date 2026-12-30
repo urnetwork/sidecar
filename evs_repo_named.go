@@ -532,7 +532,7 @@ func (self *EvsPlaces) RepoId(text string) (Id, error) {
 		return Id{}, err
 	}
 	if place.RepoId == (Id{}) || place.Path != "" || place.Ref != "" {
-		return Id{}, self.Explained(ErrRepoNameUnknown, text, "")
+		return Id{}, self.unknownRepo(text)
 	}
 	return place.RepoId, nil
 }

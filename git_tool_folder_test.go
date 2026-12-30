@@ -106,7 +106,7 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 		{folder: "/evs/lantern/src", words: "fatal: cannot change to '/evs/lantern/src': No such file or directory"},
 		{folder: "/evs/lantern@draft", sentinel: errGitToolRef, words: "git switch"},
 		{folder: "/evs", sentinel: errGitToolWhichWorktree, words: "fatal: not a git repository. Your clone is /tmp/lamp, and your person's Git repository is /evs/lantern: git -C /tmp/lamp commit -m Initial"},
-		{folder: "/evs/zebra", sentinel: ErrRepoNameUnknown, words: "no repository has this name or id"},
+		{folder: "/evs/zebra", sentinel: ErrRepoNameUnknown, words: `no repository has the name or id "zebra": there are`},
 	} {
 		text, err := world.answer(one.folder, "commit", "-m", "Initial")
 		if err == nil || one.sentinel != nil && !errors.Is(err, one.sentinel) || !strings.Contains(err.Error(), one.words) {

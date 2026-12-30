@@ -26,9 +26,9 @@ func TestEvsToolsAnswerWithWhatThereIs(t *testing.T) {
 		refusal          error
 	}{
 		{name: HarnessToolEvsList, args: `{"path":"/","repo":"ur"}`, refusal: ErrRepoNameUnknown,
-			want: `no repository has this name or id: there are "club" and "family"`},
+			want: `no repository has the name or id "ur": there are "club" and "family"`},
 		{name: HarnessToolEvsRead, args: `{"path":"/evs/famly/visits.md"}`, refusal: ErrRepoNameUnknown,
-			want: `no repository has this name or id: the nearest is "family"`},
+			want: `no repository has the name or id "famly": the nearest is "family"`},
 		{name: HarnessToolEvsRead, args: `{"path":"visits.md"}`, refusal: ErrEvsPlaceRepo,
 			want: `which repository? Give the path as /evs/<repository>/<path>: there are "club" and "family"`},
 		{name: HarnessToolEvsRead, args: `{"path":"2026/payments","repo":"club"}`, refusal: errHarnessEvsAbsent,
