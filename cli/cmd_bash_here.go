@@ -117,7 +117,18 @@ type urScriptPlace struct {
 // Runs a script's text.
 func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
 	session, args := self.scriptArgs(place)
+	// a script is an agent's or a person's from its start to its end
+	sign, isReadFirst := self.agentSign(ctx), false
+	if sign != "" {
+		args.ReadsFirst = func(text string) {
+			args.Say(text)
+			isReadFirst = true
+		}
+	}
 	status, err := urbash.Run(ctx, args, script)
+	if isReadFirst {
+		fmt.Fprintf(self.stderr, "bash: a command reads the file that it writes here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", sign)
+	}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))
 	} else if err != nil && ctx.Err() == nil {
@@ -164,6 +175,15 @@ func (self *urCli) callForScript(ctx context.Context, method string, params any,
 		return &urPlainError{err: err}
 	}
 	return nil
+}
+
+// By what this command is an agent's, "" for a person's (agent_mark.go).
+func (self *urCli) agentSign(ctx context.Context) string {
+	processes := self.settings.ScriptProcesses
+	if processes == nil {
+		processes = sidecar.SystemProcessTable()
+	}
+	return sidecar.AgentSignOf(ctx, self.getenv, processes, self.pid)
 }
 
 // Under <state>/log, the last fault of ur bash itself at this computer's terminals.

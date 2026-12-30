@@ -214,6 +214,34 @@ func TestUrBashHere(t *testing.T) {
 	}
 }
 
+// SHL-24. A script that an agent started reads the file that a command writes, and says by which sign it went. A person's finds
+// it emptied, as in bash, and is told why.
+func TestUrBashReadsAFileFirstForAnAgent(t *testing.T) {
+	const script = "printf 'oar\\nnet\\n' > /tmp/a; sort /tmp/a > /tmp/a; cat /tmp/a"
+	for _, one := range []struct {
+		mark   string
+		stdout string
+		stderr string
+	}{
+		{stderr: "bash: /tmp/a was emptied before sort read it, since > empties its file first: write to another file, then mv that one over it\n"},
+		{mark: "CODEX_THREAD_ID", stdout: "net\noar\n", stderr: "bash: read /tmp/a before writing it\nbash: a command reads the file that it writes here, since CODEX_THREAD_ID is set, so an agent " +
+			"started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself\n"},
+	} {
+		_, socketPath := startTestScriptDaemon(t)
+		cli, stdout, stderr := newTestUrCli(socketPath)
+		cli.settings.ScriptTemporary = t.TempDir()
+		cli.getenv = func(name string) string {
+			if name == one.mark {
+				return "1"
+			}
+			return ""
+		}
+		if code := cli.main(t.Context(), []string{"ur", "bash", script}); code != 0 || stdout.String() != one.stdout || stderr.String() != one.stderr {
+			t.Errorf("%q: exit %d, %q\n%s", one.mark, code, stdout, stderr)
+		}
+	}
+}
+
 // git works in a repository's folder: the first change or git command makes it a working copy, whose changes stay there
 // until git pushes them. A folder that saves each change says so of a commit, and shows its history.
 func TestUrBashGitInAFolder(t *testing.T) {

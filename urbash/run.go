@@ -38,6 +38,8 @@ type Args struct {
 	Watch bash.Watch
 	// Hears what we say of its commands beside their own words, nil for nobody.
 	Say func(text string)
+	// Set for an agent's session alone, whose commands read a file before they write it. See bash.Args.
+	ReadsFirst func(text string)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
 	// The person's name in the network and the device's, for whoami and hostname.
@@ -170,7 +172,7 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 	}
 	return evsFiles, begin, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, self.Now),
-		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, Zone: self.Zone,
+		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, ReadsFirst: self.ReadsFirst, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, Zone: self.Zone,
 		Stdin: self.Stdin, Stdout: self.Stdout, Stderr: stderr, Builtins: self.Builtins, Columns: self.Columns, Crashed: self.Crashed,
 	}, nil
 }

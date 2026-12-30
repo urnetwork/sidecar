@@ -166,6 +166,25 @@ func agentAbove(ctx context.Context, ancestors []*ProcessInfo) bool {
 	return false
 }
 
+// By what this process, pid with its environment, is an agent's, in words for a message, "" for a person's and where its
+// ancestry does not read. For what a command does more carefully for an agent (harness_whole_numbers.go), never for what one
+// may do: there a doubt counts as an agent.
+func AgentSignOf(ctx context.Context, getenv func(name string) string, table ProcessTable, pid int) string {
+	if mark := AgentMarkOf(getenv); mark != "" {
+		return agentSignText(mark, "")
+	}
+	ancestors, err := toldProcessAncestors(ctx, table, pid, daemonCallerAncestorDepthCount)
+	if err != nil {
+		return ""
+	}
+	for _, ancestor := range ancestors {
+		if text := agentSignText(ancestor.Mark, agentProgramOf(processBaseName(ancestor.Name))); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 // Whether a harness's program or mark tells that pid is an agent's, where no run file can: also where its ancestry does
 // not read.
 func agentAboveOn(ctx context.Context, table ProcessTable, ingest *SidecarIngestSettings, pid int) bool {

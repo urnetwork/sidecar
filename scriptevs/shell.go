@@ -97,8 +97,13 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			return Interfaces(view, nil), nil
 		}
 	}
+	say := func(text string) {
+		if script.Say != nil {
+			script.Say(text)
+		}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Folders: folders,
+		Watch: watch, Say: script.Say, ReadsFirst: say, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
@@ -108,11 +113,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say: func(text string) {
-				if script.Say != nil {
-					script.Say(text)
-				}
-			},
+			Say: say,
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},

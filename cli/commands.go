@@ -102,6 +102,8 @@ type urSettings struct {
 	ScriptEnvironment map[string]string
 	ScriptZone        *time.Location
 	ScriptClock       sidecar.Clock
+	// Where such a script reads whether an agent started it, nil for the computer's processes.
+	ScriptProcesses sidecar.ProcessTable
 	// How long a relay, a control call or an app's start waits for a daemon it spawned to answer: 20 s, past a cold
 	// start's keychain and Argon2id run on a slow host and past DaemonSettleTimeout.
 	SpawnWaitTimeout time.Duration

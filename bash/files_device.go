@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ import (
 type deviceFiles struct {
 	Files
 	pipes *substitutionPipes
+	uses  *fileUses
+	// The command that has them, nil for the shell itself.
+	call *Call
 }
 
 // The pipes of a run's process substitutions by their names, for all of its commands.
@@ -50,17 +54,18 @@ func (self *substitutionPipes) begin(pipe *substitutionPipe, statement context.C
 	context.AfterFunc(statement, func() { _ = pipe.consumer().Close() })
 }
 
-func newDeviceFiles(files Files) *deviceFiles {
-	return &deviceFiles{Files: files, pipes: &substitutionPipes{namePipes: map[string]*substitutionPipe{}}}
+func newDeviceFiles(files Files, readsFirst func(text string)) *deviceFiles {
+	return &deviceFiles{Files: files, pipes: &substitutionPipes{namePipes: map[string]*substitutionPipe{}}, uses: &fileUses{readsFirst: readsFirst, nameReadings: map[string]*reading{}}}
 }
 
 // The files as one command sees them, and what saves its changes once it has ended.
-func (self *deviceFiles) forCommand() (files *deviceFiles, save func(ctx context.Context) error) {
+func (self *deviceFiles) forCommand(call *Call) (files *deviceFiles, save func(ctx context.Context) error) {
+	files = &deviceFiles{Files: self.Files, pipes: self.pipes, uses: self.uses, call: call}
 	if inner, ok := self.Files.(CommandFiles); ok {
-		seen, save := inner.ForCommand()
-		return &deviceFiles{Files: seen, pipes: self.pipes}, save
+		files.Files, save = inner.ForCommand()
+		return files, save
 	}
-	return self, func(context.Context) error { return nil }
+	return files, func(context.Context) error { return nil }
 }
 
 const deviceFolder = "/dev"
@@ -104,7 +109,11 @@ func (deviceFile) Close() error                   { return nil }
 func (self *deviceFiles) Open(ctx context.Context, name string, flag int) (File, error) {
 	device, ok := strings.CutPrefix(name, deviceFolder+"/")
 	if !ok {
-		return self.Files.Open(ctx, name, flag)
+		file, err := self.Files.Open(ctx, name, flag)
+		if err == nil {
+			self.uses.note(name, flag&(os.O_WRONLY|os.O_RDWR) != 0, self.call)
+		}
+		return file, err
 	}
 	if read := nameDevices[device]; read != nil {
 		return deviceFile{Reader: &deviceReader{ctx: ctx, reader: read()}}, nil
@@ -162,7 +171,20 @@ func (self *deviceFiles) Remove(ctx context.Context, name string) error {
 	if name == deviceFolder || strings.HasPrefix(name, deviceFolder+"/") {
 		return pathError("remove", name, fs.ErrPermission)
 	}
-	return self.Files.Remove(ctx, name)
+	err := self.Files.Remove(ctx, name)
+	if err == nil {
+		self.uses.note(name, true, self.call)
+	}
+	return err
+}
+
+func (self *deviceFiles) Rename(ctx context.Context, from string, to string) error {
+	err := self.Files.Rename(ctx, from, to)
+	if err == nil {
+		self.uses.note(from, true, self.call)
+		self.uses.note(to, true, self.call)
+	}
+	return err
 }
 
 // The files as a disk's, or nil for a device.
