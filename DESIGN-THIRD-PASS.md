@@ -1244,7 +1244,7 @@ text       head tail wc sort uniq cut paste join comm tr nl tac rev fold fmt pr 
            shuf tsort ptx strings od xxd hexdump
 search     grep egrep fgrep rg find xargs which
 edit       sed awk diff cmp patch tee
-numbers    seq factor expr bc numfmt jq
+numbers    seq factor expr bc numfmt jq calc
 check      md5sum sha1sum sha224sum sha256sum sha384sum sha512sum b2sum cksum sum base32 base64 basenc
 packed     tar gzip gunzip zcat zip unzip
 the rest   date cal sleep timeout env printenv yes true false test printf echo whoami id hostname uname

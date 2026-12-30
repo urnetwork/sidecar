@@ -117,7 +117,7 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
-		Commands: session.commands(), Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
 		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
 	if err != nil && ctx.Err() == nil {
