@@ -188,7 +188,7 @@ func (self *harnessCopy) Remove(name string) error {
 
 // Makes the change of an evs_write or an evs_delete in the working copy that the run has of the repository, false where it
 // has none.
-func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork) (bool, error) {
+func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, look *harnessQuietLook) (bool, error) {
 	copied, err := harnessCopyOf(ctx, network, self.repoId)
 	if err != nil || copied == nil {
 		return false, err
@@ -212,7 +212,12 @@ func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesi
 		return false, errHarnessPlaceFolder
 	case self.remove && err != nil:
 		return false, harnessCopyError(err)
-	case self.remove:
+	}
+	self.standing = &harnessCopyStanding{isThere: err == nil}
+	if err == nil && !self.remove {
+		self.standing.read, _ = look.readCopy(withEvsContentGuard(ctx, look.guard), harnessShellPlace{repoId: self.repoId, path: self.path})
+	}
+	if self.remove {
 		if err := copied.Remove(self.path); err != nil {
 			return false, harnessCopyError(err)
 		}
@@ -220,6 +225,12 @@ func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesi
 		return true, nil
 	}
 	return true, copied.WriteFile(self.path, self.content)
+}
+
+// A file of a working copy before a change: whether it was there, and what it held where that may be shown.
+type harnessCopyStanding struct {
+	isThere bool
+	read    *harnessShellRead
 }
 
 // The repository's calls as ctx's call reads them: its files as the call's working copy has them, where there is one.

@@ -36,7 +36,7 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 			says: []string{"clean\n[sidecar] Nothing was added: README.md is as it was."}},
 		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
 		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
-			says: []string{"1\n[sidecar] The place held another number", "\n  to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv\n"}},
+			says: []string{"1\n[sidecar] changed 1 file, 1 line\n[sidecar] The place held another number", "\n  to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv\n"}},
 		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
 		// a repository that nobody made takes no file, and says so with a / at its end too
 		{script: `mv /evs/house/list.csv /evs/attic/`, version: 5, fails: true, says: []string{"mv: cannot move '/evs/house/list.csv' to '/evs/attic/': there is no repository \"attic\". There are 2: boat, house\n",

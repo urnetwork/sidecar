@@ -222,11 +222,13 @@ func (self *copier) checkOld(ctx context.Context, both *pair) (ok bool, goesOn b
 		}
 	}
 	if self.update && !info.IsDir() && !old.ModTime().Before(info.ModTime()) {
+		call.kept(to, "is there already, and no older")
 		return true, false
 	}
 	if !info.IsDir() || self.moves {
 		switch self.existing {
 		case existingSkip:
+			call.kept(to, "is there already")
 			return true, false
 		case existingFail:
 			call.Fail("not replacing %s", call.quoteFile(to))

@@ -1,10 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// What a call changed, said in one form by every tool that changes files (DESIGN-COMPUTE §31.5; CO-267, CO-269): ur_bash
-// (harness_shell_notes.go), edit, write, evs_write and evs_delete.
+// What a call changed, said in one form by every tool that changes files (DESIGN-COMPUTE §31.5; CO-267, CO-269, CO-280):
+// ur_bash (harness_shell_notes.go), edit, write, evs_write, evs_delete and git (git_changed.go). The first line counts, and
+// that of a single file is its own:
 //
-//	4 files: 1 changed, 1 new, 1 moved, 1 deleted; 2 more were read and stay as they were
-//	What stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
+//	changed 1 file, 1 line; new 1 file, 3 lines; moved 1 file; deleted 1 file; 2 more were read and stay as they were
+//	what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 //	changed /evs/shed/list.csv: 1 line changed (columns who,place)
 //	  2 - "Oren,the mill"
 //	  2 + "Oren,the barn"
@@ -13,6 +14,9 @@
 //	/evs/attic now holds 2 files: a.md, b.md
 //	deleted /evs/shed/old/c.md
 //	the folder /evs/shed/old is gone with it
+//	made the folder /evs/shed/new. It is empty: it is there for this session, and stays once a file is in it
+//
+// A call that was to change something and changed nothing says that first, and why (harness_change_heard.go).
 //
 // What is odd stands before the lines: what a table has that a table seldom means to have, and a line that has nothing left
 // on it or is the same as the next one. Blank lines count only where nothing else changed. Files that were saved as they
@@ -98,12 +102,30 @@ type harnessChange struct {
 	isGiven func(line string) bool
 	// It holds what it held.
 	isSame bool
+	// What was changed where it isn't what a file holds: harnessAskedFolder, harnessAskedLink, harnessAskedMode or
+	// harnessAskedTime. "" for that.
+	kind string
+	// The mode that it was given, or where the link leads, as the line says it.
+	how string
+	// A folder that nothing is in, which EVS doesn't keep.
+	isEmpty bool
+
+	comparedLines *harnessCompared
+}
+
+// The change as its lines are counted, nil where they aren't known.
+func (self *harnessChange) compared() *harnessCompared {
+	if self.comparedLines == nil && self.before != nil && self.after != nil && utf8.ValidString(*self.before) && utf8.ValidString(*self.after) {
+		self.comparedLines = harnessCompare(*self.before, *self.after)
+	}
+	return self.comparedLines
 }
 
 // The change as it may be shown, with its texts as check gives them.
 func (self *harnessChange) checked(check func(text string) string) *harnessChange {
 	checked := *self
 	checked.path, checked.movedTo, checked.origin = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo), HarnessSanitizeLine(self.origin)
+	checked.how, checked.comparedLines = HarnessSanitizeLine(self.how), nil
 	checked.isSame = self.before != nil && self.after != nil && *self.before == *self.after
 	checked.sources = []*harnessRememberedTable{}
 	for _, source := range self.sources {
@@ -126,6 +148,11 @@ func (self *harnessChange) checked(check func(text string) string) *harnessChang
 // The lines of what a call changed, "" for nothing. readCount is how many more files it read, and check the live check of a
 // whole text.
 func harnessChangedText(changes []*harnessChange, readCount int, settings *HarnessNoteSettings, check func(text string) string) string {
+	return harnessChangedTextWith(nil, changes, readCount, settings, check)
+}
+
+// As harnessChangedText, with what else is to be known of the changes right behind the line that counts them.
+func harnessChangedTextWith(notes []string, changes []*harnessChange, readCount int, settings *HarnessNoteSettings, check func(text string) string) string {
 	shown := []*harnessChange{}
 	for _, change := range changes {
 		shown = append(shown, change.checked(check))
@@ -143,16 +170,25 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 	}
 	groups := harnessChangeGroups(changes, settings)
 	kept := harnessKeptLine(changes, 1 < len(groups))
-	if 1 < len(groups) {
+	if 1 < len(groups) || len(groups) != 0 && len(notes) != 0 {
 		head := harnessChangedCounts(changes)
-		if 0 < readCount {
+		if 0 < readCount && 1 < len(groups) {
 			head += "; " + strconv.Itoa(readCount) + " more " + harnessWasOrWere(readCount) + " read and " + harnessStays(readCount)
 		}
-		add(slices.DeleteFunc([]string{head, kept}, func(line string) bool { return line == "" }), 0)
-		kept = ""
+		lines := append([]string{head}, notes...)
+		if 1 < len(groups) && kept != "" {
+			lines, kept = append(lines, kept), ""
+		}
+		add(lines, 0)
 	}
 	lineCount := max(settings.LineCount, settings.AllLineCount/max(1, len(changes)))
 	folders := map[string]bool{}
+	for _, change := range changes {
+		if change.kind == harnessAskedFolder && !change.removed {
+			// that it is new says as much
+			folders[change.path+" holds nothing else"] = true
+		}
+	}
 	groups, rest := harnessChangedRest(groups, lineCount, settings)
 	for _, group := range groups {
 		lines := group[0].lines(group, lineCount, settings)
@@ -176,11 +212,15 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 	if len(rest) != 0 {
 		add([]string{harnessChangedRestText(rest, settings)}, len(rest))
 	}
+	start := ""
+	if len(changes) == 0 {
+		start = "Nothing was changed: "
+	}
 	switch {
 	case 1 < len(same):
-		add([]string{fmt.Sprintf("saved %d files as they were, and nothing in them changed: %s", len(same), harnessNoteNames(same, settings))}, len(same))
+		add([]string{start + fmt.Sprintf("%d files were saved again as they were: %s", len(same), harnessNoteNames(same, settings))}, len(same))
 	case len(same) == 1:
-		add(append([]string{"saved " + same[0] + " again, and nothing in it changed"}, sameLines...), 1)
+		add(append([]string{start + same[0] + " was saved again as it was"}, sameLines...), 1)
 	}
 	return harnessNoteText(blocks, fileCounts, settings)
 }
@@ -199,7 +239,7 @@ func harnessChangedRest(groups [][]*harnessChange, lineCount int, settings *Harn
 	count := 0
 	for _, group := range groups {
 		one := group[0]
-		if isPlain := len(group) == 1 && one.stood && !one.removed && one.before != nil && one.after != nil && len(one.tableLines(settings)) == 0; isPlain {
+		if isPlain := len(group) == 1 && one.kind == "" && one.stood && !one.removed && one.before != nil && one.after != nil && len(one.tableLines(settings)) == 0; isPlain {
 			if count += 1; settings.LineCount < count {
 				rest = append(rest, one)
 				continue
@@ -218,7 +258,11 @@ func harnessChangedRestText(rest []*harnessChange, settings *HarnessNoteSettings
 	names, how := []string{}, ""
 	for i, change := range rest {
 		names = append(names, change.path)
-		if counted := harnessCompare(*change.before, *change.after).counted(); i == 0 {
+		counted := ""
+		if compared := change.compared(); compared != nil {
+			counted = compared.counted()
+		}
+		if i == 0 {
 			how = counted
 		} else if how != counted {
 			how = ""
@@ -266,28 +310,54 @@ func harnessKeptLine(changes []*harnessChange, isHead bool) string {
 	return "what stood there before is kept, as of " + first.path + ": " + read
 }
 
-// How many files a call changed, and how.
+// How many files a call changed and how, each with its lines where all of them are known.
 func harnessChangedCounts(changes []*harnessChange) string {
-	counts := [4]int{}
-	for _, change := range changes {
-		switch {
-		case change.movedTo != "":
-			counts[2] += 1
-		case change.removed:
-			counts[3] += 1
-		case change.stood:
-			counts[0] += 1
-		default:
-			counts[1] += 1
-		}
-	}
 	said := []string{}
-	for i, how := range []string{"changed", "new", "moved", "deleted"} {
-		if counts[i] != 0 {
-			said = append(said, strconv.Itoa(counts[i])+" "+how)
+	for _, one := range []struct {
+		how, name, names string
+		isOne            func(change *harnessChange) bool
+	}{
+		{how: "changed", isOne: func(change *harnessChange) bool { return change.kind == "" && !change.removed && change.stood }},
+		{how: "new", isOne: func(change *harnessChange) bool { return change.kind == "" && !change.removed && !change.stood }},
+		{how: "moved", isOne: func(change *harnessChange) bool { return change.kind == "" && change.removed && change.movedTo != "" }},
+		{how: "deleted", isOne: func(change *harnessChange) bool { return change.kind == "" && change.removed && change.movedTo == "" }},
+		{how: "made", name: "folder", names: "folders", isOne: func(change *harnessChange) bool { return change.kind == harnessAskedFolder && !change.removed }},
+		{how: "moved", name: "folder", names: "folders", isOne: func(change *harnessChange) bool { return change.kind == harnessAskedFolder && change.movedTo != "" }},
+		{how: "deleted", name: "folder", names: "folders", isOne: func(change *harnessChange) bool {
+			return change.kind == harnessAskedFolder && change.removed && change.movedTo == ""
+		}},
+		{how: "made", name: "link", names: "links", isOne: func(change *harnessChange) bool { return change.kind == harnessAskedLink }},
+		{how: "set the mode of", isOne: func(change *harnessChange) bool { return change.kind == harnessAskedMode }},
+		{how: "set the time of", isOne: func(change *harnessChange) bool { return change.kind == harnessAskedTime }},
+	} {
+		count, lineCount, isCounted := 0, 0, true
+		for _, change := range changes {
+			if !one.isOne(change) {
+				continue
+			}
+			count += 1
+			switch compared := change.compared(); {
+			case compared != nil:
+				lineCount += compared.changedCount + compared.addedCount + compared.takenCount
+			case !change.stood && change.after != nil && utf8.ValidString(*change.after):
+				lineCount += len(harnessTextLines(*change.after))
+			default:
+				isCounted = false
+			}
 		}
+		if count == 0 {
+			continue
+		}
+		if one.name == "" {
+			one.name, one.names = "file", "files"
+		}
+		text := one.how + " " + harnessCounted(count, one.name, one.names)
+		if isCounted && 0 < lineCount {
+			text += ", " + harnessCounted(lineCount, "line", "lines")
+		}
+		said = append(said, text)
 	}
-	return harnessCounted(len(changes), "file", "files") + ": " + strings.Join(said, ", ")
+	return strings.Join(said, "; ")
 }
 
 // What a folder holds, by its names, a folder's with / at its end.
@@ -311,7 +381,7 @@ func harnessHolds(names []string) string {
 // What the folder holds that files are new in, the names that stand beside the new one in it where they are many.
 func harnessArrivedLines(group []*harnessChange, settings *HarnessNoteSettings) []string {
 	change := group[0]
-	if change.isOutside || change.beside == nil || change.movedTo == "" && (change.removed || change.stood && !change.isRewritten()) {
+	if change.kind != "" || change.isOutside || change.beside == nil || change.movedTo == "" && (change.removed || change.stood && !change.isRewritten()) {
 		return []string{}
 	}
 	names, at := slices.Clone(change.beside), ""
@@ -345,6 +415,7 @@ func harnessArrivedLines(group []*harnessChange, settings *HarnessNoteSettings) 
 func harnessLeftLines(group []*harnessChange) []string {
 	folder := path.Dir(group[0].path)
 	switch {
+	case group[0].kind != "":
 	case slices.ContainsFunc(group, func(change *harnessChange) bool { return change.isFolderGone }):
 		if len(group) == 1 {
 			return []string{"the folder " + folder + " is gone with it"}
@@ -384,6 +455,12 @@ func harnessCounted(count int, one string, many string) string {
 func harnessChangeGroups(changes []*harnessChange, settings *HarnessNoteSettings) [][]*harnessChange {
 	key := func(change *harnessChange) string {
 		switch {
+		case change.kind == harnessAskedFolder && change.movedTo == "":
+			return change.kind + map[bool]string{true: "\x00gone", false: "\x00made"}[change.removed]
+		case change.kind == harnessAskedMode || change.kind == harnessAskedTime:
+			return change.kind + "\x00" + change.how
+		case change.kind != "":
+			return ""
 		case change.movedTo != "" && path.Base(change.movedTo) == path.Base(change.path):
 			return "moved\x00" + path.Dir(change.path) + "\x00" + path.Dir(change.movedTo)
 		case change.removed && change.movedTo == "":
@@ -404,7 +481,7 @@ func harnessChangeGroups(changes []*harnessChange, settings *HarnessNoteSettings
 			groups[i] = append(groups[i], change)
 			continue
 		}
-		if at != "" && settings.LineCount < keyCounts[at] {
+		if at != "" && (settings.LineCount < keyCounts[at] || change.kind != "" && 1 < keyCounts[at]) {
 			keyGroups[at] = len(groups)
 		}
 		groups = append(groups, []*harnessChange{change})
@@ -412,7 +489,51 @@ func harnessChangeGroups(changes []*harnessChange, settings *HarnessNoteSettings
 	return groups
 }
 
+// The line of what was changed beside what files hold.
+func (self *harnessChange) kindLine(group []*harnessChange, settings *HarnessNoteSettings) string {
+	names, empty := []string{}, []string{}
+	for _, change := range group {
+		if names = append(names, change.path); change.isEmpty {
+			empty = append(empty, change.path)
+		}
+	}
+	what, folder, file := harnessNoteNames(names, settings), "the folder ", ""
+	if 1 < len(group) {
+		folder, file = harnessCounted(len(group), "folder", "folders")+": ", harnessCounted(len(group), "file", "files")+": "
+	}
+	switch self.kind {
+	case harnessAskedFolder:
+		switch {
+		case self.movedTo != "":
+			return "moved the folder " + self.path + " to " + self.movedTo
+		case self.removed:
+			return "deleted " + folder + what
+		}
+		stays := ""
+		switch which := harnessNoteNames(empty, settings); {
+		case len(empty) == 1 && len(group) == 1:
+			stays = ". It is empty: it is there for this session, and stays once a file is in it"
+		case len(empty) == 1:
+			stays = ". " + which + " is empty: it is there for this session, and stays once a file is in it"
+		case 1 < len(empty):
+			if len(empty) == len(group) {
+				which = "They"
+			}
+			stays = ". " + which + " are empty: they are there for this session, and stay once a file is in them"
+		}
+		return "made " + folder + what + stays
+	case harnessAskedLink:
+		return "made the link " + self.path + self.how
+	case harnessAskedMode:
+		return "set the mode " + self.how + " of " + file + what
+	}
+	return "set the time of " + file + what
+}
+
 func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings *HarnessNoteSettings) []string {
+	if self.kind != "" {
+		return []string{self.kindLine(group, settings)}
+	}
 	if 1 < len(group) {
 		names := []string{}
 		for _, change := range group {
@@ -560,7 +681,7 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 	case strings.TrimSuffix(before, "\n") == strings.TrimSuffix(after, "\n"):
 		return []string{"changed " + self.path + ": only the newline at its end"}
 	}
-	compared := harnessCompare(before, after)
+	compared := self.compared()
 	pairs, beforeLines, afterLines := compared.pairs, compared.beforeLines, compared.afterLines
 	if len(pairs) == 0 {
 		return []string{"changed " + self.path + ": only blank lines"}

@@ -881,6 +881,7 @@ func shownCommand(name string, bytes bool) string {
 func (self *script) runCommand(ctx context.Context, call *Call, command Command) error {
 	files, save := self.files.forCommand()
 	call.Files = files
+	call.watchChanging()
 	if _, ok := call.Stdout.(*closedStream); ok && call.Name == "cat" {
 		// it looks at its output first
 		return statusError(call.Fail("standard output: %s", errBadStream))

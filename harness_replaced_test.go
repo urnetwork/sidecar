@@ -74,15 +74,15 @@ func TestAReplacementSaysWhereItsTextStands(t *testing.T) {
 		script.save(atticId, &ScriptChange{Path: "log/keys.md", Content: []byte("Keys\nspare: Dock 9, locker 2\n"), BaseVersion: 3})
 	}}
 	first, result := world.answer(t, "a script", runs[0])
-	want := `1 of the 2 places held another number, "Pier 63" and not "Pier 6". It says "Dock 93" now:
+	want := `changed 2 files, 2 lines
+1 of the 2 places held another number, "Pier 63" and not "Pier 6". It says "Dock 93" now:
   /evs/shed/list.csv:2 (columns who,place)
   2 - "rope,Pier 63"
   2 + "rope,Dock 93"
   to put the file back: ur evs read /evs/shed/list.csv --version 3 > /evs/shed/list.csv
 "Pier 6" still stands in 1 file that this command didn't change:
   /evs/attic/log/keys.md:2  "spare: Pier 6, locker 2"
-  not searched: /evs/bank (locked), 1 file that can't be shown here
-2 files: 2 changed`
+  not searched: /evs/bank (locked), 1 file that can't be shown here`
 	if !strings.HasPrefix(result.Changed, want+"\n") || !strings.Contains(first, "[sidecar] 1 of the 2 places held") || strings.Contains(first, "send all") {
 		t.Errorf("got\n%s\nwant\n%s\nin\n%s", result.Changed, want, first)
 	}

@@ -165,6 +165,8 @@ type harnessShellSeen struct {
 	// What was said of its commands, each once, and how much more there was.
 	said          []string
 	moreSaidCount int
+	// What it asked of its files (harness_change_heard.go).
+	asks harnessShellAsks
 }
 
 var _ HarnessScriptWatch = (*harnessShellSeen)(nil)
@@ -389,8 +391,10 @@ func (self *harnessShellSeen) undoneWithLock(status int, stderr string, hasOwnCh
 	}
 	if skipped := self.listCount - self.ranCount; 0 < skipped && status != 0 && stderr != "" {
 		line := fmt.Sprintf("%d of %d commands didn't run, since one before %s failed", skipped, self.listCount, map[bool]string{true: "it", false: "them"}[skipped == 1])
-		if len(self.saves) == 0 {
+		if len(self.saves) == 0 && hasOwnChanges {
 			line = "Nothing under /evs was changed: " + line
+		} else if len(self.saves) == 0 {
+			line = "Nothing was changed: " + line
 		}
 		lines = append(lines, line)
 	}
@@ -471,14 +475,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	files = append(files, self.absentNames(ctx)...)
 	// before what the script changed, which closes what it did after all
 	self.failed(ctx)
-	changed, own := self.changed(ctx), self.changedInWorkspace()
-	lines := self.withAbsent(self.withMissed(ctx, self.seen.undoneWithLock(self.status, self.stderr, own != "")))
-	for _, text := range []string{changed, own} {
-		if text != "" {
-			lines = append(lines, text)
-		}
-	}
-	notes.changed = strings.Join(lines, "\n")
+	notes.changed = self.changedText(ctx)
 	if read := self.filesRead(ctx); read != "" {
 		files = append(files, read)
 	}
@@ -494,6 +491,61 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 		notes.near = strings.TrimSpace(notes.near + "\n" + self.notSearched(ctx))
 	}
 	return notes
+}
+
+// What the script changed, all of it in one: files and folders, of /evs and of its own /tmp. The first line counts it, or says
+// that nothing was changed where the script was there to change something (harness_change_heard.go).
+func (self *harnessShellNoter) changedText(ctx context.Context) string {
+	asks, settings := &self.seen.asks, self.seen.settings.HarnessNoteSettings
+	changed, own := self.changed(ctx), self.changedInWorkspace()
+	files := append(changed.changes, own.changes...)
+	effects := asks.effects(files, func(name string) bool { return isEvsPlaceText(name) || self.workspace != nil })
+	files = slices.DeleteFunc(files, func(file *harnessChange) bool {
+		// a new link isn't the file that it leads to
+		return slices.ContainsFunc(effects, func(effect *harnessChange) bool { return effect.kind == harnessAskedLink && effect.path == file.path })
+	})
+	changes := append(files, effects...)
+	undone := self.withAbsent(self.withMissed(ctx, self.seen.undoneWithLock(self.status, self.stderr, len(own.changes)+len(effects) != 0)))
+	if len(changes) == 0 && len(asks.told) == 0 {
+		return strings.Join(append(self.nothing(undone), own.after...), "\n")
+	}
+	lines := []string{}
+	if text := harnessChangedTextWith(append(undone, changed.notes...), changes, self.stayedCount(), settings, self.seen.check); text != "" {
+		lines = append(lines, text)
+	}
+	return strings.Join(slices.Concat(lines, asks.told, changed.after, own.after), "\n")
+}
+
+// undone of a script that changed nothing, that nothing was changed first, where it was there to change something.
+func (self *harnessShellNoter) nothing(undone []string) []string {
+	asks := &self.seen.asks
+	for i, line := range undone {
+		if strings.HasPrefix(line, "Nothing ") {
+			return append([]string{line}, slices.Delete(slices.Clone(undone), i, i+1)...)
+		}
+	}
+	isSaid := slices.ContainsFunc(self.seen.said, func(text string) bool {
+		return strings.HasPrefix(strings.TrimPrefix(text, harnessOwnLinePrefix+" "), "Nothing was ")
+	})
+	if isSaid || !asks.isMeant() && len(self.seen.failed) == 0 {
+		return undone
+	}
+	first := "Nothing was changed"
+	if asks.isOther {
+		// a command of ur did something that is no file here, and says so itself
+		first = "No file was changed"
+	}
+	if why := self.whyNothing(); why != "" {
+		first += ": " + why
+	}
+	return append([]string{first}, undone...)
+}
+
+// What a script changed in one of its two places.
+type harnessShellChanged struct {
+	changes []*harnessChange
+	// What is to be known of the changes before each is told, and what after all of them.
+	notes, after []string
 }
 
 // The names in a folder now, nil where they aren't known. It looks into few folders.
@@ -666,7 +718,7 @@ func (self *harnessShellNoter) text(read *harnessShellRead) *string {
 	return self.seen.settings.text(read.content)
 }
 
-func (self *harnessShellNoter) changed(ctx context.Context) string {
+func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged {
 	changes, settings := []*harnessChange{}, self.seen.settings
 	saveOf := func(place harnessShellPlace) *harnessShellSave {
 		if at := slices.IndexFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == place }); 0 <= at {
@@ -752,22 +804,19 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 	}
 	self.withNameForms(shown)
 	self.memory.changed(changes)
-	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
-	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
-		lines = append(lines, text)
-	}
+	changed := &harnessShellChanged{changes: shown, notes: append(self.oddReplacements(ctx), self.stillStands(ctx)...)}
 	for _, save := range self.seen.saves {
 		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
 			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
-			lines = append(lines, back.said(ctx, self.text(self.read(ctx, save.place, save.base)), settings.text(save.content))...)
+			changed.after = append(changed.after, back.said(ctx, self.text(self.read(ctx, save.place, save.base)), settings.text(save.content))...)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return changed
 }
 
 // What the script changed in the agent's own folder. A run that has read a stranger's words may have kept some there, which
 // have no mark in this answer unless all of it has.
-func (self *harnessShellNoter) changedInWorkspace() string {
+func (self *harnessShellNoter) changedInWorkspace() *harnessShellChanged {
 	guard := self.look.guard
 	changes, clones := self.workspace.changes(guard.contentTainted() || !guard.call.run.Tainted())
 	named := func(name string) *harnessChange {
@@ -810,16 +859,13 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		}
 	}
 	lines := []string{}
-	if text := harnessChangedText(changes, 0, self.seen.settings.HarnessNoteSettings, self.seen.check); text != "" {
-		lines = append(lines, text)
-	}
 	for _, clone := range clones {
 		lines = append(lines, HarnessSanitizeLine(clone)+" was a clone, and what wasn't pushed from it is gone with it")
 	}
 	if isNew && !self.memory.isTold("own folder") {
 		lines = append(lines, harnessShellFolder+" is your own folder. Your person never sees it: what they asked for goes under "+evsPlaceRoot)
 	}
-	return strings.Join(lines, "\n")
+	return &harnessShellChanged{changes: changes, after: lines}
 }
 
 // How many files the script read and left as they were.

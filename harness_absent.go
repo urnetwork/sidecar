@@ -48,7 +48,7 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 		lines = append(lines, "Nothing was moved: "+HarnessSanitizeLine(moved[0])+" is where it was, and can be changed there")
 	case len(moved) != 0:
 		lines = append(lines, "Nothing was moved: "+harnessNoteNames(moved, self.seen.settings.HarnessNoteSettings)+" are where they were, and can be changed there")
-	case isTried && !isSaid && len(self.seen.saves) == 0:
+	case isTried && !isSaid && len(self.seen.saves) == 0 && slices.ContainsFunc(self.seen.asks.asked, func(change *HarnessScriptChange) bool { return change.Err == nil }):
 		lines = append(lines, "Nothing under "+evsPlaceRoot+" was changed")
 	}
 	if repo == "" {

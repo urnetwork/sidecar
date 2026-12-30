@@ -231,6 +231,7 @@ func (self *remover) remove(ctx context.Context, name string, depth int) (ok boo
 	info, err := call.look(ctx, name, false)
 	if err != nil {
 		if self.force && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNotDirectory)) {
+			call.kept(name, "isn't there")
 			return true, true
 		}
 		return self.fail(name, err)

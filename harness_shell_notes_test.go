@@ -238,12 +238,12 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Content: []byte("x\n")})
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Remove: true, BaseVersion: 4})
 	})
-	want := `1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
+	want := `changed 1 file, 2 lines; new 1 file, 2 lines; moved 2 files; deleted 1 file; 2 more were read and stay as they were
+1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
   /evs/shed/list.csv:3
   3 - "Tamsin,pineapple"
   3 + "Tamsin,ashapple"
   the file as it was before this: ur evs read /evs/shed/list.csv --version 3
-5 files: 1 changed, 1 new, 2 moved, 1 deleted; 2 more were read and stay as they were
 what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 changed /evs/shed/list.csv: 2 lines changed
   2 - "Orin,pine"
@@ -533,7 +533,7 @@ func TestShellSaysWhatItChangedInItsOwnFolder(t *testing.T) {
 			change(script, "c.md", "rope\ntwine\n")
 			change(script, "boat/.git/HEAD", "x")
 			change(script, "boat/d.md", "tar\n")
-		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder. Your person never sees it: what they asked for goes under /evs"},
+		}, "new 2 files, 3 lines\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder. Your person never sees it: what they asked for goes under /evs"},
 		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - \"twine\"\n  2 + \"yarn\""},
 		{"a saved one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, ""},
 		{"a moved one", func(script *testNoteScript) {
@@ -600,7 +600,7 @@ func TestShellTellsWhatDidNotHappen(t *testing.T) {
 		stderr string
 		want   string
 	}{
-		{hear: func(seen *harnessShellSeen) { seen.Skipped(1, 3) }, status: 1, stderr: "mv: ...", want: "Nothing under /evs was changed: 2 of 3 commands didn't run, since one before them failed"},
+		{hear: func(seen *harnessShellSeen) { seen.Skipped(1, 3) }, status: 1, stderr: "mv: ...", want: "Nothing was changed: 2 of 3 commands didn't run, since one before them failed"},
 		{hear: func(seen *harnessShellSeen) {
 			seen.Skipped(2, 3)
 			seen.saves = append(seen.saves, &harnessShellSave{})

@@ -204,14 +204,14 @@ func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessCh
 
 // What a tool that writes one file of the network says of it, once it is written: "" where it can say nothing.
 func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *harnessEvsWritePlan) string {
-	if plan.baseQueued != nil {
-		return ""
-	}
 	settings := DefaultHarnessShellNoteSettings()
 	ctx, cancel := context.WithTimeout(ctx, settings.Time)
 	defer cancel()
 	place := harnessShellPlace{repoId: plan.repoId, path: plan.path}
-	change := &harnessChange{path: plan.file, stood: plan.base != 0, version: plan.base, removed: plan.remove}
+	change := &harnessChange{path: plan.file, stood: plan.base != 0 || plan.baseQueued != nil, version: plan.base, removed: plan.remove}
+	if plan.standing != nil {
+		change.stood = plan.standing.isThere
+	}
 	memory := (*harnessRunMemory)(nil)
 	if call := look.guard.call; call.agent != nil {
 		memory = call.agent.runMemory(call.run.runId)
@@ -219,7 +219,13 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	switch {
 	case plan.remove:
 	case change.stood:
-		if read := look.read(ctx, place, plan.base); read != nil {
+		read := (*harnessShellRead)(nil)
+		if plan.standing != nil {
+			read = plan.standing.read
+		} else if plan.baseQueued == nil {
+			read = look.read(ctx, place, plan.base)
+		}
+		if read != nil {
 			change.before = settings.text(read.content)
 		}
 		change.after = settings.text(plan.content)
@@ -238,7 +244,7 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
 		text += "\n" + stands
 	}
-	if change.stood && !change.removed {
+	if plan.base != 0 && plan.standing == nil && !change.removed {
 		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
 		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
 	}

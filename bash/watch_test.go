@@ -13,6 +13,8 @@ import (
 type testWatch struct {
 	stateLock sync.Mutex
 	heard     []string
+	// It hears what is asked of the files too.
+	changes bool
 }
 
 func (self *testWatch) hear(format string, values ...any) {
@@ -41,6 +43,43 @@ func (self *testWatch) Skipped(ranCount int, count int) {
 func (self *testWatch) Unclosed(mark string, line int, text string) {
 	self.hear("%s never closed in line %d before %q", mark, line, text)
 }
+
+func (self *testWatch) Changing(command string) {
+	if self.changes {
+		self.hear("%s begins", command)
+	}
+}
+
+func (self *testWatch) Asked(change *Change) {
+	if !self.changes {
+		return
+	}
+	text := fmt.Sprintf("%s %s", change.Kind, change.Name)
+	if change.To != "" {
+		text += " to " + change.To
+	}
+	if change.Stood != nil && change.Stood.IsDir() {
+		text += ", a folder"
+	}
+	if change.Err != nil {
+		text += ": " + errorText(change.Err)
+	}
+	self.hear("%s", text)
+}
+
+func (self *testWatch) Kept(name string, reason string) {
+	if self.changes {
+		self.hear("%s %s", name, reason)
+	}
+}
+
+func (self *testWatch) Changes(commands []string) {
+	if self.changes {
+		self.hear("meant %q", commands)
+	}
+}
+
+func (self *testWatch) Empty([]string) {}
 
 func (self *testWatch) Failed(command string, names []string, reason string) {
 	self.hear("%s of %q failed: %s", command, names, reason)

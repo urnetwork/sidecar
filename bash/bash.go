@@ -101,7 +101,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	defer budget.end()
 	shell := &shell{
 		settings: settings,
-		files:    newDeviceFiles(args.Files),
+		files:    newDeviceFiles(args.Files, args.Watch),
 		commands: commandsWith(args.Commands),
 		missing:  args.Missing,
 		watch:    args.Watch,

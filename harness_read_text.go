@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -142,11 +143,16 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 	return strings.TrimSuffix(first+"\n"+files, "\n")
 }
 
-// What a write or an edit did, "" for one that waits, which the answer's members tell of.
+// What a write or an edit did, "" where that isn't known.
 func (self *harnessEvsWriteOut) changeText() string {
 	switch name := HarnessSanitizeLine(self.Path); {
-	case self.QueueId != "" || name == "":
+	case name == "":
 		return ""
+	case self.QueueId != "":
+		return cmp.Or(self.Changed, "changed "+name) + "\nit waits on this device until the network can be reached, with base_queue_id " + self.QueueId + " for your next change of it" +
+			map[bool]string{true: ". " + strconv.Itoa(self.QueueCount) + " changes wait in all"}[1 < self.QueueCount]
+	case self.Status == harnessEvsUnpushedState && self.Changed != "":
+		return self.Changed + "\nit is in your copy of the repository, and not pushed yet"
 	case self.Status == harnessEvsUnpushedState:
 		return "saved " + name + " in your copy of the repository, and not pushed yet"
 	case self.Status != "written" || self.Version == 0:

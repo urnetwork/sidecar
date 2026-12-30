@@ -58,6 +58,17 @@ type Watch interface {
 	// What a command that changes files couldn't do, and why, in the words that it printed: names are whole ones, that of
 	// the file and then where it should have gone. command is "" for a redirection. A file that isn't there is no such one.
 	Failed(command string, names []string, reason string)
+	// A command that is there to change files begins, by its name.
+	Changing(command string)
+	// What a command asked of its files, and what came of it.
+	Asked(change *Change)
+	// A file, by its whole name, that a command left as it is where it was called to change it, and why: "isn't there".
+	Kept(name string, reason string)
+	// What the script's words are there to change, whether it ran or not: its commands' names, and "> a.md" for a
+	// redirection. The script is over then.
+	Changes(commands []string)
+	// Folders that the script made and left empty, by their whole names.
+	Empty(names []string)
 }
 
 // The commands that change files and say so where they can't, each with its file between quotes.
@@ -207,6 +218,9 @@ func (self *script) watchEnd(text string, lineCount int, mistake *syntaxMistake)
 	case mistake == nil:
 		if count, ran := listedCount(text), int(self.named.Load()); ran < count {
 			watch.Skipped(ran, count)
+		}
+		if commands := changesOf(text); len(commands) != 0 {
+			watch.Changes(commands)
 		}
 	}
 }
