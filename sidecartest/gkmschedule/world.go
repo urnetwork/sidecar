@@ -722,7 +722,7 @@ func (self *FsKeysDevice) Restart() {
 			}
 			return privateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return bytes.Clone(self.readerKeySha256) },
+		ReaderKeySha256: func(sidecar.Id) []byte { return bytes.Clone(self.readerKeySha256) },
 		RecoveryKey:     world.recoveryKey,
 		RecoveryKeyAt: func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			digest := state.Member(memberId).GetRecoveryKeySha256()
@@ -742,7 +742,7 @@ func (self *FsKeysDevice) Restart() {
 	if self.upkeep != nil {
 		// the device's ReaderKeys are its upkeep's, as ur daemon's composition takes them
 		args.ReaderPrivateKey = self.upkeep.ReaderPrivateKey
-		args.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
+		args.ReaderKeySha256 = self.upkeep.RepoReaderKeySha256
 		args.PublishReaderKey = self.upkeep.Refresh
 		args.CheckReaderKey = self.upkeep.CheckReaderKey
 	}

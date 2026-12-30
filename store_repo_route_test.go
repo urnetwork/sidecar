@@ -608,6 +608,58 @@ func TestGkmUpkeepRenewsTheHostedKeysWhileHomeOwesACheck(t *testing.T) {
 	}
 }
 
+// A device that starts while the store at home is off, and lacks the newest key of a repo that is at the hosted store, asks
+// that repo's holders late by the reader key it has there. A repo that is still at home waits for home's answer.
+func TestGkmUpkeepNamesTheHostedKeyInALateAskWhileHomeIsOff(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	fixture.pass()
+	hints, err := NewGkmHints(t.Context(), &GkmHintsArgs{Clock: fixture.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// with its loop over, what is asked of it stays to be seen
+	hints.Close()
+	asked := func() bool {
+		hints.stateLock.Lock()
+		defer hints.stateLock.Unlock()
+		return hints.resyncAsked
+	}
+	moved, atHome := NewId(), NewId()
+	api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}, movedRepoId: moved}
+	api.homeSilent.Store(true)
+	api.beside.Store(true)
+	args := *fixture.upkeep.args
+	args.Api, args.Hints = api, hints
+	upkeep, err := newGkmUpkeep(t.Context(), &args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upkeep.RepoReaderKeySha256(moved) != nil {
+		t.Fatal("a key named before the hosted store has it")
+	}
+	requireNamed := func(when string) {
+		t.Helper()
+		sent := api.hosted.readerKeys[len(api.hosted.readerKeys)-1]
+		if digest, _ := gkmTestReaderKeyOf(t, sent); !bytes.Equal(upkeep.RepoReaderKeySha256(moved), digest) {
+			t.Fatalf("%s: a late ask of a repo at the hosted store names %x, not the key %x there", when, upkeep.RepoReaderKeySha256(moved), digest)
+		}
+		if upkeep.RepoReaderKeySha256(atHome) != nil {
+			t.Fatalf("%s: a late ask of a repo at home names a key that home has yet to answer for", when)
+		}
+	}
+	upkeep.pass(t.Context())
+	if !asked() {
+		t.Fatal("the late ask that found no key is not made again once the hosted store has it")
+	}
+	requireNamed("with the first pass")
+	fixture.clock.Advance(upkeep.settings.ReaderKeyReplaceAge)
+	upkeep.pass(t.Context())
+	if len(api.hosted.readerKeys) != 2 {
+		t.Fatalf("%d ReaderKeys at the hosted store once a new pair is due", len(api.hosted.readerKeys))
+	}
+	requireNamed("with the next pair")
+}
+
 // The reader key of this device's forwarding Delegation is put at gkm once by its setup, and a store that the network moved
 // to has none of it, so the upkeep puts it there again as the store is read: at a move, once a day, and while the hosted
 // store holds a part of the repos.
@@ -661,6 +713,8 @@ type gkmTestTwoStoresApi struct {
 	*gkmTestUpkeepApi
 	hosted *gkmTestUpkeepApi
 	beside atomic.Bool
+	// the repo that is at the hosted store once beside is set
+	movedRepoId Id
 	// the store at home answers nothing
 	homeSilent atomic.Bool
 	// each Delegation's id and key as sent, refused ones too, and what the next answer
@@ -669,6 +723,10 @@ type gkmTestTwoStoresApi struct {
 }
 
 func (self *gkmTestTwoStoresApi) hostedBeside() bool { return self.beside.Load() }
+
+func (self *gkmTestTwoStoresApi) hostedHas(repoId Id) bool {
+	return self.beside.Load() && repoId == self.movedRepoId
+}
 
 func (self *gkmTestTwoStoresApi) at(ctx context.Context) *gkmTestUpkeepApi {
 	if ctx.Value(gkmHostedKey{}) != nil {

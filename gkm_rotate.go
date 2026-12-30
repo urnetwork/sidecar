@@ -843,7 +843,7 @@ func (self *gkmGroupManager) askLate(ctx context.Context, state GkmAuthView, gro
 		if client.args.ReaderKeySha256 == nil {
 			return
 		}
-		keySha256 = client.args.ReaderKeySha256()
+		keySha256 = client.args.ReaderKeySha256(self.repoId)
 		if len(keySha256) != gkmDigestByteCount {
 			client.askReaderKey(now)
 			return

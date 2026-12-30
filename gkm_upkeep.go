@@ -23,7 +23,8 @@
 //     (CheckReaderKey): the site loss that took the group took the ReaderKeys too (§7.9, §10.6). A device that joins a
 //     network's store builds an upkeep there, which hears of no move and finds a key that the keychain says went up:
 //     its first check is tried again as an upload is too, until the store it began at answers it. Until gkm answers
-//     any of these, CurrentReaderKeySha256 names none, so no late ask is spent on a key that no holder can read.
+//     any of these, CurrentReaderKeySha256 names none, so no late ask is spent on a key that no holder can read. A repo
+//     that is at the hosted store already waits for none of it (RepoReaderKeySha256).
 //   - The forwarding Delegation's reader key (bridge_setup_forward.go), where this device's app forwards by one: put at
 //     gkm again after each self-check that gkm answered. The setup puts it there once, a store's move carries it as
 //     little as the ReaderKey, and a gkm without it leaves the app's VPN component out of the config's next key. gkm
@@ -74,6 +75,8 @@ const gkmUpkeepReaderKeyPrefix = "readerkey/"
 // An api whose network's repos are at two stores while its storage moves (GkmApi).
 type gkmUpkeepHosted interface {
 	hostedBeside() bool
+	// Whether the repo is at the hosted one by now.
+	hostedHas(repoId Id) bool
 }
 
 // An api that keeps a forwarding Delegation's reader key (GkmApi).
@@ -251,7 +254,7 @@ type GkmUpkeep struct {
 	checkedStoreMoves int
 	// whether the store the upkeep began at has said what it holds of this device, or took its key (readerKeyUnread)
 	storeRead bool
-	// a late ask asked for a key while none was named (CurrentReaderKeySha256)
+	// a late ask asked for a key while none was named (CurrentReaderKeySha256, RepoReaderKeySha256)
 	askWaits bool
 	// checks of gkm's copy that CheckReaderKey asked for, and how many of them gkm has answered
 	readerKeyChecksAsked    int
@@ -933,6 +936,45 @@ func (self *GkmUpkeep) CurrentReaderKeySha256() []byte {
 	return nil
 }
 
+// The digest that a late ask of repoId names: the key that the hosted store holds of this device, where the repo is there
+// already, and else CurrentReaderKeySha256. The store at home may be off for as long as the move takes, and what it has
+// still to say of this device's keys is nothing to a repo that is no longer there.
+func (self *GkmUpkeep) RepoReaderKeySha256(repoId Id) []byte {
+	hosted, ok := self.args.Api.(gkmUpkeepHosted)
+	if !ok || !hosted.hostedHas(repoId) {
+		return self.CurrentReaderKeySha256()
+	}
+	named := func() []byte {
+		keySha256 := func() []byte {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.hostedKeySha256
+		}()
+		records, err := self.readerKeyRecords()
+		if err != nil {
+			return nil
+		}
+		defer clearGkmReaderKeySeeds(records)
+		now := self.clock.Now()
+		for _, record := range records {
+			if bytes.Equal(record.keySha256, keySha256) && now.Before(record.notAfter) {
+				return bytes.Clone(keySha256)
+			}
+		}
+		return nil
+	}
+	if keySha256 := named(); keySha256 != nil {
+		return keySha256
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.askWaits = true
+	}()
+	// looked at again once the ask is noted: a key that went up between has found none to release
+	return named()
+}
+
 // The private key of a ReaderKey this sidecar signed, by its key's digest, while its record is kept: what opens a
 // ReaderWrap sealed to it (KEYS-M2-22). ErrGkmKeyMissing once it is erased or for a key this sidecar never signed.
 func (self *GkmUpkeep) ReaderPrivateKey(keySha256 []byte) (hpke.PrivateKey, error) {
@@ -1063,9 +1105,15 @@ func (self *GkmUpkeep) keepHostedReaderKey(ctx context.Context, now time.Time) e
 			return err
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.hostedCheckedAt, self.hostedKeySha256 = now, bytes.Clone(current.keySha256)
+	waits := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.hostedCheckedAt, self.hostedKeySha256 = now, bytes.Clone(current.keySha256)
+		return self.askWaits
+	}()
+	if waits {
+		self.resyncAsks()
+	}
 	return nil
 }
 

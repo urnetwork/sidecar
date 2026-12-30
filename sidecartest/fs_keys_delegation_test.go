@@ -359,7 +359,7 @@ func (self *fsKeysDelegationWorld) newDevice(role string) *fsKeysDelegationDevic
 			}
 			return device.readerPrivateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return bytes.Clone(device.readerKeySha256) },
+		ReaderKeySha256: func(sidecar.Id) []byte { return bytes.Clone(device.readerKeySha256) },
 		Clock:           self.clock,
 	})
 	if err != nil {

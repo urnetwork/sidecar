@@ -4038,7 +4038,8 @@ copy      per repo, the source's committed history in version order through the 
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
           by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
           that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
-          one that is off for longer than a key lasts keeps no device from the repos that have moved. While both
+          one that is off for longer than a key lasts keeps no device from the repos that have moved, and a device
+          that lacks a key of one of them asks for it late by the reader key it has at the hosted store. While both
           stores are in use a device that seals something of a repo to another device reads that one's key where the
           repo is, and then at the other store: a device let in during the move has published its key at one of them
           alone;
