@@ -501,8 +501,36 @@ func fakeFillSlices(value reflect.Value) {
 	}
 }
 
+// Says of each model of Chutes' scheme how many GPUs it uses, which the format asks for on a line with GPUs and refuses on
+// any other: a model that a test put on a line without a count gets as many as the line's first model that has one, and
+// else as the first machine with GPUs has.
+func fakeFillGpuCounts(policy *sidecar.ComputePolicy) {
+	for _, provider := range policy.Providers {
+		count := uint32(0)
+		if provider != nil && slices.Contains(provider.Schemes, sidecar.ComputePolicySchemeChutesE2e) {
+			for _, profile := range provider.Profiles {
+				if count == 0 && profile != nil {
+					count = profile.GpuCount
+				}
+			}
+		}
+		if provider == nil {
+			continue
+		}
+		if index := slices.IndexFunc(provider.Models, func(model *sidecar.ComputePolicyModel) bool { return model != nil && model.GpuCount != 0 }); count != 0 && 0 <= index {
+			count = provider.Models[index].GpuCount
+		}
+		for _, model := range provider.Models {
+			if model != nil && (model.GpuCount == 0 || count == 0) {
+				model.GpuCount = count
+			}
+		}
+	}
+}
+
 // compute-policy.json's bytes for policy: ATTEST's own JSON names, a copy with every nil list written [], since the
-// format refuses null, and the search and services lines as given. Neither the policy nor its lines are changed.
+// format refuses null, with the GPU counts that a test left out (fakeFillGpuCounts), and the search and services lines as
+// given. Neither the policy nor its lines are changed.
 func (self *FakeComputePolicy) Document(policy *sidecar.ComputePolicy) ([]byte, error) {
 	if policy == nil {
 		return nil, fmt.Errorf("%w: no policy", ErrFakePolicyInvalid)
@@ -516,6 +544,7 @@ func (self *FakeComputePolicy) Document(policy *sidecar.ComputePolicy) ([]byte, 
 		return nil, err
 	}
 	fakeFillSlices(reflect.ValueOf(copied))
+	fakeFillGpuCounts(copied)
 	document := &bytes.Buffer{}
 	encoder := json.NewEncoder(document)
 	encoder.SetEscapeHTML(false)
