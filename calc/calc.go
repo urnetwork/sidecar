@@ -190,7 +190,11 @@ const standardInput = "-"
 // A call that says no expression: bc's way, with it on standard input, or a table that waits for one.
 func (self *run) withoutExpression() error {
 	if self.sheet != nil {
-		return &problem{text: "say what to reckon, as in: ur calc 'sum(" + self.sheet.example() + ")' " + self.options.files[0], listsColumns: true}
+		text := "say what to reckon, as in: ur calc 'sum(" + self.sheet.example() + ")'"
+		if len(self.options.files) != 0 {
+			text += " " + self.options.files[0]
+		}
+		return &problem{text: text, listsColumns: true}
 	}
 	return refuse("say what to reckon, as in: ur calc '40.00 + 112.50', or ur calc 'sum(amount)' payments.csv. ur calc --help has more")
 }

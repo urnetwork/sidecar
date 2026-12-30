@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -49,7 +50,7 @@ func TestAWhereThatIsUnclearIsAsked(t *testing.T) {
 		{"sum(nights) where guest = B", `Write "B" for the text, B:B for the column`}, {"sum(nights) where day > 6/5/2026", "can be two days"}, {"sum(nights) where guest > 2026-05-01", "isn't written as a day is"},
 		{`sum(nights) where guest in ("Ilse", "Oda")`, "write in as"}, {"sum(nights) where nights between 1 and 2", "write between as"}, {"sum(nights) where paid is null", "write is as"},
 		{"sum(nights) where rate > 1 where rate < 9", "Put its conditions together"}, {"sum(nights) where", "missing"}, {"rate > 1 and rate < 9", "AND("}, {"sum(nights) if rate > 1", "where"},
-		{"rate > 1 && rate < 9", "AND("}, {"sum(nights) by guest order by guest", "| sort"},  {"sum(nights) where 5", ""},
+		{"rate > 1 && rate < 9", "AND("}, {"sum(nights) by guest order by guest", "| sort"}, {"sum(nights) where 5", ""},
 	} {
 		answer := reckon(visitsCsv, nil, one[0])
 		if one[1] == "" {
@@ -139,6 +140,31 @@ func TestPatterns(t *testing.T) {
 	} {
 		if matches(one.pattern, one.text) != one.isSo {
 			t.Errorf("%q and %q", one.pattern, one.text)
+		}
+	}
+}
+
+// Whatever words come in whatever order, there is an answer or a reason, and never both or neither.
+func TestWordsInAnyOrder(t *testing.T) {
+	words := strings.Fields(`sum count average where and or not by group as like in between is select from distinct if iferror ( ( ( ) ) ) , , ; = <> < <= > >= + - * / ^ % & && ! :
+		guest day nights rate paid "Ilse" "" Ilse "Il*" 2026-06-02 5/6/2026 5 15% 2 C2 C2:C4 rate2 rate2:rate4 [rate] A B sumif countifs maxifs month days year of x mod scale $5 €4 countunique
+		rows order limit e l pi "month(day)" visits.csv true 1e300 .5 -`)
+	tables := []string{visitsCsv, "", "| a | rate |\n|---|---|\n| 1 | 2 |\n", "{\"rate\":1}\n{\"day\":2}\n", "5\n6\n"}
+	random := rand.New(rand.NewSource(7))
+	for range 20000 {
+		parts := []string{}
+		for range 1 + random.Intn(12) {
+			parts = append(parts, words[random.Intn(len(words))])
+		}
+		args := parts
+		if random.Intn(4) != 0 {
+			args = []string{strings.Join(parts, " ")}
+		}
+		if random.Intn(4) == 0 {
+			args = append(args, "--by", "paid")
+		}
+		if answer := reckon(tables[random.Intn(len(tables))], nil, args...); (answer.status == 0) != (answer.out != "") || answer.status != 0 && answer.err == "" {
+			t.Errorf("%q: %+v", args, answer)
 		}
 	}
 }
