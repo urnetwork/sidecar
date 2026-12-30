@@ -61,6 +61,7 @@ func TestLoadTakesEveryKey(t *testing.T) {
 sender_sessions: 3
 sender_aggregate_sessions: 4
 network_sender_sessions: 5
+network_sender_wait: 4s
 network_sessions: 6
 max_connections: 7
 dialog_timeout: 1m
@@ -134,6 +135,7 @@ wake_hint_timeout: 7s
 		SenderSessionCount:           3,
 		SenderAggregateSessionCount:  4,
 		NetworkSenderSessionCount:    5,
+		NetworkSenderWaitTimeout:     4 * time.Second,
 		NetworkSessionCount:          6,
 		ProcessSessionCount:          7,
 		DialogTimeout:                time.Minute,
@@ -325,6 +327,7 @@ func TestValidateRefusesEveryNumberAtZero(t *testing.T) {
 		"sender_sessions":            func(settings *mxedgeservice.MxEdgeSettings) { settings.SenderSessionCount = 0 },
 		"sender_aggregate_sessions":  func(settings *mxedgeservice.MxEdgeSettings) { settings.SenderAggregateSessionCount = 0 },
 		"network_sender_sessions":    func(settings *mxedgeservice.MxEdgeSettings) { settings.NetworkSenderSessionCount = 0 },
+		"network_sender_wait":        func(settings *mxedgeservice.MxEdgeSettings) { settings.NetworkSenderWaitTimeout = 0 },
 		"network_sessions":           func(settings *mxedgeservice.MxEdgeSettings) { settings.NetworkSessionCount = 0 },
 		"max_connections":            func(settings *mxedgeservice.MxEdgeSettings) { settings.ProcessSessionCount = 0 },
 		"dialog_timeout":             func(settings *mxedgeservice.MxEdgeSettings) { settings.DialogTimeout = 0 },

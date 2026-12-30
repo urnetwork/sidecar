@@ -44,7 +44,7 @@ func NewCaps(settings *MxEdgeSettings) *Caps {
 func (self *mxCaps) State() (sessionCount int, entryCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.sessionCount, len(self.senderCounts) + len(self.aggregateCounts) + len(self.networkCounts) + len(self.networkSenderCounts)
+	return self.sessionCount, len(self.senderCounts) + len(self.aggregateCounts) + len(self.networkCounts) + len(self.networkSenderCounts) + len(self.networkSenderEnds)
 }
 
 // The prefixes sender counts by.

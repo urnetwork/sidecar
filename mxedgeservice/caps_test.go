@@ -173,6 +173,66 @@ func TestNetworkSenderCapHoldsPerAggregatePerNetwork(t *testing.T) {
 	}
 }
 
+// Who waits for a sender's place at a network hears of the next end there, of no other sender's or network's, and
+// leaves nothing behind.
+func TestNetworkSenderEndTellsWhoWaits(t *testing.T) {
+	settings := testSettings()
+	settings.NetworkSenderSessionCount = 1
+	caps := mxedgeservice.NewCaps(settings)
+	network := testNetworkId(1)
+	admit := func(sender string, networkId sidecar.Id) *mxedgeservice.CapHold {
+		t.Helper()
+		hold := expectAdmit(t, caps, sender)
+		if refusal, sessionEnded := caps.AdmitNetworkOrEnd(hold, networkId); refusal != mxedgeservice.CapRefusalNone || sessionEnded != nil {
+			t.Fatalf("%s got %q", sender, refusal)
+		}
+		return hold
+	}
+	isClosed := func(sessionEnded <-chan struct{}) bool {
+		select {
+		case <-sessionEnded:
+			return true
+		default:
+			return false
+		}
+	}
+	first := admit("203.0.113.1", network)
+	elsewhere := admit("203.0.113.2", testNetworkId(2))
+	other := admit("198.51.100.1", network)
+
+	waiting := expectAdmit(t, caps, "203.0.113.3")
+	refusal, sessionEnded := caps.AdmitNetworkOrEnd(waiting, network)
+	if refusal != mxedgeservice.CapRefusalNetworkSender || sessionEnded == nil {
+		t.Fatalf("past the cap got %q", refusal)
+	}
+	caps.Release(elsewhere)
+	caps.Release(other)
+	if isClosed(sessionEnded) {
+		t.Fatal("another network's or another sender's end was taken for one of this sender's here")
+	}
+	if refusal := caps.AdmitNetwork(waiting, network); refusal != mxedgeservice.CapRefusalNetworkSender {
+		t.Errorf("before the end got %q", refusal)
+	}
+	caps.Release(first)
+	if !isClosed(sessionEnded) {
+		t.Fatal("the end was not told")
+	}
+	if refusal, sessionEnded := caps.AdmitNetworkOrEnd(waiting, network); refusal != mxedgeservice.CapRefusalNone || sessionEnded != nil {
+		t.Errorf("after the end got %q", refusal)
+	}
+
+	// one that gave up waiting
+	late := expectAdmit(t, caps, "203.0.113.4")
+	if refusal, _ := caps.AdmitNetworkOrEnd(late, network); refusal != mxedgeservice.CapRefusalNetworkSender {
+		t.Errorf("past the cap again got %q", refusal)
+	}
+	caps.Release(late)
+	caps.Release(waiting)
+	if sessionCount, entryCount := caps.State(); sessionCount != 0 || entryCount != 0 {
+		t.Errorf("left %d sessions and %d entries", sessionCount, entryCount)
+	}
+}
+
 func TestNetworkSenderCapCountsA48ForIpv6(t *testing.T) {
 	settings := testSettings()
 	caps := mxedgeservice.NewCaps(settings)

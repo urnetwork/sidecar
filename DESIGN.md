@@ -21409,7 +21409,7 @@ The only response fields are the echoed `nonce`, `sidecar_id` and current `free_
 | Any other command before TLS (RSET, NOOP, VRFY, HELP and the rest) | `502 5.5.1`, within connect's 2,048 B and 510 B a line |
 | A botnet or exploit listing (below) | `554 5.7.1` at the banner ([owner decision 111](#od-111)) |
 | Over a sender cap, checked at connect: 8 sessions per sender /64 or /32, 32 per /48 or /24 | `421 4.7.0`, before TLS |
-| Over a network's caps, checked once SNI names the network: 2 sessions per sender /24 per network, 256 per network | close in the handshake, a temporary failure that writes `{mxc_}` like any closed handshake |
+| Over a network's caps, checked once SNI names the network: 2 sessions per sender /24 per network, a third one first waiting up to 5 s for one of the two to end, and 256 per network | close in the handshake, a temporary failure that writes `{mxc_}` like any closed handshake |
 
 **Listings.** The banner rejects only a commercial feed's botnet and exploit categories (for example Spamhaus XBL: https://www.spamhaus.com/data-access/rsync/, read 2026-11-04), from a licensed local mirror refreshed every 5 min, so no sender IP leaves for a lookup; other categories pass in `MailIngress.ip_listings`, and with the feed down nothing is rejected. The same pull syncs a second copy of the mirror to taskworker's host, where §21.5's breakers match URnetwork's own sending addresses (§2.8's ext-4; [owner decision 611](#od-611)).
 
