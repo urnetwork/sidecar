@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -75,8 +74,8 @@ func TestHarnessWriteAndEditTakeAPathOfTheNetwork(t *testing.T) {
 		[3]string{"over", "write", `{"path":"/evs/choir/trip.md","content":"The bus leaves at ten.\n"}`})
 	for id, path := range map[string]string{"contact": "/evs/workshop/contact.md", "head": "/evs/workshop/letters/head.txt", "again": "/evs/workshop/contact.md",
 		"new": "/evs/workshop/letters/move.txt", "over": "/evs/choir/trip.md"} {
-		envelope, out := &harnessDesignEnvelope{}, &harnessEvsWriteOut{}
-		if json.Unmarshal([]byte(answers[id]), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil || out.Status != "written" || out.Path != path || out.Version == 0 {
+		first, _, _ := strings.Cut(answers[id], "\n")
+		if !strings.HasPrefix(first, "[sidecar] changed "+path) && !strings.HasPrefix(first, "[sidecar] new "+path) || !strings.HasSuffix(answers[id], " now") || strings.Contains(answers[id], `\n`) {
 			t.Errorf("%s answered %s", id, answers[id])
 		}
 	}
