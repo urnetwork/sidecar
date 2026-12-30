@@ -521,7 +521,7 @@ func TestApprovalStatusTakesTheIdAnOutwardToolAnswered(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{waitingId.String()[:8], waitingId.String()[:35], "the first one"} {
-		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "32 hexadecimal digits")
+		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "approval takes the whole id of one, as a tool wrote it")
 	}
 }
 

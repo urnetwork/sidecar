@@ -283,6 +283,9 @@ type HarnessSettings struct {
 	ToolCallSlowAfter time.Duration
 	// The foreground and active job limits of a single agent (§34.6).
 	JobForegroundLimit time.Duration
+	// How long a call that only reads stays with its turn though the model sent it to the background: 5 seconds. Most are
+	// done by then, and a job's result costs the model a turn of its own. Non-positive makes it a job at once.
+	JobReadForegroundLimit time.Duration
 	// Interval between progress checks for a running job. Non-positive uses the default.
 	JobProgressInterval time.Duration
 	// How often a read waiting for a store that can't be reached asks it again, where the store's client doesn't wait
@@ -652,6 +655,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
+		JobReadForegroundLimit:  5 * time.Second,
 		JobProgressInterval:     5 * time.Second,
 		StoreRetryInterval:      5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),

@@ -133,6 +133,8 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 	} {
 		if _, err := decodeHarnessQuestions(input); !errors.Is(err, ErrHarnessQuestionInvalid) {
 			t.Errorf("%s: invalid question: %v", name, err)
+		} else if want := map[string]string{"other": "leave out Other", "fullwidth": "no label is Approve", "duplicate": "options 1 and 2 have the same label"}[name]; !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", name, err, want)
 		}
 	}
 	if _, err := checkHarnessQuestionAnswers(questions, []HarnessQuestionAnswer{{Question: 0, Choices: []int{1, 0}}}); err != nil {
@@ -144,6 +146,43 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 	var response HarnessQuestionResponse
 	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"id":%q,"answers":[{"choices":[1]}]}`, NewId().String())), &response); !errors.Is(err, ErrHarnessQuestionAnswer) {
 		t.Fatalf("implicit question index: %v", err)
+	}
+}
+
+// Every card ends with an answer of the person's own. A last option Other is that one, so the call isn't refused for it, and
+// the places of the others stay. One that stands before others, that is recommended or that leaves one choice is refused.
+func TestHarnessAskPersonLeavesOutOther(t *testing.T) {
+	reader := NewToolArguments(HarnessToolAskPerson, []byte(harnessAskPersonSchema), false)
+	ask := func(labels string, more string) []byte {
+		options := []string{}
+		for _, label := range strings.Split(labels, ",") {
+			options = append(options, fmt.Sprintf(`{"label":%q,"description":"A choice"}`, label))
+		}
+		return []byte(`{"questions":[{"question":"What did you use?","header":"Eggs","options":[` + strings.Join(options, ",") + `]` + more + `}]}`)
+	}
+	for _, one := range []struct {
+		labels, more, want string
+	}{
+		{labels: "Flour,Vinegar,Other", want: "Flour,Vinegar"}, {labels: "Flour,Vinegar,Milk, other: ", more: `,"recommended":1`, want: "Flour,Vinegar,Milk"},
+		{labels: "Flour,Other,Vinegar"}, {labels: "Flour,Other"}, {labels: "Flour,Vinegar,Other", more: `,"recommended":2`}, {labels: "Flour,Vinegar,Other", more: `,"recommended":"Other"`},
+	} {
+		reading := reader.Read(ask(one.labels, one.more))
+		questions, err := decodeHarnessQuestions(reading.Arguments())
+		if one.want == "" {
+			if reading.Refusal() == "" && !errors.Is(err, ErrHarnessQuestionInvalid) {
+				t.Errorf("%s%s was taken: %+v", one.labels, one.more, questions)
+			}
+			continue
+		}
+		labels := []string{}
+		for _, question := range questions {
+			for _, option := range question.Options {
+				labels = append(labels, option.Label)
+			}
+		}
+		if err != nil || strings.Join(labels, ",") != one.want || !strings.Contains(reading.Note(), `without the option "Other"`) {
+			t.Errorf("%s asks %q, %v, and says %q", one.labels, labels, err, reading.Note())
+		}
 	}
 }
 
@@ -174,6 +213,48 @@ func TestHarnessAskPersonFitsALongTitle(t *testing.T) {
 	long := strings.Replace(testHarnessAskArguments, "How should the report be delivered?", strings.Repeat("why ", 80), 1)
 	if _, err := decodeHarnessQuestions([]byte(long)); !errors.Is(err, ErrHarnessQuestionInvalid) {
 		t.Errorf("a question was cut: %v", err)
+	}
+}
+
+// SKL-19. An option whose label is longer than a card has room for is asked all the same: its label's first words, and the
+// whole of it at the start of the line below, so that the person reads all of what they choose. One with no room for it there
+// is refused, and nothing is cut.
+func TestHarnessAskPersonKeepsALongLabelWhole(t *testing.T) {
+	const label = "Check /evs/club repository for files like ledger.csv or trip_costs.pdf"
+	args := func(description string) []byte {
+		return fmt.Appendf(nil, `{"questions":[{"question":"Where are the payments?","header":"Payments","options":[{"label":%q,"description":%q},{"label":"Search the mail","description":"It may be in a letter."}]}]}`,
+			label, description)
+	}
+	reader := NewToolArguments(HarnessToolAskPerson, []byte(harnessAskPersonSchema), true)
+	reading := reader.Read(args("They may be in a table."))
+	questions, err := decodeHarnessQuestions(reading.Arguments())
+	if reading.Refusal() != "" || err != nil {
+		t.Fatalf("%s, %v", reading.Refusal(), err)
+	}
+	option := questions[0].Options[0]
+	if option.Label != "Check /evs/club repository for files like ledger.csv or…" || option.Description != label+". They may be in a table." || !strings.Contains(reading.Note(), `a long "label"`) {
+		t.Errorf("the card has %+v, and the model reads %q", option, reading.Note())
+	}
+	if questions[0].Options[1].Label != "Search the mail" {
+		t.Errorf("a short label became %+v", questions[0].Options[1])
+	}
+	if refused := reader.Read(args(strings.Repeat("They may be in a table. ", 7))).Refusal(); !strings.Contains(refused, `member "label" must have at most 60 characters. It has 70`) {
+		t.Errorf("a label that has no room below it: %q", refused)
+	}
+}
+
+// SKL-19. An answer that nobody gave says so, and that its choice is the model's own. A record of an earlier release, whose
+// answer didn't say it, still reads.
+func TestHarnessUnansweredQuestionSaysThatNobodyAnswered(t *testing.T) {
+	for _, source := range []HarnessQuestionSource{HarnessQuestionUnattended, HarnessQuestionTimeout, HarnessQuestionPerson} {
+		resolution := &HarnessQuestionResolution{Id: NewId(), Source: source, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+		text := resolution.toolResult().Text
+		if strings.Contains(text, "nobody answered") != (source != HarnessQuestionPerson) || !strings.Contains(text, `"choices":[1]`) {
+			t.Errorf("an answer by %s reads %s", source, text)
+		}
+		if !resolution.answered(text) || !resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[1]}]}`) || resolution.answered(`{"source":"`+string(source)+`","answers":[{"question":0,"choices":[0]}]}`) {
+			t.Errorf("a record of an answer by %s doesn't read", source)
+		}
 	}
 }
 

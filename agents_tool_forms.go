@@ -7,7 +7,7 @@ package sidecar
 
 import (
 	"context"
-	"fmt"
+	"errors"
 )
 
 // The places of the tools' network; those of a network with no names where none is set.
@@ -104,7 +104,7 @@ func (self *AgentsTools) shown(ctx context.Context, answer *AgentsToolAnswer) *A
 func agentToolThread(text string) (AgentThreadId, error) {
 	id, err := ParseToolId(text)
 	if err != nil {
-		return AgentThreadId{}, fmt.Errorf("%w: the thread: %w", ErrAgentToolArguments, err)
+		return AgentThreadId{}, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
 	}
 	return AgentThreadId(id), nil
 }
@@ -124,27 +124,35 @@ func (self *AgentsTools) threadRead(ctx context.Context, client *AgentsClient, n
 		known = append(known, Id(message.Message.Thread))
 	}
 	id, err := ParseToolIdStart(text, known)
-	if err != nil {
-		return AgentThreadId{}, fmt.Errorf("%w: the thread: %w", ErrAgentToolArguments, err)
+	if errors.Is(err, ErrToolIdShared) {
+		return AgentThreadId{}, refusalNaming(ErrAgentToolArguments, err, "thread", agentToolTakesThread)
+	} else if err != nil {
+		return AgentThreadId{}, refusalSaying(ErrAgentToolArguments, agentToolTakesThread)
 	}
 	return AgentThreadId(id), nil
 }
+
+// Where a model that looks for the person's mail in its own inbox finds it, by the tool and by the command that ur_bash has.
+const agentToolPersonsMail = ". For your person's mail, use mail_list or ur mail list"
+
+// What refs takes.
+const agentToolTakesRefs = "refs is a list of files, each with repo and path, and with version for an older one"
 
 // A ref list as the client takes it.
 func agentToolRefs(refs []*AgentToolRef, places *EvsPlaces) ([]*AgentMessageRef, error) {
 	parsed := []*AgentMessageRef{}
 	for _, ref := range refs {
 		if ref == nil {
-			return nil, fmt.Errorf("%w: a ref", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesRefs)
 		}
 		place, err := places.Place(ref.Repo, ref.Path)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("%w: a ref's file: %w", ErrAgentToolArguments, err)
+			return nil, refusalNaming(ErrAgentToolArguments, err, "refs", agentToolTakesRefs)
 		case place.RepoId == (Id{}):
-			return nil, fmt.Errorf("%w: a ref's repo", ErrAgentToolArguments)
+			return nil, refusalNaming(ErrAgentToolArguments, places.Explained(ErrEvsPlaceRepo, ref.Repo, ref.Path), "refs", agentToolTakesRefs)
 		case place.Ref != "":
-			return nil, fmt.Errorf("%w: a ref names no branch", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, "a ref names a file of the main version, never of a branch")
 		}
 		parsed = append(parsed, &AgentMessageRef{RepoId: place.RepoId, Path: place.Path, Version: ref.Version})
 	}

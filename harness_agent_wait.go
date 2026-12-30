@@ -27,7 +27,7 @@ type harnessAgentWaitResult struct {
 // Resolve each id before releasing the parent slot. Refuse duplicate targets even under different aliases.
 func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, in *harnessAgentWaitIn, timeout time.Duration) (*HarnessToolResult, error) {
 	if in.Agent != "" || len(in.Agents) == 0 || in.Mode != "all" && in.Mode != "any" {
-		return nil, errHarnessAgentArguments
+		return nil, refusalSaying(errHarnessAgentArguments, "agent_wait takes agents with mode any or all, or one agent alone")
 	}
 	seen := map[Id]bool{}
 	targets := make([]harnessAgentWaitTarget, len(in.Agents))
@@ -37,7 +37,7 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 			return nil, err
 		}
 		if seen[target.id] {
-			return nil, errHarnessAgentArguments
+			return nil, refusalSaying(errHarnessAgentArguments, "agents names one agent twice")
 		}
 		seen[target.id] = true
 		target.stateLock.Lock()

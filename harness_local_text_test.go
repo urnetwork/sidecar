@@ -276,8 +276,13 @@ func TestLocalScriptReadsBeforeTheFirstPlan(t *testing.T) {
 			t.Errorf("%s: a read is refused: %v", row.model, err)
 		}
 		err := guard.admitContent(t.Context(), saved, evsContentWrite, "notes.txt")
-		if refusal := scriptRefusalOf(err); !errors.Is(err, errHarnessFirstPass) || refusal == nil || refusal.Text != errHarnessFirstPass.Error() {
+		if refusal := scriptRefusalOf(err); !errors.Is(err, errHarnessFirstPass) || refusal == nil || refusal.Text != err.Error() {
 			t.Errorf("%s: the first change answers %v, and the script hears %+v", row.model, err, refusal)
 		}
+	}
+	// a script hears what a plan still lacks, as any other tool's call does
+	lacking := harnessFirstPlanRefusal(&AgentWorkPlan{Goal: "Count the lamps"}, &agentWorkIntent{FirstPass: []string{"count"}})
+	if refusal := scriptRefusalOf(lacking); refusal == nil || !strings.Contains(refusal.Text, "your plan still needs done,") || strings.Contains(refusal.Text, "goal") {
+		t.Errorf("of a plan that lacks its end, a script hears %+v", refusal)
 	}
 }

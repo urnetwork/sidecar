@@ -77,6 +77,18 @@ func (*harnessSkillFindTool) Schema() []byte      { return []byte(harnessSkillFi
 func (*harnessSkillFindTool) Mode() string        { return HarnessToolParallel }
 func (*harnessSkillFindTool) Tier() string        { return HarnessToolTierRead }
 
+var _ HarnessToolAvailable = (*harnessSkillFindTool)(nil)
+
+// Offered where this device can search skills: one that has no host for them would refuse every call.
+func (self *harnessSkillFindTool) Available(context.Context) bool {
+	skills, err := self.network.skills()
+	if err != nil {
+		return false
+	}
+	_, err = skills.Host()
+	return !errors.Is(err, ErrSkillsUnavailable)
+}
+
 // What skill_find takes, in the Harness and over MCP.
 type SkillFindArgs struct {
 	Needed string `json:"needed,omitempty" jsonschema:"what the work needs, in a few words, to find skills for it"`

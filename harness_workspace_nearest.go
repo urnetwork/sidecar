@@ -70,16 +70,8 @@ func harnessNetworkNearest(ctx context.Context, workspace *harnessWorkspace, hel
 	if err != nil || held == "." {
 		return nil
 	}
-	names := []string{}
-	places := tool.places(ctx, network)
 	first, rest, _ := strings.Cut(held, "/")
-	if called, err := places.called(); err == nil {
-		for _, repoId := range evsCalledIds(called, first) {
-			if _, readable := places.kinds()[repoId]; readable {
-				names = append(names, places.Path(repoId, rest))
-			}
-		}
-	}
+	names := harnessCalledPaths(tool.places(ctx, network), first, rest)
 	for _, name := range workspace.names.remoteNamed(held) {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
@@ -87,6 +79,43 @@ func harnessNetworkNearest(ctx context.Context, workspace *harnessWorkspace, hel
 	}
 	slices.Sort(names)
 	return names[:min(len(names), harnessNetworkNearestCount)]
+}
+
+// rest in each repository that is called name and that the caller reads.
+func harnessCalledPaths(places *EvsPlaces, name string, rest string) []string {
+	paths := []string{}
+	called, err := places.called()
+	if err != nil {
+		return paths
+	}
+	for _, repoId := range evsCalledIds(called, name) {
+		if _, readable := places.kinds()[repoId]; readable {
+			paths = append(paths, places.Path(repoId, rest))
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// What a write's answer adds where held begins a folder of the workspace that is called as a repository is, "" where it
+// doesn't: the model may have meant the repository, and its person finds none of the workspace's files.
+func harnessNewFolderNote(ctx context.Context, workspace *harnessWorkspace, held string) string {
+	folder, _, inFolder := strings.Cut(held, "/")
+	if !inFolder {
+		return ""
+	}
+	if _, _, err := workspace.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	tool, _, network, err := harnessPlaceTool(ctx, HarnessToolEvsList)
+	if err != nil {
+		return ""
+	}
+	paths := harnessCalledPaths(tool.places(ctx, network), folder, "")
+	if len(paths) == 0 {
+		return ""
+	}
+	return ". " + folder + " is a new folder of your workspace, and not your person's " + strings.Join(paths[:min(len(paths), harnessNetworkNearestCount)], " or ")
 }
 
 // The paths of the network that the session's tools have shown and that end with name.

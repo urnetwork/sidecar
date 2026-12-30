@@ -19,12 +19,14 @@ func FileFindInPlaces(places *EvsPlaces, args *FileFindArgs, repos []*FileFindRe
 
 // See FileFindInPlaces.
 func (self *FileFindArgs) findPlace(places *EvsPlaces, isNetwork bool) error {
-	if self.Path == "" {
+	if self.Path == "" && self.Repo == "" {
 		return nil
 	}
 	var place *EvsPlace
 	var err error
 	switch {
+	case self.Repo != "":
+		place, err = places.Place(self.Repo, self.Path)
 	case isEvsPlaceText(self.Path):
 		place, err = places.Place("", self.Path)
 	case isNetwork:
@@ -35,7 +37,7 @@ func (self *FileFindArgs) findPlace(places *EvsPlaces, isNetwork bool) error {
 	if err != nil {
 		return err
 	}
-	self.network = true
+	self.network, self.Repo = true, ""
 	if place.RepoId == (Id{}) {
 		// /evs, which is every repo
 		self.Path = ""
@@ -53,5 +55,5 @@ func (self *FileFindArgs) findPlace(places *EvsPlaces, isNetwork bool) error {
 
 // Whether the find is in the network's files alone.
 func (self *FileFindArgs) onNetwork() bool {
-	return self.network || strings.HasPrefix(self.Path, gitRemoteScheme)
+	return self.network || self.Repo != "" || strings.HasPrefix(self.Path, gitRemoteScheme)
 }

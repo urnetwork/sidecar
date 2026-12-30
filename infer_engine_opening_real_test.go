@@ -174,7 +174,7 @@ func TestLocalEngineRealCopiesAnswerAlike(t *testing.T) {
 	ask := func() *inferEngineGenerateParams {
 		params := engine.params("garden", "heron", count, 32, "Answer in short sentences.\n", "  It is a made-up Monday. My cat is called Pim.",
 			"Write two short sentences about my cat by its name, and then say the club's word.")
-		params.RunMark = "[ur:0badcafe]"
+		params.RunMark = inferEngineRunMarkPrefix + "gkmpqrst" + inferEngineRunMarkSuffix
 		return params
 	}
 	const secret = "4711"

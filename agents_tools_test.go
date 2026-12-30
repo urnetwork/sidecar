@@ -296,6 +296,16 @@ func TestAgentSendRepliesByProvenance(t *testing.T) {
 	if err != nil || toAll.Data.(*AgentSendToolResult).To != agentMessageToAll || toAll.Data.(*AgentSendToolResult).Seq != 3 {
 		t.Fatalf("an answer to all: %+v, %v", toAll, err)
 	}
+	// what a model took for the person's mail (SKL-19)
+	for _, thread := range []string{"710cf990", "[ur:fc9f31dc]"} {
+		_, err := env.tools.Inbox(ctx, fix.caller("fix"), &AgentInboxToolArgs{Thread: thread}, HarnessUntrustedText)
+		if want := "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it. For your person's mail, use mail_list or ur mail list"; !errors.Is(err, ErrAgentToolArguments) || err.Error() != want {
+			t.Errorf("the inbox answered %v, not %q", err, want)
+		}
+	}
+	if text := (&AgentInboxResult{}).ModelText(HarnessUntrustedText); text != "No messages from other agents. For your person's mail, use mail_list or ur mail list." {
+		t.Errorf("an empty inbox reads %q", text)
+	}
 	if _, err := env.tools.Send(ctx, fix.caller("fix"), &AgentSendToolArgs{To: "*", Body: "No thread."}); !errors.Is(err, ErrAgentToolArguments) {
 		t.Fatalf("to all with no thread: %v", err)
 	}
@@ -618,5 +628,19 @@ func TestAgentsToolsAnswerWhatEveryToolTakes(t *testing.T) {
 	}
 	if _, err := env.tools.Close(ctx, fix.caller("fix"), &AgentCloseToolArgs{Thread: sent.Thread}); err != nil {
 		t.Errorf("a thread's own id: %v", err)
+	}
+	// each of the tools as a model calls it, the text of a Harness and the members of MCP
+	for _, one := range []struct{ name, args string }{
+		{name: AgentToolRegister, args: `{"name":"fix"}`}, {name: AgentToolSummary, args: `{"text":"Reads the plan."}`}, {name: AgentToolList, args: `{}`},
+		{name: AgentToolFind, args: `{"task":"who reads the plan"}`}, {name: AgentToolBroadcast, args: `{"body":"The plan is read."}`},
+		{name: AgentToolSend, args: `{"to":"helper","body":"Thanks."}`}, {name: AgentToolInbox, args: `{}`}, {name: AgentToolClose, args: `{"thread":"` + sent.Thread + `"}`},
+	} {
+		answer, err := env.tools.Call(ctx, one.name, fix.caller("fix"), []byte(one.args), HarnessUntrustedText)
+		if err != nil {
+			t.Errorf("%s %s: %v", one.name, one.args, err)
+			continue
+		}
+		testHarnessAnswer(one.name, &HarnessToolResult{Text: answer.Text})
+		testHarnessAnswerData(t, one.name, answer.Data)
 	}
 }

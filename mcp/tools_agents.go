@@ -253,7 +253,7 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsWaits
 	case errors.Is(err, sidecar.ErrAgentToolArguments), errors.Is(err, sidecar.ErrAgentNameInvalid),
 		errors.Is(err, sidecar.ErrAgentFindTask), errors.Is(err, sidecar.ErrAgentMessageInvalid):
-		return errMcpAgentsArguments
+		return mcpRefusalSaid(err, errMcpAgentsArguments)
 	}
 	return errMcpAgentsUnavailable
 }

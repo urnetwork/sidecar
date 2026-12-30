@@ -5,6 +5,9 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A shell whose script is ur's commands with a semicolon between them, and "cat <path>" of the one repository.
+// A shell whose script is ur's commands with a semicolon between them, "cd <folder>", and "cat <path>" of the one repository.
 type testHarnessShell struct {
 	repoId Id
 
@@ -26,10 +29,12 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 	self.temporary = append(self.temporary, script.Temporary)
 	self.lastScript = script
 	self.stateLock.Unlock()
-	end := &HarnessScriptEnd{Temporary: "scratch"}
+	end, folder := &HarnessScriptEnd{Temporary: "scratch"}, harnessShellFolder
 	for _, line := range strings.Split(script.Text, ";") {
 		words := strings.Fields(line)
 		switch words[0] {
+		case "cd":
+			folder = words[1]
 		case "cat":
 			reply := &ScriptReadReply{}
 			if err := script.Files(ctx, DaemonMethodScriptRead, &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: self.repoId, Path: words[1]}}, reply); err != nil {
@@ -49,7 +54,7 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 				end.Stderr += reply.Refusal.Kind + ": " + reply.Refusal.Text + "\n"
 			}
 		default:
-			answer, err := script.Command(ctx, words, nil)
+			answer, err := script.Command(WithHarnessScriptFolder(ctx, folder), words, nil)
 			if err != nil {
 				return end, err
 			}
@@ -174,5 +179,148 @@ func TestShellGuardTaintsTheRun(t *testing.T) {
 	}
 	if tainted, _ := guard.runsProvenance(t.Context()); !tainted || !guard.contentTainted() || !run.Tainted() {
 		t.Error("the run isn't tainted")
+	}
+}
+
+// Git in a script ends as git does, so that what the script does next goes by it: a form that isn't there is no success,
+// and its words are no output. ur --help is ur help.
+func TestShellGitFailsAsGitDoes(t *testing.T) {
+	shell, network, _ := newTestHarnessShell()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: harnessToolSpecs[HarnessToolGit]}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("git", "git remote -v"), shellCall("help", "--help")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "look")
+	harnessAwaitIdle(t, agent)
+	made := world.router.made()
+	answer := func(id string) string { return testHarnessAskToolText(t, made[len(made)-1], id) }
+	ended := struct {
+		ExitCode int    `json:"exit_code"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+	}{}
+	if text := answer("git"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 1 || ended.Stdout != "" || !strings.Contains(ended.Stderr, "'remote' is not supported") {
+		t.Errorf("git remote: %s", text)
+	}
+	if text := answer("help"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 0 || !strings.Contains(ended.Stdout, "git <subcommand>") {
+		t.Errorf("--help: %s", text)
+	}
+}
+
+// SKL-19. What scripts call /tmp is the agent's workspace for each of its tools: a path that a script printed names the same
+// file to read, write, edit and ls, and a clone that git made there is the folder that a script goes to. The answers say
+// how the path was read, and the record keeps the model's own words.
+func TestShellFolderIsTheWorkspaceOfEachTool(t *testing.T) {
+	writer, network := newGitTestFolderNetwork(t)
+	shell := &testHarnessShell{}
+	specs := map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: testGitFolderSpec(writer)}
+	for _, name := range []string{"read", "write", "edit", "ls", "grep"} {
+		specs[name] = harnessToolSpecs[name]
+	}
+	world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	workspace := agent.(*harnessAgent).workspace
+	clone, closeClone, err := newGitWorkspaceFileSystem(workspace, "lamp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClone()
+	if _, err := InitGitRepository(t.Context(), &GitInitArgs{FileSystem: clone, Settings: DefaultGitSettings(), Remote: EvsRepoIdUrl(network.identity, network.repoNamed(t, "lantern"))}); err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessToolsCall([3]string{"write", "write", `{"path":"/tmp/lamp/a.txt","content":"wick\nlamp\n"}`}),
+		harnessToolsCall([3]string{"edit", "edit", `{"path":"/tmp/lamp/a.txt","edits":[{"oldText":"wick","newText":"shade"}]}`}),
+		harnessToolsCall([3]string{"read", "read", `{"path":"/tmp/lamp/a.txt"}`}, [3]string{"ls", "ls", `{"path":"/tmp/lamp"}`}, [3]string{"root", "ls", `{"path":"/tmp"}`},
+			[3]string{"grep", "grep", `{"path":"/tmp/lamp","pattern":"shade"}`}),
+		harnessToolsCall(shellCall("commit", "cd /tmp/lamp; git add -A; git commit -m first"), [3]string{"log", HarnessToolGit, `{"args":["-C","/tmp/lamp","log","--oneline"]}`},
+			[3]string{"inner", HarnessToolGit, `{"args":["-C","/tmp/lamp/src","status"]}`}, [3]string{"git", "read", `{"path":"/tmp/lamp/.git/config"}`},
+			[3]string{"out", "read", `{"path":"/tmp/../etc/hosts"}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "go on")
+	harnessAwaitIdle(t, agent)
+	made := world.router.made()
+	for id, want := range map[string]string{
+		"write": "Successfully wrote", "edit": "Successfully", "read": "shade\nlamp", "ls": "a.txt", "root": "lamp/", "grep": "shade",
+		"commit": "(root-commit)", "log": " first", "inner": "git -C lamp, with paths from there", "git": "only git writes", "out": "a .. component",
+	} {
+		if text := testHarnessAskToolText(t, made[len(made)-1], id); !strings.Contains(text, want) {
+			t.Errorf("%s answered %q, not %q", id, text, want)
+		}
+	}
+	if data, _, err := workspace.ReadFile("lamp/a.txt", 100); err != nil || string(data) != "shade\nlamp\n" {
+		t.Errorf("the workspace holds %q, %v", data, err)
+	}
+	if read := harnessToolResultOf(t, log.until(t, HarnessEventAgentSettled), "read").callRead(); !strings.Contains(read, harnessShellFolderNote) {
+		t.Errorf("nothing says how the path was read: %q", read)
+	}
+	if held := shell.lastScript.Workspace; held == nil || held.Directory != workspace.HostPath() {
+		t.Errorf("the script has the workspace %+v", held)
+	}
+}
+
+// What a script writes counts against the workspace's limit, and is refused past it until something is deleted.
+func TestShellWritesAreWithinTheWorkspacesLimit(t *testing.T) {
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: t.TempDir(), CapByteCount: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Remove()
+	if _, err := workspace.WriteFile("a.txt", make([]byte, 60)); err != nil {
+		t.Fatal(err)
+	}
+	script := harnessScriptWorkspace(t.Context(), workspace)
+	if err := script.Reserve(30); err != nil {
+		t.Error(err)
+	}
+	if err := script.Reserve(41); !errors.Is(err, ErrHarnessWorkspaceFull) {
+		t.Errorf("past the limit: %v", err)
+	}
+	// nothing of the 30 was written, so a count finds the room again
+	if err := script.Reserve(40); err != nil {
+		t.Error(err)
+	}
+	if err := os.WriteFile(filepath.Join(script.Directory, "b.txt"), make([]byte, 40), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script.Changing("b.txt")
+	script.changed()
+	if used, err := workspace.Usage(); err != nil || used != 100 {
+		t.Errorf("the workspace holds %d, %v", used, err)
+	}
+	if _, err := workspace.WriteFile("c.txt", []byte("c")); !errors.Is(err, ErrHarnessWorkspaceFull) {
+		t.Errorf("a tool's write past what a script wrote: %v", err)
+	}
+}
+
+// A script that went to a repository of the person's and commits there changes no other project: the workspace's one clone
+// is of another repository, and git would have taken it for the folder. From its own repository's folder the clone is meant.
+func TestShellGitCommitsInNoOtherProject(t *testing.T) {
+	writer, network := newGitTestFolderNetwork(t)
+	shell := &testHarnessShell{}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: testGitFolderSpec(writer)}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	workspace := agent.(*harnessAgent).workspace
+	clone, closeClone, err := newGitWorkspaceFileSystem(workspace, "lamp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClone()
+	remote := EvsRepoIdUrl(network.identity, network.repoNamed(t, "lantern"))
+	if _, err := InitGitRepository(t.Context(), &GitInitArgs{FileSystem: clone, Settings: DefaultGitSettings(), Remote: remote}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteFile("lamp/a.txt", []byte("one\n")); err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessToolsCall(shellCall("other", "cd /evs/house; git add -A; git commit -m Initial"),
+		shellCall("own", "cd /evs/lantern; git add -A; git commit -m first")), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "commit it")
+	harnessAwaitIdle(t, agent)
+	made := world.router.made()
+	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, `"exit_code":1`) || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
+		t.Errorf("git from the folder of files: %s", text)
+	}
+	// the first commit there is
+	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); !strings.Contains(text, `"exit_code":0`) || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
+		t.Errorf("git from the clone's own repository: %s", text)
 	}
 }

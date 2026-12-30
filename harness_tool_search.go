@@ -122,6 +122,9 @@ func init() {
 
 // A search error as the tool answers it, by constant text.
 func harnessSearchError(err error) error {
+	if text, ok := ToolArgumentText(err); ok {
+		return refusalSaying(errHarnessSearchArguments, text)
+	}
 	switch {
 	case IsToolFormError(err):
 		return err

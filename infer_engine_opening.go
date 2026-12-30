@@ -20,13 +20,13 @@
 // a provider's shared cache, and this engine serves one device, so it is taken off here. The salt was also all that told
 // two runs with the same words apart, since the engine's sampler has a fixed seed. The library takes a seed for a whole
 // conversation, and a copy keeps its original's. So a line of the run's own, of the salt and the agent, opens the first
-// message instead (inferEngineRunMark). The record and a remote call have the salt as before.
+// message instead (inferEngineRunMark). It says itself that it means nothing: a small model took eight digits in brackets
+// for the id of something, and asked for it. The record and a remote call have the salt as before.
 
 package sidecar
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -34,6 +34,15 @@ import (
 
 // How much of its hash a run's mark shows: enough that no two of a person's runs are likely to share it, and few tokens.
 const inferEngineRunMarkByteCount = 4
+
+// The line's words around it.
+const (
+	inferEngineRunMarkPrefix = "(Skip this line, it means nothing: "
+	inferEngineRunMarkSuffix = ")"
+)
+
+// The letters that a mark is written in: none of them is a digit of an id, so no tool takes a mark for one's start.
+const inferEngineRunMarkLetters = "ghjkmnpqrstvwxyz"
 
 // request as this device's engine takes it, without its run's salt, and the mark that its first message starts with
 // instead. Only a Harness's call has a salt: a line of that form at the head of any other is its caller's words. The
@@ -53,7 +62,11 @@ func inferEngineRunMark(saltLine string, conversation string) string {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(saltLine + "\n" + conversation))
-	return inferCacheSaltLinePrefix + hex.EncodeToString(sum[:inferEngineRunMarkByteCount]) + inferCacheSaltLineSuffix
+	letters := []byte{}
+	for _, part := range sum[:inferEngineRunMarkByteCount] {
+		letters = append(letters, inferEngineRunMarkLetters[part>>4], inferEngineRunMarkLetters[part&15])
+	}
+	return inferEngineRunMarkPrefix + string(letters) + inferEngineRunMarkSuffix
 }
 
 // Puts mark on a line of its own before the first message of the person's among turns; nothing for no mark.

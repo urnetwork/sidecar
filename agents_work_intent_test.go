@@ -242,7 +242,7 @@ func TestHarnessWorkIntentReopensThroughExistingReceipts(t *testing.T) {
 	harnessWorkPrompt(t, world, agent,
 		[3]string{"old", AgentToolWorkPlan, `{"goal":"Legacy check"}`},
 		[3]string{"new", AgentToolWorkPlan, `{"goal":"Check current output","ask":"Original words","done":"Read the result."}`},
-		[3]string{"refused", AgentToolWorkPlan, `{"goal":"Check current output","done":null}`},
+		[3]string{"refused", AgentToolWorkPlan, `{"goal":"Check current output","done":["Read it.","Run it."]}`},
 	)
 	before := testAgentWorkIntentOf(agent.Run())
 	if before == nil || before.Ask != "Original words" || before.Done != "Read the result." {

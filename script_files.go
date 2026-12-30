@@ -42,6 +42,9 @@ const (
 // A repo whose main ref git writes, as EvsRepoRemote names it.
 const scriptRefModeGit = "git"
 
+// One whose files are saved as they are written, named so too.
+const scriptRefModeFile = "file"
+
 // Why a repo can't be changed by a script.
 const ScriptReadOnlyGrant = "this device may read this repository and not change it"
 
@@ -261,6 +264,7 @@ var scriptGuardRefusals []error
 func scriptRefusalOf(err error) *ScriptRefusal {
 	var guard *HarnessGuardError
 	var conflict *EvsPathConflictError
+	var firstPlan *harnessFirstPlanError
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		return &ScriptRefusal{Kind: ScriptAbsent}
@@ -268,8 +272,9 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 		return &ScriptRefusal{Kind: ScriptNotFolder}
 	case errors.As(err, &guard):
 		return &ScriptRefusal{Kind: ScriptDenied, Text: guard.Error()}
-	case errors.Is(err, errHarnessFirstPass):
-		return &ScriptRefusal{Kind: ScriptDenied, Text: errHarnessFirstPass.Error()}
+	case errors.As(err, &firstPlan):
+		// what the plan still lacks, as any other tool's refusal says it
+		return &ScriptRefusal{Kind: ScriptDenied, Text: firstPlan.Error()}
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		refusal := &ScriptRefusal{Kind: ScriptChanged}
 		if conflict != nil && 0 < len(conflict.Paths) {

@@ -94,13 +94,18 @@ var (
 
 // The tools' refusals, each constant.
 var (
-	errHarnessAgentArguments = errors.New("the arguments do not read")
+	errHarnessAgentArguments = errHarnessDesignArguments
 	errHarnessAgentSelf      = errors.New("an agent tool never reaches the calling agent itself")
 	errHarnessAgentNoCaller  = errors.New("the calling agent is not open in this Harness")
 	errHarnessAgentStopNo    = errors.New("the person did not confirm stopping that agent")
 	errHarnessAgentMode      = errors.New("mode is prompt, steer or follow_up")
 	errHarnessAgentTimeout   = errors.New("timeout_ms is past the longest agent_wait waits")
 )
+
+// errHarnessAgentTimeout with the longest wait there is.
+func harnessWaitTimeoutRefusal(settings *HarnessSettings) error {
+	return refusalOfMember(errHarnessAgentTimeout, "timeout_ms", fmt.Sprintf("0 to %d", settings.AgentWaitMaxTimeout.Milliseconds()))
+}
 
 // Registers the agent and job tools for both profiles.
 func init() {
@@ -258,11 +263,11 @@ type harnessLaunchDeadline time.Time
 func (self *harnessLaunchDeadline) UnmarshalJSON(raw []byte) error {
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
-		return errHarnessAgentArguments
+		return refusalOfMember(errHarnessAgentArguments, "deadline", ToolTakesTime)
 	}
 	at, ok := harnessToolDateTime(text)
 	if !ok {
-		return errHarnessAgentArguments
+		return refusalOfMember(errHarnessAgentArguments, "deadline", ToolTakesTime)
 	}
 	*self = harnessLaunchDeadline(at)
 	return nil
@@ -373,7 +378,7 @@ func harnessRemoteLaunchArgs(args []byte) bool {
 func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessAgentLaunchIn{}
 	if err := harnessDesignArgs(args, in); err != nil {
-		return nil, errHarnessAgentArguments
+		return nil, err
 	}
 	spec := &HarnessLaunchSpec{Deadline: time.Time(in.Deadline), AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
@@ -382,7 +387,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	}
 	if strings.HasPrefix(spec.Where, harnessLaunchWhereEnclavePrefix) || strings.HasPrefix(spec.Where, "device:") {
 		if !harnessRemoteLaunchArgs(args) {
-			return nil, errHarnessAgentArguments
+			return nil, refusalSaying(errHarnessAgentArguments, "an agent on another device or enclave takes no workspace, paths, intent or hedge")
 		}
 		if refused := harnessLaunchTaskRefusal(spec.Model); refused != nil {
 			return nil, refused
@@ -415,7 +420,7 @@ type harnessAgentPromptIn struct {
 func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessAgentPromptIn{}
 	if err := harnessDesignArgs(args, in); err != nil {
-		return nil, errHarnessAgentArguments
+		return nil, err
 	}
 	target, err := tool.target(caller, in.Agent)
 	if err != nil {
@@ -479,24 +484,24 @@ type harnessAgentWaitIn struct {
 func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessAgentWaitIn{}
 	if err := harnessDesignArgs(args, in); err != nil {
-		return nil, errHarnessAgentArguments
+		return nil, err
 	}
 	settings := tool.harness.settings
 	timeout := settings.AgentWaitTimeout
 	if in.TimeoutMs != nil {
 		if *in.TimeoutMs < 0 || settings.AgentWaitMaxTimeout.Milliseconds() < *in.TimeoutMs {
-			return nil, errHarnessAgentTimeout
+			return nil, harnessWaitTimeoutRefusal(settings)
 		}
 		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
 	}
 	if in.Agents != nil || in.Mode != "" {
 		if caller == nil {
-			return nil, errHarnessAgentArguments
+			return nil, refusalSaying(errHarnessAgentArguments, "a terminal waits for one agent, which agent names")
 		}
 		return harnessAgentWaitSet(ctx, tool, call, caller, in, timeout)
 	}
 	if in.Agent == "" {
-		return nil, errHarnessAgentArguments
+		return nil, refusalSaying(errHarnessAgentArguments, "agent_wait takes agent, or agents with mode any or all")
 	}
 	if child, err := caller.linkedChild(in.Agent); err != nil {
 		return nil, err
@@ -554,7 +559,7 @@ type harnessAgentStopIn struct {
 func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessAgentStopIn{}
 	if err := harnessDesignArgs(args, in); err != nil {
-		return nil, errHarnessAgentArguments
+		return nil, err
 	}
 	if child, err := caller.linkedChild(in.Agent); err != nil {
 		return nil, err

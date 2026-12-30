@@ -286,6 +286,9 @@ func (self *connectionRequests) take(pending *connectionRequestPending) bool {
 	return true
 }
 
+// What connection_request takes, for a call that isn't that.
+const connectionRequestTakes = "connection_request takes service, features, reason and, for one the person has, connection"
+
 // Reads raw strictly: §25.9's members alone, each of its kind.
 func connectionRequestArgsOf(raw []byte, settings *OauthSettings) (*connectionRequestArgs, error) {
 	if len(raw) == 0 {
@@ -295,20 +298,20 @@ func connectionRequestArgsOf(raw []byte, settings *OauthSettings) (*connectionRe
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(args); err != nil || decoder.More() {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, connectionRequestTakes)
 	}
 	if args.Service == "" || len(args.Features) == 0 {
-		return nil, ErrServiceToolArgs
+		return nil, refusalSaying(ErrServiceToolArgs, connectionRequestTakes)
 	}
 	for index, feature := range args.Features {
 		if feature == "" || slices.Contains(args.Features[:index], feature) {
-			return nil, ErrServiceToolArgs
+			return nil, refusalOfMember(ErrServiceToolArgs, "features", "the service's features by name, each once")
 		}
 	}
 	reason := strings.TrimSpace(args.Reason)
 	if reason == "" || settings.RequestReasonMaxCharacterCount < utf8.RuneCountInString(reason) ||
 		strings.ContainsFunc(reason, unicode.IsControl) {
-		return nil, ErrServiceToolArgs
+		return nil, refusalOfMember(ErrServiceToolArgs, "reason", fmt.Sprintf("why you need it, on one line of at most %d characters", settings.RequestReasonMaxCharacterCount))
 	}
 	args.Reason = reason
 	return args, nil
@@ -346,7 +349,11 @@ func (self *ServiceComponent) requestCard(ctx context.Context, args *connectionR
 	for _, name := range args.Features {
 		index := slices.IndexFunc(definition.Features, func(feature *ServiceFeature) bool { return feature.Name == name })
 		if index < 0 {
-			return nil, ErrServiceToolArgs
+			features := []string{}
+			for _, feature := range definition.Features {
+				features = append(features, feature.Name)
+			}
+			return nil, refusalOfMember(ErrServiceToolArgs, "features", "what this service has: "+harnessPlainNames(features))
 		}
 		feature := definition.Features[index]
 		card.Features = append(card.Features, &ConnectionRequestFeature{Name: feature.Name, Words: serviceFeatureWords(feature),

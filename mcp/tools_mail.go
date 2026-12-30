@@ -117,6 +117,7 @@ var (
 		"this network's mail is not ready on this daemon: run ur mail status in your own terminal", true)
 	errMcpMailId = NewMcpError(McpCodeInvalidArguments,
 		"id is a message's id as mail_list names it, <yyyymm>/<message id>", false)
+	errMcpMailRepo    = NewMcpError(McpCodeInvalidArguments, "repo takes "+sidecar.MailTakesRepo, false)
 	errMcpMailIdOrHit = NewMcpError(McpCodeInvalidArguments,
 		"mail_read takes a message's id or a search hit, one of them", false)
 	errMcpMailWindow = NewMcpError(McpCodeInvalidArguments,
@@ -203,6 +204,8 @@ type mcpMailListOut struct {
 // mail_read's arguments: a message's id, or a search hit standing for it, and the window of its text to read.
 type mcpMailReadIn struct {
 	Id string `json:"id,omitempty"`
+	// Taken and not declared (sidecar.ToolArgumentsUndeclared).
+	Repo string `json:"repo,omitempty"`
 	// A mail document's search hit, its hit_id, in place of id (§16.10's open row).
 	Hit string `json:"hit,omitempty"`
 	// The character of the text to read from; omitted, 0.
@@ -744,10 +747,10 @@ func mcpMailMessageOf(call *McpCall, viewEntry *sidecar.MailViewEntry, result *M
 	return out
 }
 
-// The message a mail_read names, by id or by hit: its month and id, and for a hit the repo the hit names.
+// The message a mail_read names, by id or by hit: its month and id, and the repo that the call or its hit names.
 func mcpMailReadOf(call *McpCall, in *mcpMailReadIn) (sidecar.MailYearMonth, sidecar.Id, *sidecar.Id, error) {
 	switch {
-	case in.Hit != "" && in.Id != "":
+	case in.Hit != "" && (in.Id != "" || in.Repo != ""):
 		return 0, sidecar.Id{}, nil, errMcpHitAlone
 	case in.Hit != "":
 		ref, err := mcpHitOfKind(call, in.Hit, sidecar.IndexDocMail)
@@ -762,7 +765,14 @@ func mcpMailReadOf(call *McpCall, in *mcpMailReadIn) (sidecar.MailYearMonth, sid
 		return month, messageId, &repoId, nil
 	case in.Id != "":
 		month, messageId, err := mcpMailParseId(mcpMailNotedId(call, in.Id))
-		return month, messageId, nil, err
+		if err != nil || in.Repo == "" {
+			return month, messageId, nil, err
+		}
+		repoId, err := call.evsPlaces().RepoId(in.Repo)
+		if err != nil {
+			return month, messageId, nil, errMcpMailRepo
+		}
+		return month, messageId, &repoId, nil
 	}
 	return 0, sidecar.Id{}, nil, errMcpMailIdOrHit
 }
@@ -991,7 +1001,11 @@ func addMailTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 		if err != nil {
 			return nil, err
 		}
-		return mcpMailReadWindow(ctx, call, client, month, messageId, repoId, errMcpHitUnknown, start, maxChars, result)
+		mismatch := errMcpHitUnknown
+		if in.Hit == "" {
+			mismatch = errMcpMailRepo
+		}
+		return mcpMailReadWindow(ctx, call, client, month, messageId, repoId, mismatch, start, maxChars, result)
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpMailSendIn]{

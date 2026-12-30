@@ -171,6 +171,28 @@ func TestHarnessEvsWriteNamesOneFileOfTheMainVersion(t *testing.T) {
 	}
 }
 
+// A deletion takes one file, by its own name: a folder would take what a person's approval guards with it.
+func TestHarnessEvsDeleteTakesNoFolder(t *testing.T) {
+	world := newHarnessPlacesTestWorld(t)
+	// one that a person is asked for, too: they would allow more than they read
+	world.familyFiles.put(".ur/steps.md", "one\n", world.network.identity.SidecarId, &EvsPushProvenance{})
+	for args, want := range map[string]error{
+		`{"path":"/evs/family/.ur","base_version":3}`:  ErrEvsDeleteFolder,
+		`{"path":"/evs/family/2026","base_version":3}`: ErrEvsDeleteFolder, `{"path":"/evs/family/2026/","base_version":3}`: ErrEvsPlaceFolder,
+		`{"path":"/evs/family/visits.md/","base_version":3}`: ErrEvsPlaceFolder, `{"repo":"/evs/family/2026/","path":"","base_version":3}`: ErrEvsPlaceFolder,
+	} {
+		if _, err := world.call(t, HarnessToolEvsDelete, args); !errors.Is(err, want) {
+			t.Errorf("%s: %v; want %v", args, err, want)
+		}
+	}
+	if len(world.familyFiles.writes) != 0 || len(world.network.effects) != 0 {
+		t.Error("a folder was deleted, or the person was asked for it")
+	}
+	if _, err := world.call(t, HarnessToolEvsDelete, `{"path":"/evs/family/visits.md","base_version":3}`); err != nil {
+		t.Errorf("a file: %v", err)
+	}
+}
+
 // read and ls of a path of the network go the way of evs_read and evs_list, where the agent holds those.
 func TestHarnessReadAndLsTakeThePathsOfTheNetwork(t *testing.T) {
 	world := newHarnessPlacesTestWorld(t)
@@ -192,6 +214,7 @@ func TestHarnessReadAndLsTakeThePathsOfTheNetwork(t *testing.T) {
 			t.Errorf("%s reached the network's files for an agent that isn't given evs_read", name)
 		}
 	}
+	// outside a turn there is no evs_write for them to become (harness_places_write.go)
 	for _, one := range [][2]string{{"write", `{"path":"/evs/family/visits.md","content":"x"}`}, {"edit", `{"path":"/evs/family/visits.md","edits":[{"oldText":"one","newText":"x"}]}`}} {
 		if _, err := world.agentCall(t, append(held, one[0], HarnessToolEvsWrite), one[0], one[1]); err == nil || !strings.Contains(err.Error(), "evs_write") {
 			t.Errorf("%s: %v", one[0], err)
@@ -223,11 +246,11 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 		{argv: []string{"clone", "/evs/family"}, want: []string{"clone", address, "family"}},
 		{argv: []string{"clone", "id:" + strings.ReplaceAll(family, "-", "")}, want: []string{"clone", address, "family"}},
 		{argv: []string{"-C", "src", "clone", "family"}, want: []string{"-C", "src", "clone", address, "family"}},
-		// what stays as it is: an address, an outside host's, a folder for an init and every other command
+		{argv: []string{"init", "family"}, want: []string{"-C", "family", "init"}},
+		// what stays as it is: an address, an outside host's and every other command
 		{argv: []string{"clone", address}, want: []string{"clone", address}},
 		{argv: []string{"clone", "https://git.plum.example/family"}, want: []string{"clone", "https://git.plum.example/family"}},
 		{argv: []string{"clone", "git@git.plum.example:family"}, want: []string{"clone", "git@git.plum.example:family"}},
-		{argv: []string{"init", "family"}, want: []string{"init", "family"}},
 		{argv: []string{"log", "family"}, want: []string{"log", "family"}},
 	} {
 		encoded, _ := json.Marshal(map[string][]string{"args": one.argv})
@@ -239,6 +262,30 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 		encoded, _ := json.Marshal(map[string][]string{"args": {"clone", repository}})
 		if argv, err := tool.argv(nil, encoded); !IsEvsPlaceError(err) {
 			t.Errorf("git clone %s runs %q, %v", repository, argv, err)
+		}
+	}
+	// a flag that isn't there is what is refused, and no word after it is taken for a repository
+	flagged := []string{"clone", "--config", "core.pager=less", "family"}
+	encoded, _ := json.Marshal(map[string][]string{"args": flagged})
+	argv, err := tool.argv(nil, encoded)
+	unsupported := (*GitUnsupportedError)(nil)
+	if _, parseErr := gitParseArgs(argv); err != nil || !slices.Equal(argv, flagged) || !errors.As(parseErr, &unsupported) || unsupported.Flag != "--config" {
+		t.Errorf("git %q runs %q, %v", flagged, argv, err)
+	}
+	// a repository of files is answered with its folder
+	remotes := world.network.remotes
+	world.network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		held := remotes(kinds)
+		for repoId, remote := range held {
+			remote.RefMode = scriptRefModeFile
+			held[repoId] = remote
+		}
+		return held
+	}
+	for _, repository := range []string{"family", address} {
+		encoded, _ := json.Marshal(map[string][]string{"args": {"clone", repository}})
+		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family/<path>") {
+			t.Errorf("git clone %s of a repository of files runs %q, %v", repository, argv, err)
 		}
 	}
 }

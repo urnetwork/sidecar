@@ -27,7 +27,7 @@ func (self *harnessTemplateTask) refuse(call *HarnessPiToolCall) *harnessCallRes
 	var arguments struct {
 		Command string `json:"command"`
 	}
-	if json.Unmarshal(call.Arguments, &arguments) != nil {
+	if json.Unmarshal(call.readArguments(), &arguments) != nil {
 		return nil
 	}
 	tried := templateOutward(arguments.Command)

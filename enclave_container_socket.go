@@ -797,7 +797,7 @@ func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *e
 	}
 	// names exact, as the server reads them (parseEnclaveContainerMcpMessage); one it cannot read stays empty here and
 	// is no call there
-	params, arguments := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	params := map[string]json.RawMessage{}
 	json.Unmarshal(message.Params, &params)
 	text := func(value json.RawMessage) (string, bool) {
 		var read string
@@ -806,11 +806,15 @@ func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *e
 	if name, _ := text(params["name"]); name != enclaveContainerMcpEvsWrite && name != enclaveContainerMcpEvsDelete {
 		return ""
 	}
-	json.Unmarshal(params["arguments"], &arguments)
-	repo, repoOk := text(arguments["repo"])
-	written, writtenOk := text(arguments["path"])
+	// read as the server reads them: a member in other letters, or a list of the one text
+	arguments, ok := harnessToolTexts(params["arguments"], "repo", "path")
+	repo, repoOk := arguments["repo"]
+	written, writtenOk := arguments["path"]
+	if repo == "" {
+		written = evsPlaceRooted(written)
+	}
 	// a path of /evs or an address names its repo itself
-	if _, named := arguments["repo"]; !writtenOk || !repoOk && (named || !isEvsPlaceText(written)) {
+	if !ok || !writtenOk || !repoOk && !isEvsPlaceText(written) {
 		return "a write or a delete names its repo and its path, each a string"
 	}
 	if !slices.Contains(strings.Split(repo+"/"+written, "/"), enclaveContainerInboxPath) {

@@ -1076,7 +1076,7 @@ func mcpHarnessReason(call *McpCall, result *McpResult, reason string) (string, 
 	fenced := result.Fence(reason)
 	data, err := json.Marshal(fenced)
 	if err != nil {
-		return "", errMcpFailed
+		return "", errMcpAnswerFailed
 	}
 	if matcher.Matches(data) || matcher.MatchesDecoded(data) {
 		return mcpHarnessReasonWithheld, nil

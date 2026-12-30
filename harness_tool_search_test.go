@@ -62,10 +62,10 @@ func TestHarnessSearchMatchesMcpResults(t *testing.T) {
 	mailboxId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_MAILBOX)
 	repoId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	want := &SearchToolResult{
-		Hits: []*SearchToolHit{{HitId: "h1", RepoId: repoId.String(), Network: testNetworkId.String(), Doc: SearchToolDoc{Type: "file", Key: "00"},
+		Hits: []*SearchToolHit{{HitId: "h1", repoId: repoId, Repo: "id:" + repoId.String(), Path: "/evs/id:" + repoId.String() + "/plan.md", Network: testNetworkId.String(), Doc: SearchToolDoc{Type: "file", Key: "00"},
 			Version: 3, Match: "confirmed", By: "text", Partition: "current", Trust: "member", Source: "index", Snippet: "the plan",
-			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"repo": repoId.String(), "path": "plan.md", "version": float64(3)}}}},
-		Coverage: []*SearchToolCoverage{{RepoId: repoId.String(), State: "searched"}},
+			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"path": "/evs/id:" + repoId.String() + "/plan.md", "version": float64(3)}}}},
+		Coverage: []*SearchToolCoverage{{Repo: "id:" + repoId.String(), State: "searched"}},
 		Counts:   SearchToolCounts{Confirmed: 1, Repos: 1},
 		Status:   SearchToolStatus{Complete: true, Trust: "member"},
 	}

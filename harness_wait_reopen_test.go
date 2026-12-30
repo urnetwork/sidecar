@@ -43,16 +43,23 @@ type testParkedDaemon struct {
 // Parks one call, which asks for effect's approval, and lets its turn end.
 func newTestParkedDaemon(t *testing.T, effect SidecarEffect) *testParkedDaemon {
 	t.Helper()
+	return newTestParkedDaemonOf(t, effect, &harnessTestTool{name: "held", tier: HarnessToolTierOutward}, "{}", func([]byte) {})
+}
+
+// The same for a call of tool with args as the model writes them. sees gets what the action is made of, each time.
+func newTestParkedDaemonOf(t *testing.T, effect SidecarEffect, tool *harnessTestTool, args string, sees func(args []byte)) *testParkedDaemon {
+	t.Helper()
 	approval := newHarnessApprovalWorld(t, nil)
 	request := approval.request(t)
 	if effect != nil {
 		request.Effect = effect
 	}
-	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
-		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
-			again := *request
-			return &again, nil
-		}}}, false, HarnessProfileLocal)
+	tool.outward = func(_ *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
+		sees(args)
+		again := *request
+		return &again, nil
+	}
+	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: tool}, false, HarnessProfileLocal)
 	tools := map[string]*HarnessToolSpec{spec.Name: spec}
 	store, _ := newThreadTestStore(nil)
 	openRuns := &testFolderOpenRuns{harnessTestOpenRuns: newHarnessTestOpenRuns()}
@@ -64,7 +71,7 @@ func newTestParkedDaemon(t *testing.T, effect SidecarEffect) *testParkedDaemon {
 			Gate: approval.gate, Approvals: approval.approvals, Threads: store, RunBudgets: world.runBudgets}}
 	daemon.agent = world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, daemon.agent)
-	world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("Waiting."))
+	world.router.script(harnessToolsCall([3]string{"send", spec.Name, args}), harnessTextCall("Waiting."))
 	harnessPromptIdle(t, daemon.agent, "send a note")
 	parked := log.until(t, HarnessEventCallParked)
 	daemon.view = parked[len(parked)-1].ParkedCall()

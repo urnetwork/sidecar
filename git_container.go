@@ -290,7 +290,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if personWanted {
 		result.Stderr += gitHostPersonWantedText
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, self.harness.checkedText)
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, self.harness.checkedText)
 	details := gitToolDetailsOf(parsed.Command, result, cut)
 	if outside != nil {
 		details.Outside = outside.outside
