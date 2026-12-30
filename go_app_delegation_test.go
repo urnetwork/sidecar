@@ -244,6 +244,25 @@ func TestGkmClientOfADelegationReadsItsWraps(t *testing.T) {
 	}
 }
 
+// A run that ends while it follows a folder leaves no lease with evs, on a desktop too, whose own daemon keeps its leases.
+func TestGoAppRunsLeasesEndWithIt(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	world.push(&evsTestChange{path: "a/1", content: []byte("a")})
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	settings := DefaultGoAppSettings()
+	settings.LeaveTimeout = 30 * time.Second
+	*test.client.settings = *settings.memberEvs(test.client.settings)
+	subscribeEvsTest(t, test, world, &EvsSubscribeArgs{Paths: []string{"a"}})
+	if got := leases.fields(); len(got) != 1 {
+		t.Fatalf("a run that follows a folder holds the leases %q", got)
+	}
+	test.client.Close()
+	if got := leases.fields(); len(got) != 0 {
+		t.Errorf("a run that ended holds the leases %q", got)
+	}
+}
+
 // CO-200: a run that the log just let in waits for an exchange whose gate hasn't read that entry yet, though it answers as
 // for a client that is gone. Once every gate must know the run, the same answer ends the run's sidecar. On the code before,
 // the first file that a run asked for failed now and then.

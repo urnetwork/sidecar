@@ -310,8 +310,6 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 	if err != nil {
 		return err
 	}
-	settings := *sidecar.settings.Evs
-	settings.CacheByteCount = self.network.settings.JoinCacheByteCount
 	if self.evs, err = NewEvsClient(&EvsClientArgs{NetworkId: networkId, EvsUrl: evs.Url, Transport: evs.Transport, ServiceToken: evs.Token,
 		ForgetServiceToken: evs.ForgetToken, PeerAuthenticated: evs.PeerAuthenticated, Sign: self.sign,
 		// this member's own instance is memory alone
@@ -323,11 +321,20 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 			}
 			return nil
 		},
-		ConfigWait: sidecar.evsConfigWait, ConfigFollow: sidecar.evsConfigFollow, Clock: sidecar.clock, Log: sidecar.log, Settings: &settings}); err != nil {
+		ConfigWait: sidecar.evsConfigWait, ConfigFollow: sidecar.evsConfigFollow, Clock: sidecar.clock, Log: sidecar.log, Settings: self.network.settings.memberEvs(sidecar.settings.Evs)}); err != nil {
 		return err
 	}
 	self.evs.EnablePrefixRules(sidecar.EvsPrefixRulesArgs())
 	return self.evs.StartSubscriptions()
+}
+
+// How a run's sidecar uses the storage, by how its device does. Nothing starts again as this client, so closing it takes
+// its leases off evs, which else tells a client that is gone of each change for up to evsLeaseLife.
+func (self *GoAppSettings) memberEvs(device *EvsSettings) *EvsSettings {
+	settings := *device
+	settings.CacheByteCount = self.JoinCacheByteCount
+	settings.SubscribeWakesOnly, settings.SubscribeCloseTimeout = true, self.LeaveTimeout
+	return &settings
 }
 
 // Says now and then that the run is there, which keeps its client, and hears when the network let go of it.
