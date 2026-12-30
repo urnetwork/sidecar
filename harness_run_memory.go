@@ -224,9 +224,11 @@ func (self *harnessRunMemory) heldBefore(phrase string) []string {
 // What the run did to a file that isn't there, "" where that wasn't it.
 func (self *harnessRunMemory) goneText(name string) string {
 	file := self.file(name)
-	switch {
-	case file == nil || !file.isGone:
+	if file == nil || !file.isGone {
 		return ""
+	}
+	file.name, file.movedTo, file.origin = HarnessSanitizeLine(file.name), HarnessSanitizeLine(file.movedTo), HarnessSanitizeLine(file.origin)
+	switch {
 	case file.movedTo != "":
 		return file.name + " was moved by this run to " + file.movedTo
 	case file.isMade || file.version == 0:
@@ -308,5 +310,5 @@ func (self *harnessRunMemory) emptiedText(folder string) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return folder + " is empty. This run " + strings.Join(said, " and ")
+	return HarnessSanitizeLine(folder) + " is empty. This run " + strings.Join(said, " and ")
 }

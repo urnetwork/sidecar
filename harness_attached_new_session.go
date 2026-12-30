@@ -527,7 +527,7 @@ func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate 
 	}
 	held.last = self.clock.Now()
 	held.extra.session, held.extra.submitted, held.extra.open = open.session, true, nil
-	text := held.opening.Message.Run.Task
+	text := harnessQuoteOwnLines(held.opening.Message.Run.Task)
 	if held.opening.attachedTaint {
 		text = HarnessUntrustedText(string(held.opening.Trust.Sender.Name), text)
 	}
@@ -730,7 +730,7 @@ func (self *AttachedHarnessHost) nextNewSessionStep(ctx context.Context, candida
 
 // A steer's text as the harness gets it, fenced where its sender was tainted.
 func attachedSteerText(entry *AgentMessageRead) string {
-	text := *entry.Message.Run.Text
+	text := harnessQuoteOwnLines(*entry.Message.Run.Text)
 	if entry.attachedTaint {
 		text = HarnessUntrustedText(string(entry.Message.From.Name), text)
 	}

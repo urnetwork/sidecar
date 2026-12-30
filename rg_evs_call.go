@@ -34,6 +34,16 @@ type RgResult struct {
 	ExitCode  int    `json:"exit_code"`
 	Stop      string `json:"stop,omitempty"`
 	Untrusted bool   `json:"untrusted,omitempty"`
+	// The lines of Text that are ours.
+	own []string
+}
+
+// The answer for a model: each line that begins as ours do and isn't is quoted (harness_own_lines.go). A terminal, a pipe and
+// a program have the text as it is.
+func (self *RgResult) ForModel() *RgResult {
+	shown := *self
+	shown.Text, shown.Errors = harnessQuoteLinesBut(self.Text, self.own), harnessQuoteLinesBut(self.Errors, self.own)
+	return &shown
 }
 
 // A caller outside the local harness may supply only paths of /evs and addresses.
@@ -88,7 +98,7 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 	if found, ok := strings.CutSuffix(result.Text, result.near); ok {
 		out.Text = strings.TrimSuffix(found, status) + result.near
 	}
-	out.Errors = result.diagnostics
+	out.Errors, out.own = result.diagnostics, append(result.own, result.near)
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
 }
@@ -296,14 +306,14 @@ func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 		if dir, ok := root.(*rgEvsDirectory); ok {
 			withheld += dir.ref.withheld
 			if dir.ref.offline {
-				self.diagnostic(false, "[sidecar] searched ", dir.ref.shown, " ", dir.ref.coverage, ": this device can't reach its store.\n")
+				self.say(false, "[sidecar] searched "+dir.ref.shown+" "+dir.ref.coverage+": this device can't reach its store.\n")
 			} else if dir.ref.coverage != "" {
-				self.diagnostic(false, "[sidecar] ", dir.ref.shown, " ", dir.ref.coverage, "\n")
+				self.say(false, "[sidecar] "+dir.ref.shown+" "+dir.ref.coverage+"\n")
 			}
 		}
 	}
 	if withheld > 0 {
-		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them, after tainting this run.\n", withheld))
+		self.say(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them, after tainting this run.\n", withheld))
 	}
 }
 
@@ -369,7 +379,7 @@ func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, acce
 			return nil, err
 		}
 		output.fence = access.Fence
-		output.remaining -= len(HarnessUntrustedText("evs", "")) + 1
+		output.remaining -= len(harnessUntrustedFence("evs", "")) + 1
 		if output.remaining <= 0 {
 			return nil, errHarnessDesignTooLarge
 		}

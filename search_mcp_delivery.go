@@ -346,6 +346,7 @@ func searchMcpShown(view *SearchHit, hit *SearchToolHit) bool {
 		hit.Version == view.Version && (hit.Doc.Key == hex.EncodeToString(view.DocKey[:]) || hit.Doc.Key == ToolIdText(view.DocKey))
 }
 
+// Whether the hit's own address names this repository and branch.
 func (self *SearchToolHit) isIn(repoId Id, refId Id) bool {
 	heldRepoId, heldRefId, err := self.Place()
 	return err == nil && heldRepoId == repoId && heldRefId == refId

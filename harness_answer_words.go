@@ -29,8 +29,10 @@ type ToolArgumentError struct {
 	cause   error
 }
 
+// The words as the agent reads them.
 func (self *ToolArgumentError) Error() string { return self.text }
 
+// The kind of refusal, and what caused it where something did.
 func (self *ToolArgumentError) Unwrap() []error {
 	if self.cause == nil {
 		return []error{self.refusal}
@@ -121,6 +123,7 @@ func harnessListedNames(names []string) string { return harnessNamesSaid(names, 
 // names in a sentence as they are: "/evs/club, /evs/family and 3 more".
 func harnessPlainNames(names []string) string { return harnessNamesSaid(names, HarnessSanitizeLine) }
 
+// The first of names, each as say writes it, and how many more there are.
 func harnessNamesSaid(names []string, say func(name string) string) string {
 	shown, byteCount := []string{}, 0
 	for _, name := range names {

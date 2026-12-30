@@ -543,7 +543,7 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	}
 	held.last = self.clock.Now()
 	task := card.opening.Message.Run
-	text := task.Task
+	text := harnessQuoteOwnLines(task.Task)
 	if origin.Tainted {
 		text = HarnessUntrustedText(string(origin.Agent), text)
 	}

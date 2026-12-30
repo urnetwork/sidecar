@@ -86,6 +86,7 @@ type gitWhichWorktreeError struct {
 	first string
 }
 
+// Git's own words, then the folders where it works.
 func (self *gitWhichWorktreeError) Error() string {
 	text := "fatal: not a git repository"
 	if self.folder != "" {
@@ -124,6 +125,7 @@ func gitWord(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
+// Counts as errGitToolWhichWorktree.
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.
@@ -717,5 +719,9 @@ func gitToolAnswer(ctx context.Context, exitCode int, stdout string, stderr stri
 	if exitCode != 0 {
 		stderr += fmt.Sprintf("exit status %d\n", exitCode)
 	}
-	return &HarnessToolResult{Text: stdout + stderr + notes + guidance, Details: details, Trust: trust}
+	if printed := stdout + stderr; notes != "" && printed != "" && !strings.HasSuffix(printed, "\n") {
+		// a file's last line has none where git shows the file, and ours begin a line
+		stderr += "\n"
+	}
+	return &HarnessToolResult{Text: stdout + stderr + notes + guidance, own: []string{notes}, Details: details, Trust: trust}
 }

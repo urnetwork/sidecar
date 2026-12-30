@@ -108,7 +108,7 @@ func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
 	}
 	// the repository here that it may have meant is said, and not taken
 	for text, want := range map[string]string{
-		"ur://net/notes": "/evs/notes", "ur://net/id:notes": "/evs/notes", "ur://notes/a.md": "/evs/notes", "ur://zebra/zebra": "", "ur://" + NewId().String() + "/notes": "",
+		"ur://home/notes": "/evs/notes", "ur://home/id:notes": "/evs/notes", "ur://notes/a.md": "/evs/notes", "ur://zebra/zebra": "", "ur://" + NewId().String() + "/notes": "",
 	} {
 		_, err := world.places(world.kinds()).Place("", text)
 		if network := (*EvsPlaceNetworkError)(nil); !errors.As(err, &network) || network.Here != want || want != "" && !strings.Contains(err.Error(), want+" is a repository of it") {
@@ -127,7 +127,7 @@ func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
 		}
 	}
 	network := (*EvsPlaceNetworkError)(nil)
-	if _, err := world.places(nil).Place("", "ur://net/notes"); !errors.As(err, &network) || network.Here != "" {
+	if _, err := world.places(nil).Place("", "ur://home/notes"); !errors.As(err, &network) || network.Here != "" {
 		t.Errorf("a repository that the caller can't read is told of: %v", err)
 	}
 }

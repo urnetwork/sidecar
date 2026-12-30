@@ -355,7 +355,8 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 			message := node.Entry.Message()
 			text := message.Text()
 			if node.Untrusted {
-				text = HarnessUntrustedText(node.Sender, text)
+				// as the real renderer's, which leaves our own lines ours
+				text = harnessUntrustedFence(node.Sender, text)
 			}
 			switch message.Role() {
 			case HarnessPiRoleUser:

@@ -41,12 +41,13 @@ func HarnessSanitize(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// One line as a terminal may print it: HarnessSanitize with the newlines dropped too, a tab a space.
+// One line as a terminal may print it: HarnessSanitize with the newlines dropped too, a tab a space, and so Unicode's own
+// ends of a line and of a paragraph, behind which a model reads a new line.
 func HarnessSanitizeLine(text string) string {
 	if harnessSanitizeClean(text) && !strings.ContainsAny(text, "\n") {
 		return text
 	}
-	return ApprovalPrintable(strings.ReplaceAll(text, "\t", " "))
+	return ApprovalPrintable(strings.NewReplacer("\t", " ", "\u2028", " ", "\u2029", " ").Replace(text))
 }
 
 // Whether text is printable ASCII and newlines alone, which every sanitizing leaves as it is.
