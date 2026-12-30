@@ -374,6 +374,30 @@ func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
 			t.Fatal(node.Invalid)
 		}
 	}
+	// a page's reader is told that the rest of the part is gone, which no later read brings
+	settings, body := sidecar.DefaultSessionSettings(), *sidecar.DefaultRecordBodySettings()
+	body.BlobByteCount = pieceByteCount
+	settings.Body = &body
+	_, store := testSessionPageStore(t)
+	session.record.KeepSessionText(store, settings)
+	pages := session.record.SessionReader()
+	page, err := pages.Page(t.Context(), &sidecar.SessionPageArgs{RunId: runId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := 0
+	for _, node := range page.Nodes {
+		for _, part := range node.Parts {
+			parts += 1
+			if _, err := pages.Part(t.Context(), &sidecar.SessionPartArgs{RunId: runId, SessionPagePosition: node.SessionPagePosition,
+				Pointer: part.Pointer, Offset: pieceByteCount}); !errors.Is(err, sidecar.ErrSessionPartGone) {
+				t.Fatalf("the piece that was rewritten by itself reads %v", err)
+			}
+		}
+	}
+	if parts != 1 {
+		t.Fatalf("the page names %d parts, not 1", parts)
+	}
 	testShareAlarms(t, reading, session.device)
 }
 
