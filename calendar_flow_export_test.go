@@ -17,6 +17,20 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// calendar_add on a device whose person acknowledged the connected services' disclosures, which a link reached through a
+// connection waits on.
+func newAcknowledgedCalendarAddForTest(harness *Harness) (HarnessTool, error) {
+	tool, err := newCalendarAddHarnessTool(harness)
+	if err != nil {
+		return nil, err
+	}
+	acknowledged := &ComputeDisclosureVerdict{Version: 1, Asks: true, Scope: ComputeDisclosureScopePerson, Acknowledged: 1, Covered: true}
+	tool.(*calendarHarnessTool).disclosures = func() (calendarDisclosureChecker, error) {
+		return &testCalendarDisclosures{verdicts: []*ComputeDisclosureVerdict{acknowledged}}, nil
+	}
+	return tool, nil
+}
+
 // What a CF-17 world is built on.
 type CalendarFlowWorldArgsForTest struct {
 	// Inline exercises the original blocking path. Otherwise the Harness takes all its defaults.
@@ -58,6 +72,8 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	tools, err := NewCalendarTools(&CalendarToolsArgs{Links: links, Transport: transport,
 		Policy:    func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
 		MailReads: mail.tools, Clock: approval.clock,
+		// a device with no credentials, as a daemon's matcher reads one
+		Secrets:   func() (SafetySecretMatcher, error) { return NewSecretMatcher(nil, nil), nil },
 		Component: func() (*CalendarComponent, error) { return component, nil },
 		SessionYeses: func() (*CalendarSessionYeses, error) {
 			return &CalendarSessionYeses{Inbox: approval.inbox, Runs: approval.runs}, nil
@@ -86,6 +102,8 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 		settings = DefaultHarnessSettings()
 		settings.ParkCalls = false
 	}
+	add := *harnessToolSpecs[CalendarToolAdd]
+	add.New = newAcknowledgedCalendarAddForTest
 	harness, err := NewHarness(&HarnessArgs{
 		Settings: settings,
 		Router:   args.Router,
@@ -96,7 +114,7 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 		Tools: map[string]*HarnessToolSpec{
 			HarnessToolMailList: harnessToolSpecs[HarnessToolMailList],
 			HarnessToolMailRead: harnessToolSpecs[HarnessToolMailRead],
-			CalendarToolAdd:     harnessToolSpecs[CalendarToolAdd],
+			CalendarToolAdd:     &add,
 		},
 		TurnHooks:       map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(),

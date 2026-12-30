@@ -48,8 +48,10 @@ func NewCalendarYesWorldForTest(t *testing.T, links CalendarToolLinks, transport
 		t.Fatal(err)
 	}
 	world.tools, err = NewCalendarTools(&CalendarToolsArgs{Links: openLinks, Transport: openTransport,
-		Policy:    func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
-		Clock:     world.approval.clock,
+		Policy: func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
+		Clock:  world.approval.clock,
+		// a device with no credentials, as a daemon's matcher reads one
+		Secrets:   func() (SafetySecretMatcher, error) { return NewSecretMatcher(nil, nil), nil },
 		Component: func() (*CalendarComponent, error) { return component, nil },
 		SessionYeses: func() (*CalendarSessionYeses, error) {
 			return &CalendarSessionYeses{Inbox: world.approval.inbox, Runs: world.approval.runs}, nil
