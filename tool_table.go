@@ -47,6 +47,9 @@ const (
 	toolTableValuedShare = 0.75
 )
 
+// What a cell without a value holds, where it isn't empty.
+var toolTableNothing = map[string]bool{"": true, "-": true, "–": true, "—": true, "?": true, "n/a": true, "na": true, "null": true, "none": true}
+
 var toolTableNumber = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[-+−(]?\s*\p{Sc}?\s*[0-9][0-9.,' ]*\s*(\p{Sc}|%|[A-Z]{3})?\)?$`)
 })
@@ -121,7 +124,7 @@ func ToolTableHasHeader(rows [][]string) (named bool, told bool) {
 	below := func(column int, is func(cell string) bool) bool {
 		count, filled := 0, 0
 		for _, row := range rows {
-			if len(row) <= column || row[column] == "" || strings.EqualFold(row[column], names[column]) {
+			if len(row) <= column || toolTableNothing[strings.ToLower(row[column])] || strings.EqualFold(row[column], names[column]) {
 				continue
 			}
 			if filled += 1; is(row[column]) {

@@ -29,6 +29,8 @@ func TestToolTableTellsItsHeader(t *testing.T) {
 		{name: "a.csv", content: ",who,sum\n0,Oren,12.50\n1,,8\n", header: ",who,sum", rows: 2},
 		{name: "a.csv", content: "q1,q2\n12.50,8\n", header: "q1,q2", rows: 1},
 		{name: "a.csv", content: "flat 4,Oren\nflat 5,Tamsin\n", rows: 2},
+		// what stands for no value tells nothing
+		{name: "a.csv", content: "who,sum\nOren,-\nTamsin,8\nPia,n/a\n", header: "who,sum", rows: 3},
 		// words over words: which of them are names isn't known
 		{name: "a.csv", content: "who,colour\nOren,green\n", rows: 2},
 		{name: "a.csv", content: "who,who\nOren,3\n", rows: 2},
