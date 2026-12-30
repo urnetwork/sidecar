@@ -5,6 +5,9 @@
 // name, as thread_file, or, where that is one word, as "the tool `git`". A paragraph or a list item that opens with a tool
 // which the agent lacks, and names none that it has, is about nothing the agent can do, so it goes whole.
 //
+// The texts are wrapped for whoever reads the source. A model reads each sentence in one line: a break that only wraps is a
+// space, and those of lists, tables, code and a skill's front matter stay.
+//
 // An agent that can load more tools (tools_load) is told of all of them. A tool budget is reckoned with the whole text,
 // which is never shorter than what is said.
 
@@ -20,13 +23,21 @@ var harnessOwnTextTool = &lazyRegexp{expression: "\\b[a-z]+(?:_[a-z]+)+\\b|\\b[T
 
 // text, a text of the Harness's own, as an agent with these tools reads it.
 func (self *harnessToolSet) ownText(text string) string {
-	if self == nil || slices.Contains(self.names, harnessToolToolsLoad) {
-		return text
-	}
+	isWhole := self == nil || slices.Contains(self.names, harnessToolToolsLoad)
 	blocks := []harnessOwnTextBlock{}
 	all := harnessOwnTextBlocks(text)
+	isCode := false
 	for i, block := range all {
-		if said := self.ownBlock(block.text); said != "" {
+		fences := strings.Count(block.text, "```")
+		said := block.text
+		if !isCode && fences == 0 {
+			said = harnessUnwrapped(said)
+		}
+		isCode = isCode != (fences%2 == 1)
+		if !isWhole {
+			said = self.ownBlock(said)
+		}
+		if said != "" || isWhole {
 			blocks = append(blocks, harnessOwnTextBlock{text: said, after: block.after})
 			continue
 		}
@@ -47,6 +58,28 @@ func (self *harnessToolSet) ownText(text string) string {
 type harnessOwnTextBlock struct {
 	text  string
 	after string
+}
+
+// What a line begins with that is an item, a row, a heading or a quotation of its own.
+var harnessOwnTextLine = &lazyRegexp{expression: `^(?:[-*+] |[0-9]+[.)] |[|#>])`}
+
+// A paragraph or a list item with the breaks that only wrap it as spaces.
+func harnessUnwrapped(text string) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) == 1 || strings.HasPrefix(text, "---") {
+		return text
+	}
+	said := strings.Builder{}
+	said.WriteString(lines[0])
+	for _, line := range lines[1:] {
+		words := strings.TrimLeft(line, " \t")
+		if words == "" || harnessOwnTextLine.MatchString(words) {
+			said.WriteString("\n" + line)
+		} else {
+			said.WriteString(" " + words)
+		}
+	}
+	return said.String()
 }
 
 func harnessOwnTextBlocks(text string) []harnessOwnTextBlock {
