@@ -12050,6 +12050,9 @@
                   "metered_bytes"
                 ],
                 "additionalProperties": false
+              },
+              "near": {
+                "type": "string"
               }
             },
             "required": [
