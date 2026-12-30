@@ -38,7 +38,13 @@ type GitRunArgs struct {
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
-	Dir      string
+	Dir string
+	// The folder that the command runs in, from the worktree's top, "" for the top itself (git_run_folder.go).
+	Prefix string
+	// The worktree's whole path as the caller names it, "" for none: a path given below it is one of the worktree's.
+	Root string
+	// What each path was given as, for messages. GitRun's own.
+	givenPaths map[string]string
 	Settings *GitSettings
 	// argv after `git`: the command and its arguments.
 	Args []string
@@ -188,6 +194,7 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	}
 	opened := []*GitRepository{}
 	held := *args
+	held.givenPaths = map[string]string{}
 	held.opened = func(repository *GitRepository) { opened = append(opened, repository) }
 	err := run(ctx, &held, settings, rest, out)
 	for _, repository := range opened {
@@ -218,7 +225,11 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 			out.fail(128, err)
 		}
 	}
-	return &GitResult{Stdout: out.stdout.String(), Stderr: out.stderr.String(), ExitCode: out.exitCode, Details: out.details}
+	stderr := out.stderr.String()
+	if out.exitCode != 0 {
+		stderr = held.asGiven(stderr)
+	}
+	return &GitResult{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: out.exitCode, Details: out.details}
 }
 
 // The commands that make no object, after which nothing of the worktree is moved to the device's store (git_borrow.go).
@@ -374,6 +385,9 @@ func gitRunStatus(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		return err
 	}
 	out.details = status.Details()
+	if !porcelain {
+		status = args.statusFromFolder(status)
+	}
 	if short || porcelain {
 		out.out(status.ShortLines(branch)...)
 		return nil
@@ -419,7 +433,7 @@ func gitRunAdd(ctx context.Context, args *GitRunArgs, settings *GitSettings, res
 		}
 		return true, nil
 	})
-	if err != nil {
+	if paths, err = args.allFromTop(paths, err); err != nil {
 		return err
 	}
 	addArgs.Paths = paths
@@ -465,7 +479,7 @@ func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 		}
 		return true, nil
 	})
-	if err != nil {
+	if paths, err = args.allFromTop(paths, err); err != nil {
 		return err
 	}
 	if len(paths) == 0 {
@@ -493,7 +507,7 @@ func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 
 // mv <source>... <destination>.
 func gitRunMv(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
-	paths, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
+	paths, err := args.allFromTop(gitRunPaths(rest, func(arg string) (bool, error) { return false, nil }))
 	if err != nil {
 		return err
 	}
@@ -555,7 +569,7 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		if err != nil {
 			return err
 		}
-		out.out(status.LongLines(repository.objects, settings)...)
+		out.out(args.statusFromFolder(status).LongLines(repository.objects, settings)...)
 		out.exitCode = 1
 		return nil
 	case errors.Is(err, ErrGitCommitEmptyMessage):
@@ -634,6 +648,10 @@ func gitRunLog(ctx context.Context, args *GitRunArgs, settings *GitSettings, res
 	if len(revs) == 1 {
 		logArgs.Rev = revs[0]
 	}
+	var err error
+	if logArgs.Paths, err = args.allFromTop(logArgs.Paths, nil); err != nil {
+		return err
+	}
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {
 		return err
@@ -676,6 +694,9 @@ func gitRunShow(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	// bytes go out as they are
 	shownOne := false
 	for _, object := range objects {
+		if object, err = args.objectFromTop(object); err != nil {
+			return err
+		}
 		shown, err := repository.Show(ctx, object)
 		if err != nil {
 			return err
@@ -844,6 +865,9 @@ func gitRunCheckout(ctx context.Context, args *GitRunArgs, settings *GitSettings
 			out.fail(128, errors.New("you must specify path(s) to restore"))
 			return nil
 		}
+		if names, err = args.allFromTop(names, nil); err != nil {
+			return err
+		}
 		_, err := repository.Restore(ctx, names, false)
 		if errors.Is(err, ErrGitPathspecUnmatched) {
 			out.fail(1, fmt.Errorf("pathspec %s did not match any file(s) known to git", strings.TrimPrefix(err.Error(), ErrGitPathspecUnmatched.Error()+": ")))
@@ -864,6 +888,9 @@ func gitRunCheckout(ctx context.Context, args *GitRunArgs, settings *GitSettings
 		return gitRunSwitchTo(ctx, repository, settings, name, false, "", out)
 	}
 	// a name no branch takes is a path, as git reads it, and with no -- before it git says what it wrote back
+	if names, err = args.allFromTop(names, nil); err != nil {
+		return err
+	}
 	updated, err := repository.Restore(ctx, names, false)
 	if errors.Is(err, ErrGitPathspecUnmatched) {
 		if _, err := repository.ResolveRev(ctx, name); err == nil {
@@ -915,7 +942,7 @@ func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings,
 		}
 		return true, nil
 	})
-	if err != nil {
+	if paths, err = args.allFromTop(paths, err); err != nil {
 		return err
 	}
 	if len(paths) == 0 {
@@ -1047,6 +1074,9 @@ func gitRunDiff(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 		} else {
 			diffArgs.To = rev
 		}
+	}
+	if diffArgs.Paths, err = args.allFromTop(diffArgs.Paths, nil); err != nil {
+		return err
 	}
 	diff, err := repository.Diff(ctx, diffArgs)
 	if err != nil {
