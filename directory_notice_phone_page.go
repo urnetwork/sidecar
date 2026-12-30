@@ -1,4 +1,4 @@
-//go:build !ios_extension && js
+//go:build !ios_extension && !sidecar_http && sidecar_page
 
 // A browser's Worker is no phone that a hint wakes, so ur.io's page, which runs the directory's whole client, and the
 // extension's Worker build without a phone's part (directory_notice_phone.go): a client here never has one.

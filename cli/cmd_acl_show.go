@@ -23,12 +23,6 @@ type urAclSourceParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-type urAclSourceReply struct {
-	Source string `json:"source"`
-	// The config version Source is of, 0 from a daemon of before it was said.
-	ConfigVersion uint64 `json:"config_version,omitempty"`
-}
-
 var _ = registerUrAclPart(&urAclPart{
 	word: "show",
 	usage: []string{
@@ -40,18 +34,19 @@ var _ = registerUrAclPart(&urAclPart{
 func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "--file") {
-		reply := &urAclSourceReply{}
-		err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, reply)
+		document := &sidecar.AclPolicyDocument{}
+		err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, document)
 		if err != nil && strings.Contains(err.Error(), sidecar.ErrAclPolicyEditNoDocument.Error()) {
 			return runUrAclShowDocument(ctx, cli, network)
 		}
 		if err != nil {
 			return urAclEditError(err)
 		}
-		if reply.ConfigVersion != 0 {
-			cli.saidAclSaved(reply.ConfigVersion)
+		if document.Saved {
+			// a daemon of before it was said names no version
+			cli.sayAclPolicySaved(document)
 		}
-		cli.printAclSource(reply.Source)
+		cli.printAclSource(document.Source)
 		return nil
 	}
 	access, err := cli.teamAccess(ctx, network)
@@ -62,12 +57,6 @@ func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
 	return nil
-}
-
-// Says beside the file, which goes to stdout alone, that the network saved it, in which config version, and how a person
-// saves the next.
-func (self *urCli) saidAclSaved(configVersion uint64) {
-	fmt.Fprintf(self.stderr, "ur acl show: the network's policy, config version %d; edit it and save it with ur acl push <file>\n", configVersion)
 }
 
 func urAclShowLines(access *sidecar.TeamAccess) []string {
@@ -253,17 +242,17 @@ func urAclPeopleText(people []*sidecar.TeamAccessPerson) string {
 }
 
 // The policy in force, for a device that may save one.
-func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, uint64, error) {
+func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
 	if self.daemon == nil {
-		return nil, 0, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
+		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
 	id, err := self.daemon.ResolveNetwork(hello, network)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	running, ok := self.daemon.SidecarForNetwork(id)
 	if !ok {
-		return nil, 0, errors.New("the selected network is no longer hosted")
+		return nil, errors.New("the selected network is no longer hosted")
 	}
 	return running.AclPolicySource(ctx)
 }

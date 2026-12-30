@@ -117,6 +117,7 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 	}
 	toAcl, err := storageBringAclWith(from, to, sidecarId, repoId, now)
 	if errors.Is(err, ErrAclRowsInvalid) {
+		// any device that uses the network makes its one listeners repo, also after the move looked for one
 		return nil, fmt.Errorf("%w: %w", errStorageMergeRepoDiffers, err)
 	}
 	if err != nil {

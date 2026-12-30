@@ -140,11 +140,13 @@ type DaemonMailDraftParams struct {
 	// Its files, each attached to the draft draft_id (MailSendArgs.Files).
 	DraftId *Id              `json:"draft_id,omitempty"`
 	Files   []*MailDraftFile `json:"files,omitempty"`
+	// Send it though it was sent before (MailSendArgs.AgainMillis).
+	AgainMillis int64 `json:"again_ms,omitempty"`
 }
 
 // Whether it has what only the person's own app may give (the file header).
 func (self *DaemonMailDraftParams) personOnly() bool {
-	return self.Category || self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0
+	return self.Category || self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0 || self.AgainMillis != 0
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -159,7 +161,7 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	}
 	return &MailSendArgs{
 		From: self.From, Category: self.Category, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
-		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject, DraftId: draftId, Files: self.Files,
+		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject, DraftId: draftId, Files: self.Files, AgainMillis: self.AgainMillis,
 	}, nil
 }
 
@@ -657,14 +659,6 @@ func newDaemonMailWaitingSendsReply(sends []*MailWaitingSend) *DaemonMailWaiting
 		})
 	}
 	return reply
-}
-
-// When result's mail was sent before this call, as the daemon's replies carry it; 0 for one sent now.
-func mailSentBeforeMillis(result *MailSendResult) int64 {
-	if result.SentBefore.IsZero() {
-		return 0
-	}
-	return result.SentBefore.UnixMilli()
 }
 
 // result's reply: the send and each recipient's outcome.

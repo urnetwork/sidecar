@@ -18,8 +18,8 @@ import (
 
 // Public reads and connections through a device's own exits (§8.2). No request carries a credential, and every address
 // an answer gives is checked before it is dialed. A read has a session of its own. Lookups and connections that overlap
-// share one: a device holds few sessions and the next waits for one of them to close (§53.6), and a package manager opens
-// more connections than that.
+// share one: a device holds few sessions and has the next wait for one, and a package manager opens more connections than
+// that.
 type ProgramImportExits struct {
 	egress func() (*SidecarEgress, error)
 	// Holds one value while the shared session is looked for or opened, so what comes meanwhile joins it.
@@ -66,7 +66,9 @@ func (self *ProgramImportExits) join(anyway bool) (exit *programImportExit, fail
 	return exit, exit.failed
 }
 
-// Begins a use of the shared session, opening one where none stands. Its caller ends the use (leave).
+// Begins a use of the shared session, opening one where none stands. One that failed is left for another exit where the
+// egress has a window free, and serves on where it has none: every lookup and connection of the setup waits behind this
+// one, so nothing waits here for a window while an exit stands. Its caller ends the use (leave).
 func (self *ProgramImportExits) enter(ctx context.Context) (*programImportExit, error) {
 	egress, err := self.egress()
 	if err != nil {
@@ -82,12 +84,11 @@ func (self *ProgramImportExits) enter(ctx context.Context) (*programImportExit, 
 	if standing != nil {
 		return standing, nil
 	}
-	opening := ctx
+	sessionCtx := ctx
 	if failed {
-		// the one that failed serves on where no window is free, so nothing waits for another here
-		opening = newDeviceCall(&DeviceCallArgs{Settings: &DeviceLimitSettings{}, Clock: egress.clock}).context(ctx)
+		sessionCtx = newDeviceCall(&DeviceCallArgs{Settings: &DeviceLimitSettings{WaitTimeoutDivisor: 0}, Clock: egress.clock}).context(ctx)
 	}
-	session, err := egress.Session(opening, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Fresh: failed})
+	session, err := egress.Session(sessionCtx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Fresh: failed})
 	if err != nil {
 		if exit, _ := self.join(true); exit != nil {
 			// no other exit opens, and what failed through this one may have been its host's own fault

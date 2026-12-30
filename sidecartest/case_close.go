@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/urnetwork/sidecar/sidecartest/caseexample"
+	"github.com/urnetwork/sidecar/caseexample"
 )
 
 // One of 10.3's ten checks.

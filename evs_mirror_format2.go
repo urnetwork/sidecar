@@ -530,14 +530,16 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 			return fmt.Errorf("%w: evs lists it no more and still serves what it lists", ErrEvsDropUnproved)
 		}
 	}
-	if executed.Served, err = self.servedAtEvs(ctx, executed, 0); err != nil {
+	// what evs still serves matters to the mirror's own copies alone, unless a withheld version may name it: a mirror that
+	// lacks what the drop took asks evs for none of it again
+	explained, explainErr := self.elidedExplained(drop, lists, elided)
+	if executed.Served, err = self.servedAtEvs(ctx, executed, explainErr == nil && explained, 0); err != nil {
 		return err
 	}
 	if 0 < len(executed.Served) {
 		client.log.Infof("[evs]drop %s of repo %s leaves %d objects evs still serves", drop.DropId, self.mirror.repoId, len(executed.Served))
-		explained, err := self.elidedExplained(drop, lists, elided)
-		if err != nil {
-			return err
+		if explainErr != nil {
+			return explainErr
 		}
 		if !explained {
 			executed.keepServed()
@@ -598,13 +600,14 @@ func (self *evsMirrorRun) noteDropTaken(drop *EvsMirrorDrop, lists *EvsDropLists
 // Whether evs answers that what the drop would take here is gone there, asked in one read of at most as much as one may
 // name. Nothing to ask of is gone too: such a drop takes nothing. What a hold keeps reads as gone, as its drop reads done.
 func (self *evsMirrorRun) goneAtEvs(ctx context.Context, drop *SidecarExecutedDrop) (bool, error) {
-	served, err := self.servedAtEvs(ctx, drop, 1)
+	served, err := self.servedAtEvs(ctx, drop, false, 1)
 	return len(served) == 0, err
 }
 
-// Which of the segments and slots the drop would take here evs does not answer missing, by id: asked of all of them
-// where roundLimit is 0, else of as many as that many reads may name.
-func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecutedDrop, roundLimit int) (map[string]bool, error) {
+// Which of the segments and slots the drop would take here evs does not answer missing, by id: asked of those alone that
+// the mirror holds where heldAlone is set, and of all of them where roundLimit is 0, else of as many as that many reads
+// may name.
+func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecutedDrop, heldAlone bool, roundLimit int) (map[string]bool, error) {
 	ref, _, err := self.mirror.store.Ref(drop.RefId)
 	if err != nil {
 		return nil, err
@@ -612,9 +615,14 @@ func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecuted
 	segmentIds, slotIds := [][]byte{}, [][]byte{}
 	asked := map[string]bool{}
 	// adds an object listed versions alone name, once
-	add := func(ids *[][]byte, kind SidecarDropObjectKind, id []byte) error {
+	add := func(ids *[][]byte, kind SidecarDropObjectKind, key EvsMirrorKey, id []byte) error {
 		if asked[string(id)] {
 			return nil
+		}
+		if heldAlone {
+			if held, err := self.mirror.store.Has(key); err != nil || !held {
+				return err
+			}
 		}
 		live, err := drop.Live(ctx, SidecarDropObject{Kind: kind, Id: id})
 		if err != nil || live {
@@ -626,12 +634,12 @@ func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecuted
 	}
 	for _, version := range drop.Versions {
 		for _, segmentId := range version.SegmentIds {
-			if err := add(&segmentIds, SidecarDropSegment, segmentId); err != nil {
+			if err := add(&segmentIds, SidecarDropSegment, EvsMirrorSegmentKey(segmentId), segmentId); err != nil {
 				return nil, err
 			}
 		}
 		for _, slotId := range version.SlotIds {
-			if err := add(&slotIds, SidecarDropSlot, slotId.Bytes()); err != nil {
+			if err := add(&slotIds, SidecarDropSlot, EvsMirrorSlotKey(slotId.Bytes()), slotId.Bytes()); err != nil {
 				return nil, err
 			}
 		}

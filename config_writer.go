@@ -307,6 +307,8 @@ type ConfigWriter struct {
 	runDone chan struct{}
 	// configHeadRecordsRefused; a test of what readers do with another build's head sets one that refuses nothing
 	recordsRefused func(state *ConfigState, head *ConfigHead) ([]*configRefusedRecord, error)
+	// checkOwnBase; a test of what readers do with another build's base sets one that takes every base
+	ownBaseCheck func(log *ConfigLog, state *ConfigState, header *bridge.ProjectionHeader, plan *configWriterPlan) error
 
 	stateLock sync.Mutex
 	// the newest head the store held with no base naming it, and since when this writer saw it
@@ -355,7 +357,7 @@ func newConfigWriter(ctx context.Context, args *ConfigWriterArgs) *ConfigWriter 
 		random = configCryptoFraction
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
-	return &ConfigWriter{
+	writer := &ConfigWriter{
 		args:        args,
 		settings:    settings,
 		clock:       clock,
@@ -369,6 +371,8 @@ func newConfigWriter(ctx context.Context, args *ConfigWriterArgs) *ConfigWriter 
 
 		recordsRefused: configHeadRecordsRefused,
 	}
+	writer.ownBaseCheck = writer.checkOwnBase
+	return writer
 }
 
 // Stops the fold loop. Safe to call again.
@@ -1268,7 +1272,7 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 		if header.ShareRenewal = plan.renewal; plan.renewal != nil && len(shrunkRepoIds) != 0 {
 			return fmt.Errorf("%w: it would shrink a repo's holders", ErrConfigShareRenewal)
 		}
-		return self.checkOwnBase(log, state, header, plan)
+		return self.ownBaseCheck(log, state, header, plan)
 	}()
 	if err != nil {
 		return nil, err

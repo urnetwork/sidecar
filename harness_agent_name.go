@@ -8,7 +8,8 @@
 //	          first of agent, agent-2, ... that no agent which is open here has, or which a restart takes up again later.
 //	          The next one has the name again once its agent is closed, so there are only as many cards and repos as agents
 //	          were open at once. Past SkillSettings.NameSuffixMax of them it shares, since no start is refused for a name.
-//	          One whose person said something first is named by those words in place of agent, and numbered alike
+//	          One whose person said something first is named by those words in place of agent, and numbered alike. One that
+//	          begins before the store answers has such a name too, and takes the next where another device's agent got it
 //	carried   an agent that stands for a subagent on another device (harness_subagent_remote.go)
 //	named     an agent that its caller named has the name's card, whoever else is under it
 //
@@ -30,6 +31,13 @@ func (self *Harness) takeUnnamed(holder any) func(name AgentName) bool {
 	}
 }
 
+// takeUnnamed for holder, the late registration of agent, which began before its card was written (harness_late_card.go): the
+// name that it works under is its own already.
+func (self *Harness) takeLate(agent *harnessAgent, holder any) func(name AgentName) bool {
+	own, take := AgentName(agent.cardName()), self.takeUnnamed(holder)
+	return func(name AgentName) bool { return name == own || take(name) }
+}
+
 // Takes name for holder in place of the one it held, false where an agent here has it, one that still closes among them,
 // or another start does.
 func (self *Harness) holdName(name AgentName, holder any) bool {
@@ -39,7 +47,7 @@ func (self *Harness) holdName(name AgentName, holder any) bool {
 		return false
 	}
 	for _, agent := range self.agents {
-		if agent.name == string(name) {
+		if agent.cardName() == string(name) {
 			return false
 		}
 	}

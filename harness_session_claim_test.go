@@ -1178,40 +1178,40 @@ func awaitSessionExpiryTimer(t *testing.T, ctx context.Context, clock *harnessTe
 	}
 }
 
+// The runs as a schedule started them, whose sessions end with their claim's proof (harnessSessionLease.goesOn).
+type testScheduledRuns struct{ HarnessRunStore }
+
+func (self testScheduledRuns) Get(runId Id) (*RunFile, error) {
+	file, err := self.HarnessRunStore.Get(runId)
+	if err != nil || file == nil {
+		return file, err
+	}
+	scheduled := *file
+	scheduled.Scheduled = true
+	return &scheduled, nil
+}
+
 // The reopened agent and its peer use distinct signing clients. Only the
 // first writer depends on this Sidecar's exact enrollment, as in sessionClaimVault.
 func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
-	return testSessionClaimSidecarOf(t, false)
+	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return runs })
 }
 
-// As testSessionClaimSidecar, with a run of a schedule. Its session ends with its claim's proof, as before owner decision 1142
-// (QD-2094); the person's own goes on without one.
+// testSessionClaimSidecar with the session of a scheduled run in place of the person's own.
 func testSessionClaimScheduledSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
-	return testSessionClaimSidecarOf(t, true)
+	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return testScheduledRuns{HarnessRunStore: runs} })
 }
 
-// Has the run's file say that a schedule started it, which its next reopening reads.
-func testSessionRunIsScheduled(t *testing.T, world *harnessTestWorld, runId Id) {
-	t.Helper()
-	if err := world.runs.update(t.Context(), runId, func(run *RunFile) { run.Scheduled = true }); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// See testSessionClaimSidecar and testSessionClaimScheduledSidecar.
-func testSessionClaimSidecarOf(t *testing.T, scheduled bool) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+func testSessionClaimSidecarOver(t *testing.T, runsOver func(runs HarnessRunStore) HarnessRunStore) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
 	registry := newHarnessTestOpenRuns()
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
 	runId := world.agent(t, &HarnessAgentSpec{Name: "registered"}).Run().Id()
-	if scheduled {
-		testSessionRunIsScheduled(t, world, runId)
-	}
 	_, first, second := testSessionClaimPair(t, runId)
 	harness, err := NewHarness(&HarnessArgs{
-		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: runsOver(world.runs),
 		Clock: first.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
 	})
@@ -1244,6 +1244,7 @@ func testSessionClaimSidecarOf(t *testing.T, scheduled bool) (*Sidecar, *harness
 		t.Fatal("could not reopen the registered run", err)
 	}
 	agent := opened[0].(*harnessAgent)
+	_, scheduled := runsOver(world.runs).(testScheduledRuns)
 	if agent.lease.goesOn == scheduled {
 		t.Fatalf("a run whose schedule is %t goes on without its claim: %t", scheduled, agent.lease.goesOn)
 	}

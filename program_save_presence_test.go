@@ -6,7 +6,6 @@
 package sidecar_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -139,52 +138,6 @@ func TestProgramSaveTakesPresenceOnce(t *testing.T) {
 				t.Fatalf("refused: %v, asked %v", err, world.person.Asked())
 			}
 		}()
-	}
-}
-
-// The plan that a run's Go approved becomes the program's next version once the person confirmed it, however long they
-// take: the time that a record's write has ends no question. A plan that they don't confirm is not kept, and the same
-// plan again asks nothing.
-func TestProgramKeepsAnApprovedPlanOnceConfirmed(t *testing.T) {
-	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x57}, 64)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	world := newTestProgramSaves(t)
-	session, err := sidecar.NewProgramSession(&sidecar.ProgramSessionArgs{
-		Store:    func() (*sidecar.ProgramStore, error) { return world.store, nil },
-		Redactor: func() (*sidecar.Redactor, error) { return redactor, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !session.AsksForProgramWork() {
-		t.Fatal("a browser keeps a plan with nobody asked")
-	}
-	world.person.OpenWithin(func(ctx context.Context) {
-		if end, ok := ctx.Deadline(); ok {
-			t.Errorf("the question ends at %v with the write", end)
-		}
-	})
-	plan := &sidecar.AgentWorkPlan{Goal: "Cut the release", Steps: []sidecar.AgentWorkStep{
-		{Id: "A", Title: "Changelog", State: sidecar.AgentWorkTodo},
-		{Id: "B", Title: "Tag", State: sidecar.AgentWorkTodo, After: []string{"A"}},
-	}}
-	accept := world.person.Refuse()
-	if err := session.KeepProgramWork(t.Context(), world.program.Id, plan); !errors.Is(err, sidecar.ErrSidecarActPresence) || world.newest().EntryId != world.version {
-		t.Fatalf("a plan nobody confirmed: %v, kept %+v", err, world.newest().Program.DeclaredWork)
-	}
-	accept()
-	for range 2 {
-		if err := session.KeepProgramWork(t.Context(), world.program.Id, plan); err != nil {
-			t.Fatal(err)
-		}
-		if kept := world.newest().Program.DeclaredWork; kept == nil || len(kept.Steps) != 2 || kept.Goal != plan.Goal {
-			t.Fatalf("kept %+v", kept)
-		}
-	}
-	if asked := world.person.Asked(); !slices.Equal(asked, []sidecar.HarnessSave{sidecar.HarnessSaveProgram, sidecar.HarnessSaveProgram}) {
-		t.Fatalf("asked %v, not once for each plan to keep", asked)
 	}
 }
 

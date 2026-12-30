@@ -273,7 +273,7 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if err != nil {
 			return nil, err
 		}
-		if err := self.startRecordsLog(state); err != nil {
+		if err := self.startRecordsLog(ctx, state); err != nil {
 			return nil, err
 		}
 		first := &gkmHeldGeneration{generation: generation, key: key}

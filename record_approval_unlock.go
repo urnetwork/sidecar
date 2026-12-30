@@ -69,10 +69,12 @@ const (
 )
 
 // What a tainted send's fields say apart from their text: the tools that run a command on a cloud computer, the one that
-// starts an agent there (HarnessToolAgentLaunch), and the target that is every agent (agentMessageToAll).
+// starts an agent there (HarnessToolAgentLaunch), the one that prompts one (HarnessToolAgentPrompt), and the target that is
+// every agent (agentMessageToAll).
 const (
 	approvalUnlockSshTools   = "ssh_"
 	approvalUnlockLaunchTool = "agent_launch"
+	approvalUnlockPromptTool = "agent_prompt"
 	approvalUnlockToAll      = "*"
 )
 
@@ -217,6 +219,9 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id, file
 	}
 	if waiting.Retired {
 		return nil, ErrApprovalRetired
+	}
+	if err := approvalAwayRefusal(waiting); err != nil {
+		return nil, err
 	}
 	return self.unlockAsk(ctx, waiting, identity, own, filesShown)
 }

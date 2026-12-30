@@ -35,9 +35,9 @@ func sidecarApiErrorSays(apiErr *SidecarApiError) (string, bool) {
 		}
 		return text
 	}
-	if !apiErr.toldAt.IsZero() {
+	if !apiErr.ToldAt.IsZero() {
 		text := apiErr.Error()
-		return text, text == textAt(apiErr.toldAt)
+		return text, text == textAt(apiErr.ToldAt)
 	}
 	before := textAt(time.Now())
 	text := apiErr.Error()

@@ -12,8 +12,8 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 - Until then the current documents stand, and the parts [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) names are built from this file, as the second pass's entries built before the merge are.
 - It quotes the current documents as DESIGN-SECOND-PASS.md's entries 1 to 30 leave them, and says where one of them changes the same text. Here "entry N" always means that file's entry N.
 - Its IDs continue the current documents' series: CO-146 to CO-175, UI-86 to UI-97, K-141 and K-142. Its own series are R-AG, D-AG, Q-AG and the AGENT tests.
-- **The targets since the merge** (CO-163 to CO-175, UI-89 to UI-97), set by the owner on 2026-12-18 after this file merged to main as a1500f979, are in this file's own text where they change it, in §51.22 to §51.28, which follow §51.21 so that the section numbers the tracks' commits cite stay put, and in change items 52 to 71 and DESIGN-UI.md items 5 to 11. §51.28 lists every target with its status. The owner asked for them here: "Update DESIGN-MCP.md with all targets" (CO-173).
-- **The launch decisions of 2026-12-19** (CO-176 to CO-179, UI-98): v1 launches on what is built, agent-only networks' MCP enclaves on Cathedral as offered; no public copy claims an MCP enclave's privacy can be verified until `ur-enclave` builds reproducibly and a public log holds its measurements, both after launch; agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room; and the parts that waited for the second pass's merge to main are built now against the second pass's `sidecar` branches. They are in §51.29, which follows §51.28, in D-AG-42 to D-AG-45, and in change items 72 to 76. `/mcp`'s subline drops "and out of reach of our servers" until the gate opens (UI-98).
+- **The targets since the merge** (CO-163 to CO-175, UI-89 to UI-97), set by the owner on 2026-12-18 after this file merged to main as a1500f979, are in this file's own text where they change it, in §51.22 to §51.28, which follow §51.21 so that the section numbers the tracks' commits cite stay put, and in change items 52 to 71 and DESIGN-UI.md items 5 to 11. §51.28 lists every target and what stands of it. The owner asked for them here: "Update DESIGN-MCP.md with all targets" (CO-173).
+- **The launch decisions of 2026-12-19** (CO-176 to CO-179, UI-98): v1 launches on what is built, agent-only networks' MCP enclaves on Cathedral as offered; no public copy claims an MCP enclave's privacy can be verified until `ur-enclave` builds reproducibly and a public log holds its measurements, both after launch; agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room; and the parts that waited for the second pass are built (CO-179). They are in §51.29, which follows §51.28, in D-AG-42 to D-AG-45, and in change items 72 to 76. `/mcp`'s subline drops "and out of reach of our servers" until the gate opens (UI-98).
 
 **Its tests.** AGENT-1 to AGENT-40 are indexed in this file's [Tests](#tests) section, with what the harness needs and their order. INTEGRATION-SECOND-PASS.md doesn't list them. At the fold they go into INTEGRATION.md section 10, after NOTICE.
 
@@ -25,8 +25,8 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 - [Summary](#summary)
 - [When it lands](#when-it-lands)
 - [To become DESIGN-COMPUTE.md §51](#to-become-design-computemd-51)
-  - [§51.22 to §51.28: the targets since the merge](#5122-on-demand-start-at-the-networks-own-address), and [§51.28's status of each](#5128-the-targets-since-the-merge-and-where-each-stands)
-  - [§51.29: launch on what's built, the claim's gate, and building on the `sidecar` branches](#5129-launch-on-whats-built-the-claims-gate-and-building-on-the-sidecar-branches) (2026-12-19)
+  - [§51.22 to §51.28: the targets since the merge](#5122-on-demand-start-at-the-networks-own-address), and [§51.28's state of each](#5128-the-targets-since-the-merge-and-where-each-stands)
+  - [§51.29: launch on what's built, and the claim's gate](#5129-launch-on-whats-built-and-the-claims-gate) (2026-12-19)
 - [Changes to the current text](#changes-to-the-current-text)
 - [Changes to the owner's earlier positions](#changes-to-the-owners-earlier-positions)
 - [DESIGN-UI.md](#design-uimd)
@@ -135,13 +135,9 @@ The owner's words of 2026-12-19. mmm/SIDECAR-AGENTS.md records each. CO-176 to C
 
 The track was planned in mmm/SIDECAR-AGENTS.md on 2026-12-18 from outside advice to sell sidecar to agents. The plan's questions were asked one at a time, each with a recommendation; the answers above settle all of them. Its first stage, the server-main fixes (the MCP x402 path run end to end, the stale docs and the MCP Registry republish), ships separately on server main and mmm, outside this entry (CO-154's "fixes now").
 
-**Status.** Drafted 2026-12-18; every question of the plan decided (CO-146 to CO-158, UI-86 to UI-88), then CO-159 to CO-162. **v1 scope** (CO-156): the whole track is built for v1, beside M6 and M10 and with M14's enclaves, as 51.21 says, and Team billing lands ahead of the rest of M6. The owner has answered all five questions the drafting found where the decided track meets an earlier rule (51.19): Q-AG-22 (CO-161), and Q-AG-18 to Q-AG-21, each as recommended (CO-162). Merged to main as a1500f979; then the owner set the targets since the merge (CO-163 to CO-175, UI-89 to UI-97), each in §51.22 to §51.28 with its status, and answered Q-AG-23 to Q-AG-29 and Q-AG-34 to Q-AG-36. Four questions are open for the owner, Q-AG-30 to Q-AG-33, which the marketplace report left open (51.19). None of them blocks a build. It depends on the ECH keys and records that are not yet live (connect/ECH.md §8), on Team billing, on x402 compute credit, on an enclave provider under R-ENC-10, on the docs corpus's publication process, and on counsel's review of the no-logs and plain-front disclosures. [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) is the implementer's note.
+**Status.** The whole track is v1 (CO-156), built beside M6 and M10 and with M14's enclaves, as 51.21 says, with Team billing ahead of the rest of M6. §51.28 says what stands of each target. Four questions are open for the owner, Q-AG-30 to Q-AG-33, which the marketplace report left open (51.19), and none blocks a build. What the track still waits for: the ECH keys and records (connect/ECH.md §8), an enclave provider under R-ENC-10, the docs corpus's publication process, and counsel's review of the no-logs wording and of the bootstrap (51.22). [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) is the implementer's note.
 
-IDs: CO-146 to CO-162 follow DESIGN-SECOND-PASS.md entry 30's CO-145, and UI-86 to UI-88 follow entry 23's UI-85, both checked on 2026-12-18 against origin/main, origin/sidecar, every remote branch and every local worktree of the sidecar repo, none of which uses them. The plan's questions keep their numbers as Q-AG-1 to Q-AG-17 (its Q1 and Q2 are Q-AG-1 and Q-AG-2; its Q4 to Q8 are Q-AG-13 to Q-AG-17); the drafting's own are Q-AG-18 to Q-AG-22. Requirements are R-AG, decisions D-AG and tests AGENT.
-
-IDs since the merge: CO-163 to CO-175 follow CO-162, UI-89 to UI-97 follow UI-88, R-AG-19 to R-AG-29, D-AG-25 to D-AG-41, Q-AG-23 to Q-AG-36, AGENT-31 to AGENT-40, K-142 and G-MCP-bootstrap follow this file's own. Checked on 2026-12-18 against origin/main (a1500f979), every remote branch (origin/sidecar and the split1 and handoff branches), every local branch, and the working tree of every sidecar worktree, the four agent tracks' among them: none uses any of them. DESIGN-UI.md's Q-UI-89 is another series. CO-175, UI-96, UI-97, D-AG-39 to D-AG-41 and Q-AG-36 were checked the same way before they were added, with origin/main still at a1500f979.
-
-IDs of 2026-12-19: CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37 follow this file's own. Checked on 2026-12-19 against origin/main (f2998fa08), every remote branch, every local branch and the working tree of every sidecar worktree, none of which uses them.
+IDs: CO-146 to CO-162 follow DESIGN-SECOND-PASS.md entry 30's CO-145, and UI-86 to UI-88 follow entry 23's UI-85. The plan's questions keep their numbers as Q-AG-1 to Q-AG-17 (its Q1 and Q2 are Q-AG-1 and Q-AG-2; its Q4 to Q8 are Q-AG-13 to Q-AG-17); the drafting's own are Q-AG-18 to Q-AG-22. Requirements are R-AG, decisions D-AG and tests AGENT. The targets since the merge are CO-163 to CO-175, UI-89 to UI-97, R-AG-19 to R-AG-29, D-AG-25 to D-AG-41, Q-AG-23 to Q-AG-36, AGENT-31 to AGENT-40, K-142 and G-MCP-bootstrap, and those of 2026-12-19 are CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37. DESIGN-UI.md's Q-UI-89 is another series.
 
 ## Summary
 
@@ -153,7 +149,7 @@ IDs of 2026-12-19: CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37 follo
 
 **Paid entirely over x402** (CO-150). An MCP enclave runs only on a Team plan. An agent-only network is a Team of one, its agent's account its Owner, and buys its Team month and its compute credit by x402 at the design's prices (Q-AG-14): the Team month at UI-16's price, and credit in §48.7's $5 steps. Credit is prepaid; when it runs short, any call answers 402 inline with the top-up, the agent's x402 client pays, and the call is retried (Q-AG-8). Team billing lands ahead of the rest of M6 for this.
 
-**Private by ECH split mode** (CO-151). `mcp.bringyour.com` is the canonical address and the ECH public name. A client that speaks ECH reaches the enclave at `mcp.<net>.ur.network` inside an encrypted ClientHello: an observer sees only `mcp.bringyour.com`; our front decrypts only the inner ClientHello, learns the network's name, and forwards the connection still encrypted; TLS ends inside the enclave, under a certificate whose key was made there and is bound in its attestation. Every enclave endpoint gets the same. A client without ECH follows a handoff to `mcp.<net>.ur.network` by SNI passthrough, or, where it can't, a plain front that reads the session, which the privacy pages disclose (Q-AG-10). `ur mcp --enclave <net>`, a one-line stdio bridge for any harness, speaks ECH and checks the enclave's attestation itself. A ur.io docs page says exactly what each party sees (CO-152). An MCP enclave may also run on Cathedral as offered, with its disclosure (CO-161), where split mode's promise doesn't hold, and the docs say so. Every network has `mcp.<net>.ur.network` and its ECH record from creation; while no enclave runs, the front answers a request there itself, under a bootstrap certificate of its own, with only the x402 payment and a "starting" status, and paying starts the enclave on demand (CO-163; 51.22).
+**Private by ECH split mode** (CO-151). `mcp.bringyour.com` is the canonical address and the ECH public name. A client that speaks ECH reaches the enclave at `mcp.<net>.ur.network` inside an encrypted ClientHello: an observer sees only `mcp.bringyour.com`; our front decrypts only the inner ClientHello, learns the network's name, and forwards the connection still encrypted; TLS ends inside the enclave, under a certificate whose key was made there and is bound in its attestation. Every enclave endpoint gets the same. A client without ECH is set up with `mcp.<net>.ur.network` itself and reaches it by SNI passthrough, the name visible on the path. No front reads a session (DESIGN.md owner decision 1596). `ur mcp --enclave <net>`, a one-line stdio bridge for any harness, speaks ECH and checks the enclave's attestation itself. A ur.io docs page says exactly what each party sees (CO-152). An MCP enclave may also run on Cathedral as offered, with its disclosure (CO-161), where split mode's promise doesn't hold, and the docs say so. Every network has `mcp.<net>.ur.network` and its ECH record from creation; while no enclave runs, the front answers a request there itself, under a bootstrap certificate of its own, with only the x402 payment and a "starting" status, and paying starts the enclave on demand (CO-163; 51.22).
 
 **Private models** (CO-149, CO-155). A connected harness, or any MCP client, hands a task to the MCP enclave's own Harness, which runs it on the private model named: a granted model server, a Team member's connected-harness model by that member's grant, or later an enclave model. Within a Team, by the member's own grant, never across Teams, and never resold (Q-AG-6).
 
@@ -163,11 +159,11 @@ IDs of 2026-12-19: CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37 follo
 
 **What it keeps.** No traffic logs: usage is counts, never sites, content or DNS. The server never stores a user's IP. No content key outside a device or an enclave. No server of URnetwork's carries a private tool's call (51.9). No superlatives, no earnings figures.
 
-**Since the merge** (CO-163 to CO-175, UI-89 to UI-97; §51.28 has each one's status):
+**Since the merge** (CO-163 to CO-175, UI-89 to UI-97; §51.28 says what stands of each):
 - **On-demand start** at the network's own address, the front answering only the payment until the enclave runs (CO-163; 51.22).
 - **What agents buy:** a Team month, data packs and compute credit, all by x402; never UR Pro. `fetch`'s 402 offers the Team month once it ships, data packs when out of data, and at the free plan's proxy cap, until then, the limit in plain words (CO-165, CO-175; 51.8).
 - **Agent mode on ur.io:** the same URLs give an agent version of /, /products, /cli and /mcp, sold to the agent itself and leading with the MCP and the CLI: markdown for direct gets, a minimal HTML rendering for browsers, the same facts, nothing logged, and search crawlers always get the page. A footer selector reads "View for: Humans · Agents" (UI-92, UI-93; 51.23).
-- **The /mcp page**, renamed from `/agent-beta`: the owner's approved lead, guardrails and reach lines; "MCP enclave" defined, never "private MCP" and never "truly"; ECH spelled out and explained under the hood; the enclave's benefits (UI-89 to UI-91, UI-94, CO-172; 51.23). Features that aren't live are shown now, labeled "(beta)" (UI-96). `/mcp` stays the agents page, and at launch `/agents` redirects to it (UI-97).
+- **The /mcp page**, renamed from `/agent-beta`: the owner's approved lead, guardrails and reach lines; "MCP enclave" defined, never "private MCP" and never "truly"; ECH spelled out and explained under the hood; the enclave's benefits (UI-89 to UI-91, UI-94, CO-172; 51.23). `/mcp` names only what works today; on `/cli` and the agent versions a feature that isn't live is labeled "(beta)" (UI-96). `/mcp` stays the agents page, and at launch `/agents` redirects to it (UI-97).
 - **`ur` installs two ways:** sandboxed in Docker (`bringyour/ur`) or by the install script (CO-166; 51.13).
 - **Agent reviews are private ratings only,** through `support_send`, with one "did the fix work?" (CO-164; 51.24).
 - **Listing-safe mode** for the curated stores' OAuth clients, and **a 402 before sign-in** for everyone else (CO-167, CO-168; 51.25).
@@ -189,7 +185,7 @@ In v1 (CO-156), as 51.21 places each part: Team billing at M4, ahead of the rest
 
 ### 51.1 Purpose and scope
 
-This section designs the agent track (CO-146): agents as URnetwork's customers, with or without a person. It covers the two modes and their one catalog; agent sign-up and agent keys; agent-only networks; the MCP enclave; its Team plan and x402 payment; its endpoint, ECH split mode on every enclave endpoint, the handoff and the plain front; private models through the enclave's Harness and within a Team; sidecar's Harness as a subagent of any connected harness; usage; the connected harness and the local `ur` MCP; the one-line local egress; who gets it; and the pages. The hosted MCP's control-plane tools on server main (`server/mcp`: locations, an agent's proxy, balance, purchase, usage) are named where the catalog needs them; their server work, and the fixes CO-154 ships now, are server main's.
+This section designs the agent track (CO-146): agents as URnetwork's customers, with or without a person. It covers the two modes and their one catalog; agent sign-up and agent keys; agent-only networks; the MCP enclave; its Team plan and x402 payment; its endpoint, ECH split mode on every enclave endpoint; a person's own computer that serves (51.30); private models through the enclave's Harness and within a Team; sidecar's Harness as a subagent of any connected harness; usage; the connected harness and the local `ur` MCP; the one-line local egress; who gets it; and the pages. The hosted MCP's control-plane tools on server main (`server/mcp`: locations, an agent's proxy, balance, purchase, usage) are named where the catalog needs them; their server work, and the fixes CO-154 ships now, are server main's.
 
 It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance as entry 23 leaves it (§48.8's x402 top-up), §11's enclaves, §15.2's MCP tools, and DESIGN §13's TLS edge.
 
@@ -235,11 +231,10 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 - **Sign-up with no person** exists but is not documented for agents: `POST /auth/network-create` takes a wallet signature (`wallet_auth`) or a seedphrase (`server/model/network_model.go`). A per-source limit allows 5 sign-ups per address bucket per day, and per /24 or /48.
 - **x402** is on: `GET /x402/skus` answers, `vault/main/x402.yml` has `enabled: true`, and USDC settles on Base and Solana through Coinbase's facilitator. It sells a Pro month and data packs. A client's default cap of $1 a payment leaves only the smallest data pack.
 - **The design.** Entry 23 lets an agent top up its own network by x402 in $5 steps, within its daily budget (§48.8, Q-TIER-5). §11 designs enclaves, each one of its sponsor's devices (R-ENC-11), admitted only after a verifying device checks its evidence (R-ENC-6). §7.12 runs tasks in attached sessions for the person's own devices only (CO-52's Q-HARN-15). DESIGN §13's TLS edge routes by SNI without terminating, publishes no ECH configs and refuses to publish the daemon's MCP port (§13.7's control panels; D-TLS-10). ECH split mode is deferred (DESIGN-DEFER.md, "ECH in split mode").
-- **ECH on the platform edge** (connect/ECH.md). Built: connect's front, in Go 1.27.5, terminates ECH for the api and connect names, public name `cdn.ww.dev`, with the hybrid kem MLKEM768-X25519 ("Hybrid from the start", owner, 2026-12-09). One accepted key is on every front; nothing is advertised and no HTTPS record exists, so no client offers ECH yet (§8's steps 5b and 6 are the owner's). Go 1.27.5's TLS server already acts as an ECH split-mode backend: a ClientHello whose ECH extension is of the inner type is accepted with no keys, and the server writes the acceptance confirmation (crypto/tls `processECHClientHello`, `handshake_server_tls13.go`). The client-facing half of split mode, which decrypts an outer hello and forwards the inner one, is not in Go and is not built.
+- **ECH on the platform edge** (connect/ECH.md). Built: connect's front, in Go 1.27.5, terminates ECH for the api and connect names, public name `cdn.ww.dev`, with the hybrid kem MLKEM768-X25519 ("Hybrid from the start", owner, 2026-12-09). One accepted key is on every front; nothing is advertised and no HTTPS record exists, so no client offers ECH yet (§8's steps 5b and 6 are the owner's). Go 1.27.5's TLS server already acts as an ECH split-mode backend: a ClientHello whose ECH extension is of the inner type is accepted with no keys, and the server writes the acceptance confirmation (crypto/tls `processECHClientHello`, `handshake_server_tls13.go`). The client-facing half of split mode, which decrypts an outer hello and forwards the inner one, is not in Go; the front has its own (server/nginx/ech_split.go).
 - **sidecar.** `mcp/catalog.go` holds the local MCP's catalog; `mcp/harness_install_*.go` install it into Claude Code, Codex, Grok Build, Antigravity, Gemini CLI and Copilot CLI, the release's install list being `claude`, `codex` and `grok` until each other adapter's live conformance passes (entry 29 item 1). `tlsedgeservice/clienthello.go` reads ECH's presence only and routes on the outer name.
 - **Installs.** The `ur` CLI does not install yet: `release_signer` is empty in `mmm/ur.io/astro/public/app/install.sh` and `ur.io/app/ur/latest.json` answers 404. The pip SDK is not published.
-- **Listings** (added 2026-12-18, after the merge). The MCP Registry serves `io.github.urnetwork/mcp` 2026.12.17 from the repository `urnetwork/mcp`, renamed from `urnetwork/skill`, whose old URL GitHub redirects; `io.github.urnetwork/registry` is deprecated in every version, pointing at the new name (CO-171). Glama mirrors the old entry as Unhealthy, its probe meeting OAuth's 401; the Gemini CLI gallery indexed the repository as "agent skill"; mcpservers.org has a submission pending from 2026-12-15; Zapier app 252875 is a private draft. SKILL.md told code to "pay for its own plan upgrade over x402" until urnetwork/mcp 24f28c6, which sells agents only data packs and adds the README, the PNG logo, the `urnetwork` Claude Code marketplace and Antigravity's plugin files. The hosted MCP's `fetch` still offers only the Pro month at a plan limit, and `POST /x402/purchase` answers 401 before any 402 (51.25, 51.26).
-- **Since the merge, on branches only.** The four agent tracks built much of this file on branches (51.28 names each). None of it is merged or deployed.
+- **Listings** (added 2026-12-18, after the merge). The MCP Registry serves `io.github.urnetwork/mcp` 2026.12.17 from the repository `urnetwork/mcp`, renamed from `urnetwork/skill`, whose old URL GitHub redirects; `io.github.urnetwork/registry` is deprecated in every version, pointing at the new name (CO-171). Glama mirrors the old entry as Unhealthy, its probe meeting OAuth's 401; the Gemini CLI gallery indexed the repository as "agent skill"; mcpservers.org has a submission pending from 2026-12-15; Zapier app 252875 is a private draft. SKILL.md told code to "pay for its own plan upgrade over x402" until urnetwork/mcp 24f28c6, which sells agents only data packs and adds the README, the PNG logo, the `urnetwork` Claude Code marketplace and Antigravity's plugin files. At a plan limit the hosted MCP's `fetch` offers a Team month, never Pro, and each of the agents' SKUs answers 402 before any sign-in at `POST /x402/agent/<sku>` (51.8, 51.25).
 
 ### 51.4 Two modes, one catalog
 
@@ -254,9 +249,9 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 
 **The control-plane tools** need no content key and are served by `mcp.bringyour.com` itself on server main: `providerLocations`, an agent's proxy (`proxy_create`, `proxy_release`: an HTTPS or SOCKS5 proxy at a chosen location), `buy` (an x402 SKU), `usage` (51.12), and `enclave_create`, `enclave_status` and `enclave_stop` for the network's MCP enclave. They keep the names the catalog gives them in both modes. `compute_balance` is a private tool, since the balance is the network's own and our public server can't read it. `providerLocations` is served in both modes. In `ur mcp`, `proxy_create`, `proxy_release` and `usage` answer `hosted`, with the address of the server that has them. `buy` and `approval_answer` answer `person` and say where the person does it. `disclosure_ack` gives the disclosure's text and version and acknowledges nothing outside an agent-only network.
 
-**The answers' wire** (D-AG-37, the designer's, proposed, as track B built it). Both modes send a tool they list but can't serve as one JSON-RPC error: code -32011, sidecar's `McpCodeUnavailable` ("The call needs what this daemon does not offer yet, or cannot read now"), with a constant message that echoes no argument. Its data is `{answer, tool}` and, for `not_available_yet`, the `milestone` or the `gate`, or for `needs_enclave`, `next_tool: "enclave_create"` and the one-line `install`; it has `address` where another server serves the tool, and `answer` may also be `hosted` or `person`. An agent tells the answers apart by `data.answer`, never by the message. The hosted MCP embeds the catalog's rendered document, `mcp/catalog.json`, which ur.io's local `ur` MCP page also builds its tool table from (51.13), and a test fails when either copy is stale.
+**The answers' wire** (D-AG-37). Both modes send a tool they list but can't serve as one JSON-RPC error: code -32011, sidecar's `McpCodeUnavailable` ("The call needs what this daemon does not offer yet, or cannot read now"), with a constant message that echoes no argument. Its data is `{answer, tool}` and, for `not_available_yet`, the `milestone` or the `gate`, or for `needs_enclave`, `next_tool: "enclave_create"` and the one-line `install`; it has `address` where another server serves the tool, and `answer` may also be `hosted` or `person`. An agent tells the answers apart by `data.answer`, never by the message. The hosted MCP embeds the catalog's rendered document, `mcp/catalog.json`, which ur.io's local `ur` MCP page also builds its tool table from (51.13), and a test fails when either copy is stale.
 
-**The scopes** (D-AG-38, the designer's, proposed, as track C built it). The hosted MCP's authorization server and resource metadata keep `mcp:read` and `mcp:fetch`, and gain `mcp:enclave`, which `enclave_create`, `enclave_stop` and `disclosure_ack` need, since each bills the network or binds it. The resource names the scopes of the tools it lists and no other: `mcp:enclave` exactly while the catalog is listed, as it is unless `mcp.yml` says no, and a request that names no scope takes the same ones. The authorization server accepts `mcp:enclave` always. `proxy_create` and `proxy_release` need `mcp:fetch`. A token without a tool's scope gets the challenge that names it.
+**The scopes** (D-AG-38). The hosted MCP's authorization server and resource metadata keep `mcp:read` and `mcp:fetch`, and gain `mcp:enclave`, which `enclave_create`, `enclave_stop` and `disclosure_ack` need, since each bills the network or binds it. The resource names the scopes of the tools it lists and no other: `mcp:enclave` exactly while the catalog is listed, as it is unless `mcp.yml` says no, and a request that names no scope takes the same ones. The authorization server accepts `mcp:enclave` always. `proxy_create` and `proxy_release` need `mcp:fetch`. A token without a tool's scope gets the challenge that names it.
 
 ### 51.5 Agent sign-up and agent keys
 
@@ -283,7 +278,7 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 - It makes, inside the VM, everything a first device makes: Genesis and base 1, the account's device keys, the network's config keys, and the account's recovery code (DESIGN §5.9). It signs Genesis itself.
 - Its evidence binds those keys with §11.4's, so anyone holding the published image measurement (EPC-1, §5.4) can check that a measured, untouched image made them. No verifying device is needed: this is the one case R-ENC-6's rule does not cover (51.18's D-AG-4). On Cathedral as offered, whose rooms have no attestation of their own, there is no such evidence: the birth is trusted on Cathedral's host pins in the newest verified policy and its acknowledged disclosure instead (51.7; CO-161).
 - It holds the account's authority while the network has no other device: it is a `config_signer` and approval-capable, unlike §11.4's agents' enclave, since no one else could sign. It admits the agent's own `ur` devices, which then sign as any device of the account.
-- The recovery code goes once to the agent, in `enclave_create`'s result, only over a session that ends in the enclave (51.9): ECH split mode, the handoff or `ur mcp --enclave`. The plain front refuses a birth. URnetwork never sees the code. The result says that without it a lost network can't be recovered.
+- The recovery code goes once to the agent, in `enclave_create`'s result, only over a session that ends in the enclave (51.9). URnetwork never sees the code. The result says that without it a lost network can't be recovered.
 
 **Who launches it and who says it runs** (2026-12-22). Everywhere else a person's device signs the launch and its sponsor's device reports the enclave running, which starts its charge (DESIGN-COMPUTE §11.6). An agent-only network has neither, so in such a network, and only there, the broker takes both from the enclave's side:
 - **The birth's launch** is authorized by the agent's `enclave_create` call. Its effect key covers the call, the network, the exact bootstrap document B and the exact terms: enclave, incarnation 1, provider, shape, price and egress. It never takes a month's reserve (§48.13) and no keeper restarts it, since both need a signature.
@@ -397,7 +392,7 @@ Once a provider whose incarnations attest one by one passes its gate, an MCP enc
 - a Team member's connected-harness model, by that member's grant (below), the run going to that session as §7.12 says, the enclave a tainted sender (entry 29 item 6);
 - later, a model in a GPU enclave of the network (§19.5).
 
-Progress, the run's approvals and its result come back through the same MCP session (`harness_run_wait`), with steer and stop (`harness_run_steer`, `harness_run_stop`). The task, its progress and its result travel inside the session that ends in the enclave (51.9), so the front never reads them; over the plain front they would be read there, as disclosed. A tainted asker's run is outward kind 24, as entry 29 item 6 says for every MCP request.
+Progress, the run's approvals and its result come back through the same MCP session (`harness_run_wait`), with steer and stop (`harness_run_steer`, `harness_run_stop`). The task, its progress and its result travel inside the session that ends in the enclave (51.9), so the front never reads them. A tainted asker's run is outward kind 24, as entry 29 item 6 says for every MCP request.
 
 **Within a Team, by the member's grant** (R-AG-12; Q-AG-6, "Within a Team too"). A member may share their connected-harness models, and model servers they run, with their own network's agents and with their Team's members' agents:
 - **The grant.** The member's own act, on their own device: which harness login or model server, which of the Team's members' agents (all, or named), and an expiry. It is a grant of DESIGN §8 to the session's offer or the server's port, so it is listed, revocable at once, and recorded.
@@ -438,7 +433,7 @@ each starts an HTTP and a SOCKS5 proxy on localhost, signed in with an agent key
 
 The image's name and the volume path `/var/lib/ur` are the drafting's, for the owner's word with the release. The image is signed and released through factury, as the egress is, and pushed by digest.
 
-**Status (2026-12-18):** the egress is built on a branch (sdk `feat/agent-egress-1218`, 9c096059), its release a draft recipe (factury `feat/agent-egress-release-1218`, ca65ade07), nothing pushed; the `bringyour/ur` image is built on a branch (sidecar `feat/ur-docker-image-1218`, e32b09722), nothing pushed; both wait on the owner's Docker Hub and npm accounts and a signed `ur` release.
+**What stands:** the egress (`sdk/egress`) and the `bringyour/ur` image (`docker/ur`) are built. Both wait for the owner's Docker Hub and npm accounts and for a signed `ur` release.
 
 A connected harness on the computer itself keeps `ur mcp`: it needs no address and no sign-in of 51.30.
 
@@ -462,8 +457,9 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 **The local `ur` MCP page** (51.13).
 
 **The agents page** (UI-86 to UI-88, UI-92). The new page is built at `ur.io/mcp`, first named `/agent-beta`, which UI-92 renamed ("we should just rename /agents-beta to /mcp"); 51.23 holds its words, its agent version and agent mode:
-- **Content:** the full sidecar through one MCP server; the MCP enclave on a Team plan, paid by x402; ECH split mode and what it hides, linking the docs page above; an agent signing itself up; the local `ur` MCP and the connected harness; private models within a Team; and since the merge, the owner's approved lead, guardrails and reach lines, the definition of an MCP enclave, ECH spelled out and under the hood, the on-demand start, and the enclave's benefits (51.23).
-- **Rules:** a React page that Astro renders, as every ur.io page is; the copy rules (no superlatives, no earnings figures, no fixed country counts, the audit only by its scope) and mmm/GROWTH-GUARDRAILS.md's G1 to G13, with a dated sign-off line; a section for a feature that isn't live yet is shown now, labeled "(beta)", and the label comes off when its feature launches, read from the feature's gate at build (UI-96). A beta section's claims say only what the design supports. The same holds on `/cli` and on the agent versions of /, /products and /cli, and the human page carries every beta section its agent version shows (same facts).
+- **Content today** (the owner, 2026-12-25: "Cut it to what works"): the hosted server's two tools, `providerLocations` and `fetch`; the way to a person's own files and mail on their own computer (51.30); what to know about `fetch`; what happens when the data runs out; the guardrails; a key for each agent; and the local proxy.
+- **Content as each feature goes live:** the full sidecar through one MCP server; the MCP enclave on a Team plan, paid by x402; ECH split mode and what it hides, linking the docs page above; an agent signing itself up; the local `ur` MCP and the connected harness; private models within a Team; and since the merge, the owner's approved lead, guardrails and reach lines, the definition of an MCP enclave, ECH spelled out and under the hood, the on-demand start, and the enclave's benefits (51.23).
+- **Rules:** a React page that Astro renders, as every ur.io page is; the copy rules (no superlatives, no earnings figures, no fixed country counts, the audit only by its scope) and mmm/GROWTH-GUARDRAILS.md's G1 to G13, with a dated sign-off line. `/mcp` names only what works, so none of its sections has a gate or a label: a section comes with its feature, on the day it works. On `/cli` and on the agent versions of /, /products and /cli a section for a feature that isn't live yet is shown labeled "(beta)", and the label comes off when its feature launches, read from the feature's gate at build (UI-96). A beta section's claims say only what the design supports, and the human page carries every beta section its agent version shows (same facts).
 - **Until launch** (UI-88): noindex, out of the sitemap, and `/agents` carries one line linking to it. `/agents` keeps describing only what works today.
 - **At launch** (UI-97, "/mcp is the page; /agents redirects (Recommended)", superseding UI-87's route move): `/mcp` stays the agents page, drops noindex and enters the sitemap; `/agents` redirects to it permanently (301); `/agents`' install recipes move into `/mcp` or its docs before the redirect; and `agents.md` and the llms variants follow `/mcp`. Until launch, `/mcp` stays noindex and `/agents` keeps its one-line link.
 - DESIGN-UI's move of Agents from the header to the footer stands (UI-1, Q-UI-1).
@@ -480,7 +476,7 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 | The MCP enclave | every command and result, and the network's content, as any device of the network | — |
 | The enclave's provider | what sidecar's threat model gives a TEE's provider: the VM's encrypted memory, its timing and sizes (§2, §11.3) | commands, results and keys, unless it breaks the TEE |
 
-**Before the enclave runs** (51.22; CO-163) the front ends TLS for `mcp.<net>.<root>` under its own bootstrap certificate. It sees that request's method, path and headers, the payment header among them, in memory for the request; it reads no body, so an MCP message a client sends there is discarded unread; and it hands the api only the network's label and the payment. A client that checks no attestation can't tell the bootstrap's certificate from the enclave's, since both are valid for the name; `ur mcp --enclave` can, and sends nothing but the payment until it has checked. **Over the handoff** the observer also sees the network's name. **Over the plain front** the front also sees every command and result, in memory, keeping none. **On Cathedral as offered** URnetwork's account key and Cathedral can also run commands inside the room and read what the enclave holds (CO-143, CO-161).
+**Before the enclave runs** (51.22; CO-163) the front ends TLS for `mcp.<net>.<root>` under its own bootstrap certificate. It sees that request's method, path and headers, the payment header among them, in memory for the request; it reads no body, so an MCP message a client sends there is discarded unread; and it hands the api only the network's label and the payment. A client that checks no attestation can't tell the bootstrap's certificate from the enclave's, since both are valid for the name; `ur mcp --enclave` can, and sends nothing but the payment until it has checked. **Without ECH** the observer also sees the network's name. **On Cathedral as offered** URnetwork's account key and Cathedral can also run commands inside the room and read what the enclave holds (CO-143, CO-161).
 
 **New in DESIGN §2.8's list** (I-18), each with the change that adds it:
 - `agent_only` on the network row (51.5): set at an agent sign-up, cleared when a person attaches.
@@ -663,7 +659,7 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 
 **Q-AG-20.** In an agent-only network, who acknowledges a disclosure and answers an approval? *Options:* (a) the agent, by explicit signed calls that first show each disclosure's whole text, each in the audit, a person who attaches acknowledging again; (b) nothing that needs a disclosure or an outward approval runs in an agent-only network. *Recommended:* (a); (b) leaves out the enclave, search and mail sends, which CO-150 means to run over x402 alone. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Agent acknowledges (Recommended)". *Decider:* owner, decided.
 
-**Q-AG-21.** Which ECH kems do enclave endpoints offer? *Options:* (a) the hybrid MLKEM768-X25519 first and X25519 second, counting X25519 sessions; (b) the hybrid alone, as connect's edge does ("Hybrid from the start", owner, 2026-12-09). *Recommended:* (a): the owner's hybrid-only choice covers connect's own clients, which are all Go, while X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3), and under (b) a client without the hybrid kem would fall back to the handoff, the name visible. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Hybrid first, X25519 second (Recommended)". *Decider:* owner, decided.
+**Q-AG-21.** Which ECH kems do enclave endpoints offer? *Options:* (a) the hybrid MLKEM768-X25519 first and X25519 second, counting X25519 sessions; (b) the hybrid alone, as connect's edge does ("Hybrid from the start", owner, 2026-12-09). *Recommended:* (a): the owner's hybrid-only choice covers connect's own clients, which are all Go, while X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3), and under (b) a client without the hybrid kem would reach the enclave at its own address, the name visible. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Hybrid first, X25519 second (Recommended)". *Decider:* owner, decided.
 
 **Q-AG-22.** May an MCP enclave run on Cathedral as offered (CO-143)? *Options:* (a) no: Cathedral's rooms have no attestation of their own and URnetwork and Cathedral can run commands inside, so neither the born-in-enclave trust nor split mode's promise holds, and agent-only networks wait for a provider whose incarnations attest one by one; (b) yes, with Cathedral's disclosure, the privacy docs saying split mode's promise doesn't hold there. *Recommended:* (a). *Answer:* (b), decided by the owner 2026-12-18 (CO-161): "Yes, with disclosure". So an agent-only network can start at launch (51.7). *Decider:* owner, decided.
 
@@ -671,7 +667,7 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Few MCP clients' TLS libraries speak ECH, so most hosted sessions use the handoff, the name visible, or the plain front | high at first | privacy below what split mode gives | `ur mcp --enclave` for any harness, led with in the docs; the docs say which way each client takes |
+| Few MCP clients' TLS libraries speak ECH, so most hosted sessions show the network's name on the path | high at first | privacy below what split mode gives | `ur mcp --enclave` for any harness, led with in the docs; the docs say which way each client takes |
 | `mcp.bringyour.com` as the public name names URnetwork, and blocking it blocks every enclave endpoint's ECH | medium | split mode unavailable where it's blocked | the enclave's address still reaches the enclave; the public name can move in the config list alone |
 | The front's ECH keys leak | low | inner names (which networks) readable for sessions under those keys; no content | keys in the vault only, rotation, retirement as connect/ECH.md's |
 | An agent loses its recovery code | medium | a lost agent-only network's data can't be read | the result at birth says so; the agent's own `ur` device as a second device |
@@ -679,7 +675,6 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 | Self-signed-up agents abuse egress or enclaves | medium | abuse load, reputation | per-key limits, the safety policy, §11.13's limits, the paid sign-up budget, /abuse |
 | An MCP enclave on Cathedral as offered has no attestation of its own, and URnetwork's account key and Cathedral can run commands inside | certain there | split mode's promise doesn't hold for that enclave; an agent-only network born there trusts Cathedral's host pins | the disclosure acknowledged before it starts; its card, the bridge and the privacy docs say so; it moves to a provider whose incarnations attest once one passes its gate (CO-161) |
 | A subagent loops back into its asker or fans out | low | a session agent's budget spent on nested runs | never on a model the asking session offers; the depth setting; the session agent's budget (§16.4) |
-| The plain front's disclosure meets counsel's objection | low | the plain front waits | it ships only after counsel; the handoff and split mode need no new disclosure |
 | Bootstrap certificates for every network's `mcp` name meet the certificate authority's rate limits | medium | first requests fail while a name waits for its certificate | issue on first use, not at creation; keep and renew in memory; an issuance plan with the authority before G-MCP-bootstrap opens (51.22) |
 | A client that checks no attestation can't tell the bootstrap's certificate from the enclave's | certain | such a client would send an MCP message to the front, which discards it unread | the bootstrap reads no body and serves no MCP; `ur mcp --enclave` pins the attested key; the docs say so (51.16, 51.22) |
 | A store client that registers by DCR has no stable client id for the allowlist | medium | the store's review sees x402 terms | list in a store only where its client is on the allowlist by a metadata document URL or a registered id, tested before submitting (51.25) |
@@ -703,7 +698,7 @@ The whole track is v1 (CO-156). Placed by milestone:
 | M11 | the Team share of harness models; one catalog's generation; sidecar's Harness as a subagent through the local `ur mcp`, on this device |
 | M12a | x402 compute credit and the inline 402; usage per key |
 | M13a | the docs pages and `ur.io/mcp`, first named `/agent-beta` (UI-92) |
-| M14 | the MCP enclave, born-in-enclave networks and their restarts, the `ur` tool, the hand-off to its Harness, the handoff and the plain front, ECH split mode on every enclave endpoint, `ur mcp --enclave`; the subagent on another device's Harness and the enclave's |
+| M14 | the MCP enclave, born-in-enclave networks and their restarts, the `ur` tool, the hand-off to its Harness, ECH split mode on every enclave endpoint, `ur mcp --enclave`; the subagent on another device's Harness and the enclave's |
 
 Since the merge, the targets add:
 
@@ -715,7 +710,7 @@ Since the merge, the targets add:
 | M13b | private ratings and the fix check in the support skill (51.24) |
 | M14 | the on-demand start and the bootstrap (51.22); the count of MCP enclaves ever created, its metric and panel and the home band (51.27) |
 
-On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP x402 path run end to end, the control-plane tools, the docs fixes and the MCP Registry republish, done on 2026-12-18 under the new name (CO-171); and since the merge, as each can go ahead of its milestone, never UR Pro for agents, listing-safe mode, the 402 before sign-in and server time for deadlines. The listings follow 51.26's phases. Each piece reaches users when its gate opens (51.14); the ECH parts when their keys and records are live (51.10); the plain front after counsel; MCP enclaves for agent-only networks from launch on Cathedral as offered, with its disclosure, and on a provider whose incarnations attest one by one once one passes its gate (CO-161). Since 2026-12-19, the public claim that an MCP enclave's privacy can be verified waits for 51.29's gate, after launch, and agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room (CO-176 to CO-178).
+On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP x402 path run end to end, the control-plane tools, the docs fixes and the MCP Registry republish, done on 2026-12-18 under the new name (CO-171); and since the merge, as each can go ahead of its milestone, never UR Pro for agents, listing-safe mode, the 402 before sign-in and server time for deadlines. The listings follow 51.26's phases. Each piece reaches users when its gate opens (51.14); the ECH parts when their keys and records are live (51.10); MCP enclaves for agent-only networks from launch on Cathedral as offered, with its disclosure, and on a provider whose incarnations attest one by one once one passes its gate (CO-161). Since 2026-12-19, the public claim that an MCP enclave's privacy can be verified waits for 51.29's gate, after launch, and agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room (CO-176 to CO-178).
 
 ### 51.22 On-demand start at the network's own address
 
@@ -732,7 +727,7 @@ On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP
   - In an agent-only network, paying is the agent's call (51.6). The birth then completes at the enclave over a session that ends there, so the recovery code never passes the bootstrap.
   - In a network with a person, an agent gets only what §9.10 lets it buy: credit within its daily budget. A network without a live Team answers `team_required`, naming the Team SKU for its Owner or Billing admin (51.8). The start is still kind 19, approved and verified by the person's device (R-ENC-6). The bootstrap answers `starting` while it waits, and answers a refusal with 403 and the reason (proposed).
 - **Once it runs.** The front's route for the name switches to the split, and the next connection is forwarded unread, TLS ending inside the enclave under its own key. A connection still open on the bootstrap gets 421, to reconnect. The front ends no TLS for the name again until the enclave stops.
-- **The certificates** (the designer's, proposed, as track C built them). They are the front's own, issued on a name's first use, never at a network's creation, through the path the front's own certificate takes. The front holds them in process memory by name, renews each past two thirds of its life, keeps a valid one when a renewal fails, never serves a lapsed one, and bounds how many it holds. K-142 bounds the wait for an issuance.
+- **The certificates** (as built). They are the front's own, issued on a name's first use, never at a network's creation, through the path the front's own certificate takes. The front holds them in process memory by name, renews each past two thirds of its life, keeps a valid one when a renewal fails, never serves a lapsed one, and bounds how many it holds. K-142 bounds the wait for an issuance.
 - **`ur mcp --enclave`.** It knows the bootstrap by its answers, and by a certificate key that no evidence binds. To the bootstrap it sends only the payment the 402 asks for, then waits for the start. Once the enclave answers, it fetches the evidence, checks it and pins the key, as 51.9 says, and only then carries a message.
 - **What a plain client trusts.** A plain MCP client trusts the certificate alone, as it already must for any name, since URnetwork runs ur.network's DNS. It can't tell the bootstrap's certificate from the enclave's. The docs and /mcp say that before an enclave runs, the front answers its name with only a payment request (51.15, 51.23).
 
@@ -742,10 +737,7 @@ On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP
 
 Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no bootstrap, and an agent starts its enclave with `enclave_create` at `mcp.bringyour.com` (51.9).
 
-**Status (2026-12-18).**
-- *Built on a branch:* the bootstrap, its certificate cache and the route switch, on interfaces: server `mcp-enclave-c-1218`, 658c4ef6f, behind G-ECH-enclave, which is closed. Listing-safe mode's plain 402 for it: server `feat/agents-accounts-1218`, 6c8c22885.
-- *Not started:* the HTTPS record at a network's creation (`warpctl dns`), the issuer, the api's start and payment, and `ur mcp --enclave`'s handling of the bootstrap.
-- *Owner steps:* G-MCP-bootstrap's counsel review and issuance plan.
+**What stands.** Built, behind G-ECH-enclave: the split step and the bootstrap in the front (`server/nginx/ech_split.go`, `ech_split_bootstrap.go`), the record in every network zone, which dnsservice publishes once `mcp_enclave.ech_config_list` holds the enclave set, and `ur mcp --enclave`'s handling of the bootstrap. Listing-safe mode's plain 402 is built too. The enclave set isn't made, so no zone publishes the record, and 51.7 says what an agent-only network's enclave waits for. G-MCP-bootstrap's counsel review and issuance plan are the owner's.
 
 ### 51.23 Agent mode on ur.io, and the /mcp page's words
 
@@ -758,7 +750,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
   - its links go to the other pages' agent versions, while the markdown's stay the pages' canonical URLs.
 - **Headers.** The page, the agent version's URL and every agent version send `Vary: Accept`. Every page with an agent version links it with `Link: <…>; rel="alternate"; type="text/markdown"`. Agent versions are `Cache-Control: private, no-cache`.
 - **Nothing logged.** No agent request writes a log line, and neither variant counts as a page view.
-- **The same facts.** An agent version may reorder its page and leave things out, but it never carries a claim its human page doesn't. Its sections follow the same rule as its page's: a feature that isn't live is shown labeled "(beta)" (UI-96), and the human page carries every beta section the agent version shows.
+- **The same facts.** An agent version may reorder its page and leave things out, but it never carries a claim its human page doesn't. Its sections follow the same rule as its page's (51.15), and the human page carries every beta section the agent version shows.
 - **The footer** (UI-93). "View for: Humans · Agents" sits beside the language selector, as real links. Humans is the page itself; Agents is its agent version, or the home page's where the page has none. The labels are drafts for the owner's approval word for word, translations included (G13).
 - **The cache.** Below Cloudflare's Enterprise plan the cache can't key on `Accept`. So a Cache Rule, an owner step, bypasses the cache for agent-mode requests. Without it an agent may get a cached page, but a person never gets an agent version.
 
@@ -766,10 +758,10 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
 - **What leads:** what an agent can do, with the MCP and the `ur` CLI first.
 - **What it buys:** a Team month, data packs and compute credit, by x402, never UR Pro. x402 stays chain-neutral, and the Team price isn't printed until the human /products prints it.
 - **The drafts.** mmm/agentview/ holds them (index.md, products.md, cli.md, mcp.md), kept local by the owner's rule ("please keep mocks local at mmm/agentview/"). Their H1 "Get your own privacy" and their agent-voiced sublines are drafts for approval. The guardrails line keeps the approved wording with "your traffic"; the reach line reads "your network grants you".
-- **Planned:** the tool catalog at `/agents/tools.json`. The proposed commands (`ur buy`, `ur enclave`, `ur usage`, `ur publish`, `ur dns`, `ur mail`) wait on track B's catalog for their final names.
+- **Planned:** the tool catalog at `/agents/tools.json`. The proposed commands (`ur buy`, `ur enclave`, `ur usage`, `ur publish`, `ur dns`, `ur mail`) take their final names from the catalog.
 
 **The /mcp page's words** (R-AG-26; D-AG-33). The page is the agents page that 51.15 describes, at `/mcp`:
-- **The lead** (UI-89), approved word for word: H1 "Give your agent its own privacy", subline "An MCP enclave keeps your agent's work out of sight of the network, and out of reach of our servers. You keep the audit, the caps and the off switch." Until 51.29's gate opens the subline reads "An MCP enclave keeps your agent's work out of sight of the network. You keep the audit, the caps and the off switch." (UI-98; D-AG-45).
+- **The lead** (UI-89), approved word for word, for the page once the MCP enclave is live; until then its heading is "Let your agent load pages from a place you choose": H1 "Give your agent its own privacy", subline "An MCP enclave keeps your agent's work out of sight of the network, and out of reach of our servers. You keep the audit, the caps and the off switch." Until 51.29's gate opens the subline reads "An MCP enclave keeps your agent's work out of sight of the network. You keep the audit, the caps and the off switch." (UI-98; D-AG-45).
 - **The term.** "MCP enclave" is the category term URnetwork owns (CO-149). The owner chose it over "enclave MCP" and "private MCP" (mmm/SIDECAR-AGENTS.md, "Naming and the lead line"):
   - "Private MCP" already means an enterprise's internal MCP servers, and "confidential MCP" is used by TEE gateway projects; no product uses "MCP enclave".
   - "MCP enclave" names the hosted side, and "connected harness" (CO-153) the local side.
@@ -777,7 +769,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
   - Never "private MCP". "Truly" is never printed: the four steps below carry the claim.
 - **The definition,** "What makes an MCP enclave": checkable criteria and stated limits, from 51.7 and 51.16. The who-sees-what docs page ends with the same two lists word for word.
   - *Criteria:* it runs in a TEE on an image whose measurement is published; its content keys, its TLS keys among them, are made inside it and never leave; it is reached with ECH, TLS ending inside it; URnetwork's plain servers never read its commands or results; it is a device of the network, revocable like any other; it keeps an audit.
-  - *Limits:* Cathedral as offered, whose rooms have no attestation of their own and where URnetwork and Cathedral can run commands inside; the plain front for a client that can use neither ECH nor the handoff; physical attacks on the TEE's hardware; traffic analysis; and the front learning the network's name to route.
+  - *Limits:* Cathedral as offered, whose rooms have no attestation of their own and where URnetwork and Cathedral can run commands inside; the name on the path for a client that speaks no ECH; physical attacks on the TEE's hardware; traffic analysis; and the front learning the network's name to route.
 - **ECH, spelled out** (UI-91). The first mention on each page reads "Encrypted Client Hello (ECH)". "How ECH keeps your MCP enclave private" gives four steps: the name hidden inside the encrypted hello; the front opening only that inner hello; TLS ending in the enclave under a key made there; and the attestation, which `ur mcp --enclave` checks. Then it gives what ECH doesn't hide:
   - the front learns the network's name;
   - timing and size are visible;
@@ -794,7 +786,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
   - "Privacy, not a free pass. …" rests on connect's `ip_security_cfaa.go` (the reputation blocklist and the port policy), `ip_security_dmca.go` (BitTorrent) and `ip_smtp_policy.go` (port 25 and the submission ports' limit).
   - "Your infrastructure, on your terms. …" rests on M4's grants, the bridge and `ur tun`'s private names, deny by default.
   - Never "blocks illegal activity", which overstates what the policy can detect, and never "all of your infrastructure", which contradicts deny by default.
-- **The benefits** (UI-94, CO-172). Each is said only as the design supports it, in a section labeled "(beta)" until its feature launches (UI-96):
+- **The benefits** (UI-94, CO-172). Each is said only as the design supports it, in a section that the page gains when its feature launches:
   - **Private inference, for less:** TEE models whose sellers can't read prompts; the cheapest verified seller of the same model (D-TEE-9); a smaller model paired with a larger reviewer (DESIGN-UI T28, Q-UI-107); and private models the network serves or a Team member grants (51.11). No savings figure is given until the bench measures one (Q-UI-109).
   - **Services on the internet:** `tls_publish` and `bridge_expose` on the TLS edge's passthrough (M5), the certificate's key staying on the device.
   - **Your own DNS zone** (CO-172): `<you>.ur.network`, managed with `dns_set`, `dns_records` and `dns_delete`, signed with DNSSEC (DESIGN's owner decisions 69 and 109), with `mcp` reserved (Q-AG-18).
@@ -803,15 +795,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
 - **Also on the page:** the on-demand start, as "Start your MCP enclave with one request" (51.22); the egress lines as the packages run them; and `ur`'s two installs (51.13).
 - **Approval.** Every line but UI-89's and UI-90's is a draft for the owner's approval word for word before launch (G13), under the copy rules.
 
-**Status (2026-12-18).**
-- *Built on a branch* (mmm `feat/agent-beta-pages-1218`, head cae91510d):
-  - `/mcp`, noindex and out of the sitemap, linked by one line from `/agents`, its 15 later sections hidden by their gates through `check-agent-gates.mjs` (80e4ffeb1, 9d74169ba, b5c8bba5b), which UI-96 changes to showing them labeled "(beta)";
-  - its agent version, generated from the page's own words;
-  - the two docs pages, held in `docs/drafts` with their claims checks (5695e3d54);
-  - agent mode in mmm's nginx (6afe76471) and the minimal HTML (5abb18df0);
-  - the footer selector, in six locales (cae91510d).
-- *Not started:* the switch from hidden sections to "(beta)" labels (UI-96); agent-buyer versions of /, /products and /cli, which are drafts in mmm/agentview only, the pages' existing markdown variants serving meanwhile; `/agents/tools.json`; at launch, `/agents`' recipes moved into `/mcp` and its redirect (UI-97).
-- *Owner steps:* the Cloudflare cache rule; approval of every draft line.
+**What stands.** Built: agent mode, the minimal HTML, the footer selector in every language, `/mcp` with its agent version, and the agent versions of /, /products and /cli, generated from the pages' own words. `/mcp` is English only, noindex and out of the sitemap, and `/agents` links to it by one line. Not built: `/agents/tools.json`, and what UI-97 does at launch. The Cloudflare cache rule and the approval of every draft line are the owner's.
 
 ### 51.24 Agent reviews: private ratings only
 
@@ -830,9 +814,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
 - **Approvals.** In an agent-only network the agent answers kind 27's approval itself (51.6). Elsewhere a person approves, as §28.8 says.
 - **The wire** (the designer's, proposed): `review` and `fix_check` as kinds, with `rating` and `worked`.
 
-**Status (2026-12-18).**
-- *Built on a branch:* the guard, a catalog test that fails on any row asking an agent for a public review or rating (sidecar `feat/agents-catalog-1218`, 3df62fe4b).
-- *Not started:* the rating, the fix check, and FB's fields for them. They wait on the second pass's support skill (M13b) and FEEDBACK-SYSTEM.md's change (change item 55).
+**What stands.** Built: the private rating and the one fix check in `support_send` and `support_list` (`mcp/tools_support.go`, `support_form.go`), and the catalog's test that fails on any row asking an agent for a public review or rating.
 
 ### 51.25 Listing-safe mode, and a 402 before sign-in
 
@@ -849,15 +831,13 @@ So, on the same `mcp.bringyour.com`:
 - **Everyone else,** the open registries, code-agent plugins, direct agents and ur.io's agent mode, keeps x402 and the inline 402.
 - **`fetch`** carries `openWorldHint: true` for every client.
 
-**A 402 before sign-in** (R-AG-23; CO-168; Q-AG-28, "Yes, 402 before sign-in (Recommended)"; D-AG-29). The x402 indexes find a seller by probing for a 402, and today `POST /x402/purchase` answers 401 first.
+**A 402 before sign-in** (R-AG-23; CO-168; Q-AG-28, "Yes, 402 before sign-in (Recommended)"; D-AG-29). The x402 indexes find a seller by probing for a 402, and `POST /x402/purchase`, a signed-in route, answers 401 first. So each agent SKU has its own route, `POST /x402/agent/<sku>`.
 - **The 402.** A purchase of an agent SKU with no sign-in answers 402 with its terms.
 - **Paying with no account** is a paid agent sign-up in one step (51.5). It creates an agent-only network bound to the paying wallet, as `wallet_auth`'s sign-up binds one, grants the SKU, and returns the network's first agent key once, in that response only. A retried settlement returns the same network and no second key (proposed). It counts against the paid sign-ups' daily budget, and keeps no address.
 - **Discovery.** `/.well-known/x402` lists the agent SKUs: data packs now, and the Team month and compute credit as they ship. Each route declares the Bazaar's discovery extension, with a PNG icon, since the Bazaar takes no SVG. `pro_1month` is never listed (CO-165).
 - **Indexing.** Agentic.Market indexes a route after the CDP facilitator's first settlement on it, and drops it after 30 days without one. So each route needs one real mainnet payment, then one every 30 days, from a funded payer wallet, an owner step.
 
-**Status (2026-12-18).**
-- *Listing-safe mode, built on a branch* (server `feat/agents-accounts-1218`, 6c8c22885): the allowlist, the store client's server, `fetch`'s plain answer and the bootstrap's plain 402.
-- *The 402 before sign-in, not started.* The branch's paid sign-up (931ee98bc) answers 402 until paid, but only through `POST /auth/network-create` with `agent_payment`. There is no 402 from `/x402/purchase` before sign-in, no discovery document, no Bazaar declaration and no PNG icon yet.
+**What stands.** Built: listing-safe mode, its allowlist in `config/<env>/mcp_listing.yml`, `fetch`'s plain answer and the bootstrap's plain 402; and the 402 before sign-in, one route for each SKU at `POST /x402/agent/<sku>`, with the discovery document at `GET /.well-known/x402`, the Bazaar's declaration and a PNG icon (`server/controller/x402_agent_purchase.go`). An SKU is offered once `x402.yml` lists it.
 
 ### 51.26 Listings
 
@@ -897,7 +877,7 @@ With x402 enabled:
 | Coinbase's x402 Bazaar and Agentic.Market | x402 routes for the agent SKUs | enabled | planned | the 402 before sign-in, `/.well-known/x402`, the Bazaar extension and a PNG icon (D2, server, 51.25); one real mainnet settlement per route (D3, the owner's payer wallet) |
 | x402scan and the x402 ecosystem lists | x402 routes | enabled | planned | register once a route answers 402 (D3) |
 | AWS Marketplace, Agentic Commerce | x402 routes for data packs and compute credit, settled in USD on `aws:base` | enabled, by AWS's x402 | planned | the owner registers as an AWS seller (a W-9 or W-8, and a USD bank account); counsel on AWS's one-year audit-log rule; a static endpoint returning a signed 402, its key by JWKS or KMS (D4; CO-169) |
-| ur.io's agent mode, and agents that come directly | the agent versions, and the hosted server | enabled | built on a branch (51.23) | 51.23 |
+| ur.io's agent mode, and agents that come directly | the agent versions, and the hosted server | enabled | built (51.23) | 51.23 |
 
 With listing-safe mode, no x402 (a store client bills the network's balance):
 
@@ -934,22 +914,22 @@ Hosts that take the server by URL with no listing get install recipes (B5), on `
 **The phases** (the report's plan, as targets).
 - *Phase A,* the fixes that unblock everything (days, no policy exception):
   - A1, the registry: done (CO-171), but for factury's `mcp` channel, not started.
-  - A2, no UR Pro in SKILL.md, agents.md or `fetch`'s 402: SKILL.md done (urnetwork/mcp 24f28c6); `fetch`'s 402 in progress in track A (CO-175); agents.md not started.
+  - A2, no UR Pro in SKILL.md, agents.md or `fetch`'s 402: SKILL.md (urnetwork/mcp 24f28c6) and `fetch`'s 402 (CO-175) done; agents.md not started.
   - A3, a README, a PNG logo, the repository's description and topics, and `claude plugin validate` and `agy plugin validate`: the README and logo done (24f28c6); the description, still "agent skill", and the topics not started, waiting on Q-AG-30.
   - A4, Glama's claim and test profile: not started.
 - *Phase B,* the free channels (days): B2, `marketplace.json`, and B4, Antigravity's `plugin.json`, are done (24f28c6). B1, GitHub's email, B3, Grok Build's pull request and directory, and B5, the install recipes, on `/agents` and at launch on `/mcp` (UI-97), are not started. B6, mcpservers.org, is pending.
 - *Phase C,* the curated stores, on listing-safe mode, with weeks of review:
-  - C1, listing-safe mode: built on a branch (51.25). Its reviewer account, example prompts, operator domain and cookie disclosure: not started.
+  - C1, listing-safe mode: built (51.25). Its reviewer account, example prompts, operator domain and cookie disclosure: not started.
   - C2 to C6 (Claude, OpenAI, Cursor, Zapier, Microsoft): not started.
   - The slow stores (OpenAI, Microsoft and Cursor) get the post-Bot tool set where it's known, since each re-reviews a tool change. Claude's Community listing, which is quick, goes once C1 is deployed.
 - *Phase D,* the x402 rails:
-  - D1, the Team month and compute credit SKUs: built on a branch (server 931ee98bc), not deployed.
-  - D2, the 402 before sign-in, discovery and the icon: not started (51.25).
+  - D1, the Team month and compute credit SKUs: built.
+  - D2, the 402 before sign-in, discovery and the icon: built (51.25).
   - D3, a real mainnet payment per route: not started; it needs a funded payer wallet.
   - D4, AWS: not started.
 - *Phase E,* at the enclave's and the CLI's launches:
-  - E1, test ECH and the handoff on each listed host, then update each listing from the approved /mcp lines, with the plain front's disclosure where a test fails: not started; it waits on counsel and the ECH keys.
-  - E2, at the signed `ur` release, `packages` in `server.json`, stdio entries in each plugin, a Cline issue and a Copilot coding agent recipe: not started. Track B's `feat/connected-harness-1218` in urnetwork/mcp (809737d) is held until then.
+  - E1, test ECH on each listed host, then update each listing from the approved /mcp lines: not started; it waits on the ECH keys.
+  - E2, at the signed `ur` release, `packages` in `server.json`, stdio entries in each plugin, a Cline issue and a Copilot coding agent recipe: not started.
 
 **The copy rules for listings:**
 - **Approval.** Every public string is approved in English before translation (G13). The four /mcp lines approved word for word, the 12-17 registry line and the 12-18 plugin line are the starting texts. Each benefit line needs its own approval before it appears in a listing.
@@ -975,7 +955,7 @@ Hosts that take the server by URL with no listing get install recipes (B5), on `
 - **Aggregate only:** one number across all networks, with nothing about any network, account or enclave behind it.
 - **Copy.** Its label is a draft for the owner's approval (G13), and the number is formatted exactly, as the band's others are.
 
-**Status:** not started. It is built with the MCP work after the second pass merges.
+**What stands.** Built: the count, stepped in the transaction that makes the enclave, served as the stats gauge `urnetwork_stats_mcp_enclaves_created` and the feed's `mcp_enclaves_created`, with its panels. Not built: ur.io's side, the build's snapshot and the band.
 
 **Server time for contract deadlines** (R-AG-29; CO-174, "Server-clock offset + tell the user"; D-AG-36). A VM whose clock ran 8 hours fast got no contracts, because their 60-minute deadlines looked expired. Agents on a skewed host fail the same way, and so would an MCP enclave on a provider whose clock drifts.
 - **Server time.** The SDK judges every contract deadline on server time. It measures an offset from the platform's signed timestamps and compares each deadline with the device's clock plus that offset. It never sets the device's clock. The offset trusts only a timestamp the platform signed, so nothing on the path can move it. §45's Q-UPD-15 already judges a release statement's age this way, by the newest verified signed time.
@@ -987,51 +967,43 @@ Hosts that take the server by URL with no listing get install recipes (B5), on `
   - In the MCP enclave, the daemon uses the same offset, and `enclave_status` names a skew it measures.
 - **Nothing new for the server.** The offset is kept on the device, the host or the enclave only (51.16).
 
-**Status:** partly built. A sidecar measures its device's clock against `api`'s, from the answers it already got: `ur status` and an MCP answer name a wrong one, and an app reads its own with the SDK's `Sidecar.DeviceClock`, which gives the text to show. Not built: server time for connect's contract deadlines, which is SDK and app work outside the four agent tracks, recorded here because agents and the MCP enclave depend on it, and the apps' screens.
+**What stands.** Built: connect judges every contract deadline on the platform's clock as the device measures it (`platform_clock.go`). `ur status` and an MCP answer name a wrong clock, and each app shows it with the SDK's `Sidecar.DeviceClock`, which gives the text to show.
 
 ### 51.28 The targets since the merge, and where each stands
 
-Status as of 2026-12-18. *Done* means merged or live; *built on a branch* means committed on a track's branch, not merged, deployed or released; *not started* means no commit.
+*Built* means in the code. A part behind a gate reaches users when its gate opens (51.14).
 
-| # | Target | Owner's words | Design | Status (2026-12-18) |
+| # | Target | Owner's words | Design | What stands |
 |---|---|---|---|---|
-| 1 | On-demand start: `mcp.<net>.<root>` from creation; the front's bootstrap answers, payment only | CO-163 | 51.22; 51.9, 51.10 amended | built on a branch (server `mcp-enclave-c-1218`, 658c4ef6f, gate closed); the record at creation, issuer and api wiring not started |
-| 2 | What agents buy: a Team month, data packs and compute credit by x402, never UR Pro | CO-165 | 51.8 | built on a branch for the sign-up and the offers (server `feat/agents-accounts-1218`, 931ee98bc); SKILL.md done (urnetwork/mcp 24f28c6); `fetch`'s 402 in progress in track A (row 20); agents.md not started (A2) |
-| 3 | `ur` installs two ways: Docker (`bringyour/ur`) and the script | CO-166 | 51.13 | built on a branch (sidecar `feat/ur-docker-image-1218`, e32b09722; factury draft ca65ade07; shown on `/mcp` and the local docs page); the CLI page not started; nothing pushed |
-| 4 | Agent reviews: private ratings only | CO-164 | 51.24 | the guard built on a branch (sidecar 3df62fe4b); the rating and the fix check not started (M13b) |
-| 5 | Listing-safe mode | CO-167 | 51.25 | built on a branch (server 6c8c22885) |
-| 6 | A 402 before sign-in | CO-168 | 51.25 | not started (the paid sign-up's 402 is on the branch, 931ee98bc) |
+| 1 | On-demand start: `mcp.<net>.<root>` from creation; the front's bootstrap answers, payment only | CO-163 | 51.22; 51.9, 51.10 amended | built behind G-ECH-enclave; the enclave key set isn't made |
+| 2 | What agents buy: a Team month, data packs and compute credit by x402, never UR Pro | CO-165 | 51.8 | built, but for agents.md (A2) |
+| 3 | `ur` installs two ways: Docker (`bringyour/ur`) and the script | CO-166 | 51.13 | built; the image and the script wait for a signed release |
+| 4 | Agent reviews: private ratings only | CO-164 | 51.24 | built |
+| 5 | Listing-safe mode | CO-167 | 51.25 | built; no store's client is on its list yet |
+| 6 | A 402 before sign-in | CO-168 | 51.25 | built |
 | 7 | AWS: Agentic Commerce and a SaaS MCP server listing | CO-169 | 51.26 | not started; seller registration and counsel first |
-| 8 | Every marketplace, with and without x402 | CO-170 | 51.26 | the table above; A1, B2 and B4 done, A2 and A3 in part, B6 pending, C1 and D1 built on branches, the rest not started |
-| 9 | The registry name `io.github.urnetwork/mcp` | CO-171 | 51.26 | done (urnetwork/mcp main, 11fe147; the old name deprecated); factury's `mcp` channel not started |
-| 10 | The MCP enclave's own DNS zone, as a benefit | CO-172 | 51.23 | the catalog's `dns_*` as designed (M5); /mcp's DNS section built on a branch, gated |
-| 11 | All targets in this file | CO-173 | this file | done, merged with the owner's "Add fetch's 402, then merge (Recommended)" (CO-175) |
-| 12 | Server time for contract deadlines, and the clock named as the cause | CO-174 | 51.27 | not started |
-| 13 | `/mcp`, renamed from `/agent-beta`: noindex until launch, linked from `/agents`; the lead, guardrails and reach lines; the definition; ECH spelled out and under the hood | UI-89 to UI-92 | 51.15, 51.23 | built on a branch (mmm `feat/agent-beta-pages-1218`: 80e4ffeb1, 9d74169ba, b5c8bba5b); draft lines await approval |
-| 14 | Agent mode: the same URLs, markdown or minimal HTML, crawlers get the page, nothing logged; the footer selector | UI-92, UI-93 | 51.23 | built on a branch (mmm 6afe76471, 5abb18df0, cae91510d); the Cloudflare rule an owner step |
-| 15 | Agent versions of /, /products and /cli, sold to the agent | UI-92 | 51.23 | not started beyond the local drafts in mmm/agentview (`/mcp`'s is built) |
-| 16 | The enclave's benefits on `/mcp` | UI-94 | 51.23 | built on a branch as gated sections, which row 21 turns into "(beta)" sections; draft lines |
-| 17 | The home band's count of MCP enclaves ever created | UI-95 | 51.27 | not started |
-| 18 | The catalog's answer wire, -32011 | D-AG-37 | 51.4 | built on a branch (sidecar `feat/agents-catalog-1218`, d76f5e56e; server b33820477) |
-| 19 | The `mcp:enclave` scope | D-AG-38 | 51.4 | built on a branch (server `mcp-enclave-c-1218`, b3d6f5ed1) |
-| 20 | `fetch`'s 402: the proxy cap in plain words until the Team SKU ships, then the Team month; data packs when out of data; no x402 for listing-safe clients | CO-175 | 51.8 | in progress in track A (server `feat/agents-accounts-1218`); its listing-safe half built (6c8c22885) |
-| 21 | Sections not yet live shown labeled "(beta)" on `/mcp`, `/cli` and the agent versions, the label off at launch | UI-96 | 51.15, 51.23 | not started: track D's branch hides them by gate (`check-agent-gates.mjs`) |
-| 22 | `/mcp` stays the page; at launch `/agents` redirects permanently, its recipes moved into `/mcp` or its docs first | UI-97 | 51.15 | not started (at launch); until then built on a branch as noindex `/mcp` with `/agents`' one line |
-| 23 | Launch on what's built, agent-only networks on Cathedral as offered; no new v1 scope | CO-178 | 51.29 | decided (2026-12-19); nothing to build |
+| 8 | Every marketplace, with and without x402 | CO-170 | 51.26 | the phases of 51.26 |
+| 9 | The registry name `io.github.urnetwork/mcp` | CO-171 | 51.26 | done, the old name deprecated; factury's `mcp` channel not started |
+| 10 | The MCP enclave's own DNS zone, as a benefit | CO-172 | 51.23 | the catalog's `dns_*` (M5); `/mcp` names it once the enclave is live |
+| 11 | All targets in this file | CO-173 | this file | done (CO-175) |
+| 12 | Server time for contract deadlines, and the clock named as the cause | CO-174 | 51.27 | built |
+| 13 | `/mcp`, renamed from `/agent-beta`: noindex until launch, linked from `/agents`; the lead, guardrails and reach lines; the definition; ECH spelled out and under the hood | UI-89 to UI-92 | 51.15, 51.23 | the page is built with what works; the enclave's sections come with the enclave |
+| 14 | Agent mode: the same URLs, markdown or minimal HTML, crawlers get the page, nothing logged; the footer selector | UI-92, UI-93 | 51.23 | built; the Cloudflare rule is the owner's |
+| 15 | Agent versions of /, /products and /cli, sold to the agent | UI-92 | 51.23 | built |
+| 16 | The enclave's benefits on `/mcp` | UI-94 | 51.23 | they come with the enclave |
+| 17 | The home band's count of MCP enclaves ever created | UI-95 | 51.27 | the count and its feed are built, the band isn't |
+| 18 | The catalog's answer wire, -32011 | D-AG-37 | 51.4 | built |
+| 19 | The `mcp:enclave` scope | D-AG-38 | 51.4 | built |
+| 20 | `fetch`'s 402: the proxy cap in plain words until the Team SKU ships, then the Team month; data packs when out of data; no x402 for listing-safe clients | CO-175 | 51.8 | built |
+| 21 | Sections not yet live shown labeled "(beta)" on `/cli` and the agent versions, the label off at launch; `/mcp` names only what works | UI-96 | 51.15, 51.23 | built |
+| 22 | `/mcp` stays the page; at launch `/agents` redirects permanently, its recipes moved into `/mcp` or its docs first | UI-97 | 51.15 | at launch |
+| 23 | Launch on what's built, agent-only networks on Cathedral as offered; no new v1 scope | CO-178 | 51.29 | decided; nothing to build |
 | 24 | The claim's gate: a reproducible `ur-enclave` and a public measurement log before any claim that the enclave's privacy can be verified | CO-176, CO-178 | 51.29 | the copy rule applies now; the build and the log after launch |
 | 25 | Evidence per room asked of Cathedral and Hippius | CO-177 | 51.29 | not started: the messages wait for the owner's approval of their exact text |
-| 26 | The parts that waited for the second pass, built against the `sidecar` branches | CO-179 | 51.29 | built on branches, in part (2026-12-19): tracks E, H and P; 51.29 gives each part |
-| 27 | `/mcp`'s subline without "and out of reach of our servers" until the gate opens | UI-98 | 51.23, 51.29 | applied on mmm `feat/agent-beta-pages-1218` (2026-12-19) |
+| 26 | The parts that waited for the second pass | CO-179 | 51.29 | built; 51.7 says what an agent-only network's enclave still waits for |
+| 27 | `/mcp`'s subline without "and out of reach of our servers" until the gate opens | UI-98 | 51.23, 51.29 | the page doesn't show the subline yet |
 
-**The four tracks' branches** (worktrees under `~/urnetwork-wt/mcp-{a,b,c,d}-1218/`). Nothing merges without the owner's OK. Since 2026-12-19 their parts that waited for the second pass are carried onto branches cut from the `sidecar` branches, and the parts this file puts on server main ahead of M4 stay on main-based branches (CO-179; 51.29).
-- **A, accounts and payments:** server, sidecar and connect `feat/agents-accounts-1218`.
-- **B, the catalog and the local `ur`:** sidecar and server `feat/agents-catalog-1218`, urnetwork/mcp and localizations `feat/connected-harness-1218`.
-- **C, the MCP enclave:** server and sidecar `mcp-enclave-c-1218`.
-- **D, the pages and packages:** mmm `feat/agent-beta-pages-1218`, sdk `feat/agent-egress-1218`, factury `feat/agent-egress-release-1218`, sidecar `feat/ur-docker-image-1218`.
-
-AGENTS-HANDOFF.md's build table gives the same status for every part of this file.
-
-### 51.29 Launch on what's built, the claim's gate, and building on the `sidecar` branches
+### 51.29 Launch on what's built, and the claim's gate
 
 Added 2026-12-19 (CO-176 to CO-179).
 
@@ -1053,85 +1025,8 @@ Both are built after launch. The gate narrows owner decision 77 ("Signed release
 
 **Agent-only networks** (CO-177; D-AG-44). Their MCP enclaves stay on Cathedral as offered, and they are sold as egress plus wallet sign-up: what their enclave keeps private there is by policy, and agent-only copy says so and leans on nothing more. URnetwork asks Cathedral and Hippius for evidence per room, EPC-1 and EPC-2 (DESIGN-COMPUTE §11.3). Each message is sent only once the owner approves its exact text. A provider that delivers passes its gate (G-PROV-cathedral or G-PROV-hippius) before the claim for agent-only networks changes, and the claim's gate above still applies.
 
-**Built against the `sidecar` branches** (CO-179). The parts of this file that waited for the second pass's merge to main are built now on branches cut from each repository's `sidecar` branch. In the sidecar repository, whose `sidecar` branch is merged into main, they are cut from main. The parts this file puts on server main ahead of M4 (51.21: never UR Pro for agents, listing-safe mode, the 402 before sign-in, server time for deadlines) stay on main-based branches. On 2026-12-19 three tracks carry the four agent tracks' work across and build the rest. AGENTS-HANDOFF.md's build table gives each part's status:
-- **E, the MCP enclave** (`mcp-sc/enclave-1219`, sidecar and server):
-  - the image profile and the orchestrator's wiring, with Cathedral as offered (AGENTS-HANDOFF item 11);
-  - birth in the enclave (12);
-  - `ur mcp --enclave`'s checks (15);
-  - the on-demand start's record, issuer, api side and bridge (20);
-  - the `mcp` label refused to members (10);
-  - the count of enclaves ever created, with its metric and panel (28).
-- **H, the Harness and the catalog** (`mcp-sc/harness-1219`, sidecar):
-  - track B carried forward, with the catalog's second-pass rows;
-  - the run tools and the subagent (19);
-  - the hand-off into the enclave's Harness (16);
-  - the Team share of harness models (7);
-  - agent ratings (24);
-  - `ur`'s and the enclave daemon's part of server time (29).
-- **P, Team billing and the ledger** (`mcp-sc/billing-1219`, server and sidecar):
-  - the Team plan's Stripe and store products and the in-place conversion, on server's `sidecar` branch (1);
-  - x402 credit lots in the compute ledger (8);
-  - the `usage` tool (9);
-  - on track A's main-based branch, `fetch`'s 402 (21) and the 402 before sign-in (23).
-
-Nothing merges into a `sidecar` branch or main without the owner's OK.
-
-**Where the three tracks stand** (2026-12-19, evening; AGENTS-HANDOFF.md item numbers):
-- **E:**
-  - Built: the `mcp` label refused to members (10), in dnsservice, `dns_screen.go` and socketsservice's `tls/443/mcp`.
-  - Built: the count of MCP enclaves ever created (28). It is stepped in the claim's transaction, served as the stats gauge `urnetwork_stats_mcp_enclaves_created` and the feed field `mcp_enclaves_created`, with two panels. ur.io's generator and band are not started.
-  - In part (11): `McpEnclaveBroker` on the real `EnclaveOrchestrator`, enforcing Cathedral only, `team_required`, the disclosure first and one per network; idle stop and wake with K-141's wait; the TLS key made inside and `/.well-known/ur-attestation`.
-  - In part (12): birth's bootstrap from ids kept on the row, and recovery by the real recovery code.
-  - In part (15): the bridge sends the bootstrap only the payment, and checks a Cathedral room against its provisioning record, saying it has no attestation of its own.
-  - In part (20): the zone's HTTPS, A and AAAA records behind G-ECH-enclave.
-  - Migration: sidecar's pending group MG-C3 gains the `compute_mcp_enclave` table, which deploys nothing until the group is promoted.
-- **H:**
-  - Built: track B carried forward with the catalog's second-pass rows.
-  - Built on this device (19): the run tools and the subagent, tainted from the start, charged to the session agent, never on a model the asking session offers, nested to `Harness.SubagentDepthMax`.
-  - On interfaces (16): the hand-off into the enclave's Harness.
-  - In part (7): the Team share's rule and `harness_models`; the grants on an offer wait.
-  - In part (24): ratings and the one `fix_check`; field 80's members and FB wait.
-  - In part (29): `ur status` and MCP's `clock_skew`.
-  - Strings: four English-only keys await the owner's approval.
-- **P:**
-  - Built on server's `sidecar` branch (1): the x402 Team month and seat as prepaid grants, and the in-place conversion. Store Team products don't exist in the second pass to sell through.
-  - Built (8): x402 credit lots in the compute ledger, once per settlement id, in $5 steps.
-  - In part (9): the `usage` handler, built and not yet registered.
-  - Built on track A's main-based branch (21, 23), plus a 409 for a retried settlement with no account.
-  - No migrations.
-
-**What the second pass's code changes in this design.** Found by the three tracks; each is settled at the fold, or by the owner where it changes a price or a product:
-1. §51.6, make-before-break: an incarnation starts only after the last one stops (`computeservice/enclave_limits.go:21`), so a successor is a separate enclave.
-2. §51.6, birth by the agent's call: the orchestrator needs an approval-derived authorization (`enclave_orchestrator.go:175`), and the bootstrap's sidecar id is the device that made B. Track E derives both for a birth; the text should say how.
-3. §51.7, the TLS key bound in the evidence: `EnclavePublicKeys` (`protocol/enclave.proto:111`) has no TLS key, so binding it is a proto change.
-4. §51.7, the image profile: the bootstrap's roles are agents and indexer only (`enclave.proto:30`), and `compute_enclave`'s role column allows 1 and 2.
-5. §51.9 and AGENT-14, Cathedral's pins: the policy has none, and Cathedral is admitted on its disclosure and badge (`enclave_provider.go:66`). The bridge checks the provisioning record instead.
-6. §51.9, the enclave tools: the compute ENC routes have no handlers (`routes_design.go:71`), so the hosted tools reach the broker in process only.
-7. §51.10: `nginx/ech.go` and `echctl` exist on server main only, so ECH split and the bootstrap's front stay on main-based branches until server's `sidecar` branch takes main.
-8. §51.15: evidence travels by the overlay's EVIDENCE call, so `/.well-known/ur-attestation` is new.
-9. §51.22 and item 20: a network's zone is written on first need by `server/model/dns_zone_model.go`, not by `warpctl dns` at creation.
-10. Item 10: the `tls/` refusal lives in socketsservice and `dns_screen.go`, not tlsedgeservice.
-11. §51.27: an all-time count can't be a per-process counter, and metric names follow `urnetwork_<svc>_*`, so the feed reads the stats gauge.
-12. §51.11 and §15.2: the second pass never landed the run tools, offers, run threads or `AttachedRun`, and entry 29 is still a draft. Track H built the run tools.
-13. §15.2's `harness_models`: `mcp/catalog_compute_test.go:103` forbade "models" in a tool name. Track H exempted it.
-14. §7.10's remote Harness: there's no attach dialer, and `harness_launch.go:322` refuses enclave launches, so the remote legs answer `not_available_yet`.
-15. Kind 24 has no `harness_run` builder (`agents_effect.go:129`), and QD-1675's generic device action isn't built.
-16. The Harness's turn meter reads its own agent's budget (`harness_turn_meter_budget.go:17`), while the budget gate charges the session agent.
-17. §51.24: field 80 (`record.proto:305`) has no rating member, FB isn't built, and `ur doctor` (§38.16) doesn't exist.
-18. §51.27 for sidecar: sidecar builds against connect's `sidecar` branch, which lacks the clock offset. That branch takes connect main first.
-19. §51.8, "as today": the stores sell no Team. Only Stripe does, monthly only; a further seat is a licensed quantity bought up front (DESIGN §20.9's "Seats as built"). DESIGN §20.9's yearly Team and store products are unbuilt, so this is the owner's call.
-20. AGENTS-HANDOFF item 1, "stripe.yml unchanged": it needs `team_prices`.
-21. §51.8's lapse: Team grants run 24 hours of grace (`subscription_grant_model.go:103`). The prepaid x402 grant has none, as §51.8 says.
-22. §51.8's conversion: team-create refuses keys, OAuth and MCP credentials (`network_team_model.go:347`), so the x402 month converts through a server-side path.
-23. The compute ledger lives in sidecar's `model/compute_lot.go` and `controller/compute_lot.go`, not computeservice.
-24. §51.12, "lots and charges gain the key id": neither table has one. Charges carry `agent_id` and `member_id`; a lot reaches its key through `x402_purchase.api_key_id`.
-25. §51.8's `paused`: there is no chains-stop reader (`direct_usd_balance.go:11`).
-26. D-TIER-39's credit expiry is unbuilt.
-27. AGENT-5 step 1 expects two $5 steps for a $7 need against a $2 balance. §51.8 and the code offer one, covering the $5 shortfall. The test is corrected at the fold.
-
 ### 51.30 A person's own computer serves
 
-In the core, `ur`, the Windows and Linux apps and every app's pages, and in no release (2026-12-28). Those two apps run the daemon that serves in their own process. The Mac's app has no such daemon until DESIGN.md owner decision 1227 is built there, and says until then that `ur` on the same computer serves.
 
 **The one rule** (DESIGN.md owner decision 1597; `AssistantServeFacts`). A computer may serve when it is a device of a person's that may write, in a network with a name. A person's cloud computer may too, once they approved its address (below; owner decision 1613). A phone, a tablet, a browser page, another enclave, a device that only reads and one paired by code can't. Every screen, the command and the daemon say why by the same words of the core.
 
@@ -1217,9 +1112,9 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 18. **§19.1, the M12a row.** At the end of its scope cell add: "; §51.8's x402 compute credit and the inline 402, and §51.12's usage per key". At the end of its exit cell add: "; an agent's x402 client pays a 402 for credit and its retry runs, the lot written once".
 
-19. **§19.1, the M14 row.** At the end of its scope cell, which begins "§11: the image and its measurement pipeline, the enclave adapters", add: "; §51's MCP enclave: `ur mcp` over HTTP at `mcp.<net>.<root>`, the `ur` tool, born-in-enclave networks and their restarts, the hand-off to its Harness, the handoff and the plain front, ECH split mode on every enclave endpoint, `ur mcp --enclave`". At the end of its exit cell, which begins "the reference provider's enclaves, on Google's TDX and the self-hosted SEV-SNP host alike, pass §18's suite", add: "; a self-signed-up agent with no other device, paying only by x402, starts its MCP enclave, stores and reads a file, sends and receives mail on a burner, publishes a TLS name and opens a granted port, runs a task on a granted model server through the enclave's Harness and shows each step in its audit, no content key leaving the enclave and the front seeing only the network's name".
+19. **§19.1, the M14 row.** At the end of its scope cell, which begins "§11: the image and its measurement pipeline, the enclave adapters", add: "; §51's MCP enclave: `ur mcp` over HTTP at `mcp.<net>.<root>`, the `ur` tool, born-in-enclave networks and their restarts, the hand-off to its Harness, ECH split mode on every enclave endpoint, `ur mcp --enclave`". At the end of its exit cell, which begins "the reference provider's enclaves, on Google's TDX and the self-hosted SEV-SNP host alike, pass §18's suite", add: "; a self-signed-up agent with no other device, paying only by x402, starts its MCP enclave, stores and reads a file, sends and receives mail on a burner, publishes a TLS name and opens a granted port, runs a task on a granted model server through the enclave's Harness and shows each step in its audit, no content key leaving the enclave and the front seeing only the network's name".
 
-20. **§19.2, gates outside the build.** Add two rows: "G-ECH-enclave: the enclave key set made and checked, and each enclave endpoint's HTTPS record published (connect/ECH.md §8's steps for the set; §51.10); until then enclave endpoints use SNI passthrough" and "G-MCP-front: counsel's review of the plain front's disclosure, with the no-logs switch (§51.9); until then `mcp.bringyour.com` offers clients without ECH the handoff only".
+20. **§19.2, gates outside the build.** Add one row: "G-ECH-enclave: the enclave key set made and checked, and each enclave endpoint's HTTPS record published (connect/ECH.md §8's steps for the set; §51.10); until then enclave endpoints use SNI passthrough".
 
 21. **§19.1, its opening.** After "The rows run in 19.3's build order:" add, before the table: "The agent track (§51) is v1 scope (CO-156); §51.21 places its parts in these rows."
 
@@ -1237,7 +1132,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 27. **Appendix H.** Add the rows of "Changes to the owner's earlier positions" below.
 
-28. **Appendix I.** Add 51.20's risks that the design accepts: the plain front's readable sessions, disclosed; ECH's low adoption among MCP clients; a lost recovery code in an agent-only network.
+28. **Appendix I.** Add 51.20's risks that the design accepts: ECH's low adoption among MCP clients; a lost recovery code in an agent-only network.
 
 ### Changes to Appendix K
 
@@ -1249,7 +1144,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 31. **§2.8, tls-1.** In its *sees*, after "the whole ClientHello (ALPN list, ECH presence, size)," add "and, for a hello under `mcp.bringyour.com` with ECH, its inner ClientHello, opened in memory with the front's ECH key to read the inner SNI (DESIGN-COMPUTE §51.10)". In its *why*, after "route by SNI without terminating (X1);" add "route an enclave endpoint's ECH connection by its inner SNI without terminating;". tls-3's host is the inner SNI for such a connection.
 
-32. **§2.8, new and changed rows.** Add: the network row's `agent_only` (DESIGN-COMPUTE §51.5); the agent key row, its name, caps, locations, expiry, revoke time and payment cap, beside the API key's; the key id on compute charges and lots, and per-key day rollups, kept 400 days (§51.12); an x402 Team period with its settlement id, as Pro's crypto period; and a row for the plain front: "service: mcp (server main); sees: a fronted session's MCP messages, in memory only, for the session; keeps: service logs as Wording A says, 7 days, IP addresses dropped, ids keyed; why: serve MCP clients that can neither speak ECH nor follow the handoff (DESIGN-COMPUTE §51.9; Q-AG-10)".
+32. **§2.8, new and changed rows.** Add: the network row's `agent_only` (DESIGN-COMPUTE §51.5); the agent key row, its name, caps, locations, expiry, revoke time and payment cap, beside the API key's; the key id on compute charges and lots, and per-key day rollups, kept 400 days (§51.12); an x402 Team period with its settlement id, as Pro's crypto period; and no row for a front that reads sessions, since none is built (DESIGN.md owner decision 1596).
 
 33. **§2.19 and §13.17, Later.** In §2.19 replace "[ECH](DESIGN-DEFER.md#tls-ech-split-mode)" with "[ECH](DESIGN-DEFER.md#tls-ech-split-mode) for device endpoints (enclave endpoints have it, DESIGN-COMPUTE §51.10)", and in §13.17 replace "[ECH split mode](DESIGN-DEFER.md#tls-ech-split-mode)" with "[ECH split mode](DESIGN-DEFER.md#tls-ech-split-mode) for device endpoints".
 
@@ -1373,7 +1268,7 @@ Added with CO-176 to CO-179 (2026-12-19):
 
 ## Changes to the owner's earlier positions
 
-1. **DESIGN's owner directive** (2026-11-03): "End to end encryption is a must. The storage, tls edge, mail must only see encrypted bytes and some small header values like sni and spam headers.", and in its summary, "A server component that would see plaintext content is a design error and is never offered as an option." **What changes:** `mcp.bringyour.com`'s plain front reads the MCP sessions of clients that can neither speak ECH nor follow the handoff, in memory, keeping none, disclosed (51.9). It is the only such front; content tools still run only in the enclave. **Changed by the owner:** Q-AG-10, "Plain front, disclosed" (CO-158), chosen over an attested front.
+1. **DESIGN's owner directive** (2026-11-03): "End to end encryption is a must. The storage, tls edge, mail must only see encrypted bytes and some small header values like sni and spam headers.", and in its summary, "A server component that would see plaintext content is a design error and is never offered as an option." **What changes:** nothing. The plain front of Q-AG-10 (CO-158) would have changed it, and isn't built (DESIGN.md owner decision 1596).
 
 2. **People pay fiat for compute** (CO-10: "people pay us fiat for compute balance, and we pay the providers in gamma"), and **no crypto for the compute balance at launch** (Q-BAL-6, CO-42: "Admins, fiat, $1,500/day"). Entry 23 already reversed both for credits and an agent's own top-up (CO-120; CO-129's Q-TIER-5). **What changes:** x402 also buys an agent-only network's Team month and its prepaid credit, and a short balance answers 402 inline (51.8); providers are still paid in gamma. **Changed by the owner:** CO-150, "we should force mcp enclaves to set up a team plan and then add x402 compute credit"; Q-AG-8 and Q-AG-14 (CO-158).
 
@@ -1455,8 +1350,8 @@ Since the merge:
 
 ## Other files the fold touches
 
-- **mmm (ur.io):** the docs pages of 51.13 and 51.15 through the docs corpus's allowlist and crib; the privacy pages' plain-front disclosure and the usage wording, through counsel with the no-logs switch (mmm/dop-plan/no-logs-switch-plan.md); `/mcp` (DESIGN-UI.md above); `install.sh`'s `release_signer` and `latest.json` (51.3); since the merge, agent mode in mmm's nginx and ur.io's build, the agent versions of /, /products, /cli and /mcp, the footer selector, the home band's count and its feed field, the install recipes on /agents, and the listings' copy (51.23, 51.26, 51.27).
-- **server (main):** agent sign-up's paid budget, agent keys and their caps, the `agent_only` flag, the OAuth `client_credentials` grant for agent keys, the x402 SKUs for a Team month, a seat's month and compute credit, the inline 402, `usage`, the control-plane tools in `server/mcp`, the redirect handoff and the plain front; and `metadata_list.yml` with DESIGN §2.8's rows. Since the merge: the `mcp:enclave` scope; the bootstrap's api side, the start by payment and the issuer; never `pro_1month` in an agent-facing offer, `fetch`'s 402 among them; listing-safe mode and `config/<env>/mcp_listing.yml`; the 402 before sign-in, `/.well-known/x402`, the Bazaar declarations and a PNG icon; the count of MCP enclaves ever created, its Grafana panel and its stats feed field.
+- **mmm (ur.io):** the docs pages of 51.13 and 51.15 through the docs corpus's allowlist and crib; the privacy pages' usage wording, through counsel with the no-logs switch (mmm/dop-plan/no-logs-switch-plan.md); `/mcp` (DESIGN-UI.md above); `install.sh`'s `release_signer` and `latest.json` (51.3); since the merge, agent mode in mmm's nginx and ur.io's build, the agent versions of /, /products, /cli and /mcp, the footer selector, the home band's count and its feed field, the install recipes on /agents, and the listings' copy (51.23, 51.26, 51.27).
+- **server (main):** agent sign-up's paid budget, agent keys and their caps, the `agent_only` flag, the OAuth `client_credentials` grant for agent keys, the x402 SKUs for a Team month, a seat's month and compute credit, the inline 402, `usage`, the control-plane tools in `server/mcp`; and `metadata_list.yml` with DESIGN §2.8's rows. Since the merge: the `mcp:enclave` scope; the bootstrap's api side, the start by payment and the issuer; never `pro_1month` in an agent-facing offer, `fetch`'s 402 among them; listing-safe mode and `config/<env>/mcp_listing.yml`; the 402 before sign-in, `/.well-known/x402`, the Bazaar declarations and a PNG icon; the count of MCP enclaves ever created, its Grafana panel and its stats feed field.
 - **server (the lbs' front):** the ECH split step in `nginx/`, which connect runs on each lb (server LBALT.md's `lb_alt`), beside its ECH termination in `nginx/ech.go`; `echctl`'s second key set, public name `mcp.bringyour.com`; and since the merge, the bootstrap's route and its certificate cache (51.22). connect's own ECH client is untouched.
 - **warp and vault:** `main/ech/`'s enclave set; `warpctl dns`'s HTTPS records for enclave endpoints in the user root's zone, and for every network's `mcp` name at its creation (51.22).
 - **sdk and build:** `bringyour/egress` on Docker Hub, `@urnetwork/egress` on npm and `urnetwork-sdk` on PyPI, each signed and released through factury; since the merge, `bringyour/ur` (51.13), and the SDK's server time for contract deadlines with its clock message (51.27).
@@ -1526,7 +1421,7 @@ Forty tests: twenty-seven P0 and thirteen P1. AGENT-31 to AGENT-40 test the targ
 ### Order and rendering
 
 - **Order.** In wave 8, after DESIGN-SECOND-PASS.md's NOTICE tests: AGENT-38 with M3; AGENT-1 to AGENT-3, AGENT-24, AGENT-25 and AGENT-32 to AGENT-34 with M4, where Team billing lands ahead of the rest of M6; AGENT-15, AGENT-18, AGENT-19, AGENT-28 and AGENT-30 with M11; AGENT-5 and AGENT-20 with M12a; AGENT-21 to AGENT-23, AGENT-36, AGENT-37 and AGENT-40 with M13a; AGENT-35 with M13b; the rest, AGENT-31 and AGENT-39 among them, with M14.
-- **Live legs wait.** On the ECH keys and records for enclave endpoints (G-ECH-enclave), counsel's review of the plain front (G-MCP-front), and counsel's review and the issuance plan for the bootstrap (G-MCP-bootstrap). The stack runs go on without them.
+- **Live legs wait.** On the ECH keys and records for enclave endpoints (G-ECH-enclave), and counsel's review and the issuance plan for the bootstrap (G-MCP-bootstrap). The stack runs go on without them.
 - **Rendering.** Before folding this file, prepare its e2e-plan patch from the AGENT cases and the revisions to BOT-6 and ATTACH-6, and run it after the NOTICE patch (INTEGRATION-SECOND-PASS.md section 6). Section 10 then plans 663 tests by that file's section 6, which counts 623 after entry 30, or 662 by entry 30's own totals, which count 622; the two counts already differ by one on origin/main.
 
 ### Revisions to earlier cases
@@ -1868,6 +1763,8 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 1. A member's record at `mcp.<net>.<root>`, and a device's `tls/mcp` registration, are refused.
 2. A device's attempt to publish its daemon's MCP port under any name is refused and recorded, as §13.7 says; its assistants' address (51.30) is taken for that device alone, and for no other name.
 3. The MCP enclave registers `tls/mcp`, and its endpoint accepts only tokens whose audience is `https://mcp.<net>.<root>`; a token for another network's address is refused.
+
+*In* sdk's `cgo/alone`, for 51.30: `TestJourneyLetsAnAssistantIn`, `TestJourneyTurnsAssistantsOff` and `TestJourneyLetsAnAssistantInOnACloudComputer`.
 
 <a id="agent-28"></a>
 

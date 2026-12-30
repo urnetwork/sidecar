@@ -2,12 +2,12 @@
 
 // The share page's views (DESIGN-COMPUTE §29.11; PROG-M13-16's ProgramSharePage): what /<id> shows anyone with the
 // link, and what /<id>/graph shows a signed-in visitor, from a frozen archive bound to its share record
-// (readProgramShareFrozenPreview). The page is the sidecar's own, written here (programPageMarkup) with its style and
-// script embedded from programpage/, which the share host serves under the share's own path (programPageAssets), since
-// the page's CSP admits 'self' alone. Every name, role, model, description and goal is the person's or an import's
-// text: it is escaped, written as text and never as a link or an attribute that loads anything. The graph's data goes
-// to the script as JSON in a data element, in which encoding/json writes <, > and & as \u escapes, so that no text
-// ends the element; the script draws it with text nodes alone. The look is plain and the UI developer's to set (DESIGN-UI's shared program's page,
+// (readProgramShareFrozenPreview). The page is the sidecar's own (html_page.go), with its own style and script from
+// programpage/, which the share host serves under the share's own path (programPageAssets), since the page's CSP
+// admits 'self' alone. Every name, role, model, description and goal is the person's or an import's text: the page
+// holds it escaped, as text and never as a link or an attribute that loads anything. The graph's data goes to the
+// script as JSON in a data element, whose encoder leaves no <, > or & in it, so no text there can end the element; the
+// script draws it with text nodes alone. The look is plain and the UI developer's to set (DESIGN-UI's shared program's page,
 // QD-1481).
 
 package sidecar
@@ -15,6 +15,7 @@ package sidecar
 import (
 	_ "embed"
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,9 +107,183 @@ type programShareGraphView struct {
 	programSharePublicView
 	Graph   programShareGraph
 	History bool
-	// The declared steps' markup as program_share_page.go's renderer writes it, its texts escaped, "" for a program that
-	// declares none.
-	StepsMarkup string
+	// The declared steps as program_share_page.go's renderer writes them, "" for a program that declares none.
+	Steps htmlMarkup
+}
+
+// The whole of /<id>.
+func programSharePublicPage(view *programSharePublicView) string {
+	page := &htmlPage{}
+	page.programShareHead(view)
+	page.markup("</head>\n<body class=\"program-share\">\n<main class=\"program-share__main\">\n")
+	page.programShareSummary(view)
+	page.markup(`<p class="program-share__sign-in"><a href="`)
+	page.programSharePath(view, "/graph")
+	page.markup(`">Sign in with URnetwork</a> to see `)
+	if view.Import != nil {
+		page.markup("where it comes from")
+	} else {
+		page.markup("how its agents work together")
+	}
+	page.markup(" and to import it.</p>\n")
+	if view.MembersOnly {
+		page.markup(`<p class="program-share__members">Members only. The account must belong to `)
+		if view.NetworkName == "" {
+			page.markup("the network that shared this")
+		} else {
+			page.textIn("<bdi>", view.NetworkName, "</bdi>")
+		}
+		page.markup(".</p>\n")
+	}
+	page.markup(programShareSees)
+	page.markup("</main>\n</body>\n</html>\n")
+	return page.String()
+}
+
+// The whole of /<id>/graph.
+func programShareGraphPage(view *programShareGraphView) (string, error) {
+	page := &htmlPage{}
+	page.programShareHead(&view.programSharePublicView)
+	if view.Import == nil {
+		page.markup(`<link rel="stylesheet" href="`)
+		page.programSharePath(&view.programSharePublicView, "/declared_steps.css")
+		page.markup("\">\n<script src=\"")
+		page.programSharePath(&view.programSharePublicView, "/share.js")
+		page.markup("\" defer></script>\n<script src=\"")
+		page.programSharePath(&view.programSharePublicView, "/declared_steps.js")
+		page.markup("\" defer></script>\n")
+	}
+	page.markup("</head>\n<body class=\"program-share\">\n<main class=\"program-share__main\">\n")
+	page.programShareSummary(&view.programSharePublicView)
+	if view.Import != nil {
+		page.programShareSource(view.Import)
+	} else {
+		if err := page.programShareAgents(&view.Graph); err != nil {
+			return "", err
+		}
+		page.markup(view.Steps)
+	}
+	page.markup("<p class=\"program-share__actions\">\n  <a class=\"program-share__import\" href=\"")
+	page.programSharePath(&view.programSharePublicView, "/program.agentx")
+	page.markup("\">Import</a>\n  <a class=\"program-share__download\" href=\"")
+	page.programSharePath(&view.programSharePublicView, "/program.agentx?download=1")
+	page.markup("\" download>Download</a>\n</p>\n")
+	page.markup(programShareSees)
+	page.markup("</main>\n</body>\n</html>\n")
+	return page.String(), nil
+}
+
+// What both pages say of what URnetwork learns from a visit.
+const programShareSees = htmlMarkup(`<p class="program-share__sees">URnetwork carries this site encrypted and never sees this page or the program. It does see your network address, when you connect, how much data passes and which account signs in.</p>
+`)
+
+// A path of the share's own, for a quoted attribute; rest is this program's.
+func (self *htmlPage) programSharePath(view *programSharePublicView, rest htmlMarkup) {
+	self.markup("/")
+	self.text(url.PathEscape(view.Id))
+	self.markup(rest)
+}
+
+// The start of both pages, up to what only one of them has in its head.
+func (self *htmlPage) programShareHead(view *programSharePublicView) {
+	self.markup(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>`)
+	self.text(view.Name)
+	self.markup("</title>\n<link rel=\"stylesheet\" href=\"")
+	self.programSharePath(view, "/share.css")
+	self.markup("\">\n")
+}
+
+// The name, the description and the facts that anyone with the link may see.
+func (self *htmlPage) programShareSummary(view *programSharePublicView) {
+	self.markup(`<h1 class="program-share__name"><bdi>`)
+	self.text(view.Name)
+	self.markup("</bdi></h1>\n")
+	self.textIn(`<p class="program-share__description"><bdi>`, view.Description, "</bdi></p>\n")
+	self.markup("<dl class=\"program-share__facts\">\n")
+	if view.Import == nil {
+		self.textIn("  <dt>Agents</dt><dd>", strconv.Itoa(view.AgentCount), "</dd>\n")
+	}
+	if view.SharedAt != "" {
+		self.textIn(`  <dt>Shared</dt><dd><time datetime="`, view.SharedAt, `">`)
+		self.textIn("", view.SharedAt, "</time></dd>\n")
+	}
+	self.textIn("  <dt>Shared from</dt><dd><bdi>", view.NetworkName, "</bdi></dd>\n")
+	self.markup("</dl>\n")
+}
+
+// Where a shared import comes from.
+func (self *htmlPage) programShareSource(source *programShareImportView) {
+	self.markup(`<section class="program-share-import" aria-labelledby="program-share-import-heading">
+  <h2 id="program-share-import-heading">Where it comes from</h2>
+  <dl class="program-share__facts">
+    <dt>Source</dt><dd><bdi>`)
+	self.text(source.Source)
+	self.markup("</bdi></dd>\n    <dt>Commit</dt><dd><code>")
+	self.text(source.Commit)
+	self.markup(`</code></dd>
+  </dl>
+  <p>Your app gets this commit and checks its files before it shows them. If they don’t match, the import stops.</p>
+</section>
+`)
+}
+
+// The agents: the data that the page's script draws, and the same as lists for whoever sees no drawing.
+func (self *htmlPage) programShareAgents(graph *programShareGraph) error {
+	// the encoder writes <, > and & as \u escapes, so the element ends only at its own end tag
+	data, err := json.Marshal(graph)
+	if err != nil {
+		return err
+	}
+	self.markup(`<section class="program-share-graph" aria-labelledby="program-share-graph-heading">
+  <h2 id="program-share-graph-heading">Agents</h2>
+  <script type="application/json" id="program-share-graph-data">`)
+	self.markup(htmlMarkup(data))
+	self.markup(`</script>
+  <div class="program-share-graph__drawing" aria-hidden="true"></div>
+  <ol class="program-share-graph__agents">
+`)
+	for _, agent := range graph.Agents {
+		if agent.Entry {
+			self.markup(`    <li class="program-share-graph__agent program-share-graph__agent--entry">`)
+		} else {
+			self.markup(`    <li class="program-share-graph__agent">`)
+		}
+		self.markup(`<bdi class="program-share-graph__agent-name">`)
+		self.text(agent.Name)
+		self.markup("</bdi>")
+		self.textIn(` <span class="program-share-graph__agent-role"><bdi>`, agent.Role, "</bdi></span>")
+		self.textIn(` <span class="program-share-graph__agent-model"><bdi>`, agent.Model, "</bdi></span>")
+		self.markup("</li>\n")
+	}
+	self.markup("  </ol>\n")
+	if len(graph.Edges) != 0 {
+		self.markup("  <ul class=\"program-share-graph__edges\">\n")
+		for _, edge := range graph.Edges {
+			self.markup(`    <li class="program-share-graph__edge"><bdi>`)
+			self.text(edge.From)
+			self.markup("</bdi> ")
+			self.text(edge.Kind)
+			self.markup(" <bdi>")
+			self.text(edge.To)
+			self.markup("</bdi>")
+			if edge.Seen != 0 {
+				self.markup(` <span class="program-share-graph__seen">(`)
+				self.text(strconv.FormatUint(edge.Seen, 10))
+				self.markup(" times)</span>")
+			}
+			self.markup("</li>\n")
+		}
+		self.markup("  </ul>\n")
+	}
+	self.markup("</section>\n")
+	return nil
 }
 
 // The public view of share's bound preview, under the audience that its host signs in.
@@ -146,7 +321,8 @@ func programShareGraphViewOf(share *programShareServed, audience protocol.AclAud
 		programSharePublicView: *programSharePublicViewOf(share, audience, preview, networkName),
 		Graph:                  programShareGraphOf(preview.archive, history),
 		History:                history,
-		StepsMarkup:            steps.String(),
+		// the renderer escaped every text it wrote
+		Steps: htmlMarkup(steps.String()),
 	}, nil
 }
 
@@ -200,152 +376,4 @@ func programShareGraphOf(archive *agentxArchive, history bool) programShareGraph
 		graph.Edges = append(graph.Edges, shown)
 	}
 	return graph
-}
-
-// The page that anyone with the link sees.
-func renderProgramSharePublic(view *programSharePublicView) string {
-	var markup programPageMarkup
-	markup.putShareHead(view)
-	markup.put("</head>\n<body class=\"program-share\">\n<main class=\"program-share__main\">\n")
-	markup.putShareSummary(view)
-	shows := "how its agents work together"
-	if view.Import != nil {
-		shows = "where it comes from"
-	}
-	markup.put("<p class=\"program-share__sign-in\"><a href=\"/%s/graph\">Sign in with URnetwork</a> to see %s and to import it.</p>\n", view.Id, shows)
-	if view.MembersOnly {
-		markup.put("<p class=\"program-share__members\">Members only. The account must belong to ")
-		if view.NetworkName != "" {
-			markup.put("<bdi>%s</bdi>", view.NetworkName)
-		} else {
-			markup.put("the network that shared this")
-		}
-		markup.put(".</p>\n")
-	}
-	markup.putShareEnd()
-	return markup.String()
-}
-
-// The page that a signed-in visitor sees.
-func renderProgramShareGraph(view *programShareGraphView) (string, error) {
-	var markup programPageMarkup
-	markup.putShareHead(&view.programSharePublicView)
-	if view.Import == nil {
-		markup.put(`<link rel="stylesheet" href="/%s/declared_steps.css">
-<script src="/%s/share.js" defer></script>
-<script src="/%s/declared_steps.js" defer></script>
-`, view.Id, view.Id, view.Id)
-	}
-	markup.put("</head>\n<body class=\"program-share\">\n<main class=\"program-share__main\">\n")
-	markup.putShareSummary(&view.programSharePublicView)
-	if view.Import != nil {
-		markup.put(`<section class="program-share-import" aria-labelledby="program-share-import-heading">
-  <h2 id="program-share-import-heading">Where it comes from</h2>
-  <dl class="program-share__facts">
-    <dt>Source</dt><dd><bdi>%s</bdi></dd>
-    <dt>Commit</dt><dd><code>%s</code></dd>
-  </dl>
-  <p>Your app gets this commit and checks its files before it shows them. If they don’t match, the import stops.</p>
-</section>
-`, view.Import.Source, view.Import.Commit)
-	} else {
-		if err := markup.putShareGraph(&view.Graph); err != nil {
-			return "", err
-		}
-		markup.WriteString(view.StepsMarkup)
-	}
-	markup.put(`<p class="program-share__actions">
-  <a class="program-share__import" href="/%s/program.agentx">Import</a>
-  <a class="program-share__download" href="/%s/program.agentx?download=1" download>Download</a>
-</p>
-`, view.Id, view.Id)
-	markup.putShareEnd()
-	return markup.String(), nil
-}
-
-// What each of the two pages starts with, its head still open.
-func (self *programPageMarkup) putShareHead(view *programSharePublicView) {
-	self.put(`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta name="robots" content="noindex, nofollow">
-<title>%s</title>
-<link rel="stylesheet" href="/%s/share.css">
-`, view.Name, view.Id)
-}
-
-// The name, the description and the facts that both pages show.
-func (self *programPageMarkup) putShareSummary(view *programSharePublicView) {
-	self.put("<h1 class=\"program-share__name\"><bdi>%s</bdi></h1>\n", view.Name)
-	if view.Description != "" {
-		self.put("<p class=\"program-share__description\"><bdi>%s</bdi></p>\n", view.Description)
-	}
-	self.put("<dl class=\"program-share__facts\">\n")
-	if view.Import == nil {
-		self.put("  <dt>Agents</dt><dd>%s</dd>\n", strconv.Itoa(view.AgentCount))
-	}
-	if view.SharedAt != "" {
-		self.put("  <dt>Shared</dt><dd><time datetime=\"%s\">%s</time></dd>\n", view.SharedAt, view.SharedAt)
-	}
-	if view.NetworkName != "" {
-		self.put("  <dt>Shared from</dt><dd><bdi>%s</bdi></dd>\n", view.NetworkName)
-	}
-	self.put("</dl>\n")
-}
-
-// The graph: its data for the script, and its agents and edges as lists.
-func (self *programPageMarkup) putShareGraph(graph *programShareGraph) error {
-	data, err := json.Marshal(graph)
-	if err != nil {
-		return err
-	}
-	self.put(`<section class="program-share-graph" aria-labelledby="program-share-graph-heading">
-  <h2 id="program-share-graph-heading">Agents</h2>
-  <script type="application/json" id="program-share-graph-data">`)
-	// a script element's text has no escapes of markup's: json.Marshal left no < in it
-	self.Write(data)
-	self.put(`</script>
-  <div class="program-share-graph__drawing" aria-hidden="true"></div>
-  <ol class="program-share-graph__agents">
-`)
-	for _, agent := range graph.Agents {
-		class := "program-share-graph__agent"
-		if agent.Entry {
-			class += " program-share-graph__agent--entry"
-		}
-		self.put("    <li class=\"%s\">\n      <bdi class=\"program-share-graph__agent-name\">%s</bdi>\n", class, agent.Name)
-		if agent.Role != "" {
-			self.put("      <span class=\"program-share-graph__agent-role\"><bdi>%s</bdi></span>\n", agent.Role)
-		}
-		if agent.Model != "" {
-			self.put("      <span class=\"program-share-graph__agent-model\"><bdi>%s</bdi></span>\n", agent.Model)
-		}
-		self.put("    </li>\n")
-	}
-	self.put("  </ol>\n")
-	if len(graph.Edges) != 0 {
-		self.put("  <ul class=\"program-share-graph__edges\">\n")
-		for _, edge := range graph.Edges {
-			self.put("    <li class=\"program-share-graph__edge\"><bdi>%s</bdi> %s <bdi>%s</bdi>", edge.From, edge.Kind, edge.To)
-			if edge.Seen != 0 {
-				self.put(" <span class=\"program-share-graph__seen\">(%s times)</span>", strconv.FormatUint(edge.Seen, 10))
-			}
-			self.put("</li>\n")
-		}
-		self.put("  </ul>\n")
-	}
-	self.put("</section>\n")
-	return nil
-}
-
-// What URnetwork sees of a share, and the end of each of the two pages.
-func (self *programPageMarkup) putShareEnd() {
-	self.put(`<p class="program-share__sees">URnetwork carries this site encrypted and never sees this page or the program. It does see your network address, when you connect, how much data passes and which account signs in.</p>
-</main>
-</body>
-</html>
-`)
 }

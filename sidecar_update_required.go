@@ -6,16 +6,18 @@
 package sidecar
 
 // Whether this device's log is held by something this version doesn't know. It is there again after a restart, once the
-// kept log is read, and ends with a version that knows it. False while it isn't known: the line is never a guess. Safe
-// for concurrent use.
+// kept log is read, and ends with a version that knows it, from that version's start. False while it isn't known: the
+// line is never a guess. Safe for concurrent use.
 func (self *Sidecar) UpdateRequired() bool {
 	follower := self.ConfigFollower()
 	return follower != nil && follower.UpgradeHold() != nil
 }
 
 // The hold of the follower's log, whether or not it stands: a new device's start may meet one. Nil for none, for a fork
-// and for a re-derivation's wait, which an update doesn't end, and for a hold that the update ended already: it is kept with
-// the log until this version has read that. Safe for concurrent use.
+// and for a re-derivation's wait, which an update doesn't end, and for the hold that the version before this one kept at
+// a feature which this one has: the update is done, and this version's own reading ends that hold. One kept at a word of the
+// policy is no reason either until this version has read there, since the kept log doesn't say which word it was. Safe for
+// concurrent use.
 func (self *SidecarConfigFollower) UpgradeHold() *ConfigForkError {
 	client := self.followingClient()
 	if client == nil {
@@ -25,9 +27,7 @@ func (self *SidecarConfigFollower) UpgradeHold() *ConfigForkError {
 	if !hold.Held() || hold.Rederiving {
 		return nil
 	}
-	if client.stop() == nil && hold.UpgradeRequired&^AuthFeaturesImplemented() == 0 {
-		// an earlier run kept this hold, maybe of an older version, and this one knows each feature it names: the first read
-		// of the log goes on past it, or stops there itself, as at a word of the policy that this version doesn't know either
+	if hold.UpgradeRequired&^AuthFeaturesImplemented() == 0 && (!hold.UnknownWord || client.stop() == nil) {
 		return nil
 	}
 	return hold

@@ -420,6 +420,11 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	}
 	binding.Evs, binding.Engine = evs, engine
 	binding.Gkm, binding.FileStatement = evs.args.Gkm, evs.args.FileStatement
+	if binding.Network == nil {
+		// the mailcfg reader spells the member's own addresses by the label that the last start kept, while the first pass
+		// still reads the zone
+		binding.Network = self.networkRow
+	}
 	self.binding = &binding
 	run.fillBinding = &binding
 	return &binding
@@ -438,14 +443,7 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 		if self.enabledNetworkRead {
 			return nil
 		}
-		if self.binding != nil && self.binding.Api != nil {
-			return self.binding.Api
-		}
-		// a fill binds its readers alone, and the generation it runs in has the api
-		if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil && run.env != nil && run.env.SidecarApi != nil {
-			return run.env.SidecarApi
-		}
-		return nil
+		return self.readApiWithLock()
 	}()
 	if api == nil {
 		return false
@@ -457,6 +455,14 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	}
 	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
+}
+
+// The generation's api, nil for none.
+func (self *mailComponentRun) mailApi() MailApi {
+	if self == nil || self.env == nil || self.env.SidecarApi == nil {
+		return nil
+	}
+	return self.env.SidecarApi
 }
 
 // Ends the component for good: the running generation's parts, then what the client built.
@@ -799,8 +805,8 @@ func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
 	}
 }
 
-// Whether this device itself turned mail on, and it is on for the network. It counts for receiving (chosenToReceive): a
-// device sends its member's mail whichever device turned mail on (D-SMTP-18).
+// Whether this device itself turned mail on, and it is on for the network. It counts for receiving (chosenToReceive), and
+// for the sending of ur's daemon (smtpSendsHere).
 func (self *MailClient) smtpEnabledLocally() bool {
 	self.loadEnabled()
 	self.stateLock.Lock()
@@ -808,11 +814,30 @@ func (self *MailClient) smtpEnabledLocally() bool {
 	return self.enabledLocally && !self.networkOff
 }
 
-// Starts the sending workers of a consented member device with a prover and its own mailbox, while mail is on for the
-// network and was not turned off here: the device a mail is written on sends it, a phone whose person's computer turned
-// the network's mail on among them (D-SMTP-18; owner decisions 1197, 1214). It keeps why none run where they do not
-// (MailClientSenderStatus): the gate this device does not pass, or the error the composition answered, which the next
-// pass asks again.
+// Whether this device sends its member's internet mail: it enabled mail itself, or it is an app with its own core, a
+// phone's, a computer's or ur.io's page, and the network's mail is on, since an app has no act of its own to enable it
+// where another device did and every device proves what is written on it (D-SMTP-18). ur's daemon waits for its own
+// `ur mail enable`. Mail turned off here or for the network ends both.
+func (self *MailClient) smtpSendsHere() bool {
+	app := false
+	switch self.Profile() {
+	case MailHostProfileAndroid, MailHostProfileIos, MailHostProfilePage:
+		app = true
+	}
+	if self.sidecar != nil {
+		// every app's host names a foreground policy, and the daemon's none
+		_, hosted := self.sidecar.host.(SidecarForegroundHost)
+		app = app || hosted
+	}
+	if app {
+		return self.Enabled()
+	}
+	return self.smtpEnabledLocally()
+}
+
+// Starts the sending workers only for a consented member device with a prover and its own mailbox, and keeps why none
+// run where they do not (MailClientSenderStatus): the gate this device does not pass, or the error the composition
+// answered, which the next pass asks again.
 func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 	if self.sidecar == nil || self.sidecar.settings == nil || self.sidecar.settings.Connect == nil || mailSidecarSenderFactory == nil {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this host composes no sender"})
@@ -834,8 +859,11 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		if state == nil {
 			return Id{}, Id{}, "mail has nothing to work on yet"
 		}
-		if !self.Enabled() {
-			return Id{}, Id{}, "mail is off"
+		if !self.smtpSendsHere() {
+			if !self.Enabled() {
+				return Id{}, Id{}, "mail is off"
+			}
+			return Id{}, Id{}, MailSenderNotEnabledHere
 		}
 		memberId, ok := mailMemberOf(state, self.sidecarId)
 		if !ok {

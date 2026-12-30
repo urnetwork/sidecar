@@ -6,7 +6,8 @@
 //  1. DESIGN §21.7's standing, from the host's AbuseGate memory (ServiceHost.Abuse): a network §21 suspends, or one
 //     in a standing this build does not know, gets no compute either, reason standing; one the gate has not loaded is
 //     waited for (ComputeAbuseSettings.StandingWait), since an admission is on no inline path, and answers unavailable
-//     where it did not load in that time;
+//     where it did not load in that time. The network that isn't made yet (controller.ComputeSalesNewNetworkId), which
+//     only the sellers' question names, has neither a standing nor a hold, so neither is read;
 //  2. the operator's hold (model's compute_abuse_hold), placed by `sidecarctl compute suspend` through api's staff
 //     route and ended by `sidecarctl compute resume`: the projection {cmp_<network_id>}:a on the host's Redis, which
 //     every broker instance shares, or on a miss the row in Postgres, which it then projects; reason hold. A held
@@ -111,6 +112,10 @@ func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId si
 // networkAbuseRefusal, where spares says of one admission that the operator's hold lets it through. The standing spares
 // none. nil spares nothing.
 func (self *ComputeEngine) networkAbuseRefusalUnless(ctx context.Context, networkId sidecar.Id, spares func() (bool, error)) *ComputeRefusal {
+	if networkId == sidecar.Id(controller.ComputeSalesNewNetworkId) {
+		// no gate would ever load it, and nobody could buy the credit that makes a network
+		return nil
+	}
 	standing, loaded := self.networkStanding(ctx, networkId)
 	if !loaded {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
@@ -143,13 +148,7 @@ type ComputeStandingWaiter interface {
 }
 
 // networkId's standing from the host's gate, waited for no longer than the settings say. ok false is not loaded.
-//
-// The network that isn't made yet has a new network's: only a seller's question asks for it (sales_answer.go), no request
-// comes from it, and no gate can load a network that nobody has (DESIGN-COMPUTE §9.5).
 func (self *ComputeEngine) networkStanding(ctx context.Context, networkId sidecar.Id) (sidecar.AbuseStanding, bool) {
-	if networkId == sidecar.Id(controller.ComputeSalesNewNetworkId) {
-		return sidecar.AbuseStandingProbation, true
-	}
 	gate, wait := self.host.AbuseOrUnloaded(), self.abuseSettings().StandingWait
 	waiter, waits := gate.(ComputeStandingWaiter)
 	if !waits || wait <= 0 {

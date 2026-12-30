@@ -58,7 +58,7 @@ func TestServiceDefinitionParseGoogleAndMicrosoft(t *testing.T) {
 	google := testServiceDefinition(t, "google")
 	if google.Id != "google" || google.Own() || google.Binding != sidecar.ServiceBindingPerPlatform ||
 		google.Offline.Kind != sidecar.ServiceOfflineImplicit || google.Rotation.Kind != sidecar.ServiceRotationNone ||
-		google.Revocation.Kind != sidecar.ServiceRevocationRfc7009 || google.ModelRule != sidecar.ServiceModelLimitedUse ||
+		google.Revocation.Kind != sidecar.ServiceRevocationRfc7009 || google.ModelRule != sidecar.ServiceModelLimitedUse || google.Confirm != sidecar.ServiceConfirmSession ||
 		google.Egress != sidecar.AclComputeEgressAuto || google.Gate != "G-CONN-google" || google.Disclosure != "connect:google" {
 		t.Errorf("google: %+v", google)
 	}
@@ -93,7 +93,7 @@ func TestServiceDefinitionParseGoogleAndMicrosoft(t *testing.T) {
 	if microsoft.Binding != sidecar.ServiceBindingPerClient || microsoft.Offline.Kind != sidecar.ServiceOfflineScope ||
 		microsoft.Offline.Scope != "offline_access" || !microsoft.PathsCaseInsensitive || microsoft.Rotation.Kind != sidecar.ServiceRotationRotating ||
 		microsoft.Revocation.Kind != sidecar.ServiceRevocationNone || len(microsoft.Revocation.Pages) != 2 ||
-		microsoft.ModelRule != sidecar.ServiceModelAny || microsoft.Issuer.IssTemplate != "https://login.microsoftonline.com/{tenantid}/v2.0" ||
+		microsoft.ModelRule != sidecar.ServiceModelAny || microsoft.Confirm != "" || microsoft.Issuer.IssTemplate != "https://login.microsoftonline.com/{tenantid}/v2.0" ||
 		microsoft.Gate != "G-CONN-microsoft" || microsoft.Disclosure != "connect:microsoft" {
 		t.Errorf("microsoft: %+v", microsoft)
 	}

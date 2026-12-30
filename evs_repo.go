@@ -215,6 +215,14 @@ type EvsPushProvenance struct {
 	Refused bool
 }
 
+// Whether a reader that takes this push's version into its run takes DESIGN-COMPUTE §25.10's limited_use mark with it,
+// as it takes taint from the tainted bit: where the push carries the bit. A version whose provenance is unknown, nil,
+// reads untrusted by §16's tools and takes no mark: a push from before the field carries no connected service's data,
+// and one whose record evs no longer serves is the residual the mark shares with the tainted bit's reading.
+func (self *EvsPushProvenance) MarksLimitedUse() bool {
+	return self != nil && self.LimitedUse
+}
+
 // A directory's children as List shows them, each name checked against its token (§11.7's name row).
 type EvsListing struct {
 	RefId       Id

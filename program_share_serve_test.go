@@ -1171,7 +1171,7 @@ func TestProgramSharePageSaysWhoMaySignIn(t *testing.T) {
 		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, network: "", want: "Members only. The account must belong to the network that shared this."},
 		{audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, network: "studio", want: ""},
 	} {
-		page := renderProgramSharePublic(programSharePublicViewOf(share, test.audience, preview, test.network))
+		page := programSharePublicPage(programSharePublicViewOf(share, test.audience, preview, test.network))
 		if test.want == "" && strings.Contains(page, "Members only") || !strings.Contains(page, test.want) {
 			t.Errorf("%s from %q: %s", test.audience, test.network, page)
 		}

@@ -4,13 +4,13 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entries 1 and 2 are folded, and their text here no longer governs the build.** The owner asked on 2026-12-23: "Please update the design documents with all ammendemnts and changes". The design is DESIGN-COMPUTE.md §52 and §53, as it was built. What stays here is the evidence behind it: what was measured, what the reviews found, and the sources.
 
-**Entry 3 is folded.** Its opening check and the detector behind it (54.2 and 54.4) run before launch (CO-186). They are DESIGN-COMPUTE.md §54 as they were built. The rest, openings in every measurement, drafts from failed runs and a first skill for a library, was folded on 2026-12-25, once the owner had answered its questions. It is being built, and the first release does not wait for it ([owner decision 1353](DESIGN.md#od-1353)).
+**Entry 3 is folded.** Its opening check and the detector behind it (54.2 and 54.4) run before launch (CO-186). They are DESIGN-COMPUTE.md §54 as they were built. The rest, openings in every measurement, drafts from failed runs and a first skill for a library, was folded on 2026-12-25, once the owner had answered its questions. It is built too ([owner decision 1353](DESIGN.md#od-1353)).
 
-**Entry 4 is folded.** It is tuning in the app. The design is DESIGN-COMPUTE.md §55. Its core is in, and no released app has it yet (2026-12-24). How a result that someone sends in is checked (55.8) rests on a simulation with made-up runs, and none of the new tasks is written yet.
+**Entry 4 is folded.** It is tuning in the app. The design is DESIGN-COMPUTE.md §55. It is built, in the core, `ur` and every app. Its 48 tasks are in `bench/tuning`. How a result that someone sends in is checked (55.8) rests on a simulation with made-up runs.
 
-**Entry 5 is folded.** It reverses Q-GW-4: a person may connect their own provider API keys ([owner decision 1136](DESIGN.md#od-1136)). The design is DESIGN-COMPUTE.md §56. Its core and `ur provider-key` are in, and no released app has a screen for it yet (2026-12-24).
+**Entry 5 is folded.** It reverses Q-GW-4: a person may connect their own provider API keys ([owner decision 1136](DESIGN.md#od-1136)). The design is DESIGN-COMPUTE.md §56. It is built, in the core, `ur provider-key` and every app.
 
-**Go apps, a second entry numbered 4, is folded, and its text here no longer governs the build.** The owner added it on 2026-12-24, beside the work on the entry on tuning. Its handoff note had it wait for the third pass. The same day the owner decided that it is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). The design is DESIGN-COMPUTE.md §58, and none of it is built yet. Name it "Go apps" and not "entry 4", since that is tuning's number too.
+**Go apps, a second entry numbered 4, is folded, and its text here no longer governs the build.** The owner added it on 2026-12-24, beside the work on the entry on tuning. Its handoff note had it wait for the third pass. The same day the owner decided that it is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). The design is DESIGN-COMPUTE.md §58, and it is built. Name it "Go apps" and not "entry 4", since that is tuning's number too.
 
 **The owner's design of 2026-12-24 is folded, and its text here no longer governs the build.** The owner handed it over on 2026-12-25: "There is a design change, here is the handoff", and "please incororate and fully implement" ([owner decision 1301](DESIGN.md#od-1301)). It changed Go apps and added two entries, which it numbered 5 and 6. They are entries 7 and 8 here, since those numbers were taken:
 
@@ -18,7 +18,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 - *Entry 7* (its entry 5): ur.io's "Post-AI Privacy", the products page's screens, and five features of the apps. DESIGN-UI.md has them, under "ur.io" and "Five features of 2026-12-24".
 - *Entry 8* (its entry 6): the privacy tiers. DESIGN-COMPUTE.md §59 has them.
 
-All of it is being built, and nothing of it is in a released app (2026-12-25). The tiers, the privacy page's heading and Go apps' new bridge are part of the first release ([owner decision 1303](DESIGN.md#od-1303)).
+All of it is built. The tiers, the privacy page's heading and Go apps' new bridge are part of the first release ([owner decision 1303](DESIGN.md#od-1303)).
 
 **The owner's answers of 2026-12-24 to every question that was left are folded too.** They came on 2026-12-25 as another change of the design with its handoff notes ([owner decision 1351](DESIGN.md#od-1351)). Six differ from what stood here or was built:
 
@@ -50,7 +50,7 @@ The other answers are the recommended ones.
 | §56, the tiers | §59 |
 | Its numbers for R-WASM, D-WASM, Q-WASM, D-PMT, Q-PMT and the tests | the same |
 
-**Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
+**Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. It is built, in the core, `ur` and every app.
 
 **Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §60 and CO-214.
 
@@ -74,10 +74,9 @@ The other answers are the recommended ones.
 
 **What the fold left open:**
 
-- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest is the executed drop's applier. `ur jj` is being built since 2026-12-25.
-- *One edit not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. DESIGN.md §16.7 says since 2026-12-24 when a hook answers.
-- *A test in part, and one that hasn't run.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has its test since 2026-12-25, which hasn't run.
-- *The owner's decision list.* CO-180 to CO-184 and CO-186 to CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
+- *Not built.* Three savings of 53.4, 53.5 and 53.7, which matter with very many agents on one device: a checkout on several threads, one limit for the scans of all agents, and one fetch of a ref at a time with its result shared. So §13.4 does not name the last. DESIGN-COMPUTE.md's 52.10 and 53.12 have what else is open.
+- *A test in part, and one that hasn't run.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming) runs on a machine of its own.
+
 - *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188), and answered each by itself a day later (CO-212, CO-213).
 - *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 say that the store is left alone. The owner decided on 2026-12-25 that it stays that way (DESIGN.md owner decision 1373). A redaction leaves git history alone too (§37.10).
 
@@ -253,7 +252,7 @@ acumen (arXiv 2612.27552v1) writes and tunes skills for one Python package, and 
 ### What we have today
 
 - **The eval suite** compares a rule or skill with none and reports helps, hurts, costs more for nothing, or no detectable difference. It doesn't record openings. A skill that adds 20 points when opened, but is opened in 45% of runs, shows as 9 points, which is the smallest effect TMPL-15's example can detect.
-- **Its worker isn't built.** `templateEvalWorker` is handed each arm as text, and only a test implements it. A skill pasted into the prompt would always count as read, which no real session promises.
+- **Its worker** (`program_template_eval_run.go`) places a skill where the harness looks for it, never in the prompt, where it would always count as read.
 - **Drafts** are written without knowing which runs failed (D-HIMP-5). The option the owner approved (Q-HIMP-5) hides the tests. Hiding the results too is the design's wording.
 - **Our own 14 skills** are tested for their names, lengths and commands (§18), never for whether a model opens them. By our reading, not a measurement, several descriptions list features where a person would name a goal. `sidecar-enclaves`: "Read for enclave data and egress rules, Harness agent controls, and lifecycle decisions reserved for the person."
 - **"Every session loads" the core `sidecar` skill** (§20.9) is certain only in sidecar's Harness, which puts it in the prompt. In an attached harness the model has to open it. The startup message that says "Read sidecar first" is written for Codex.
@@ -266,7 +265,7 @@ Folded: DESIGN-COMPUTE.md §54.1 has all six.
 
 #### 54.2 What counts as an opening
 
-Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.2](DESIGN-COMPUTE.md#542-what-counts-as-an-opening), as built. Codex is judged by its own rollout file and not by "a command that completes", and the answer's text decides in every harness. `ur skills read` isn't built.
+Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.2](DESIGN-COMPUTE.md#542-what-counts-as-an-opening), as built. Codex is judged by its own rollout file and not by "a command that completes", and the answer's text decides in every harness. `ur skills read` is built since 2026-12-29.
 
 Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate, which matters for part A.
 
@@ -340,7 +339,7 @@ All are in INTEGRATION.md, [SKO-1](INTEGRATION.md#sko-1) to [SKO-9](INTEGRATION.
 
 > [Owner decision 1137](DESIGN.md#od-1137) (2026-12-23), on where the test tasks live: "if so the repo needs to be public. I prefer we just keep them at sidecar/bench", and then: "if they are bundled into the app they have to be public since the app requires reprodicible open source".
 
-**Status.** Drafted 2026-12-23, and folded on 2026-12-24 into DESIGN-COMPUTE.md §55, once its core had joined. No released app has a screen for it, and no real tuning has been run.
+**Status.** Drafted 2026-12-23, and folded on 2026-12-24 into DESIGN-COMPUTE.md §55, once its core had joined. Every app has its screens. No real tuning has been run.
 
 ### Where the design is
 
@@ -366,7 +365,7 @@ Asked the same day whether other agent programs, such as Claude Code or Codex, m
 
 **What the owner wasn't asked,** and is this design's reading or proposal: that Google, xAI, OpenRouter and an address of the person's own count too (the question's list was "for example"), and everything about limits, Teams and enclaves. That a program's switch needs a limit on the key is this design's rule, not the owner's words.
 
-**Status.** Drafted 2026-12-23, and folded on 2026-12-24 into DESIGN-COMPUTE.md §56, once its core and `ur provider-key` had joined. No released app has a screen for it.
+**Status.** Drafted 2026-12-23, and folded on 2026-12-24 into DESIGN-COMPUTE.md §56, once its core and `ur provider-key` had joined. Every app has its screens.
 
 ### Where the design is
 
@@ -548,7 +547,7 @@ Its number was 5 in the design as it was handed over. The text below keeps that 
 ### What we had on 2026-12-24
 
 - **The privacy page** is the legal policy. Its big heading is the document's own title, "Products Privacy Policy", under a badge that says "Legal" (`ur.io/react/src/pages/LegalDoc.jsx` and `ur.io/astro/src/content/Legal.astro`, which also draw the terms and the vulnerability policy). The policy is in English in every language, by design.
-- **The stack** has eleven layers. L11, L10 and L9 draw the app. The other eight are plates, and a selected one shows a small abstract picture near its foot, with most of the plate empty. In the site's code it is the `<g class="detail">` of each plate in `ExplodedConnect.jsx`, on `origin/ui-parity/site-products`.
+- **The stack** has eleven layers. L11, L10 and L9 draw the app. The other eight are plates, and a selected one shows a small abstract picture near its foot, with most of the plate empty. In the site's code it is the `<g class="detail">` of each plate in `ExplodedConnect.jsx`.
 
 ### Alternatives considered
 
@@ -562,7 +561,7 @@ Its number was 5 in the design as it was handed over. The text below keeps that 
 ### Research
 
 - Google Play's User Data policy, read 2026-12-24, on labelling a privacy policy. California's law also asks for a clear link with the word "privacy"; its exact wording was confirmed only from a secondary source.
-- The app's screens on `origin/ui-parity/android-next`, whose recorded pictures the slices were drawn from. Burner and Storage have none, so mail follows the code and [ui-app.html](design/mocks/ui-app.html).
+- The Android app's screens, whose recorded pictures the slices were drawn from. Burner and Storage have none, so mail follows the code and [ui-app.html](design/mocks/ui-app.html).
 - No papers were used.
 
 ## 8. Private model tiers
@@ -585,5 +584,5 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 ### Research
 
 - Apple's App Review Guidelines, 5.1.2(i), read 2026-12-24: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so."
-- The code on `origin/sidecar`: `infer_tee_placement.go`, `acl_compute_block.go`, `models_gate.go`, `infer_check_marks.go`.
+- The code: `infer_tee_placement.go`, `acl_compute_block.go`, `models_gate.go`, `infer_check_marks.go`.
 - COMPUTE §2.8, §4.3 to §4.4, §16.4 and §47.6. No papers were used.

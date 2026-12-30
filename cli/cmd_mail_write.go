@@ -525,6 +525,8 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		if call(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status) == nil {
 			if words := status.outsideWords(); words != "" {
 				fmt.Fprintf(cli.stderr, "%s\n", words)
+			} else if words := status.waitingWords(); words != "" {
+				fmt.Fprintf(cli.stderr, "%s\n", words)
 			}
 		}
 	}

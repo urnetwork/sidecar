@@ -851,7 +851,7 @@ func (self *programShareHandler) servePublic(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	view := programSharePublicViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()))
-	programShareWritePage(w, r, []byte(renderProgramSharePublic(view)))
+	programShareWritePage(w, r, programSharePublicPage(view))
 }
 
 // /<id>/graph: the signed-in page, its graph and declared steps.
@@ -865,25 +865,26 @@ func (self *programShareHandler) serveGraph(w http.ResponseWriter, r *http.Reque
 		programShareNotFound(w)
 		return
 	}
-	page := ""
 	view, err := programShareGraphViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
-	if err == nil {
-		page, err = renderProgramShareGraph(view)
-	}
 	if err != nil {
 		programShareNotFound(w)
 		return
 	}
-	programShareWritePage(w, r, []byte(page))
+	page, err := programShareGraphPage(view)
+	if err != nil {
+		programShareNotFound(w)
+		return
+	}
+	programShareWritePage(w, r, page)
 }
 
 // A rendered page, whole, as text/html.
-func programShareWritePage(w http.ResponseWriter, r *http.Request, page []byte) {
+func programShareWritePage(w http.ResponseWriter, r *http.Request, page string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(page)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		w.Write(page)
+		io.WriteString(w, page)
 	}
 }
 

@@ -177,7 +177,7 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 	restarts.Direction, restarts.WaitsFor = string(sidecar.StorageHomeToEnclave), string(sidecar.StorageMoveWaitEnclaveRestart)
 	thenUp := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
 	thenUp.Direction, thenUp.ThenUp = string(sidecar.StorageHomeToDevice), true
-	// ur follows a move that runs, one that waits for the restart too, until it runs no more
+	// ur follows a move until it runs no more. One into an enclave waits for the person there, and ur leaves it then
 	ended := func(move *sidecar.DaemonStorageMigration) *sidecar.DaemonStorageMigration {
 		done := *move
 		done.State, done.Running, done.WaitsFor = string(sidecar.SidecarMigrationDone), false, ""

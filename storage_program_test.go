@@ -419,6 +419,11 @@ func TestStorageProgramErrorsStayThemselves(t *testing.T) {
 	if !errors.As(cross(fork), &crossed) || !proto.Equal(crossed.Own, fork.Own) || !proto.Equal(crossed.Hosted, fork.Hosted) {
 		t.Errorf("a fork arrives as %+v", crossed)
 	}
+	told := &SidecarApiError{Status: http.StatusPaymentRequired, ToldAt: time.Date(2027, time.March, 27, 9, 0, 0, 0, time.UTC)}
+	var refusal *SidecarApiError
+	if !errors.As(cross(told), &refusal) || refusal.Status != told.Status || !refusal.ToldAt.Equal(told.ToldAt) {
+		t.Errorf("a refusal of api's arrives as %+v", refusal)
+	}
 	if err := cross(errors.New("another")); err == nil || errors.Is(err, ErrStorageHeld) {
 		t.Errorf("an error that nobody compares arrives as %v", err)
 	}
@@ -439,6 +444,8 @@ var storageProgramKeptFields = []string{
 	"ConfigProjection.sourceSelection", "ConfigProjection.byHolder", "ConfigProjection.index", "ConfigProjection.finishedEntries",
 	// a test's
 	"SidecarStorageSettings.logClock",
+	// a test's too, and read where the Sidecar runs, which is the side that sends the settings (storageCopies)
+	"SidecarStorageSettings.copies",
 	// beside the result (storageProgramExported.Manifest)
 	"StorageExportResult.Manifest",
 }

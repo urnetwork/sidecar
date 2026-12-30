@@ -73,6 +73,8 @@
 //	          it can (record_evs_walk.go)
 //	quiet     a stream that the listing gives at the head Streams verified last costs no request of its own, so a look at
 //	          a repo nobody pushed to is one listing, however many devices write there (listedUnchanged)
+//	ahead     a stream with a push pinned past this device's config state is answered up to that push, and says so
+//	          (record_evs_ahead.go)
 //	parts     a reader's sync takes a stream StreamPartPushCount pushes at a time (readStreamParts): the signed history
 //	          through the head is verified first, each part's pushes are replayed and rebuilt before it is given, and the
 //	          replay is kept as far as the last part, so a sync that is canceled loses the part it was in and no more
@@ -831,8 +833,9 @@ func (self *RecordEvsStreams) listHeads(ctx context.Context, repoId Id) ([]*prot
 	return reply.GetRefs(), nil
 }
 
-// The listed writer ids discover streams. Their versions come from the canonical, freshly verified refs, but for one that
-// the listing gives as this device verified and pinned it last: its head read would answer that row again.
+// The listed writer ids discover streams. Their versions come from the canonical, freshly verified refs, each as far as
+// this device can judge it (record_evs_ahead.go), but for one that the listing gives as this device verified and pinned
+// it last: its head read would answer that row again.
 func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	heads, err := self.listHeads(ctx, repoId)
 	if err != nil {
@@ -870,8 +873,12 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 		if err != nil {
 			return nil, err
 		}
-		if verified.Version != 0 {
-			streams = append(streams, &RecordStreamHead{SidecarId: ownerId, Version: verified.Version, RefId: refId})
+		if verified.page {
+			// waited for in vain: the streams after it are judged by the state as it stands
+			ctx = withEvsPinWaitDeferral(ctx, &evsPinWaitDeferral{})
+		}
+		if verified.Version != 0 || verified.page {
+			streams = append(streams, &RecordStreamHead{SidecarId: ownerId, Version: verified.Version, RefId: refId, Ahead: verified.page})
 		}
 	}
 	slices.SortFunc(streams, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
@@ -1319,15 +1326,16 @@ type recordStreamFoundWalk struct {
 	state       recordStreamWalkState
 	statements  []*EvsVerifiedStatement
 	byteCount   int64
+	// for a history this device can't judge to that head: the part it can and the walk that reached it, statements the
+	// part's (record_evs_ahead.go). Nil otherwise
+	part     *EvsVerifiedHead
+	partWalk *recordStreamWalk
 }
 
-// Keeps a discovery's verified walk of the stream key names, begun at state, for the read that follows it, unless the
-// walks that wait would pass StreamWalkByteCount with it.
-func (self *RecordEvsStreams) keepFoundWalk(key recordStreamKey, head *EvsVerifiedHead, state recordStreamWalkState) {
-	walk := &recordStreamFoundWalk{
-		fromVersion: head.FromVersion, fromChain: head.fromChain, version: head.Version, chain: head.Chain, state: state, statements: head.Statements,
-	}
-	for _, statement := range head.Statements {
+// Keeps a discovery's verified walk of the stream key names for the read that follows it, unless the walks that wait
+// would pass StreamWalkByteCount with it.
+func (self *RecordEvsStreams) keepFoundWalk(key recordStreamKey, walk *recordStreamFoundWalk) {
+	for _, statement := range walk.statements {
 		walk.byteCount += int64(len(statement.Statement.Bytes))
 	}
 	self.stateLock.Lock()
@@ -1353,7 +1361,7 @@ func (self *RecordEvsStreams) takeFoundWalk(key recordStreamKey, head *EvsVerifi
 		delete(self.streamKeyFoundWalks, key)
 		return walk
 	}()
-	if walk == nil || walk.version != head.Version || walk.chain != head.Chain || !walk.state.same(state) {
+	if walk == nil || walk.part != nil || walk.version != head.Version || walk.chain != head.Chain || !walk.state.same(state) {
 		return nil, false
 	}
 	if start == nil {
@@ -1392,7 +1400,8 @@ func (self *RecordEvsStreams) dropFoundWalks(repoId Id) {
 //
 // The history is walked on from start, a walk this binding made, where the head stands on it, and else from its first
 // statement (record_evs_walk.go): the head's Statements are those after its FromVersion. headOnly is a discovery's, whose
-// walk waits for the read that follows it (the file header's found row).
+// walk waits for the read that follows it (the file header's found row). A history that goes on past what this device can
+// judge is answered as far as it can, a page, but for a writer's own (record_evs_ahead.go).
 func (self *RecordEvsStreams) streamHead(
 	ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, start *recordStreamWalk, headOnly bool, history *recordWriterHistory,
 ) (*EvsVerifiedHead, *recordStreamWalk, error) {
@@ -1425,6 +1434,11 @@ func (self *RecordEvsStreams) streamHead(
 	}
 	// before the walk, so one that a revocation overtakes is not carried past it
 	walkState := self.walkState(head, boundary)
+	if !headOnly {
+		if part, walk := self.foundPart(key, head, walkState); part != nil {
+			return part, walk, nil
+		}
+	}
 	var walked []*EvsVerifiedStatement
 	on := false
 	if !headOnly && (start == nil || start.leadsTo(head, boundary)) {
@@ -1432,14 +1446,19 @@ func (self *RecordEvsStreams) streamHead(
 		walked, on = self.takeFoundWalk(key, head, start, walkState)
 	}
 	if !on && start.leadsTo(head, boundary) {
-		if walked, on, err = self.walkOn(ctx, head, start); err != nil {
+		walked, on, err = self.walkOn(ctx, head, start)
+		if errors.Is(err, ErrGkmAuthAhead) {
+			return self.judgedStreamHead(ctx, key, head, walkState)
+		} else if err != nil {
 			return nil, nil, recordEvsRefusal(err)
 		}
 	}
 	if !on {
 		start = nil
 		walked, err = self.client.verifier.Walk(ctx, repo.repoId, refId, 0, EvsChainStart(repo.repoId, refId), head.Version)
-		if err != nil {
+		if errors.Is(err, ErrGkmAuthAhead) {
+			return self.judgedStreamHead(ctx, key, head, walkState)
+		} else if err != nil {
 			return nil, nil, recordEvsRefusal(err)
 		}
 	}
@@ -1459,7 +1478,9 @@ func (self *RecordEvsStreams) streamHead(
 	self.client.noteVerifiedHead(repo.repoId, refId, head.Head)
 	self.keepStreamWalk(key, walk)
 	if headOnly {
-		self.keepFoundWalk(key, head, walkState)
+		self.keepFoundWalk(key, &recordStreamFoundWalk{
+			fromVersion: head.FromVersion, fromChain: head.fromChain, version: head.Version, chain: head.Chain, state: walkState, statements: head.Statements,
+		})
 	}
 	return head, walk, nil
 }
@@ -1656,6 +1677,10 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 		}
 		if head, walk, err = self.streamHead(ctx, repo, refId, streamKey, start, false, history); err != nil {
 			return nil, err
+		}
+		if head.page && parts == nil && (body == nil || head.Version < body.version) {
+			// nothing tells this read's caller that the stream goes on
+			return nil, recordStreamPartRefused(head)
 		}
 	}
 	if head.Version <= afterVersion {
@@ -2369,7 +2394,9 @@ func (self *RecordEvsStreams) Erase(ctx context.Context, repoId Id, erase *Recor
 // The repo's committed ERASEs after afterVersion, their notes opened (EvsRepo.ReadErasures).
 func (self *RecordEvsStreams) ReadErasures(ctx context.Context, repoId Id, afterVersion uint64) ([]*RecordStreamErasure, error) {
 	erasures, err := self.client.Repo(repoId).ReadErasures(ctx, afterVersion)
-	if err != nil {
+	if errors.Is(err, ErrGkmAuthAhead) {
+		return nil, fmt.Errorf("%w: %w", ErrRecordAuthAhead, err)
+	} else if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
 	read := []*RecordStreamErasure{}

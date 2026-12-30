@@ -696,6 +696,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_mentor_config.go":       {"saving", "HarnessSaveMentor"},
 		"harness_reviewer_config.go":     {"HarnessSaveReviewer", "saving"},
 		"harness_tuned_settings.go":      {"saving"},
+		"program_refine_owner.go":        {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
 		"support_sources_auto.go":        {"saving"},
@@ -707,7 +708,6 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
-		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
 		"program_import.go":                {"HarnessSaveProgram"},
@@ -765,5 +765,84 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Errorf("no longer there: %v", want)
+	}
+}
+
+// A browser asks for the person's passkey as each run of a program is refined, naming the program, the model and what its
+// provider could see, and again as that ends: plain runs no longer ask before each act outside. An app and ur ask first themselves.
+func TestProgramRefineTakesPresenceInABrowser(t *testing.T) {
+	const disclosure = "Example Cloud can read what this model is sent."
+	entry := NewId()
+	choice := &programRefinement{Model: "example/coder", Label: ComputeLabelNone}
+	view := &ProgramRefineView{Program: NewId(), Model: choice.Model, Label: choice.Label, Disclosure: disclosure}
+	view.describeRefinement()
+	off := &ProgramRefineView{Program: view.Program}
+	write := func(world *testSafetyApprovalWorld, view *ProgramRefineView, choice *programRefinement) error {
+		t.Helper()
+		owner, err := world.core.harnessInstructionsOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := world.core.MemberHarnessConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		place, _, err := config.place()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := config.readAt(t.Context(), place)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review, err := view.review(read, entry, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.core.writeProgramRefinement(t.Context(), owner, config, place, view, "Weekly report", entry, choice, review)
+	}
+	held := func(world *testSafetyApprovalWorld) *programRefinement {
+		t.Helper()
+		setting, err := world.core.programRefineSetting(t.Context(), view.Program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return setting
+	}
+
+	world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"kept"}`)
+	saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("the person closed the window") }
+	if err := write(world, view, choice); !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || held(world) != nil {
+		t.Fatalf("refined without the person: %v, %d pushes", err, len(server.postedStatements))
+	}
+	saver.answer, saver.asked, saver.facts = nil, nil, nil
+	if err := write(world, view, choice); err != nil {
+		t.Fatal(err)
+	}
+	if setting := held(world); setting == nil || *setting != *choice || world.harnessPreferences(t).Text != "kept" {
+		t.Fatalf("saved %+v", setting)
+	}
+	if err := write(world, off, nil); err != nil {
+		t.Fatal(err)
+	}
+	if setting := held(world); setting != nil || len(server.postedStatements) != 2 {
+		t.Fatalf("still refined by %+v, %d pushes", setting, len(server.postedStatements))
+	}
+	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveProgramRefine, HarnessSaveProgramRefine}) {
+		t.Fatalf("asked %v", saver.asked)
+	}
+	for i, want := range [][]string{
+		{"act: refine_on", "program: Weekly report", "model: example/coder", "disclosure: " + disclosure},
+		{"act: refine_off", "program: Weekly report"},
+	} {
+		if texts := testFactTexts(saver.facts[i]); !slices.Equal(texts, want) {
+			t.Errorf("the person was asked %q, not %q", texts, want)
+		}
+	}
+
+	world, server, saver = newTestHarnessSaver(t, `{"version":1}`)
+	world.core.SetHarnessSavePresence(nil)
+	if err := write(world, view, choice); err != nil || len(saver.asked) != 0 || len(server.postedStatements) != 1 {
+		t.Fatalf("an app's own confirmation stands before this: %v, asked %v", err, saver.asked)
 	}
 }

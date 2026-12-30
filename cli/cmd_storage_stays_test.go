@@ -24,7 +24,7 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 		acts: []*sidecar.DaemonStorageMigrateReply{{Migration: scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")}},
 	}
 	out, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "y")
-	before, after, _ := strings.Cut(out, "\ndone: ")
+	before, after, _ := strings.Cut(out, "Nothing moves until you say yes.")
 	for _, want := range []string{
 		"  What only its owner can move stays with URnetwork: passwords, mail, sessions and folders of Kim, Jo. It follows by itself once they open URnetwork on a device of theirs.\n",
 		"  Some of your own folders stay with URnetwork until old-laptop has moved them. Open URnetwork there.\n",

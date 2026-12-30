@@ -30,6 +30,7 @@ func TestMailComponentSmtpSendsForTheMembersMailboxWhileMailIsOn(t *testing.T) {
 	resolvers := &testMailSenderResolvers{}
 	sender := newTestMailSenderRun(t, prover, resolvers.factory)
 	world, client, run, binding := sender.world, sender.client, sender.run, sender.binding
+	client.settings.Profile = MailHostProfileAndroid
 	setTestMailNetworkEnabled(client, false)
 	client.passSmtp(run, binding)
 	if run.smtp != nil {

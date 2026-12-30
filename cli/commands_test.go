@@ -693,6 +693,9 @@ func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "" || len(tty.lines) != 1 {
 		t.Errorf("the daemon got %q, lines left %d", target.unlockPass, len(tty.lines))
 	}
+	if !strings.HasSuffix(stderr.String(), "ur is open. Its key is kept on this computer, so it asks for no pass.\n") {
+		t.Errorf("ur unlock ends with %q", stderr.String())
+	}
 }
 
 // A closed key store asks the person itself, for a press and for nothing else: not for a harness, a plain unlock, a pass
@@ -949,7 +952,7 @@ func TestStatusHoldsNoSecret(t *testing.T) {
 	}
 	for name := range fields {
 		switch name {
-		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "credential_store_advice", "stats":
+		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "stats":
 		default:
 			t.Errorf("status's reply carries %q", name)
 		}

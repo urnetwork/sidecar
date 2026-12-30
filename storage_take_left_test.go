@@ -31,8 +31,8 @@ type storageTakeTestLeft struct {
 	merged  Id
 }
 
-// A device that api told that our servers have none of its log: a store asks that before its first append, and refuses that one
-// while nothing answered (storage_log_hosted.go).
+// The device under its own store, connected: our servers say that they have no log of the network's. Until they said it, a
+// store's first entry waits for them, for a minute after it opened (ConfigSequencer.askHosted).
 type storageTakeTestHost struct {
 	storageHeldHost
 }

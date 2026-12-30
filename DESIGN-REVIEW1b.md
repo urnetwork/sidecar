@@ -1,6 +1,6 @@
 # DESIGN-REVIEW1b — independent Astra review of the final draft
 
-Review date: **2026-11-04**. Reviewed source: [DESIGN.md](/Users/brien/urnetwork/sidecar/DESIGN.md), the 9,754-line final-draft snapshot with SHA-256 **1f33a2fa817d4c2f1d1066d843398423bf7695a2fb6901341cdc6619cdc168a8**. All DESIGN.md line numbers below refer to that snapshot. A link points to the start of the accompanying exact line range.
+Review date: **2026-11-04**. Reviewed source: [DESIGN.md](DESIGN.md), the 9,754-line final-draft snapshot with SHA-256 **1f33a2fa817d4c2f1d1066d843398423bf7695a2fb6901341cdc6619cdc168a8**. All DESIGN.md line numbers below refer to that snapshot. A link points to the start of the accompanying exact line range.
 
 ## Assessment
 
@@ -12,7 +12,7 @@ The immediate priority is a small collection of explicit state machines and dete
 
 ## Method and limits
 
-Three independent Astra MAX specialty reviews covered storage/protocol/architecture/operations, trust/identity/ACL/runtime, and DNS/edges/mail/bridge. Their completed reports were then consolidated and checked against the designated final snapshot. The earlier [DESIGN-REVIEW1.md](/Users/brien/urnetwork/sidecar/DESIGN-REVIEW1.md) was used only to assess fixes and unresolved items. No REVIEW2, Sol review or other review variant informed this report. The source changed during the review; conclusions and citations were revalidated against the final fingerprint above, including the last owner-decision citation delta.
+Three independent Astra MAX specialty reviews covered storage/protocol/architecture/operations, trust/identity/ACL/runtime, and DNS/edges/mail/bridge. Their completed reports were then consolidated and checked against the designated final snapshot. The earlier [DESIGN-REVIEW1.md](DESIGN-REVIEW1.md) was used only to assess fixes and unresolved items. No REVIEW2, Sol review or other review variant informed this report. The source changed during the review; conclusions and citations were revalidated against the final fingerprint above, including the last owner-decision citation delta.
 
 This is a design review with targeted source and primary-reference checks, not an implementation audit, cryptographic proof, benchmark, dependency audit or executed regression suite. The acceptance scenarios below are **proposed deterministic tests**, not reported test results. No design/source fixes, commits or Git identity changes were made. Applicable user instructions require deterministic regression coverage for every eventual bug fix; these scenarios identify the root causes that coverage should exercise.
 
@@ -20,11 +20,11 @@ This is a design review with targeted source and primary-reference checks, not a
 
 ## Architecture, boundaries and strengths
 
-The six-plane split in §3.5, lines 1360–1367, is sound: control and bulk ciphertext use HTTPS, peer streams use Required transport, pushes carry hints, and public edges splice to customer devices. Service ownership in §3.8, lines 1779–1796, is explicit. The sidecar/server package split, generated protocol leaf, injected ServiceHost and separate prover module give maintainers plausible dependency boundaries without moving private keys onto the platform. The mobile and browser constraints are treated as architectural inputs. [Planes and ownership](/Users/brien/urnetwork/sidecar/DESIGN.md:1360), [package boundaries, §4.4–4.6](/Users/brien/urnetwork/sidecar/DESIGN.md:1925).
+The six-plane split in §3.5, lines 1360–1367, is sound: control and bulk ciphertext use HTTPS, peer streams use Required transport, pushes carry hints, and public edges splice to customer devices. Service ownership in §3.8, lines 1779–1796, is explicit. The sidecar/server package split, generated protocol leaf, injected ServiceHost and separate prover module give maintainers plausible dependency boundaries without moving private keys onto the platform. The mobile and browser constraints are treated as architectural inputs. [Planes and ownership, line 1360](DESIGN.md), [package boundaries, §4.4–4.6, line 1925](DESIGN.md).
 
 The weakest architectural seam is **shared durable state**. api, gkm, evs and taskworker each have a locally reasonable operation, but the document repeatedly relies on a cross-object order that no single conditional write enforces. An append-only signed state reference, a generation transition, a ref commit and a maintenance tombstone must each have an identified authority, linearization point, retry identity and recovery procedure. Object-store If-Match is useful; it is not a transaction across repo records, generations, head objects and indexes.
 
-The repository/build plan is substantially more coherent than the earlier draft. It acknowledges that Go replaces are not inherited, explicitly includes sn, pins the source graph, builds releases from main, and freezes applied migration indices. Dark rollout and migration-before-code remain appropriate. Preserve the import and release-leg checks at §4.10, line 2022, and the coordinated merge/migration rules at §23.9, lines 8415–8419. This review found no supported reason to replace the chosen public-repository or milestone-merge policies. [Build checks](/Users/brien/urnetwork/sidecar/DESIGN.md:2022), [release source graph](/Users/brien/urnetwork/sidecar/DESIGN.md:8350), [merges and migrations](/Users/brien/urnetwork/sidecar/DESIGN.md:8415).
+The repository/build plan is substantially more coherent than the earlier draft. It acknowledges that Go replaces are not inherited, explicitly includes sn, pins the source graph, builds releases from main, and freezes applied migration indices. Dark rollout and migration-before-code remain appropriate. Preserve the import and release-leg checks at §4.10, line 2022, and the coordinated merge/migration rules at §23.9, lines 8415–8419. This review found no supported reason to replace the chosen public-repository or milestone-merge policies. [Build checks, line 2022](DESIGN.md), [release source graph, line 8350](DESIGN.md), [merges and migrations, line 8415](DESIGN.md).
 
 Specific strengths worth preserving:
 
@@ -41,7 +41,7 @@ Specific strengths worth preserving:
 
 ### F01 — Effective authorization needs a delta-prefix commitment and a causal revocation identity
 
-**P1; high confidence.** Evidence: §6.4 HeadCheck, lines 2531–2533 and 2571–2580; §7.9, lines 3069–3073 and 3106–3120; §8.9, lines 3529–3533 and 3560–3564; §10.5, lines 4102–4106; §11.8, lines 4532–4538 and 4679. [Projection and delta formats](/Users/brien/urnetwork/sidecar/DESIGN.md:3069).
+**P1; high confidence.** Evidence: §6.4 HeadCheck, lines 2531–2533 and 2571–2580; §7.9, lines 3069–3073 and 3106–3120; §8.9, lines 3529–3533 and 3560–3564; §10.5, lines 4102–4106; §11.8, lines 4532–4538 and 4679. [Projection and delta formats, line 3069](DESIGN.md).
 
 Two different failures arise from representing effective authorization as a base version/hash plus a delta count.
 
@@ -55,7 +55,7 @@ Second, suppose a rotation is committed against base version v. A later reader r
 
 ### F02 — Standalone wrapped-reader rotations are not ordered or authenticated with MLS transitions
 
-**P1; high confidence.** Evidence: §10.5, lines 4097–4117; §10.6, lines 4134–4159; §10.8, lines 4245–4257; §10.9, lines 4288–4302; §10.14 routes, lines 4387–4393. [Key hierarchy](/Users/brien/urnetwork/sidecar/DESIGN.md:4097).
+**P1; high confidence.** Evidence: §10.5, lines 4097–4117; §10.6, lines 4134–4159; §10.8, lines 4245–4257; §10.9, lines 4288–4302; §10.14 routes, lines 4387–4393. [Key hierarchy, line 4097](DESIGN.md).
 
 The new design permits any wrapped writer to rotate RK when an agent is removed, without an MLS commit. Yet generation authentication is described through ur_group and signed GroupInfo, while gen/g is described as materialized from its epoch. ReaderWrap signs group, generation, recipient and ciphertext, but not the generation's parent commitment, cause or effective authorization state.
 
@@ -69,7 +69,7 @@ There is also a smaller authorization inconsistency: the config admission/revoca
 
 ### F03 — Ephemeral deposit-only policy conflicts with ordinary member and consent inheritance
 
-**P1 specification conflict; high confidence.** Evidence: §5.6, lines 2281–2284 and 2309–2311; §7.7, line 2971; §8.4–8.6, lines 3321–3344, 3386–3402 and 3409–3439; §18.8, lines 7063–7064. [Effective policy](/Users/brien/urnetwork/sidecar/DESIGN.md:3321).
+**P1 specification conflict; high confidence.** Evidence: §5.6, lines 2281–2284 and 2309–2311; §7.7, line 2971; §8.4–8.6, lines 3321–3344, 3386–3402 and 3409–3439; §18.8, lines 7063–7064. [Effective policy, line 3321](DESIGN.md).
 
 The prose says an ephemeral sidecar receives only evs deposit unless a grant names it. The executable-style policy model says an untagged subject inherits its owner's user/group/role atoms, grants form a union, and autogroup:member receives general-repo write/admin. The consent predicate has no ephemeral exclusion: a member's consented device signing an ephemeral SidecarAdmit satisfies it, which gives owner-bound vault/mailbox write access through kind defaults.
 
@@ -81,7 +81,7 @@ Admit untagged ephemeral E under member M using M's consented desktop. With no e
 
 ### F04 — The chosen 72-hour recovery veto lacks its signed protocol
 
-**P1 specification blocker; high confidence.** Evidence: owner decision 127; §5.6, lines 2294–2296; §7.9 record/authority formats, lines 3042–3087 and 3125; §7.18, line 3274; §10.8, lines 4267–4269; §18.5, lines 6976–6983; §22, lines 8145–8151. [Authority formats](/Users/brien/urnetwork/sidecar/DESIGN.md:3042).
+**P1 specification blocker; high confidence.** Evidence: owner decision 127; §5.6, lines 2294–2296; §7.9 record/authority formats, lines 3042–3087 and 3125; §7.18, line 3274; §10.8, lines 4267–4269; §18.5, lines 6976–6983; §22, lines 8145–8151. [Authority formats, line 3042](DESIGN.md).
 
 The revised decision permits recovery-key participation in k-of-n authority and adds a 72-hour administrator veto. The SDK even exposes denial of a recovery window. The signed record grammar does not define a recovery proposal, authenticated start time, veto statement, cancellation or precedence rule. Nor is there a concrete pre-admission route to retrieve and monitor that state using only the recovery capability.
 
@@ -93,7 +93,7 @@ A leaked recovery key can produce a cryptographically valid recovery signature, 
 
 ### F05 — v0 witnesses do not compare ordinary evs ref heads
 
-**P1 invariant/phase conflict; high confidence.** Evidence: I-16, line 1198; F2, lines 1479–1482; §6.4, lines 2571–2580; §10.4, line 4090; §11.9, line 4681; §11.18–11.21, lines 4930 and 4963. [Invariant](/Users/brien/urnetwork/sidecar/DESIGN.md:1198), [v0/v1 storage verification](/Users/brien/urnetwork/sidecar/DESIGN.md:4681).
+**P1 invariant/phase conflict; high confidence.** Evidence: I-16, line 1198; F2, lines 1479–1482; §6.4, lines 2571–2580; §10.4, line 4090; §11.9, line 4681; §11.18–11.21, lines 4930 and 4963. [Invariant, line 1198](DESIGN.md), [v0/v1 storage verification, line 4681](DESIGN.md).
 
 The v0 HeadCheck compares config/projection and MLS state. Ordinary ref heads may advance or fork without changing any of them. The storage section explicitly defers EvsHeadCheck to v1 even though I-16 and the flow claim witnessed heads from v0.
 
@@ -105,7 +105,7 @@ An active server gives writers A and B incompatible signed ref histories under t
 
 ### F06 — Ambiguous head-CAS outcomes enter cleanup that can delete committed dependencies
 
-**P1; very high confidence.** Evidence: §11.8 push steps and cleanup, lines 4637–4668, especially 4647–4648; §22 crash tests, line 8230. [Commit algorithm](/Users/brien/urnetwork/sidecar/DESIGN.md:4637).
+**P1; very high confidence.** Evidence: §11.8 push steps and cleanup, lines 4637–4668, especially 4647–4648; §22 crash tests, line 8230. [Commit algorithm, line 4637](DESIGN.md).
 
 The algorithm writes push/slot/index dependencies before the head CAS, then removes step-5 writes on 409 or any failure. A storage request can commit while its response is lost. Apply the head PUT, drop the response, and let evs treat the timeout as failure: cleanup deletes objects that the committed head references. A retried conditional PUT can likewise fail because the original request succeeded. Later advancement by another writer makes a simple current-head equality check insufficient.
 
@@ -117,7 +117,7 @@ The planned crash test that detects an already-committed push is useful but does
 
 ### F07 — The revocation gate is not fenced against a ref commit or its retry
 
-**P1; high confidence.** Evidence: §7.10, lines 3137–3148; §8.9, lines 3560–3564; §11.8, lines 4599–4602, 4637–4648 and 4679; rejected lock explanation at line 4857. [Write checks and CAS](/Users/brien/urnetwork/sidecar/DESIGN.md:4637).
+**P1; high confidence.** Evidence: §7.10, lines 3137–3148; §8.9, lines 3560–3564; §11.8, lines 4599–4602, 4637–4648 and 4679; rejected lock explanation at line 4857. [Write checks and CAS, line 4637](DESIGN.md).
 
 Even after F01 gives the gate a correct causal identity, checking it and later CASing a different head object leaves a race. Writer A checks an open gate at generation g and pauses. A removal closes the gate. Writer B rotates and commits a disjoint change at g+1. A loses its original head CAS, sees no path conflict and follows the specified retry to commit at the new head, still using its old-generation manifest. The retry does not revalidate all authorization, generation and lifecycle predicates. The simpler schedule has A commit after gate closure without any head conflict.
 
@@ -129,7 +129,7 @@ Client EnsureWritable is important but cannot protect an already prepared in-fli
 
 ### F08 — Path-key migration has no complete snapshot, stale-writer fence or overlapping-rotation rule
 
-**P1; high confidence.** Evidence: §11.6, lines 4489–4507; map format, lines 4554–4560; head copy marker, lines 4603–4608; push/retry/seal, lines 4639–4660. [Path epoch migration](/Users/brien/urnetwork/sidecar/DESIGN.md:4489).
+**P1; high confidence.** Evidence: §11.6, lines 4489–4507; map format, lines 4554–4560; head copy marker, lines 4603–4608; push/retry/seal, lines 4639–4660. [Path epoch migration, line 4489](DESIGN.md).
 
 A mapper enumerates the old path tree at head v. Another writer creates path p at v+1. The mapper's PATH_EPOCH push sees disjoint changes and retries at v+2, but its map does not contain p. Once copying completes and the old epoch is retired, the committed path is not reachable through the new token tree. The map does not commit to an exact source snapshot or specify tail catch-up.
 
@@ -141,7 +141,7 @@ A writer that prepared old-epoch tokens before cutover can also retry afterward;
 
 ### F09 — Path-level disjoint retries and pre-receive publication do not preserve Git ref semantics
 
-**P1; high confidence.** Evidence: §11.7, line 4569; §11.8, line 4647; §11.9–11.11, lines 4681 and 4719–4738; §11.14, line 4850; F2, lines 1468–1482. [Git bridge](/Users/brien/urnetwork/sidecar/DESIGN.md:4719).
+**P1; high confidence.** Evidence: §11.7, line 4569; §11.8, line 4647; §11.9–11.11, lines 4681 and 4719–4738; §11.14, line 4850; F2, lines 1468–1482. [Git bridge, line 4719](DESIGN.md).
 
 From commit O, client A creates commit A changing file a and client B creates sibling B changing file b. A pushes first. The evs algorithm automatically retries B because paths are disjoint. Publishing B as the ref tip loses A's ancestry; applying both trees while keeping B's original object ID does not represent Git object B; manufacturing a merge requires a new commit and client-authorized content/signing. Path compatibility is not Git fast-forward compatibility.
 
@@ -153,7 +153,7 @@ Two other boundaries need explicit treatment. EvsPush updates one ref, while Git
 
 ### F10 — Restore can win after irreversible slot deletion has begun
 
-**P1; high confidence.** Evidence: §11.8 lifecycle states, lines 4599–4602; §11.12, lines 4756–4767; Appendix G evs-1, line 9631. [Delete, restore and shred](/Users/brien/urnetwork/sidecar/DESIGN.md:4756).
+**P1; high confidence.** Evidence: §11.8 lifecycle states, lines 4599–4602; §11.12, lines 4756–4767; Appendix G evs-1, line 9631. [Delete, restore and shred, line 4756](DESIGN.md).
 
 The repo record has keying, active and deleted states. A deleted repo can be restored within seven days, while `--now` starts deleting slots immediately. A shred worker can delete the first slots, a concurrent restore can CAS the deleted record back to active, and the worker can continue deleting the remainder. Even if it checks the state between deletes, the first irreversible key loss already happened. The same boundary exists at the grace-period deadline.
 
@@ -165,7 +165,7 @@ The preservation-hold decision is now explicit: it delays ciphertext disposal, n
 
 ### F11 — Full mirrored recovery and cluster-only slot custody have an unresolved key-closure contract
 
-**P1 recovery/format contract gap; high confidence in the conflict.** Evidence: §10.8, lines 4265–4272; §11.6, lines 4518–4521; §11.12, lines 4754–4767; §11.13, line 4837; §16.8, lines 6463–6464; §19.6, line 7304; §19.10, lines 7390–7411. [Mirror promise](/Users/brien/urnetwork/sidecar/DESIGN.md:4837), [reseed runbook](/Users/brien/urnetwork/sidecar/DESIGN.md:7390).
+**P1 recovery/format contract gap; high confidence in the conflict.** Evidence: §10.8, lines 4265–4272; §11.6, lines 4518–4521; §11.12, lines 4754–4767; §11.13, line 4837; §16.8, lines 6463–6464; §19.6, line 7304; §19.10, lines 7390–7411. [Mirror promise, line 4837](DESIGN.md), [reseed runbook, line 7390](DESIGN.md).
 
 Record-class bodies use random per-entry keys in deletable slots. RK and the sealed body do not recreate that random key. The design promises a full sealed owner-device mirror and reseed after total site loss, but also describes slots as cluster-only and forbids retained key copies outside the deletion model. The reseed runbook emphasizes pushes and segments without specifying a verified slot/key closure.
 
@@ -179,7 +179,7 @@ Mirror an entry without ever opening it, lose the site and restore from the mirr
 
 ### F12 — Single-use approvals lack durable atomic consumption before their effects
 
-**P1; high confidence.** Evidence: §5, lines 2208–2209 and 2260; §16.4, line 6261; §16.6, lines 6335–6348; §16.8, lines 6427–6443 and 6461. [Approval execution order](/Users/brien/urnetwork/sidecar/DESIGN.md:6335).
+**P1; high confidence.** Evidence: §5, lines 2208–2209 and 2260; §16.4, line 6261; §16.6, lines 6335–6348; §16.8, lines 6427–6443 and 6461. [Approval execution order, line 6335](DESIGN.md).
 
 A daemon checks an approval with uses=1, executes an outward operation, and records the use afterward. Records may be batched; restart makes in-flight calls retryable. Crash after a durable mail outbox enqueue but before the use record. The same still-valid decision can authorize another logical enqueue after restart. Concurrent calls can also both observe one available use. This is approval-budget duplication, independent of the unavoidable ambiguity of a remote SMTP server's final acknowledgement.
 
@@ -191,7 +191,7 @@ A stable action_id helps only if all components use it as an idempotency key and
 
 ### F13 — Whole-worktree snapshots cannot safely attribute changes to one run
 
-**P1 data-loss risk; high confidence.** Evidence: R-MCP-4, line 6243; §16.7, lines 6370–6382. [Capture and restore](/Users/brien/urnetwork/sidecar/DESIGN.md:6370).
+**P1 data-loss risk; high confidence.** Evidence: R-MCP-4, line 6243; §16.7, lines 6370–6382. [Capture and restore, line 6370](DESIGN.md).
 
 Runs A and B share a worktree with file x initially x0. B writes xB. An unrelated hook from A triggers A's whole-tree rescan, which records xB as part of A's changes. B does not touch x again. A's restore sees no change since its last scan, so the conflict check passes and restoring A rewrites x to x0, deleting B's work. The same trace applies to a human editor and to files B created that A later deletes as its own.
 
@@ -205,7 +205,7 @@ Requiring a committed restore point fixes missing-data recovery, but not authors
 
 ### F14 — The SMTP proof authenticates client bytes but not the server state that interprets them
 
-**P1; high confidence.** Evidence: §14.5, lines 5653 and 5673–5704; E1–E3 and Z1–Z6, lines 5677–5685. [Proof relation and transcript](/Users/brien/urnetwork/sidecar/DESIGN.md:5673).
+**P1; high confidence.** Evidence: §14.5, lines 5653 and 5673–5704; E1–E3 and Z1–Z6, lines 5677–5685. [Proof relation and transcript, line 5673](DESIGN.md).
 
 The updated relation covers all client application records, authenticates the handshake and prevents a premature DATA terminator. It still does not prove the authenticated server's post-TLS EHLO capabilities, accepted envelope or 354 transition. The diagram says the sidecar rechecks CHUNKING and waits for 354; a malicious sidecar is the adversary, so its normal control flow is not evidence.
 
@@ -219,7 +219,7 @@ STARTTLS resets capability knowledge; the pre-TLS keyword list cannot establish 
 
 ### F15 — Custom-domain CNAMEs permit the operator to replace the effective CAA account policy
 
-**P1; high confidence.** Evidence: §2.8 EX1, line 577; §12.8, lines 5160–5164; §13.8, lines 5427–5428. [Custom-domain setup](/Users/brien/urnetwork/sidecar/DESIGN.md:5160).
+**P1; high confidence.** Evidence: §2.8 EX1, line 577; §12.8, lines 5160–5164; §13.8, lines 5427–5428. [Custom-domain setup, line 5160](DESIGN.md).
 
 The customer pins its ACME account in CAA, but points app.customer.example by CNAME to an operator-controlled app.net.ur.network. CAA lookup follows aliases. The active operator can publish a CAA RRset at that exact target authorizing its own account; the CA then uses that nonempty result instead of walking to customer.example's pinned parent policy. The delegated ACME challenge path is also operator-controlled. A customer-held account key is therefore insufficient to establish the stated exclusion of URnetwork issuance.
 
@@ -231,7 +231,7 @@ The counterexample does **not** require claiming that the URnetwork parent's CAA
 
 ### F16 — Strict direct MX still trusts operator-controlled mail discovery
 
-**P1; high confidence.** Evidence: §12.8, lines 5158 and 5164; §15.4, line 5964; D-MAIL-12, line 6147; §2.8 EX2. [Direct-MX and strict-mode rules](/Users/brien/urnetwork/sidecar/DESIGN.md:5964).
+**P1; high confidence.** Evidence: §12.8, lines 5158 and 5164; §15.4, line 5964; D-MAIL-12, line 6147; §2.8 EX2. [Direct-MX and strict-mode rules, line 5964](DESIGN.md).
 
 Direct MX changes mx.net.ur.network's addresses to customer receivers while retaining its TLSA in the operator's zone. Strict mode accepts direct-MX sessions or splices under customer-signed custom-MX zones. In the direct case, an active operator replaces the relevant MX/address/TLSA records with its own endpoint and certificate. A DANE sender validates the operator's signed DNS and delivers outside the customer receiver; the receiver's strict-session check never runs.
 
@@ -243,7 +243,7 @@ For a customer recipient domain pointing to an operator MX hostname, controlling
 
 ### F17 — Empty ALPN selects raw forwarding without a defined private-audience boundary
 
-**Conditional P1 boundary gap; high confidence in the omission, medium confidence in exploitability.** Evidence: §9 scheduler, line 3837; §13.7, lines 5403–5414. [TLS front dispatch](/Users/brien/urnetwork/sidecar/DESIGN.md:5403).
+**Conditional P1 boundary gap; high confidence in the omission, medium confidence in exploitability.** Evidence: §9 scheduler, line 3837; §13.7, lines 5403–5414. [TLS front dispatch, line 5403](DESIGN.md).
 
 The TLS front alone enforces audience, but its dispatch table sends no ALPN to decrypted TCP forwarding. Publish an HTTP service with members, members-device or link audience; connect with valid SNI and no ALPN; send ordinary HTTP/1.1. If empty ALPN is treated as compatible with that listener, the connection can bypass the HTTP front and reach the backend without its cookie/device checks. If Find always rejects this combination, the attack is closed, but the registration/matching rules must say so. An optional ALPN filter is not an explicit security invariant.
 
@@ -255,7 +255,7 @@ The TLS front alone enforces audience, but its dispatch table sends no ALPN to d
 
 ### S01 — Recovery-code replacement leaves the compromised path key in use
 
-**P2; high confidence, narrow claim.** Evidence: §5 recovery wording, line 2376; §10.5, lines 4101–4117; §10.8, line 4269; §11.6, lines 4481 and 4485–4507; checkpoint rule, line 4571. [Rotation causes](/Users/brien/urnetwork/sidecar/DESIGN.md:4101).
+**P2; high confidence, narrow claim.** Evidence: §5 recovery wording, line 2376; §10.5, lines 4101–4117; §10.8, line 4269; §11.6, lines 4481 and 4485–4507; checkpoint rule, line 4571. [Rotation causes, line 4101](DESIGN.md).
 
 A holder of a leaked old recovery code can save the then-current RK and derive its path keys. RecoveryRebind requests a new generation, but the path-key and checkpoint reset is triggered by removal, not request. A cooperating server can therefore keep exposing new path tokens under a key the old code holder knows, permitting future filename guesses. The new old-code admission test covers identity recovery, not this path-key effect. This does not assert that rotating a code can erase historical plaintext or that every new content key is compromised.
 
@@ -263,7 +263,7 @@ A holder of a leaked old recovery code can save the then-current RK and derive i
 
 ### S02 — Four index versions can all be pending and evict the visible version
 
-**P2; high confidence.** Evidence: §11.7–11.8, lines 4575–4587, 4615, 4643–4645 and 4668; GC, line 4823. [Index version limits](/Users/brien/urnetwork/sidecar/DESIGN.md:4575).
+**P2; high confidence.** Evidence: §11.7–11.8, lines 4575–4587, 4615, 4643–4645 and 4668; GC, line 4823. [Index version limits, line 4575](DESIGN.md).
 
 Five writers can stage versions of one path before any wins the head CAS. Keeping only the newest four can remove the only version referenced by the current visible head. The reader then either fails or searches old signed pushes outside the promised bounded head-read path. Later cleanup cannot repair the missing visible version automatically, and the retained push history does not satisfy the 2–3-object read bound.
 
@@ -271,7 +271,7 @@ Five writers can stage versions of one path before any wins the head CAS. Keepin
 
 ### S03 — Log-only GC cannot find uploads that never reached the log
 
-**P2; high confidence.** Evidence: §11.8, lines 4633–4636 and 4668; §11.13, lines 4823–4834; §22, lines 8206 and 8220–8222. [GC and accounting](/Users/brien/urnetwork/sidecar/DESIGN.md:4823).
+**P2; high confidence.** Evidence: §11.8, lines 4633–4636 and 4668; §11.13, lines 4823–4834; §22, lines 8206 and 8220–8222. [GC and accounting, line 4823](DESIGN.md).
 
 Upload a segment, then crash before writing any push object or committed log entry that names it. A collector that enumerates only the log cannot discover the orphan, despite the 24-hour orphan cleanup promise. A nightly live-log reconciliation also cannot account for all physical bytes. A blanket age lifecycle on final segment keys would eventually delete live segments as well.
 
@@ -279,7 +279,7 @@ Upload a segment, then crash before writing any push object or committed log ent
 
 ### S04 — The maximum directory cardinality cannot fit the maximum entry size
 
-**P2; very high confidence.** Evidence: §11.7, lines 4582–4584; §11.8, lines 4615 and 4650–4661. [Directory encoding](/Users/brien/urnetwork/sidecar/DESIGN.md:4582).
+**P2; very high confidence.** Evidence: §11.7, lines 4582–4584; §11.8, lines 4615 and 4650–4661. [Directory encoding, line 4582](DESIGN.md).
 
 The format permits 4,096 child names, padded in name fields, while a complete entry is limited to 512 KiB. Even 4,096 valid 255-byte ASCII names padded to 256 bytes require 1 MiB before IDs, tags and framing. Multipart pushes split manifests, not one oversized directory entry. The count limit and byte limit therefore cannot both be advertised as supported.
 
@@ -287,7 +287,7 @@ The format permits 4,096 child names, padded in name fields, while a complete en
 
 ### S05 — Same-epoch GKM work hints are discarded by the generic version rule
 
-**P2; high confidence.** Evidence: §6.8, lines 2713 and 2728–2729; §10.6, lines 4156–4161; hint kinds at line 4383. [Hint versions](/Users/brien/urnetwork/sidecar/DESIGN.md:2713).
+**P2; high confidence.** Evidence: §6.8, lines 2713 and 2728–2729; §10.6, lines 4156–4161; hint kinds at line 4383. [Hint versions, line 2713](DESIGN.md).
 
 A writer is caught up to epoch e and becomes idle. A reader change closes its gate, or a joiner requests missing GroupInfo. GKM repeatedly hints pending/wrap-pending on gkm:group at version e, but clients ignore versions at or below their own. No MLS epoch changes until a writer acts, so the trigger can be ignored indefinitely until another write or the hourly resync. A standalone wrapped rotation makes epoch-only work versioning still less adequate.
 
@@ -295,7 +295,7 @@ A writer is caught up to epoch e and becomes idle. A reader change closes its ga
 
 ### S06 — Deposit permission does not consistently authorize fetching the public drop key
 
-**P2 interface conflict; high confidence.** Evidence: §7.8 token scopes, line 2999; §10.6 authorization, line 4132; §10.14 drop-key route, lines 4387–4393; deposit protocol in §11.6. [GKM scope rule](/Users/brien/urnetwork/sidecar/DESIGN.md:4132).
+**P2 interface conflict; high confidence.** Evidence: §7.8 token scopes, line 2999; §10.6 authorization, line 4132; §10.14 drop-key route, lines 4387–4393; deposit protocol in §11.6. [GKM scope rule, line 4132](DESIGN.md).
 
 The generic token exchange knows deposit scopes, but GKM's stated accepted scopes are r/rw/admin while depositors need its current public drop-key statement. A genuine deposit-only receiver must either fail or be over-granted. The public key is not a reason to grant repo decryption or general GKM access.
 
@@ -303,7 +303,7 @@ The generic token exchange knows deposit scopes, but GKM's stated accepted scope
 
 ### S07 — Mandatory author-visible read receipts lack an authorized write path
 
-**P2; high confidence.** Evidence: §8.5–8.8, lines 3384–3404 and 3500–3518; §16.8, lines 6390–6392 and 6468. [Read-receipt requirement](/Users/brien/urnetwork/sidecar/DESIGN.md:6468).
+**P2; high confidence.** Evidence: §8.5–8.8, lines 3384–3404 and 3500–3518; §16.8, lines 6390–6392 and 6468. [Read-receipt requirement, line 6468](DESIGN.md).
 
 Bob is granted read-only access to Alice's vault, or is the opted-in audit reader. The design requires an author-visible read entry before opening content, but Bob has no general write or deposit right to Alice's owner-bound repo. Alice can be offline. Granting rw merely to write the receipt violates the intended read-only sharing boundary.
 
@@ -311,7 +311,7 @@ Bob is granted read-only access to Alice's vault, or is the opted-in audit reade
 
 ### S08 — An SDK transport-token rejection is mapped to durable identity revocation
 
-**P2; high confidence.** Evidence: §5 state rules, lines 2316 and 2345; §18.7, lines 7031–7035. [Host logout mapping](/Users/brien/urnetwork/sidecar/DESIGN.md:7031).
+**P2; high confidence.** Evidence: §5 state rules, lines 2316 and 2345; §18.7, lines 7031–7035. [Host logout mapping, line 7031](DESIGN.md).
 
 The core says token expiry or failed refresh makes the sidecar Unenrolled while retaining its identity. The SDK maps confirmed 401/logout to Revoked. With the newly enforced seven-day strict expiry, this is an ordinary lifecycle, not an edge case. An old API session's delayed callback can also arrive after successful re-pairing to a new client generation.
 
@@ -319,7 +319,7 @@ The core says token expiry or failed refresh makes the sidecar Unenrolled while 
 
 ### S09 — The keystore API cannot express its required unavailable state
 
-**P2; high confidence.** Evidence: §5.9, lines 2361–2377; §18.5, lines 6933–6953 and 6990. [Keystore interface](/Users/brien/urnetwork/sidecar/DESIGN.md:6933).
+**P2; high confidence.** Evidence: §5.9, lines 2361–2377; §18.5, lines 6933–6953 and 6990. [Keystore interface, line 6933](DESIGN.md).
 
 GetSecret returns a string, with empty meaning absent, but its comment requires SidecarKeyStoreUnavailable while locked. There is no status/error channel. Treating locked as absent risks initializing replacement secrets or taking the wrong recovery path; panicking across the binding is explicitly fatal to the app. Put/Delete's boolean likewise loses useful distinction between refusal, lock and failure.
 
@@ -327,7 +327,7 @@ GetSecret returns a string, with empty meaning absent, but its comment requires 
 
 ### S10 — Ineligible devices can disable the only available approval channel
 
-**P2; high confidence.** Evidence: §16.6, lines 6313–6333; §18.5, lines 6992–6993; §18.8, lines 7061–7064; §18.11, line 7125. [Approval eligibility](/Users/brien/urnetwork/sidecar/DESIGN.md:6313).
+**P2; high confidence.** Evidence: §16.6, lines 6313–6333; §18.5, lines 6992–6993; §18.8, lines 7061–7064; §18.11, line 7125. [Approval eligibility, line 6313](DESIGN.md).
 
 A desktop without a presence key may use harness evidence while it is the member's only consented device. Adding the read-only page Worker makes that predicate false, yet the Worker is explicitly forbidden to sign approvals. Desktop remote-mode decisions themselves require a presence signer. A second device can therefore remove a working channel without supplying an eligible replacement; two presence-less remote desktop hosts expose a related advertised-channel gap.
 
@@ -335,7 +335,7 @@ A desktop without a presence key may use harness evidence while it is the member
 
 ### S11 — Two-host read survival needs a fully protected-object precondition
 
-**P2 conditional durability claim; high confidence in the quorum counterexample.** Evidence: §11.13, line 4837; §19.6, lines 7279–7302; §22.8, lines 8223–8224. [Durability table](/Users/brien/urnetwork/sidecar/DESIGN.md:7296).
+**P2 conditional durability claim; high confidence in the quorum counterexample.** Evidence: §11.13, line 4837; §19.6, lines 7279–7302; §22.8, lines 8223–8224. [Durability table, line 7296](DESIGN.md).
 
 For an eight-drive EC4 set distributed across four hosts, a write quorum can succeed on five drives. If three drives fail that write and healing has not completed, losing two hosts can leave fewer than four matching fragments even though two hosts remain online. The table's unconditional second-host RPO 0/read-continuity statement assumes all required fragments of every acknowledged object were present before the later failure. MinIO's write path uses data-drive quorum plus one when data and parity counts are equal; acknowledgement is not proof that every drive completed. [MinIO erasure write implementation](https://raw.githubusercontent.com/minio/minio/master/cmd/erasure-object.go).
 
@@ -343,7 +343,7 @@ For an eight-drive EC4 set distributed across four hosts, a write quorum can suc
 
 ### S12 — The outer 443 split never sends custom-domain SNI to tlsedge
 
-**P2; very high confidence.** Evidence: §12.8, lines 5162–5164; §13.4, lines 5299–5316. [Ingress map](/Users/brien/urnetwork/sidecar/DESIGN.md:5299).
+**P2; very high confidence.** Evidence: §12.8, lines 5162–5164; §13.4, lines 5299–5316. [Ingress map, line 5299](DESIGN.md).
 
 The nginx map sends only *.ur.network to tlsedge; other SNI goes to the platform HTTP terminator. A browser connecting to app.customer.example sends that original hostname as SNI even if DNS resolved a CNAME to an operator hostname. Thus the custom-host map inside tlsedge is unreachable from the ordinary shared 443 path. It also prevents the intended custom-host TLS-ALPN-01 flow.
 
@@ -351,7 +351,7 @@ The nginx map sends only *.ur.network to tlsedge; other SNI goes to the platform
 
 ### S13 — Header-only report parsing cannot produce the promised aggregate counts
 
-**P2; very high confidence.** Evidence: §14.8, lines 5747–5753, 5769 and 5774; report inventory, lines 1056–1060 and 9696. [Report intake and halt inputs](/Users/brien/urnetwork/sidecar/DESIGN.md:5747).
+**P2; very high confidence.** Evidence: §14.8, lines 5747–5753, 5769 and 5774; report inventory, lines 1056–1060 and 9696. [Report intake and halt inputs, line 5747](DESIGN.md).
 
 The halt rule compares RUA counts with edge connections, and TLS-RPT is promised, but the only allowed parser reads ARF's feedback part and selected enclosed headers. DMARC aggregate records live in XML, commonly a gzip attachment; TLS-RPT records live in JSON or its compressed form. Verifying the enclosing DKIM hash and sealing raw bytes does not extract those counts. [RFC 9990 §3.5.2](https://www.rfc-editor.org/rfc/rfc9990.html#section-3.5.2), [RFC 8460 §5.3](https://www.rfc-editor.org/rfc/rfc8460.html#section-5.3).
 
@@ -359,7 +359,7 @@ The halt rule compares RUA counts with edge connections, and TLS-RPT is promised
 
 ### S14 — Deferred mail authentication loses reception-time DNS evidence
 
-**P2; high confidence.** Evidence: §15.4–15.5, lines 5955–5956 and 5985; §15.7, lines 6053–6055; forwarding policy, line 6109. [Receive then ingest](/Users/brien/urnetwork/sidecar/DESIGN.md:5955).
+**P2; high confidence.** Evidence: §15.4–15.5, lines 5955–5956 and 5985; §15.7, lines 6053–6055; forwarding policy, line 6109. [Receive then ingest, line 5955](DESIGN.md).
 
 A receiver accepts mail at time T and deposits it while the owner is offline. Before the reader ingests it a week later, the sender removes its DKIM selector or changes SPF/DMARC records. The reader queries current DNS and can no longer establish the reception-time result. The reverse schedule can also change a formerly failing result. Those differences affect labels, receipts and automatic forwarding rules. DKIM's use of selectors permits key lifecycle changes; retaining raw message bytes alone does not retain the DNS evidence used to authenticate them. [RFC 6376 §3.1](https://datatracker.ietf.org/doc/html/rfc6376#section-3.1).
 
@@ -367,7 +367,7 @@ A receiver accepts mail at time T and deposits it while the owner is offline. Be
 
 ### S15 — REQUIRETLS is an observed requirement, not exact proof of the message's prior privacy
 
-**P2 claim correction; high confidence.** Evidence: §2.18, line 1293; §15.5, line 6010; §15.16, line 6213; owner decision 135. [Label rule](/Users/brien/urnetwork/sidecar/DESIGN.md:6010).
+**P2 claim correction; high confidence.** Evidence: §2.18, line 1293; §15.5, line 6010; §15.16, line 6213; owner decision 135. [Label rule, line 6010](DESIGN.md).
 
 The owner has chosen the operator-list inference and its disclosed residual. That choice is not reopened here. The remaining exactness claim for REQUIRETLS is stronger than the evidence. An active operator can read an opportunistic first hop, then initiate a genuine TLS session to the customer receiver and add MAIL REQUIRETLS. The received bytes can retain a valid aligned DKIM signature, which does not authenticate the previous SMTP MAIL parameters or transport path. The final receiver sees REQUIRETLS even though confidentiality was already lost. REQUIRETLS expressly excludes malicious intermediate MTAs from its threat model. [RFC 8689 §8.3](https://www.rfc-editor.org/rfc/rfc8689.html#section-8.3).
 
@@ -375,7 +375,7 @@ The owner has chosen the operator-list inference and its disclosed residual. Tha
 
 ### S16 — The global no-content-plaintext promise omits platform report intake
 
-**P2 disclosure inconsistency; very high confidence.** Evidence: §2.8, lines 550 and 573; §14.8, lines 5751 and 5774; §15.4, lines 5958–5959 and 5981; Appendix G smtp-5/mx-4. [Platform report processing](/Users/brien/urnetwork/sidecar/DESIGN.md:5774).
+**P2 disclosure inconsistency; very high confidence.** Evidence: §2.8, lines 550 and 573; §14.8, lines 5751 and 5774; §15.4, lines 5958–5959 and 5981; Appendix G smtp-5/mx-4. [Platform report processing, line 5774](DESIGN.md).
 
 The global statement says URnetwork never has content plaintext in any mode, yet platform mail terminates TLS and receives raw reports that can contain original message bodies. It hashes those bytes for DKIM and HPKE-seals them in server memory. Avoiding MIME decoding does not make already available message bytes cryptographically unavailable. The detailed inventory acknowledges this intake, so this is a disagreement between the global claim and its own exception, not a newly alleged hidden database.
 
@@ -383,7 +383,7 @@ The global statement says URnetwork never has content plaintext in any mode, yet
 
 ### S17 — Wake dispatch has both a Redis Cluster transaction error and a lost-trigger schedule
 
-**P2; very high confidence for cross-slot failure, high confidence for lost trigger.** Evidence: §6.8, lines 2678–2686 and 2713–2716; §15.6, line 6019; §18.7, lines 7039–7047; §19 Redis topology, line 7331; Appendix G, line 9607. [Wake trigger](/Users/brien/urnetwork/sidecar/DESIGN.md:7039).
+**P2; very high confidence for cross-slot failure, high confidence for lost trigger.** Evidence: §6.8, lines 2678–2686 and 2713–2716; §15.6, line 6019; §18.7, lines 7039–7047; §19 Redis topology, line 7331; Appendix G, line 9607. [Wake trigger, line 7039](DESIGN.md).
 
 The hint operation is atomic on keys tagged {scp_C}, but the same MULTI is said to read live and XADD to {wakeq_shard}. Those tags are not generally the same hash slot. Redis Cluster cannot execute that multi-key transaction across slots. In addition, branching on a queued MULTI read needs an explicit conditional mechanism; a transaction block by itself is not a script. [Redis Cluster multi-key and hash-tag rules](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
@@ -393,7 +393,7 @@ Fixing that operation leaves an independent loss window. At t=0 the publisher re
 
 ### S18 — HTTPS-only ephemeral hosts still have no authoritative liveness lease
 
-**P2 protocol gap; high confidence in omission, medium confidence about implementation consequences.** Evidence: §7.7, line 2971; §6.8, lines 2712–2716; §18.8, lines 7058–7064. [HTTP-only Worker lifecycle](/Users/brien/urnetwork/sidecar/DESIGN.md:7058).
+**P2 protocol gap; high confidence in omission, medium confidence about implementation consequences.** Evidence: §7.7, line 2971; §6.8, lines 2712–2716; §18.8, lines 7058–7064. [HTTP-only Worker lifecycle, line 7058](DESIGN.md).
 
 The quick burner must be reaped 30 minutes after page disconnect, but initially uses HTTPS and 25-second polls without a connect resident. The only live marker specified is maintained by resident publishers. Killing a page without a final unload request produces no defined event from which to measure its 30 minutes. Treating absent resident as disconnect can reap an active page; waiting for a resident disconnect can leave an abandoned admission indefinitely. Seven-day transport expiry is not the promised ephemeral lifetime.
 
@@ -405,47 +405,47 @@ These items are not counted as additional proven bypasses. They are concrete dec
 
 ### C01 — Separate redeemable enrollment credentials from client-only Delegation secrets
 
-**High confidence in the wire ambiguity; conditional leak.** §7.8 sends auth_key to /network/enroll (lines 2984–2986) and says pre-approved keys add Delegation signing and reader private keys (line 2996); §10.5, line 4117 gives that reader key future config/tag access until DelegationRevoke. [Enrollment format](/Users/brien/urnetwork/sidecar/DESIGN.md:2984). A literal whole-bundle POST leaks private keys; a client-side split is safe and plausibly intended. Freeze the bundle and extraction rule, including provisioning/QR paths. Instrument every server-bound request/log with private-key canaries: enrollment must succeed with neither private component reaching any server.
+**High confidence in the wire ambiguity; conditional leak.** §7.8 sends auth_key to /network/enroll (lines 2984–2986) and says pre-approved keys add Delegation signing and reader private keys (line 2996); §10.5, line 4117 gives that reader key future config/tag access until DelegationRevoke. [Enrollment format, line 2984](DESIGN.md). A literal whole-bundle POST leaks private keys; a client-side split is safe and plausibly intended. Freeze the bundle and extraction rule, including provisioning/QR paths. Instrument every server-bound request/log with private-key canaries: enrollment must succeed with neither private component reaching any server.
 
 ### C02 — Freeze the exact approver signature on GrantActivate
 
-**Conditional authorization concern.** §8.8, lines 3484–3490 describes Signed GrantActivate by approvers via ApprovalDecisions. §16.6, lines 6346–6347 sends the decision/action to the gate, while §16.8, lines 6420–6443 leaves subject/rule bindings inside the opaque request commitment. [Activation](/Users/brien/urnetwork/sidecar/DESIGN.md:3484). An additional approver signature over the full public GrantActivate closes the issue; a gate checking only action payload hash cannot establish the private request's subject. Specify that full transcript or a signed public authorization header. Two eligible subjects with the same sponsor/action must not be able to reuse each other's decision, even before either has spent it.
+**Conditional authorization concern.** §8.8, lines 3484–3490 describes Signed GrantActivate by approvers via ApprovalDecisions. §16.6, lines 6346–6347 sends the decision/action to the gate, while §16.8, lines 6420–6443 leaves subject/rule bindings inside the opaque request commitment. [Activation, line 3484](DESIGN.md). An additional approver signature over the full public GrantActivate closes the issue; a gate checking only action payload hash cannot establish the private request's subject. Specify that full transcript or a signed public authorization header. Two eligible subjects with the same sponsor/action must not be able to reuse each other's decision, even before either has spent it.
 
 ### C03 — Presence approval needs a concrete platform evidence profile
 
-**Medium-confidence integration obligation, not a claim of platform impossibility.** §6.9, lines 2743–2745; §7.9, lines 3058–3061; §16.6, lines 6315–6319; §18.5, lines 6939–6941 require attested FIDO or Secure Enclave presence. [Presence interface](/Users/brien/urnetwork/sidecar/DESIGN.md:6939). Pin supported provider/OS profiles, roots, challenge binding, key association, signature encoding and evidence of per-operation user presence. An ordinary P-256 signature and self-declared channel are not sufficient by themselves. Positive adapter fixtures and negative vectors must cover wrong key, replayed challenge, software substitution, profile confusion and app-integrity evidence lacking the required presence property. No unsupported assertion about a current Apple API's availability is made here.
+**Medium-confidence integration obligation, not a claim of platform impossibility.** §6.9, lines 2743–2745; §7.9, lines 3058–3061; §16.6, lines 6315–6319; §18.5, lines 6939–6941 require attested FIDO or Secure Enclave presence. [Presence interface, line 6939](DESIGN.md). Pin supported provider/OS profiles, roots, challenge binding, key association, signature encoding and evidence of per-operation user presence. An ordinary P-256 signature and self-declared channel are not sufficient by themselves. Positive adapter fixtures and negative vectors must cover wrong key, replayed challenge, software substitution, profile confusion and app-integrity evidence lacking the required presence property. No unsupported assertion about a current Apple API's availability is made here.
 
 ### C04 — Small-group GroupInfo publication still needs crash completion
 
-**High-confidence recovery dependency; conditional on the upload failure.** §10.6 stores epoch and GroupInfo separately (lines 4138–4140) and requires current GroupInfo on every commit at at most 16 leaves (line 4156); §10.8 expects code-only self-join (lines 4267–4269). [GroupInfo publication](/Users/brien/urnetwork/sidecar/DESIGN.md:4138). Commit the epoch, crash before current GroupInfo/recovery material publication, then lose all leaf state. The ordinary successful-publication recovery test does not cover this boundary. Define a recoverable publication bundle/completion obligation and when the new state is declared recoverable. Kill after each object boundary and require the documented code-only recovery result. Above 16 leaves, an online leaf dependency is visible and should remain explicit rather than being advertised as universal no-device recovery.
+**High-confidence recovery dependency; conditional on the upload failure.** §10.6 stores epoch and GroupInfo separately (lines 4138–4140) and requires current GroupInfo on every commit at at most 16 leaves (line 4156); §10.8 expects code-only self-join (lines 4267–4269). [GroupInfo publication, line 4138](DESIGN.md). Commit the epoch, crash before current GroupInfo/recovery material publication, then lose all leaf state. The ordinary successful-publication recovery test does not cover this boundary. Define a recoverable publication bundle/completion obligation and when the new state is declared recoverable. Kill after each object boundary and require the documented code-only recovery result. Above 16 leaves, an online leaf dependency is visible and should remain explicit rather than being advertised as universal no-device recovery.
 
 ### C05 — Preserve bounded safety maintenance at quota limits
 
-**Specification clarification; existing delete/read exceptions are acknowledged.** §11.13, lines 4832–4834 and §20.7, line 7674 refuse writes while allowing reads, deletes and export. [Quota behavior](/Users/brien/urnetwork/sidecar/DESIGN.md:7670). CONSUME, deletion records, mandatory rotation, PATH_EPOCH/BASE, config repair and reseed may be implemented as pushes and temporarily allocate bytes. Define their bounded exception/charging rules so a full repo can become safe and shrink without admitting arbitrary payload growth. Test each at exact storage and spent-balance boundaries, with concurrent ordinary uploads still refused. This is not a generic claim that deletion is already prohibited; the draft explicitly permits it.
+**Specification clarification; existing delete/read exceptions are acknowledged.** §11.13, lines 4832–4834 and §20.7, line 7674 refuse writes while allowing reads, deletes and export. [Quota behavior, line 7670](DESIGN.md). CONSUME, deletion records, mandatory rotation, PATH_EPOCH/BASE, config repair and reseed may be implemented as pushes and temporarily allocate bytes. Define their bounded exception/charging rules so a full repo can become safe and shrink without admitting arbitrary payload growth. Test each at exact storage and spent-balance boundaries, with concurrent ordinary uploads still refused. This is not a generic claim that deletion is already prohibited; the draft explicitly permits it.
 
 ### C06 — Distinguish retained proof records from retained inline payload
 
-**Retention/format clarification.** §11.8 stores inline records in immutable push/part objects (lines 4611–4614); §11.13 preserves statements while collecting content (lines 4823–4826); §16.8 separates deletable body keys (lines 6463–6464). [Immutable payload placement](/Users/brien/urnetwork/sidecar/DESIGN.md:4611). Define whether retention removes ciphertext bytes, shreds keys or retains only a commitment stub, and how immutable packs and Git history reflect it. Test mixed inline/segmented entries across retention, erasure, packing and export, checking both permitted proof verification and forbidden decryption. A Git checkout/history copy already retained by a reader cannot be recalled; do not confuse that accepted fact with server retention obligations.
+**Retention/format clarification.** §11.8 stores inline records in immutable push/part objects (lines 4611–4614); §11.13 preserves statements while collecting content (lines 4823–4826); §16.8 separates deletable body keys (lines 6463–6464). [Immutable payload placement, line 4611](DESIGN.md). Define whether retention removes ciphertext bytes, shreds keys or retains only a commitment stub, and how immutable packs and Git history reflect it. Test mixed inline/segmented entries across retention, erasure, packing and export, checking both permitted proof verification and forbidden decryption. A Git checkout/history copy already retained by a reader cannot be recalled; do not confuse that accepted fact with server retention obligations.
 
 ### C07 — Subscription lease creation and its invalidation counter are not one write
 
-**P2-sized liveness clarification, not content-integrity failure.** §11.10, lines 4692–4702 writes a lease and separately advances repo/<repo>'s counter. [Lease invalidation](/Users/brien/urnetwork/sidecar/DESIGN.md:4692). Crash between them leaves another evs process's cached LIST stale for up to ten minutes. The subscriber's one-second head reread catches earlier commits, not later commits still matched against that stale list. Define repair/outbox ordering or narrow the claim that no notification is missed. Deterministically crash at that boundary, commit after the one-second reread, and verify the documented resync/SLO rather than assuming lossless hints.
+**P2-sized liveness clarification, not content-integrity failure.** §11.10, lines 4692–4702 writes a lease and separately advances repo/<repo>'s counter. [Lease invalidation, line 4692](DESIGN.md). Crash between them leaves another evs process's cached LIST stale for up to ten minutes. The subscriber's one-second head reread catches earlier commits, not later commits still matched against that stale list. Define repair/outbox ordering or narrow the claim that no notification is missed. Deterministically crash at that boundary, commit after the one-second reread, and verify the documented resync/SLO rather than assuming lossless hints.
 
 ### C08 — The edge ticket exception must not waive source identity or private-resource scope
 
-**Conditional boundary concern.** §9.6, lines 3821–3827 can be read as source identity matches and Hello passed, or the dialer is urnetwork-edge. [Socket admission](/Users/brien/urnetwork/sidecar/DESIGN.md:3821). If the second arm also waives source equality and later policy uses a ticket-asserted member identity, a malicious issuer could combine edge labeling with private-member authority. Other namespace checks may already prevent this; the finding is not an established exploit. Make transport-source equality unconditional, waive only the appropriate Hello requirement, and restrict the edge path locally to authorized public TLS/SMTP ingress. Wrong-source edge tickets and member-asserting private-socket tickets must fail before application data; valid splices must work.
+**Conditional boundary concern.** §9.6, lines 3821–3827 can be read as source identity matches and Hello passed, or the dialer is urnetwork-edge. [Socket admission, line 3821](DESIGN.md). If the second arm also waives source equality and later policy uses a ticket-asserted member identity, a malicious issuer could combine edge labeling with private-member authority. Other namespace checks may already prevent this; the finding is not an established exploit. Make transport-source equality unconditional, waive only the appropriate Hello requirement, and restrict the edge path locally to authorized public TLS/SMTP ingress. Wrong-source edge tickets and member-asserting private-socket tickets must fail before application data; valid splices must work.
 
 ### C09 — Bridge-share aliases need capacity preflight
 
-**Capacity contract, not a policy bypass.** §17.9, line 6732 maps a target prefix to an equal-length prefix in one overlay /16. [Share aliases](/Users/brien/urnetwork/sidecar/DESIGN.md:6732). A /8 cannot fit; a /16 conflicts with reserved/existing addresses. Specify maximum prefix size and contiguous free-space requirements, rejecting an unrepresentable share before activation. Deterministically reject oversized/full-block cases and allocate overlapping /24 requests without collisions, including retained aliases during drain. The chosen private-address block need not change.
+**Capacity contract, not a policy bypass.** §17.9, line 6732 maps a target prefix to an equal-length prefix in one overlay /16. [Share aliases, line 6732](DESIGN.md). A /8 cannot fit; a /16 conflicts with reserved/existing addresses. Specify maximum prefix size and contiguous free-space requirements, rejecting an unrepresentable share before activation. Deterministically reject oversized/full-block cases and allocate overlapping /24 requests without collisions, including retained aliases during drain. The chosen private-address block need not change.
 
 ### C10 — Persist security state across MCP and keyless-device restarts
 
-**Security-state clarification retained from REVIEW1.** MCP sessions hold taint (line 6261), while taint must last the run (line 6353). Bridge startup uses an unverified has_document to choose private-destination refusal (lines 6696 and 7025), while installed state only rises (lines 7012–7018). [Taint](/Users/brien/urnetwork/sidecar/DESIGN.md:6351), [device state](/Users/brien/urnetwork/sidecar/DESIGN.md:7003). Specify durable monotonic run taint and persistence of the last verified bridge anchor/policy. After reading untrusted input, restart and deliver a benign hook: an outward call still needs fresh approval. Restart an already-enforcing device and omit has_document in an unsigned response: it must not downgrade verified policy. Preserve the explicitly accepted legacy/no-document behavior for genuinely new or legacy devices.
+**Security-state clarification retained from REVIEW1.** MCP sessions hold taint (line 6261), while taint must last the run (line 6353). Bridge startup uses an unverified has_document to choose private-destination refusal (lines 6696 and 7025), while installed state only rises (lines 7012–7018). [Taint, line 6351](DESIGN.md), [device state, line 7003](DESIGN.md). Specify durable monotonic run taint and persistence of the last verified bridge anchor/policy. After reading untrusted input, restart and deliver a benign hook: an outward call still needs fresh approval. Restart an already-enforcing device and omit has_document in an unsigned response: it must not downgrade verified policy. Preserve the explicitly accepted legacy/no-document behavior for genuinely new or legacy devices.
 
 ### C11 — Close the remaining small wire and lookup ambiguities at freeze
 
-**Format obligations, not separately demonstrated exploits.** One-command admin tokens (§7.8, line 2998) need a canonical command/target/use identity enforced at execution. Shared-purpose Signed records (§6.9, line 2743) need a typed/versioned canonical body, not merely parser convention. Packed-object readers (§11.13, lines 4830–4831) must invalidate a cached negative locator lookup when an original disappears. [Signing](/Users/brien/urnetwork/sidecar/DESIGN.md:2743), [packing](/Users/brien/urnetwork/sidecar/DESIGN.md:4830). Test changed admin-command parameters/replay, cross-type reinterpretation of the same signed bytes, and a reader paused after negative pack lookup while packing publishes then deletes originals. These tests should confirm the intended safe implementation without treating ordinary package choices as bugs.
+**Format obligations, not separately demonstrated exploits.** One-command admin tokens (§7.8, line 2998) need a canonical command/target/use identity enforced at execution. Shared-purpose Signed records (§6.9, line 2743) need a typed/versioned canonical body, not merely parser convention. Packed-object readers (§11.13, lines 4830–4831) must invalidate a cached negative locator lookup when an original disappears. [Signing, line 2743](DESIGN.md), [packing, line 4830](DESIGN.md). Test changed admin-command parameters/replay, cross-type reinterpretation of the same signed bytes, and a reader paused after negative pack lookup while packing publishes then deletes originals. These tests should confirm the intended safe implementation without treating ordinary package choices as bugs.
 
 ## Disposition of the earlier Astra review
 
@@ -510,21 +510,21 @@ These are engineering recommendations, not owner decisions and not evidence that
 
 | Question and current source | Recommendation and acceptance condition |
 |---|---|
-| [Q-CTX-4, line 481](/Users/brien/urnetwork/sidecar/DESIGN.md:481), file sharing | Prefer the blocking online socket service (a), consistent with the stated CLI interaction. Bind link secret, resource, expiry and uses; reuse F12's durable consumption semantics where a finite use count is promised. Document loss of availability when the serving sidecar exits. |
-| [Q-CORE-4, line 2445](/Users/brien/urnetwork/sidecar/DESIGN.md:2445), ClientKey possession | Support (b), proof on refresh/exchange in v0, with audience and client-generation binding and copied-token negative tests. This does not claim stolen bearer transport tokens become unusable everywhere; (c) remains a later transport decision. |
-| [Q-KEYS-11, line 4364](/Users/brien/urnetwork/sidecar/DESIGN.md:4364), epoch retention | Prefer (a) only after code-only/long-offline recovery is demonstrated with current GroupInfo and the generation ladder, including C04's crashes. Retention must preserve verification material needed by the chosen recovery protocol; a calendar cutoff alone is insufficient. |
-| [Q-EVS-6, line 4916](/Users/brien/urnetwork/sidecar/DESIGN.md:4916), old per-file freshness | Prefer (c) for clients advertised as verifying freshness: replay from the durable pin before trusting an older file result. If (a) is chosen for v0, label its trust in evs for out-of-window freshness explicitly. It does not resolve ordinary-ref witnessing F05. Do not claim a Merkle-tree cost/performance result without measurement. |
-| [Q-BRIDGE-2, line 6825](/Users/brien/urnetwork/sidecar/DESIGN.md:6825), link implementation | Support (c): start with the production multi-client path, then use the own-client framing alternative only where measured memory demands it and fragmentation/reply-filter tests pass. Memory pressure is a reason to prove the alternative, not to inherit fixture-grade assumptions. |
-| [Q-SDK-5, line 7145](/Users/brien/urnetwork/sidecar/DESIGN.md:7145), device-role package | Follow the proposed measured choice: root if the actual iOS extension size/init budget passes, otherwise the leaf package. Exercise release tags, generated descriptors and initialization, not only source imports. No package split is justified solely by aesthetics. |
-| [Q-OPS-2, line 7487](/Users/brien/urnetwork/sidecar/DESIGN.md:7487), small-object packing | Use inlining/debouncing initially if the measured operation mix passes; reserve authenticated, versioned locator evolution before format freeze. Define generation-ladder packing and its recovery/erasure semantics before Y2 scale. Do not treat the stated IOPS estimates as a benchmark or let a compaction policy erase F11/C06 obligations. |
-| [Q-OPS-5, line 7493](/Users/brien/urnetwork/sidecar/DESIGN.md:7493), DNS deployment | Prefer staged dns control-plane rollout, with schema/snapshot compatibility and mixed-version checks. Keep dnsedge's one-host-at-a-time rollout, signed snapshot validation and zone/DS canaries. |
-| [Q-TEST-1, line 8284](/Users/brien/urnetwork/sidecar/DESIGN.md:8284), test helpers | Start with narrow sidecartest adapters (a), keeping the boundary contract and vectors synchronized. Promote stable helpers to connect/connecttest only when drift demonstrates the need; avoid broad production exports just for tests. |
-| [Q-TEST-2, line 8286](/Users/brien/urnetwork/sidecar/DESIGN.md:8286), local storage/Redis | Choose (a) plus (b): real multi-master Redis Cluster and the pinned MinIO build, supplemented by key-slot lint. S17 is a direct example that a single-node mock cannot reject. Canary-only validation is too late for this correctness class. |
-| [Q-TEST-6, line 8294](/Users/brien/urnetwork/sidecar/DESIGN.md:8294), protobuf oneof ban | Prefer the scoped hot-path restriction (b). Make the envelope/stream/push descriptor allowlist explicit and test released descriptors. A universal ban needs measured justification outside those paths. |
+| [Q-CTX-4, line 481](DESIGN.md), file sharing | Prefer the blocking online socket service (a), consistent with the stated CLI interaction. Bind link secret, resource, expiry and uses; reuse F12's durable consumption semantics where a finite use count is promised. Document loss of availability when the serving sidecar exits. |
+| [Q-CORE-4, line 2445](DESIGN.md), ClientKey possession | Support (b), proof on refresh/exchange in v0, with audience and client-generation binding and copied-token negative tests. This does not claim stolen bearer transport tokens become unusable everywhere; (c) remains a later transport decision. |
+| [Q-KEYS-11, line 4364](DESIGN.md), epoch retention | Prefer (a) only after code-only/long-offline recovery is demonstrated with current GroupInfo and the generation ladder, including C04's crashes. Retention must preserve verification material needed by the chosen recovery protocol; a calendar cutoff alone is insufficient. |
+| [Q-EVS-6, line 4916](DESIGN.md), old per-file freshness | Prefer (c) for clients advertised as verifying freshness: replay from the durable pin before trusting an older file result. If (a) is chosen for v0, label its trust in evs for out-of-window freshness explicitly. It does not resolve ordinary-ref witnessing F05. Do not claim a Merkle-tree cost/performance result without measurement. |
+| [Q-BRIDGE-2, line 6825](DESIGN.md), link implementation | Support (c): start with the production multi-client path, then use the own-client framing alternative only where measured memory demands it and fragmentation/reply-filter tests pass. Memory pressure is a reason to prove the alternative, not to inherit fixture-grade assumptions. |
+| [Q-SDK-5, line 7145](DESIGN.md), device-role package | Follow the proposed measured choice: root if the actual iOS extension size/init budget passes, otherwise the leaf package. Exercise release tags, generated descriptors and initialization, not only source imports. No package split is justified solely by aesthetics. |
+| [Q-OPS-2, line 7487](DESIGN.md), small-object packing | Use inlining/debouncing initially if the measured operation mix passes; reserve authenticated, versioned locator evolution before format freeze. Define generation-ladder packing and its recovery/erasure semantics before Y2 scale. Do not treat the stated IOPS estimates as a benchmark or let a compaction policy erase F11/C06 obligations. |
+| [Q-OPS-5, line 7493](DESIGN.md), DNS deployment | Prefer staged dns control-plane rollout, with schema/snapshot compatibility and mixed-version checks. Keep dnsedge's one-host-at-a-time rollout, signed snapshot validation and zone/DS canaries. |
+| [Q-TEST-1, line 8284](DESIGN.md), test helpers | Start with narrow sidecartest adapters (a), keeping the boundary contract and vectors synchronized. Promote stable helpers to connect/connecttest only when drift demonstrates the need; avoid broad production exports just for tests. |
+| [Q-TEST-2, line 8286](DESIGN.md), local storage/Redis | Choose (a) plus (b): real multi-master Redis Cluster and the pinned MinIO build, supplemented by key-slot lint. S17 is a direct example that a single-node mock cannot reject. Canary-only validation is too late for this correctness class. |
+| [Q-TEST-6, line 8294](DESIGN.md), protobuf oneof ban | Prefer the scoped hot-path restriction (b). Make the envelope/stream/push descriptor allowlist explicit and test released descriptors. A universal ban needs measured justification outside those paths. |
 
 ## Implementation, format-freeze and launch priorities
 
-The plan's vertical slices and two-track staffing should remain. Tighten entry/exit evidence rather than inserting a new external audit gate the owner rejected. §23.8 already provides internal reviews before M2/M3/M9 freezes. [Existing gates](/Users/brien/urnetwork/sidecar/DESIGN.md:8407).
+The plan's vertical slices and two-track staffing should remain. Tighten entry/exit evidence rather than inserting a new external audit gate the owner rejected. §23.8 already provides internal reviews before M2/M3/M9 freezes. [Existing gates, line 8407](DESIGN.md).
 
 | Before | Required design closure | Deterministic evidence |
 |---|---|---|

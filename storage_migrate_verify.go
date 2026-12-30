@@ -27,6 +27,8 @@
 //	           replacement came to it, or with its sweep. So a file that is replaced while it is copied is held by one of
 //	           the two alone for a while, whichever that is
 //
+// Anything else that the source does not have stops the repo.
+//
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
 //
@@ -96,16 +98,7 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 	var extra func(object *protocol.EvsListedObject) (bool, error)
 	if self.mergeAccess != nil {
 		extra = func(object *protocol.EvsListedObject) (bool, error) {
-			key, err := ParseEvsMirrorName(object.GetKey())
-			if err != nil || key.Family == EvsMirrorSegments && !bytes.Equal(key.ObjectId, object.GetSha256()) {
-				return false, nil
-			}
-			if key.Family == EvsMirrorSegments {
-				if staged, err := mirror.store.migrationStaged(key.ObjectId); err != nil || staged {
-					return staged, err
-				}
-			}
-			return mirror.store.migrationReplaced(key)
+			return storageMigrateCarriedApart(object, mirror.store)
 		}
 	}
 	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.stagedCheck(mirror), self.mergeAccess != nil, extra, func(key string) (bool, error) {
@@ -120,6 +113,22 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 // The check of what the source holds staged and lists nowhere.
 func (self *storageMigrationRun) stagedCheck(mirror *EvsMirror) *storageStagedCheck {
 	return &storageStagedCheck{store: mirror.store, chunkCount: self.engine.settings.StagedChunkCount}
+}
+
+// Whether an object that only a merge's destination lists is content of the history that moved all the same: a segment
+// whose bytes are the ones its id names and which the source holds staged, or one that the history has replaced, or a
+// replaced slot. See the file header.
+func storageMigrateCarriedApart(object *protocol.EvsListedObject, history *EvsMirrorStore) (bool, error) {
+	key, err := ParseEvsMirrorName(object.GetKey())
+	if err != nil || key.Family == EvsMirrorSegments && !bytes.Equal(key.ObjectId, object.GetSha256()) {
+		return false, nil
+	}
+	if key.Family == EvsMirrorSegments {
+		if staged, err := history.migrationStaged(key.ObjectId); err != nil || staged {
+			return staged, err
+		}
+	}
+	return history.migrationReplaced(key)
 }
 
 // Whether a copy may lack the object under key, which the source lists. The mirror holds what the versions name, as an object
@@ -202,6 +211,7 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			return nil
 		}
 		for !ended && held.GetKey() < object.GetKey() {
+			// A whole continuation can already hold objects of its own.
 			if extra != nil {
 				if passed, err := extra(held); err != nil {
 					return err
@@ -210,7 +220,6 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 					return errStorageMigrateStop
 				}
 			}
-			// A whole continuation can already hold objects of its own.
 			if err := next(); err != nil {
 				return err
 			}

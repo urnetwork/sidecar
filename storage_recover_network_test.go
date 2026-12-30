@@ -73,8 +73,8 @@ func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 		t.Fatalf("the log went on to %d behind a refused place, from %d", at, tip)
 	}
 
-	// run again: the repo is placed, its group re-formed around its activation, each version goes back in order, and
-	// the base lands at the next position
+	// run again: the repo is placed, its group re-formed around its activation, evs says what it holds of the repo, which
+	// is nothing, each version goes back in order, and the base lands at the next position
 	device.AnswerPlace(0)
 	result, err = device.Reseed(world.ctx, sidecar.SidecarActConfirmed)
 	if err != nil || result.ResumeErr != nil || !result.Whole() || result.Resumed.GetVersion() != tip+1 {
@@ -84,7 +84,7 @@ func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 	if !slices.Equal(publisher.repoIds, []sidecar.Id{world.repoId}) {
 		t.Fatalf("the base that resumes the log went out under the restore's scope of %v, want the config repo %s", publisher.repoIds, world.repoId)
 	}
-	want := []string{"upload with pushes", "place", "reform", "activate", "reform"}
+	want := []string{"upload with pushes", "place", "reform", "activate", "reform", "refs", "drops"}
 	for range device.MirrorVersion {
 		want = append(want, "reseed")
 	}

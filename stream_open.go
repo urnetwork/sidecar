@@ -172,6 +172,10 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	// stands is the listener's own answer and is returned as it is, so no listener's admission runs twice. A Hello the
 	// peer ran meanwhile proves the peer's own session and leaves this one's standing.
 	//
+	// The peer can have the new epoch first: it refuses the open, and the refusal still reaches this side at the epoch that the Hello
+	// proved. The first open after a Hello meets that easily, since it starts a new send sequence, and so a new epoch, on the lane that
+	// the Hello let it take (peerLaneOpts). The gate then says that the session moved (streamMovedRetryAfterMs), and the Hello ends here.
+	//
 	// An open that means a pre-admission target is the exception: the peer's gate also closes once its state no longer
 	// admits this side, as a store's does on a device it lets go, and nothing tells this side so, whose own state still
 	// admits the peer. Its Hello ends and one fresh Hello takes the restricted session such a target serves; a listener
@@ -185,7 +189,8 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		// the proof of this side's own session ended between its Hello and the open, as a frame at a new epoch ends
 		// it (stream_session.go), at once after the Hello too: the same once more under a fresh Hello
 		verified && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
-		if request.Restricted && rejectErr != nil && 0 < helloSerial {
+		isMoved := rejectErr != nil && rejectErr.RetryAfter == streamMovedRetryAfterMs*time.Millisecond
+		if (request.Restricted && rejectErr != nil || isMoved) && 0 < helloSerial {
 			self.forgetPeerHello(peerId, helloSerial)
 		}
 		if helloSerial == 0 || self.standingHelloSerial(peerId) != helloSerial {

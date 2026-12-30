@@ -40,14 +40,15 @@ type testReopenHost struct {
 
 func newTestReopenHost(t *testing.T) *testReopenHost {
 	t.Helper()
-	local := newSearchTestSidecar(t, nil)
-	world := &testReopenHost{testReopenWorld: newTestReopenWorld(t), running: local.sidecar, attached: true}
+	world := &testReopenHost{testReopenWorld: newTestReopenWorld(t), attached: true}
 	net := world.net
+	local := newSearchTestSidecar(t, nil)
 	local.clock.current = time.UnixMilli(net.timeMs)
 	if _, err := local.instance.createKeychain(net.networkId); err != nil {
 		t.Fatal(err)
 	}
 	running := local.sidecar
+	world.running = running
 	running.networkId = &net.networkId
 	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: world.next.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: world.next.publicKey()}
 	running.storage.limits.limits, running.storage.limits.networkId = &QuotaLimits{Tier: storageTierCommunity}, &net.networkId

@@ -240,9 +240,9 @@ func (self *testUrNamedTarget) saveAclPolicy(ctx context.Context, hello *sidecar
 	return &bridge.AuthPin{Version: 42}, nil, nil
 }
 
-func (self *testUrNamedTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, uint64, error) {
+func (self *testUrNamedTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
 	self.named("acl source", network)
-	return []byte("{}"), 1, nil
+	return &sidecar.AclPolicyDocument{Source: "{}", Saved: true}, nil
 }
 
 func (self *testUrNamedTarget) aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error) {
@@ -308,6 +308,18 @@ func (self *testUrNamedTarget) recordErasePlan(ctx context.Context, params *urRe
 func (self *testUrNamedTarget) recordErase(ctx context.Context, params *urRecordEraseParams, pid int, confirmed bool) (*urRecordEraseReply, error) {
 	self.named("erase", params.Network)
 	return &urRecordEraseReply{LogId: self.entryId}, nil
+}
+
+func (self *testUrNamedTarget) recordHidden(ctx context.Context, params *urRecordHiddenParams) (*sidecar.RecordHiddenList, error) {
+	self.named("hidden", params.Network)
+	return &sidecar.RecordHiddenList{LogId: self.entryId, CanShow: true, Devices: []*sidecar.RecordHiddenDevice{
+		{EraserSidecarId: self.entryId, EntryIds: []sidecar.Id{self.entryId}, Review: "one"},
+	}}, nil
+}
+
+func (self *testUrNamedTarget) recordShowAgain(ctx context.Context, params *urRecordHiddenParams, pid int, confirmed bool) (*sidecar.RecordShownAgain, error) {
+	self.named("hidden show", params.Network)
+	return &sidecar.RecordShownAgain{LogId: self.entryId, EraserSidecarId: *params.Device, EntryIds: params.Entries}, nil
 }
 
 func (self *testUrNamedTarget) recordDisclosePlan(ctx context.Context, params *urRecordDiscloseParams, pid int) (*urRecordDisclosedReply, error) {
@@ -458,6 +470,8 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "record export --log=team", want: []string{"export"}},
 			{line: "record export --log=team --follow --out=" + filepath.Join(directory, "follow"), want: []string{"export follow"}},
 			{line: "record erase --log=team --entry=" + id, want: []string{"erase plan", "erase"}},
+			{line: "record show-again --log=team", want: []string{"hidden"}},
+			{line: "record show-again --log=team --device=" + target.entryId.String(), want: []string{"hidden", "hidden show"}},
 			{line: "record disclose --log=team --entry=" + id + " --out=" + filepath.Join(directory, "packet"), want: []string{"disclose plan", "disclose"}},
 			{line: "record open --entry=" + id + " --out=" + filepath.Join(directory, "opened"), want: []string{"open"}},
 			{line: "record model set --port=8000", want: []string{"model set"}},
@@ -656,6 +670,14 @@ func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 		},
 		"erase": func(network string) error {
 			_, err := target.recordErase(ctx, &urRecordEraseParams{Network: network}, 0, true)
+			return err
+		},
+		"hidden": func(network string) error {
+			_, err := target.recordHidden(ctx, &urRecordHiddenParams{Network: network})
+			return err
+		},
+		"hidden show": func(network string) error {
+			_, err := target.recordShowAgain(ctx, &urRecordHiddenParams{Network: network, Device: &sidecar.Id{}}, 0, true)
 			return err
 		},
 		"disclose plan": func(network string) error {

@@ -27,8 +27,7 @@
 // reconcile of a restore use reads uncertain until its retry).
 //
 // Under TEE only or a Team's floor both calls are refused to a session without the gateway's handle, as a read is
-// (read_floor.go, DESIGN-COMPUTE §47.6). While the person's store is away nobody can read which rule holds: a dry run is
-// refused, and an apply that needs no decision restores the files and answers only that it ran.
+// (read_floor.go, DESIGN-COMPUTE §47.6). With the store away the settings this device last verified say which holds.
 //
 // Trap: never a foreign path, never bytes changed since the preview: both are the apply's (restore_apply.go), which
 // checks the bytes it moves aside, so no tool argument widens what a preview binds.
@@ -209,13 +208,8 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if in.DryRun {
 		ran = nil
 	}
-	// with the person's store away no rule can be read, and a restore needs no network (DESIGN §16.7): an apply that needs
-	// no decision runs, and its session hears only that it ran
-	away := !in.DryRun && mcpFloorAway(ctx, call)
-	if !away {
-		if err := result.UnderReadFloor(ctx, ran); err != nil {
-			return nil, err
-		}
+	if err := result.underRestoreFloor(ctx, ran); err != nil {
+		return nil, err
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
@@ -279,14 +273,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 			return nil, mcpRestoreApplyError(err)
 		}
 		self.record(call.Network, call.RunId, point, applied, nil, nil)
-		if away {
-			return nil, errMcpFloorRestoreRanAway
-		}
 		return mcpRestoreApplyOut(plan, applied), nil
-	}
-	if away {
-		// what waits for the decision would name the files
-		return nil, errMcpFloorUnknown
 	}
 
 	// a decision: §5.4's gate, whose effect is the apply

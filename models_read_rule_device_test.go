@@ -6,9 +6,7 @@ package sidecar
 
 import (
 	"errors"
-	"fmt"
 	"testing"
-	"time"
 )
 
 // TEE only turned on refuses the next task before its disclosure is looked at, and names the rule to an agent's next read.
@@ -44,6 +42,9 @@ func TestDeviceFloorIsReadForEachReadAndEachAttachedTask(t *testing.T) {
 	if rule, err := core.McpModelFloor(ctx, networkId); rule != ComputeModelRuleTeeOnly || err != nil {
 		t.Fatalf("TEE only reads %q, %v", rule, err)
 	}
+	if rule, err := core.McpRestoreFloor(ctx, networkId); rule != ComputeModelRuleTeeOnly || err != nil {
+		t.Fatalf("TEE only reads %q for a restore, %v", rule, err)
+	}
 	var refusal *AttachedModelRefusal
 	if err := core.reviewAttached(ctx, choice, nil); !errors.As(err, &refusal) || refusal.rule != ComputeModelRuleTeeOnly {
 		t.Fatalf("a task under TEE only: %v", err)
@@ -62,58 +63,10 @@ func TestDeviceFloorIsReadForEachReadAndEachAttachedTask(t *testing.T) {
 	if rule, err := core.McpModelFloor(ctx, networkId); rule != "" || !errors.Is(err, ErrHarnessConfigUnavailable) {
 		t.Fatalf("a device without a policy reads %q, %v", rule, err)
 	}
+	if rule, err := core.McpRestoreFloor(ctx, networkId); rule != "" || !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("a device without a policy reads %q for a restore, %v", rule, err)
+	}
 	if err := core.reviewAttached(ctx, choice, nil); err == nil || errors.Is(err, errAttachedDisclosure) {
 		t.Fatalf("a task on a device without a policy: %v", err)
-	}
-}
-
-// DESIGN 16.7 and DESIGN-COMPUTE 7.10: a restore needs no network, so it asks first whether the person's store answers
-// at all. A holder that is away, a store whose front alone answers and one that says nothing in the time a turn gives it
-// are away. Settings that read, that are refused or that don't read are an answer, whatever rule it leaves.
-func TestDeviceTellsAStoreThatIsAwayFromOneThatRefuses(t *testing.T) {
-	ctx := t.Context()
-	core := newTestConnectionServiceWorld(t).core
-	networkId := core.Identity().NetworkId
-	member := newTestMemberConfigWorld(t)
-	vault := &testHeldVault{testMemberConfigVault: member.vault, waiting: make(chan struct{}, 8)}
-	args := *member.storeOf(t, member.phone).args
-	args.Vault = func(repoId Id) MemberHarnessConfigVault { return vault }
-	store, err := NewMemberHarnessConfig(&args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the limit alone is short: nothing but it ends the read of a store that says nothing
-	settings := DefaultModelsKeySettings()
-	settings.ConfigOfflineAfter = 50 * time.Millisecond
-	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{
-		registration: &sidecarComputeRegistration{name: sidecarModelsComponentName},
-		component:    &sidecarModels{sidecar: core, settings: settings, infer: member.infer, store: store},
-	}}})
-
-	member.vault.put(member.laptop, []byte(`{"version":1,"models":{"tee_only":true}}`))
-	if core.McpModelFloorAway(ctx, networkId) {
-		t.Error("a store that answers with TEE only is away")
-	}
-	for name, answer := range map[string]struct {
-		err  error
-		away bool
-	}{
-		"the holder is off":       {err: fmt.Errorf("read: %w", &EvsHolderOfflineError{Err: ErrStorageHolderOffline}), away: true},
-		"the hosted store's down": {err: &EvsError{Status: 503}, away: true},
-		"this device is revoked":  {err: ErrEvsUnauthorized},
-		"a read is forbidden":     {err: &EvsError{Status: 403}},
-		"an old head":             {err: ErrEvsChainBroken},
-	} {
-		vault.err = answer.err
-		if away := core.McpModelFloorAway(ctx, networkId); away != answer.away {
-			t.Errorf("%s: away is %t", name, away)
-		}
-	}
-	vault.err, vault.hang = nil, true
-	if !core.McpModelFloorAway(ctx, networkId) {
-		t.Error("a store that says nothing is there")
-	}
-	if core.McpModelFloorAway(ctx, NewId()) {
-		t.Error("another network's store is away")
 	}
 }

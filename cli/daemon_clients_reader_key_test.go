@@ -30,12 +30,9 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	if _, err := running.ConfigFollower().WaitStanding(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
+	// the vault that the daemon makes moves the log past what gkm was told of, while the test's own repo is formed
 	awaitTestUrOwnVault(t, ctx, net, engines, running)
-	// gkm may not have read the repo's creation yet, and is asked again after a wait
-	stopTime := passTestTime(ctx, net)
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
-	stopTime()
 	if err != nil {
 		t.Fatal(err)
 	}

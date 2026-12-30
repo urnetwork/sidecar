@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // What a browser saves of the person's own provider keys takes their presence key (owner decision 1449): a key, and
 // whatever lets agents do more with one. What only takes away asks nobody, and the key is in nothing that is shown.
@@ -13,15 +13,10 @@ import (
 	"testing"
 )
 
-// Has the device's store ask saver's person, as a browser's store does.
-func (self *testProviderKeyDevice) asks(core *Sidecar) {
-	self.keys.gate = core.openHarnessSave
-}
-
 func TestProviderKeyInABrowserTakesPresenceWhereAgentsGetMore(t *testing.T) {
 	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	browser, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-	desktop.asks(browser.core)
+	saver := newTestProviderKeyPerson(t)
+	desktop.asks(saver)
 	ctx := t.Context()
 	provider := "provider: " + ProviderKeyDefinitionOf(ProviderKeyAnthropic).Name
 
@@ -86,8 +81,8 @@ func TestProviderKeyInABrowserTakesPresenceWhereAgentsGetMore(t *testing.T) {
 
 func TestProviderKeyInABrowserWithoutAYes(t *testing.T) {
 	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	browser, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-	desktop.asks(browser.core)
+	saver := newTestProviderKeyPerson(t)
+	desktop.asks(saver)
 	ctx := t.Context()
 	key := saver.key
 
@@ -109,10 +104,11 @@ func TestProviderKeyInABrowserWithoutAYes(t *testing.T) {
 		t.Errorf("a higher limit without the person's yes: %v", err)
 	}
 
-	// another device of the person is faster while they read the question: what they said yes to isn't what comes out
+	// another page of the person is faster while they read the question, with a yes of its own: what they said yes to here
+	// isn't what comes out
 	saver.key = key
 	saver.open = func(context.Context) {
-		saver.open, desktop.keys.gate = nil, (*Sidecar)(nil).openHarnessSave
+		saver.open = nil
 		if _, err := desktop.keys.SetChoices(ctx, entry.Slug, true, raise); err != nil {
 			t.Error(err)
 		}
@@ -129,7 +125,7 @@ func TestProviderKeyInABrowserWithoutAYes(t *testing.T) {
 // The word that a removed device's copy may stay in use, and what such a device wrote, are asked about too.
 func TestProviderKeyInABrowserKeptForARemovedDevice(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
-	browser, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	saver := newTestProviderKeyPerson(t)
 	ctx := t.Context()
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
@@ -140,7 +136,7 @@ func TestProviderKeyInABrowserKeptForARemovedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.withdraw(member, laptop.id)
-	desktop.asks(browser.core)
+	desktop.asks(saver)
 	desktop.keys.deviceNames = func() map[Id]string { return map[Id]string{laptop.id: "old laptop"} }
 	standing, err := desktop.keys.Get(ctx, entry.Slug)
 	if err != nil || standing.Unconfirmed == nil {

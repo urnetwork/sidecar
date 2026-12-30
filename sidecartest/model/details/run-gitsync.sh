@@ -20,7 +20,8 @@ set -uo pipefail
 # The whole body is parsed before it runs, so editing this file never reaches a run in progress.
 main() {
   here=$(cd "$(dirname "$0")" && pwd)
-  ROOT=/Users/builder/urnetwork-sidecar
+  # the folder that holds every repo, whose .stack/tools has the tlc wrapper
+  ROOT=${TLC_ROOT:-$(cd "$here/../../../.." && pwd)}
   [ $# -ge 1 ] || { echo "usage: run-gitsync.sh <track> [all | design | twins | reach | <Config>...]" >&2; exit 64; }
   track=$1
   shift

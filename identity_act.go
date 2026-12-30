@@ -167,12 +167,12 @@ func sidecarTeamRepoCreate(signedType bridge.SignedType, statement proto.Message
 }
 
 // Whether statement makes the device sidecarId, itself, an admin of a repo: what a member's consented device files of its
-// member's mailbox and vault once it holds the repo's key (§15.7, mail_component.go; §11.12, record_vault_member.go), and
-// what a device files of a merged repo that lost its last repo admin, to sign for what was moved in there (§11.13.1's
-// vouch row, sidecar_moved_again.go), all with nobody asked. Only that device's own act may sign it so (mailboxAdmin,
-// vaultAdmin, movedAdmin). The verifiers take it for an
-// owner-bound repo from its owner's consented device alone, which reads the repo already, and elsewhere from a repo admin
-// or a config writer, so it hands nobody else a right.
+// member's mailbox once it holds the mailbox's key (§15.7, mail_component.go), and of its vault (§11.12,
+// record_vault_member.go), and what a device files of a merged repo that lost its last repo admin, to sign for what was
+// moved in there (§11.13.1's vouch row, sidecar_moved_again.go), all with nobody asked. Only that device's own act may
+// sign it so (mailboxAdmin, vaultAdmin, movedAdmin). The verifiers take it for an owner-bound repo from its owner's
+// consented device alone, which reads the repo already, and elsewhere from a repo admin or a config writer, so it hands
+// nobody else a right.
 func sidecarMailboxAdminAdd(signedType bridge.SignedType, statement proto.Message, sidecarId Id) bool {
 	admin, ok := statement.(*protocol.RepoAdmin)
 	return ok && signedType == bridge.SignedType_SIGNED_REPO_ADMIN && admin.GetChange() == protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD &&
@@ -224,7 +224,7 @@ type sidecarAct struct {
 	teamRepo bool
 	// The device's own filing of itself as an admin of its member's mailbox, the one act that signs that unasked.
 	mailboxAdmin bool
-	// The device's own filing of itself as an admin of its member's vault.
+	// The same of its member's vault.
 	vaultAdmin bool
 	// The device's own filing of itself as an admin of a merged repo that has none left.
 	movedAdmin bool

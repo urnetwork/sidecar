@@ -580,6 +580,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
 		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "import:enclave",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
+		"limited:anthropic", "limited:openrouter-" + strings.Repeat("0f", 16),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
 		if err != nil || id.String() != text {
@@ -591,7 +592,9 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
 		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:google", "plan:other", "plan:ChatGPT", "plan:grok:extra",
-		"plan:",
+		"plan:", "limited:", "limited:custom", "limited:chatgpt", "limited:custom-" + strings.Repeat("0f", 16),
+		"limited:anthropic-" + strings.Repeat("0", 32), "limited:anthropic-" + strings.Repeat("0F", 16),
+		"limited:anthropic-" + strings.Repeat("0f", 15), "limited:anthropic-latest",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
 			t.Errorf("%q: %v, want refused", text, err)

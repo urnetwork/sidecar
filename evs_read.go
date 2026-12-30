@@ -606,6 +606,9 @@ type evsReadResult struct {
 	searchText func(version uint64, content *Blob)
 	// evsReadReply.takesWritesMs of the round that answered
 	takesWritesMs uint64
+	// set only by a read from this device's cache, which keeps a version with its push's provenance
+	provenanceRead bool
+	provenance     *EvsPushProvenance
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin

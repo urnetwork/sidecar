@@ -1,6 +1,7 @@
 // ur harness request (DESIGN-COMPUTE §§7.10, 12.5, 16.5, QD-2083, QD-2084): the person asks another member to let them
 // manage the agents on that member's device, or an agents' enclave that member sponsors, and sees where the request
-// stands.
+// stands. Where the network's people ask for one session of a device at a time, this says so before it asks anything:
+// `ur agents ask` does that.
 //
 //	ur harness request --device=<device> [--for=<duration>]
 //	    asks, confirmed on the terminal, for management until --for from now, 1 hour where none is given. Run again it
@@ -85,6 +86,9 @@ func (self *urHarnessAttach) requestManagement(ctx context.Context, tty urTty, d
 	if err != nil {
 		return err
 	}
+	if request.State == sidecar.HarnessManagementBySession {
+		return fmt.Errorf("nothing was asked: device %s is another person's own, and in this network you ask for one session at a time; `ur agents team` lists the sessions people share, and `ur agents ask` asks to use one", device)
+	}
 	if request.State == sidecar.HarnessManagementNone {
 		if status {
 			return fmt.Errorf("you have no request for device %s", device)
@@ -114,8 +118,7 @@ func (self *urHarnessAttach) requestManagement(ctx context.Context, tty urTty, d
 	case sidecar.HarnessManagementRefused:
 		return fmt.Errorf("the owner of device %s said no; you can ask again after %s", device, until)
 	case sidecar.HarnessManagementNoRule:
-		return fmt.Errorf("this network's rules don't let you ask to manage device %s, or not for so long; an Owner or Admin can add a requests rule for ssh, which `ur acl push` files. "+
-			"In a team with agent_requests on, a teammate's own device is asked for one session at a time instead: `ur agents team` lists those they show", device)
+		return fmt.Errorf("this network's rules don't let you ask to manage device %s, or not for so long; an Owner or Admin can add a requests rule for ssh, which `ur acl push` files", device)
 	case sidecar.HarnessManagementGranted:
 	default:
 		return sidecar.ErrHarnessRpcRefused

@@ -16,6 +16,11 @@
 //	lines      the search and services lines as their own readers take them
 //	search     no engine a device would leave out unsaid, for its name or its rail, and the text search:<engine> of each,
 //	           without which no device asks that engine
+//	services   the text of each, such as connect:google, without which nobody can connect it
+//	cards      none without the floors that a device holds it to, and no VBIOS version whose release is below the floor every device holds that card to (§5.3)
+//	driver     no NVIDIA driver with the hole of CVE-2026-65152 but in Chutes' own lines (owner decision 1703)
+//	chutes     no machine on AMD's chips, whose proof no device reads (owner decision 1685), and no model with more cards
+//	           than any listed machine would give it
 //
 // A revocation is held to none of this: taking something away must never wait for a better value. What only looks right
 // can't be told here, so each value is still compared with its source by a person. Every fault is said at once, each
@@ -46,7 +51,6 @@ var computePolicyVectorValues = []string{
 	"c3191d1af6dc6b2336f6104536383bcd7e53e68fb6e0d1e972f3862db4a3cba0",
 	"a28a46a2020e0c6493bee8952600407cd3c17112da303cc451c532d57fa85fc5",
 	"de515c1684d2232120814f75c56a88f2ef20aeb9ed0aaedda1dadb54d9de3fd9",
-	"8dca02de514920e7962a333d065079b29d10a4acf293a48a40d13149cd1ab3cc",
 	// measurements
 	"aef5956966b09b1c42fb8464b6146f7b23542e90f689579b86386dd6b616985ea43cc021496f9a428e3669fe6f2cfebb",
 	"fa838c3c01bce4691af878fb648e6b333ca9c97eb0824b1a7a5e7ccff4a9124a77b01b76e69d58816a67d1ea3775f2f4",
@@ -130,9 +134,7 @@ func (self *ComputePolicyBuilder) checkValues(policy *ComputePolicy, at time.Tim
 	}
 	faults.enclaves(policy, at)
 	faults.search(policy)
-	if _, err := ParseServiceDefinitions(policy.Services, policy.Version, nil); err != nil {
-		faults.add("services is no line a device can read: %s", err)
-	}
+	faults.services(policy)
 	if len(faults.faults) == 0 {
 		return nil
 	}
@@ -189,8 +191,20 @@ func (self *computePolicyValueFaults) provider(provider *ComputePolicyProvider, 
 		self.measured(line+".roots, "+root.Name, root.Sha256, "the SHA-256 of that root certificate")
 	}
 	self.measured(line+".price_key", provider.PriceKey, "the key the provider signs its prices with")
+	if slices.Contains(provider.Schemes, string(AttestSchemeChutesE2e)) && slices.Contains(provider.Cpus, ComputePolicyCpuSnp) {
+		self.add("%s.cpus holds snp, and no device reads the proof of a machine of Chutes' on AMD's chips: take snp and every profile on it out", line)
+	}
+	for _, model := range provider.Models {
+		if model.GpuCount != 0 && !slices.ContainsFunc(provider.Profiles, func(profile *ComputePolicyProfile) bool { return profile.permitsGpuCount(int(model.GpuCount)) }) {
+			self.add("%s.models, %s uses %d cards, and no listed machine would give it that many: put in the machine's profile, or the right gpu_count", line, model.Model, model.GpuCount)
+		}
+	}
 	for _, profile := range provider.Profiles {
 		name := line + ", profile " + profile.Id
+		if provider.Id != inferChutesProvider && profile.takesUnrepairedDriver() {
+			self.add("%s, gpu_driver_min is %q, which has the hole of CVE-2026-65152, and only the lines of %s may name such a driver: put in one that has the repair, such as 595.112.13", name, profile.GpuDriverMin, inferChutesProvider)
+		}
+		self.cards(name, profile)
 		if !at.Before(time.UnixMilli(profile.ExpiresMs)) {
 			self.add("%s ended on %s: take it out, or put in the profile that follows it", name, computePolicyDate(profile.ExpiresMs))
 		}
@@ -214,6 +228,39 @@ func (self *computePolicyValueFaults) provider(provider *ComputePolicyProvider, 
 			for _, event := range replay.Events {
 				self.measured(name+", replayed "+replay.Register, event, "the event measured from the provider's published image")
 			}
+		}
+	}
+}
+
+// A profile's cards, each with what a device holds it to, and each VBIOS version of a release that a device takes: a
+// profile without them, and a version below the floor, would sign and then open no machine, without a word.
+func (self *computePolicyValueFaults) cards(name string, profile *ComputePolicyProfile) {
+	if profile.GpuCount != 0 && !profile.hasGpuFloor() {
+		self.add("%s has %d cards and not what a device holds them to, so none takes it: put in gpu_topology, gpu_driver_min and gpu_vbios_releases", name, profile.GpuCount)
+	}
+	floor, ok := attestGpuVbiosMinimum(profile.GpuModel)
+	if !ok {
+		// a card without a floor is the format's to refuse
+		return
+	}
+	for _, mapping := range profile.GpuVbiosReleases {
+		if release, valid := attestGpuVersion(mapping.Release); valid && slices.Compare(release[:], floor[:]) < 0 {
+			self.add("%s, gpu_vbios_releases, %s belongs to release %s, and a device takes no %s below %d.%d.%d: take that version out",
+				name, mapping.Version, mapping.Release, profile.GpuModel, floor[0], floor[1], floor[2])
+		}
+	}
+}
+
+// The services line as the devices' own reader takes it, and the text that a person reads before connecting each.
+func (self *computePolicyValueFaults) services(policy *ComputePolicy) {
+	services, err := ParseServiceDefinitions(policy.Services, policy.Version, nil)
+	if err != nil {
+		self.add("services is no line a device can read: %s", err)
+		return
+	}
+	for _, service := range services.definitions {
+		if policy.Disclosure(service.Disclosure) == nil {
+			self.add("services, %s has no text for people to read, so nobody could connect it: put in the disclosure %s", service.Id, service.Disclosure)
 		}
 	}
 }

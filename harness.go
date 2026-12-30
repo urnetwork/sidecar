@@ -83,6 +83,8 @@ type HarnessAgentRegistration struct {
 	scheduled bool
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
+	// The launching agent's name, where whoever registers knows it. Empty takes the one that the skill keeps.
+	parentName AgentName
 	// The spec's, for the agent's own repos.
 	fileStatement EvsFileStatementFunction
 	// AgentRegisterArgs.TakeName, nil for an agent that takes any name.
@@ -636,8 +638,12 @@ type Harness struct {
 	// The names that starts under way have, and those of the subagents on other devices until each is over
 	// (harness_agent_name.go).
 	heldNames map[AgentName]any
-	closed    bool
-	closeDone chan struct{}
+	// the yeses for a session that the person said no to, by id (harness_limited_use.go); nil until the first
+	limitedUseDeclinedIds map[string]bool
+	// the runs that were open as the last process ended, until each is open again or is over
+	waitingRuns map[Id]*HarnessWaitingRun
+	closed      bool
+	closeDone   chan struct{}
 	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go), and
 	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context

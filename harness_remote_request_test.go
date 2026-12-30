@@ -18,23 +18,25 @@ import (
 
 // One owner's device, with the answers the test gives for it.
 type testHarnessManagementOwner struct {
-	source  *harnessManagementSource
-	filed   *harnessManagementFiled
-	status  ApprovalStatusState
-	until   int64
-	landed  bool
-	answer  error
-	expires []time.Time
+	source    *harnessManagementSource
+	filed     *harnessManagementFiled
+	status    ApprovalStatusState
+	until     int64
+	landed    bool
+	bySession bool
+	answer    error
+	expires   []time.Time
 }
 
 // An owner whose approval is pending, the source over it.
 func newTestHarnessManagementOwner() *testHarnessManagementOwner {
 	owner := &testHarnessManagementOwner{status: ApprovalStatusPending}
 	owner.source = &harnessManagementSource{
-		turn:    make(chan struct{}, 1),
-		granted: func() int64 { return owner.until },
-		landed:  func([]byte) bool { return owner.landed },
-		filed:   func() *harnessManagementFiled { return owner.filed },
+		turn:      make(chan struct{}, 1),
+		granted:   func() int64 { return owner.until },
+		landed:    func([]byte) bool { return owner.landed },
+		filed:     func() *harnessManagementFiled { return owner.filed },
+		bySession: func() bool { return owner.bySession },
 		status: func(context.Context, Id) (*ApprovalStatus, error) {
 			return &ApprovalStatus{ApprovalId: owner.filed.approvalId, State: owner.status}, nil
 		},
@@ -136,6 +138,24 @@ func TestHarnessManagementRequestRefused(t *testing.T) {
 	owner.answer = ErrHarnessRpcRefused
 	if result, err := owner.source.stand(t.Context(), expires); !errors.Is(err, ErrHarnessRpcRefused) || result != nil {
 		t.Fatalf("a failed request reads %+v, %v", result, err)
+	}
+}
+
+// Where a device's sessions are asked for one at a time, nothing is asked for
+// all of it, with an end or only looked at. What was asked before that is still
+// read as it stands.
+func TestHarnessManagementAskedBySession(t *testing.T) {
+	expires := time.UnixMilli(1_800_000_000_000)
+	owner := newTestHarnessManagementOwner()
+	owner.bySession = true
+	for _, end := range []time.Time{{}, expires} {
+		if result, err := owner.source.stand(t.Context(), end); err != nil || result.State != HarnessManagementBySession || result.ApprovalId != "" || len(owner.expires) != 0 {
+			t.Fatalf("with the end %s it reads %+v, %v after %d requests", end, result, err, len(owner.expires))
+		}
+	}
+	owner.filed, owner.status = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli(), refusedMs: expires.UnixMilli()}, ApprovalStatusDenied
+	if result, err := owner.source.stand(t.Context(), expires); err != nil || result.State != HarnessManagementRefused || len(owner.expires) != 0 {
+		t.Fatalf("a refusal from before reads %+v, %v after %d requests", result, err, len(owner.expires))
 	}
 }
 

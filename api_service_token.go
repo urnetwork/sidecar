@@ -32,8 +32,7 @@ import (
 // server/oauth's ErrInvalidScope).
 const sidecarExchangeCodeInvalidScope = "invalid_scope"
 
-// The exchange's 400 code for a client that the newest state api's gate holds doesn't admit, no longer or not yet (§7.8;
-// server/oauth's ErrInvalidGrant).
+// The exchange's code for a client whose sidecar the state it holds doesn't admit, or whose own token is over.
 const sidecarExchangeCodeInvalidGrant = "invalid_grant"
 
 var (
@@ -65,6 +64,9 @@ type sidecarServiceTokenRefusal struct {
 	// owner asks again within EvsSettings.ExchangeScopeWaitTimeout, or gkm's GkmSettings.ExchangeScopeWaitTimeout, of the
 	// first such answer before it takes it as final.
 	scopeRefused bool
+	// The exchange answered invalid_grant, the client's sidecar not admitted in the newest state api's gate holds (final
+	// too): one that the log just admitted meets it until that state has the entry.
+	unadmitted bool
 	// The wait the exchange's 429 or 5xx asked for, its retry_after_ms or Retry-After: zero where it named none.
 	retryAfter time.Duration
 }
@@ -87,6 +89,7 @@ func sidecarServiceTokenRefusalOf(err error) sidecarServiceTokenRefusal {
 			final:        true,
 			exchange:     true,
 			scopeRefused: apiErr.Status == http.StatusBadRequest && apiErr.Code == sidecarExchangeCodeInvalidScope,
+			unadmitted:   apiErr.Status == http.StatusBadRequest && apiErr.Code == sidecarExchangeCodeInvalidGrant,
 		}
 	case errors.Is(err, ErrSidecarApiArgs), errors.Is(err, ErrSidecarApiReply):
 		return sidecarServiceTokenRefusal{final: true, exchange: true}

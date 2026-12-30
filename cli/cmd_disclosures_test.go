@@ -92,7 +92,7 @@ func (self *testUrDisclosureStand) methods() []*sidecar.DaemonMethod {
 				if err := json.Unmarshal(call.Params, params); err != nil {
 					return nil, err
 				}
-				list, err := self.registry.List(params.Locale)
+				list, err := self.list(params)
 				if errors.Is(err, sidecar.ErrComputeDisclosurePolicyUnavailable) {
 					return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{}, Unavailable: sidecar.ComputeDisclosureCodePolicyUnavailable}, nil
 				}
@@ -190,6 +190,18 @@ func (self *testUrDisclosureStand) methods() []*sidecar.DaemonMethod {
 			},
 		},
 	}
+}
+
+// The list, or the one disclosure params names, as the daemon answers both.
+func (self *testUrDisclosureStand) list(params *sidecar.DaemonComputeDisclosureListParams) (*sidecar.ComputeDisclosureList, error) {
+	if params.Id == "" {
+		return self.registry.List(params.Locale)
+	}
+	view, err := self.registry.View(params.Id, params.Locale)
+	if err != nil {
+		return nil, err
+	}
+	return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{view}}, nil
 }
 
 func (self *testUrDisclosureStand) record(method string, call *sidecar.DaemonCall) {
@@ -329,6 +341,25 @@ func TestUrDisclosuresHarnessTexts(t *testing.T) {
 	}
 	if _, err := texts.Line(t.Context(), "inference:nobody"); !errors.Is(err, sidecar.ErrComputeDisclosureNotCarried) {
 		t.Errorf("an id not carried: %v", err)
+	}
+}
+
+// A session's yes, which no list holds, is read and acknowledged by the id its refusal names: the terminal shows the
+// company and the calendar, and the acknowledgment carries that id.
+func TestUrDisclosuresAckSessionYes(t *testing.T) {
+	stand := newTestUrDisclosureStand(t, &testUrDisclosureSource{policy: testUrDisclosurePolicy(t)})
+	cli, stdout, stderr := testUrDisclosureCli(t, stand, map[string]string{})
+	tty := &testTty{lines: []string{"I understand"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	id := "limited:anthropic-" + strings.Repeat("0f", 16)
+	if code := cli.main(t.Context(), []string{"ur", "disclosures", "ack", id, "--in=acme"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.String() != "acknowledged "+id+" version 1\n" || stand.acknowledged[id] != 1 {
+		t.Errorf("stdout %q, acknowledged %v", stdout.String(), stand.acknowledged)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "Google calendar to Anthropic") || !strings.Contains(shown, "Could be exposed") {
+		t.Errorf("the terminal showed %q", shown)
 	}
 }
 

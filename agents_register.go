@@ -70,6 +70,8 @@ type AgentRegisterArgs struct {
 	// that was given no name, or stands for a subagent on another device, shares no card or status with an open one
 	// (harness_agent_name.go). Nil takes any.
 	TakeName func(name AgentName) bool
+	// The agent that began under Name before it was registered (registerHere), zero for any other. Refused once this device ended it.
+	lateAgentId Id
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
 	// person's confirmed command brings. Nil leaves them to the evs client, a daemon's filing these two alone unasked.
 	FileStatement EvsFileStatementFunction
@@ -88,6 +90,30 @@ type AgentRegistration struct {
 	InboxRepoId  Id
 	// Whether this registration created the card, rather than finding this agent's own.
 	Created bool
+}
+
+// The name that Register would try first and the agent that this device keeps for it, by what the device holds itself: asks nobody, and
+// writes nothing. Whether another device's agent has the name is Register's to find out.
+func (self *AgentsClient) registerHere(args *AgentRegisterArgs) (AgentName, Id, error) {
+	if args == nil || self.args.AgentId == nil {
+		return "", Id{}, fmt.Errorf("%w: a registration's args", errInvalidSettings)
+	}
+	if _, err := self.place(); err != nil {
+		return "", Id{}, err
+	}
+	name, err := self.registerBaseName(args)
+	if err != nil {
+		return "", Id{}, err
+	}
+	base := name
+	for suffix := 1; name == AgentNameMe || args.TakeName != nil && !args.TakeName(name); {
+		if suffix += 1; max(self.settings.NameSuffixMax, 2) < suffix {
+			return "", Id{}, fmt.Errorf("%w: %s and its suffixes to %d", ErrAgentNameTaken, base, self.settings.NameSuffixMax)
+		}
+		name = AgentNameWithSuffix(base, suffix, self.settings)
+	}
+	agentId, err := self.args.AgentId(string(name))
+	return name, agentId, err
 }
 
 // The first name registration tries: the launch's, else the harness config's, else the task's (step 1). A name given
@@ -163,6 +189,14 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	if err != nil {
 		return nil, err
 	}
+	if args.lateAgentId != (Id{}) {
+		// the device keeps an agent's id for its name until the agent is ended here
+		if agentId, err := self.args.AgentId(string(base)); err != nil {
+			return nil, err
+		} else if agentId != args.lateAgentId {
+			return nil, errAgentCardEnded
+		}
+	}
 	var parent AgentName
 	if args.Parent != "" {
 		if parent, err = ParseAgentName(args.Parent, self.settings); err != nil {
@@ -170,13 +204,14 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		}
 	}
 	err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+	var readErr error
 	for range max(self.settings.CardWriteAttemptCount, 1) {
 		if !errors.Is(err, ErrAgentsRepoAbsent) || self.args.teamCatchUp == nil || ctx.Err() != nil {
 			break
 		}
 		// a device of the member may have made it a moment ago, to start this very agent. Only a configuration that was
 		// read to its end says there is none, so a read that failed is made again
-		readErr := self.args.teamCatchUp(ctx)
+		readErr = self.args.teamCatchUp(ctx)
 		if place, err = self.place(); err == nil {
 			err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
 		}
@@ -185,7 +220,8 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		}
 	}
 	if err != nil {
-		return nil, err
+		// where the read got no answer, that is why
+		return nil, errors.Join(err, readErr)
 	}
 	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, args.TakeName, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{

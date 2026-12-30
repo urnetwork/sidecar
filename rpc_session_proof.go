@@ -24,8 +24,9 @@
 // send. So a Hello is preceded by a Ping marked NO_REPLY, which the peer drops unanswered: once connect has taken it
 // the client-role session is established, and its exporter is the one the Hello then rides under (sessionReady). A
 // rekey that lands between the proof and its check, which connect starts at each new send sequence, fails the check;
-// the initiator then runs its Hello once more when its own session's epoch moved (rpc_hello.go). The first send to a
-// peer once its Hello verified is such a sequence, the stream lane's (peerLaneOpts), be it a call or a Hello's own Ping.
+// the initiator then runs its Hello once more when its own session's epoch moved, or once it has (rpc_hello.go). The first
+// send to a peer once its Hello verified is such a sequence, the stream lane's (peerLaneOpts), be it a call or a Hello's
+// own Ping.
 //
 // The proof is §6.9's Signed{body, signature, type}: no signer_id, key_id, public_key or evidence, since the binding
 // beside it carries the whole identity key, and anything more is refused. The receiver checks, in order: a proof is
@@ -135,6 +136,16 @@ func (self *Subprotocol) connectSessionExporter(clientId connect.Id, epoch conne
 // form is UNAVAILABLE with reason encryption, as any send's is.
 type subprotocolSessionReadyFunction func(ctx context.Context, clientId connect.Id, deadline time.Time) error
 
+// Whether connect is renewing a session with a peer: a handshake is under way, or the identity proof that ends it.
+type subprotocolSessionRenewingFunction func(clientId connect.Id) bool
+
+// See subprotocolSessionRenewingFunction.
+func (self *Subprotocol) connectSessionRenewing(clientId connect.Id) bool {
+	return slices.ContainsFunc(self.client.EncryptionSessionManager().PeerEncryptionStates(), func(state *connect.PeerEncryptionState) bool {
+		return state.PeerId == clientId && state.Establishing
+	})
+}
+
 // See subprotocolSessionReadyFunction.
 func (self *Subprotocol) connectSessionReady(ctx context.Context, clientId connect.Id, deadline time.Time) error {
 	ping := &protocol.Envelope{
@@ -216,42 +227,6 @@ func (self *Sidecar) signSessionProof(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("session proof: %w", err)
 	}
 	return signature, nil
-}
-
-// Waits while connect has a handshake with clientId under way, a rekey among them, until deadline at most: what a side
-// whose Hello was refused waits for before it judges whether its session moved (ownSessionMoved). It returns at once
-// with none under way. connect ends every handshake, by TlsTimeout at the latest.
-type subprotocolSessionSettledFunction func(ctx context.Context, clientId connect.Id, deadline time.Time)
-
-// See subprotocolSessionSettledFunction. connect tells of an epoch that establishes always and of one that fails at
-// most once in a while, so the failure of one it keeps silent about is waited for until deadline.
-func (self *Subprotocol) connectSessionSettled(ctx context.Context, clientId connect.Id, deadline time.Time) {
-	manager := self.client.EncryptionSessionManager()
-	changed := make(chan struct{}, 1)
-	wake := func() {
-		select {
-		case changed <- struct{}{}:
-		default:
-		}
-	}
-	defer manager.AddPeerIdentityChangeCallback(wake)()
-	defer manager.AddEncryptionEventCallback(func(event *connect.EncryptionEvent) { wake() })()
-	establishing := func() bool {
-		return slices.ContainsFunc(manager.PeerEncryptionStates(), func(state *connect.PeerEncryptionState) bool {
-			return state.PeerId == clientId && state.Establishing
-		})
-	}
-	for establishing() {
-		select {
-		case <-changed:
-		case <-ClockAfterAt(self.clock, deadline):
-			return
-		case <-ctx.Done():
-			return
-		case <-self.ctx.Done():
-			return
-		}
-	}
 }
 
 // This side's marshalled Signed SessionProof toward peerId, over the session at epoch, or for a zero epoch over its

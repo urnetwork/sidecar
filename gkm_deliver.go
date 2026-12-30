@@ -626,7 +626,7 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
-	late, err := manager.lateDeliveryInFlow()
+	late, err := manager.lateDeliveryInFlow(ctx)
 	if errors.Is(err, ErrGkmAuthAhead) {
 		return waits("this device's log is behind the generation")
 	}
@@ -791,7 +791,7 @@ const (
 // on: it holds none with its key, or it poisoned it, or it is of another log than its state (gkm_log.go), or it is not
 // standing, is read_only, or is neither a holder nor covered at its state, or while a fork stops the log behind its
 // state. ErrGkmAuthAhead while its state is below gen/<g>'s pin (R2).
-func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
+func (self *gkmGroupManager) lateDeliveryInFlow(ctx context.Context) (*gkmLateDelivery, error) {
 	client := self.client
 	if client.authForked() {
 		return nil, nil
@@ -812,7 +812,7 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		// nothing this device may hand on
 		return nil, nil
 	}
-	if err := self.checkRecordsLog(state); errors.Is(err, errGkmOtherLog) {
+	if err := self.checkRecordsLog(ctx, state); errors.Is(err, errGkmOtherLog) {
 		// nor a key of another log than the holders are of
 		return nil, nil
 	} else if err != nil {
@@ -866,13 +866,13 @@ func (self *gkmGroupManager) openedLateDeliveryInFlow(ctx context.Context) (*gkm
 	if err != nil {
 		return nil, err
 	}
-	if top.key != nil || top.poisoned || client.authForked() || self.checkRecordsLog(state) != nil {
+	if top.key != nil || top.poisoned || client.authForked() || self.checkRecordsLog(ctx, state) != nil {
 		return nil, nil
 	}
 	if err := self.openHeldGenerationInFlow(ctx, state, pins.groupId, top); err != nil {
 		return nil, err
 	}
-	late, err := self.lateDeliveryInFlow()
+	late, err := self.lateDeliveryInFlow(ctx)
 	if errors.Is(err, ErrGkmAuthAhead) {
 		return nil, nil
 	}
@@ -884,7 +884,7 @@ func (self *gkmGroupManager) deliverLateInFlow(ctx context.Context, recipient st
 	if _, _, err := gkmParseHintRecipient(recipient); err != nil {
 		return err
 	}
-	late, err := self.lateDeliveryInFlow()
+	late, err := self.lateDeliveryInFlow(ctx)
 	if err != nil || late == nil {
 		return err
 	}
@@ -910,7 +910,7 @@ func (self *gkmGroupManager) deliverLateToInFlow(ctx context.Context, late *gkmL
 	if err := self.refreshGenerationsInFlow(ctx, state); err != nil {
 		return 0, err
 	}
-	again, err := self.lateDeliveryInFlow()
+	again, err := self.lateDeliveryInFlow(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1065,7 +1065,7 @@ func (self *gkmGroupManager) answerLateInFlow(ctx context.Context) error {
 	} else if !gkmWrites(state, self.repoId, client.args.SidecarId) && !gkmGroupLeafRanked(state.Repo(self.repoId)) {
 		return nil
 	}
-	late, err := self.lateDeliveryInFlow()
+	late, err := self.lateDeliveryInFlow(ctx)
 	switch {
 	case errors.Is(err, ErrGkmUnavailable), errors.Is(err, ErrGkmKeyMissing), errors.Is(err, ErrGkmAuthAhead):
 		// no verified state, no generation held, or a state below the claim: nothing to hand on yet
@@ -1199,7 +1199,7 @@ func (self *GkmGroupClient) KeyDeliveryPending(ctx context.Context, repoId Id) (
 	if err := manager.takeGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 		return false, false, err
 	}
-	late, err := manager.lateDeliveryInFlow()
+	late, err := manager.lateDeliveryInFlow(ctx)
 	switch {
 	case errors.Is(err, ErrGkmKeyMissing), errors.Is(err, ErrGkmAuthAhead):
 		// no generation held, or a state below the claim: nothing to hand on yet

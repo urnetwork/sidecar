@@ -519,8 +519,8 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 }
 
 // The page of a stopped import whose Start its plan's running enclaves refused: why, and the idle import to stop first.
-// Either is read again where it moved under its read, as the page of any act is. Without one to stop, or where either no
-// longer reads, the refusal is the answer.
+// Without one to stop, or where either no longer reads, the refusal is the answer. The refused start has just moved one of
+// them, and the other runs, so each is read as an act's page is, again where it moved under the read.
 func (self *ProgramSettings) stopFirst(ctx context.Context, name, idle string, refusal error) (*ProgramImportProgress, error) {
 	other, _, err := self.actedImport(ctx, idle)
 	if err != nil {

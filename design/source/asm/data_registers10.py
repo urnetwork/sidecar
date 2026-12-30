@@ -738,10 +738,9 @@ D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-S
  'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
 Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')
 
-# Another Owner's device goes on with a store's move whose device is lost (the owner, 2026-12-25).
+# Who goes on with a store's move whose device is lost (owner decisions 1292, 1593 and 1620).
 assert 'D-EVS-83' not in D
-D['D-EVS-83'] = ("Another Owner's device takes over a lost device's store move after 72 h and confirmation, or reopens the "
-                 "old store.")
+D['D-EVS-83'] = ("Where a device is lost in a storage's move, the side that has everything goes on by an Owner's yes.")
 
 # A refused device learns its own removal (DEC-2, 2026-12-23).
 assert 'D-CORE-29' not in D

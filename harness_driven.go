@@ -7,9 +7,10 @@
 //	          it has ended the agent is over: Done closes, and whoever started it starts it again
 //	message   what the person typed goes to the harness as typed, one message at a time. What comes for the agent
 //	          meanwhile waits for the turn's end. Text from anyone else goes between untrusted-data markers
-//	inbox     what others wrote to the agent goes after the next message that is no command, in the same turn: it
-//	          starts none by itself, as with every agent (harness_inbox.go). A message to the inbox is in the record, and
-//	          taken, once the harness answers: a turn that did not start, or a harness that ended first, leaves it there
+//	inbox     what others wrote to the agent goes after the next message that is no command, whose words it would become,
+//	          in the same turn: it starts none by itself, as with every agent (harness_inbox.go). A message to the inbox is
+//	          in the record, and taken, once the harness answers: a turn that did not start, or a harness that ended first,
+//	          leaves it there
 //	check     the import's owner is asked before each message, which goes nowhere without their yes. The harness's own
 //	          ways to start a turn by itself, its schedules and background work, are off
 //	events    the harness's text, tool calls and results are this Harness's events, journaled as any agent's
@@ -503,7 +504,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	var taken *harnessQueued
 	defer func() { agent.putBack(ctx, taken) }()
 	for {
-		if ctx.Err() != nil || !agent.lease.live() {
+		if ctx.Err() != nil || !agent.lease.open() {
 			return agent.aborted()
 		}
 		agent.emit(NewHarnessTurnStartEvent())
@@ -564,6 +565,10 @@ func (self *HarnessDriven) deliver(ctx context.Context, turn *harnessDrivenTurn,
 	if waiting == nil && item.inbox == nil {
 		return text, journal(ctx)
 	}
+	if waiting != nil && waiting.note != "" {
+		turn.arriving = append(turn.arriving, turn.inboxNote(waiting.note))
+		text = waiting.note + "\n\n" + text
+	}
 	turn.arriving = append(turn.arriving, &harnessDrivenArrival{journal: journal, taken: func() {
 		item.inbox.take()
 		if waiting != nil {
@@ -585,6 +590,10 @@ func (self *HarnessDriven) withInbox(ctx context.Context, turn *harnessDrivenTur
 	for _, waiting := range self.harness.inbox.next(agent) {
 		if own != nil && waiting.key == own.key || !agent.admitsInbox(ctx, waiting) {
 			continue
+		}
+		if waiting.note != "" {
+			turn.arriving = append(turn.arriving, turn.inboxNote(waiting.note))
+			texts = append(texts, waiting.note)
 		}
 		turn.arriving = append(turn.arriving, &harnessDrivenArrival{journal: func(ctx context.Context) error {
 			message := agent.userMessage(&harnessInput{text: waiting.text})

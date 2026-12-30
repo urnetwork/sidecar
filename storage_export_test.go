@@ -425,7 +425,8 @@ func (self *storageExportTestStore) export(t *testing.T, root string, stopAfter 
 	defer cancel()
 	snapshot, err := sidecar.NewStorageExportSnapshot(ctx, self.networkId, hold, nil)
 	if err != nil {
-		t.Fatal(err)
+		// a log that doesn't read ends the export here
+		return nil, err
 	}
 	folder, err := sidecar.NewStorageDirFolder(root)
 	if err != nil {

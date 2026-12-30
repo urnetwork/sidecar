@@ -263,7 +263,8 @@ func (self *harnessAskedChild) completion(ctx context.Context, completion *harne
 		if stop == "" || stop == HarnessStopEnded {
 			stop = HarnessStopError
 		}
-		completion = &harnessChildCompletion{Agent: child.id, Run: child.run.Id(), Ended: true, Marks: marks, Tainted: child.run.Tainted(),
+		tainted := child.run.Tainted()
+		completion = &harnessChildCompletion{Agent: child.id, Run: child.run.Id(), Ended: true, Marks: marks, Tainted: &tainted,
 			Open: child.leavesActs()}
 	}
 	progress := self.watch.progress()

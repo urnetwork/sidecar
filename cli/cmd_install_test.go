@@ -1120,6 +1120,20 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	if err != nil || *again != *pair {
 		t.Errorf("the re-install changed the pair: %v", err)
 	}
+
+	// the pair stays while a harness uses it, and goes with the last one
+	for _, step := range []struct {
+		harness string
+		kept    bool
+	}{{"codex", true}, {"claude", false}} {
+		cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41299, "y")
+		if code := cli.main(context.Background(), []string{"ur", "uninstall", step.harness}); code != urExitOk {
+			t.Fatalf("uninstall %s: exit %d:\n%s", step.harness, code, tty.written.String())
+		}
+		if _, err := os.Lstat(mcp.HarnessTelemetryPath(state)); (err == nil) != step.kept {
+			t.Errorf("after the uninstall of %s the pair is there: %v", step.harness, err)
+		}
+	}
 }
 
 // Grok Build's Cursor setup documents no exporter, so its install says so and draws no pair; a project install takes no

@@ -34,6 +34,7 @@ const (
 // none, asks for the action once more and says whether it went on, which ends the wait with urApproveWentOn.
 func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id, again func() bool) string {
 	networks := urApproveNetworks(ctx, cli)
+	place := urApproveSomewhere
 	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
 	defer cancel()
 	for {
@@ -48,11 +49,15 @@ func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id, agai
 			if (item.Channel == "unlock" || item.Channel == "presence" && !item.KeyMissing) && slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove) {
 				return urApproveOnThisComputer
 			}
-			return urApproveElsewhere
+			if !item.AwaitsDisclosure || item.KeyMissing {
+				return urApproveElsewhere
+			}
+			// this computer takes an approval once the line that opens the request is here (urRequestToDecide)
+			place = urApproveElsewhere
 		}
 		select {
 		case <-waitCtx.Done():
-			return urApproveSomewhere
+			return place
 		case <-time.After(cli.settings.ApprovalSeenInterval):
 		}
 		if again != nil && again() {

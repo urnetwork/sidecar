@@ -37,19 +37,19 @@ func (self *TeamAccessRule) TextFields() (*AclPolicyRuleFields, error) {
 	return aclPolicyFieldsOfText([]byte(self.Text), self.Kind)
 }
 
-// The policy document that the next save starts from, byte for byte, with its config version, for a device that may save
+// The policy document that the next save starts from, byte for byte, and its config version, for a device that may save
 // one; ErrAclPolicyEditNoDocument where the network has none.
-func (self *Sidecar) AclPolicySource(ctx context.Context) ([]byte, uint64, error) {
-	_, _, tip, err := self.aclSaveContext(ctx, true)
+func (self *Sidecar) AclPolicySource(ctx context.Context) (*AclPolicyDocument, error) {
+	_, state, tip, err := self.aclSaveContext(ctx, true)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	source, err := tip.Head.ReadFile(ConfigHeadPolicyPath)
-	if err == nil && source == nil {
-		err = ErrAclPolicyEditNoDocument
-	}
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return source, tip.Version, nil
+	if source == nil {
+		return nil, ErrAclPolicyEditNoDocument
+	}
+	return &AclPolicyDocument{Source: string(source), Saved: true, ConfigVersion: state.Base().GetConfigVersion()}, nil
 }

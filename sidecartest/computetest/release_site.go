@@ -207,10 +207,31 @@ var fakeReleaseHeaderNames = []string{"Accept", "Accept-Encoding", "Connection",
 
 // Nil when no request since the first index of them names who asked: each a GET with User-Agent ur, no cookie, no query
 // and no other header, and none of names anywhere in it. A Referer is Go's own on a redirect, and must hold only the
-// release's address. curl's requests, for install.sh, carry curl's User-Agent and are for the caller to leave out.
+// release's address. A person's own curl says its own name (CheckFakeReleaseCurl), so its requests are for the caller to
+// leave out.
 func (self *FakeReleaseSite) CheckAnonymous(index int, names ...string) error {
+	return checkFakeReleaseRequests(self.RequestsSince(index), "ur", names)
+}
+
+// What curl calls itself where nobody told it otherwise: its name and its version.
+var fakeReleaseCurlPattern = regexp.MustCompile(`^curl/[0-9]+(\.[0-9]+)+$`)
+
+// Nil when requests are what one curl of a person's sent for a script of ur.io's, its own and those in the script: each
+// with the one name that curl calls itself, and otherwise held as CheckAnonymous holds ur's.
+func CheckFakeReleaseCurl(requests []*FakeFileRequest, names ...string) error {
+	if len(requests) == 0 {
+		return nil
+	}
+	agent := requests[0].Header.Get("User-Agent")
+	if !fakeReleaseCurlPattern.MatchString(agent) {
+		return fmt.Errorf("%w: %s: User-Agent %q is not curl's own", ErrFakeReleaseNamesSomeone, requests[0].Address(), agent)
+	}
+	return checkFakeReleaseRequests(requests, agent, names)
+}
+
+func checkFakeReleaseRequests(requests []*FakeFileRequest, wantAgent string, names []string) error {
 	problems := []error{}
-	for _, request := range self.RequestsSince(index) {
+	for _, request := range requests {
 		problem := func(format string, args ...any) {
 			problems = append(problems, fmt.Errorf("%w: %s %s: %s", ErrFakeReleaseNamesSomeone, request.Method, request.Address(), fmt.Sprintf(format, args...)))
 		}
@@ -220,7 +241,7 @@ func (self *FakeReleaseSite) CheckAnonymous(index int, names ...string) error {
 		if request.RawQuery != "" {
 			problem("a query, %q", request.RawQuery)
 		}
-		if agent := request.Header.Get("User-Agent"); agent != "ur" {
+		if agent := request.Header.Get("User-Agent"); agent != wantAgent {
 			problem("User-Agent %q", agent)
 		}
 		for header, values := range request.Header {

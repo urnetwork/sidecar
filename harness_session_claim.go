@@ -131,6 +131,8 @@ type sessionClaimVault struct {
 	// Only a verified external session uses the attached namespace. The
 	// binding is rechecked independently of this vault's own authority.
 	attached func(context.Context) bool
+	// The runs that the store was told nothing of: a claim is the first word of one (record_untold.go).
+	untold *recordUntoldRuns
 }
 
 // Never let an adapter collide with a native run having the same 16 bytes.
@@ -157,7 +159,7 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	device := record.writer.sidecarId
 	vault := &sessionClaimVault{
 		repo: client.Repo(vaultId), device: device, enrollment: enrollment,
-		swapped: client.http.endpointSwapped(), holderMoved: client.holderChanged,
+		swapped: client.http.endpointSwapped(), holderMoved: client.holderChanged, untold: record.writer.untold,
 		admitted: func(write bool) bool {
 			if self.recordEnrollment() != enrollment || self.EvsClient() != client {
 				return false
@@ -337,6 +339,9 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	}
 	if !attached {
 		return 0, ErrSessionClaimUnavailable
+	}
+	if err := self.untold.tell(claim.RunId); err != nil {
+		return 0, &sessionClaimError{cause: err}
 	}
 	return self.put(ctx, self.path(claim.RunId), data, &version)
 }

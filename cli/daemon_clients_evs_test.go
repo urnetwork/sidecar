@@ -954,29 +954,35 @@ func joinTestDaemonSecondDevice(t *testing.T, plainMember bool) *testDaemonJoine
 	}
 	standing(first)
 
-	memberId := ownerMemberId
-	if plainMember {
-		memberId = sidecar.NewId()
-		if _, err := engines.PostStatement(ctx, first, bridge.SignedType_SIGNED_MEMBER_ADMIT, func(header *bridge.StatementHeader) proto.Message {
-			return &protocol.MemberAdmit{Header: header, MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}
-		}); err != nil {
-			t.Fatalf("the second person's admission: %v", err)
-		}
-	}
 	second := host("second", &sidecar.SidecarEnrollAnchor{GenesisSha256: result.Bootstrap.GenesisChain[:]})
 	identity := second.Identity()
-	pin, err := engines.PostStatement(ctx, first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
-		return &protocol.SidecarAdmit{
-			Header:            header,
-			NetworkId:         networkId.Bytes(),
-			SidecarId:         identity.SidecarId.Bytes(),
-			IdentityPublicKey: identity.IdentityPublicKey,
-			IdentityAlg:       "mldsa65-ed25519",
-			MemberId:          memberId.Bytes(),
+	var pin *bridge.AuthPin
+	if plainMember {
+		// the other person comes by an invite, which alone lets a member's first device in (DESIGN §8.5)
+		if err := testLetFirstDeviceIn(ctx, net, first, second, sidecar.NewId()); err != nil {
+			t.Fatalf("the second person's admission: %v", err)
 		}
-	})
-	if err != nil {
-		t.Fatalf("the second device's admission: %v", err)
+		if err := engines.Sync(ctx, networkId); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.ConfigFollower().Client().CatchUp(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pin = first.ConfigFollower().Client().Pin()
+	} else {
+		pin, err = engines.PostStatement(ctx, first, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
+			return &protocol.SidecarAdmit{
+				Header:            header,
+				NetworkId:         networkId.Bytes(),
+				SidecarId:         identity.SidecarId.Bytes(),
+				IdentityPublicKey: identity.IdentityPublicKey,
+				IdentityAlg:       "mldsa65-ed25519",
+				MemberId:          ownerMemberId.Bytes(),
+			}
+		})
+		if err != nil {
+			t.Fatalf("the second device's admission: %v", err)
+		}
 	}
 	if startUrConfigFollower(second, sidecar.NewNoopLogger()) == nil {
 		t.Fatal("no follower started on the second device")

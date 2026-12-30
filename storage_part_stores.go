@@ -8,6 +8,8 @@
 //	          opened it under the same id, of which this one's record says nothing. It is freed at its source. One whose
 //	          copy was proven and that has gone on from there is asked for in the store that is in use now, and is freed
 //	          once it is open there. As long as nobody says that, it stays closed at its source, which has it whole
+//	by        where another device opened it, the store that closed the repo has every row of the copy as proven. A run
+//	          that finds the repo open compares it to the end itself, and frees it at its source
 //	back      every other repo opens at its source again. "Moved" at the other store alone frees nothing: it may be from an
 //	          earlier stay there, or from the copy that was given up
 //	silent    a store that never answers again keeps no repo closed whose copy wasn't proven, since no store opened that one.
@@ -179,18 +181,21 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 	if ctx.Err() != nil {
 		return givenUp
 	}
-	verified, there := repo.Step == SidecarMigrationStepVerified, storagePartAbsent
-	// "busy" is the store's own answer about the repo, as of one that is open there
-	silent := errors.Is(givenUp, ErrStorageStoreUnreachable) ||
-		StoreUnanswered(givenUp) && !IsEvsRefusal(givenUp, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	// busy is that store's word, and no silence: it has no copy hidden under this id, or was held up over it
+	busy := IsEvsRefusal(givenUp, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	verified, silent := repo.Step == SidecarMigrationStepVerified, errors.Is(givenUp, ErrStorageStoreUnreachable) || !busy && StoreUnanswered(givenUp)
 	if !silent {
-		if there, _, err = storagePartStandingAt(ctx, stores.To, repo.RepoId); err != nil {
+		there, _, err := storagePartStandingAt(ctx, stores.To, repo.RepoId)
+		if err != nil {
 			return errors.Join(givenUp, err)
 		}
+		verified = verified || storagePartProven(object, part.MigrationId)
 		switch {
 		case there == storagePartOpen:
 			// before what the record says, since a repo never opens at its source beside that
 			return free()
+		case busy && there == storagePartArriving:
+			// as after a silence: that copy may be this part's own
 		case !verified:
 			return open()
 		case there != storagePartClosed && there != storagePartGone:
@@ -207,6 +212,35 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 		return open()
 	}
 	return errors.Join(errStoragePartUnsaid, givenUp)
+}
+
+// Whether the store that closed the repo for the move migrationId has taken every row of its copy as proven, by whichever
+// device of the person's that went on with it under the id.
+func storagePartProven(object *protocol.EvsRepoObject, migrationId Id) bool {
+	proof := object.GetMoveProof()
+	return proof.GetWhole() && bytes.Equal(proof.GetMigrationId(), migrationId.Bytes())
+}
+
+// The step to verified of a repo that its store refuses as placed: nil where another device of the person's opened it there
+// in this same move, after which only its source is left to free. The repo is compared and proven as this device's own
+// copy would be, whatever that store has taken since. Any other repo that stands there ends the part with refused.
+func (self *storageMigrationRun) partOpened(ctx context.Context, repo *SidecarMigrationRepo, refused error) error {
+	there, _, err := storagePartStandingAt(ctx, self.destination, repo.RepoId)
+	if err != nil {
+		return err
+	}
+	if there != storagePartOpen {
+		return refused
+	}
+	key, err := self.prove(ctx, repo.RepoId)
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		return errors.Join(refused, fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key))
+	}
+	self.home().repo(repo.RepoId).Proven = true
+	return self.homeForget(repo.RepoId)
 }
 
 // No store says that it has the repo open whose copy was proven, or the one in use has it by another device's part: it stays

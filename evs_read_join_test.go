@@ -349,6 +349,51 @@ func TestEvsContentThatAnotherReadPassesAsksForNoImport(t *testing.T) {
 	evsTestRequireReads(t, "content that another read passed", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
 }
 
+// A read whose answer another read of the device overtook, pinning a newer head while it was on its way, asks evs for
+// nothing besides: its head is not below the pin it was asked at, so there is no import to explain it. It asked once a
+// repo, and waited for the answer. The next head below the pin that a read asked at is still asked about.
+func TestEvsAnAnswerOvertakenOnItsWayAsksForNoImport(t *testing.T) {
+	world, reader, counts := newEvsTestSharedWorld(t, evsTestContent("before the pushes", 100*1024))
+	repo := reader.client.Repo(world.repoId)
+	overtaken, newest := evsTestContent("overtaken", 100*1024), evsTestContent("newest", 100*1024)
+	notice := func(content []byte) uint64 {
+		version := world.push(&evsTestChange{path: "docs/plan.md", content: content, segment: true})
+		reader.client.ReceiveHint(world.repoId, version, evsTestHeadChanged(t, world.refId, version))
+		return version
+	}
+	entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+	before := world.snapshot()
+	notice(overtaken)
+	earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+	<-entered
+	version := notice(newest)
+	if content, _, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"}); err != nil || !bytes.Equal(content, newest) {
+		t.Fatalf("the later read: %d bytes, %v", len(content), err)
+	}
+	if pin, held, err := reader.client.pins.Pin(world.repoId, world.refId); err != nil || !held || pin.Version != version {
+		t.Fatalf("the pin while the earlier answer is held: %+v %t %v", pin, held, err)
+	}
+	release()
+	if read := <-earlier; read.err != nil || !bytes.Equal(read.content, overtaken) {
+		t.Errorf("the earlier read: %d bytes, %v", len(read.content), read.err)
+	}
+	evsTestRequireReads(t, "an answer overtaken on its way", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
+	if reader.client.pins.importAsked(world.repoId) {
+		t.Error("the repo counts as asked about, so a head that falls below its pin later would not be")
+	}
+	if alarms := reader.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+
+	world.restore(before)
+	if _, _, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"}); !errors.Is(err, ErrEvsHeadForked) {
+		t.Errorf("a store gone back below the pin: %v", err)
+	}
+	if asked := counts.count(evsTestReadsHead); asked != 1 || !reader.client.pins.importAsked(world.repoId) {
+		t.Errorf("a head below the pin asked at: %d asks for an import", asked)
+	}
+}
+
 // §32.4: a read that asks for what evs holds from now on joins nothing begun before it, another such read or one a
 // notice woke included, so it sees a push another device made meanwhile.
 func TestEvsAFreshReadJoinsNothing(t *testing.T) {

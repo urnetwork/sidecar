@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The current choices, accessible only while the device has owner consent.
@@ -38,6 +40,78 @@ func (self *mailBlockBook) covered(now time.Time) map[string]bool {
 // The last 60 days of received mail and the correspondents protected by sent copies.
 func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mailBlockMessage, map[string]bool, string, error) {
 	return self.scanMailMessages(ctx, only, false)
+}
+
+// One mail a scan reads the original of, with what its list says of it.
+type mailBlockScanned struct {
+	entry   *MailViewEntry
+	message *MailInboxMessage
+	ref     MailMessageRef
+	at      time.Time
+	sent    bool
+	// outside the batch's folders or its window, asked for by its id
+	direct bool
+}
+
+// The originals a scan reads. The small ones of a page come in one read, since what a mail's read brings beside the
+// mail, every push after its last read, is the same for them all and counts as the person's transfer. One the read
+// leaves out is read by itself, which gives its content or its error. Not for concurrent use.
+type mailBlockOriginals struct {
+	store        mailStore
+	maxByteCount int64
+	// nil for a store that reads each by itself
+	together mailTogether
+	// what was read ahead and not taken yet, by its path
+	ahead map[string]*Blob
+}
+
+// The reader of store's originals, which the caller closes.
+func newMailBlockOriginals(store mailStore, maxByteCount int64) *mailBlockOriginals {
+	originals := &mailBlockOriginals{store: store, maxByteCount: maxByteCount, ahead: map[string]*Blob{}}
+	if joint, ok := store.(mailStoreTogether); ok {
+		originals.together = joint.together()
+	}
+	return originals
+}
+
+// Reads ahead what one read gives of the files at paths.
+func (self *mailBlockOriginals) ask(ctx context.Context, paths []string) {
+	if self.together == nil || len(paths) < 2 {
+		return
+	}
+	for index, blob := range self.together.read(ctx, paths, self.maxByteCount) {
+		if blob != nil {
+			self.ahead[paths[index]] = blob
+		}
+	}
+}
+
+// The file at path, which the caller closes.
+func (self *mailBlockOriginals) take(ctx context.Context, path string) (*Blob, error) {
+	if blob := self.ahead[path]; blob != nil {
+		delete(self.ahead, path)
+		return blob, nil
+	}
+	blob, _, err := self.store.ReadBlob(ctx, path, self.maxByteCount)
+	return blob, err
+}
+
+// Lets go of what was not taken.
+func (self *mailBlockOriginals) close() {
+	for _, blob := range self.ahead {
+		blob.Close()
+	}
+	if self.together != nil {
+		self.together.close()
+	}
+}
+
+// Whom a sent copy went to, as its index entry keeps them; false where the entry may lack one of them.
+func mailBlockSentTo(entry *protocol.IndexEntry) ([]uint64, bool) {
+	keys := entry.GetSentTo()
+	// a received mail's entry says nothing of whom the person wrote to
+	received := entry.GetTlsLabel() != protocol.MailTlsLabel_MAIL_TLS_LABEL_UNSPECIFIED
+	return keys, !received && 0 < len(keys) && len(keys) < mailIndexSentToMaxCount
 }
 
 // scanBlockMessages, over the archive and the trash too where everywhere asks it: a rule leaves alone what the person
@@ -81,9 +155,12 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 			protected[address] = true
 		}
 	}
+	// whom the sent copies name, as their index entries keep an address
+	wroteTo := map[uint64]bool{}
 	var messages []*mailBlockMessage
 	selected := ""
-	store := parts.store(mailbox)
+	originals := newMailBlockOriginals(parts.store(mailbox), int64(self.settings.ReadMaxByteCount))
+	defer originals.close()
 	folders := []MailFolder{MailFolderSent, MailFolderInbox, MailFolderSpam}
 	if only != (Id{}) || everywhere {
 		folders = append(folders, MailFolderArchive, MailFolderTrash)
@@ -93,13 +170,15 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 		if outsideFolder && selected != "" {
 			break
 		}
-		args := &MailListArgs{Folder: folder}
+		// a page's originals are one read
+		args := &MailListArgs{Folder: folder, Limit: DefaultEvsFormatSettings().ReadMaxPathCount}
 		for {
 			page, err := view.List(ctx, args)
 			if err != nil {
 				return nil, nil, "", err
 			}
 			older := false
+			scanned, paths := []*mailBlockScanned{}, []string{}
 			for _, entry := range page.Entries {
 				if entry.Waiting || entry.RepoId != mailbox || entry.Entry == nil {
 					continue
@@ -123,23 +202,36 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 						continue
 					}
 				}
+				if sent {
+					if keys, whole := mailBlockSentTo(entry.Entry); whole {
+						for _, key := range keys {
+							wroteTo[key] = true
+						}
+						continue
+					}
+				}
 				ref, err := ParseMailMessageRef(message.Id)
 				if err != nil {
 					return nil, nil, "", err
 				}
-				blob, _, err := store.ReadBlob(ctx, MailMessagePath(ref.Month, ref.Id), int64(self.settings.ReadMaxByteCount))
+				scanned = append(scanned, &mailBlockScanned{entry: entry, message: message, ref: ref, at: at, sent: sent, direct: direct})
+				paths = append(paths, MailMessagePath(ref.Month, ref.Id))
+			}
+			originals.ask(ctx, paths)
+			for index, one := range scanned {
+				blob, err := originals.take(ctx, paths[index])
 				if err != nil {
 					return nil, nil, "", err
 				}
-				item, header, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), blob, entry, message)
+				item, header, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), blob, one.entry, one.message)
 				blob.Close()
 				if err != nil {
-					if errors.Is(err, ErrMailUnsubscribeHeader) && !sent {
+					if errors.Is(err, ErrMailUnsubscribeHeader) && !one.sent {
 						continue
 					}
 					return nil, nil, "", err
 				}
-				if sent {
+				if one.sent {
 					for _, name := range []string{"To", "Cc", "Bcc"} {
 						for _, value := range header.Values(name) {
 							addresses, _ := mail.ParseAddressList(value)
@@ -155,15 +247,15 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 					continue
 				}
 				address, _ := mailBlockAddress(item.address)
-				item.received = at
-				if direct {
+				item.received = one.at
+				if one.direct {
 					item.direct = true
 					item.target = ""
-					return []*mailBlockMessage{item}, own, message.Id, nil
+					return []*mailBlockMessage{item}, own, one.message.Id, nil
 				}
-				item.protected = item.protected || protected[address] || message.Trust == "member"
-				if ref.Id == only {
-					selected = message.Id
+				item.protected = item.protected || protected[address] || wroteTo[mailSentToKey(address)] || one.message.Trust == "member"
+				if one.ref.Id == only {
+					selected = one.message.Id
 				}
 				messages = append(messages, item)
 			}

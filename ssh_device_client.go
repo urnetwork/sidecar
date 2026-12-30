@@ -117,51 +117,12 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 		user, grant.login = command.user, command.user
 	}
-	var hostKey ssh.PublicKey
-	config := &ssh.ClientConfig{
-		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
-		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			// Judge the key under the newest configuration this device was told of.
-			if enclave != nil && verifier == nil {
-				return ErrSshDeviceKeyRefused
-			}
-			if err := self.checkFollowed(ctx, func() error {
-				if enclave == nil {
-					return self.registry.VerifyDeviceHostKey(deviceId, key)
-				}
-				if !enclave.matchesKey(self.registry, deviceId, key) {
-					return errSshEnclaveHostKey
-				}
-				return nil
-			}); err != nil {
-				return err
-			}
-			hostKey = key
-			return nil
-		},
-	}
-	client, channels, requests, err := ssh.NewClientConn(conn, "device:"+deviceId.String(), config)
+	client, err := self.login(ctx, conn, user, grant, verifier)
 	if err != nil {
-		return nil, err
-	}
-	grant.targetKey = hostKey
-	if err := grant.verifyFollowed(ctx); err != nil {
 		return nil, err
 	}
 	if len(grant.requested) != 0 && (origin == nil || origin.Kind != HarnessOriginPerson || sessionId != (Id{})) {
 		return nil, ErrHarnessRpcRefused
-	}
-	go ssh.DiscardRequests(requests)
-	go func() {
-		for channel := range channels {
-			channel.Reject(ssh.Prohibited, "a device accepts no reverse channels")
-		}
-	}()
-	if enclave != nil {
-		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verifyFollowed(ctx) != nil {
-			return nil, ErrEnclaveEvidenceInvalid
-		}
 	}
 	channel, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
@@ -170,27 +131,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if command == nil {
 		go ssh.DiscardRequests(requests)
 	}
-	binding := &HarnessAttachOriginArgs{
-		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: deviceId, ExchangeHash: client.SessionID(),
-		Mode: HarnessAttachModeCarried, Origin: origin,
-	}
-	if enclave != nil {
-		binding.DeviceSidecarId, binding.EnclaveId, binding.Incarnation = Id{}, enclave.id, enclave.incarnation
-	}
-	statement, err := NewHarnessAttachOrigin(binding)
+	binding, err := self.bindOrigin(channel, client.SessionID(), grant, origin, sign)
 	if err != nil {
 		return nil, err
-	}
-	signed, err := sign(statement)
-	if err != nil {
-		return nil, err
-	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
-	if err != nil {
-		return nil, err
-	}
-	if accepted, err := channel.SendRequest(enclaveStreamOrigin(enclave != nil), true, body); err != nil || !accepted {
-		return nil, ErrHarnessAttachOriginRefused
 	}
 	if probe {
 		return nil, grant.verifyFollowed(ctx)
@@ -199,12 +142,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		if !command.allowed(ctx, deviceId, sessionId, origin, probe) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessRpcRefused
 		}
-		link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant,
-			header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin}}
-		if enclave != nil {
-			link.receive = &enclaveStreamReader{source: channel}
-		}
-		return nil, command.serve(link, requests, binding, sign)
+		return nil, command.serve(self.commandLink(client.SessionID(), channel, conn, stop, grant, origin), requests, binding, sign)
 	}
 	rpcCommand := "ur harness rpc --manage"
 	_, hostsOnly := ctx.Value(sshSchedulerTarget{}).(Id)
@@ -275,8 +213,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}
 	keep = true
-	// ctx lasts as long as the link. A configuration on its way is waited for: the act that this link waits for the answer
-	// of may have made it, as the first agent on the other device does
+	// a check that meets a configuration on its way waits for it, as the peer's does: a launch over this link makes one
 	link.recheck(self.registry.client.clock, interval, func() bool { return grant.verifyFollowed(ctx) == nil })
 	args := link.sessionArgs(grant)
 	if hostsOnly {
@@ -290,4 +227,92 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}
 	return args, nil
+}
+
+// Signs in over conn as user, once the peer proved the key that the configuration has for grant's target, and has an
+// enclave prove where evidence binds a session (challenge). It takes no channel from the peer. The caller closes conn.
+func (self *sshDeviceIdentity) login(ctx context.Context, conn net.Conn, user string, grant *sshDeviceGrant, verifier *EnclaveVerifier) (ssh.Conn, error) {
+	deviceId, enclave := grant.target, grant.enclave
+	var hostKey ssh.PublicKey
+	config := &ssh.ClientConfig{
+		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			// Judge the key under the newest configuration this device was told of.
+			if enclave != nil && verifier == nil {
+				return ErrSshDeviceKeyRefused
+			}
+			if err := self.checkFollowed(ctx, func() error {
+				if enclave == nil {
+					return self.registry.VerifyDeviceHostKey(deviceId, key)
+				}
+				if !enclave.matchesKey(self.registry, deviceId, key) {
+					return errSshEnclaveHostKey
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			hostKey = key
+			return nil
+		},
+	}
+	client, channels, requests, err := ssh.NewClientConn(conn, "device:"+deviceId.String(), config)
+	if err != nil {
+		return nil, err
+	}
+	grant.targetKey = hostKey
+	if err := grant.verifyFollowed(ctx); err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(requests)
+	go func() {
+		for channel := range channels {
+			channel.Reject(ssh.Prohibited, "a device accepts no reverse channels")
+		}
+	}()
+	if enclave != nil {
+		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verifyFollowed(ctx) != nil {
+			return nil, ErrEnclaveEvidenceInvalid
+		}
+	}
+	return client, nil
+}
+
+// Has the peer accept origin's signed statement on channel, bound to the connection and to grant's target.
+func (self *sshDeviceIdentity) bindOrigin(channel ssh.Channel, exchange []byte, grant *sshDeviceGrant, origin *HarnessOrigin,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (*HarnessAttachOriginArgs, error) {
+	binding := &HarnessAttachOriginArgs{
+		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: grant.target, ExchangeHash: exchange,
+		Mode: HarnessAttachModeCarried, Origin: origin,
+	}
+	if grant.enclave != nil {
+		binding.DeviceSidecarId, binding.EnclaveId, binding.Incarnation = Id{}, grant.enclave.id, grant.enclave.incarnation
+	}
+	statement, err := NewHarnessAttachOrigin(binding)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := sign(statement)
+	if err != nil {
+		return nil, err
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+	if err != nil {
+		return nil, err
+	}
+	if accepted, err := channel.SendRequest(enclaveStreamOrigin(grant.enclave != nil), true, body); err != nil || !accepted {
+		return nil, ErrHarnessAttachOriginRefused
+	}
+	return binding, nil
+}
+
+// The link of one command on channel. Its close ends conn unless the link is beside others.
+func (self *sshDeviceIdentity) commandLink(exchange []byte, channel ssh.Channel, conn net.Conn, stop func() bool, grant *sshDeviceGrant, origin *HarnessOrigin) *sshDeviceLink {
+	link := &sshDeviceLink{exchange: append([]byte(nil), exchange...), channel: channel, conn: conn, stop: stop, idle: self.settings.SessionIdleTimeout, grant: grant,
+		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin}}
+	if grant.enclave != nil {
+		link.receive = &enclaveStreamReader{source: channel}
+	}
+	return link
 }

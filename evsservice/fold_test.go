@@ -1066,8 +1066,9 @@ func TestADirectoryAtItsBoundFromRealSealedNamesFoldsWhole(t *testing.T) {
 	}
 	// a child removed and another added in one delta: still whole, folded and not
 	replacement := sealedRow("child-new.txt")
-	// sealed under a later generation than the epoch's, whose number a fold keeps
-	replacement.Generation = 7
+	// sealed under its push's generation, a later one than the epoch's, whose number a fold keeps
+	world.generation = 7
+	replacement.Generation = world.generation
 	pushDelta(2, 3, []*protocol.EvsName{replacement}, [][]byte{halves[0][0].GetToken()})
 	if listing := world.listing(directory); len(listing.Names) != 3584 {
 		t.Fatalf("with the window's delta: %d names", len(listing.Names))

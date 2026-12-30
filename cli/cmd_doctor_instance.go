@@ -470,8 +470,8 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
 			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
-	for _, advice := range status.CredentialStoreAdvice {
-		findings = append(findings, urDoctorFailure(advice))
+	for _, store := range status.CredentialStores {
+		findings = append(findings, urDoctorFailure(store.Advice))
 	}
 	return findings
 }

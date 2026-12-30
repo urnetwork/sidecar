@@ -567,6 +567,14 @@ func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
 	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
 		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
 	}
+	// a store's plan names the sidecar that reported it and its device, and what it renews as
+	reporter, store := NewId(), *original
+	store.Current = ComputePeriod{Tier: "mini", State: "active", Market: "app_store", StartMs: 1, EndMs: 2, StoreSidecarId: &reporter, StoreDevice: "an iPhone",
+		NextTier: "pro", NextStartMs: 2}
+	body, err = json.Marshal(&DaemonComputeCheckoutParams{Network: network, Review: &store, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}})
+	if err != nil || !daemonComputeCheckoutValid(body) {
+		t.Fatalf("the review of a store's plan does not read: %s, %v", body, err)
+	}
 }
 
 // An app paired with this daemon changes a plan that a store sold: the review it sends back names the device whose app

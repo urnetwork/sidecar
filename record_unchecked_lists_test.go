@@ -590,6 +590,19 @@ func TestSessionContinueStartsOnlyFromACheckedNode(t *testing.T) {
 			}
 		}
 		refused(older, "no node before it was")
+		// the run's page says once by whom, and which nodes, where nobody had checked it
+		page, err := world.fresh.open().SessionReader().Page(t.Context(), &sidecar.SessionPageArgs{RunId: source.run.RunId, NodeCount: 16})
+		if err != nil || len(page.Nodes) == 0 {
+			t.Fatalf("removed first %t: the page %+v, %v", removedFirst, page, err)
+		}
+		if removedFirst != (page.UncheckedFrom != nil && *page.UncheckedFrom == world.phone.sidecarId) || removedFirst != (0 < page.UncheckedCount) {
+			t.Errorf("removed first %t: the page names %v for %d nodes", removedFirst, page.UncheckedFrom, page.UncheckedCount)
+		}
+		for _, node := range page.Nodes {
+			if node.Unchecked != removedFirst || node.HiddenBy != nil {
+				t.Errorf("removed first %t: node %+v", removedFirst, node)
+			}
+		}
 		if removedFirst {
 			refused("", "no node before it was")
 			if plan, err := plan(world.laptop, ""); err != nil || plan.NodeId != source.nodes[tip].journaled.NodeId {

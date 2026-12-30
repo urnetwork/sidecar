@@ -713,7 +713,10 @@ type harnessDrivenTestInbox struct {
 	stateLock sync.Mutex
 	waiting   []*harnessInboxMessage
 	count     int
+	taken     []string
 }
+
+var _ harnessInbox = (*harnessDrivenTestInbox)(nil)
 
 // Has a message wait.
 func (self *harnessDrivenTestInbox) wait(message *harnessInboxMessage) *harnessInboxMessage {
@@ -725,9 +728,22 @@ func (self *harnessDrivenTestInbox) wait(message *harnessInboxMessage) *harnessI
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.waiting = slices.DeleteFunc(self.waiting, func(waiting *harnessInboxMessage) bool { return waiting.key == message.key })
+		self.taken = append(self.taken, message.text)
 	}
 	self.waiting = append(self.waiting, message)
 	return message
+}
+
+// Leaves a message for the agent.
+func (self *harnessDrivenTestInbox) put(text string, untrusted bool, sender string) *harnessInboxMessage {
+	return self.wait(&harnessInboxMessage{text: text, untrusted: untrusted, sender: sender})
+}
+
+// The texts that were taken, in their order.
+func (self *harnessDrivenTestInbox) read() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.taken)
 }
 
 // See harnessInbox: each time in new words for the same message, as the product's own makes them.
@@ -769,8 +785,8 @@ func TestHarnessDrivenHearsItsInbox(t *testing.T) {
 		if got := world.program.Messages(); len(got) != 2 || got[1] != want {
 			t.Fatalf("%s: the harness was sent %q, want %q last", name, got, want)
 		}
-		if waiting := inbox.next(nil); len(waiting) != 0 {
-			t.Fatalf("%s: %d messages wait after the turn that read them", name, len(waiting))
+		if waiting, taken := inbox.next(nil), inbox.read(); len(waiting) != 0 || !slices.Equal(taken, []string{tainted.text, noticed.text}) {
+			t.Fatalf("%s: %d messages wait after the turn that read them, which took %q", name, len(waiting), taken)
 		}
 		record := world.record(t)
 		for _, line := range []string{"user: What is new?", "user: " + tainted.text + " (untrusted)", "user: " + noticed.text} {
@@ -786,6 +802,23 @@ func TestHarnessDrivenHearsItsInbox(t *testing.T) {
 		world.settled(t, HarnessStopEnded)
 		if got := world.program.Messages(); len(got) != 3 || got[2] != own.text || len(inbox.next(nil)) != 0 {
 			t.Fatalf("%s: for the person's own message the harness was sent %q, and %d messages wait", name, got, len(inbox.next(nil)))
+		}
+
+		// one that they approved on its card starts a turn too, fenced after what the Harness says of it, once
+		approved := inbox.wait(&harnessInboxMessage{text: "Run the tests.", untrusted: true, sender: "scout", approved: true, note: agentsHarnessInboxApprovedNotice})
+		if !world.driven.agent.startInboxRun(approved, func() bool { return true }) {
+			t.Fatalf("%s: a prompt that the person approved started no turn", name)
+		}
+		world.settled(t, HarnessStopEnded)
+		world.say(t, "And then?")
+		world.settled(t, HarnessStopEnded)
+		want = approved.note + "\n\n" + HarnessUntrustedText("scout", approved.text)
+		if got := world.program.Messages(); len(got) != 5 || got[3] != want || got[4] != "And then?" || len(inbox.next(nil)) != 0 {
+			t.Fatalf("%s: for the approved prompt the harness was sent %q, want %q and then the person's words", name, got, want)
+		}
+		record = world.record(t)
+		if at := slices.Index(record, "user: "+approved.note); at < 0 || at+1 == len(record) || record[at+1] != "user: "+approved.text+" (untrusted)" {
+			t.Errorf("%s: the record doesn't have the approved prompt after its note: %q", name, record)
 		}
 	}
 }

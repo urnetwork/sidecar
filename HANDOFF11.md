@@ -18,14 +18,14 @@ Nothing has been pushed anywhere. All work is local, on `sc/<track>` branches an
   - touch production hosts, secrets, real keys or certificates, or hold a key ceremony;
   - fabricate stand-in vault secrets (auth.yml, tls.yml, apple_roots.pem, pro.yml are environment-held);
   - use sleeps in tests (use barriers or fake clocks).
-- **Questions.** Ask open questions one at a time. Use `/mnt/data` for scratch files, never `/tmp`.
+- **Questions.** Ask open questions one at a time. Use the work disk for scratch files, never `/tmp`.
 
 ## 2. Layout
 
-- `/mnt/data/urnetwork/split1/`: everything.
+- The `split1` folder: everything.
   - `AGENT-RULES.md`: the rules every agent follows. Read it in full; it carries every decision that's in force.
   - `HANDBACK-NOTES.md`: a running log of every finding, decision, owner item and environment limit. It's the source for `SPLIT1-HANDOFF.md`.
-  - `ws/`: pinned checkouts of sidecar, server, sdk, warp, connect, build, xops, config and operator-core, plus `.stack/`, which holds the plan, briefs, questions and decisions.
+  - `ws/`: pinned checkouts of sidecar, server, sdk, warp, connect, build, xops, config and operator-core, plus the build's workspace folder, which holds the plan, briefs, questions and decisions.
   - `ws/.tracks/<track>/<repo>`: per-track worktrees on `sc/<track>`; the track's other repos are symlinks.
   - `mk-track.sh`: sets up a track's worktrees.
   - `land-track.sh <track>`: lands a track. It takes a lock (`land/lock`) and lands in every repo or none. It refuses STUB commits, a branch that doesn't contain the current `sidecar`, a dirty pinned checkout, or a track marked busy in `land/busy/`. Exit codes: 0 means landed, 2 refused, 3 `sidecar` moved (re-merge and retry).
@@ -66,7 +66,7 @@ The workflow results recorded these as "held", but only because the agents died.
 ## 4. How to resume
 
 1. **Check the environment first.**
-   - `/mnt/data` is 98% full (45 GB free). The per-track Go caches total about 1.2 TB, and several agents hit "no space left on device".
+   - the work disk is 98% full (45 GB free). The per-track Go caches total about 1.2 TB, and several agents hit "no space left on device".
    - Before resuming, free space: `go clean -cache` with `GOCACHE` set to each landed track's cache under `gocache/`. Those tracks are done, so their caches can go.
    - Then check that the pinned checkouts are clean and no hook is left as `reference-transaction.off`.
 2. **Restart the landing workflows.** They're idempotent. A track in the args file's `landed` list returns at once with no agent. For any other track that has already landed, the agent finds nothing to do: `land-track.sh` prints `NOTHING TO LAND` and exits 0. That still costs an agent run. Run `land/land-wf.js` four times, once per args file: `wf-sig.json`, `wf-storage.json`, `wf-third.json` and `wf-mail.json`. Each workflow runs up to 10 agents.
@@ -79,7 +79,7 @@ The workflow results recorded these as "held", but only because the agents died.
 4. **After the last track lands:**
    - Run every deferred gate and performance test once, on a quiet machine: `landcheck` per repo, check/'s `TestHygiene` with every leg, and the working-set and heap probes.
    - Fix what's real; label what's environment.
-   - Then write `SPLIT1-HANDOFF.md` from `HANDBACK-NOTES.md` and the workflow results: what landed at which commit, what's held and why, open owner items, environment limits and test results. Put it in `/mnt/data/urnetwork/split1/`, and commit it on the landed `sidecar` line of the sidecar repo (no push).
+   - Then write `SPLIT1-HANDOFF.md` from `HANDBACK-NOTES.md` and the workflow results: what landed at which commit, what's held and why, open owner items, environment limits and test results. Put it in the `split1` folder, and commit it on the landed `sidecar` line of the sidecar repo (no push).
 
 ## 5. Decisions in force
 

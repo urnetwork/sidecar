@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -586,6 +588,32 @@ func TestSafetyModesAnswersAutoOk(t *testing.T) {
 	world.core.InstallAuthority(nil)
 	if _, _, err := modes.Mode(ctx, memberId, SidecarActionFetchUnlistedUrl); err == nil {
 		t.Fatal("a read without the installed authority answered")
+	}
+}
+
+// TestSafetyModesReadsAgainOnAMovedConfig admits a device while a decision reads the person's settings, as another device
+// that makes a repo does: the read starts over under the new config and answers. One that moves on under every read asks.
+func TestSafetyModesReadsAgainOnAMovedConfig(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"approvals":{"mode":"auto"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+	modes, err := NewSafetyModes(world.core.safetyApprovalSettingsHere, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moves, moved := 1, 0
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		if moved < moves {
+			moved += 1
+			world.config.admitMemberDevice(fmt.Sprintf("device %d admitted during the read", moved))
+		}
+	}
+	memberId := world.config.owner.memberId
+	auto, acknowledged, err := modes.Mode(t.Context(), memberId, SidecarActionFetchUnlistedUrl)
+	if err != nil || !auto || !acknowledged || moved != 1 {
+		t.Fatalf("with one entry landed during the read the mode read %t, %t, %v, %d moved", auto, acknowledged, err, moved)
+	}
+	moves = math.MaxInt
+	if _, _, err := modes.Mode(t.Context(), memberId, SidecarActionFetchUnlistedUrl); !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("a config that moves on under every read answered %v", err)
 	}
 }
 

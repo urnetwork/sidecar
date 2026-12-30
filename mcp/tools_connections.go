@@ -127,11 +127,11 @@ func mcpServiceError(err error) error {
 	}
 	var refusal *sidecar.ServiceToolError
 	if errors.As(err, &refusal) {
-		code, retryable := mcpServiceErrorRetryable(refusal.Code)
 		if errors.Is(err, sidecar.ErrHumanInputNotHere) {
-			// this device can't ask the person: the agent reads which can, and sending it again here changes nothing
-			code, retryable = McpCodeUnavailable, false
+			// this device cannot ask the person: the agent reads which can, and sending it again here changes nothing
+			return NewMcpError(McpCodeUnavailable, refusal.Error(), false)
 		}
+		code, retryable := mcpServiceErrorRetryable(refusal.Code)
 		return NewMcpError(code, refusal.Error(), retryable)
 	}
 	switch {

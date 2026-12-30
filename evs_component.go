@@ -443,7 +443,7 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 // (evs_statement_poster.go), so nothing its components do unasked files a statement, but that file's upkeep, the
 // RepoCreate of an agent's registration (fileAgentRepo), those of a Team's directory and team record
 // (fileTeamRepoCreate), those of the repos an island starts with (fileLeftRepo), and this device's RepoAdmin of its
-// member's mailbox (fileMailboxAdmin) and vault (fileVaultAdmin).
+// member's mailbox and vault (fileMailboxAdmin, fileVaultAdmin).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -486,8 +486,8 @@ func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedTyp
 }
 
 // Files this device as an admin of its member's vault, as §11.12 has each consented device do once it holds the vault's
-// key, the same way: a daemon that stopped before it read its own statement on the log signs no second one when it
-// starts again.
+// key: as its mailbox's, so a device that starts again before it read its own row files no second one, and one whose row
+// was taken away meanwhile puts none back.
 func (self *Sidecar) fileVaultAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.vaultAdmin = true }, kind, body)
 }
@@ -545,7 +545,7 @@ func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct
 	}
 	mark(act)
 	if (act.mailboxAdmin || act.vaultAdmin) && evsRepoAdminRowRemoved(state.Repo(repoId), identity.SidecarId) {
-		return fmt.Errorf("%w: this device's row in its member's own repo was taken away", ErrSidecarActMode)
+		return fmt.Errorf("%w: this device's row in the repo was taken away", ErrSidecarActMode)
 	}
 	return runStatementAct(ctx, client, act, nil, kind, body)
 }
@@ -640,7 +640,6 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.runTeamRepos = self.runTeamRepos
 	args.runMovedAgain = self.runMovedAgain
 	args.fileMovedAdmin = self.fileMovedAdmin
-	args.fileVaultAdmin = self.fileVaultAdmin
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
 	args.QueueRepoName = func(repoId Id) string {

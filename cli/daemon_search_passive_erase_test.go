@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,19 +230,12 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		}
 		return copy
 	}
-	// passTime, nil for none, lets time pass while nothing comes
-	awaitChange := func(ref sidecar.Id, version uint64, pushId sidecar.Id, passTime func()) {
+	awaitChange := func(ref sidecar.Id, version uint64, pushId sidecar.Id) {
 		t.Helper()
 		wait, cancel := context.WithTimeout(ctx, urTestTimeout)
 		defer cancel()
-		var paused <-chan time.Time
 		for {
-			if passTime != nil {
-				paused = time.After(20 * time.Millisecond)
-			}
 			select {
-			case <-paused:
-				passTime()
 			case change := <-changes:
 				if change.RefId != ref || change.Version != version {
 					continue
@@ -284,8 +278,62 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		history.Versions[0].SignerSidecarId != writerId || history.Versions[0].PushId == (sidecar.Id{}) {
 		t.Fatalf("verifying the control note's committed push: %v", err)
 	}
-	awaitChange(writerRef, history.Versions[0].CommitVersion, history.Versions[0].PushId, nil)
+	awaitChange(writerRef, history.Versions[0].CommitVersion, history.Versions[0].PushId)
+	// The topic is the whole vault's, and the writer pushes the vault's search index in commits of its own beside the
+	// notes. Within the interval a hint of one waits for its end. All of them reach the reader here, so that from now
+	// on nothing but the erasure can move the topic.
+	if err := record.FlushIndex(ctx); err != nil {
+		t.Fatalf("pushing the notes' index files: %v", err)
+	}
+	if _, err := engines.SettledEvsPushSequence(ctx, vault); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(hintInterval)
+	awaitPassiveVault(t, ctx, "the hint of the vault's newest commit", func(ctx context.Context) (bool, error) {
+		sequence, err := engines.SettledEvsPushSequence(ctx, vault)
+		return err == nil && topicVersion() == sequence, err
+	})
 	controlHint := topicVersion()
+	// which refs of the vault a commit moved since, for a failure to say
+	heads := func() map[sidecar.Id]uint64 {
+		t.Helper()
+		listing, err := writerRepo.ListRefs(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions := map[sidecar.Id]uint64{}
+		for _, head := range listing.Refs {
+			refId, err := sidecar.IdFromBytes(head.GetRefId())
+			if err != nil {
+				t.Fatal(err)
+			}
+			versions[refId] = head.GetVersion()
+		}
+		return versions
+	}
+	controlHeads := heads()
+	moved := func() string {
+		t.Helper()
+		indexRef, err := writerRepo.RefIdOf(ctx, []byte("ur/index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[sidecar.Id]string{
+			writerRef: "the writer's log", sidecar.EvsErasureRefId(vault): "the erasures", indexRef: "the search index",
+		}
+		refs := []string{}
+		for refId, version := range heads() {
+			if version != controlHeads[refId] {
+				name := names[refId]
+				if name == "" {
+					name = refId.String()
+				}
+				refs = append(refs, fmt.Sprintf("%s from %d to %d", name, controlHeads[refId], version))
+			}
+		}
+		slices.Sort(refs)
+		return strings.Join(refs, ", ")
+	}
 	if controlHint <= initialHint {
 		t.Fatal("the ordinary control push did not advance the reader's actual hint topic")
 	}
@@ -305,6 +353,8 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		Query: "redshank", Scope: "repo", Repos: []string{vault.String()}, Ref: string(writerRefName), Verify: "local", WaitMs: &wait,
 	}
 	documents := map[string]*sidecar.RecordEntryCopy{targetText: targetCopy, controlText: controlCopy}
+	// a hit comes from the reader's own copy of the log until its background sync of the vault's index has ended, and
+	// from that index after it: either way it is the signed note that the copy above names
 	checkHit := func(hit *sidecar.SearchToolHit) string {
 		t.Helper()
 		if hit == nil {
@@ -315,7 +365,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		if copy == nil || hit.Network != networkId.String() || hit.RepoId != vault.String() || hit.Ref != writerRef.String() ||
 			hit.Version != copy.Version || hit.Doc.Type != "entry" || len(hit.Doc.Key) != 32 || hit.Kind != "note" ||
 			hit.Fields["writer"] != writerId.String() || hit.Match != "confirmed" || hit.Trust != "own" || hit.Stub ||
-			hit.Source != "content" || hit.Open == nil || hit.Open.Tool != "record_query" ||
+			(hit.Source != "content" && hit.Source != "index") || hit.Open == nil || hit.Open.Tool != "record_query" ||
 			hit.HitId == "" || hit.Open.Arguments["hit"] != hit.HitId {
 			t.Fatal("search did not return the expected authenticated record hit")
 		}
@@ -350,6 +400,10 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	probe, probeFirst := firstPage()
 	if open == probe || first != probeFirst {
 		t.Fatal("the two cursors do not hold equivalent independent searches")
+	}
+
+	if topicVersion() != controlHint {
+		t.Fatalf("the reader's topic advanced before the erasure began; moved: %s", moved())
 	}
 
 	eraseRef := sidecar.EvsErasureRefId(vault)
@@ -412,21 +466,8 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	}
 	live(target, targetText)
 	live(control, controlText)
-	// the writer's part of the search index follows what it wrote, by pushes of its own that move the reader's topic too:
-	// of these alone the reader may have heard since the control note
-	indexRef, err := writerRepo.RefIdOf(ctx, []byte("ur/index"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for isDrained := false; !isDrained; {
-		select {
-		case change := <-changes:
-			if change.RefId != indexRef {
-				t.Fatalf("the reader heard of ref %s version %d before the erasure's hint was released", change.RefId, change.Version)
-			}
-		default:
-			isDrained = true
-		}
+	if topicVersion() != controlHint {
+		t.Fatalf("the reader's topic advanced before the erasure's hint was released; moved: %s", moved())
 	}
 	// The cursor's one-hit internal page fills before it can report EOF. The
 	// normal wait lets this continuation collect the terminal empty page too.
@@ -439,26 +480,14 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatal("the control cursor did not retain the other original hit")
 	}
 	t.Log("the target erasure committed while both the cached body and control cursor remained live")
-	heldHint := topicVersion()
 	if err := barriers.Release(beforeHint); err != nil {
 		t.Fatal(err)
 	}
 
 	// The writer remains held before its later record publication. Observe
 	// the verified commit and cached removal without a fresh reader query.
-	// evs hints a repo once an interval, and the index's own pushes took this one's: the erasure's hint goes out at its end,
-	// or at the next one's behind an index's that waited. Far less passes than ends a cursor or begins a resync by itself.
-	const hintIntervalCount = 5
-	if idle := sidecar.DefaultSidecarSettings().Search.CursorTimeout; idle <= hintIntervalCount*hintInterval {
-		t.Fatalf("a cursor lasts %s, which the hint's wait may take", idle)
-	}
-	awaitChange(eraseRef, erase.Version, erase.PushId, func() {
-		if clock.Now().Sub(now) < hintIntervalCount*hintInterval {
-			clock.Advance(hintInterval)
-		}
-	})
-	now = clock.Now()
-	if topicVersion() <= heldHint {
+	awaitChange(eraseRef, erase.Version, erase.PushId)
+	if topicVersion() <= controlHint {
 		t.Fatal("the signed erasure did not advance the reader's actual hint topic")
 	}
 	awaitPassiveVault(t, ctx, "passive erasure in the record cache", func(context.Context) (bool, error) {

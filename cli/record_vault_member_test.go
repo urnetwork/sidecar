@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,8 @@ type testMemberVaultWorld struct {
 	// no limit
 	pace  int
 	limit time.Duration
+	// how long await waits between two looks where that is longer than its 5 ms, by which the clock then goes slower
+	pause time.Duration
 	// what the services tell the devices, which await hands on
 	hints *testMemberHints
 	// what the act that runs beside the clock still waits for
@@ -61,7 +64,13 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 // The network, and its first device, whose replica isn't open yet.
 func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	return newTestMemberVaultNetworkWithin(t, 5*urTestTimeout)
+}
+
+// newTestMemberVaultNetwork for a test that may take timeout.
+func newTestMemberVaultNetworkWithin(t *testing.T, timeout time.Duration) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
@@ -176,7 +185,7 @@ func (self *testMemberVaultWorld) await(what string, done func() (bool, string))
 		select {
 		case <-self.ctx.Done():
 			self.t.Fatalf("%s: %v; %s, %s ago", what, self.ctx.Err(), seen, time.Since(looked))
-		case <-time.After(step):
+		case <-time.After(max(step, self.pause)):
 		}
 	}
 }
@@ -476,6 +485,25 @@ func (self *testUrFollowWorld) handKey(holder *sidecar.Sidecar, other *sidecar.S
 // How many refs the vault has, through clients of the store opened for this alone; none while its maker is still placing it.
 func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultId sidecar.Id) int {
 	self.t.Helper()
+	return len(self.vaultRefs(running, vaultId))
+}
+
+// How often running wrote to the vault, as the store says. A device keeps all of its chats in the one stream it has
+// there, so a second chat brings no other ref.
+func (self *testMemberVaultWorld) vaultWrites(running *sidecar.Sidecar, vaultId sidecar.Id) uint64 {
+	self.t.Helper()
+	sidecarId, writes := running.Identity().SidecarId, uint64(0)
+	for _, ref := range self.vaultRefs(running, vaultId) {
+		if bytes.Equal(ref.GetOwnerSidecarId(), sidecarId.Bytes()) {
+			writes += ref.GetVersion()
+		}
+	}
+	return writes
+}
+
+// The heads of the vault's refs, as the store lists them to running.
+func (self *testMemberVaultWorld) vaultRefs(running *sidecar.Sidecar, vaultId sidecar.Id) []*protocol.EvsHeadSummary {
+	self.t.Helper()
 	store, err := running.OpenStorageMigrationStore(self.ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.anchor.GenesisSha256})
 	if err != nil {
 		self.t.Fatal(err)
@@ -491,12 +519,12 @@ func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultI
 	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
 	if sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
 		// its maker files it in the network's log before it places it, so for a moment the log names a vault its store doesn't have
-		return 0
+		return nil
 	}
 	if err != nil || !listing.All {
 		self.t.Fatalf("the vault's refs: %+v %v", listing, err)
 	}
-	return len(listing.Refs)
+	return listing.Refs
 }
 
 // Writes text into running's session journal, a chat's message.

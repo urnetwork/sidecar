@@ -32,13 +32,16 @@ type EnclaveRecorder struct {
 	Append func(draft *RecordDraft) ([]*RecordEntryRef, error)
 }
 
-// Use the device's bound writer, looked up for each entry: the launcher stands
-// before the device joined a network (DESIGN-COMPUTE 11.7), and has no record
-// until then. The typed body is a vault action, distinct from the record
-// projection's prose coordination entries.
+// Use the device's already bound writer. The typed body is a vault action,
+// distinct from the record projection's prose coordination entries. A device's source stands before it joins a network
+// (DESIGN-COMPUTE §11.7's "The device's source"), so each entry takes the record as it is filed: it is refused while the
+// device is in no network, and is the network's that the device is in by then.
 func (self *Sidecar) EnclaveRecorder(store *EnclaveSettingsStore) (*EnclaveRecorder, error) {
 	if store == nil {
 		return nil, ErrEnclaveSettingsUnavailable
+	}
+	if _, err := self.Record(); err != nil && !errors.Is(err, ErrSidecarStoreLocked) {
+		return nil, err
 	}
 	return &EnclaveRecorder{Store: store, Append: func(draft *RecordDraft) ([]*RecordEntryRef, error) {
 		record, err := self.Record()

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type testRemoteSubagents struct {
 	remote        *HarnessRemoteSession
 	launches      int
 	offlineErr    error
+	statusFails   atomic.Bool
 	authorizeLock sync.Mutex
 	actions       [][]byte
 	refusal       error
@@ -63,14 +65,9 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		instance, _, _ := enrolledInstance(t)
 		return newHarnessTestRunBudgets(t, instance, clock)
 	}
-	// both devices read the asking run's status before a child of it starts, so the asking one has its writer, on the same
-	// clock as its Harness
-	client, clock := cards.client(caller), newHarnessTestClock()
-	writer := newAgentStatusWriter(func() (*AgentsClient, error) { return client, nil }, client.settings, clock, nil, nil)
-	t.Cleanup(writer.Close)
-	self.left = newTestAgentsHarness(t, client, func(args *HarnessArgs) {
+	source, clock := cards.client(caller), newHarnessTestClock()
+	self.left = newTestAgentsHarness(t, source, func(args *HarnessArgs) {
 		args.Clock = clock
-		args.Skill.(*AgentsHarnessSkill).statusWriter = func() (*AgentStatusWriter, error) { return writer, nil }
 		args.Network = &harnessSidecarNetwork{sidecar: core}
 		self.budgets = budgets(args.Clock)
 		args.RunBudgets = self.budgets
@@ -78,6 +75,15 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	self.right = newTestAgentsHarness(t, cards.client(target), func(args *HarnessArgs) { args.RunBudgets = budgets(args.Clock) })
 	self.left.harness.reviewSettings = harnessTestSingleWorkerSettings
 	self.right.harness.reviewSettings = harnessTestSingleWorkerSettings
+	// both devices read the asking run in the status that this one writes, a minute apart by the clock that runs on below
+	writer := newAgentStatusWriter(func() (*AgentsClient, error) {
+		if self.statusFails.Load() {
+			return nil, ErrAgentReposOff
+		}
+		return source, nil
+	}, source.settings, self.left.harness.clock, nil, nil)
+	t.Cleanup(writer.Close)
+	self.left.harness.skill.(*AgentsHarnessSkill).statusWriter = func() (*AgentStatusWriter, error) { return writer, nil }
 	devices.server.target = self.right.harness
 	runId := NewId()
 	if err := self.left.runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "claude"}); err != nil {
@@ -224,13 +230,17 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	if billing := request.agentForBilling(); billing == nil || *billing != world.agentId {
 		t.Fatalf("the call bills %v", billing)
 	}
-	// it has the asking run's deadline, so the reminder of its first pass follows the task
+	// the task, fenced, and after it the Harness's own line on the deadline that the asking run gives its child
 	const reminder = "Deliver the first pass on its checks. Later work follows once it passes."
-	if len(request.Messages) < 2 || request.Messages[len(request.Messages)-1].Text() != reminder {
-		t.Fatalf("the run there is not reminded of its first pass: %d messages", len(request.Messages))
+	end := len(request.Messages)
+	if end < 2 {
+		t.Fatalf("the first call has %d messages", end)
 	}
-	if task := request.Messages[len(request.Messages)-2].Text(); !strings.HasPrefix(task, HarnessUntrustedBegin) || !strings.Contains(task, "summarize the release notes") {
+	if task := request.Messages[end-2].Text(); !strings.HasPrefix(task, HarnessUntrustedBegin) || !strings.Contains(task, "summarize the release notes") {
 		t.Fatalf("the task as the model reads it: %q", task)
+	}
+	if phase := request.Messages[end-1].Text(); phase != reminder {
+		t.Fatalf("after the task the model reads %q", phase)
 	}
 	file, err := world.right.runs.Get(subagent.RunId())
 	if err != nil {
@@ -382,6 +392,35 @@ func TestHarnessRemoteSubagentIsNamedAfterItsAsker(t *testing.T) {
 	}
 }
 
+// A session may have several at once, each with its own hold on the asker's budget, which gets back what each didn't spend.
+func TestHarnessRemoteSubagentsHoldTheirBudgetsBesideEachOther(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	before := world.budgets.ledger.Room(world.agentBudget())
+	releases, subagents := []chan struct{}{}, []*HarnessRemoteSubagent{}
+	for _, answer := range []string{"the first", "the second"} {
+		release := make(chan struct{})
+		world.right.router.script(&harnessScriptedCall{events: harnessRunBudgetTextCall(answer, 5000).events, release: release})
+		subagent, err := world.start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-world.right.router.called
+		releases, subagents = append(releases, release), append(subagents, subagent)
+	}
+	if one, two := subagents[0].agent.Name(), subagents[1].agent.Name(); one == two || world.budgets.holds() != 2 {
+		t.Fatalf("they stand under %q and %q, %d holds", one, two, world.budgets.holds())
+	}
+	for i, answer := range []string{"the first", "the second"} {
+		close(releases[i])
+		if progress := world.end(subagents[i]); progress.Result != answer || progress.StopReason != HarnessStopEnded {
+			t.Fatalf("the end: %+v", progress)
+		}
+	}
+	if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || room != before-10000 {
+		t.Fatalf("after them: %d holds, room %d of %d", world.budgets.holds(), room, before)
+	}
+}
+
 // Whatever keeps it from starting says so, and nothing runs or is held for it.
 func TestHarnessRemoteSubagentRefusesBeforeItStarts(t *testing.T) {
 	world := newTestRemoteSubagents(t)
@@ -423,6 +462,15 @@ func TestHarnessRemoteSubagentRefusesBeforeItStarts(t *testing.T) {
 	}
 	world.wantRefused(HarnessRemoteSubagentModel, "")
 	world.right.router.check = nil
+
+	// a status that can't be written ends the start: it stood for as long as its session waited
+	launches := world.launches
+	world.statusFails.Store(true)
+	world.wantRefused(HarnessRemoteSubagentUnavailable, "")
+	if world.launches != launches {
+		t.Fatal("a run that this device could not write down reached the other device")
+	}
+	world.statusFails.Store(false)
 
 	// the agent's budget is held by what its other runs may spend
 	callId, budget := NewId(), world.agentBudget()

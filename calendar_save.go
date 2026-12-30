@@ -139,6 +139,10 @@ type CalendarLinkCheck struct {
 	// which case nothing more was asked.
 	Pin      string `json:"pin,omitempty"`
 	NeedsPin bool   `json:"needs_pin"`
+	// The way its calls leave: auto or exits, through the network, or direct, from the device's own address, as the
+	// network's policy and the person's choice have it. Empty for a private name, which goes over the overlay, and for an
+	// OAuth form, whose connection has its own.
+	Egress AclComputeEgress `json:"egress,omitempty"`
 	// Every host the check's requests reached.
 	Hosts     []string                     `json:"hosts"`
 	Calendars []*CalendarLinkCheckCalendar `json:"calendars"`
@@ -375,6 +379,7 @@ func calendarLinkCheckCaldav(ctx context.Context, transport *CalendarTransport, 
 		Ask:       provider.Ask,
 		Revoke:    provider.Revoke,
 		Notice:    calendarLinkSaveNotice,
+		Egress:    discovered.Egress,
 		principal: discovered.Principal,
 		exit:      discovered.Exit,
 	}
@@ -512,6 +517,7 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 		feedName = args.Label
 	}
 	check.Hosts = http.Hosts()
+	check.Egress = http.Egress()
 	check.exit = http.Exit()
 	calendar := &CalendarLinkCheckCalendar{Name: feedName, Summary: calendarLinkCheckSummary(feedName, name, false)}
 	check.Calendars = append(check.Calendars, calendar)

@@ -80,14 +80,14 @@ func TestUrHarnessRequestStates(t *testing.T) {
 	}{
 		{replies: []*sidecar.HarnessManagementRequest{state("none"), state("waiting")}, answer: "y", asks: 2, says: "hasn't answered yet"},
 		{replies: []*sidecar.HarnessManagementRequest{state("none"), state("no_rule")}, answer: "yes", asks: 2, says: "rules don't let you ask"},
-		// no rule lets a person ask for the whole of a teammate's device once agent_requests is on, so the words name the way that does
-		{replies: []*sidecar.HarnessManagementRequest{state("none"), state("no_rule")}, answer: "yes", asks: 2, says: "`ur agents team` lists those they show"},
 		{replies: []*sidecar.HarnessManagementRequest{state("none")}, answer: "", asks: 1, says: "nothing was asked"},
 		{replies: []*sidecar.HarnessManagementRequest{state("none")}, status: true, asks: 1, says: "no request"},
 		{replies: []*sidecar.HarnessManagementRequest{state("waiting")}, asks: 1, says: "approval-id"},
 		{replies: []*sidecar.HarnessManagementRequest{state("approved")}, asks: 1, says: "taking it in"},
 		{replies: []*sidecar.HarnessManagementRequest{state("refused")}, asks: 1, says: "said no"},
 		{replies: []*sidecar.HarnessManagementRequest{state("granted")}, asks: 1},
+		{replies: []*sidecar.HarnessManagementRequest{state("by_session")}, asks: 1, says: "one session at a time"},
+		{replies: []*sidecar.HarnessManagementRequest{state("by_session")}, status: true, asks: 1, says: "`ur agents ask`"},
 		{replies: []*sidecar.HarnessManagementRequest{state("other")}, asks: 1, says: "refused"},
 	} {
 		cli, out, _ := newTestUrCli("unreachable")

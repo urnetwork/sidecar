@@ -297,7 +297,6 @@ gkm_delivery.go
 gkm_directory.go
 gkm_dropkey.go
 gkm_gate.go
-gkm_generation_read.go
 gkm_group.go
 gkm_hints.go
 gkm_holders.go
@@ -325,7 +324,6 @@ gkm_upkeep.go
 gkm_verify_credential.go
 gkm_verify_delivery.go
 gkm_verify_rotation.go
-gkm_worker_use.go
 gkm_yield.go
 harness_mark.go
 id.go
@@ -475,6 +473,7 @@ record_spool_locked.go
 record_sync_once.go
 record_team.go
 record_unchecked.go
+record_untold.go
 record_verify.go
 record_verify_ahead.go
 record_verify_packet.go

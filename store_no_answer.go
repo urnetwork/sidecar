@@ -63,6 +63,11 @@ func storeDidNotAnswer(err error) bool {
 	case errors.As(err, &timed) && timed.Timeout():
 		return true
 	}
+	// the same of the api, which the store's token comes from: a device that was just started has none yet
+	var unanswered sidecarApiUnanswered
+	if errors.As(err, &unanswered) && (errors.Is(unanswered, io.ErrUnexpectedEOF) || errors.Is(unanswered, io.EOF)) {
+		return true
+	}
 	// the connection ended before the answer did, or the client's own request limit ended it
 	var failure storeTransportFailure
 	return errors.As(err, &failure) &&

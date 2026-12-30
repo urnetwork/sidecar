@@ -243,6 +243,8 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",
 		// List and file open work in the recorded session folder. Neither tool can finish or drop it.
 		"threads_list", "thread_file",
+		// An agent's own program in a sandbox, over the folder of one ordinary repo that its caller could write itself.
+		"go_build", "go_run",
 	}
 
 	// Hold both tables to the reviewed permissions even if they change together.

@@ -8,6 +8,7 @@
 //	team.access.check          a TeamAccessAnswer to one TeamAccessQuestion
 //	team.access.sessions.plan  what turning the switch for people's own Bot sessions would change
 //	team.access.sessions.save  Confirm: turns it as that plan said, by its digest
+//	team.access.taken.see      Confirm: the person looked at the rules that a start of this device took as it found them
 //
 // They hold people's addresses and an admin's own words, so control mode's alone, for the person at the app. The save is
 // refused under an agent of any network the daemon hosts.
@@ -28,6 +29,8 @@ const (
 
 	DaemonMethodTeamSessionsPlan = "team.access.sessions.plan"
 	DaemonMethodTeamSessionsSave = "team.access.sessions.save"
+
+	DaemonMethodTeamRulesTakenSee = "team.access.taken.see"
 )
 
 // What a Team access call takes when it needs only the network.
@@ -39,6 +42,12 @@ type DaemonTeamAccessParams struct {
 type DaemonTeamAccessCheckParams struct {
 	Network  string              `json:"network,omitempty"`
 	Question *TeamAccessQuestion `json:"question"`
+}
+
+// The rules taken that the person looked at, up to a config version.
+type DaemonTeamRulesTakenSeeParams struct {
+	Network string `json:"network,omitempty"`
+	Version uint64 `json:"version"`
 }
 
 // The sessions switch to preview.
@@ -173,6 +182,21 @@ func DaemonTeamAccessMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 					return nil, err
 				}
 				return reply, nil
+			},
+		},
+		{
+			Name:    DaemonMethodTeamRulesTakenSee,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !call.Confirmed || harnessDaemonHostedAncestor(ctx, call, hosted, (*Sidecar).HarnessAncestor) {
+					return nil, ErrSidecarActMode
+				}
+				params := &DaemonTeamRulesTakenSeeParams{}
+				if err := decodeDaemonTeamAccessParams(call, params); err != nil {
+					return nil, err
+				}
+				return struct{}{}, call.Sidecar.SeeRulesTaken(ctx, params.Version, SidecarActConfirmed)
 			},
 		},
 	}

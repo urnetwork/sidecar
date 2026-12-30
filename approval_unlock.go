@@ -13,7 +13,8 @@
 //	          none of this channel's
 //	action    approvalUnlockTakes', one of two:
 //	            single   an act that is over once it ran, or a yes that ends with the session or the run it was given
-//	                     to: the use of a git repository that is on the person's list already (owner decision 1212).
+//	                     to: the use of a git repository that is on the person's list already (owner decision 1212),
+//	                     and a session's first change to a calendar account (record_approval_session.go).
 //	                     With them a listen for this device's own mail (owner decision 1152)
 //	            started  an act that lasts, on this list, where the person at the asking computer started it themselves
 //	                     (person_start.go; owner decision 1472). That computer alone knows whether they did, says so to

@@ -350,9 +350,48 @@ func TestTemplateDeliveryAsksAgainWhetherItsRunStands(t *testing.T) {
 				clock.AdvanceTo(back)
 			}
 		}()
-	})
+	}, func() {})
 	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || away.count < 2 {
 		t.Fatalf("a vault away for one read of %d ended the run: %+v, %v", away.count, result, err)
+	}
+}
+
+// Whether a run still stands is one answer, from one read of the vault, however many looks it takes. An entry that this
+// device signs and sends as that read is under way shows as a gap in its own chain, and has the vault read once more.
+func TestTemplateRunStandsByOneRead(t *testing.T) {
+	testTemplateRunStands(t, 0, 1)
+	testTemplateRunStands(t, 1, 2)
+}
+
+// Asks once whether a run stands, with an entry sent within each of the first sent of the reads it takes.
+func testTemplateRunStands(t *testing.T, sent int, reads int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	world, standing, installed := newTestInstalledTemplate(t)
+	world.records.clock.Advance(time.Hour)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: world.records.clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	streams := world.device.tap.RecordStreams
+	listings := &testScheduleListings{RecordStreams: streams}
+	listings.between = func(listing int) {
+		if sent < listing {
+			return
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Error(err)
+		}
+	}
+	asked := 0
+	result, err := sidecar.AskProgramTemplateStandsForTest(ctx, scheduler, installed.Schedule, func() { world.device.tap.RecordStreams = listings },
+		func() { asked, world.device.tap.RecordStreams = listings.count, streams })
+	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+		t.Fatalf("with %d entries sent between: the run ended %+v: %v", sent, result, err)
+	}
+	if asked != reads {
+		t.Fatalf("with %d entries sent between: the run's standing took %d reads of the vault, not %d", sent, asked, reads)
 	}
 }
 

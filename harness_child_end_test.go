@@ -169,3 +169,61 @@ func TestHarnessRemoteChildWithNoAnswerTellsItsParentOnce(t *testing.T) {
 		}
 	}
 }
+
+// The end of a child on another host says whether its run is tainted, by the run's state once it has its answer
+// (Q-HARN-8 (b)).
+func TestHarnessRemoteChildEndSaysWhetherItsRunIsTainted(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	child := world.agent(t, &HarnessAgentSpec{Name: "helper"}).(*harnessAgent)
+	router.script(harnessTextCall("done"))
+	harnessPromptIdle(t, child, "say when you are done")
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tainted := range []bool{false, true} {
+		if tainted {
+			if err := child.run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end, err := child.childCompletion(t.Context(), nil)
+		if err != nil || !end.Ended || end.Text != "done" || end.Tainted == nil || *end.Tainted != tainted {
+			t.Fatalf("the end of a run tainted %t: %+v, %v", tainted, end, err)
+		}
+	}
+}
+
+// A child on another host whose answer passed the checks of its link.
+type testAnsweredRemoteChild struct {
+	*HarnessRemoteChild
+	answered *HarnessOrigin
+}
+
+// The answer with the origin the test gives it.
+func (self *testAnsweredRemoteChild) readAnswer(context.Context, bool) (*HarnessOrigin, string, error) {
+	return self.answered, "all tests pass", nil
+}
+
+// agent_wait gives the answer of a child on another host the trust of the run over there, as it does a child's here
+// (Q-HARN-8 (b)).
+func TestHarnessRemoteChildAnswerTrustsAsItsRun(t *testing.T) {
+	for tainted, trust := range map[bool]string{false: HarnessToolTrusted, true: HarnessToolUntrusted} {
+		world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+		parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+		child := &HarnessRemoteChild{parent: parent, target: RemoteHarnessTarget{Name: "box"}, offer: &harnessChildOffer{Model: harnessTestModel},
+			registration: harnessChildRegistration{Agent: NewId(), Run: NewId(), Name: "helper"}, cancel: func() {}, done: make(chan struct{})}
+		parent.stateLock.Lock()
+		parent.remoteChildren = map[Id]harnessRemoteReference{child.registration.Agent: &testAnsweredRemoteChild{
+			HarnessRemoteChild: child, answered: HarnessRunOrigin(child.registration.Run, child.registration.Agent, tainted)}}
+		parent.stateLock.Unlock()
+		child.settle("all tests pass", false)
+		result, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentWait, `{"agent":"box/helper"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := harnessAgentTestOut(t, result); out.Message != "all tests pass" || out.StopReason != HarnessStopEnded || result.Trust != trust || !tainted && parent.run.Tainted() {
+			t.Fatalf("the answer of a run tainted %t: %+v, trust %s, and the parent's run is tainted %t", tainted, out, result.Trust, parent.run.Tainted())
+		}
+	}
+}

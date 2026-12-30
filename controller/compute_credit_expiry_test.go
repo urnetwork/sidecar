@@ -111,7 +111,7 @@ func TestComputeCreditLapseKeepsTheReservesCredit(t *testing.T) {
 		{"reserves past the paid lots", usd(25), map[operator.Id]int64{promotion.LotId: usd(3)}},
 		{"a negative reserve reads as none", -usd(1), map[operator.Id]int64{grant.LotId: usd(4), purchase.LotId: usd(10), block.LotId: usd(5), promotion.LotId: usd(3)}},
 	} {
-		changes, lapsed, _ := computeCreditLapseChanges(lots, c.reserved, 0)
+		changes, lapsed := computeCreditLapseChanges(lots, c.reserved, 0)
 		got := lapsedOf(changes)
 		total := int64(0)
 		for lotId, want := range c.want {
@@ -124,8 +124,20 @@ func TestComputeCreditLapseKeepsTheReservesCredit(t *testing.T) {
 			t.Errorf("%s: lapsed %d in %d lots, want %d in %d", c.label, lapsed, len(got), total, len(c.want))
 		}
 	}
-	if changes, lapsed, paid := computeCreditLapseChanges([]*model.ComputeLot{}, 0, 0); len(changes) != 0 || lapsed != 0 || paid != 0 {
+	if changes, lapsed := computeCreditLapseChanges([]*model.ComputeLot{}, 0, 0); len(changes) != 0 || lapsed != 0 {
 		t.Error("no lots lapse something")
+	}
+	// the settled balance is $5 short of the lots: past a reserve of $2 the grant's last $2 and $3 of the purchase pay
+	// that, and only the rest lapses, a promotion whole
+	changes, lapsed := computeCreditLapseChanges(lots, usd(2), usd(5))
+	want := []model.ComputeLotChange{
+		{LotId: grant.LotId, RemainingDelta: -usd(2)},
+		{LotId: purchase.LotId, RemainingDelta: -usd(10), LapsedAddNanoUsd: usd(7)},
+		{LotId: block.LotId, RemainingDelta: -usd(5), LapsedAddNanoUsd: usd(5)},
+		{LotId: promotion.LotId, RemainingDelta: -usd(3), LapsedAddNanoUsd: usd(3)},
+	}
+	if lapsed != usd(15) || !slices.EqualFunc(changes, want, func(change *model.ComputeLotChange, want model.ComputeLotChange) bool { return *change == want }) {
+		t.Errorf("with an overrun %d lapsed by %+v, want %+v", lapsed, changes, want)
 	}
 }
 
@@ -154,11 +166,12 @@ func TestComputeCreditLapsePaysAnOverrunNoDrawPaid(t *testing.T) {
 		{"a debt past the paid lots", 0, 20_000, []change{{grant.LotId, -5_000, 0}, {purchase.LotId, -10_000, 0}, {promotion.LotId, -3_000, 3_000}}, 15_000},
 		{"a balance past its lots owes nothing", 15_000, -1, []change{{promotion.LotId, -3_000, 3_000}}, 0},
 	} {
-		changes, lapsed, paid := computeCreditLapseChanges(lots, c.reserved, c.overrun)
-		got, total := []change{}, int64(0)
+		changes, lapsed := computeCreditLapseChanges(lots, c.reserved, c.overrun)
+		got, total, paid := []change{}, int64(0), int64(0)
 		for _, made := range changes {
 			got = append(got, change{made.LotId, made.RemainingDelta, made.LapsedAddNanoUsd})
 			total += made.LapsedAddNanoUsd
+			paid += -made.RemainingDelta - made.LapsedAddNanoUsd
 		}
 		if !slices.Equal(got, c.want) || lapsed != total || paid != c.paid {
 			t.Errorf("%s: %+v, %d lapsed and %d paid, want %+v and %d paid", c.label, got, lapsed, paid, c.want, c.paid)

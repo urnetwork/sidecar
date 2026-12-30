@@ -170,19 +170,23 @@ func TestFs99CardsErasureAuthorityRejectsAnUnexpectedRequest(t *testing.T) {
 	t.Cleanup(net.Close)
 	schedule, state := newFs99CardsSchedule(net, nil)
 	mismatchStep := len(schedule.Steps)
+	var made, unexpected sidecar.Id
 	schedule.Steps = append(schedule.Steps, &Step{Actor: "check", Action: func(_ context.Context, _ *Net) error {
 		if state.revocation == nil {
 			return errors.New("the revocation was not observed")
 		}
 		expected := *state.revocation
-		expected.RequestId = sidecar.NewId()
+		made, unexpected = expected.RequestId, sidecar.NewId()
+		expected.RequestId = unexpected
 		state.revocation = &expected
 		return nil
 	}})
 	result := Run(ctx, schedule, net)
+	// the runner is the right one, so the request's id alone is what the invariant refuses
+	mismatch := fmt.Sprintf("an ERASE of %s by %s: not the request's (%s) by its runner", made, state.world.Device(fs99CardsAdmin).SidecarId, unexpected)
 	if result.FailedStep != mismatchStep || len(result.Violations) != 1 ||
 		result.Violations[0].Invariant != "FI-25/erasers" ||
-		!strings.Contains(result.Violations[0].Err.Error(), "not the request's by its runner") {
+		!strings.Contains(result.Violations[0].Err.Error(), mismatch) {
 		t.Fatalf("the request mismatch was not caught by the erasure invariant: %v", result.Err)
 	}
 }

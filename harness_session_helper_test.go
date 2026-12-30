@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -15,31 +16,29 @@ import (
 // A helper stands in the session of the agent that leads, also a helper's own helper, once the leading one closed, and
 // after a restart. A connected harness's subagent stands in that harness's session, which is none of these.
 func TestHarnessHelpersStandInTheirSession(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(time.Minute))
+	defer cancel()
 	openRuns := newHarnessTestOpenRuns()
 	router := newHarnessScriptedRouter(t)
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns})
-	// an agent's answer wakes the one that launched it (DESIGN-COMPUTE 34.8), so no call here waits for a script of its own
-	router.scriptedId = NewId()
-	called := func(agentId Id) {
-		t.Helper()
-		for {
-			if request := harnessLaunchRequest(t, router); request.AgentId != nil && *request.AgentId == agentId {
-				return
-			}
-		}
+	// an answer wakes the agent that launched its writer, whose own call may come before the next child's: each is answered
+	answerAll := func(scripted Id) {
+		router.stateLock.Lock()
+		defer router.stateLock.Unlock()
+		router.scriptedId = scripted
 	}
+	answerAll(NewId())
 	launch := func(name string, above ...HarnessAgent) HarnessAgent {
 		t.Helper()
 		child, err := world.harness.Launch(ctx, above[0].Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel, Instructions: "help"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		called(child.Id())
-		settled := child
-		for _, parent := range above {
-			harnessAwaitFamily(t, settled, parent)
-			settled = parent
+		// from the child up, as each one's end wakes the next
+		for _, agent := range append([]HarnessAgent{child}, above...) {
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return child
 	}
@@ -47,23 +46,18 @@ func TestHarnessHelpersStandInTheirSession(t *testing.T) {
 	helper := launch("helper", lead)
 	below := launch("below", helper, lead)
 	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
-	answered := func(agentId Id) {
-		router.stateLock.Lock()
-		defer router.stateLock.Unlock()
-		router.scriptedId = agentId
-	}
-	// a subagent's agent closes by itself once its run is over (harness_subagent.go), so this one is at work until the end:
-	// everything else is at rest, and the next call is its own
-	answered(Id{})
-	router.script(&harnessScriptedCall{events: harnessTextCall("the summary").events, release: make(chan struct{})})
 	askerRunId := NewId()
+	// nobody else has a call to make now. A subagent closes with its answer, so it is still at it below
+	answerAll(Id{})
+	router.script(&harnessScriptedCall{events: harnessTextCall("the summary").events, release: make(chan struct{})})
 	subagent, err := world.harness.StartSubagent(ctx, &HarnessSubagentStart{Asker: &RunAsker{Harness: "claude", RunId: &askerRunId, Depth: 1},
 		Model: harnessTestModel, Task: "summarize"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	called(subagent.agent.Id())
-	answered(NewId())
+	for request := harnessLaunchRequest(t, router); request.AgentId == nil || *request.AgentId != subagent.agent.Id(); {
+		request = harnessLaunchRequest(t, router)
+	}
 
 	check := func(when string, harness *Harness, agentCount int) {
 		t.Helper()

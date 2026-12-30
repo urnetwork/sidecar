@@ -405,8 +405,8 @@ func TestProgramSharePagesEscapeEveryText(t *testing.T) {
 	steps := []programShareStepView{{
 		Ordinal: 1, Title: hostile, State: AgentWorkTodo, Note: hostile, Count: &AgentWorkCount{Done: 1, Total: 2, Unit: hostile},
 	}}
-	var declared programPageMarkup
-	declared.putDeclaredSteps(&programShareDeclaredStepsView{
+	declared := &htmlPage{}
+	declared.declaredSteps(&programShareDeclaredStepsView{
 		Goal: hostile, Steps: steps,
 		Compact: &programShareCompactSteps{VisibleSteps: steps, Groups: []programShareStepGroup{{State: AgentWorkTodo, Steps: steps}}},
 	})
@@ -414,11 +414,11 @@ func TestProgramSharePagesEscapeEveryText(t *testing.T) {
 		Agents: []programShareGraphAgent{{Name: hostile, Role: hostile, Model: hostile, Entry: true}},
 		Edges:  []programShareGraphEdge{{From: hostile, To: hostile, Kind: hostile, Seen: 3}},
 	}
-	graphPage, err := renderProgramShareGraph(&programShareGraphView{programSharePublicView: public, Graph: graph, History: true, StepsMarkup: declared.String()})
+	graphPage, err := programShareGraphPage(&programShareGraphView{programSharePublicView: public, Graph: graph, History: true, Steps: htmlMarkup(declared.String())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	importedPage, err := renderProgramShareGraph(&programShareGraphView{programSharePublicView: imported})
+	importedPage, err := programShareGraphPage(&programShareGraphView{programSharePublicView: imported})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,8 +429,8 @@ func TestProgramSharePagesEscapeEveryText(t *testing.T) {
 		textCount int
 		graph     bool
 	}{
-		{name: "public", page: renderProgramSharePublic(&public), textCount: 6},
-		{name: "public import", page: renderProgramSharePublic(&imported), textCount: 6},
+		{name: "public", page: programSharePublicPage(&public), textCount: 6},
+		{name: "public import", page: programSharePublicPage(&imported), textCount: 6},
 		{name: "graph", page: graphPage, textCount: 21, graph: true},
 		{name: "graph import", page: importedPage, textCount: 7},
 	} {

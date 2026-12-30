@@ -37,6 +37,10 @@ type gkmFlowDevice struct {
 	delegationPrivateKey hpke.PrivateKey
 	recoveryKeyAt        func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
 	alarms               []*sidecar.GkmAlarm
+	// takes each alarm once it is among them, on the raising goroutine; nil for none
+	alarmed func(alarm *sidecar.GkmAlarm)
+	// the device's own clock from its next restart, nil for the world's
+	clock sidecar.Clock
 	// what HeadStopState would answer and take: nil allows every seal
 	sealAllowed func(groupId sidecar.Id) error
 	forks       []sidecar.HeadFork
@@ -171,7 +175,12 @@ func (self *gkmFlowDevice) restart() {
 		},
 		RecoveryKeyAt: self.recoveryKeyAt,
 		ReaderRepoIds: func() []sidecar.Id { return []sidecar.Id{world.repoId} },
-		Alarm:         func(alarm *sidecar.GkmAlarm) { self.alarms = append(self.alarms, alarm) },
+		Alarm: func(alarm *sidecar.GkmAlarm) {
+			self.alarms = append(self.alarms, alarm)
+			if self.alarmed != nil {
+				self.alarmed(alarm)
+			}
+		},
 		SealAllowed: func(groupId sidecar.Id) error {
 			if self.sealAllowed == nil {
 				return nil
@@ -200,6 +209,9 @@ func (self *gkmFlowDevice) restart() {
 	}
 	if self.groupApi != nil {
 		args.Api = self.groupApi
+	}
+	if self.clock != nil {
+		args.Clock = self.clock
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {

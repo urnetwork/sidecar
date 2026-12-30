@@ -152,8 +152,10 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	listed := sidecar.NewId()
 	elsewhere = append(elsewhere, &sidecar.StoreElsewhere{SidecarId: sidecar.NewId(), Name: "fixture\nlaptop\u202e", Paired: true}, &sidecar.StoreElsewhere{SidecarId: listed})
 
-	// while the log does not answer the designation is signed and waits, and the command says so
-	if _, err := net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta", Result: sidecartest.ApplyThenDrop}); err != nil {
+	// while the log does not answer the designation is signed and waits, and the command says so. The device files statements of its
+	// own meanwhile, as for its member's vault, so no post is answered until the outage ends, and not the next one alone
+	if _, err := net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta",
+		Result: sidecartest.ApplyThenDrop, Repeat: -1}); err != nil {
 		t.Fatal(err)
 	}
 	if code, shown := command("add", "--store"); code != urExitOk || !strings.Contains(shown, "sends it again by itself") ||
@@ -161,6 +163,7 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 		t.Fatalf("a store designation the log does not take yet: %d %s", code, shown)
 	}
 	asked()
+	net.Faults().Clear()
 	if err := running.PostPendingStatements(ctx); err != nil {
 		t.Fatal(err)
 	}

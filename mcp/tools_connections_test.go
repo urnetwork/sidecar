@@ -242,41 +242,28 @@ func TestMcpServiceCallNoPrivateDialog(t *testing.T) {
 	if told.Code != McpCodeUnavailable || told.Retryable || told.Message != refusal.Error() {
 		t.Fatalf("the refusal answers %+v", told)
 	}
-}
 
-// The service component itself on a device with no private dialog, asked over MCP for a call that holds a stand-in: the
-// same answer, which its refusal once hid under the code of a call that the network's rules refuse (HUMAN-7).
-func TestMcpServiceCallOnADeviceThatCannotAsk(t *testing.T) {
+	// as the component says it, whose refusal is a connected service's own in every other case
 	component, err := sidecar.NewServiceComponent(&sidecar.ServiceComponentArgs{
-		Store:   func() (*sidecar.ConnectionStore, error) { return nil, errors.New("no store in this test") },
-		Client:  func() (*sidecar.ConnectionClient, error) { return nil, errors.New("no client in this test") },
-		Policy:  func() (*sidecar.ComputePolicyView, error) { return nil, errors.New("no policy in this test") },
-		Secrets: func() (*sidecar.SecretMatcher, error) { return nil, errors.New("no secrets in this test") },
-		Entries: &testMcpServiceEntries{},
+		Store:   func() (*sidecar.ConnectionStore, error) { return nil, errMcpServiceUnavailable },
+		Client:  func() (*sidecar.ConnectionClient, error) { return nil, errMcpServiceUnavailable },
+		Policy:  func() (*sidecar.ComputePolicyView, error) { return nil, errMcpServiceUnavailable },
+		Secrets: func() (*sidecar.SecretMatcher, error) { return nil, errMcpServiceUnavailable },
+		Entries: struct{ sidecar.ServiceEffectEntries }{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	nothing := func(context.Context) error { return nil }
 	_, err = component.Call(t.Context(), &sidecar.ServiceToolEnv{
-		Tainted: func() bool { return false }, Taint: nothing, MarkPrivate: nothing,
-		MarkRead: func(context.Context, *sidecar.ServiceDefinition) error { return nil },
-	}, []byte(`{"connection": "registry", "method": "POST", "path": "/v1/login", "body": {"password": "⟦ask:password:Registry⟧"}}`))
+		RunId: sidecar.NewId(), Tainted: func() bool { return false }, Taint: func(context.Context) error { return nil },
+		MarkPrivate: func(context.Context) error { return nil }, MarkRead: func(context.Context, *sidecar.ServiceDefinition) error { return nil },
+	}, []byte(`{"connection":"personal","method":"POST","path":"/v1/login","body":{"password":"⟦ask:password:Registry⟧"}}`))
 	if !errors.Is(err, sidecar.ErrHumanInputNotHere) {
-		t.Fatalf("the component answered %v", err)
+		t.Fatalf("a device with no dialog answers %v", err)
 	}
-	var told *McpError
-	if err := mcpServiceError(err); !errors.As(err, &told) {
-		t.Fatalf("the refusal is no tool error: %v", err)
+	if told = nil; !errors.As(mcpServiceError(err), &told) || told.Code != McpCodeUnavailable || told.Retryable || !strings.Contains(told.Message, sidecar.ErrHumanInputNotHere.Error()) {
+		t.Fatalf("the component's refusal answers %+v", told)
 	}
-	if told.Code != McpCodeUnavailable || told.Retryable || !strings.Contains(told.Message, sidecar.ErrHumanInputNotHere.Error()) {
-		t.Fatalf("the refusal answers %+v", told)
-	}
-}
-
-// A call that is refused keeps no use of it: none of these is ever asked.
-type testMcpServiceEntries struct {
-	sidecar.ServiceEffectEntries
 }
 
 // A read under a limited_use definition is refused service_model to a session whose harness holds no run handle at

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/sidecar/sidecartest/caseexample"
+	"github.com/urnetwork/sidecar/caseexample"
 )
 
 // Reads every effect of one kind that landed, each by its key, one landed twice twice.

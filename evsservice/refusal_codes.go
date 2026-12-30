@@ -3,7 +3,8 @@
 //
 //   - final: the head or a terminal repo/ state settles it for good, so it is answered and never recorded: 5c's
 //     shredding and ref rules, 5d's pins against the head and off evs's chain, 5e's epoch, map source and tail, 5f,
-//     and 5g's path and removal checks;
+//     and 5g's path and removal checks. So is the reseed mode's 409 SEGMENT_STALE: that mode records no refusal, and a
+//     later try uploads the segment anew;
 //   - recorded: evs first records it in the head by one CAS (EVS1-M2-12's refuse row), so no later attempt of the
 //     push id commits: 5b's time, 5c's scope, keying, deleted state and storage limit, 5d's predicate and its
 //     rule-set pin (DESIGN-DETAILS 16.2.9: one process's state settles it, not the head), 5e's map parts,
@@ -274,7 +275,7 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 
 	EvsCheckReasonReceiptInvalid: {name: "receipt_invalid", code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID, fate: EvsRefusalNothing},
 	EvsCheckReasonSegmentGone:    {name: "segment_gone", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, fate: EvsRefusalRecorded},
-	EvsCheckReasonSegmentStale:   {name: "segment_stale", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE, fate: EvsRefusalNothing},
+	EvsCheckReasonSegmentStale:   {name: "segment_stale", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE, fate: EvsRefusalFinal},
 	EvsCheckReasonSegmentUnknown: {name: "segment_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, fate: EvsRefusalRecorded},
 	EvsCheckReasonSlotUnknown:    {name: "slot_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN, fate: EvsRefusalRecorded},
 	EvsCheckReasonSlotStale:      {name: "slot_stale", code: protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE, fate: EvsRefusalRecorded},

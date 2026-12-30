@@ -32,6 +32,8 @@ type goAppTestStore struct {
 	watchers     []func(logOnly bool)
 	// called once a file was read and before its reader has it, nil for none
 	loaded func(path string)
+	// called before a file is written, nil for none
+	replacing func(path string)
 }
 
 func (self *goAppTestStore) load(ctx context.Context, path string) ([]byte, string, error) {
@@ -54,7 +56,19 @@ func (self *goAppTestStore) setLoaded(loaded func(path string)) {
 	self.loaded = loaded
 }
 
+func (self *goAppTestStore) setReplacing(replacing func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.replacing = replacing
+}
+
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
+	self.stateLock.Lock()
+	replacing := self.replacing
+	self.stateLock.Unlock()
+	if replacing != nil {
+		replacing(path)
+	}
 	written, watchers, err := func() (string, []func(logOnly bool), error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -108,6 +122,14 @@ type goAppTestVersion struct {
 	removed    bool
 	signerId   Id
 	provenance *EvsPushProvenance
+}
+
+// An agent of a run that goes on, with these tools, and those for files where none is named.
+func newGoAppTestAgent(t *testing.T, device *goAppTestDevice, tools ...string) *GoAppAgentRun {
+	if len(tools) == 0 {
+		tools = []string{HarnessToolEvsRead, HarnessToolEvsList, HarnessToolEvsWrite, HarnessToolEvsDelete}
+	}
+	return &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher", Tools: tools, Over: func() error { return nil }}
 }
 
 // One repo of the network's storage, as every device's client reads it.
@@ -450,10 +472,12 @@ func (self *goAppTestListener) Close() error {
 
 // A device's network: storage by repo, a gate of the test's, and what was published, sent and recorded.
 type goAppTestNetwork struct {
-	world  *goAppTestWorld
-	device *goAppTestDevice
-	host   *GoAppsHost
-	parts  *harnessTestNetwork
+	// an admin switched the members' Go apps off
+	switchedOff atomic.Bool
+	world       *goAppTestWorld
+	device      *goAppTestDevice
+	host        *GoAppsHost
+	parts       *harnessTestNetwork
 
 	stateLock  sync.Mutex
 	repos      map[Id]*goAppTestRepo
@@ -489,6 +513,13 @@ func (self *goAppTestNetwork) design() harnessDesignNetwork { return self.parts 
 func (self *goAppTestNetwork) canListen() bool              { return !self.host.InPage }
 func (self *goAppTestNetwork) listenDevices() []string      { return []string{"nas"} }
 func (self *goAppTestNetwork) endsWithApp() bool            { return self.host.EndsWithApp }
+
+func (self *goAppTestNetwork) agentRefusal() error {
+	if self.switchedOff.Load() {
+		return errGoAppAgentOff
+	}
+	return nil
+}
 
 func (self *goAppTestNetwork) publishChoices(ctx context.Context, name string) (string, []string, time.Duration, error) {
 	host := name[strings.LastIndex(name, "/")+1:]

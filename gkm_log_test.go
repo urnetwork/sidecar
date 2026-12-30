@@ -27,7 +27,13 @@ import (
 // client again there with the keychain it had.
 func (self *gkmFlowWorld) followOtherLog(versionCount int, retainedFrom uint64) *sidecartest.FakeGkmAuthView {
 	self.t.Helper()
-	self.log = sidecartest.NewFakeGkmAuthLogOf("another gkm auth log genesis")
+	return self.followLogOf("another gkm auth log genesis", versionCount, retainedFrom)
+}
+
+// followOtherLog with the log of genesis.
+func (self *gkmFlowWorld) followLogOf(genesis string, versionCount int, retainedFrom uint64) *sidecartest.FakeGkmAuthView {
+	self.t.Helper()
+	self.log = sidecartest.NewFakeGkmAuthLogOf(genesis)
 	var view *sidecartest.FakeGkmAuthView
 	for range versionCount {
 		view = self.state()
@@ -201,6 +207,240 @@ func otherLogAlarms(device *gkmFlowDevice) int {
 		}
 	}
 	return count
+}
+
+// A world whose first device holds a repo's keys of another log than the one it follows, and those records name their log.
+func newGkmComingRepoWorld(t *testing.T) (*gkmFlowWorld, *gkmFlowDevice) {
+	t.Helper()
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	device := world.flows[world.a]
+	world.stateFor()
+	// the rotation names the log of the records
+	if _, err := device.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	world.followOtherLog(6, 5)
+	return world, device
+}
+
+// A sync of the repo, which is refused, and the alarms of another log's records that stand after it.
+func (self *gkmFlowDevice) syncRefused(when string) int {
+	self.world.t.Helper()
+	if err := self.client.SyncRepo(self.world.ctx, self.world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+		self.world.t.Errorf("a sync %s: %v", when, err)
+	}
+	return otherLogAlarms(self)
+}
+
+// What gkm may answer for a repo that a merge is still bringing: none of it verifies.
+var gkmComingRepoAnswers = []struct {
+	name   string
+	answer func(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice)
+}{
+	{name: "no group", answer: func(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice) {
+		delete(world.store.repoForms, world.repoId)
+	}},
+	{name: "no answer", answer: func(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice) {
+		device.groupApi = &gkmUnplacedApi{gkmFakeApi: device.api, refusal: sidecar.ErrGkmUnavailable}
+		device.restart()
+	}},
+	{name: "a form that only says it carries the keys", answer: func(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice) {
+		forms := world.store.repoForms[world.repoId]
+		form := &protocol.GroupForm{}
+		if err := proto.Unmarshal(forms[len(forms)-1].GetBody(), form); err != nil {
+			t.Fatal(err)
+		}
+		form.Moved = []byte{1}
+		body, err := proto.Marshal(form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsigned := proto.CloneOf(forms[len(forms)-1])
+		unsigned.Body = body
+		world.store.repoForms[world.repoId] = []*bridge.Signed{unsigned}
+	}},
+}
+
+// No answer of gkm keeps the alarm away for longer than the wait that the first refusal began: a restart, or several,
+// begins no new one, and the alarm comes once.
+func TestAComingReposAlarmWaitsNoLongerThanItsTime(t *testing.T) {
+	wait := sidecar.DefaultGkmSettings().OtherLogWait
+	for _, c := range gkmComingRepoAnswers {
+		t.Log(c.name)
+		world, device := newGkmComingRepoWorld(t)
+		c.answer(t, world, device)
+		if count := device.syncRefused("at first"); count != 0 {
+			t.Errorf("%d alarms at the first refusal", count)
+		}
+		for _, step := range []struct {
+			passed  time.Duration
+			restart bool
+		}{{passed: wait / 2}, {passed: wait / 4, restart: true}, {passed: wait/4 - time.Second, restart: true}} {
+			world.advance(step.passed)
+			if step.restart {
+				device.restart()
+			}
+			if count := device.syncRefused("within the time"); count != 0 || len(device.alarms) != 0 {
+				t.Errorf("alarms within the time: %+v", device.alarms)
+			}
+		}
+		world.advance(time.Second)
+		if count := device.syncRefused("at the end of the time"); count != 1 {
+			t.Errorf("%d alarms at the end of the time", count)
+		}
+		world.advance(wait)
+		if count := device.syncRefused("after it"); count != 1 || len(device.alarms) != 1 {
+			t.Errorf("the alarms after it: %+v", device.alarms)
+		}
+	}
+}
+
+// A restart alone may meet the end: the alarm comes at its first refusal.
+func TestAComingReposAlarmComesAfterARestartPastItsTime(t *testing.T) {
+	world, device := newGkmComingRepoWorld(t)
+	delete(world.store.repoForms, world.repoId)
+	if count := device.syncRefused("at first"); count != 0 {
+		t.Errorf("%d alarms at the first refusal", count)
+	}
+	world.advance(sidecar.DefaultGkmSettings().OtherLogWait)
+	device.restart()
+	if count := device.syncRefused("after the restart"); count != 1 {
+		t.Errorf("%d alarms after a restart past the time", count)
+	}
+}
+
+// A device whose clock was set back while it was off doesn't know how much of the time has passed: the wait is over.
+func TestAClockSetBackEndsTheWaitForAComingRepo(t *testing.T) {
+	wait := sidecar.DefaultGkmSettings().OtherLogWait
+	for _, back := range []time.Duration{time.Minute, wait / 2, 365 * 24 * time.Hour} {
+		world, device := newGkmComingRepoWorld(t)
+		delete(world.store.repoForms, world.repoId)
+		device.syncRefused("at first")
+		world.advance(wait / 2)
+		if count := device.syncRefused("half way"); count != 0 {
+			t.Errorf("%d alarms half way", count)
+		}
+		device.clock = world.clock.WithOffset(-back)
+		device.restart()
+		if count := device.syncRefused("with the clock set back"); count != 1 {
+			t.Errorf("%d alarms with the clock set back by %s", count, back)
+		}
+	}
+}
+
+// Another log that names the repo gives it a time of its own, whatever became of the first.
+func TestAComingRepoOfAnotherLogHasItsOwnTime(t *testing.T) {
+	wait := sidecar.DefaultGkmSettings().OtherLogWait
+	for _, alarmed := range []int{0, 1} {
+		world, device := newGkmComingRepoWorld(t)
+		delete(world.store.repoForms, world.repoId)
+		device.syncRefused("at first")
+		world.advance(wait/2 + time.Duration(alarmed)*wait/2)
+		if count := device.syncRefused("in the first log"); count != alarmed {
+			t.Errorf("%d alarms in the first log, not %d", count, alarmed)
+		}
+		world.followLogOf("a third gkm auth log genesis", 6, 5)
+		if count := device.syncRefused("as the other log names the repo"); count != alarmed {
+			t.Errorf("%d alarms as the other log names the repo", count)
+		}
+		world.advance(wait - time.Second)
+		if count := device.syncRefused("within the other log's time"); count != alarmed {
+			t.Errorf("%d alarms within the other log's time", count)
+		}
+		world.advance(time.Second)
+		if count := device.syncRefused("at the end of the other log's time"); count != alarmed+1 {
+			t.Errorf("%d alarms at the end of the other log's time", count)
+		}
+	}
+}
+
+// The alarm at the end needs no flow of the device's person or of a hint.
+func TestAComingReposAlarmComesByItself(t *testing.T) {
+	wait := sidecar.DefaultGkmSettings().OtherLogWait
+	for _, c := range gkmComingRepoAnswers {
+		t.Log(c.name)
+		func() {
+			world, device := newGkmComingRepoWorld(t)
+			c.answer(t, world, device)
+			raised := make(chan *sidecar.GkmAlarm, 4)
+			device.alarmed = func(alarm *sidecar.GkmAlarm) { raised <- alarm }
+			ctx, cancel := context.WithCancel(world.ctx)
+			defer cancel()
+			hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hints.Close()
+			device.client.AttachHints(ctx, hints)
+			begun := world.clock.Now()
+			if err := device.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a sync at first: %v", err)
+			}
+			awaitGkmUnplacedRetry(t, world, begun.Add(wait-wait/10))
+			world.advance(wait - wait/10)
+			awaitGkmUnplacedRetry(t, world, begun.Add(wait))
+			select {
+			case alarm := <-raised:
+				t.Fatalf("an alarm within the time: %+v", alarm)
+			default:
+			}
+			world.advance(wait / 10)
+			select {
+			case alarm := <-raised:
+				if alarm.Reason != sidecar.GkmRefusalLog {
+					t.Errorf("the alarm at the end of the time: %+v", alarm)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("no alarm at the end of the time")
+			}
+			if err := device.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a sync after it: %v", err)
+			}
+			select {
+			case alarm := <-raised:
+				t.Errorf("one more alarm: %+v", alarm)
+			default:
+			}
+		}()
+	}
+}
+
+// A merge names a repo in its new log before gkm has a group of it there. A device with the old log's keys takes no step
+// with them meanwhile, and raises no alarm of a repo that is only on its way. Once a group is there that didn't take the
+// keys along, it says so, once.
+func TestAComingReposKeysOfAnotherLogRaiseNoAlarm(t *testing.T) {
+	world, a := newGkmComingRepoWorld(t)
+	refused := func(when string) {
+		t.Helper()
+		for range 2 {
+			if err := a.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a sync %s: %v", when, err)
+			}
+			if _, err := a.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a write %s: %v", when, err)
+			}
+			if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a rotation %s: %v", when, err)
+			}
+		}
+	}
+
+	forms := world.store.repoForms[world.repoId]
+	delete(world.store.repoForms, world.repoId)
+	refused("before gkm has a group")
+	if len(a.alarms) != 0 {
+		t.Errorf("a repo on its way raised %+v", a.alarms)
+	}
+
+	world.store.repoForms[world.repoId] = forms
+	refused("at a group without the keys")
+	if len(a.alarms) != 1 || otherLogAlarms(a) != 1 {
+		t.Errorf("the alarms once gkm has a group: %+v", a.alarms)
+	}
+	if count := len(world.store.groupGenerations[world.groupId]); count != 2 {
+		t.Errorf("gkm holds %d generations", count)
+	}
 }
 
 // Moves the world's log so far on that it retains no pin up to now, and gives every client its tip.
@@ -412,10 +652,6 @@ func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
 	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
 		t.Fatal(err)
 	}
-	// a refused generation alone is no key to read the repo by: one is on its way
-	if _, err := a.client.CurrentRepoKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
-		t.Errorf("the current key where the only one held was refused: %v", err)
-	}
 	world.followOtherLog(6, 5)
 	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 		t.Errorf("a rotation: %v", err)
@@ -428,6 +664,23 @@ func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
 	}
 	if otherLogAlarms(a) != 1 {
 		t.Errorf("the alarms: %+v", a.alarms)
+	}
+}
+
+// A first generation that failed its checks is no key to read the repo by: one is on its way. A flow at a state of the
+// log it came by names that log beside it, as it does beside a pinned one.
+func TestAPoisonedFirstGenerationIsNoCurrentKey(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	a.enrolledLog = world.log.GenesisSha256()
+	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.client.CurrentRepoKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Errorf("the current key where the only one held was refused: %v", err)
+	}
+	if log, err := a.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
+		t.Errorf("the log of the records: %x %v", log, err)
 	}
 }
 
@@ -509,6 +762,15 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if c.takes && c.log != nil {
+			// a write that comes before the sync which follows the form is refused, and tells nobody of a refused repo
+			if _, err := writer.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a write before the form is followed: %v", err)
+			}
+			if len(writer.alarms) != 0 {
+				t.Errorf("a repo whose keys are on their way raised %+v", writer.alarms)
+			}
+		}
 
 		adopted, err := writer.client.AdoptReform(world.ctx, world.repoId)
 		if adopted != c.takes || !c.takes && !errors.Is(err, sidecar.ErrGkmAuthOffChain) || c.takes && err != nil {
@@ -528,6 +790,22 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 		key, err := writer.client.EnsureWritable(world.ctx, world.repoId)
 		if c.takes != (err == nil && key != nil && key.Generation() == 2) {
 			t.Errorf("a write after the form: %v %v", key, err)
+		}
+		if c.takes && c.log != nil {
+			// the wait that the refused write began is gone with it, so its end tells nobody anything
+			if _, err := writer.secrets.Get(hex.EncodeToString(world.repoId.Bytes()) + "/log-wait"); !errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
+				t.Errorf("the wait after the form: %v", err)
+			}
+			world.advance(2 * sidecar.DefaultGkmSettings().OtherLogWait)
+			for range 2 {
+				if _, err := writer.client.EnsureWritable(world.ctx, world.repoId); err != nil {
+					t.Errorf("a write long after the form: %v", err)
+				}
+				writer.restart()
+			}
+			if len(writer.alarms) != 0 {
+				t.Errorf("a merge that ended in time raised %+v", writer.alarms)
+			}
 		}
 	}
 }

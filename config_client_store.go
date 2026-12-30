@@ -64,6 +64,11 @@ const (
 	configClientDocumentMaxByteCount = 32 * 1024 * 1024
 )
 
+// How many starts whose rules nobody has looked at a device keeps, the newest, and how much of what one start's rules
+// allow more, as JSON. GainCount counts what doesn't fit.
+const configRulesTakenMaxCount = 8
+const configRulesTakenMaxByteCount = 64 * 1024
+
 // The file does not decode as this format, or is another network's or genesis's.
 var errConfigClientDocument = errors.New("config client: authlog file does not decode")
 
@@ -83,6 +88,8 @@ type configClientDocument struct {
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 	// what this device's starts took from a base's rows (config_records_evidence.go)
 	Decided []*ConfigBaseDecided `json:"decided,omitempty"`
+	// the access rules this device's starts took as they found them (config_rules_taken.go)
+	RulesTaken []byte `json:"rules_taken,omitempty"`
 
 	// the base this device refused and stopped at (config_client_refused.go)
 	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
@@ -239,6 +246,9 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
 		document.LeftOut, document.Decided = self.leftOut, self.decided
+		if self.rulesNotes != nil {
+			document.RulesTaken = self.rulesNotes.documentWithLock()
+		}
 	}()
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
@@ -361,6 +371,11 @@ func (self *ConfigClient) restoreFromStore() error {
 		self.keepLeftOut(slices.DeleteFunc(document.LeftOut, func(record *ConfigLeftOutRecord) bool { return record == nil }))
 	}
 	self.keepDecided(document.Decided)
+	if self.rulesNotes != nil {
+		if err := self.rulesNotes.restore(document.RulesTaken); err != nil {
+			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+		}
+	}
 	if document.Pin != nil {
 		if len(document.Pin.Chain) != sha256.Size {
 			return fmt.Errorf("%w: a pin of %d bytes", errConfigClientDocument, len(document.Pin.Chain))

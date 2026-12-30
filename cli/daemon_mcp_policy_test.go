@@ -59,7 +59,7 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
+	// the device makes its member's vault by itself, and no agent reads while the settings in one that isn't finished are unknown
 	world.awaitVault(engines, running)
 	// the vault moved the log's end, at which the policy is awaited
 	network.Sync()

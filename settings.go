@@ -348,8 +348,8 @@ type SidecarTokenRefreshSettings struct {
 	// How long after api refused the credential for good the device keeps asking whether the refusal carries its own
 	// signed removal (§5.6): 2 min, past which it stays signed out with no removal known.
 	RemovalCheckTimeout time.Duration
-	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s. After a
-	// refusal that names no removal it doubles from here, which makes seven questions of the timeout above.
+	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s. It doubles
+	// after each refusal that names no removal, up to 16 s, since the signature may still be on its way.
 	RemovalCheckRetryInterval time.Duration
 }
 
@@ -1113,6 +1113,12 @@ type GkmSettings struct {
 	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
 	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
 	VaultKeyNoDeviceWait time.Duration
+	// How long a repo whose keys here are of another log than the state may be taken for one that a merge is still
+	// bringing, before this device's person is told that it follows the repo no more, whatever gkm answers: 10 min from
+	// the first refusal. A merge names the repo and forms its group right after; between them it asks for the keys for up
+	// to 2 min before it stops paused (KeysRetryTime), and each of its few requests is tried 3 times at 30 s with a wait
+	// of up to 30 s between. One that was cut and goes on later may raise the alarm. Non-positive waits for nothing.
+	OtherLogWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1173,6 +1179,7 @@ func DefaultGkmSettings() *GkmSettings {
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 		VaultKeyNoDeviceWait:         30 * time.Second,
+		OtherLogWait:                 10 * time.Minute,
 	}
 }
 

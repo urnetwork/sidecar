@@ -465,6 +465,8 @@ type ProgramPageText struct {
 	Unchecked   bool      `json:"unchecked,omitempty"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
+	// Its agents on a personal plan, which the person chooses again with the text: Keep's planModels.
+	Plans []ProgramPlanChoice `json:"plans,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -1249,6 +1251,7 @@ func (self *ProgramUncheckedVersion) texts() []*ProgramPageText {
 			texts = append(texts, &ProgramPageText{
 				Version: version.EntryId, SidecarId: version.WriterSidecarId, Saved: time.UnixMilli(version.PushTimeMillis).UTC(),
 				Unchecked: version == self.Unchecked, Name: version.Program.Name, Description: version.Program.Description,
+				Plans: ProgramPlanChoices(version.Program),
 			})
 		}
 	}

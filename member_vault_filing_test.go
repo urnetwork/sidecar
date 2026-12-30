@@ -18,8 +18,13 @@ import (
 // client with a poster of its own files and a daemon's refuses; a change to the harness config that the person confirmed
 // files it on a daemon too, as their own act (UPD-8, DESIGN §16.6).
 func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
-	net := newTestConfigNet(t)
+	world := newTestConfigClientWorld(t)
+	net := world.net
 	_, laptop := net.consentedMember("dana")
+	world.publish()
+	// a vault is begun only once the log is read to its end
+	client := world.client(nil)
+	world.caughtUp(client)
 	local := newSearchTestSidecar(t, nil)
 	local.clock.current = time.UnixMilli(net.timeMs)
 	running := local.sidecar
@@ -30,10 +35,11 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: laptop.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: laptop.publicKey()}
 	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId, Identity: running.Identity}}
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
-	testEnclaveDaemonFollow(t, running, net)
-	follower := running.ConfigFollower()
-	follower.sidecar, follower.args = running, &SidecarConfigFollowerArgs{}
-	running.authorities.authority = &ConfigAuthority{client: follower.Client()}
+	follower := &SidecarConfigFollower{
+		sidecar: running, args: &SidecarConfigFollowerArgs{}, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	}
+	running.configFollower.Store(follower)
+	running.authorities.authority = &ConfigAuthority{client: client}
 	running.compute.Store(newSidecarComputeComponents(running, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
 	}))
@@ -41,7 +47,7 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attach, err := follower.attachRecord(record, follower.Client(), evs)
+	attach, err := follower.attachRecord(record, client, evs)
 	if err != nil {
 		t.Fatal(err)
 	}

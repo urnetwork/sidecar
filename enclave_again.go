@@ -58,9 +58,10 @@ const (
 	EnclaveStartRequested = "requested"
 	// Approved: the seller was asked for the machine.
 	EnclaveStartCreating = "creating"
-	// It ended after the seller was asked. Its settings file, where one was saved, says more.
+	// It ended after the seller was asked, and something may have been made: its settings file, where one was saved, says
+	// more. Or nothing was, and only the list can say so (enclaveStarts.end).
 	EnclaveStartFailed = "failed"
-	// It ended before the seller was asked: nothing was made.
+	// Nothing was made.
 	EnclaveStartRefused = "refused"
 	// It runs. Its settings file holds it from here on.
 	EnclaveStartMade = "made"
@@ -147,9 +148,10 @@ func (self *EnclaveFormError) Error() string {
 
 // A launch between its approval request and its settings file.
 type enclaveStart struct {
-	review     EnclaveLaunchReview
-	state      string
-	form       string
+	review EnclaveLaunchReview
+	state  string
+	form   string
+	// The request a tap on New enclave filed; none for a launch whose caller waits for its end.
 	approvalId Id
 	request    [sha256.Size]byte
 	endMs      int64
@@ -225,14 +227,17 @@ func (self *enclaveStarts) shown(nowMs int64) []enclaveStart {
 	return starts
 }
 
-// Ends a launch by its outcome. Nothing was made where the seller was never asked.
+// Ends a launch by its outcome. An effect that wasn't done made nothing: the seller said no, or was never asked
+// (EnclaveSellerAsked), as by a device that finds itself without a ticket once the approval is spent. Whoever launched
+// hears that from the launch itself, so no card stays of an enclave that never was. A tap on New enclave was answered as
+// its request was filed, so where its seller said no the list says for a while that it failed.
 func (self *enclaveStarts) end(id Id, err error, form string, nowMs int64) {
 	self.update(id, func(start *enclaveStart) {
 		start.endMs = nowMs
 		switch {
 		case err == nil:
 			start.state = EnclaveStartMade
-		case start.state == EnclaveStartCreating:
+		case start.state == EnclaveStartCreating && (start.approvalId != (Id{}) || !errors.Is(err, ErrSidecarEffectNotDone)):
 			start.state = EnclaveStartFailed
 		default:
 			start.state, start.form = EnclaveStartRefused, form

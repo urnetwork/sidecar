@@ -79,8 +79,9 @@ func DefaultApprovalComputeRenderSettings() *ApprovalComputeRenderSettings {
 }
 
 // What renders a disclosure's summary line on this device: CTRUST's registry (CTRUST-M11-01's
-// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a kind-19
-// card, which the line opens (§16.3), then takes no approval. Safe for concurrent use.
+// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a card that
+// the line opens (§16.3) then takes no approval until the device holds it (ApprovalRender.AwaitsDisclosure). Safe for
+// concurrent use.
 type ApprovalComputeDisclosureLines interface {
 	ApprovalDisclosureLine(id string) (string, error)
 }
@@ -711,8 +712,12 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		return fmt.Sprintf("Unsubscribe from the list at host %s: one POST of List-Unsubscribe=One-Click to %s, through an exit of URnetwork's network, for the message this approval names; the list learns only that its address unsubscribes",
 			self.named("url.host", self.named("host", "")), self.named("url", ""))
 	case SidecarActionCalendarWrite:
-		return fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
+		meaning := fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
 			self.named("calendar_name", ""), self.named("calendar_host", ""))
+		if approvalAsksSessionYes(action) {
+			meaning += ". " + approvalMeaningSentences[ApprovalNoteDoesCalendarSession]
+		}
+		return meaning
 	case SidecarActionServiceWrite:
 		call := action.GetServiceCall()
 		effect := "it changes the person's own data"

@@ -66,6 +66,15 @@ type harnessDrivenArrival struct {
 	taken func()
 }
 
+// What the Harness itself says of an inbox message, which goes to the harness before it and outside its fence. A note that
+// doesn't journal ends nothing (harnessAgent.deliverInboxNote).
+func (self *harnessDrivenTurn) inboxNote(note string) *harnessDrivenArrival {
+	return &harnessDrivenArrival{journal: func(ctx context.Context) error {
+		self.agent.deliverInboxNote(ctx, note, self.newMessages)
+		return nil
+	}, taken: func() {}}
+}
+
 // The turn for one message, which is not in the record yet.
 func newHarnessDrivenTurn(ctx context.Context, driven *HarnessDriven, agent *harnessAgent, newMessages *[]*HarnessPiMessage) *harnessDrivenTurn {
 	return &harnessDrivenTurn{driven: driven, agent: agent, ctx: ctx, failed: make(chan struct{}), newMessages: newMessages,
@@ -316,7 +325,7 @@ func (self *harnessDrivenTurn) put(ctx context.Context, ask *harnessDrivenAsk, o
 	waits := self.driven.settings.PromptTimeout
 	harness := self.agent.harness
 	call := NewHarnessCall(&HarnessCallArgs{
-		Run: self.agent.run, AgentName: self.agent.name, ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
+		Run: self.agent.run, AgentName: self.agent.cardName(), ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,
 	})
 	resolution, err := harness.questions.askPrompt(self.agent.workContext(ctx), call, harnessQuestionTurn{
 		id:        entryId,

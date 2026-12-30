@@ -4,7 +4,7 @@
 // that passes, a Hello's and a HelloResult's; two sessions joined in the middle never passing, though each side's
 // binding and key are true; a proof replayed on another session or to another peer; a Hello ending with its
 // session's epoch and a call meeting that once with a fresh Hello; a Hello run once more when its own session moved
-// under it, also where the peer ended that rekey first; a side with no signer; and a restricted peer showing the proof too. A pair delivers each side's frames
+// under it, whichever end moved first; a side with no signer; and a restricted peer showing the proof too. A pair delivers each side's frames
 // as connect would, under the C15 key its binding names and the session epoch the pair holds (rpc_hello_test.go).
 
 package sidecar
@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -623,82 +622,154 @@ func TestHelloRunsAgainWhenItsOwnSessionMoved(t *testing.T) {
 	}
 }
 
-// A rekey the peer's side ends first: b, at the new epoch, refuses a's proof over the old one, and its refusal comes
-// before a's own session has moved. a waits for the rekey's end and its Hello runs once more over the new epoch, or,
-// with the new epoch established and its exporter withheld until a's identity proof is handed off, at once; a refusal
-// under a rekey that leaves a's session where it was stands, and nothing runs again.
-func TestHelloRunsAgainWhenThePeerEndsARekeyFirst(t *testing.T) {
+// The two ends of a session move to its next epoch one after the other, so a Hello under way then fails in one of three
+// ways besides, and runs once more in each: the peer moves between its check of the Hello's proof and its own proof, so
+// it refuses UNAVAILABLE; this side has moved, but its next epoch waits for its identity proof to go out, so connect
+// names no session of its own; or the peer moved first, so it refuses while connect still renews the session here, and
+// the Hello waits for that.
+func TestHelloRunsAgainWhicheverEndMovedFirst(t *testing.T) {
+	type rekeyed struct {
+		pair *testRpcPair
+		a    *testRpcSide
+		b    *testRpcSide
+	}
+	// the pair's epoch, for a zero one, else the one asked for
+	pairEpoch := func(pair *testRpcPair, side *testRpcSide, peerId connect.Id, epoch connect.Id) (connect.Id, error) {
+		if epoch == (connect.Id{}) {
+			return pair.viewEpochOf(side.clientId, peerId), nil
+		}
+		return epoch, nil
+	}
 	for _, c := range []struct {
 		name string
-		// a's exporter is withheld, rather than the old epoch's, until the next Hello's wait for its session
-		withheld bool
-		// a's own session moves as the rekey ends
-		moves       bool
-		settleCount int
-		helloCount  int
+		move func(world *rekeyed)
+		// what the peer refused the first Hello with
+		refused protocol.ErrorCode
 	}{
-		{name: "the rekey ends after the refusal", moves: true, settleCount: 1, helloCount: 2},
-		{name: "the new epoch waits for its proof's hand-off", withheld: true, settleCount: 0, helloCount: 2},
-		{name: "the rekey ends with the session where it was", settleCount: 1, helloCount: 1},
-	} {
-		func() {
-			pair := newTestRpcPair(t)
-			a := pair.add(nil, nil)
-			b := pair.add(nil, nil)
-			first := pair.epochOf(a.clientId, b.clientId)
-			var behind atomic.Bool
-			settleCount := 0
-			exporter := a.subprotocol.sessionExporter
-			a.subprotocol.sessionExporter = func(clientId connect.Id, epoch connect.Id) ([]byte, connect.Id, error) {
-				if epoch == (connect.Id{}) && behind.Load() {
-					if c.withheld {
-						return nil, connect.Id{}, connect.ErrSessionExporterUnavailable
-					}
-					epoch = first
+		{name: "the peer moved ahead of its own proof", refused: protocol.ErrorCode_ERR_UNAVAILABLE, move: func(world *rekeyed) {
+			var asked atomic.Int32
+			world.b.onSessionEpoch = func(peerId connect.Id, epoch connect.Id) (connect.Id, error) {
+				// the first ask is the check of the Hello's proof, the second for the HelloResult's
+				if asked.Add(1) == 2 {
+					world.pair.rekey(world.a.clientId, world.b.clientId)
+					return connect.Id{}, connect.ErrSessionExporterUnavailable
 				}
-				return exporter(clientId, epoch)
+				return pairEpoch(world.pair, world.b, peerId, epoch)
 			}
-			a.subprotocol.sessionReady = func(ctx context.Context, clientId connect.Id, deadline time.Time) error {
-				if c.withheld {
-					behind.Store(false)
-				}
-				return nil
-			}
-			a.subprotocol.sessionSettled = func(ctx context.Context, clientId connect.Id, deadline time.Time) {
-				settleCount += 1
-				if c.moves {
-					behind.Store(false)
-				}
-			}
-			rekeyed := false
-			a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
-				if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) && !rekeyed {
-					rekeyed = true
-					behind.Store(true)
-					pair.rekey(a.clientId, b.clientId)
+		}},
+		{name: "this side's next epoch waits for its identity proof", refused: protocol.ErrorCode_ERR_UNAUTHENTICATED, move: func(world *rekeyed) {
+			var moved atomic.Bool
+			world.a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+				if from == world.a && envelope.Type == uint32(protocol.MessageType_HELLO) && !moved.Swap(true) {
+					world.pair.rekey(world.a.clientId, world.b.clientId)
 				}
 				return envelope
 			})
-
-			err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId))
-			if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != c.helloCount {
-				t.Errorf("%s: %d Hellos, want %d", c.name, helloCount, c.helloCount)
-			}
-			if settleCount != c.settleCount {
-				t.Errorf("%s: waited for a rekey's end %d times, want %d", c.name, settleCount, c.settleCount)
-			}
-			verified := a.subprotocol.peerVerified(b.clientId) && b.subprotocol.peerVerified(a.clientId)
-			if c.helloCount == 2 {
-				if err != nil || !verified {
-					t.Errorf("%s: the Hello over the new epoch: verified %t, %v", c.name, verified, err)
+			var waited atomic.Bool
+			world.a.onSessionEpoch = func(peerId connect.Id, epoch connect.Id) (connect.Id, error) {
+				if epoch == (connect.Id{}) && moved.Load() && !waited.Swap(true) {
+					return connect.Id{}, connect.ErrSessionExporterUnavailable
 				}
-				return
+				return pairEpoch(world.pair, world.a, peerId, epoch)
 			}
-			if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
-				t.Errorf("%s: the refusal: %v", c.name, err)
+		}},
+		{name: "the peer moved first", refused: protocol.ErrorCode_ERR_UNAUTHENTICATED, move: func(world *rekeyed) {
+			before := world.pair.epochOf(world.a.clientId, world.b.clientId)
+			world.pair.rekey(world.a.clientId, world.b.clientId)
+			var renewed atomic.Bool
+			var asked atomic.Bool
+			world.a.onSessionRenewing = func(peerId connect.Id) bool {
+				asked.Store(true)
+				return !renewed.Load()
 			}
-			if a.subprotocol.peerVerified(b.clientId) || b.subprotocol.peerVerified(a.clientId) {
-				t.Error(c.name + ": a gate opened")
+			world.a.onSessionEpoch = func(peerId connect.Id, epoch connect.Id) (connect.Id, error) {
+				if epoch != (connect.Id{}) || renewed.Load() {
+					return pairEpoch(world.pair, world.a, peerId, epoch)
+				}
+				if asked.Load() {
+					// the failed Hello has asked, and found the session here where it was: the renewal ends after that
+					renewed.Store(true)
+					go world.a.moveSessions()
+				}
+				return before, nil
+			}
+		}},
+	} {
+		func() {
+			t.Log(c.name)
+			pair := newTestRpcPair(t)
+			world := &rekeyed{pair: pair, a: pair.add(nil, nil), b: pair.add(nil, nil)}
+			c.move(world)
+			if err := world.a.subprotocol.EnsureHello(t.Context(), Id(world.b.clientId)); err != nil {
+				t.Fatal(err)
+			}
+			if !world.a.subprotocol.peerVerified(world.b.clientId) || !world.b.subprotocol.peerVerified(world.a.clientId) {
+				t.Error("a gate stayed closed")
+			}
+			if hellos := len(testSentMessages(world.a.sent(), protocol.MessageType_HELLO)); hellos != 2 {
+				t.Errorf("%d Hellos, want the refused one and one more", hellos)
+			}
+			refusals := testSentMessages(world.b.sent(), protocol.MessageType_ERROR)
+			if len(refusals) != 1 {
+				t.Fatalf("%d refusals", len(refusals))
+			}
+			if code, _ := SubprotocolErrorCode(responseError(refusals[0], refusals[0].RequestId)); code != c.refused {
+				t.Errorf("refused with %s, want %s", code, c.refused)
+			}
+		}()
+	}
+}
+
+// A refusal that no move explains stands as it came: this side's session is where the Hello's proof has it. Connect
+// renewing it meanwhile has the Hello wait for the end of that, or for its own deadline, and no longer.
+func TestARefusedHelloWaitsForARenewalUntilItsDeadline(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		end  func(a *testRpcSide, renewing *atomic.Bool)
+	}{
+		{name: "the renewal ends without a new epoch", end: func(a *testRpcSide, renewing *atomic.Bool) {
+			renewing.Store(false)
+			a.moveSessions()
+		}},
+		{name: "the deadline comes first", end: func(a *testRpcSide, renewing *atomic.Bool) {
+			a.clock.Advance(a.settings.DefaultCallTimeout)
+		}},
+	} {
+		func() {
+			t.Log(c.name)
+			pair := newTestRpcPair(t)
+			a := pair.add(nil, nil)
+			b := pair.add(nil, nil)
+			testEditSessionProofs(t, a, protocol.MessageType_HELLO, func(sessionProof []byte) []byte {
+				return testResignSessionProof(t, sessionProof, a.identitySeed, SessionProofPurpose, bridge.SignedType_SIGNED_SESSION_PROOF,
+					func(proof *protocol.SessionProof) { proof.Exporter = testRandomExporter() })
+			})
+			renewing := &atomic.Bool{}
+			renewing.Store(true)
+			// the clock's waits as the failed Hello first asks: the one for the renewal comes after them
+			asked := make(chan int, 1)
+			a.onSessionRenewing = func(peerId connect.Id) bool {
+				select {
+				case asked <- a.clock.waitCount.Value():
+				default:
+				}
+				return renewing.Load()
+			}
+			failed := make(chan error, 1)
+			deadline := a.clock.Now().Add(a.settings.DefaultCallTimeout)
+			go func() { failed <- a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)) }()
+			a.clock.awaitWaitDue(<-asked, deadline)
+			select {
+			case err := <-failed:
+				t.Fatalf("the Hello ended while the session was being renewed: %v", err)
+			default:
+			}
+			c.end(a, renewing)
+			if code, _ := SubprotocolErrorCode(<-failed); code != protocol.ErrorCode_ERR_UNAUTHENTICATED {
+				t.Errorf("the refusal reads %s", code)
+			}
+			if hellos := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); hellos != 1 {
+				t.Errorf("%d Hellos", hellos)
 			}
 		}()
 	}

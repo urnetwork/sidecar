@@ -583,3 +583,24 @@ func TestMailSubmitSendPreviewCutsAtARune(t *testing.T) {
 		t.Fatalf("a long draft's preview is %d bytes", len(preview))
 	}
 }
+
+// A use done by the time the person was told of no longer answers for the mail, and a later one does.
+func TestMailSendAgainEndsOnlyTheSendThatThePersonWasToldOf(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		again int64
+		done  time.Time
+		ended bool
+	}{
+		{again: 0, done: at, ended: false},
+		{again: at.UnixMilli(), done: at, ended: true},
+		{again: at.UnixMilli(), done: at.Add(time.Second), ended: false},
+	} {
+		draft := testMailSubmitDraft()
+		draft.AgainMillis = c.again
+		effect := &mailSendEffect{content: &mailSendContent{draft: draft}}
+		if ended := effect.Ended(t.Context(), nil, c.done); ended != c.ended {
+			t.Errorf("again %d, done %v: ended %t", c.again, c.done, ended)
+		}
+	}
+}

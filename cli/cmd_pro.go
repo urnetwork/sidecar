@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,43 +136,37 @@ func urProDate(at time.Time) string {
 	return at.UTC().Format("2006-01-02")
 }
 
-// The network's plans, those that the server says are running or still charge.
-func readUrProPlans(ctx context.Context, person *urPersonSignIn) ([]*urProPlan, error) {
-	answer := &struct {
-		Subscriptions []*urProPlan `json:"subscriptions"`
-	}{}
+// What the server says of a network's plans.
+type urProPlans struct {
+	// Those that are running or still charge.
+	Subscriptions []*urProPlan `json:"subscriptions"`
+	// Whether the network has Pro now. The plans' own payments don't tell: one that came back takes Pro away, and the plan
+	// is charged again a month later. Nil from a server that doesn't say.
+	Pro *bool `json:"pro"`
+}
+
+func readUrProPlans(ctx context.Context, person *urPersonSignIn) (*urProPlans, error) {
+	answer := &urProPlans{}
 	if err := person.send(ctx, http.MethodGet, "/subscription/details", nil, answer); err != nil {
 		return nil, urProRoleRefusal(err)
 	}
-	plans := []*urProPlan{}
-	for _, plan := range answer.Subscriptions {
-		if plan != nil {
-			plans = append(plans, plan)
-		}
-	}
-	return plans, nil
+	answer.Subscriptions = slices.DeleteFunc(answer.Subscriptions, func(plan *urProPlan) bool { return plan == nil })
+	return answer, nil
 }
 
-// Prints plans, and says whether the network has Pro. The plan's own payments don't tell: one that came back takes Pro away,
-// and the plan is charged again a month later.
-func showUrProPlans(ctx context.Context, cli *urCli, person *urPersonSignIn, plans []*urProPlan) (bool, error) {
-	answer := &struct {
-		Current *struct {
-			Plan string `json:"plan"`
-		} `json:"current_subscription"`
-	}{}
-	if err := person.send(ctx, http.MethodGet, "/subscription/balance", nil, answer); err != nil {
-		return false, err
+// Prints plans, those of the answer that are to be shown, and says whether the network has Pro.
+func (self *urProPlans) print(cli *urCli, plans ...*urProPlan) (bool, error) {
+	if self.Pro == nil {
+		return false, errors.New("the server didn't say whether this network has Pro. Try again later")
 	}
-	has := answer.Current != nil && answer.Current.Plan != ""
 	for _, plan := range plans {
-		if !has && !plan.PastDue && plan.renews() {
+		if !*self.Pro && !plan.PastDue && plan.renews() {
 			plan.printWithoutPro(cli)
 		} else {
 			plan.print(cli)
 		}
 	}
-	return has, nil
+	return *self.Pro, nil
 }
 
 func urProCardPlan(plans []*urProPlan) *urProPlan {
@@ -268,12 +263,13 @@ func readUrProTeam(ctx context.Context, person *urPersonSignIn) (bool, error) {
 
 // The plans that run, or what Pro costs where none does.
 func runUrProShow(ctx context.Context, cli *urCli, person *urPersonSignIn) error {
-	plans, err := readUrProPlans(ctx, person)
+	read, err := readUrProPlans(ctx, person)
 	if err != nil {
 		return err
 	}
+	plans := read.Subscriptions
 	if len(plans) != 0 {
-		if _, err := showUrProPlans(ctx, cli, person, plans); err != nil {
+		if _, err := read.print(cli, plans...); err != nil {
 			return err
 		}
 		if urProCardPlan(plans) != nil {
@@ -339,16 +335,17 @@ func runUrProBuy(ctx context.Context, cli *urCli, person *urPersonSignIn, yearly
 	case team:
 		return fmt.Errorf("%s is a Team, and its plan takes the place of Pro. ur admin team shows it, and ur admin team buy gets it. Nothing was charged", person.name())
 	}
-	plans, err := readUrProPlans(ctx, person)
+	read, err := readUrProPlans(ctx, person)
 	if err != nil {
 		return err
 	}
+	plans := read.Subscriptions
 	for _, plan := range plans {
 		switch {
 		case plan.Store == urProStoreCard && !plan.PastDue && plan.CancelAtPeriodEnd:
 			return fmt.Errorf("You have Pro until %s already, and it doesn't renew. To keep it after that, run ur pro resume. Nothing was charged", plan.until())
 		case plan.renews():
-			has, err := showUrProPlans(ctx, cli, person, []*urProPlan{plan})
+			has, err := read.print(cli, plan)
 			if err != nil {
 				return err
 			}
@@ -421,16 +418,16 @@ func awaitUrProPayment(ctx context.Context, cli *urCli, person *urPersonSignIn, 
 		}
 		if err != nil {
 			// the server heard too many reports or can't ask the card company now: the plan itself says it too
-			if plans, err := readUrProPlans(ctx, person); err == nil && urProCardPlan(plans) != nil {
-				return urProPaid(cli, plans)
+			if read, err := readUrProPlans(ctx, person); err == nil && urProCardPlan(read.Subscriptions) != nil {
+				return urProPaid(cli, read.Subscriptions)
 			}
 			continue
 		}
 		switch report.Status {
 		case "credited", "already_credited":
-			plans, err := readUrProPlans(ctx, person)
-			if err != nil {
-				plans = nil
+			plans := []*urProPlan(nil)
+			if read, err := readUrProPlans(ctx, person); err == nil {
+				plans = read.Subscriptions
 			}
 			return urProPaid(cli, plans)
 		case "invalid":
@@ -491,10 +488,11 @@ func (self *urPersonSignIn) changeProPlan(ctx context.Context, path string, rene
 
 // Ends the card plan after a yes, or says where another one is ended.
 func runUrProEnd(ctx context.Context, cli *urCli, person *urPersonSignIn) error {
-	plans, err := readUrProPlans(ctx, person)
+	read, err := readUrProPlans(ctx, person)
 	if err != nil {
 		return err
 	}
+	plans := read.Subscriptions
 	if len(plans) == 0 {
 		return errors.New("no Pro plan is billed here: there is nothing to end")
 	}
@@ -548,10 +546,11 @@ func runUrProEnd(ctx context.Context, cli *urCli, person *urPersonSignIn) error 
 
 // Renews a card plan again that was to end.
 func runUrProResume(ctx context.Context, cli *urCli, person *urPersonSignIn) error {
-	plans, err := readUrProPlans(ctx, person)
+	read, err := readUrProPlans(ctx, person)
 	if err != nil {
 		return err
 	}
+	plans := read.Subscriptions
 	card := urProCardPlan(plans)
 	switch {
 	case card == nil:

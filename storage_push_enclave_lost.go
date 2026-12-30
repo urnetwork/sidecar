@@ -45,20 +45,26 @@ type StorageEnclaveOpening struct {
 
 // Gives the hooks for an enclave that is lost: until when it can still open, and ending the move once that has passed.
 func init() {
-	enclaveStoreOpensUntil = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (time.Time, error) {
-		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
-		if err != nil || migration == nil {
-			return time.Time{}, err
-		}
-		return migration.pushedInto().opensUntil(migration.Home.Committed), nil
+	enclaveStoreOpensUntil = enclavePushOpensUntil
+	enclaveStoreLost = enclavePushLost
+}
+
+// Until when an enclave that nobody can look at could still open the storage's disk, zero for one that no move goes into.
+func enclavePushOpensUntil(ctx context.Context, sidecar *Sidecar, enclaveId Id) (time.Time, error) {
+	migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
+	if err != nil || migration == nil {
+		return time.Time{}, err
 	}
-	enclaveStoreLost = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		tagId := EnclaveIdTagAtom(enclaveId)
-		if err := sidecar.losePush(ctx, tagId); err != nil {
-			return err
-		}
-		return sidecar.noteEnclaveGone(tagId)
+	return migration.pushedInto().opensUntil(migration.Home.Committed), nil
+}
+
+// Ends the move into an enclave that is lost, and notes that its computer is gone.
+func enclavePushLost(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	if err := sidecar.losePush(ctx, tagId); err != nil {
+		return err
 	}
+	return sidecar.noteEnclaveGone(tagId)
 }
 
 // Writes down that a yes for opening may be signed from now on.

@@ -28,12 +28,24 @@ func mcpModelReadRule(network *ComputeNetworkModels, key *HarnessModelsKeyRead) 
 
 // Read the installed network head and this member's current settings, checking enrollment through the read.
 func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeModelRule, error) {
+	return self.mcpModelFloor(ctx, networkId, self.ModelsKey)
+}
+
+// McpModelFloor for run_restore, which needs no network (DESIGN §16.7) and names files that stand on this device: while the
+// store is away, the person's settings as this device last verified them decide. A device that never read them refuses.
+func (self *Sidecar) McpRestoreFloor(ctx context.Context, networkId Id) (ComputeModelRule, error) {
+	return self.mcpModelFloor(ctx, networkId, func(ctx context.Context) (*HarnessModelsKeyRead, error) {
+		return self.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadStoreAway)
+	})
+}
+
+func (self *Sidecar) mcpModelFloor(ctx context.Context, networkId Id, modelsKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (ComputeModelRule, error) {
 	identity := self.Identity()
 	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
 		return "", ErrHarnessConfigUnavailable
 	}
 	// The agent is told only that the rule is unknown, and this device's log why.
-	read, err := self.ModelsKey(ctx)
+	read, err := modelsKey(ctx)
 	if err != nil {
 		self.log.Infof("[models]an agent's read is refused, the member's models are unknown: %v", err)
 		return "", err
@@ -43,40 +55,6 @@ func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeMo
 		self.log.Infof("[models]an agent's read is refused, the network's policy is unknown: %v", err)
 	}
 	return rule, err
-}
-
-// Whether the store that holds this person's settings gives no answer now, for an act of an agent on this device's own
-// files, which needs no network (DESIGN 16.7's restore): it goes on, and is told nothing of what it did, since nothing
-// says what rule holds. The store has the time a turn on this device gives it (DESIGN-COMPUTE 7.10). Settings that are
-// refused or don't read are an answer, and no reason to go on.
-func (self *Sidecar) McpModelFloorAway(ctx context.Context, networkId Id) bool {
-	identity := self.Identity()
-	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
-		return false
-	}
-	models, err := self.models()
-	if err != nil {
-		return false
-	}
-	limit := DefaultModelsKeySettings().ConfigOfflineAfter
-	if models.settings != nil {
-		limit = models.settings.ConfigOfflineAfter
-	}
-	// a hosted store that is down is refused by its front, again and again until the limit
-	var refusal error
-	silent, err := askStore(ctx, clockOrReal(self.clock), limit, func(ctx context.Context) error {
-		ctx, answers := withStoreAnswers(ctx)
-		_, err := self.ModelsKey(ctx)
-		refusal = answers.refused()
-		return err
-	})
-	switch {
-	case err == nil:
-		return false
-	case refusal != nil:
-		return harnessStoreAway(refusal)
-	}
-	return silent || harnessStoreAway(err)
 }
 
 // currentMcpReadRule for a read that goes ahead or not by it. Every statement moves the head a moment before its policy
@@ -92,7 +70,8 @@ func (self *Sidecar) settledMcpReadRule(ctx context.Context, identity *SidecarId
 }
 
 // What judge answers once the policy of this device's head is installed, waited for within ReadRuleMovedTimeout. judge
-// decides alone: a refusal with nothing on its way stands after one more read. Nil settings are the defaults.
+// decides alone: a refusal with nothing on its way stands after one more read. It looks again at each install, and each
+// ReadRuleMovedInterval for what no install tells. Nil settings are the defaults.
 func (self *Sidecar) settledPolicy(ctx context.Context, settings *ModelsKeySettings, judge func() error) error {
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
@@ -104,12 +83,14 @@ func (self *Sidecar) settledPolicy(ctx context.Context, settings *ModelsKeySetti
 		if err == nil || settled || !clock.Now().Before(end) {
 			return err
 		}
-		if !self.computePolicyInstalling() {
+		installed, installing := self.computePolicyInstalls()
+		if !installing {
 			// installed since the read, or refused for another reason: one more read tells
 			settled = true
 			continue
 		}
 		select {
+		case <-installed:
 		case <-clock.After(settings.ReadRuleMovedInterval):
 		case <-ctx.Done():
 			return err

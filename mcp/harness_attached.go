@@ -187,33 +187,29 @@ func (self *mcpAttachedBindings) closeSession(ctx context.Context, session *McpS
 	self.remove(ctx, session)
 }
 
-// A hook and its relay must resolve independently to the same network. Do
-// not use the most recent MCP tool's network or a network from the payload.
-// The hook is held no longer than wait.
-func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte, wait time.Duration) {
-	if event.SessionId == "" || event.Harness != hello.Harness || !caller.harness.Known() || caller.harness.StartMillis <= 0 {
-		return
-	}
-	key := mcpAttachedKey{network: networkId, process: caller.harness, binary: event.Harness}
-	if self.attached.own.note(attachedOwnKey{network: networkId, binary: event.Harness, session: event.SessionId}, caller.harness, event) {
-		return
-	}
-	hook := &sidecar.AttachedHarnessHook{NetworkId: networkId, Process: key.process, Binary: event.Harness, Session: event.SessionId,
+// What event says of the session it came from, on the process and the network that key names.
+func attachedHookOf(key mcpAttachedKey, event *HookEvent, payload []byte) *sidecar.AttachedHarnessHook {
+	hook := &sidecar.AttachedHarnessHook{NetworkId: key.network, Process: key.process, Binary: event.Harness, Session: event.SessionId,
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Notification: event.Kind == HookEventNotification && event.Harness == "copilot",
 		Start:        event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
 		Idle: event.Kind == HookEventSessionStart || event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" ||
 			event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
-	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
+	if event.attached != nil && event.attached.run.networkId == key.network && event.attached.run.runId != (sidecar.Id{}) {
 		hook.RecordStart = event.attached.start
 		// Grok and Codex lack SessionStart. Ingest has admitted the first
 		// captured event under the same no-start rule as hook_bind.
 		if (event.Harness == "grok" || event.Harness == "codex") && !hook.End && event.Model != "" && event.Cwd != "" && !event.Unknown && !event.Drifted {
 			hook.FirstCapture = true
 		}
+	} else if event.locked && !hook.Start && !event.Unknown && !event.Drifted {
+		// A locked network's run cannot take the event, which binds nothing. A
+		// session bound before stays, offered to nobody until the unlock.
+		hook.Locked = true
 	} else if !hook.End {
-		// A locked, drifted or unbound event cannot establish or renew
-		// a task route. Withdraw any preceding offer on that binding.
+		// A drifted or unbound event cannot establish or renew a task route,
+		// nor can a session's start that no run took. Withdraw any preceding
+		// offer on that binding.
 		hook.Start = false
 		hook.End = true
 	}
@@ -229,6 +225,21 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	if hook.Start || hook.FirstCapture {
 		hook.Paths = []string{"hook"}
 	}
+	return hook
+}
+
+// A hook and its relay must resolve independently to the same network. Do
+// not use the most recent MCP tool's network or a network from the payload.
+// The hook is held no longer than wait.
+func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte, wait time.Duration) {
+	if event.SessionId == "" || event.Harness != hello.Harness || !caller.harness.Known() || caller.harness.StartMillis <= 0 {
+		return
+	}
+	key := mcpAttachedKey{network: networkId, process: caller.harness, binary: event.Harness}
+	if self.attached.own.note(attachedOwnKey{network: networkId, binary: event.Harness, session: event.SessionId}, caller.harness, event) {
+		return
+	}
+	hook := attachedHookOf(key, event, payload)
 	bindings := &self.attached
 	var observation *attachedObservation
 	bindings.stateLock.Lock()

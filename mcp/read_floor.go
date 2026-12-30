@@ -2,9 +2,9 @@
 
 // Under a personal or Team floor a read can leave only for the process with the corresponding gateway handle.
 // Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6): their results name only what
-// they did. Those that answer more, enclave_exec's output, a connected service's read and run_restore's preview, which its
-// apply repeats, stand under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with and
-// the person's saves its next prompt is told of (floorAtHook).
+// they did. Those that answer more, enclave_exec's and go_run's output, go_build's faults, a connected service's read and
+// run_restore's preview, which its apply repeats, stand under the floor too (McpResult.UnderReadFloor), as do the open
+// threads a session starts with and the person's saves its next prompt is told of (floorAtHook).
 
 package mcp
 
@@ -22,10 +22,10 @@ type mcpReadSource interface {
 	McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
-// A network that says soon whether its person's settings can't be read at all now. One that doesn't say it is asked by
-// McpModelFloor alone.
-type mcpReadAway interface {
-	McpModelFloorAway(ctx context.Context, networkId sidecar.Id) bool
+// The same for a restore, which needs no network (DESIGN §16.7): with the store away, by the settings this device last
+// verified.
+type mcpRestoreSource interface {
+	McpRestoreFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
 // Only a network hosting the gateway can prove a live grant for this process.
@@ -51,10 +51,6 @@ var errMcpFloorCommandRan = NewMcpError(McpCodeRefused, "model_refused: the comm
 // result again, and moves nothing twice.
 var errMcpFloorRestoreRan = NewMcpError(McpCodeRefused, "model_refused: the restore ran, and what it did is not returned, because the model policy or this session changed while it ran. The same preview_id answers it once this session may read again.", false)
 
-// An apply of run_restore while the store that holds the person's settings is away (DESIGN §16.7: a restore needs no
-// network): it ran, and its session hears no more until the rule can be read.
-var errMcpFloorRestoreRanAway = NewMcpError(McpCodeRefused, "model_refused: the restore ran, and what it did is not returned, because the model policy cannot be read while the network's storage does not answer. The same preview_id answers it once this session may read again.", false)
-
 // Replacing a grant, process, network or sidecar while a tool is computing a result must not transfer that result.
 type mcpReadBinding struct {
 	networkId  sidecar.Id
@@ -64,6 +60,8 @@ type mcpReadBinding struct {
 	rule       sidecar.ComputeModelRule
 	process    sidecar.ProcessIdentity
 	grantId    sidecar.Id
+	// read as a restore's (mcpRestoreSource), and so read again
+	isRestore bool
 }
 
 // Read the relay and its nearest harness again from the daemon's process table. A session's hello cannot supply a pid
@@ -81,56 +79,44 @@ func (self *McpSession) readProcess() (sidecar.ProcessIdentity, bool) {
 	return now.harness, true
 }
 
-// The network whose rule binds the call: one with an installed policy, whose sidecar is still the session's own and may
-// act. Every other is refused before any rule is read.
-func mcpFloorNetwork(call *McpCall) (McpToolNetwork, *sidecar.SidecarIdentity, error) {
+// Inspect the current session for an R result or a private resource.
+func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
+	return mcpFloorOf(ctx, call, false)
+}
+
+// The floor of a read, or of a restore.
+func mcpFloorOf(ctx context.Context, call *McpCall, isRestore bool) (mcpReadBinding, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok || !network.PolicyInstalled() {
-		return nil, nil, errMcpFloorUnknown
+		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	if hosted, ok := network.(*mcpSidecarNetwork); ok && hosted.follow {
 		if call.Session == nil || call.Session.server == nil {
-			return nil, nil, errMcpFloorUnknown
+			return mcpReadBinding{}, errMcpFloorUnknown
 		}
 		current, found := call.Session.server.daemon.Network(call.NetworkId)
 		live, known := current.(*mcpSidecarNetwork)
 		if !found || !known || live.Sidecar != hosted.Sidecar {
-			return nil, nil, errMcpFloorUnknown
+			return mcpReadBinding{}, errMcpFloorUnknown
 		}
 		switch hosted.Status().State {
 		case sidecar.SidecarStateLocked, sidecar.SidecarStateUnenrolled, sidecar.SidecarStateRevoked:
-			return nil, nil, errMcpFloorUnknown
+			return mcpReadBinding{}, errMcpFloorUnknown
 		}
+	}
+	var floor func(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
+	if source, ok := network.(mcpRestoreSource); ok && isRestore {
+		floor = source.McpRestoreFloor
+	} else if source, ok := network.(mcpReadSource); ok {
+		floor = source.McpModelFloor
+	} else {
+		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	identity := network.Identity()
 	if identity == nil {
-		return nil, nil, errMcpFloorUnknown
-	}
-	return network, identity, nil
-}
-
-// Whether the person's settings can't be read now because their store is away, on a network and for a session that a
-// read would be judged for.
-func mcpFloorAway(ctx context.Context, call *McpCall) bool {
-	network, _, err := mcpFloorNetwork(call)
-	if err != nil {
-		return false
-	}
-	source, ok := network.(mcpReadAway)
-	return ok && source.McpModelFloorAway(ctx, call.NetworkId)
-}
-
-// Inspect the current session for an R result or a private resource.
-func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
-	network, identity, err := mcpFloorNetwork(call)
-	if err != nil {
-		return mcpReadBinding{}, err
-	}
-	source, ok := network.(mcpReadSource)
-	if !ok {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
-	rule, err := source.McpModelFloor(ctx, call.NetworkId)
+	rule, err := floor(ctx, call.NetworkId)
 	if errors.Is(err, sidecar.ErrDeviceUnconsented) {
 		return mcpReadBinding{}, errMcpFloorUnconsented
 	}
@@ -139,7 +125,7 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 	}
 	binding := mcpReadBinding{
 		networkId: call.NetworkId, sidecarId: identity.SidecarId, clientId: identity.ClientId,
-		generation: identity.Generation, rule: rule,
+		generation: identity.Generation, rule: rule, isRestore: isRestore,
 	}
 	var refusal error
 	switch rule {
@@ -174,7 +160,7 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 
 // Suppress even a result computed before a policy change or grant revocation.
 func (self mcpReadBinding) recheck(ctx context.Context, call *McpCall) error {
-	now, err := mcpReadFloor(ctx, call)
+	now, err := mcpFloorOf(ctx, call, self.isRestore)
 	if err != nil {
 		return err
 	}
@@ -189,7 +175,16 @@ func (self mcpReadBinding) recheck(ctx context.Context, call *McpCall) error {
 // ran is what a tool that has acted by then answers where the floor changed meanwhile; nil answers the floor's own
 // refusal, which a read may be sent again after.
 func (self *McpResult) UnderReadFloor(ctx context.Context, ran *McpError) error {
-	binding, err := mcpReadFloor(ctx, self.call)
+	return self.underFloor(ctx, ran, false)
+}
+
+// UnderReadFloor of a restore, which goes on while the store is away (mcpRestoreSource).
+func (self *McpResult) underRestoreFloor(ctx context.Context, ran *McpError) error {
+	return self.underFloor(ctx, ran, true)
+}
+
+func (self *McpResult) underFloor(ctx context.Context, ran *McpError, isRestore bool) error {
+	binding, err := mcpFloorOf(ctx, self.call, isRestore)
 	if err != nil {
 		return err
 	}

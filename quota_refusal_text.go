@@ -222,7 +222,7 @@ func (self *QuotaRefusalText) English(location *time.Location) string {
 
 // The refusal in English for a person at a terminal, whose clock on the wall says when the limit ends.
 func (self *SidecarApiError) quotaWords() string {
-	now := self.toldAt
+	now := self.ToldAt
 	if now.IsZero() {
 		// an error that no answer's read dated
 		now = RealClock{}.Now()

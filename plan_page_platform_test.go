@@ -12,7 +12,7 @@ import (
 // (sidecar_http) reads that it is none from a file of its own, whatever its page tag says, and every other build from
 // theirs; the iOS extension has none of the three. A page tag alone on a native app is inert.
 func TestPlanPagePlatformConstraints(t *testing.T) {
-	const worker, http, other = "sidecar_page_leg.go", "sidecar_http_leg.go", "sidecar_other_leg.go"
+	const worker, http, other = "sidecar_page_leg.go", "sidecar_other_leg_http.go", "sidecar_other_leg.go"
 	for _, target := range []struct {
 		goos   string
 		goarch string

@@ -162,6 +162,7 @@ func TestLoginWithAnInviteSaysWhatTheAppsNetworkIsToIt(t *testing.T) {
 	}{
 		{name: "a Team's link", state: urLoginAppBeside, signsIn: true, says: beside, never: []string{own}},
 		{name: "a link for the app's network", state: urLoginAppNetwork, says: own, never: []string{beside}},
+		{name: "a network that waits and may be the link's", state: urLoginAppWaits, says: own, never: []string{beside}},
 		{name: "a computer without the app", signsIn: true, never: []string{own, beside}},
 		{name: "--separate", args: []string{"--separate"}, state: urLoginAppNetwork, signsIn: true, never: []string{own, beside}},
 	} {
@@ -332,6 +333,55 @@ func TestDaemonJoinsATeamBesideTheAppsNetwork(t *testing.T) {
 	expect("the app's network beside the Team", own, urLoginAppNetwork)
 }
 
+// A Team's key enrolls beside a network of ur's own that waits to be signed in again, which stays as it is, and a link for
+// that network signs it in, whatever else is here.
+func TestDaemonJoinsATeamBesideANetworkThatWaits(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	ownId, teamId := world.net.DefaultNetworkId(), sidecar.NewId()
+	world.api.SetPersonalOwner(ownId, sidecar.NewId())
+	world.api.SetTeamOwner(teamId, sidecar.NewId(), sidecar.NewId())
+	enroll := func(when string, networkId sidecar.Id, value byte) *sidecar.Sidecar {
+		t.Helper()
+		anchor := &sidecar.SidecarEnrollAnchor{GenesisSha256: bytes.Repeat([]byte{value}, 32), HeadVersion: 7, HeadChain: bytes.Repeat([]byte{value + 1}, 32)}
+		if reply, err := network.loginApp(world.ctx, &urLoginAppParams{GenesisSha256: anchor.GenesisSha256}); err != nil || reply.State != "" {
+			t.Fatalf("%s: the sign-in hears %+v, %v", when, reply, err)
+		}
+		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
+		reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key, Anchor: anchor}, "")
+		if err != nil || reply.NetworkId == nil || *reply.NetworkId != networkId {
+			t.Fatalf("%s: %+v, %v", when, reply, err)
+		}
+		running, ok := network.daemon.SidecarForNetwork(networkId)
+		if !ok {
+			t.Fatalf("%s: the network isn't hosted", when)
+		}
+		awaitTestLoginOnline(t, world, running)
+		return running
+	}
+	own := enroll("ur's own network", ownId, 1)
+	sidecarId := own.Identity().SidecarId
+	endTestLoginClient(t, world, own)
+
+	team := enroll("a Team beside it", teamId, 5)
+	if team == own || team.BoundGeneration() != 1 || len(network.hosted()) != 2 {
+		t.Fatalf("the Team's device has generation %d, of %d networks", team.BoundGeneration(), len(network.hosted()))
+	}
+	if status := own.Status(); status.State != sidecar.SidecarStateUnenrolled || own.BoundGeneration() != 1 || own.Identity().SidecarId != sidecarId {
+		t.Errorf("the network that waits is %s now, at generation %d", status.State, own.BoundGeneration())
+	}
+
+	if again := enroll("a link for the network that waits", ownId, 1); again != own || own.Identity().SidecarId != sidecarId || own.BoundGeneration() != 2 {
+		t.Errorf("it was signed in as another device, or at generation %d", own.BoundGeneration())
+	}
+	if len(network.hosted()) != 2 || team.Status().State != sidecar.SidecarStateOnline {
+		t.Errorf("the Team's device is %s, of %d networks", team.Status().State, len(network.hosted()))
+	}
+}
+
 // A key of the app's own network takes the app's place in it, as ur login --separate asks.
 func TestDaemonTakesTheAppsPlaceInItsOwnNetwork(t *testing.T) {
 	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
@@ -364,7 +414,7 @@ func TestDaemonTakesTheAppsPlaceInItsOwnNetwork(t *testing.T) {
 }
 
 // The app has no "Set up this computer" where the computer's keys are lost, so a sign-in there offers no app and says
-// itself what brings them back.
+// itself what brings them back. An invitation isn't used there, since the lost network may be the one that it is for.
 func TestDaemonOffersNoAppWhereTheKeysAreLost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	defer cancel()
@@ -396,6 +446,9 @@ func TestDaemonOffersNoAppWhereTheKeysAreLost(t *testing.T) {
 		if reply, err := network.loginApp(ctx, &urLoginAppParams{Network: name}); err != nil || reply.State != "" {
 			t.Errorf("of %q: %+v, %v", name, reply, err)
 		}
+	}
+	if reply, err := network.loginApp(ctx, &urLoginAppParams{GenesisSha256: bytes.Repeat([]byte{1}, 32)}); err != nil || reply.State != urLoginAppWaits {
+		t.Errorf("of an invite: %+v, %v", reply, err)
 	}
 	if status := instance.Sidecar(networkId).Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
 		t.Errorf("the keys aren't lost: %s (%s)", status.State, status.Reason)

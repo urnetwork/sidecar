@@ -1,37 +1,16 @@
 //go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
-// The declared-work partial for a frozen program share's signed-in graph page, and the writer of that page's markup. A
-// Mac's app serves these pages too, and the apps link no template package, which would keep every exported method in
-// them (DESIGN.md §18.10): the markup is written here, and each text goes in escaped.
+// The declared-work partial for a frozen program share's signed-in graph page.
 
 package sidecar
 
 import (
 	"crypto/sha256"
-	"html"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The markup of a page, where a text of a person's or an import's is text and never markup.
-type programPageMarkup struct {
-	strings.Builder
-}
-
-// Writes markup, each %s of which takes the next of texts, escaped as an element's text and a quoted attribute need it.
-// markup is the source's own and never a text that came from elsewhere.
-func (self *programPageMarkup) put(markup string, texts ...string) {
-	for _, text := range texts {
-		before, after, _ := strings.Cut(markup, "%s")
-		self.WriteString(before)
-		self.WriteString(html.EscapeString(text))
-		markup = after
-	}
-	self.WriteString(markup)
-}
 
 // One declared step with its position in the frozen definition.
 type programShareStepView struct {
@@ -125,69 +104,78 @@ func renderProgramShareDeclaredStepsOf(writer io.Writer, preview *agentxWorkPrev
 	if settings.ShareStepListMaxCount < len(view.Steps) {
 		view.Compact = compactProgramShareSteps(view.Steps, settings.ShareCompactTodoCount)
 	}
-	var markup programPageMarkup
-	markup.putDeclaredSteps(&view)
-	_, err := io.WriteString(writer, markup.String())
+	page := &htmlPage{}
+	page.declaredSteps(&view)
+	_, err := io.WriteString(writer, page.String())
 	return err
 }
 
-// The section of the declared steps: the goal, and the steps whole. The medium tier has the compact layout beside them,
-// which the page's script shows in their place.
-func (self *programPageMarkup) putDeclaredSteps(view *programShareDeclaredStepsView) {
-	self.put(`<section class="program-share-work" aria-labelledby="program-share-work-heading">
+// The declared steps' section: the goal, then every step in one list, and for a wide list the compact layout beside it,
+// which stays hidden without the page's script.
+func (self *htmlPage) declaredSteps(view *programShareDeclaredStepsView) {
+	self.markup(`<section class="program-share-work" aria-labelledby="program-share-work-heading">
   <h2 id="program-share-work-heading">Declared steps</h2>
-  <p class="program-share-work__goal"><bdi>%s</bdi></p>
-`, view.Goal)
+  <p class="program-share-work__goal"><bdi>`)
+	self.text(view.Goal)
+	self.markup("</bdi></p>\n")
 	if view.OpenEnded {
-		self.put("  <p class=\"program-share-work__kind\">Open-ended</p>\n")
+		self.markup("  <p class=\"program-share-work__kind\">Open-ended</p>\n")
 	}
 	if len(view.Steps) == 0 {
-		self.put("  <p>No steps declared</p>\n</section>\n")
+		self.markup("  <p>No steps declared</p>\n</section>\n")
 		return
 	}
 	if view.Compact == nil {
-		self.putStepList("program-share-work__list", view.Steps)
+		self.markup(`  <ol class="program-share-work__list">`)
 	} else {
-		self.putStepList("program-share-work__list program-share-work__list--wide", view.Steps)
-		self.put("  <div class=\"program-share-work__compact\" hidden>\n")
+		self.markup(`  <ol class="program-share-work__list program-share-work__list--wide">`)
+	}
+	self.declaredStepRows(view.Steps)
+	self.markup("</ol>\n")
+	if view.Compact != nil {
+		self.markup("  <div class=\"program-share-work__compact\" hidden>\n")
 		if len(view.Compact.VisibleSteps) != 0 {
-			self.putStepList("program-share-work__list", view.Compact.VisibleSteps)
+			self.markup(`    <ol class="program-share-work__list">`)
+			self.declaredStepRows(view.Compact.VisibleSteps)
+			self.markup("</ol>\n")
 		}
 		for _, group := range view.Compact.Groups {
-			self.put(`    <details class="program-share-work__group">
-      <summary>%s (%s)</summary>
-`, programShareWorkStateLabel(group.State), strconv.Itoa(len(group.Steps)))
-			self.putStepList("program-share-work__list", group.Steps)
-			self.put("    </details>\n")
+			self.markup("    <details class=\"program-share-work__group\">\n      <summary>")
+			self.text(programShareWorkStateLabel(group.State))
+			self.markup(" (")
+			self.text(strconv.Itoa(len(group.Steps)))
+			self.markup(")</summary>\n      <ol class=\"program-share-work__list\">")
+			self.declaredStepRows(group.Steps)
+			self.markup("</ol>\n    </details>\n")
 		}
-		self.put("  </div>\n")
+		self.markup("  </div>\n")
 	}
-	self.put("</section>\n")
+	self.markup("</section>\n")
 }
 
-// One list of steps, each with its place in the declaration.
-func (self *programPageMarkup) putStepList(class string, steps []programShareStepView) {
-	self.put("  <ol class=\"%s\">\n", class)
+// One list's steps, each with its own number, since a compact list leaves some out.
+func (self *htmlPage) declaredStepRows(steps []programShareStepView) {
 	for _, step := range steps {
-		self.put(`    <li value="%s" class="program-share-work__step" tabindex="-1">
-      <div class="program-share-work__line">
-        <bdi class="program-share-work__title">%s</bdi>
-        <span class="program-share-work__state">%s</span>
-      </div>
-`, strconv.Itoa(step.Ordinal), step.Title, programShareWorkStateLabel(step.State))
+		self.markup(`<li value="`)
+		self.text(strconv.Itoa(step.Ordinal))
+		self.markup(`" class="program-share-work__step" tabindex="-1">
+  <div class="program-share-work__line">
+    <bdi class="program-share-work__title">`)
+		self.text(step.Title)
+		self.markup("</bdi>\n    <span class=\"program-share-work__state\">")
+		self.text(programShareWorkStateLabel(step.State))
+		self.markup("</span>\n  </div>\n")
 		if step.Count != nil {
-			self.put("      <p class=\"program-share-work__count\">%s of %s", strconv.FormatInt(step.Count.Done, 10), strconv.FormatInt(step.Count.Total, 10))
-			if step.Count.Unit != "" {
-				self.put(" <bdi>%s</bdi>", step.Count.Unit)
-			}
-			self.put("</p>\n")
+			self.markup("  <p class=\"program-share-work__count\">")
+			self.text(strconv.FormatInt(step.Count.Done, 10))
+			self.markup(" of ")
+			self.text(strconv.FormatInt(step.Count.Total, 10))
+			self.textIn(" <bdi>", step.Count.Unit, "</bdi>")
+			self.markup("</p>\n")
 		}
-		if step.Note != "" {
-			self.put("      <p class=\"program-share-work__note\"><bdi>%s</bdi></p>\n", step.Note)
-		}
-		self.put("    </li>\n")
+		self.textIn("  <p class=\"program-share-work__note\"><bdi>", step.Note, "</bdi></p>\n")
+		self.markup("</li>")
 	}
-	self.put("  </ol>\n")
 }
 
 // Keeps the declaration order within the priority, next and folded rows.

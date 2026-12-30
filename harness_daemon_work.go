@@ -98,7 +98,9 @@ func (self *harnessDaemonWork) agents(ctx context.Context, call *DaemonCall) (an
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessAgentsReply{Agents: harness.AgentStates(ctx)}, nil
+	// before the agents, so that a session that opens meanwhile is named at least once
+	waiting := harness.WaitingRuns()
+	return &HarnessAgentsReply{Agents: harness.AgentStates(ctx), Waiting: waiting}, nil
 }
 
 // One page of a step's items, bound to its run.

@@ -181,11 +181,10 @@ const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 // The package that it imports in turn, by whichever path a release gave it.
 var bridgeWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`)
 
-// Adds the bridge's two packages to the library: ur, and what it speaks to its app with, which is protocol/wire in the
-// release's source and ur/wire in the library. They import the standard library alone, so they are built as a module of
-// their own, and the root's requirements stay out of it.
-func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) ([]manifestPackage, error) {
-	files := map[string][]byte{"go.mod": []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")}
+// The source of the bridge's two packages as the library has them: ur, and what it speaks to its app with, which is
+// protocol/wire in the release's source and ur/wire in the library.
+func bridgeFiles(bridgeDirectory string) (map[string][]byte, error) {
+	files := map[string][]byte{}
 	folderSources := map[string]string{"": bridgeDirectory, "wire": filepath.Join(bridgeDirectory, "..", "protocol", "wire")}
 	for _, folder := range []string{"", "wire"} {
 		entries, err := os.ReadDir(folderSources[folder])
@@ -203,8 +202,16 @@ func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory strin
 			files[path.Join(folder, entry.Name())] = bridgeWirePath.ReplaceAll(content, []byte(`"`+bridgeImportPath+`/wire"`))
 		}
 	}
+	return files, nil
+}
+
+// Adds the bridge's two packages to the library. They import the standard library alone, so they are built as a module of
+// their own, and the root's requirements stay out of it.
+func buildBridge(libraryRoot string, files map[string][]byte, workDirectory string, outputDirectory string, library []manifestPackage) ([]manifestPackage, error) {
+	module := maps.Clone(files)
+	module["go.mod"] = []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")
 	moduleDirectory := filepath.Join(workDirectory, "bridge")
-	if err := writeTree(moduleDirectory, files); err != nil {
+	if err := writeTree(moduleDirectory, module); err != nil {
 		return nil, err
 	}
 	packages, err := buildLibrary(libraryRoot, moduleDirectory, "./...", outputDirectory)
@@ -212,7 +219,7 @@ func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory strin
 		return nil, err
 	}
 	if len(packages) != 2 {
-		return nil, fmt.Errorf("%s holds %d packages", bridgeDirectory, len(packages))
+		return nil, fmt.Errorf("the ur package's source holds %d packages", len(packages))
 	}
 	known := slices.Concat(library, packages)
 	for _, bridgePackage := range packages {

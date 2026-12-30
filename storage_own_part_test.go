@@ -30,12 +30,14 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	across := newStorageAcrossTestNet(t)
 	net := across.net
 	// a Team's rules, by which nobody administers what another member made. A network without any has every member's device
-	// administer every folder
-	head, err := testConfigHead(t, net).WithFile(ConfigHeadPolicyPath, AclTeamStartDocument())
+	// administer every folder. The save draws the ids that the document's names and rules are compiled with
+	plan, err := PlanAclSave(t.Context(), &AclSaveInput{
+		Policy: AclTeamStartDocument(), Head: testConfigHead(t, net), State: net.log.State(), Now: time.UnixMilli(net.timeMs),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	net.writerFold(net.owner, head, net.n)
+	net.writerFold(net.owner, plan.Head, net.n)
 	for _, device := range []testConfigDevice{across.holder, across.next} {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
 	}

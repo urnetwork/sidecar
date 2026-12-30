@@ -228,8 +228,8 @@ func daemonComputeCheckoutValid(body []byte) bool {
 		return false
 	}
 	// all that compute.tiers answers of the plan: a review is that answer again
-	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms", "next_tier", "next_start_ms",
-		"store_sidecar_id", "store_device")
+	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms", "store_sidecar_id", "store_device",
+		"next_tier", "next_start_ms")
 	return ok && daemonComputeHas(period, "tier", "state", "market", "start_ms", "end_ms")
 }
 

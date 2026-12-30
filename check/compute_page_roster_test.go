@@ -107,6 +107,8 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 		fields["shared"] = "bool"
 		// told of a target whose link opened, so the device roster reads it as answering; it opens nothing itself
 		fields["opened"] = "func(RemoteHarnessTarget)"
+		// the connections that commands to one enclave share, each dialed through enclaveDial: it opens nothing itself
+		fields["commands"] = "*sshCommandConnections"
 		fields["launch"] = "func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)"
 		// says whether a device answers before the person is asked for a subagent there (DESIGN-MCP §51.11, D-AG-24). It returns
 		// an error or nothing, so it hands no link on

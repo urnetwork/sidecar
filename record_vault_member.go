@@ -3,9 +3,10 @@
 // The member's vault on an enrolled device (§11.12's owner-bound repos; RECORD.md 4.1). The record component runs it
 // beside the push loop, on each client generation, for as long as the network's verified config stands:
 //
-//	no vault    the first of the member's consented, not read_only devices to stand makes it (RecordVault.Ensure), with
-//	            no entry waiting: what a person saves first, a program, a thread or a setting, writes to the vault and
-//	            never spools, and an agent's deposit waits for a vault that only a device of its owner's may make
+//	no vault    where the log's end holds none (newestVault), the first of the member's consented, not read_only devices
+//	            to stand makes it (RecordVault.Ensure), with no entry waiting: what a person saves first, a program, a
+//	            thread or a setting, writes to the vault and never spools, and an agent's deposit waits for a vault that
+//	            only a device of its owner's may make
 //	admin       this device files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox
 //	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault:
 //	            once in the vault's life (repo_admin_filed.go; Sidecar.fileVaultAdmin where it stopped before it kept
@@ -47,6 +48,8 @@ type recordVaultMember struct {
 	standing func(ctx context.Context) error
 	// Waits until this device may file statements of its own accord, before each look. nil waits for nothing.
 	filing func(ctx context.Context) error
+	// Files this device's own RepoAdmin of the vault, once (Sidecar.fileVaultAdmin).
+	filesAdmin EvsFileStatementFunction
 
 	// The vault whose admin this device was or is, zero for none, and whether the store was read for it. The one run
 	// alone reads and sets them.
@@ -75,28 +78,30 @@ const recordVaultReplacingName = "vault-replacing"
 // The file of the record's store that names the vault evs took as active.
 const recordVaultFinishedName = "vault-finished"
 
-// The vault's keeper for record's own device, on the config and evs clients its streams are bound to. From here on the
-// record's writer seals nothing for a vault that isn't finished.
-func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, standing func(ctx context.Context) error) (*recordVaultMember, error) {
+// The vault's keeper for record's own device, on the config and evs clients its streams are bound to, which files the
+// device's own RepoAdmin by filesAdmin. From here on the record's writer seals nothing for a vault that isn't finished.
+func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, filesAdmin EvsFileStatementFunction, standing func(ctx context.Context) error) (*recordVaultMember, error) {
 	writer := record.writer
 	self := &recordVaultMember{
-		sidecarId: writer.sidecarId,
-		config:    config,
-		evs:       evs,
-		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
-		replacing: &repoAdminFiled{store: writer.store, name: recordVaultReplacingName, sidecarId: writer.sidecarId},
-		finished:  &recordVaultFinished{file: &repoAdminFiled{store: writer.store, name: recordVaultFinishedName, sidecarId: writer.sidecarId}},
-		release:   writer.releaseSpool,
-		settings:  DefaultRecordVaultSettings(),
-		clock:     writer.clock,
-		log:       writer.log,
-		wake:      make(chan struct{}, 1),
-		standing:  standing,
+		sidecarId:  writer.sidecarId,
+		config:     config,
+		evs:        evs,
+		admin:      &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
+		replacing:  &repoAdminFiled{store: writer.store, name: recordVaultReplacingName, sidecarId: writer.sidecarId},
+		finished:   &recordVaultFinished{file: &repoAdminFiled{store: writer.store, name: recordVaultFinishedName, sidecarId: writer.sidecarId}},
+		release:    writer.releaseSpool,
+		settings:   DefaultRecordVaultSettings(),
+		clock:      writer.clock,
+		log:        writer.log,
+		wake:       make(chan struct{}, 1),
+		standing:   standing,
+		filesAdmin: filesAdmin,
 	}
 	vault, err := NewRecordVault(&RecordVaultArgs{
 		SidecarId: self.sidecarId,
 		Client:    evs,
 		Auth:      writer.auth,
+		Newest:    self.newestVault,
 		Authority: self,
 		Store:     writer.store,
 		Clock:     self.clock,
@@ -127,6 +132,23 @@ func (self *recordVaultMember) acl() *AclState {
 		return nil
 	}
 	return acl
+}
+
+// Reads the network's log to its end before a vault is begun. The state a start kept may lack the vault another of the
+// member's devices made since, and also that one of them just put an unfinished one away, which is left to that device.
+func (self *recordVaultMember) newestVault(ctx context.Context) error {
+	state, err := self.config.newestState(ctx)
+	if err != nil {
+		return err
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	if memberId, ok := self.vault.auth().Member(self.sidecarId); ok && self.replacedElsewhere(acl, memberId) {
+		return errRecordVaultUnfinished
+	}
+	return nil
 }
 
 // Looks at each entry of the network's log until ctx ends, and again after a failure.

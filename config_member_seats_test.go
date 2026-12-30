@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The Team's paid seats where a member's role comes to take one: with none free nothing is signed, by the device that
 // changes the role or by an admin who approves it, and what api refuses for one is dropped; with one free, and for every
 // change that takes none, both go on.

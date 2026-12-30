@@ -75,7 +75,7 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	}()
 	answer(question, PlanLimitPaidMentor)
 	paid := next()
-	if len(paid.Options) != 1 || !strings.HasPrefix(paid.Options[0], "engy-standin-high · ") {
+	if len(paid.Options) != 1 || !strings.HasPrefix(paid.Options[0], "engy-standin-high · Not private · ") {
 		t.Fatalf("the paid mentors were %q", paid.Options)
 	}
 	answer(paid, paid.Options[0])
@@ -126,10 +126,10 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 		{Model: "glm-5.2", ProviderModelId: "glm-5.2"}, {Model: "mentor", ProviderModelId: "mentor"}}}}}
 	listed := func(entry *InferCatalogEntry) *InferCatalogEntry {
 		under := *entry
-		// the join names the strength in the entry and in its selection, and a catalog drops a selection that differs
 		under.HarnessStrength = HarnessStrengthStrong
 		under.policyModel = &inferCatalogPolicyModel{policy: policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
-			harnessStrength: under.HarnessStrength, defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId}
+			defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId,
+			harnessStrength: under.HarnessStrength}
 		return &under
 	}
 	for _, test := range []struct {
@@ -159,6 +159,13 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 		catalog, err := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/arm64", InferDeviceClassDesktop, test.memoryGib, true, InferAcceleratorGpu)).Join(test.entries)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, given := range test.entries {
+			// a catalog takes no tier from an entry that differs from its signed selection
+			if kept, err := catalog.Resolve(given.Name(given.DefaultEffort), ""); err != nil || kept.Entry.modelTier() != given.modelTier() ||
+				(kept.Entry.modelTier() == ModelTierLight) != (given.policyModel != nil) {
+				t.Fatalf("%s: the catalog doesn't hold %s under its tier: %+v, %v", test.name, given.Model, kept, err)
+			}
 		}
 		router := newHarnessScriptedRouter(t)
 		router.catalog = catalog

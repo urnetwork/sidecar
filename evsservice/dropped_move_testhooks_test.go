@@ -473,9 +473,9 @@ func TestMovedDroppedVersionsReadAsDroppedWithoutTheirTable(t *testing.T) {
 	}
 }
 
-// A version that came without its content, and whose DROP the store's own table calls void, reads as content that may
-// still come, and as lost once re-seeding is off (decision 1612): never as a version, which no reader could check, and
-// never as dropped.
+// A version that came without its content, and whose DROP the store's own table calls void, is never answered as a version,
+// which no reader could check, and never as dropped. While histories return to the store it reads as one that may still come
+// back, and once none does any more as lost (read_absent.go; owner decision 1612), so nobody waits for it for good.
 func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	preview := world.historyAndPreview()
@@ -507,21 +507,35 @@ func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.clock.Advance(DefaultDropSettings().TableCacheTtl)
-	check := func(repo *sidecar.EvsRepo, want error, others ...error) {
+	check := func(repo *sidecar.EvsRepo, want error, others []error, state string) {
 		t.Helper()
 		for version := uint64(1); version <= 3; version += 1 {
 			var content bytes.Buffer
 			_, err := repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
-			if !errors.Is(err, want) || content.Len() != 0 || slices.ContainsFunc(others, func(other error) bool { return errors.Is(err, other) }) {
-				t.Errorf("version %d reads %d bytes: %v, want %v", version, content.Len(), err, want)
+			if !errors.Is(err, want) || slices.ContainsFunc(others, func(other error) bool { return errors.Is(err, other) }) || content.Len() != 0 {
+				t.Errorf("version %d reads %d bytes, want it %s: %v", version, content.Len(), state, err)
 			}
+		}
+		history, err := repo.History(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		states := map[uint64]string{}
+		for _, version := range history.Versions {
+			states[version.Version] = version.State
+		}
+		if states[1] != state || states[2] != state || states[3] != state || states[4] != "kept" || len(states) != 4 {
+			t.Errorf("history says %v, want the first three %s", states, state)
 		}
 		var kept bytes.Buffer
 		if _, err := repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
 			t.Errorf("the head reads %d bytes: %v", kept.Len(), err)
 		}
 	}
-	check(next.repo, sidecar.ErrEvsContentProvisional, sidecar.ErrEvsContentLost, sidecar.ErrEvsDropped)
+	check(next.repo, sidecar.ErrEvsContentProvisional, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentLost, sidecar.ErrEvsObjectMissing}, sidecar.EvsVersionStateProvisional)
 	next.endReseeding()
-	check(next.secondDevice(t).Repo(next.repoId), sidecar.ErrEvsContentLost, sidecar.ErrEvsContentProvisional, sidecar.ErrEvsDropped)
+	// for the device that read them before, and for one that never did
+	for _, repo := range []*sidecar.EvsRepo{next.repo, next.secondDevice(t).Repo(next.repoId)} {
+		check(repo, sidecar.ErrEvsContentLost, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentProvisional}, sidecar.EvsVersionStateLost)
+	}
 }

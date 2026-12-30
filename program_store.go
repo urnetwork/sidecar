@@ -128,34 +128,6 @@ type ProgramPutArgs struct {
 	NoPending bool
 	// The person saves a version again that Replaces names and that may be an unchecked one (ProgramList.Keep).
 	keepsUnchecked bool
-	// What bounds the reads and writes of a version that no person's request waits for, nil for the caller's context alone.
-	bound *programWriteBound
-}
-
-// The time that the reads and writes of a version may take, one after the other. What a person takes to answer for the
-// version counts for none of it: a save's question has its own time (harnessSaveWait).
-type programWriteBound struct {
-	left time.Duration
-}
-
-// ctx until the rest of the time is used up. done gives back what the step didn't use.
-func (self *programWriteBound) step(ctx context.Context) (stepCtx context.Context, done func()) {
-	if self == nil {
-		return ctx, func() {}
-	}
-	// a context's deadline runs in real time, and so does what is left of it
-	clock := RealClock{}
-	start := clock.Now()
-	stepCtx, cancel := context.WithTimeout(ctx, self.left)
-	return stepCtx, func() {
-		cancel()
-		self.left -= clock.Now().Sub(start)
-	}
-}
-
-// Whether no time is left.
-func (self *programWriteBound) over() bool {
-	return self.left <= 0
 }
 
 // The member's program view over their verified vault record.
@@ -233,33 +205,37 @@ type programSaveTerms struct {
 // Every version ends here, so what one takes of the person is asked here: with no lock
 // held, once everything else allows the write, and never again after a lost race.
 func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
+	ref, write, err := self.ask(ctx, args, review)
+	if err != nil || write == nil {
+		return ref, err
+	}
+	return write(ctx)
+}
+
+// put up to the person's answer: the version's entry where nothing of it is theirs to confirm, which is written by then,
+// and otherwise the write of what they confirmed. That one is refused where the version comes out as another by the time
+// it runs.
+func (self *ProgramStore) ask(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, func(context.Context) (*RecordEntryRef, error), error) {
 	var saving *harnessSaving
 	if args != nil && args.save != "" {
 		saving = &harnessSaving{save: args.save, accepts: args.accepts}
 	}
 	gate, err := self.saver.openHarnessSave(saving)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
 	}
-	var bound *programWriteBound
-	if args != nil {
-		bound = args.bound
-	}
-	attempt := func(confirmed *programSaveTerms) (*RecordEntryRef, *programSaveTerms, error) {
-		ctx, done := bound.step(ctx)
-		defer done()
-		return self.putAtHead(ctx, args, review, gate, confirmed)
-	}
-	ref, terms, err := attempt(nil)
+	ref, terms, err := self.putAtHead(ctx, args, review, gate, nil)
 	if err != nil || terms == nil {
-		return ref, err
+		return ref, nil, err
 	}
 	saving.content, saving.facts = terms.content, terms.facts
 	if err := gate.confirm(ctx, terms.vaultId); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ref, _, err = attempt(terms)
-	return ref, err
+	return nil, func(ctx context.Context) (*RecordEntryRef, error) {
+		ref, _, err := self.putAtHead(ctx, args, review, gate, terms)
+		return ref, err
+	}, nil
 }
 
 // putConfirmed, all of it again where another entry of this writer's, as one of a run at work, took the head between

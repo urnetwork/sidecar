@@ -727,3 +727,46 @@ func TestLockedTaintReachesACommandFirst(t *testing.T) {
 		t.Errorf("a typed command acts in %v: %v", runId, err)
 	}
 }
+
+// An event that comes while the network is locked says how its harness's open session stands, and ends nothing there
+// (owner decision 1716). The session's own end does, and so do a start that no run took and an event that ur can't read,
+// as an event that no run took does on an open network.
+func TestLockedEventLeavesTheOpenSession(t *testing.T) {
+	env := newHookTestEnv(t)
+	var noted *HookEvent
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		noted = captured.Event
+		return nil
+	})
+	harness := env.harness(claudeHookHarness)
+	key := mcpAttachedKey{network: env.networkId, process: harness.Process().Identity, binary: claudeHookHarness}
+	for _, c := range []struct {
+		event  string
+		fields map[string]any
+		state  sidecar.SidecarState
+		// what the open session is told
+		stays, idle bool
+	}{
+		{event: "UserPromptSubmit", state: sidecar.SidecarStateLocked, stays: true},
+		{event: "Stop", state: sidecar.SidecarStateLocked, stays: true, idle: true},
+		{event: "SessionStart", fields: map[string]any{"source": "compact"}, state: sidecar.SidecarStateLocked, stays: true, idle: true},
+		{event: "SessionStart", fields: map[string]any{"source": "startup"}, state: sidecar.SidecarStateLocked},
+		{event: "SessionEnd", state: sidecar.SidecarStateLocked},
+		{event: "SomethingNew", state: sidecar.SidecarStateLocked},
+		{event: "Stop", state: sidecar.SidecarStateOnline},
+	} {
+		env.network.setState(c.state)
+		noted = nil
+		payload := harness.Payload("ours", c.event, c.fields)
+		if err := harness.Hook(payload); err != nil {
+			t.Fatal(err)
+		}
+		if noted == nil {
+			t.Fatalf("%s: the event was not seen", c.event)
+		}
+		hook := attachedHookOf(key, noted, payload)
+		if hook.Session != "ours" || hook.Locked != c.stays || hook.End == c.stays || c.stays && (hook.Idle != c.idle || hook.Start) || hook.RecordStart != nil {
+			t.Errorf("%s %v while %s tells the open session %+v", c.event, c.fields, c.state, hook)
+		}
+	}
+}

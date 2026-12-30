@@ -49,12 +49,15 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}
 	sources := self.currentSources()
-	disclosure := supportDisclosure(sources.Disclosures)
 	line, lineErr := supportLine(sources.Policy)
-	// A list that shrank still covers what was written under the longer one. One that grew needs a new draft, also where its
-	// notice leaves the company out and so doesn't show, and once the earlier list is back (§28.13).
-	grew := lineErr == nil && item.Scope != line.scope() && item.Scope != supportInitialHost && !line.coveredBy(item.Scope)
-	if grew || disclosure.Current != 0 && disclosure.Current != item.Disclosure {
+	// A list that shrank still covers what was written under the longer one. One that grew asks for a new draft whatever the
+	// text beside it says, also where the device shows no text because it leaves out who reads, and once the earlier list is
+	// back (§28.13).
+	if lineErr == nil && item.Scope != supportInitialHost && item.Scope != line.scope() && !line.coveredBy(item.Scope) {
+		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+	}
+	disclosure := supportDisclosure(sources.Disclosures)
+	if disclosure.Current != 0 && disclosure.Current != item.Disclosure {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}
 	if disclosure.approvedVersion() != item.Disclosure {

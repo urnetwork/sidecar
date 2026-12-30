@@ -51,8 +51,10 @@ type harnessChildCompletion struct {
 	Ended   bool        `json:"ended"`
 	Checked bool        `json:"checked"`
 	Marks   HarnessMark `json:"marks"`
-	Tainted bool        `json:"tainted"`
-	Text    string      `json:"text"`
+	// Whether the run was tainted once it had its answer, which its end always says. Nil where the host said nothing,
+	// which its reader takes for tainted (answerTaints).
+	Tainted *bool  `json:"tainted,omitempty"`
+	Text    string `json:"text"`
 	// Set while a call of the child has waited for its device past the hold.
 	// It says neither what the call waits for nor who is at the device.
 	Held bool `json:"held,omitempty"`
@@ -61,6 +63,9 @@ type harnessChildCompletion struct {
 	// for the subagent of a connected harness alone: what its session may read before the end
 	Asked *harnessAskedProgress `json:"asked,omitempty"`
 }
+
+// Whether the host said that the run is tainted.
+func (self *harnessChildCompletion) saysTainted() bool { return self.Tainted != nil && *self.Tainted }
 
 // The exact card, run and assigned name must all be present.
 func (self *harnessChildRegistration) valid() bool {

@@ -209,7 +209,7 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
 		switch event.Kind {
 		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired, SidecarEventPresenceKeys,
-			SidecarEventAccessRequest, SidecarEventAccessDecided:
+			SidecarEventAccessRequest, SidecarEventAccessDecided, SidecarEventComputePolicyChanged:
 			channel.notify()
 		}
 	})

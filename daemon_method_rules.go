@@ -141,6 +141,16 @@ func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Nothing can be marked without a guard.
+func (self daemonNoGuard) limitContent(ctx context.Context) error {
+	return ErrDaemonMethodUnruled
+}
+
+// Nothing is marked without a guard.
+func (self daemonNoGuard) contentLimited() bool {
+	return false
+}
+
 // Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true
@@ -710,12 +720,15 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"keys.remove":                             methodConfirm,
 	"keys.rotate":                             methodConfirm,
 	"listeners.add_rule":                      methodAsksAncestry | methodConfirm,
+	"listeners.ask_access":                    methodAsksAncestry | methodConfirm,
+	"listeners.cancel_access":                 methodAsksAncestry | methodConfirm,
 	"listeners.confirm":                       methodAsksAncestry | methodConfirm,
 	"listeners.hide":                          methodPlain,
 	"listeners.hide_device":                   methodAsksAncestry,
 	"listeners.label":                         methodAsksAncestry | methodConfirm,
 	"listeners.list":                          methodPlain,
 	"listeners.map":                           methodAsksAncestry | methodConfirm,
+	"listeners.plan_access":                   methodContent | methodPersonOnly,
 	"listeners.plan_rule":                     methodPlain,
 	"listeners.prompt":                        methodPlain,
 	"listeners.refresh":                       methodPlain,
@@ -925,6 +938,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"record.erase.plan":                       methodAsksAncestry,
 	"record.export":                           methodContent | methodTaints,
 	"record.export.follow":                    methodContent | methodTaints | methodConfirm,
+	"record.hidden":                           methodPlain,
+	"record.hidden.show":                      methodAsksAncestry | methodConfirm,
 	"record.log.checkpoint":                   methodPlain,
 	"record.log.off":                          methodConfirm,
 	"record.log.on":                           methodConfirm,
@@ -1092,6 +1107,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
+	"team.access.taken.see":                   methodAsksAncestry | methodConfirm,
 	"team.agents":                             methodContent | methodPersonOnly,
 	"team.agents.answer":                      methodAsksAncestry | methodConfirm,
 	"team.agents.answers":                     methodContent | methodPersonOnly,

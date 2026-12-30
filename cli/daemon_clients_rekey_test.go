@@ -27,8 +27,8 @@ func TestDaemonRunsRekeyJobs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
-	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
-	world.awaitVault(engines, running)
+	// the vault that the daemon makes moves the log past what gkm was told of, while the test's own repo is formed
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

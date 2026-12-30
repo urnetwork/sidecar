@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ const (
 	testFirstRefuses = "refuses it"
 	// it refuses before it holds anything
 	testFirstForbids = "forbids it"
+	// as many enclaves run as the plan has room for
+	testFirstLimits = "is at its limit"
 	// something before it answers, and it may still get the request
 	testFirstGateway = "isn't reached"
 	// it takes it, and the answer is lost
@@ -252,6 +255,8 @@ func (self *testFirstStart) create(request *http.Request, start bool, refuse fun
 	case testFirstForbids:
 		self.at(testFirstStopRefused)
 		return refuse(http.StatusForbidden, "scope")
+	case testFirstLimits:
+		return testEnclaveClientReply(http.StatusTooManyRequests, computeServiceJsonContentType, []byte(`{"code":"rate_limited","reason":"enclaves"}`)), nil
 	case testFirstGateway:
 		return testEnclaveClientReply(http.StatusBadGateway, "text/html", []byte("<html></html>")), nil
 	case testFirstRefuses, testFirstShowsFailed:
@@ -586,14 +591,14 @@ func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 
 // The broker's no to a later start, as at a plan's limit, takes back the entry that the attempt added: the stopped enclave
 // reads as it did, its Start is there again and has the same number. A start that the broker holds, or may hold, keeps it.
-func TestEnclaveLaterStartRefused(t *testing.T) {
+func TestEnclaveLaterStartRefusedLeavesItsNumberFree(t *testing.T) {
 	for _, test := range []struct {
 		does string
 		// whether the entry stays, and the number that the start after it has
 		stays bool
 		next  uint64
 	}{
-		{does: testFirstForbids, next: 2},
+		{does: testFirstForbids, next: 2}, {does: testFirstLimits, next: 2},
 		{does: testFirstRefuses, stays: true, next: 3}, {does: testFirstShowsFailed, stays: true, next: 3},
 		{does: testFirstGateway, stays: true, next: 2}, {does: testFirstLost, stays: true, next: 3},
 	} {
@@ -637,6 +642,64 @@ func TestEnclaveLaterStartRefused(t *testing.T) {
 		later.does = testFirstLost
 		if _, _ = later.start(again); later.asked[len(later.asked)-1] != test.next {
 			t.Fatalf("%s: the start after it was asked for as %v, want %d", test.does, later.asked, test.next)
+		}
+	}
+}
+
+// A stopped enclave whose next start the broker refuses before it holds anything stands as it stood: its admitted
+// incarnation is the newest, which its keeper and an import's page read, and the start is asked for again by its number.
+// After a lost answer, or a start that the broker holds as failed, the settings keep it.
+func TestEnclaveLaterStartRefused(t *testing.T) {
+	for _, test := range []struct {
+		does string
+		// whether the start stays in the settings
+		stays bool
+	}{
+		{does: testFirstLimits}, {does: testFirstForbids},
+		{does: testFirstRefuses, stays: true}, {does: testFirstGateway, stays: true}, {does: testFirstLost, stays: true},
+	} {
+		t.Log(test.does)
+		{
+			later := newTestFirstStart(t)
+			later.does = test.does
+			file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+			file.Provider, file.Label, file.Shape, file.Keeper = EnclaveProviderCathedral, "", "cpu-1", nil
+			admitted, guestId := file.Incarnations[0], testConfigId("the enclave's guest")
+			admitted.SidecarId = &guestId
+			data, err := MarshalEnclaveSettingsFile(file, later.launch.store.settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writerId := later.net.sponsorDevice.sidecarId
+			later.vault.save(t, writerId, file.EnclaveId, file.Name)
+			later.vault.put(EnclaveSettingsPath(file.EnclaveId), writerId, data)
+			hash := EnclaveBootstrapSha256(admitted.Bootstrap)
+			later.rooms[EvsKeyId(file.EnclaveId)] = &protocol.EnclaveView{
+				EnclaveId: file.EnclaveId.Bytes(), Incarnation: admitted.Incarnation, State: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, Shape: file.Shape,
+				Provider: file.Provider, PricePerHour: uint64(later.quote.HourNanoUsd), Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, BootstrapSha256: hash[:],
+			}
+
+			spec := EnclaveLaunchSpec{Name: file.Name, StartId: file.EnclaveId}
+			stopped, err := later.start(spec)
+			if stopped || err == nil || !slices.Equal(later.asked, []uint64{admitted.Incarnation + 1}) {
+				t.Fatal("the start", stopped, err, later.asked)
+			}
+			if limited := new(EnclaveLimitError); (test.does == testFirstLimits) != errors.As(err, &limited) {
+				t.Error("the broker's limit is lost", err)
+			}
+			target, _, err := enclaveKeeperTarget(later.file(file.EnclaveId), later.launch.store.settings)
+			if test.stays {
+				if err == nil || !enclaveUnfinished(later.file(file.EnclaveId)) {
+					t.Fatalf("the settings forgot a start that may stand: %+v", target)
+				}
+				continue
+			}
+			if err != nil || target != (EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, Incarnation: admitted.Incarnation, SidecarId: guestId}) {
+				t.Fatal("the enclave isn't as it stood", target, err)
+			}
+			if _, err := later.start(spec); err == nil || !slices.Equal(later.asked, []uint64{admitted.Incarnation + 1, admitted.Incarnation + 1}) {
+				t.Fatal("the start again", err, later.asked)
+			}
 		}
 	}
 }

@@ -31,9 +31,11 @@ type HarnessRemoteChild struct {
 	ended        bool
 	checked      bool
 	answer       string
-	leavesActs   bool
-	listeners    []func()
-	held         func()
+	// Whether the answer leaves the run that reads it untainted (answerTaints); false until accept has judged it
+	untainted  bool
+	leavesActs bool
+	listeners  []func()
+	held       func()
 	// Orders the message that says how the child ended with the agent_wait that reads the same (hearRemoteChild).
 	tellLock sync.Mutex
 	told     bool
@@ -213,22 +215,34 @@ func (self *HarnessRemoteChild) reportHost(host *RemoteHarnessHost) func() {
 
 // Untrusted text never flows from the remote event stream. The caller
 // gets only the authenticated child identity and final bounded answer.
+// The origin is tainted as the answer is (answerTaints), and every reader
+// goes by it: agent_wait, the message of the child's end and a plan's step.
 func (self *HarnessRemoteChild) readAnswer(ctx context.Context, checked bool) (*HarnessOrigin, string, error) {
 	self.stateLock.Lock()
-	ready, text := self.ended && (!checked || self.checked), self.answer
+	ready, text, tainted := self.ended && (!checked || self.checked), self.answer, !self.untainted
 	self.stateLock.Unlock()
-	if !ready || text == "" || !self.current(ctx) || !self.parent.run.Tainted() {
+	if !ready || text == "" || !self.current(ctx) || tainted && !self.parent.run.Tainted() {
 		return nil, "", ErrHarnessRpcRefused
 	}
-	return HarnessRunOrigin(self.registration.Run, self.registration.Agent, true), text, nil
+	return HarnessRunOrigin(self.registration.Run, self.registration.Agent, tainted), text, nil
 }
 
-// The result carries all inherited marks. Remote words entering a tool
-// are always untrusted, even for an originally untainted child (§7.10).
+// The one rule for what a child on another computer answers (§7.10, Q-HARN-8
+// (b), decision 1687): it taints the run that reads it where the run over
+// there was tainted at its end. A run on the person's own computer says that
+// itself, as its Harness keeps the taint where no agent can clear it. The
+// answer taints as well where its host said nothing of it, and where the
+// computer isn't, or is no longer, the person's own.
+func (self *HarnessRemoteChild) answerTaints(result *harnessChildCompletion) bool {
+	return result.Tainted == nil || *result.Tainted || self.origin.Tainted || !self.target.own()
+}
+
+// The result carries all inherited marks, and the parent's run takes them and
+// the taint of the answer (answerTaints) before anything may read it.
 func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChildCompletion) (string, bool) {
 	parent := self.parent
 	if !result.Ended || result.Held || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
-		self.origin.Tainted && !result.Tainted || result.Marks & ^harnessMarkAll != 0 ||
+		self.origin.Tainted && !result.saysTainted() || result.Marks & ^harnessMarkAll != 0 ||
 		result.Marks&self.offer.Marks != self.offer.Marks || result.Text == "" ||
 		len(result.Text) > parent.harness.settings.ResultCapByteCount || !self.current(ctx) {
 		return "", false
@@ -236,9 +250,10 @@ func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChild
 	if result.Marks != 0 && parent.run.Mark(ctx, result.Marks) != nil {
 		return "", false
 	}
-	// Its words are one of the inputs that the automatic check reads (§27.6), and no call of the parent's is open here that
-	// would register them as its result.
-	if parent.run.taintReading(ctx, result.Text) != nil {
+	tainted := self.answerTaints(result)
+	// Its words are one of the inputs that the automatic check reads then (§27.6), and no call of the parent's is open here
+	// that would register them as its result.
+	if tainted && parent.run.taintReading(ctx, result.Text) != nil {
 		return "", false
 	}
 	text := result.Text
@@ -252,6 +267,9 @@ func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChild
 	if !self.current(ctx) {
 		return "", false
 	}
+	self.stateLock.Lock()
+	self.untainted = !tainted
+	self.stateLock.Unlock()
 	return text, result.Checked
 }
 
@@ -301,7 +319,7 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 			}
 			return text, checked, nil
 		}
-		if result.Text != "" || result.Checked || result.Tainted || result.Marks != 0 {
+		if result.Text != "" || result.Checked || result.saysTainted() || result.Marks != 0 {
 			return "", false, fmt.Errorf("%w: its host answered before the end", ErrHarnessRpcRefused)
 		}
 		if result.Held {
@@ -339,9 +357,13 @@ func childTools(parent, asked []string) ([]string, error) {
 // Build a sealed request from this live parent only. A recording
 // reference must describe a fresh, already recorded ordinary root.
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
+	if parent != nil && parent.lease.lateCard().isOpen() {
+		// the other device reads the parent's card
+		return nil, ErrAgentCardPending
+	}
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.cardId() == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -377,7 +399,7 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 	if turns == 0 {
 		turns = self.settings.MaxTurnCount
 	}
-	offer := &harnessChildOffer{Parent: parent.id, Card: parent.statusCardId, ParentName: AgentName(parent.name), Leaf: leaf,
+	offer := &harnessChildOffer{Parent: parent.id, Card: parent.cardId(), ParentName: AgentName(parent.cardName()), Leaf: leaf,
 		Depth: parent.depth + 1, Marks: marks, Name: spec.Name, Model: spec.Model, Instructions: spec.Instructions,
 		Tools: tools, Budget: budget, Turns: turns, Deadline: spec.Deadline, AnswerSchema: slices.Clone(spec.AnswerSchema)}
 	if carried := harnessCarriedBy(parent); carried != nil {
@@ -399,7 +421,7 @@ type harnessRemoteLaunch struct {
 }
 
 // Launches an agent on the target's device. Whatever the parent reads while the
-// launch is made, as the end of another child, taints its run, and everything
+// launch is made, as another child's tainted answer, taints its run, and everything
 // so far was signed and judged for an untainted one. The launch is then made
 // again from its start under the taint, with whatever that asks of the person,
 // while the host was sent nothing. A run's taint stays, so that happens once.

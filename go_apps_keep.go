@@ -288,7 +288,7 @@ func (self *GoApps) runChanged(key string) {
 		return true
 	}()
 	if due {
-		// not on the clock's own goroutine: while the vault is away the write waits for that clock to go on
+		// off the clock's goroutine: a write that the storage has wait for a while needs the clock to go on
 		self.parts.clock.AfterFunc(self.parts.settings.StatusInterval, func() { go self.writeStatus(self.ctx, key) })
 	}
 }

@@ -96,7 +96,7 @@ type HarnessRemoteSubagent struct {
 	waiting   []*harnessRemoteSay
 	sending   []*harnessRemoteSay
 	over      bool
-	// what the other device said last, and the most a call may have cost since
+	// what the other device said last, with what the calls open then held, and the most a call may have cost since
 	spentNanoUsd uint64
 	callNanoUsd  uint64
 	stop         string
@@ -501,7 +501,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	var child *HarnessRemoteChild
 	if err == nil {
 		room := h.skillSettings.NameMaxByteCount - len(harnessCarriedChildNameTail)
-		name := strings.TrimRight(agent.name[:min(len(agent.name), room)], "-") + harnessCarriedChildNameTail
+		name := strings.TrimRight(agent.cardName()[:min(len(agent.cardName()), room)], "-") + harnessCarriedChildNameTail
 		child, err = h.launchRemote(ctx, agent, self.target, &HarnessLaunchSpec{Where: self.target.Name, Name: name,
 			Model: model, Instructions: task, Deadline: deadline})
 	}
@@ -562,30 +562,40 @@ func (self *harnessAgent) endCarried(message *HarnessPiMessage, end *harnessRunE
 	self.Close()
 }
 
-// Waits until the agent's status names its run: both devices read it from the person's agents before a child starts,
-// and the write follows the note.
+// Waits until the agent's status names its run: both devices read it from the person's agents before a child starts. A
+// status that could not be written is the error, and the start ends with it.
 func (self *harnessAgent) awaitCarriedStatus(ctx context.Context) error {
 	skill, ok := self.harness.skill.(*AgentsHarnessSkill)
 	if !ok || skill == nil || skill.client == nil {
 		return ErrHarnessSkillUnavailable
 	}
-	for {
-		client, err := skill.client()
-		if err == nil && client != nil {
-			status, statusErr := client.Status(ctx, AgentName(self.name))
-			if statusErr == nil && status != nil && status.Status != nil && status.Status.RunId == self.run.Id() {
-				return nil
-			}
-			err = statusErr
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), err)
-		case <-self.lifeCtx.Done():
-			return ErrHarnessAgentClosed
-		case <-self.harness.clock.After(self.harness.settings.WorkEventInterval):
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.lifeCtx, cancel)
+	defer stop()
+	err := self.awaitRunStatus(ctx)
+	if self.lifeCtx.Err() != nil {
+		return ErrHarnessAgentClosed
 	}
+	if err != nil {
+		return err
+	}
+	client, err := skill.client()
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		return ErrHarnessSkillUnavailable
+	}
+	status, err := client.Status(ctx, AgentName(self.cardName()))
+	if err != nil {
+		return err
+	}
+	if status == nil || status.Status == nil || status.Status.RunId != self.run.Id() {
+		// this device writes none, or another run's stands under the label
+		return errHarnessNoCarriedStatus
+	}
+	return nil
 }
 
 // The child's run is over, or its link: the session reads the answer or why there is none, the budget keeps what was
@@ -679,7 +689,7 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 	}
 	self.stateLock.Lock()
 	self.stop = asked.Stop
-	// its last word alone: while a call is open it counts the most that call may cost, and afterwards what it did cost
+	// its last word stands: what an open call held is given back once the call's charge is known
 	self.spentNanoUsd = min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd)
 	self.callNanoUsd = min(asked.CallNanoUsd, offer.Budget.RunNanoUsd)
 	sent := self.sending
@@ -711,6 +721,9 @@ func (self *HarnessRemoteSubagent) RunId() Id {
 func (self *HarnessRemoteSubagent) Wait(ctx context.Context, timeout time.Duration) (*HarnessSubagentProgress, error) {
 	return self.watch.Wait(ctx, timeout)
 }
+
+// The status that a child's device would read doesn't name the run that asks for the child.
+var errHarnessNoCarriedStatus = errors.New("the run's status is not written")
 
 // A steer or follow-up for a run that is over.
 var errHarnessRemoteSubagentOver = errors.Join(ErrHarnessSubagentInvalid, errors.New("the run is over"))

@@ -123,7 +123,7 @@ func newTestUrHarnessHeldCompact(t *testing.T, callTimeout time.Duration) *testU
 		select {
 		case err := <-held.release:
 			return &sidecar.HarnessCompactReply{Compaction: compactionId, Done: true}, err
-		case <-time.After(time.Duration(params.WaitMs) * time.Millisecond):
+		case <-testUrHarnessQuiet(params.WaitMs):
 			return &sidecar.HarnessCompactReply{Compaction: compactionId}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()

@@ -83,21 +83,21 @@ func (self *testRemovedDevice) remove() uint64 {
 	return self.net.n
 }
 
-// api refuses the credential, as its confirmed 401 does.
-func (self *testRemovedDevice) refuse(t *testing.T) {
-	t.Helper()
-	self.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonParentLost)
-}
-
-// Waits until the log was asked for count times with the refused credential.
+// Waits until api was asked for the log more than count times with the refused credential.
 func (self *testRemovedDevice) awaitAsked(count int) {
 	for {
 		asked, changed := self.asked.Get()
-		if count <= asked {
+		if count < asked {
 			return
 		}
 		<-changed
 	}
+}
+
+// api refuses the credential, as its confirmed 401 does.
+func (self *testRemovedDevice) refuse(t *testing.T) {
+	t.Helper()
+	self.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonParentLost)
 }
 
 // The refusal stands before the entry was read: the device learns its signed removal from the refusal.
@@ -116,9 +116,9 @@ func TestARefusedDeviceLearnsItsSignedRemoval(t *testing.T) {
 	}
 }
 
-// A member's removal ends the clients of their devices first and is signed after that (§7.10): a device that api refused
-// in between asks again until the refusal carries its removal, and is signed out as it was meanwhile.
-func TestARefusedDeviceLearnsARemovalSignedAfterTheRefusal(t *testing.T) {
+// A member's removal ends their clients at api before an admin's device signs it: the first refusal names no removal, and
+// the device asks again until one does. It alarms of nothing on the way.
+func TestARefusedDeviceLearnsARemovalSignedAfterIt(t *testing.T) {
 	removed := newTestRemovedDevice(t)
 	removed.sidecar.settings.TokenRefreshSettings.RemovalCheckRetryInterval = time.Millisecond
 	var signed atomic.Pointer[[]byte]
@@ -129,10 +129,11 @@ func TestARefusedDeviceLearnsARemovalSignedAfterTheRefusal(t *testing.T) {
 		return nil
 	}
 	removed.refuse(t)
-	removed.awaitAsked(2)
-	if status := removed.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != SidecarReasonParentLost {
-		t.Errorf("before the removal is signed the sidecar is %s (%s)", status.State, status.Reason)
-	}
+	// asked again, though nothing is signed yet
+	removed.awaitAsked(1)
+	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonParentLost
+	})
 	revokedAt := removed.remove()
 	entry := removed.net.entries[revokedAt-1]
 	signed.Store(&entry)
@@ -140,7 +141,7 @@ func TestARefusedDeviceLearnsARemovalSignedAfterTheRefusal(t *testing.T) {
 		return status.State == SidecarStateRevoked && status.Reason == SidecarReasonSigned
 	})
 	if count, _ := removed.refusals.Get(); count != 0 {
-		t.Errorf("a refusal with no claim raised %d alarms", count)
+		t.Errorf("a removal signed after the refusal raised %d alarms", count)
 	}
 }
 
@@ -235,7 +236,7 @@ func TestARefusalsFalseRemovalIsRefusedAndAlarms(t *testing.T) {
 func TestARefusalWithNoRemovalStaysARefusal(t *testing.T) {
 	removed := newTestRemovedDevice(t)
 	removed.refuse(t)
-	removed.awaitAsked(1)
+	removed.awaitAsked(0)
 	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
 		return status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonParentLost
 	})
@@ -329,7 +330,8 @@ func TestARefusedDeviceAsksApiForNoLogOfALocalStore(t *testing.T) {
 				t.Errorf("a local store %v, tracked %v: api asked %v", local, tracked, ended != nil)
 			}
 			if ended != nil {
-				removed.awaitAsked(1)
+				// one question is enough: a removal may be signed yet, so the check goes on
+				removed.awaitAsked(0)
 			}
 			if count, _ := removed.asked.Get(); local && count != 0 {
 				t.Errorf("a local store, tracked %v: api was asked for the log %d times", tracked, count)

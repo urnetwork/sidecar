@@ -658,7 +658,7 @@ ur mail spam report (on | off) [--provider] [--network=<net>]
 - A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
   it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
-  it does not pass, such as mail turned off on this computer, or the error its composition answered. A daemon from
+  it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
   before the line prints none.
 - A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, and in
   `send` and `reply` before they read the text. Only an ephemeral `ur` has none (owner decision 1214). A message that would only go outside is refused

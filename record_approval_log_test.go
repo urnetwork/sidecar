@@ -1101,3 +1101,50 @@ func TestRecordMakesTheVaultARequestSpooledBeforeARestartWaitsFor(t *testing.T) 
 		t.Fatalf("the device lists %d requests: %v", len(pending), err)
 	}
 }
+
+// Without the network a device still lists what it read before, and files its own request and the person's answer to it. Both go out in
+// that order once the network is back, and no other device is asked.
+func TestRecordApprovalsDecidedWithoutTheNetwork(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, other := world.device(true), world.device(true)
+	record, otherRecord := requester.open(), other.open()
+	action := testRecordDnsSet(t, "198.51.100.7")
+	before := testRecordParsedRequest(t, world.approvalRequest(other, action.Bytes, "", nil))
+	if _, err := otherRecord.Approvals().FileRequest(before); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := record.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 {
+		t.Fatalf("%d waiting, %v", len(pending), err)
+	}
+
+	requester.tap.setDown(true)
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, action.Bytes, "", nil))
+	if _, err := record.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	decision := requester.decide(request)
+	if _, err := record.Approvals().FileOwnDecisionForTest(request, decision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Approvals().Pending(t.Context()); err == nil {
+		t.Fatal("the log was read without the network")
+	}
+	if read, err := record.Approvals().PendingReadForTest(); err != nil || len(read) != 1 || read[0].Request.ApprovalId() != before.ApprovalId() {
+		t.Fatalf("%d read before, %v", len(read), err)
+	}
+
+	requester.tap.setDown(false)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := otherRecord.Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 1 || pending[0].Request.ApprovalId() != before.ApprovalId() {
+		t.Fatalf("another device is asked for %d requests, %v", len(pending), err)
+	}
+	if stored, err := record.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil || !stored.Binds(request) {
+		t.Fatal("the answer in the log:", err)
+	}
+}

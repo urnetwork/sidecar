@@ -406,7 +406,7 @@ func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string
 	case waits == sidecar.StorageMoveWaitRoom && !here:
 		line = fmt.Sprintf("%s is almost full. Free up some space there, and the move goes on", place)
 	case waits == sidecar.StorageMoveWaitEnclaveRestart:
-		// it ends with the command to type, and nothing is copied before the enclave has restarted
+		// it ends in a command, which nothing may follow
 		return urStorageMoveWaitsText(migration)
 	case waits != sidecar.StorageMoveWaitNone:
 		line = strings.TrimSuffix(urStorageMoveWaitsText(migration), ".")

@@ -46,7 +46,9 @@ func TestSafetyVerdictEntryRuleNumbers(t *testing.T) {
 		{wire: "021213", rules: []sidecar.SafetyRule{18, 19}, refuse: true},
 		{wire: "021313", rules: []sidecar.SafetyRule{19, 19}, refuse: true},
 		{wire: "02130b", rules: []sidecar.SafetyRule{19, 11}, refuse: true},
-		{wire: "0114", rules: []sidecar.SafetyRule{20}, refuse: true},
+		{wire: "0114", rules: []sidecar.SafetyRule{sidecar.SafetyRuleFirstInSession}, refuse: true},
+		{wire: "020b14", rules: []sidecar.SafetyRule{11, 20}, refuse: true},
+		{wire: "0115", rules: []sidecar.SafetyRule{21}, refuse: true},
 	} {
 		data, err := hex.DecodeString(prefix + test.wire)
 		if err != nil {

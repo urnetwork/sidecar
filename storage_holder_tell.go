@@ -59,6 +59,7 @@ func (self *storageHolderElsewhereError) Unwrap() []error {
 	return []error{self.refusal, errStorageHolderRefused}
 }
 
+// Installs what goes before a removal on a build that moves the storage (storeHolderBefore).
 func init() {
 	storeHolderBefore = (*Sidecar).storageHolderBefore
 }

@@ -640,15 +640,19 @@ type harnessTurnReceipt struct {
 	ended       bool
 	store       *SessionJournal
 	writer      *recordWriter
-	vault       Id
-	inputKey    string
-	inputChain  [sha256.Size]byte
+	// the path's one vault, zero while all of the path waits in the spool
+	vault      Id
+	inputKey   string
+	inputWaits bool
+	inputChain [sha256.Size]byte
 	// the request as rendered to be sent, which the dispatch is held to; context's request_sha256 is the recorded
 	// form's, each part by its reference (§24.5), so it differs from this wherever the path holds a part
 	sentSha256  [sha256.Size]byte
 	context     *protocol.CallContext
 	appendClaim atomic.Bool
 	output      *RecordEntryRef
+	// the answer waits in the spool, and output is nil
+	outputWaits bool
 	outputEntry *HarnessPiEntry
 	outputKey   string
 	consumed    bool
@@ -660,6 +664,12 @@ type harnessTurnReceipt struct {
 func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
 	return entry != nil && !entry.Spooled && entry.Seq != 0 && entry.LogId != (Id{}) && entry.EntryId != (Id{}) &&
 		entry.Leaf != ([sha256.Size]byte{}) && entry.Commitment != ([sha256.Size]byte{})
+}
+
+// Whether this device's journal wrote the node and its entry went to the spool. It is sealed from there in its place, before
+// what is written after it, and into the vault that its run's entries go to then.
+func harnessSpooledSessionEntry(journaled *SessionJournaled) bool {
+	return journaled.isSpooled && journaled.Entry == nil
 }
 
 // Whether a marker, a stub or mail kept by reference stands in the recorded item where the request sent held something
@@ -681,14 +691,21 @@ func harnessMarkedNodeHeld(journaled *SessionJournaled) bool {
 // and the context says that it is not exact (§24.10). A redacted or stubbed node, or mail by reference, differs from its live item by what the
 // record keeps out, and the context that names it says that it is not exact. A node is the writer's either as this
 // native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
-// verified from the same vault; the input is always one this journal sealed. A continued run's nodes may be any
-// writer's the reader trusts: a rebuild crosses into them.
+// verified from the same vault, or, of a chat that began without a network, as this journal left it in the spool, where it
+// has no vault yet; the input is always one this journal wrote. A continued run's nodes may be any writer's the reader
+// trusts: a rebuild crosses into them.
 func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*SessionRenderNode, request *InferRequest, call *protocol.CallContext) {
 	input := path[len(path)-1]
-	if len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
+	if len(live) != len(path) || input.native == nil {
 		return
 	}
-	vault := input.journaled.Entry.LogId
+	vault := Id{}
+	isVault := func(logId Id) bool {
+		if vault == (Id{}) {
+			vault = logId
+		}
+		return logId != (Id{}) && logId == vault
+	}
 	// the run's own nodes, which its first one links to the node before it where the run continues another
 	own := slices.IndexFunc(path, func(held *harnessSessionNode) bool { return held.node.RunId == self.runId })
 	if own < 0 {
@@ -699,17 +716,17 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 	}
 	for i, held := range path {
 		if i < own {
-			if held.continuedLogId != vault || held.node.untrustedAccounting {
+			if !isVault(held.continuedLogId) || held.node.untrustedAccounting {
 				return
 			}
 		} else if held.node.RunId != self.runId || own < i && held.node.ParentRunId != nil {
 			return
 		} else if held.native != nil {
-			if held.native != input.native || held.node.AgentId != self.agentId || !harnessSealedSessionEntry(held.journaled.Entry) ||
-				held.journaled.Entry.LogId != vault {
+			if held.native != input.native || held.node.AgentId != self.agentId || !harnessSpooledSessionEntry(held.journaled) &&
+				(!harnessSealedSessionEntry(held.journaled.Entry) || !isVault(held.journaled.Entry.LogId)) {
 				return
 			}
-		} else if !held.readBackOwn() || held.node.archivedLogId != vault {
+		} else if !held.readBackOwn() || !isVault(held.node.archivedLogId) {
 			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
 			return
 		}
@@ -740,10 +757,12 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 	self.takeOwned(input, vault, call, func() ([sha256.Size]byte, error) { return SessionRequestSha256Of(request) })
 }
 
-// Retains the call whose path, up to input, is this run's whole in vault, and the hash of its request as sent.
+// Retains the call whose path, up to input, is this run's whole in vault or on its way there, and the hash of its request
+// as sent.
 func (self *harnessTurnReceipt) takeOwned(input *harnessSessionNode, vault Id, call *protocol.CallContext,
 	sentSha256 func() ([sha256.Size]byte, error)) {
-	if input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) || input.journaled.Entry.LogId != vault {
+	inputWaits := harnessSpooledSessionEntry(input.journaled)
+	if input.native == nil || !inputWaits && (!harnessSealedSessionEntry(input.journaled.Entry) || input.journaled.Entry.LogId != vault) {
 		return
 	}
 	record, ok := input.native.record.(*SidecarRecord)
@@ -755,7 +774,7 @@ func (self *harnessTurnReceipt) takeOwned(input *harnessSessionNode, vault Id, c
 		return
 	}
 	self.store, self.writer, self.vault = input.native, record.writer, vault
-	self.inputKey, self.inputChain = input.node.Entry.Id(), input.journaled.ChainSha256
+	self.inputKey, self.inputChain, self.inputWaits = input.node.Entry.Id(), input.journaled.ChainSha256, inputWaits
 	self.sentSha256 = sent
 	self.context = proto.CloneOf(call)
 }
@@ -779,7 +798,7 @@ func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 	return message != nil && message.Role() == HarnessPiRoleAssistant
 }
 
-// Accepts only the original signed append of the answer extending the submitted logical request's input: the request
+// Accepts only the original append of the answer, signed or on its way to it in the spool, extending the submitted logical request's input: the request
 // dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
 // checked against the item as the Harness wrote it, but where the record keeps a value of it out as a marker. A cut
 // call's answer is what had come of it, whose stop reason says so.
@@ -787,8 +806,11 @@ func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store
 	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended && !self.cut ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
 		!self.dispatchedAsRendered() ||
-		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
-		output.Entry.LogId != self.vault || output.Stubs != 0 || output.SameAs != nil {
+		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || output.Stubs != 0 || output.SameAs != nil {
+		return
+	}
+	outputWaits := harnessSpooledSessionEntry(output)
+	if !outputWaits && (!harnessSealedSessionEntry(output.Entry) || self.vault != (Id{}) && output.Entry.LogId != self.vault) {
 		return
 	}
 	if !self.writes(node.Entry) {
@@ -803,8 +825,11 @@ func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store
 		sessionChainSha256(self.inputChain[:], output.ItemSha256[:]) != output.ChainSha256 {
 		return
 	}
-	ref := *output.Entry
-	self.output, self.outputEntry, self.outputKey = &ref, node.Entry, output.Key
+	if self.outputWaits = outputWaits; !outputWaits {
+		ref := *output.Entry
+		self.output = &ref
+	}
+	self.outputEntry, self.outputKey = node.Entry, output.Key
 	self.context.OutputNodeIds = [][]byte{output.NodeId.Bytes()}
 }
 
@@ -1437,9 +1462,9 @@ func (self *harnessRecorder) closeTurnReceipt(receipt *harnessTurnReceipt, answe
 	})
 }
 
-// Charges the actual call once and writes its original output association only into the assistant's signed vault. A cut
-// call is signed with the context it was sent and what is kept of its answer, or no output, so nothing of the run is
-// missing.
+// Charges the actual call once and writes its original output association only into the assistant's signed vault, or
+// behind an assistant that waits in the spool. A cut call is signed with the context it was sent and what is kept of its
+// answer, or no output, so nothing of the run is missing.
 func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run *harnessRecordRun,
 	receipt *harnessTurnReceipt, now time.Time, messageEnded bool) {
 	if receipt.consumed || receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != run.agentId {
@@ -1478,13 +1503,18 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 	if messageEnded || usage != nil || receipt.cut {
 		run.cost.AddCall(body, self.args.Cost)
 	}
-	vault := Id{}
-	if messageEnded && receipt.output != nil {
-		vault = receipt.output.LogId
-	} else if receipt.cut && receipt.dispatchedAsRendered() {
-		vault = receipt.vault
+	vault, waits := Id{}, false
+	if isCut := receipt.cut && receipt.dispatchedAsRendered(); messageEnded || isCut {
+		switch {
+		case receipt.output != nil:
+			vault = receipt.output.LogId
+		case receipt.outputWaits:
+			waits = true
+		case isCut:
+			vault, waits = receipt.vault, receipt.inputWaits
+		}
 	}
-	if vault == (Id{}) || self.args.Writer == nil {
+	if vault == (Id{}) && !waits || self.args.Writer == nil {
 		self.modelCallGap(ctx, runId, fmt.Errorf("%w: the original assistant append is unavailable", ErrInferModelCallInvalid))
 		return
 	}
@@ -1497,6 +1527,10 @@ func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run
 		native, ok := writer.(*recordWriter)
 		if !ok || native != receipt.writer {
 			return nil, fmt.Errorf("%w: the original assistant's writer is no longer active", ErrInferModelCallInvalid)
+		}
+		if waits {
+			// The spool keeps the order, so it is sealed after its answer, by the same route.
+			return native.Append(draft)
 		}
 		return native.appendModelCallInVault(draft, vault)
 	})
@@ -1694,6 +1728,15 @@ func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *Ha
 func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
 	nodes, _, err := self.recordedRun(ctx, runId)
 	return nodes, err
+}
+
+// See harnessUnsentRunReader.
+func (self *harnessSidecarRunReader) runUnsent(runId Id) (bool, error) {
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return false, err
+	}
+	return record.runUnsent(runId)
 }
 
 // Nodes, with what the same read holds of the recorder's state.

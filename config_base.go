@@ -371,6 +371,28 @@ func configBaseSigner(signed *bridge.Signed) (Id, error) {
 	return signerId, nil
 }
 
+// The Signed of the base this state stands on and the sidecar it names, false where the log no longer keeps the entry.
+func (self *ConfigState) baseSigned() (*bridge.Signed, Id, bool) {
+	if self.base == nil || self.history == nil {
+		return nil, Id{}, false
+	}
+	n := self.base.n
+	view := self.history.view.Load()
+	if view == nil || n < view.from || view.from+uint64(len(view.entries)) <= n {
+		return nil, Id{}, false
+	}
+	kept := view.entries[n-view.from]
+	if kept == nil || kept.n != n || kept.chain != self.base.chain || kept.entry.GetKind() != bridge.AuthEntryKindBase {
+		return nil, Id{}, false
+	}
+	signed, _, err := configParseBase(kept.entry)
+	if err != nil {
+		return nil, Id{}, false
+	}
+	signerId, err := configBaseSigner(signed)
+	return signed, signerId, err == nil
+}
+
 // A consecutive range of already retained entries for a synchronous
 // check under the log's apply lock. No record body is copied here.
 func (self *ConfigLog) keptForFold(from, through uint64) ([]*configKeptEntry, bool) {

@@ -86,38 +86,35 @@ func TestUpdateRequiredWhileTheLogIsHeld(t *testing.T) {
 		}
 	}
 
-	// a start on what this version kept, before it could read the log: the old version still says so, and the one that knows
-	// the feature doesn't, which goes on past it as soon as it reads
+	// started again on what it kept, before it could read the log: it still says so
 	client.Close()
-	unread := func(what string, required bool) {
-		t.Helper()
-		closed := &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
-		started := world.clientWith(settings(), func(args *ConfigClientArgs) { args.Projection = closed })
-		defer started.Close()
-		if hold := started.Fork(); !hold.Held() {
-			t.Fatalf("%s: the kept log isn't held: %v", what, hold)
-		}
-		device, told := testUpgradeHoldSidecar(started)
-		if device.UpdateRequired() != required {
-			t.Errorf("%s, with the log not read yet: asks for an update: %t", what, !required)
-		}
-		if required {
-			tells(what, told)
-			return
-		}
-		close(closed.opened)
-		world.caughtUp(started)
-		if len(told) != 0 || device.UpdateRequired() {
-			t.Errorf("%s: asks for an update", what)
-		}
+	unread := world.clientWith(settings(), func(args *ConfigClientArgs) {
+		args.Projection = &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
+	})
+	again, againTold := testUpgradeHoldSidecar(unread)
+	if hold := unread.Fork(); !hold.Held() || !again.UpdateRequired() {
+		t.Fatalf("the old version again, before it read on: asks for an update %t, held at %v", again.UpdateRequired(), hold)
 	}
-	unread("the old version again", true)
+	tells("the old version again", againTold)
+	unread.Close()
+
+	// updated, on what the old version kept: held until it has read on, and it asks for no update meanwhile either
 	WithAuthFeaturesImplementedForTest(t, AuthFeatureAgentRepos, nil)
-	unread("the version that knows the feature", false)
-	updated := world.client(settings())
+	closed := &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
+	updated := world.clientWith(settings(), func(args *ConfigClientArgs) { args.Projection = closed })
+	current, currentTold := testUpgradeHoldSidecar(updated)
+	if hold := updated.Fork(); !hold.Held() || current.UpdateRequired() {
+		t.Fatalf("the version that knows the feature, before it read on: asks for an update %t, held at %v", current.UpdateRequired(), hold)
+	}
+	close(closed.opened)
 	world.caughtUp(updated)
-	if device, _ := testUpgradeHoldSidecar(updated); device.UpdateRequired() {
+	if current.UpdateRequired() || updated.Fork() != nil {
 		t.Fatal("the version that knows the feature asks for an update")
+	}
+	select {
+	case <-currentTold:
+		t.Fatal("the version that knows the feature tells of an update")
+	default:
 	}
 }
 
@@ -126,6 +123,8 @@ func TestUpdateRequiredForAHoldAlone(t *testing.T) {
 	if (&Sidecar{}).UpdateRequired() {
 		t.Fatal("asks for an update before any log is followed")
 	}
+	// this version has the one feature and lacks the other
+	WithAuthFeaturesImplementedForTest(t, AuthFeatureImplicitTagOwners, nil)
 	for what, test := range map[string]struct {
 		stop     *ConfigForkError
 		required bool
@@ -134,6 +133,8 @@ func TestUpdateRequiredForAHoldAlone(t *testing.T) {
 		"fork":                         {stop: &ConfigForkError{N: 3, Reason: "another chain"}, required: false},
 		"rederiving":                   {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos, Rederiving: true}, required: false},
 		"held":                         {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos}, required: true},
+		"held before the update":       {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureImplicitTagOwners}, required: false},
+		"held at one of two features":  {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureImplicitTagOwners | AuthFeatureAgentRepos}, required: true},
 		"held at a word of the policy": {stop: &ConfigForkError{N: 3, UnknownWord: true}, required: true},
 	} {
 		client := &ConfigClient{}

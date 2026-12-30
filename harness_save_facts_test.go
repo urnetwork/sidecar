@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -23,30 +22,6 @@ import (
 
 func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
-}
-
-// The lines as text, each value on its own: "2 role: role_admin" of the second thing.
-func testFactTexts(facts []*ApprovalLine) []string {
-	texts := []string{}
-	for _, line := range facts {
-		values := []string{}
-		for _, value := range line.Values {
-			switch value.Kind {
-			case ApprovalValueWord:
-				values = append(values, value.Id)
-			case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
-				values = append(values, fmt.Sprint(value.Number))
-			default:
-				values = append(values, value.Text)
-			}
-		}
-		text := line.Id + ": " + strings.Join(values, " | ")
-		if line.Entry != 0 {
-			text = fmt.Sprintf("%d %s", line.Entry, text)
-		}
-		texts = append(texts, text)
-	}
-	return texts
 }
 
 // The texts of every sheet that a saver was shown, one entry for each.

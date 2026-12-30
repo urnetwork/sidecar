@@ -474,9 +474,7 @@ type harnessAgent struct {
 	// run settles (program_kept_work.go)
 	programWork         *AgentWorkPlan
 	programWorkApproved bool
-	approvedWork        *AgentWorkPlan
-	// ends the open question whether the program keeps that plan, nil before the first
-	endWorkQuestion context.CancelFunc
+	approvedWork        *harnessApprovedWork
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -498,7 +496,9 @@ type HarnessContinuation struct {
 	// Exact continuation use, never parsed from model or app arguments.
 	effect []byte
 	// The outward acts of the continued run that may already have been done, whoever did them.
-	acts         []*harnessOpenAct
+	acts []*harnessOpenAct
+	// Its searches that were paid and whose answers are lost.
+	paidSearches []*harnessPaidSearch
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -760,6 +760,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	defer func() {
 		if !published {
 			self.forgetRun(runId)
+			lease.forgetUntold()
 			lease.release()
 		}
 	}()
@@ -779,11 +780,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
 	} else {
-		name, err = self.skill.Register(ctx, registration)
+		// a remote model needs a fresh read all the same, and an agent whose calls work on another device needs its link
+		mayWait := start.carries == nil && !resolution.Entry.remote() && (spec.BillingAgentId == nil || *spec.BillingAgentId == (Id{}))
+		name, err = self.registerAgent(ctx, lease, start.parent, registration, mayWait)
 		if errors.Is(err, ErrAgentNameTaken) && spec.Name == "" {
 			// every suffix is an open agent's: this one shares rather than not start
 			registration.takeName = nil
-			name, err = self.skill.Register(ctx, registration)
+			name, err = self.registerAgent(ctx, lease, start.parent, registration, mayWait)
 		}
 	}
 	if err != nil {
@@ -921,6 +924,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agent.closeOnLeaseLoss()
+	agent.writeLateCard()
 	if scheduled != nil {
 		if err := agent.openProgramThreads(ctx, resolution); err != nil {
 			agent.Close()
@@ -1060,6 +1064,9 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		if err := self.carryActs(ctx, continuation.acts); err != nil {
 			return err
 		}
+		if err := self.carryPaidSearches(ctx, continuation.paidSearches); err != nil {
+			return err
+		}
 	} else if err := self.journalProgramProblems(ctx); err != nil {
 		return err
 	}
@@ -1182,7 +1189,7 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.cardName(),
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -1254,7 +1261,7 @@ func (self *harnessAgent) Id() Id {
 
 // Its registered name.
 func (self *harnessAgent) Name() string {
-	return self.name
+	return self.cardName()
 }
 
 // Its run.
@@ -1570,6 +1577,13 @@ func (self *harnessAgent) betweenRunsWithLock() bool {
 // Whether a prompt that isn't kept waits until the settled run is gone, with stateLock held.
 func (self *harnessAgent) leavesWithLock() bool {
 	return self.running && self.leaving && !self.scheduleFailedWithLock()
+}
+
+// Whether a prompt from anywhere is taken now: at once, or once the settled run is gone that is only leaving (takePrompt).
+func (self *harnessAgent) takesPrompt() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.running || self.leavesWithLock()
 }
 
 // Waits until a settled run that is only leaving is gone, or for ctx. The views read the agent idle from its
@@ -2236,6 +2250,11 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr
 	}
+	if required := (&InferError{}); errors.As(checkErr, &required) &&
+		(changedBy == HarnessModelChangedByPerson || changedBy == HarnessModelChangedByFailureChoice) {
+		// the person picked it after a no, so its next call asks them again
+		self.harness.askLimitedUseAgain(required.DisclosureId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.pendingModel = resolution.Name
@@ -2426,6 +2445,7 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	if takerId != (Id{}) {
 		self.emit(NewHarnessSessionLeftEvent(takerId, isMoved))
 	}
+	self.tellCardRefused()
 	self.subscribers.close()
 	func() {
 		self.harness.stateLock.Lock()
@@ -2479,6 +2499,10 @@ func (self *harnessAgent) closeOutcome(hostStops bool) harnessCloseOutcome {
 			return harnessRunGone
 		}
 		return harnessRunCut
+	}
+	if self.cardEnd() != nil {
+		// no later start gets the agent either
+		return harnessRunEnds
 	}
 	if !self.lease.open() {
 		return harnessRunStays

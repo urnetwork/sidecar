@@ -6,9 +6,9 @@
 //	kept     the plan the person's Go approved (§33.11), every step back to do, as the prompt program's next version
 //	         once that run settles. The Go is the person's act, which a later version needs (S-PROGRAMS-7), so a plan
 //	         nobody approved is not kept; nor one of a tainted run, one open to new steps, or one that holds text the
-//	         record would redact. A version whose plan is already this one stands. In a browser the page could say Go
-//	         itself, so the version takes the person's presence key there, as every one does (owner decision 1183): they
-//	         have the save's own time to answer, and nothing of the run waits for it
+//	         record would redact. A version whose plan is already this one stands. A browser saves nothing that a later
+//	         run follows without the person's presence key, so there the Go asks for it, beside the run, which doesn't
+//	         wait: the version is written once they answered and the run settled
 //	started  a run of a program with a declared graph begins from it: journaled as the run's own work before its first
 //	         model call, so each step whose needs are met launches at once, under a launch's ordinary checks. A program
 //	         set to plan first, or another's whose prompt asks for it, stops at the declared plan's card, and nothing
@@ -36,8 +36,10 @@ type harnessProgramWork interface {
 	// Writes plan as the program's declared work where its newest version declares another. The caller answers for
 	// the person's approval.
 	KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error
-	// Whether KeepProgramWork asks the person first and waits for their answer, as in a browser.
-	AsksForProgramWork() bool
+	// Whether the person confirms that write with their presence key first, as in a browser.
+	asksProgramWork() bool
+	// Has them confirm it now, and answers KeepProgramWork's write for later: nil where the program already keeps plan.
+	confirmProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) (func(ctx context.Context) error, error)
 }
 
 var _ harnessProgramWork = (*ProgramSession)(nil)
@@ -57,72 +59,118 @@ func programStartingWork(plan *AgentWorkPlan) *AgentWorkPlan {
 }
 
 // See harnessProgramWork.
-func (self *ProgramSession) AsksForProgramWork() bool {
+func (self *ProgramSession) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
+	work, encoded, store, err := self.keptWork(plan)
+	if err != nil || work == nil {
+		return err
+	}
+	return self.landWork(ctx, func(ctx context.Context) error {
+		args, err := self.workVersion(ctx, store, programId, work, encoded)
+		if err != nil || args == nil {
+			return err
+		}
+		_, err = store.Put(ctx, args)
+		return err
+	})
+}
+
+// See harnessProgramWork.
+func (self *ProgramSession) asksProgramWork() bool {
 	store, err := self.store()
 	return err == nil && store != nil && store.saver.asksInBrowser()
 }
 
-// See harnessProgramWork. A write the writer's head or another version moved under is tried again, as a first version
-// is, up to PromptWriteCount writes in PromptRecordTimeout, the time of the person's answer not counted.
-func (self *ProgramSession) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
+// See harnessProgramWork. The run that shows the plan can be the program's first, whose version may not have left yet.
+func (self *ProgramSession) confirmProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) (func(ctx context.Context) error, error) {
+	work, encoded, store, err := self.keptWork(plan)
+	if err != nil || work == nil {
+		return nil, err
+	}
+	args, err := self.workVersion(ctx, store, programId, work, encoded)
+	if errors.Is(err, ErrProgramNotFound) {
+		if err := store.record.Flush(ctx); err != nil {
+			return nil, err
+		}
+		args, err = self.workVersion(ctx, store, programId, work, encoded)
+	}
+	if err != nil || args == nil {
+		return nil, err
+	}
+	_, write, err := store.ask(ctx, args, nil)
+	if err != nil || write == nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		return self.landWork(ctx, func(ctx context.Context) error {
+			_, err := write(ctx)
+			return err
+		})
+	}, nil
+}
+
+// What a program keeps of plan, also as the record holds it, and the store it goes to. Nil for a plan that starts nothing.
+func (self *ProgramSession) keptWork(plan *AgentWorkPlan) (*AgentWorkPlan, []byte, *ProgramStore, error) {
 	work := programStartingWork(plan)
 	if work == nil {
-		return nil
+		return nil, nil, nil, nil
 	}
-	settings := self.settings.declaredWorkSettings()
-	encoded, err := encodeProgramDeclaredWork(work, settings)
+	encoded, err := encodeProgramDeclaredWork(work, self.settings.declaredWorkSettings())
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	redactor, err := self.redactor()
 	if err != nil || redactor == nil {
-		return ErrProgramVaultUnavailable
+		return nil, nil, nil, ErrProgramVaultUnavailable
 	}
 	if redacted, _ := redactor.RedactKind(RecordKindProgram, encoded); !bytes.Equal(redacted, encoded) {
-		return fmt.Errorf("%w: the plan holds text the record redacts", ErrProgramInvalid)
+		return nil, nil, nil, fmt.Errorf("%w: the plan holds text the record redacts", ErrProgramInvalid)
 	}
 	store, err := self.store()
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	if store == nil {
-		return ErrProgramVaultUnavailable
+		return nil, nil, nil, ErrProgramVaultUnavailable
 	}
-	bound := &programWriteBound{left: self.settings.PromptRecordTimeout}
-	err = fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
+	return work, encoded, store, nil
+}
+
+// Writes with write, which is tried again where the writer's head or another version moved under it, as a first version
+// is: up to PromptWriteCount writes in PromptRecordTimeout.
+func (self *ProgramSession) landWork(ctx context.Context, write func(ctx context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, self.settings.PromptRecordTimeout)
+	defer cancel()
+	err := fmt.Errorf("%w: no write attempted", ErrProgramJournalUnavailable)
 	for range max(self.settings.PromptWriteCount, 0) {
-		err = self.keepWork(ctx, store, programId, work, encoded, bound)
-		if !errors.Is(err, ErrProgramJournalUnavailable) && !errors.Is(err, ErrProgramVersionConflict) || ctx.Err() != nil || bound.over() {
+		err = write(ctx)
+		if !errors.Is(err, ErrProgramJournalUnavailable) && !errors.Is(err, ErrProgramVersionConflict) || ctx.Err() != nil {
 			break
 		}
 	}
 	return err
 }
 
-// One attempt against the program's newest version, its reads and writes within bound.
-func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, programId Id, work *AgentWorkPlan, encoded []byte, bound *programWriteBound) error {
-	readCtx, done := bound.step(ctx)
-	version, err := store.Get(readCtx, programId)
-	done()
+// The version that keeps work with the program, over its newest. Nil where that one keeps it, or declares its own plan.
+func (self *ProgramSession) workVersion(ctx context.Context, store *ProgramStore, programId Id, work *AgentWorkPlan, encoded []byte) (*ProgramPutArgs, error) {
+	version, err := store.Get(ctx, programId)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if version == nil || version.Program == nil {
-		return ErrProgramNotFound
+		return nil, ErrProgramNotFound
 	}
 	if version.Program.Kind != ProgramKindPrompt {
 		// an import, a template or an export declares its own plan, which only its editor changes
-		return nil
+		return nil, nil
 	}
 	held, err := encodeProgramDeclaredWork(version.Program.DeclaredWork, self.settings.declaredWorkSettings())
 	if err != nil || bytes.Equal(held, encoded) {
-		return err
+		return nil, err
 	}
 	program := *version.Program
 	program.DeclaredWork = work
 	replaces := version.EntryId
-	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram, bound: bound})
-	return err
+	return &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram}, nil
 }
 
 // Whether the version is previous with nothing changed but its plan, one a Go can have kept. An edit of the graph that
@@ -136,50 +184,88 @@ func (self *ProgramVersion) keepsPlanOver(previous *ProgramVersion) bool {
 	return reflect.DeepEqual(kept, held)
 }
 
-// Holds the plan the person just approved until the run settles, when the record's write meets none of the run's own.
+// A plan that the person's Go approved, until the run settles.
+type harnessApprovedWork struct {
+	plan *AgentWorkPlan
+	// Where the person confirms the write too: gets it once they did, nil where they didn't. Nil where nobody is asked.
+	confirmed chan func(ctx context.Context) error
+	// ends the question; nil without one
+	leave context.CancelFunc
+}
+
+// Asks the person beside the run, until they answer, leave or the Harness closes.
+func (self *harnessApprovedWork) ask(harness *Harness, keeper harnessProgramWork, programId Id) {
+	askCtx, leave := context.WithCancel(context.Background())
+	self.confirmed, self.leave = make(chan func(ctx context.Context) error, 1), leave
+	harness.beside(func(ctx context.Context) {
+		stop := context.AfterFunc(ctx, leave)
+		defer stop()
+		write, err := keeper.confirmProgramWork(askCtx, programId, self.plan)
+		if err != nil {
+			harness.log.Warningf("[harness]a program's approved plan is not kept: %v", err)
+		}
+		self.confirmed <- write
+	})
+}
+
+func (self *harnessApprovedWork) end() {
+	if self != nil && self.leave != nil {
+		self.leave()
+	}
+}
+
+// Holds the plan the person just approved until the run settles, when the record's write meets none of the run's own. In
+// a browser it asks for their presence key now, while they are here. The run goes on meanwhile, since a Go can come from
+// another of their devices.
 func (self *harnessAgent) approveProgramWork() {
 	if self.parent != nil || self.spec.Program == nil {
 		return
 	}
 	plan, _ := self.run.work.deadlinePlan()
+	approved := &harnessApprovedWork{plan: programStartingWork(plan)}
+	keeper, ok := self.harness.programs.(harnessProgramWork)
+	if approved.plan != nil && ok && !self.run.Tainted() && keeper.asksProgramWork() {
+		approved.ask(self.harness, keeper, *self.spec.Program)
+	}
+	self.takeApprovedWork(approved).end()
+}
+
+// Puts next, nil for none, in the place of the approved plan, which it answers.
+func (self *harnessAgent) takeApprovedWork(next *harnessApprovedWork) *harnessApprovedWork {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.approvedWork = programStartingWork(plan)
+	approved := self.approvedWork
+	self.approvedWork = next
+	return approved
 }
 
 // Keeps the run's approved plan with its program. A write that does not land leaves the program as it stood, and the
-// person's next Go tries again. Where the person is asked first, the run goes on beside the question and may close before
-// the answer. The question ends with the Harness, and where the run asks about the plan of a later Go in its place.
+// person's next Go tries again. Where they have yet to answer, it is written once they did.
 func (self *harnessAgent) keepProgramWork(ctx context.Context) {
-	self.stateLock.Lock()
-	work := self.approvedWork
-	self.approvedWork = nil
-	self.stateLock.Unlock()
+	approved := self.takeApprovedWork(nil)
 	keeper, ok := self.harness.programs.(harnessProgramWork)
-	if work == nil || !ok || self.run.Tainted() {
+	if approved == nil || approved.plan == nil || !ok || self.run.Tainted() {
+		approved.end()
 		return
 	}
-	program := *self.spec.Program
-	keep := func(ctx context.Context) {
-		if err := keeper.KeepProgramWork(ctx, program, work); err != nil {
+	kept := func(err error) {
+		if err != nil {
 			self.harness.log.Warningf("[harness]a program's approved plan was not kept: %v", err)
 		}
 	}
-	if !keeper.AsksForProgramWork() {
-		keep(context.WithoutCancel(ctx))
+	if approved.confirmed == nil {
+		kept(keeper.KeepProgramWork(context.WithoutCancel(ctx), *self.spec.Program, approved.plan))
 		return
 	}
-	askCtx, cancel := context.WithCancel(self.harness.followCtx)
-	self.stateLock.Lock()
-	earlier := self.endWorkQuestion
-	self.endWorkQuestion = cancel
-	self.stateLock.Unlock()
-	if earlier != nil {
-		earlier()
-	}
-	self.harness.beside(func(context.Context) {
-		defer cancel()
-		keep(askCtx)
+	self.harness.beside(func(ctx context.Context) {
+		defer approved.end()
+		select {
+		case write := <-approved.confirmed:
+			if write != nil {
+				kept(write(ctx))
+			}
+		case <-ctx.Done():
+		}
 	})
 }
 

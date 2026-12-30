@@ -128,7 +128,9 @@ type storageComponent struct {
 	// one goroutine opens or closes the store by the mode now, and must look again once done (reconcile)
 	reconciling    bool
 	reconcileAgain bool
-	networkId      *Id
+	// closed once that goroutine is done, nil while none looks (heldSettled)
+	reconciled chan struct{}
+	networkId  *Id
 	// why the held store did not open, "" while it is open or none is held, with the status's source that says so and
 	// the end of the wait for the next try (retryOpen)
 	notOpen       string
@@ -472,6 +474,25 @@ func (self *storageComponent) held() StorageHeld {
 	return service
 }
 
+// The store this device holds once nobody opens or closes it any more, nil for none. A device that is named the network's
+// holder has its island close and open again as the network's store: whoever asks in between, on a person's word, isn't told
+// that this device holds none. Never from within reconcile, which it would wait for.
+func (self *storageComponent) heldSettled(ctx context.Context) (StorageHeld, error) {
+	for {
+		self.stateLock.Lock()
+		reconciled := self.reconciled
+		self.stateLock.Unlock()
+		if service := self.held(); service != nil || reconciled == nil {
+			return service, nil
+		}
+		select {
+		case <-reconciled:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
 // by the mode. A host with no engines sets restricted sessions alone: it holds no store to open or close.
 //
@@ -492,7 +513,7 @@ func (self *storageComponent) reconcile() {
 			self.reconcileAgain = true
 			return false
 		}
-		self.reconciling = true
+		self.reconciling, self.reconciled = true, make(chan struct{})
 		return true
 	}()
 	for starts {
@@ -502,6 +523,10 @@ func (self *storageComponent) reconcile() {
 			defer self.stateLock.Unlock()
 			again := self.reconcileAgain
 			self.reconcileAgain, self.reconciling = false, again
+			if !again {
+				close(self.reconciled)
+				self.reconciled = nil
+			}
 			return again
 		}()
 	}

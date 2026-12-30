@@ -40,6 +40,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/connect"
 )
 
 // The key's name in the harness config's object.
@@ -934,6 +936,19 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			failed: func(err error) {
 				sidecar.log.Warningf("[models]the settings were not kept for offline use: %v", err)
 			},
+			awaitClients: sidecar.awaitConfigClients,
+			awaitReadable: func(ctx context.Context) error {
+				if err := sidecar.awaitStartRead(ctx); err != nil {
+					return err
+				}
+				_, err := sidecar.awaitMemberVaultKey(ctx)
+				return err
+			},
+			readAheadEnded: func(err error) {
+				if err != nil && sidecar.ctx.Err() == nil {
+					sidecar.log.Infof("[models]the settings were not read ahead of a start without a network: %v", err)
+				}
+			},
 		},
 		Saver: sidecar,
 	})
@@ -1006,7 +1021,8 @@ func (self *sidecarModels) fileVault(ctx context.Context, fileStatement EvsFileS
 	vault, err := NewRecordVault(&RecordVaultArgs{
 		SidecarId: identity.SidecarId, Client: client, FileStatement: fileStatement, Authority: self, Store: store,
 		Clock: self.sidecar.settings.ClockOrReal(), Settings: self.settings.Vault,
-		Auth: func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+		Auth:   func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+		Newest: authority.client.awaitStartRead,
 	})
 	if err != nil {
 		return err
@@ -1111,6 +1127,11 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 // The person's models key for a model on this device, and for whether a run has a reviewer: as ModelsKey reads it, or where the store
 // doesn't answer as this device last read it (models_member_held.go). Never for a remote model.
 func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	return self.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadOnDevice)
+}
+
+// The person's models key by one of the store's reads that this device's own copy may answer.
+func (self *Sidecar) modelsKeyHeld(ctx context.Context, read func(store *MemberHarnessConfig, ctx context.Context) (*MemberHarnessConfigRead, error)) (*HarnessModelsKeyRead, error) {
 	if self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
 		return self.ModelsKey(ctx)
 	}
@@ -1118,11 +1139,38 @@ func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRe
 	if err != nil {
 		return nil, err
 	}
-	config, err := models.store.ReadOnDevice(ctx)
+	config, err := read(models.store, ctx)
 	if err != nil {
 		return nil, err
 	}
 	return readHarnessModelsKey(config, models.settings, models.infer), nil
+}
+
+// Reads the person's settings once in the background where this device keeps no copy of them yet, so that a chat with a model on it can
+// start without a network (models_member_held.go): when the Harness starts, and when a local model's install ends. Returns at once.
+func (self *Sidecar) ReadSettingsAhead() {
+	models, err := self.models()
+	if err != nil || self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
+		return
+	}
+	go connect.HandleError(func() { models.store.readAhead(self.ctx) })
+}
+
+// Waits until the network's verified state and its file client stand, which after a start they do once the app is unlocked. Only ctx ends
+// the wait before.
+func (self *Sidecar) awaitConfigClients(ctx context.Context) error {
+	for {
+		// armed before the look, so what lands between them wakes the wait
+		_, changed := self.WatchMemberReplica()
+		if _, ok := self.authority().(*ConfigAuthority); ok && self.EvsClient() != nil {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // The models key store holds now, as Sidecar.ModelsKey reads it.

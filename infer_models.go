@@ -44,6 +44,12 @@ type InferModelsFilter struct {
 	Provider string `json:"provider,omitempty"`
 	// With the person's own tuned settings beside the release's, which takes a read of their vault.
 	Tuned bool `json:"tuned,omitempty"`
+
+	// For the choice of a reviewer (selectDeliveryReviewer): without what never reviews, the models of a harness's own sessions and of
+	// plans that nobody signed in to, whose rules take reads of the vault.
+	reviewer bool
+	// By the picks that this device last read where the store doesn't answer (inferPicks).
+	onDevice bool
 }
 
 // A local model's file on this device, for the list.
@@ -390,13 +396,6 @@ func (self *Sidecar) reviewedInferModels(ctx context.Context, filter *InferModel
 
 // InferModels without the reviewer beside the picker, whose own choice reads this list.
 func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
-	return self.inferModelsByKey(ctx, filter, pull, self.ModelsKey)
-}
-
-// inferModels with the person's picks from the models key that readKey reads: ModelsKey, or ModelsKeyOnDevice for the
-// reviewer of a run that goes on without a network.
-func (self *Sidecar) inferModelsByKey(ctx context.Context, filter *InferModelsFilter, pull *InferPull,
-	readKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
 		return nil, err
@@ -410,7 +409,10 @@ func (self *Sidecar) inferModelsByKey(ctx context.Context, filter *InferModelsFi
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
-	self.appendAttachedModels(ctx, filter, listing)
+	isForReviewer := filter != nil && filter.reviewer
+	if !isForReviewer {
+		self.appendAttachedModels(ctx, filter, listing)
+	}
 	self.addInferNoModel(ctx, catalog, filter, listing, pull)
 	if filter != nil && filter.Tuned {
 		self.addHarnessTuned(ctx, catalog, listing)
@@ -420,17 +422,19 @@ func (self *Sidecar) inferModelsByKey(ctx context.Context, filter *InferModelsFi
 		if err != nil {
 			return nil, err
 		}
-		read, err := readKey(ctx)
+		picks, err := self.inferPicks(ctx, filter.onDevice)
 		if err != nil {
 			return nil, err
 		}
 		listing.deviceModel, _ = catalog.localDefault(true)
 		table.vouchPlans(listing)
-		listing.planOffers = self.planOffers(ctx, table)
+		if !isForReviewer {
+			listing.planOffers = self.planOffers(ctx, table)
+		}
 		if filter.TaskEstimate == nil {
 			listing.placeTask(table, PickerTask(filter.Task))
 		}
-		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, InferModelsSettingsOf(read.Key, read).Picks[filter.Task])
+		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, picks[filter.Task])
 		if err != nil {
 			return nil, err
 		}
@@ -826,6 +830,21 @@ func (self *InferModelsChange) CheckPlacementReply(reply *InferModelsSettings) e
 		return ErrModelsKeyInvalid
 	}
 	return nil
+}
+
+// The person's pick for each task. onDevice takes the settings as this device last read them where the store doesn't answer
+// (ModelsKeyOnDevice): a pick only marks a row, and whether a model may be used is its own check's to say, a remote one's by a read of
+// the vault.
+func (self *Sidecar) inferPicks(ctx context.Context, onDevice bool) (map[string]string, error) {
+	readKey := self.ModelsKey
+	if onDevice {
+		readKey = self.ModelsKeyOnDevice
+	}
+	read, err := readKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return read.Key.Picks, nil
 }
 
 // The person's models key as this device reads it now (§16.4).

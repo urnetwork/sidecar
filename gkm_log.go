@@ -16,20 +16,32 @@
 //	         next form of that move finds them in this log already (gkmVerifiedForm.goesOnIn)
 //	refused  a repo of the state whose records are of another log isn't followed, and nothing this device does by itself
 //	         ends that: it raises an alarm (alarmOtherLog)
+//	coming   a merge names a repo in its new log before it forms the group there that carries the ladder. Every flow is
+//	         refused meanwhile, and the alarm waits while gkm has no group of the repo, gives no answer, or serves a form
+//	         that says it carries a ladder, which only a sync judges (refuseOtherLog). None of these is more than gkm's
+//	         word, so the wait ends OtherLogWait after the first refusal under that log, whatever gkm says then: the next
+//	         flow raises the alarm, or the follow-up does without one (followOtherLog). What is left of the wait at each
+//	         refusal is kept beside the records with that refusal's time, so a restart begins no new one, and a clock that
+//	         stands before that time ends it. Another log has a wait of its own
 //	moving   but for a repo that a move of this device's own names and has not ended (GkmGroupClientArgs.OwnMove). Its
 //	         RepoCreate stands in the new log before the form that brings its keys, for as long as the move waits, for
-//	         room there, say. It isn't followed either, and no alarm says so
+//	         room there, say. That is this device's own word, so it isn't followed either, and no wait begins and no
+//	         alarm says so
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -74,11 +86,11 @@ func (self *GkmGroupClient) putRecordsLog(repoId Id, log []byte) error {
 // Names state's log as the one of the repo's records, before a flow keeps the first generation of them; checkRecordsLog
 // where this device holds one already. The name comes first, so no cut leaves a generation without it. The caller holds
 // the group's flow.
-func (self *gkmGroupManager) startRecordsLog(state GkmAuthView) error {
+func (self *gkmGroupManager) startRecordsLog(ctx context.Context, state GkmAuthView) error {
 	client := self.client
 	switch _, err := client.newestHeldGeneration(self.repoId); {
 	case err == nil:
-		return self.checkRecordsLog(state)
+		return self.checkRecordsLog(ctx, state)
 	case !errors.Is(err, ErrGkmKeyMissing):
 		return err
 	}
@@ -93,48 +105,75 @@ func (self *gkmGroupManager) startRecordsLog(state GkmAuthView) error {
 	return client.putRecordsLog(self.repoId, log)
 }
 
-// Nil where the repo's records are of state's log, or this device holds no generation of the repo; errGkmOtherLog,
-// alarmed, where they are of another. The caller holds the group's flow.
-func (self *gkmGroupManager) checkRecordsLog(state GkmAuthView) error {
+// Nil where the repo's records are of state's log, or this device holds no generation of the repo; errGkmOtherLog, as
+// refuseOtherLog has it, where they are of another. The caller holds the group's flow.
+func (self *gkmGroupManager) checkRecordsLog(ctx context.Context, state GkmAuthView) error {
+	standing, newest, err := self.judgeRecordsLog(state)
+	switch {
+	case err != nil:
+		return err
+	case standing == gkmRecordsOfOther:
+		return self.refuseOtherLog(ctx, state, newest)
+	case standing == gkmRecordsUnnamed:
+		return self.client.putRecordsLog(self.repoId, gkmStateLog(state))
+	}
+	return nil
+}
+
+// What a repo's records are to a state's log.
+type gkmRecordsStanding int
+
+const (
+	// Of that log, or none are held, or the state is behind what tells.
+	gkmRecordsStand gkmRecordsStanding = iota
+	// They name no log, and are of the state's.
+	gkmRecordsUnnamed
+	// Of another log.
+	gkmRecordsOfOther
+)
+
+// What the repo's records are to state's log, by what this device keeps alone, with the newest generation it holds where
+// they are of another. It names nothing.
+func (self *gkmGroupManager) judgeRecordsLog(state GkmAuthView) (gkmRecordsStanding, *gkmHeldGeneration, error) {
 	client := self.client
 	log := gkmStateLog(state)
 	if log == nil {
-		return nil
+		return gkmRecordsStand, nil, nil
 	}
 	named, err := client.recordsLog(self.repoId)
 	if err != nil || bytes.Equal(named, log) {
-		return err
+		return gkmRecordsStand, nil, err
 	}
 	newest, err := client.newestHeldGeneration(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) {
-		return nil
+		return gkmRecordsStand, nil, nil
 	}
 	if err != nil {
-		return err
+		return gkmRecordsStand, nil, err
 	}
 	if named != nil {
-		return self.alarmOtherLog(state, newest)
+		return gkmRecordsOfOther, newest, nil
 	}
 	floor, err := self.recordsFloor(newest)
 	if err != nil {
-		return err
+		return gkmRecordsStand, nil, err
 	}
 	switch standing := gkmPinStanding(state, floor); {
 	case errors.Is(standing, ErrGkmAuthOffChain):
-		return self.alarmOtherLog(state, newest)
+		return gkmRecordsOfOther, newest, nil
 	case errors.Is(standing, ErrGkmAuthAhead):
 		// the state may lag its own log: each flow waits by the pin's position
-		return nil
+		return gkmRecordsStand, nil, nil
 	case standing != nil && client.args.EnrolledLog != nil:
 		enrolled, err := client.args.EnrolledLog()
 		if err != nil {
-			return fmt.Errorf("the log this sidecar enrolled in: %w", err)
+			return gkmRecordsStand, nil, fmt.Errorf("the log this sidecar enrolled in: %w", err)
 		}
 		if len(enrolled) != 0 && !bytes.Equal(enrolled, log) {
-			return self.alarmOtherLog(state, newest)
+			return gkmRecordsOfOther, newest, nil
 		}
 	}
-	return client.putRecordsLog(self.repoId, log)
+	return gkmRecordsUnnamed, nil, nil
 }
 
 // The authorization pin that tells the log of records that name none: the pinned generation's, or its form's for a
@@ -162,13 +201,61 @@ func (self *gkmGroupManager) recordsFloor(newest *gkmHeldGeneration) (*bridge.Au
 	return held.generation.Rotate.GetAuth(), nil
 }
 
-// errGkmOtherLog, with an alarm the first time this process meets it for a repo that state holds and no move of this
-// device's own is about: this device goes on reading what it kept of the repo and follows it no further. A repo of the
-// other log alone is nothing to follow here.
-func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGeneration) error {
+// errGkmOtherLog, with the alarm once the wait for the repo's keys has ended, or at once where gkm serves a group of the
+// repo whose form carries no ladder: see the coming row. Whether a form that carries one may take the records along
+// adoptReformInFlow judges. The caller holds the group's flow.
+func (self *gkmGroupManager) refuseOtherLog(ctx context.Context, state GkmAuthView, newest *gkmHeldGeneration) error {
+	if state.Repo(self.repoId) == nil || self.ownMoveBrings() {
+		// a repo of the other log alone is nothing to follow here, and this device's own move needs nobody's word
+		return errGkmOtherLog
+	}
+	if self.noteOtherLog(gkmStateLog(state)) {
+		self.followOtherLog()
+		if self.otherLogOnItsWay(ctx) {
+			// gkm may have taken the rest of the wait to answer
+			if _, waits := self.otherLogEnds(); waits {
+				return errGkmOtherLog
+			}
+		}
+	}
+	return self.alarmOtherLog(state, newest)
+}
+
+// Whether a move of this device's own names the repo and has not ended: see the moving row.
+func (self *gkmGroupManager) ownMoveBrings() bool {
 	ownMove := self.client.args.OwnMove
-	if !self.otherLogAlarmed && state.Repo(self.repoId) != nil && (ownMove == nil || !ownMove(self.repoId)) {
-		self.otherLogAlarmed = true
+	return ownMove != nil && ownMove(self.repoId)
+}
+
+// Whether gkm says nothing against the repo's keys being on their way: no answer, no group yet, or a form that says it
+// carries a ladder. Its word, which only an ended wait goes past.
+func (self *gkmGroupManager) otherLogOnItsWay(ctx context.Context) bool {
+	form, err := self.client.serviceForm(ctx, self.repoId, Id{})
+	if err != nil || form == nil {
+		return true
+	}
+	body := &protocol.GroupForm{}
+	return proto.Unmarshal(form.GetBody(), body) == nil && len(body.GetMoved()) != 0
+}
+
+// errGkmOtherLog, with an alarm the first time this process comes to one under state's log for a repo that state holds
+// and no move of this device's own is about: this device goes on reading what it kept of the repo and follows it no
+// further.
+func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGeneration) error {
+	log := string(gkmStateLog(state))
+	first := state.Repo(self.repoId) != nil && !self.ownMoveBrings() && func() bool {
+		self.otherLogLock.Lock()
+		defer self.otherLogLock.Unlock()
+		if self.otherLogAlarmed[log] {
+			return false
+		}
+		if self.otherLogAlarmed == nil {
+			self.otherLogAlarmed = map[string]bool{}
+		}
+		self.otherLogAlarmed[log] = true
+		return true
+	}()
+	if first {
 		self.client.alarm(&GkmAlarm{
 			Kind: GkmAlarmRefused, RepoId: self.repoId, GroupId: Id(newest.generation.Rotate.GetGroupId()),
 			Generation: newest.generation.Rotate.GetGeneration(), SidecarId: self.client.args.SidecarId,
@@ -178,13 +265,194 @@ func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGen
 	return errGkmOtherLog
 }
 
+// How long the refusal of a repo's records under one log may go without the alarm.
+type gkmOtherLogWait struct {
+	// A_0 of the log they were refused under
+	log []byte
+	// the latest refusal, and when the wait ends
+	latest, ends time.Time
+}
+
+// What is left of the wait at now, nothing where it is over or the clock was set back since the latest refusal, which
+// leaves unknown how much of it has passed. The least that either reading of the time says: only one that never goes back
+// tells a set-back while this process runs, and only the computer's clock counts its sleep.
+func (self *gkmOtherLogWait) left(now time.Time) time.Duration {
+	if now.Before(self.latest) {
+		return 0
+	}
+	return max(0, min(self.ends.Sub(now), self.ends.Round(0).Sub(now.Round(0))))
+}
+
+// The keychain name of the wait's record: the version, the log's A_0, the latest refusal's time and what was left then.
+func gkmOtherLogWaitRecordName(repoId Id) string {
+	return gkmRepoRecordName(repoId, "log-wait")
+}
+
+const gkmOtherLogWaitByteCount = 1 + sha256.Size + 8 + 8
+
+// Notes a refusal of the repo's records under log now, and answers whether the alarm still waits. A wait whose record
+// can't be read or kept is over, so that the alarm never hangs on it.
+func (self *gkmGroupManager) noteOtherLog(log []byte) bool {
+	client := self.client
+	now := client.clock.Now()
+	self.otherLogLock.Lock()
+	defer self.otherLogLock.Unlock()
+	if self.otherLogAlarmed[string(log)] {
+		return false
+	}
+	if self.otherLogWait == nil || !bytes.Equal(self.otherLogWait.log, log) {
+		left, err := self.keptOtherLogWait(log, now)
+		if err != nil {
+			left = 0
+		}
+		self.otherLogWait = &gkmOtherLogWait{log: bytes.Clone(log), latest: now, ends: now.Add(left)}
+	}
+	wait := self.otherLogWait
+	left := wait.left(now)
+	if 0 < left {
+		record := append([]byte{gkmRecordVersion}, wait.log...)
+		record = binary.BigEndian.AppendUint64(record, uint64(now.UnixMilli()))
+		record = binary.BigEndian.AppendUint64(record, uint64(left.Milliseconds()))
+		if err := self.putOtherLogWait(record); err != nil {
+			left = 0
+		}
+	}
+	wait.latest, wait.ends = now, now.Add(left)
+	return 0 < left
+}
+
+// Keeps the wait's record, unless the repo was shredded.
+func (self *gkmGroupManager) putOtherLogWait(record []byte) error {
+	defer lockGkmRepoRecords(self.repoId)()
+	if err := self.client.records.checkForgotten(self.repoId); err != nil {
+		return err
+	}
+	return self.client.args.Secrets.Put(gkmOtherLogWaitRecordName(self.repoId), record)
+}
+
+// What the keychain says is left of the wait under log at now, the whole of it where it keeps none under log.
+func (self *gkmGroupManager) keptOtherLogWait(log []byte, now time.Time) (time.Duration, error) {
+	whole := self.client.settings.OtherLogWait
+	record, err := self.client.getRecord(gkmOtherLogWaitRecordName(self.repoId))
+	switch {
+	case errors.Is(err, ErrGkmKeyMissing):
+		return whole, nil
+	case err != nil:
+		return 0, err
+	case len(record) != gkmOtherLogWaitByteCount || record[0] != gkmRecordVersion:
+		return 0, fmt.Errorf("%w: the wait for a repo's keys", ErrGkmMalformed)
+	case !bytes.Equal(record[1:1+sha256.Size], log):
+		return whole, nil
+	}
+	times := record[1+sha256.Size:]
+	latest := time.UnixMilli(int64(binary.BigEndian.Uint64(times)))
+	left := time.Duration(min(binary.BigEndian.Uint64(times[8:]), uint64(max(0, whole.Milliseconds())))) * time.Millisecond
+	kept := &gkmOtherLogWait{latest: latest, ends: latest.Add(left)}
+	return kept.left(now), nil
+}
+
+// When the wait ends, and whether it still stands with the alarm to come.
+func (self *gkmGroupManager) otherLogEnds() (ends time.Time, waits bool) {
+	now := self.client.clock.Now()
+	self.otherLogLock.Lock()
+	defer self.otherLogLock.Unlock()
+	if self.otherLogWait == nil || self.otherLogAlarmed[string(self.otherLogWait.log)] {
+		return time.Time{}, false
+	}
+	return self.otherLogWait.ends, 0 < self.otherLogWait.left(now)
+}
+
+// Drops the wait and its record: the records were taken along into state's log.
+func (self *gkmGroupManager) dropOtherLogWait() error {
+	self.otherLogLock.Lock()
+	defer self.otherLogLock.Unlock()
+	self.otherLogWait = nil
+	return self.client.args.Secrets.Delete(gkmOtherLogWaitRecordName(self.repoId))
+}
+
+const (
+	// The hint work kind of the wait's follow-up, one at a time a repo.
+	gkmHintWorkOtherLog = "other-log"
+	// The follow-up looks at gkm once in the last of this many parts of the wait.
+	gkmOtherLogWaitPartCount = 10
+)
+
+// Ends the wait with no flow of anybody's: a sync shortly before its end takes keys that came and whose hint was lost, and
+// at the end the alarm comes by what this device keeps, so a gkm that holds the sync up holds nothing back. A refusal under
+// another log meanwhile has its own end, which it goes on to. None without hints attached, where the caller's syncs ask.
+func (self *gkmGroupManager) followOtherLog() {
+	client := self.client
+	ctx := func() context.Context {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.hintsCtx
+	}()
+	if ctx == nil {
+		return
+	}
+	client.hintTask(ctx, gkmHintWorkOtherLog, self.repoId, func() {
+		for {
+			ends, waits := self.otherLogEnds()
+			if !waits {
+				return
+			}
+			if client.waitUntil(ctx, ends.Add(-client.settings.OtherLogWait/gkmOtherLogWaitPartCount)) != nil ||
+				!client.runHintItem(ctx, func() { self.syncOtherLog(ctx, ends) }) ||
+				client.waitUntil(ctx, ends) != nil ||
+				!client.runHintItem(ctx, self.endOtherLog) {
+				return
+			}
+		}
+	})
+}
+
+// The follow-up's sync, cut at ends.
+func (self *gkmGroupManager) syncOtherLog(ctx context.Context, ends time.Time) {
+	if _, waits := self.otherLogEnds(); !waits {
+		return
+	}
+	client := self.client
+	syncCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := ClockAfterFuncAt(client.clock, ends, cancel)
+	defer stop()
+	client.logFlowError("other log", client.SyncRepo(syncCtx, self.repoId))
+}
+
+// The alarm at the end of the wait, by this device's own records and state alone. It takes no flow lock, which a flow that
+// waits for gkm may hold for as long as gkm likes. A wait it ends with no alarm, the state gone on to another log or not
+// to be read, is judged again by the next flow, from the kept time.
+func (self *gkmGroupManager) endOtherLog() {
+	client := self.client
+	log := func() []byte {
+		now := client.clock.Now()
+		self.otherLogLock.Lock()
+		defer self.otherLogLock.Unlock()
+		if self.otherLogWait == nil || 0 < self.otherLogWait.left(now) {
+			return nil
+		}
+		return self.otherLogWait.log
+	}()
+	if log == nil {
+		return
+	}
+	state, err := client.keyState(self.repoId)
+	if err == nil && bytes.Equal(gkmStateLog(state), log) {
+		standing, newest, judgeErr := self.judgeRecordsLog(state)
+		if err = judgeErr; err == nil && standing == gkmRecordsOfOther {
+			self.alarmOtherLog(state, newest)
+		}
+	}
+	client.logFlowError("the wait for another log's keys", err)
+}
+
 // Whether forms verified at state may take the repo's records along: one that carries another log's ladder only where
 // the records are of that log, and any other only where they are of state's. carried holds the forms of the walk that
 // carry one, the nearest to this device's group last. Records with no log named go with either, as their ladder still
 // has to match the form's.
-func (self *gkmGroupManager) checkFormLog(state GkmAuthView, carried []*gkmVerifiedForm) error {
+func (self *gkmGroupManager) checkFormLog(ctx context.Context, state GkmAuthView, carried []*gkmVerifiedForm) error {
 	if len(carried) == 0 {
-		return self.checkRecordsLog(state)
+		return self.checkRecordsLog(ctx, state)
 	}
 	named, err := self.client.recordsLog(self.repoId)
 	if err != nil || named == nil || bytes.Equal(named, carried[len(carried)-1].moved.SourceGenesis[:]) {

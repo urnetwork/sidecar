@@ -589,6 +589,22 @@ func TestNewEnclaveTakenBack(t *testing.T) {
 	}
 }
 
+// The seller says no once the tap is approved. Nobody waits for the tap's end any more, so the list says that it failed.
+func TestNewEnclaveTheSellerRefusedIsListed(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	test.runErr = &EnclaveCapacityError{}
+	start, err := test.launch.Again(t.Context(), *test.offer(t, ""), SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.decisions <- true
+	test.ends(t, start.EnclaveId, EnclaveStartFailed)
+	if cards := test.launch.startCards(nil, start.Name); len(cards) != 1 || cards[0].State != EnclaveStartFailed {
+		t.Fatalf("the list shows %+v", cards)
+	}
+}
+
 // The caller leaves as the request is on its way: nobody is asked for an approval that nothing waits for.
 func TestNewEnclaveWithdrawsWhatNobodyWaitsFor(t *testing.T) {
 	test := newTestEnclaveAgain(t)

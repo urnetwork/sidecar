@@ -8,7 +8,8 @@
 //	         instances but one withheld, an instance named that the provider does not list, or an earlier answer again
 //	invoke   POST .../v1/infer: the envelope sent to the provider's route outside the TEE in place of the pinned one and
 //	         its answer relayed; a sealed answer with a byte flipped, cut short, dropped or an earlier one's; or a
-//	         charge above the usage the provider reported
+//	         charge above the usage the provider reported. Of a streamed answer (owner decision 1268), a chunk with a
+//	         byte flipped, left out, sent a second time or after the next one (SetChunk)
 //
 // Serve puts the broker behind the faults on a TLS listener of its own under a test root, since a device's evidence tunnel
 // upgrades a connection, which no in-process round trip can.
@@ -24,6 +25,7 @@ import (
 	"bytes"
 	"crypto/mlkem"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -66,7 +68,30 @@ const (
 	FakeBrokerFaultCharge FakeBrokerFault = "inflate_charge"
 )
 
-// Every broker fault.
+// What this broker does to a streamed answer's chunks (SetChunk).
+const (
+	// One byte of the chunk's sealed text flipped.
+	FakeBrokerFaultFlipChunk FakeBrokerFault = "flip_chunk"
+	// The chunk left out.
+	FakeBrokerFaultDropChunk FakeBrokerFault = "drop_chunk"
+	// The chunk sent again after the next one.
+	FakeBrokerFaultReplayChunk FakeBrokerFault = "replay_chunk"
+	// The chunk sent after the next one alone.
+	FakeBrokerFaultSwapChunk FakeBrokerFault = "swap_chunk"
+	// Neither the chunk nor any after it sent.
+	FakeBrokerFaultCutChunks FakeBrokerFault = "cut_chunks"
+)
+
+// Every fault of a chunk.
+var FakeBrokerChunkFaultSet = []FakeBrokerFault{
+	FakeBrokerFaultFlipChunk,
+	FakeBrokerFaultDropChunk,
+	FakeBrokerFaultReplayChunk,
+	FakeBrokerFaultSwapChunk,
+	FakeBrokerFaultCutChunks,
+}
+
+// Every broker fault but a chunk's.
 var FakeBrokerFaultSet = []FakeBrokerFault{
 	FakeBrokerFaultSwapKeys,
 	FakeBrokerFaultForgeKeys,
@@ -114,6 +139,16 @@ type FakeBrokerFaults struct {
 	lastAnswer    string
 	envelopes     [][]byte
 	prepareCounts []int
+	// the chunk a chunk's fault acts on, counted from 1
+	chunk      int
+	streams    []*fakeBrokerStream
+	keepAlives int
+}
+
+// The provider's frames of one streamed answer as the broker relayed them, before any fault, and its chunks among them.
+type fakeBrokerStream struct {
+	frames []byte
+	chunks int
 }
 
 func NewFakeBrokerFaults(args *FakeBrokerFaultsArgs) (*FakeBrokerFaults, error) {
@@ -143,6 +178,7 @@ func (self *FakeBrokerFaults) Set(faults ...FakeBrokerFault) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.chunk = 0
 	self.faults = slices.Clone(faults)
 	return nil
 }
@@ -172,6 +208,37 @@ func (self *FakeBrokerFaults) PreparedCounts() []int {
 func (self *FakeBrokerFaults) Opens(envelope []byte) bool {
 	_, err := fakeEnvelopeOpen(self.key, envelope, fakeEnvelopeRequestLabel, self.args.AnswerMaxByteCount)
 	return err == nil
+}
+
+// One chunk's fault from now on, in place of the faults before: on the chunk at index, counted from 1, of every answer that
+// has one.
+func (self *FakeBrokerFaults) SetChunk(fault FakeBrokerFault, index int) error {
+	if !slices.Contains(FakeBrokerChunkFaultSet, fault) || index < 1 {
+		return fmt.Errorf("%w: %q of chunk %d", ErrFakeBrokerFault, fault, index)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.faults, self.chunk = []FakeBrokerFault{fault}, index
+	return nil
+}
+
+// Each streamed answer as the broker relayed it, before any fault and without the broker's own events and comments, in the
+// order they began.
+func (self *FakeBrokerFaults) Streams() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	streams := [][]byte{}
+	for _, stream := range self.streams {
+		streams = append(streams, slices.Clone(stream.frames))
+	}
+	return streams
+}
+
+// How many comments the broker sent to keep its streams alive.
+func (self *FakeBrokerFaults) KeepAlives() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.keepAlives
 }
 
 func (self *FakeBrokerFaults) active(candidates ...FakeBrokerFault) []FakeBrokerFault {
@@ -296,12 +363,8 @@ func (self *FakeBrokerFaults) serveInvoke(writer http.ResponseWriter, request *h
 			return
 		}
 	}
-	faults := self.active(FakeBrokerFaultFlipAnswer, FakeBrokerFaultCutAnswer, FakeBrokerFaultDropAnswer, FakeBrokerFaultReplayAnswer, FakeBrokerFaultCharge)
-	if len(faults) == 0 {
-		next.ServeHTTP(&fakeBrokerTap{ResponseWriter: writer, faults: self}, request)
-		return
-	}
-	next.ServeHTTP(&fakeBrokerTap{ResponseWriter: writer, faults: self, active: faults}, request)
+	next.ServeHTTP(&fakeBrokerTap{ResponseWriter: writer, faults: self, active: self.active(append(slices.Clone(FakeBrokerChunkFaultSet),
+		FakeBrokerFaultFlipAnswer, FakeBrokerFaultCutAnswer, FakeBrokerFaultDropAnswer, FakeBrokerFaultReplayAnswer, FakeBrokerFaultCharge)...)}, request)
 }
 
 // The envelope to the plain route, and whatever that answers as the call's answer.
@@ -335,6 +398,9 @@ type fakeBrokerTap struct {
 	faults  *FakeBrokerFaults
 	active  []FakeBrokerFault
 	pending []byte
+	// a streamed answer's own, nil until its first frame, and the chunk held back until the next one is sent
+	stream *fakeBrokerStream
+	held   string
 }
 
 // See http.ResponseController: the broker's own writer under this one.
@@ -360,12 +426,71 @@ func (self *fakeBrokerTap) Write(data []byte) (int, error) {
 		}
 		frame := string(self.pending[:end+2])
 		self.pending = self.pending[end+2:]
-		if changed := self.faults.frame(frame, self.active); changed != "" {
+		if changed := self.faults.frame(self.streamed(frame), self.active); changed != "" {
 			if _, err := io.WriteString(self.ResponseWriter, changed); err != nil {
 				return 0, err
 			}
 		}
 	}
+}
+
+// frame as the device gets it under a chunk's fault, empty for left out and two where one was held back. A frame that is
+// not of a streamed answer passes as it is.
+func (self *fakeBrokerTap) streamed(frame string) string {
+	if strings.HasPrefix(frame, ":") {
+		self.faults.stateLock.Lock()
+		defer self.faults.stateLock.Unlock()
+		self.faults.keepAlives += 1
+		return frame
+	}
+	data, ok := strings.CutPrefix(frame, "data: ")
+	if !ok {
+		return frame
+	}
+	line := struct {
+		Chunk []byte `json:"e2e"`
+	}{}
+	if json.Unmarshal([]byte(data), &line) != nil {
+		return frame
+	}
+	self.faults.stateLock.Lock()
+	defer self.faults.stateLock.Unlock()
+	if self.stream == nil {
+		self.stream = &fakeBrokerStream{}
+		self.faults.streams = append(self.faults.streams, self.stream)
+	}
+	self.stream.frames = append(self.stream.frames, frame...)
+	if len(line.Chunk) == 0 {
+		return frame
+	}
+	self.stream.chunks += 1
+	after := self.held
+	self.held = ""
+	for _, fault := range self.active {
+		at := self.stream.chunks == self.faults.chunk
+		switch {
+		case fault == FakeBrokerFaultCutChunks && 0 < self.faults.chunk && self.faults.chunk <= self.stream.chunks:
+			if at {
+				self.faults.counts[fault] += 1
+			}
+			return ""
+		case !at:
+			continue
+		case fault == FakeBrokerFaultFlipChunk && fakeEnvelopeTagSize < len(line.Chunk):
+			line.Chunk[len(line.Chunk)-fakeEnvelopeTagSize-1] ^= 0x01
+			frame = "data: {\"e2e\":\"" + base64.StdEncoding.EncodeToString(line.Chunk) + "\"}\n\n"
+		case fault == FakeBrokerFaultDropChunk:
+			frame = ""
+		case fault == FakeBrokerFaultReplayChunk:
+			self.held = frame
+		case fault == FakeBrokerFaultSwapChunk:
+			self.held, frame = frame, ""
+		default:
+			continue
+		}
+		self.faults.counts[fault] += 1
+	}
+	return frame + after
 }
 
 // frame as the device gets it under faults, empty for dropped.

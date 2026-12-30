@@ -16,11 +16,12 @@ import (
 
 // One enrolled network's replica, closed by its host or when either owner context ends.
 type MemberReplica struct {
-	running          *Sidecar
-	ctx              context.Context
-	hostCtx          context.Context
-	cancel           context.CancelFunc
-	identity         SidecarIdentity
+	running  *Sidecar
+	ctx      context.Context
+	hostCtx  context.Context
+	cancel   context.CancelFunc
+	identity SidecarIdentity
+	// opened for a page's sign-in, which is all of its device; an app's own replica isn't, whatever it trusts first
 	browserSignIn    bool
 	trustFirstUse    bool
 	pageConfigWrites bool
@@ -71,8 +72,7 @@ func (self *Sidecar) openMemberReplicaWithPageWriter(ctx context.Context, browse
 	return self.openMemberReplicaWith(ctx, browserSignIn, pageConfigWrites, nil)
 }
 
-// What the next replica keeps of the one that a join replaces: its presence check, its trust in the first genesis, whose
-// reason may be over by then, and its optional attachment.
+// The presence check, the trust in a first log and the optional attachment to carry over when a join replaces the replica.
 type memberReplicaStoreJoin struct {
 	presence      SidecarPresenceCheck
 	trustFirstUse bool
@@ -565,6 +565,20 @@ func (self *MemberReplica) ReadConfigHead(ctx context.Context, version uint64, d
 		return nil, err
 	}
 	return reader.ReadConfigHead(ctx, version, digest)
+}
+
+// The head at version whose chain value is digest, where this replica verified and still holds it, else nil: nothing is
+// read. The network's names and its policy come from it, also after the app started again and the log had nothing new.
+func (self *MemberReplica) CachedConfigHead(version uint64, digest []byte) *ConfigHead {
+	reader := func() *EvsConfigHeadReader {
+		self.headsLock.Lock()
+		defer self.headsLock.Unlock()
+		return self.heads
+	}()
+	if reader == nil {
+		return nil
+	}
+	return reader.CachedConfigHead(version, digest)
 }
 
 // Reads an anchored base under its own genesis and rows.

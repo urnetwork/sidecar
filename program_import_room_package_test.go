@@ -3,7 +3,7 @@
 // Claude Code in an import's room (program_import_room_package.go): fetched from its publisher before anything of the
 // pack runs, never but as the release pins it, and laid down where neither the pack's setup nor the harness's own user
 // has a say. With it, what a room does over a disk that a setup already wrote to, and beside a setup that did not end.
-// The publisher is a TLS server in memory with a certificate of its own.
+// The publisher is a TLS server on the loopback with a certificate of its own.
 package sidecar
 
 import (
@@ -116,27 +116,21 @@ func (self *importPackageTestPublisher) publish(entries []tar.Header) {
 	}
 }
 
-// One end of a connection in memory that keeps what the other end has not read, as a socket does: a daemon that refuses
-// the certificate says so while the rest of the publisher's handshake is still on its way.
-type importPackageTestConn struct {
-	*socketPipeEnd
-}
-
-// The addresses of nothing: the test's connections have none.
-func (self *importPackageTestConn) LocalAddr() net.Addr { return &net.TCPAddr{} }
-
-// See LocalAddr.
-func (self *importPackageTestConn) RemoteAddr() net.Addr { return &net.TCPAddr{} }
-
-// See net.Conn.
-func (self *importPackageTestConn) SetDeadline(at time.Time) error {
-	return errors.Join(self.SetReadDeadline(at), self.SetWriteDeadline(at))
-}
-
-// Serves one connection in memory.
+// Serves one connection over the loopback: both sides of a refused handshake write at once, which a pipe holds for ever.
 func (self *importPackageTestPublisher) dial(addresses []netip.Addr) (net.Conn, error) {
-	nearEnd, farEnd := newSocketStreamPipe(64 * 1024)
-	near, far := &importPackageTestConn{socketPipeEnd: nearEnd}, &importPackageTestConn{socketPipeEnd: farEnd}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	defer listener.Close()
+	near, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		return nil, err
+	}
+	far, err := listener.Accept()
+	if err != nil {
+		return nil, errors.Join(err, near.Close())
+	}
 	go func() {
 		defer far.Close()
 		conn := tls.Server(far, &tls.Config{Certificates: []tls.Certificate{self.certificate}, NextProtos: []string{"http/1.1"}})

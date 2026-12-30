@@ -279,8 +279,51 @@ func sshDeviceSession(command string) (Id, bool) {
 	return id, true
 }
 
+// Asks again at each interval whether something is still allowed, until it's told to end. Safe for concurrent use.
+type sshRecheck struct {
+	stateLock sync.Mutex
+	over      bool
+	stop      func() bool
+}
+
+// Calls lost at the first interval that allowed no longer holds at.
+func (self *sshRecheck) start(clock Clock, interval time.Duration, allowed func() bool, lost func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.over {
+		return
+	}
+	self.stop = clock.AfterFunc(interval, func() {
+		switch {
+		case self.ended():
+		case !allowed():
+			lost()
+		default:
+			self.start(clock, interval, allowed, lost)
+		}
+	})
+}
+
+// Whether it was told to end.
+func (self *sshRecheck) ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.over
+}
+
+// Ends the wait for the next check, which would else hold what it asks for until its interval is over.
+func (self *sshRecheck) end() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.over = true
+	if self.stop != nil {
+		self.stop()
+	}
+}
+
 // One SSH channel carries one duplex codec. Closing interrupts the
-// underlying connection, including a caller blocked on a pending write.
+// underlying connection, including a caller blocked on a pending write,
+// but for a command's link beside others on one connection.
 type sshDeviceLink struct {
 	receive    *enclaveStreamReader
 	transmit   enclaveStreamOutput
@@ -295,7 +338,6 @@ type sshDeviceLink struct {
 	conn     net.Conn
 	header   HarnessAttachHeader
 	once     sync.Once
-	closed   atomic.Bool
 	stop     func() bool
 	idle     time.Duration
 	read     atomic.Uint64
@@ -305,9 +347,9 @@ type sshDeviceLink struct {
 	signText func(exchange []byte) (*bridge.Signed, error)
 	textLock sync.Mutex
 	textSeq  uint64
-	// ends the wait for the link's next check (recheck)
-	recheckLock sync.Mutex
-	stopRecheck func() bool
+	checks   sshRecheck
+	// Its connection carries other commands too (ssh_command_connection.go), so that its close is its channel's alone.
+	beside atomic.Bool
 }
 
 // Keep the carried origin private from the consumer.
@@ -386,42 +428,19 @@ func (self *sshDeviceLink) sent(n int) {
 // but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended. A link that
 // closes leaves no check armed.
 func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
-	var next func()
-	next = func() {
-		self.recheckLock.Lock()
-		defer self.recheckLock.Unlock()
-		if self.closed.Load() {
-			return
-		}
-		self.stopRecheck = clock.AfterFunc(interval, func() {
-			switch {
-			case self.closed.Load():
-			case !allowed():
-				self.Close()
-			default:
-				next()
-			}
-		})
-	}
-	next()
-}
-
-// Ends the wait for the next check, which would else hold a closed link until its interval is over.
-func (self *sshDeviceLink) endRecheck() {
-	self.recheckLock.Lock()
-	defer self.recheckLock.Unlock()
-	if self.stopRecheck != nil {
-		self.stopRecheck()
-	}
+	self.checks.start(clock, interval, allowed, func() { self.Close() })
 }
 
 // End both directions exactly once.
 func (self *sshDeviceLink) Close() error {
 	self.once.Do(func() {
-		self.closed.Store(true)
-		self.stop()
-		self.conn.Close()
-		self.endRecheck()
+		if self.beside.Load() {
+			self.channel.Close()
+		} else {
+			self.stop()
+			self.conn.Close()
+		}
+		self.checks.end()
 	})
 	return nil
 }

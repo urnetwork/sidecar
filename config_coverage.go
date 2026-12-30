@@ -245,14 +245,16 @@ func configShrinkRepoIds(state *ConfigState) []Id {
 // repo's list to the devices the entry's state consents for its owner (configAdvanceConsents), so the holders it
 // compares are the entry's finished rows'. Neither a listing nor a drop moves a holder by itself: a listing adds a
 // consented device, and a drop takes out one AclState's readers already refuse, since they judge consented(d, M)
-// beside the list, so what shrinks is the end of consent the entry made, compared as before.
-func configAdvanceShrinks(before *ConfigState, next *configStateBuilder, effects []*configStatement) {
+// beside the list, so what shrinks is the end of consent the entry made, compared as before. Returns what it found, by
+// which configAdvanceShrinksAgain takes the same step.
+func configAdvanceShrinks(before *ConfigState, next *configStateBuilder, effects []*configStatement) *configShrinks {
 	touched := next.sidecarsCopied.any() || next.membersCopied.any() || next.delegationsCopied.any() ||
 		next.state.aclRows != before.aclRows || configMailEnclaveChanged(before, next)
 	if !touched {
-		return
+		return &configShrinks{}
 	}
 	// the state the entry made, an immutable view with an acl part of its own
+	rows := next.state.aclRows
 	after := configAdvanceConsents(next)
 	retirements := configCompromisesOf(effects)
 	at := time.UnixMilli(next.state.timeMs)
@@ -266,7 +268,27 @@ func configAdvanceShrinks(before *ConfigState, next *configStateBuilder, effects
 			shrunk[repoId] = true
 		}
 	}
+	shrinks := &configShrinks{repoIds: shrunk, consents: next.state.aclRows != rows}
 	configSetShrunkAt(next, func(repoId Id) bool { return shrunk[repoId] })
+	return shrinks
+}
+
+// What configAdvanceShrinks found at an entry: each repo that the entry shrank, and whether the entry changed an
+// owner-bound repo's list.
+type configShrinks struct {
+	repoIds  map[Id]bool
+	consents bool
+}
+
+// configAdvanceShrinks at an entry that this log applied before on the same state, which found shrinks then. To compare
+// the holders of every repo again is nearly all that a rebuild costs, and it grows with the devices and the repos.
+func configAdvanceShrinksAgain(next *configStateBuilder, shrinks *configShrinks) {
+	if shrinks.consents {
+		configAdvanceConsents(next)
+	}
+	if 0 < len(shrinks.repoIds) {
+		configSetShrunkAt(next, func(repoId Id) bool { return shrinks.repoIds[repoId] })
+	}
 }
 
 // Holds each owner-bound repo's row of next, the state an entry built, to exactly the devices next consents for the

@@ -220,7 +220,7 @@ type ConnectionServiceDisclosure struct {
 	Private  []string `json:"private"`
 }
 
-// Shows service choices for the consenting member's platform under the two locally verified policies.
+// Shows service choices for the consenting member's platform under the two locally verified policies. It fetches none.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
 	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
 		return services, nil
@@ -235,8 +235,33 @@ func (self *Sidecar) ConnectionServicesAnywhere(ctx context.Context) ([]*Service
 	})
 }
 
-// Shows permitted service choices with their disclosure text from the same verified compute policy.
+// Has this device fetch a newer signed policy than the one it holds, for a person who looks at the services that they can
+// connect, at their connections or at their calendars: it may name services that this release's copy lacks. It waits for
+// nothing: SidecarEventComputePolicyChanged has an open page read again. Whoever reads the services for anything else does
+// not call it, so a device where nobody looks fetches nothing for them (ComputePolicyGate.WantNewer).
+func (self *Sidecar) wantConnectionServices() {
+	if gate := self.connectionServicesGate(); gate != nil {
+		gate.WantNewer()
+	}
+}
+
+// The gate over the policy that names the services, nil where this device has none.
+func (self *Sidecar) connectionServicesGate() *ComputePolicyGate {
+	if self.currentIdentity() == nil {
+		// nobody's yet, and with no place to keep a policy
+		return nil
+	}
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return nil
+	}
+	return gate
+}
+
+// Shows a person permitted service choices with their disclosure text from the same verified compute policy, and has a
+// newer policy fetched (wantConnectionServices): what the apps' and ur.io's Connected services and Calendars read.
 func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
+	self.wantConnectionServices()
 	return readConnectionServices(self, ctx, false, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
 		if policy == nil {
 			return nil, ErrComputeDisclosurePolicyUnavailable

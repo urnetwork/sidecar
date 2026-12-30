@@ -80,11 +80,12 @@ func testRuleDigests(size int) [][sha256.Size]byte {
 }
 
 // A presence key's one check, over an act's countersigned bytes: what the key returns, before the act's fields join it.
-type testPresenceCheck func(countersignedBytes []byte) *WebAuthnEvidence
+// It takes the test that asks, since a fuzz target asks with a t of its own.
+type testPresenceCheck func(t testing.TB, countersignedBytes []byte) *WebAuthnEvidence
 
 // ecdsa-p256-sha256's check by key.
-func testEcdsaPresenceCheck(t testing.TB, key *ecdsa.PrivateKey) testPresenceCheck {
-	return func(countersignedBytes []byte) *WebAuthnEvidence {
+func testEcdsaPresenceCheck(key *ecdsa.PrivateKey) testPresenceCheck {
+	return func(t testing.TB, countersignedBytes []byte) *WebAuthnEvidence {
 		digest := sha256.Sum256(countersignedBytes)
 		return &WebAuthnEvidence{KeyId: testPresenceKeyId, Signature: testSignDigest(t, key, digest[:])}
 	}
@@ -104,11 +105,10 @@ func testGoodCountersignAssertion(t testing.TB, countersignedBytes []byte) *test
 
 // A WebAuthn profile's check by key, P-256 or RSA, with mutate spoiling one input of the assertion before it is signed.
 func testWebAuthnPresenceCheck(
-	t testing.TB,
 	key crypto.Signer,
 	mutate func(assertion *testWebAuthnAssertion),
 ) testPresenceCheck {
-	return func(countersignedBytes []byte) *WebAuthnEvidence {
+	return func(t testing.TB, countersignedBytes []byte) *WebAuthnEvidence {
 		assertion := testGoodCountersignAssertion(t, countersignedBytes)
 		if mutate != nil {
 			mutate(assertion)
@@ -144,7 +144,7 @@ func testPresenceProfiles(t testing.TB) []*testPresenceProfile {
 		name:      "webauthn-rs256",
 		alg:       SignedKeyAlgWebAuthnRs256,
 		publicKey: publicKey,
-		check:     testWebAuthnPresenceCheck(t, key, nil),
+		check:     testWebAuthnPresenceCheck(key, nil),
 	})
 }
 
@@ -156,13 +156,13 @@ func testP256PresenceProfiles(t testing.TB) []*testPresenceProfile {
 			name:      "ecdsa-p256-sha256",
 			alg:       SignedKeyAlgEcdsaP256,
 			publicKey: publicKey,
-			check:     testEcdsaPresenceCheck(t, key),
+			check:     testEcdsaPresenceCheck(key),
 		},
 		{
 			name:      "webauthn-es256",
 			alg:       SignedKeyAlgWebAuthnEs256,
 			publicKey: publicKey,
-			check:     testWebAuthnPresenceCheck(t, key, nil),
+			check:     testWebAuthnPresenceCheck(key, nil),
 		},
 	}
 }
@@ -188,7 +188,7 @@ func testCountersignedAct(t testing.TB, statements []*testActStatement, check te
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence := check(PresenceActBytes(testSignerId, uint32(len(statements)), root))
+	evidence := check(t, PresenceActBytes(testSignerId, uint32(len(statements)), root))
 	act := make([]*Signed, len(statements))
 	for i, statement := range statements {
 		actPath, err := PresenceActPath(statementDigests, uint32(i))
@@ -276,7 +276,7 @@ func TestVerifyPresenceCountersignIgnoresSignCount(t *testing.T) {
 	statements := testActStatements(3)
 	key, publicKey := testP256Key(t)
 	for _, signCount := range []uint32{0, 1, 7, 0x7FFFFFFF, 0xFFFFFFFF} {
-		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) {
+		check := testWebAuthnPresenceCheck(key, func(assertion *testWebAuthnAssertion) {
 			assertion.authData = func(authenticatorData []byte) []byte {
 				binary.BigEndian.PutUint32(authenticatorData[33:], signCount)
 				return authenticatorData
@@ -334,7 +334,7 @@ func TestVerifyPresenceCountersignRefusesNoSignerId(t *testing.T) {
 		leaf := presenceActLeafHash(SignedBytesSha256(statement.purpose, statement.signedType, statement.body))
 		signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
 		signed.SignerId = nil
-		signed.Webauthn = profile.check(PresenceActBytes(nil, 1, leaf))
+		signed.Webauthn = profile.check(t, PresenceActBytes(nil, 1, leaf))
 		signed.Webauthn.ActSize = 1
 		err := verifyPresenceCountersign(signed, statement.purpose, profile.alg, profile.publicKey, origins)
 		if !errors.Is(err, ErrSignedEvidence) {
@@ -586,8 +586,8 @@ func TestVerifyPresenceCountersignRefusesAnotherKey(t *testing.T) {
 	key, _ := testP256Key(t)
 	_, otherPublic := testOtherP256Key(t)
 	for _, profile := range []*testPresenceProfile{
-		{name: "ecdsa-p256-sha256", alg: SignedKeyAlgEcdsaP256, check: testEcdsaPresenceCheck(t, key)},
-		{name: "webauthn-es256", alg: SignedKeyAlgWebAuthnEs256, check: testWebAuthnPresenceCheck(t, key, nil)},
+		{name: "ecdsa-p256-sha256", alg: SignedKeyAlgEcdsaP256, check: testEcdsaPresenceCheck(key)},
+		{name: "webauthn-es256", alg: SignedKeyAlgWebAuthnEs256, check: testWebAuthnPresenceCheck(key, nil)},
 	} {
 		for i, signed := range testCountersignedAct(t, statements, profile.check) {
 			err := verifyPresenceCountersign(signed, statements[i].purpose, profile.alg, otherPublic, origins)
@@ -659,7 +659,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 			leafHashes[i] = presenceActLeafHash(statementDigest)
 		}
 		over := testSignIdentity(statement.purpose, statement.signedType, statement.body)
-		over.Webauthn = profile.check(PresenceActBytes(testSignerId, testActMaxSize+1, presenceActTreeHash(leafHashes)))
+		over.Webauthn = profile.check(t, PresenceActBytes(testSignerId, testActMaxSize+1, presenceActTreeHash(leafHashes)))
 		over.Webauthn.ActSize = testActMaxSize + 1
 		over.Webauthn.ActIndex = 5
 		over.Webauthn.ActPath = presenceActTreePath(leafHashes, 5)
@@ -674,7 +674,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 		// an act of none, whose empty path would otherwise walk nowhere
 		leaf := presenceActLeafHash(leafDigest)
 		none := testSignIdentity(statement.purpose, statement.signedType, statement.body)
-		none.Webauthn = profile.check(PresenceActBytes(testSignerId, 0, leaf))
+		none.Webauthn = profile.check(t, PresenceActBytes(testSignerId, 0, leaf))
 		err = verifyPresenceCountersign(none, statement.purpose, profile.alg, profile.publicKey, origins)
 		if !errors.Is(err, ErrSignedAct) {
 			t.Errorf("%s an act of 0: %v", profile.name, err)
@@ -701,7 +701,7 @@ func TestVerifyPresenceCountersignBoundsAnAct(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		seventeen.Webauthn = profile.check(PresenceActBytes(testSignerId, testActMaxSize, root))
+		seventeen.Webauthn = profile.check(t, PresenceActBytes(testSignerId, testActMaxSize, root))
 		seventeen.Webauthn.ActSize = testActMaxSize
 		seventeen.Webauthn.ActPath, err = PresenceActPath(statementDigests, 0)
 		if err != nil {
@@ -895,7 +895,7 @@ func TestVerifyPresenceCountersignWebAuthnProfile(t *testing.T) {
 	}
 	for _, webAuthnKey := range testWebAuthnKeys(t) {
 		for _, c := range cases {
-			signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, webAuthnKey.key, c.mutate))[0]
+			signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(webAuthnKey.key, c.mutate))[0]
 			err := verifyPresenceCountersign(signed, statement.purpose, webAuthnKey.alg, webAuthnKey.publicKey, origins)
 			if !errors.Is(err, c.want) || (c.reason != "" && !strings.Contains(err.Error(), c.reason)) {
 				t.Errorf("alg %d %s: got %v, want %v for %q", webAuthnKey.alg, c.name, err, c.want, c.reason)
@@ -1004,7 +1004,7 @@ func TestVerifiersReadTheReleaseOriginTable(t *testing.T) {
 		proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
 		proof.origin = origin
 		signed := proof.sign(t, key, testProofPurpose, testProofType, testBody)
-		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) {
+		check := testWebAuthnPresenceCheck(key, func(assertion *testWebAuthnAssertion) {
 			assertion.origin = origin
 		})
 		countersigned := testCountersignedAct(t, statements, check)[0]
@@ -1084,7 +1084,7 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 		{origin: android, countersigns: true, proves: true},
 		{origin: android, rest: `,"crossOrigin":true`},
 	} {
-		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, c.origin, c.rest) })
+		check := testWebAuthnPresenceCheck(key, func(assertion *testWebAuthnAssertion) { place(assertion, c.origin, c.rest) })
 		countersigned := testCountersignedAct(t, statements, check)[0]
 		proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
 		place(proof, c.origin, c.rest)
@@ -1113,7 +1113,7 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 	if err := CheckKeyOriginRegistrationClientData(fmt.Appendf(nil, `{"type":"webauthn.get","challenge":"AA","origin":%q}`, keyOrigin)); !errors.Is(err, ErrSignedEvidence) {
 		t.Errorf("a get as a create: %v", err)
 	}
-	good := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, keyOrigin, "") }))[0]
+	good := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(key, func(assertion *testWebAuthnAssertion) { place(assertion, keyOrigin, "") }))[0]
 	if err := VerifyKeyOriginCountersign(good, statement.purpose, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
 		t.Errorf("a platform key's countersignature: %v", err)
 	}
@@ -1139,7 +1139,7 @@ func TestVerifyPresenceCountersignAuthenticatorDataFloor(t *testing.T) {
 	statements := testActStatements(1)
 	key, publicKey := testP256Key(t)
 	verifyOfSize := func(size int) error {
-		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) {
+		check := testWebAuthnPresenceCheck(key, func(assertion *testWebAuthnAssertion) {
 			assertion.authData = func(authenticatorData []byte) []byte {
 				return append(authenticatorData, make([]byte, 64)...)[:size]
 			}
@@ -1168,8 +1168,8 @@ func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 	statements := testActStatements(3)
 	statement := statements[1]
 	key, publicKey := testP256Key(t)
-	ecdsaSigned := testCountersignedAct(t, statements, testEcdsaPresenceCheck(t, key))[1]
-	webAuthnSigned := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, nil))[1]
+	ecdsaSigned := testCountersignedAct(t, statements, testEcdsaPresenceCheck(key))[1]
+	webAuthnSigned := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(key, nil))[1]
 
 	cases := []struct {
 		name      string
@@ -1316,7 +1316,7 @@ func TestVerifyPresenceCountersignSignsTheActsBytesAlone(t *testing.T) {
 			slices.Concat([]byte("urnetwork-sidecar-v1/presence-act\x00"), testSignerId, leaf[:]),
 		} {
 			signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
-			signed.Webauthn = profile.check(message)
+			signed.Webauthn = profile.check(t, message)
 			signed.Webauthn.ActSize = 1
 			err := verifyPresenceCountersign(signed, statement.purpose, profile.alg, profile.publicKey, origins)
 			if !profile.refusesOtherBytes(err) {
@@ -1324,7 +1324,7 @@ func TestVerifyPresenceCountersignSignsTheActsBytesAlone(t *testing.T) {
 			}
 		}
 		signed := testSignIdentity(statement.purpose, statement.signedType, statement.body)
-		signed.Webauthn = profile.check(actBytes)
+		signed.Webauthn = profile.check(t, actBytes)
 		signed.Webauthn.ActSize = 1
 		err := verifyPresenceCountersign(signed, statement.purpose, profile.alg, profile.publicKey, origins)
 		if err != nil {
@@ -1393,7 +1393,7 @@ func TestAssertionsDoNotCrossBetweenChecks(t *testing.T) {
 		countersigned := testCountersignedAct(
 			t,
 			[]*testActStatement{statement},
-			testWebAuthnPresenceCheck(t, key, nil),
+			testWebAuthnPresenceCheck(key, nil),
 		)[0]
 		reused := &Signed{
 			Body:      countersigned.Body,

@@ -141,8 +141,6 @@ type EvsClientArgs struct {
 	// Files this device's RepoAdmin{add} of a merged repo that lost its last repo admin, with nobody asked. Nil is
 	// FileStatement.
 	fileMovedAdmin EvsFileStatementFunction
-	// Files this device's RepoAdmin{add} of its member's vault, once (record_vault_member.go). Nil is FileStatement.
-	fileVaultAdmin EvsFileStatementFunction
 	// Sidecar.SignProvenance: an agent's subkey signs a push made for it (evs_provenance.go). Nil names the agent
 	// alone, agent_asserted.
 	SignProvenance EvsSignProvenanceFunction

@@ -333,6 +333,9 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		objects:      newEvsReadObjects(client),
 		mailSegment:  mailSegment,
 		maxByteCount: args.MaxByteCount,
+
+		provenanceRead: cached.provenanceRead,
+		provenance:     cached.provenance,
 	}
 	defer result.objects.close()
 	filled, used, err := client.cacheFill(self.repoId, entry, result.objects)

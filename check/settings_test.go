@@ -425,7 +425,7 @@ func defaultCheckSettings() *checkSettings {
 			},
 			"cli/cmd_harness_test.go time.After": {
 				since: "2026-12-27",
-				why:   "the fake daemon's events poll without news ends after the WaitMs it was asked for, as the daemon's does, or the terminal's own CallTimeout would end the view first; its firing proves nothing",
+				why:   "the fake daemon's poll without news, of events or of a compaction, ends after the WaitMs it was asked for, as the daemon's does, or the terminal's own CallTimeout would end the view first; its firing proves nothing",
 			},
 			"cli/cmd_import_change_test.go time.After": {
 				since: "2026-12-23",

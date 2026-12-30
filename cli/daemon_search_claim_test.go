@@ -163,8 +163,9 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	}
 	hit := group.Top[0]
 
-	// search and search_agents each prove the claim's document id to the answer's secret check, by making it again with
-	// this device's key, so both name the same document, whatever the id looks like (QD-2160, owner decision 1132)
+	// The answer's secret check takes most document ids for a secret, whichever form it reads them in. search and
+	// search_agents both prove the claim's id to it, which this device's own ref key makes again from the entry's place,
+	// so both name the document, whatever the id of this run reads as (QD-2160).
 	var found sidecar.SearchToolResult
 	callDaemonVaultClaimTool(t, world.ctx, client, "search", &sidecar.SearchToolArgs{Query: "sandpiper", Repos: []string{vault.String()}, WaitMs: &wait}, &found)
 	if len(found.Hits) != 1 || found.Hits[0].Kind != "claim" || found.Hits[0].RepoId != vault.String() || found.Hits[0].Ref != stream.String() ||

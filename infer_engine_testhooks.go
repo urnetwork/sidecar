@@ -18,7 +18,7 @@ import (
 
 // One message an agent's conversation sends its engine.
 type InferEngineFixtureMessage struct {
-	// The message's role, user or tool, and its text, a tool's the results of the calls before it.
+	// The message's role, user or tool, and its text, which for a tool is its calls' results.
 	Role string
 	Text string
 	// Whether the conversation may call tools.

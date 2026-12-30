@@ -910,7 +910,8 @@ func TestReseedTakesSegmentsOnceSegHoldsThemAndSkipsReceiptsAndQuota(t *testing.
 // afresh.
 func TestReseedTakesASegmentAnEarlierTryLeftDaysAgo(t *testing.T) {
 	for _, raw := range []bool{true, false} {
-		t.Run(fmt.Sprintf("raw %t", raw), func(t *testing.T) {
+		t.Logf("the store is raw: %t", raw)
+		func() {
 			fixture := newReseedFixture(t)
 			check := fixture.check
 			segment := testSegment(check.repoId, 4096, 74)
@@ -966,7 +967,7 @@ func TestReseedTakesASegmentAnEarlierTryLeftDaysAgo(t *testing.T) {
 				t.Fatalf("the upload afresh: %d", uploaded.Code)
 			}
 			fixture.requireCommitted(fixture.reseed(body), 1)
-		})
+		}()
 	}
 }
 

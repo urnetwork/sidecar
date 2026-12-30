@@ -261,7 +261,7 @@ func (self *Harness) personAgent(name string) *harnessAgent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, agent := range self.agents {
-		if agent.name == name && agent.parent == nil && agent.run != nil && !agent.isClosed() {
+		if agent.cardName() == name && agent.parent == nil && agent.run != nil && !agent.isClosed() {
 			return agent
 		}
 	}

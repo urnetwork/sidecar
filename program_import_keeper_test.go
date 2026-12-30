@@ -414,6 +414,11 @@ func TestProgramPackWakePastLimit(t *testing.T) {
 		*offer.Live.StopFirst != (ProgramImportStopFirst{Input: name, Review: stop.Review}) || offer.Live.Log != limit.Error() {
 		t.Fatal(offer, err)
 	}
+	// an import that moved under one look is looked at again, and the offer stands
+	live.moving, settings.ImportReadRetryWait = 1, 0
+	if offer, err = settings.stopFirst(t.Context(), name, name, limit); err != nil || offer.Live.StopFirst == nil || live.moving != 0 {
+		t.Fatal("no offer after an import moved under its read", offer, err)
+	}
 }
 
 // Set up again is offered where the snapshot or its files are what failed, never for a start that only failed.

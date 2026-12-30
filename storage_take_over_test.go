@@ -641,6 +641,13 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// open is said only once this device's own clients use the storage here
+	tracker := sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse.HolderId = &take.keeper.sidecarId
+	}()
 	takeOverId := take.record().Take.Ask.TakeOverId
 	for _, c := range []struct {
 		who     string
@@ -999,7 +1006,8 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			}))
 		}},
 	} {
-		t.Run(cut.name, func(t *testing.T) {
+		t.Log(cut.name)
+		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar := take.device.sidecar
 			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, take.ask()); err != nil {
@@ -1072,6 +1080,6 @@ func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
 			if until, store := looks(); !store || until.UnixMilli() != storageRawGoing {
 				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
 			}
-		})
+		}()
 	}
 }

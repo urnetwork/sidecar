@@ -949,6 +949,10 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
 		t.Errorf("with the store down, the models key for a remote model reads %+v: %v", read, err)
 	}
+	// a restore needs no network (DESIGN §16.7)
+	if read, err := core.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadStoreAway); err != nil || read.Key.Default != "kept-model" {
+		t.Errorf("with the store down, a restore reads the models key as %+v: %v", read, err)
+	}
 	if reviews, err := core.deliveryReviewSettings(ctx); reviews != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
 		t.Errorf("with the store down, the reviewers read %+v: %v", reviews, err)
 	}

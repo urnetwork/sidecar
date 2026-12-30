@@ -39,6 +39,8 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			*field = 1
 		case *time.Time:
 			*field = time.UnixMilli(1)
+		case *Id:
+			*field = NewId()
 		case **Id:
 			id := NewId()
 			*field = &id

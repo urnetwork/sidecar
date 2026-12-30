@@ -10,9 +10,11 @@
 //	asks      what they may ask for, by the requests rules
 //	grouped   devices that the same rules name are one class on each side, so the work is over classes and not over pairs
 //	          of devices. People who gain or lose the same are one effect
-//	limits    a rule that a wider one of the same kind covers changes nothing. What an approval activated counts as it
-//	          stands in the rows, by the ports that its sealed detail names (acl_grant_route.go). Where the detail doesn't
-//	          open here, they aren't known: the grant hides nothing that a rule gives beside it, and its end is told
+//	limits    a rule that a wider one of the same kind covers changes nothing. A person's own devices, which rules for
+//	          people's own devices and rules that name them both open, change only by what neither kind opened before or
+//	          neither opens after. What an approval activated counts as it stands in the rows, by the ports that its
+//	          sealed detail names (acl_grant_route.go). Where the detail doesn't open here, they aren't known: the grant
+//	          hides nothing that a rule gives beside it, and its end is told
 //
 // The warnings rest on the same comparison. None forbids a save: who may change the rules is their role's, which no rule
 // gives or takes (§7.5), so a person who locks themselves out of every device can still change the rules back.
@@ -79,25 +81,6 @@ const (
 
 // The warnings that a person answers with a yes of its own before the save.
 var aclPolicyWarnsHard = []string{AclPolicyWarnYou, AclPolicyWarnAdmins, AclPolicyWarnNobody}
-
-// One group of people and devices, and what they gain or lose.
-type AclPolicyEffect struct {
-	Gains bool `json:"gains,omitempty"`
-	// an AclPolicyEffect* value
-	Kind string `json:"kind"`
-	// whole people, and single devices: a tagged one, or some of a person's. A tag's owners and approvers are people
-	// alone, also ones who have no device.
-	Members []Id `json:"members,omitempty"`
-	Devices []Id `json:"devices,omitempty"`
-	// of reach and route
-	ToMembers []Id `json:"to_members,omitempty"`
-	ToDevices []Id `json:"to_devices,omitempty"`
-	// of resource, ask, tag, approve and approve_own, as §8.4 writes it
-	To      string   `json:"to,omitempty"`
-	Actions []string `json:"actions,omitempty"`
-	// the ports gained or lost, none for every port, and for the end of an approved access whose ports don't open here
-	Ports []string `json:"ports,omitempty"`
-}
 
 // Something of a save that the person should think of twice.
 type AclPolicyWarning struct {
@@ -361,14 +344,25 @@ func (self *aclPolicyEffectPorts) none() bool {
 	return !self.all && len(self.ranges) == 0 && len(self.unread) == 0
 }
 
-// The ranges of self that other does not open, as texts, and whether there are any. No text is every port, or ports that
-// aren't known.
-func (self *aclPolicyEffectPorts) beyond(other *aclPolicyEffectPorts) ([]string, bool) {
+// Each range as a text, once. No text is every port, or ports that aren't known.
+func (self *aclPolicyEffectPorts) texts() []string {
+	if self.all || len(self.unread) != 0 {
+		return nil
+	}
+	return slices.Compact(aclSortedTexts(self.ranges, aclPortRangeCanonical))
+}
+
+// What self opens and other does not: the grants alone where there is one whose ports aren't known. Of every port, less
+// than every port takes nothing away.
+func (self *aclPolicyEffectPorts) beyond(other *aclPolicyEffectPorts) aclPolicyEffectPorts {
 	switch {
 	case self.none() || other.all:
-		return nil, false
-	case self.all || slices.ContainsFunc(self.unread, func(number int) bool { return !slices.Contains(other.unread, number) }):
-		return nil, true
+		return aclPolicyEffectPorts{}
+	case self.all:
+		return aclPolicyEffectPorts{all: true}
+	}
+	if unread := slices.DeleteFunc(slices.Clone(self.unread), func(number int) bool { return slices.Contains(other.unread, number) }); len(unread) != 0 {
+		return aclPolicyEffectPorts{unread: unread}
 	}
 	left := slices.Clone(self.ranges)
 	for _, taken := range other.ranges {
@@ -387,7 +381,7 @@ func (self *aclPolicyEffectPorts) beyond(other *aclPolicyEffectPorts) ([]string,
 		}
 		left = next
 	}
-	return slices.Compact(aclSortedTexts(left, aclPortRangeCanonical)), len(left) != 0
+	return aclPolicyEffectPorts{ranges: left}
 }
 
 // The devices whom the same rules name, on both sides, as one that asks (rules it is in the src of) or one that is asked
@@ -608,7 +602,7 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 			ports string
 		}
 		found := map[opening][]Id{}
-		texts := map[opening][]string{}
+		opened := map[opening]aclPolicyEffectPorts{}
 		for _, target := range asked {
 			if !asker.moves() && !target.moves() {
 				continue
@@ -621,29 +615,17 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 				{kind: AclPolicyEffectReach, named: target.bits, action: protocol.AclAction_ACL_ACTION_DIAL},
 				{kind: AclPolicyEffectRoute, named: target.via, action: protocol.AclAction_ACL_ACTION_ROUTE},
 			} {
-				self.compare(asker, relation.action, relation.named, target, func(gains bool, ports []string) {
-					key := opening{gains: gains, kind: relation.kind, ports: strings.Join(ports, " ")}
-					found[key], texts[key] = append(found[key], target.devices...), ports
+				self.compare(asker, relation.action, relation.named, target, func(gains bool, ports aclPolicyEffectPorts) {
+					key := opening{gains: gains, kind: relation.kind, ports: strings.Join(ports.texts(), " ")}
+					found[key], opened[key] = append(found[key], target.devices...), ports
 				})
 			}
 		}
 		for key, targets := range found {
-			effect := AclPolicyEffect{Gains: key.gains, Kind: key.kind, Ports: texts[key]}
-			self.noteOthers(asker, effect, targets)
+			self.noteOthers(asker, AclPolicyEffect{Gains: key.gains, Kind: key.kind}, opened[key], targets)
 		}
-		// each their own devices
-		for _, relation := range []struct {
-			kind   string
-			selves [2]aclBits
-			action protocol.AclAction
-		}{
-			{kind: AclPolicyEffectOwn, selves: self.selves, action: protocol.AclAction_ACL_ACTION_DIAL},
-			{kind: AclPolicyEffectOwnRoute, selves: self.selfV, action: protocol.AclAction_ACL_ACTION_ROUTE},
-		} {
-			self.compare(asker, relation.action, relation.selves, nil, func(gains bool, ports []string) {
-				self.note(asker.devices, AclPolicyEffect{Gains: gains, Kind: relation.kind, Ports: ports}, nil)
-			})
-		}
+		self.noteOwn(asker, askedOf, AclPolicyEffectOwn)
+		self.noteOwn(asker, askedOf, AclPolicyEffectOwnRoute)
 		self.compareKeys(asker, AclPolicyEffectResource, asker.keys)
 		self.compareKeys(asker, AclPolicyEffectAsk, [2][]aclPolicyEffectKey{asker.asks[0].keys, asker.asks[1].keys})
 		self.compareKeys(asker, AclPolicyEffectApproveOwn, [2][]aclPolicyEffectKey{asker.asks[0].own, asker.asks[1].own})
@@ -688,22 +670,22 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 }
 
 // What asker's rules open of the ones that named holds, before and after. target is as opened takes it.
-func (self *aclPolicyComparison) compare(asker *aclPolicyEffectClass, action protocol.AclAction, named [2]aclBits, target *aclPolicyEffectClass, found func(gains bool, ports []string)) {
+func (self *aclPolicyComparison) compare(asker *aclPolicyEffectClass, action protocol.AclAction, named [2]aclBits, target *aclPolicyEffectClass, found func(gains bool, ports aclPolicyEffectPorts)) {
 	opened := [2]aclPolicyEffectPorts{}
 	for side := range opened {
 		opened[side] = self.opened(side, action, asker.bits[side], named[side], target)
 	}
-	if ports, more := opened[1].beyond(&opened[0]); more {
-		found(true, ports)
+	if more := opened[1].beyond(&opened[0]); !more.none() {
+		found(true, more)
 	}
-	if ports, less := opened[0].beyond(&opened[1]); less {
-		found(false, ports)
+	if less := opened[0].beyond(&opened[1]); !less.none() {
+		found(false, less)
 	}
 }
 
-// Notes an effect between devices. Where what a person gains or loses is their own devices alone, it counts if the rules
-// for people's own devices don't open them anyway.
-func (self *aclPolicyComparison) noteOthers(asker *aclPolicyEffectClass, effect AclPolicyEffect, targets []Id) {
+// Notes an effect between devices, by ports. Where what a person gains or loses is their own devices alone, what the rules
+// for people's own devices open anyway is left out.
+func (self *aclPolicyComparison) noteOthers(asker *aclPolicyEffectClass, effect AclPolicyEffect, ports aclPolicyEffectPorts, targets []Id) {
 	owned := map[Id]int{}
 	for _, id := range targets {
 		if owner, found := self.owners[id]; found {
@@ -718,12 +700,73 @@ func (self *aclPolicyComparison) noteOthers(asker *aclPolicyEffectClass, effect 
 		selves, action = self.selfV, protocol.AclAction_ACL_ACTION_ROUTE
 	}
 	opened := self.opened(side, action, asker.bits[side], selves[side], nil)
-	devices := slices.DeleteFunc(slices.Clone(asker.devices), func(id Id) bool {
-		owner, found := self.owners[id]
-		return found && owned[owner] == len(targets) && (opened.all || len(self.devices[owner]) < 2)
-	})
-	if len(devices) != 0 {
-		self.note(devices, effect, targets)
+	beside := ports.beyond(&opened)
+	others, owners := []Id{}, []Id{}
+	for _, id := range asker.devices {
+		if owner, found := self.owners[id]; !found || owned[owner] != len(targets) {
+			others = append(others, id)
+		} else if 2 <= len(self.devices[owner]) {
+			owners = append(owners, id)
+		}
+	}
+	if len(others) != 0 {
+		effect.Ports = ports.texts()
+		self.note(others, effect, targets)
+	}
+	if len(owners) != 0 && !beside.none() {
+		effect.Ports = beside.texts()
+		self.note(owners, effect, targets)
+	}
+}
+
+// Notes what the rules for people's own devices give and take, each device's by itself: what a rule that names a person's
+// other devices, as one for every member's does, opens on the other side too is neither gained nor lost. A person's only
+// device stands for the ones they add.
+func (self *aclPolicyComparison) noteOwn(asker *aclPolicyEffectClass, askedOf map[Id]*aclPolicyEffectClass, kind string) {
+	selves, action := self.selves, protocol.AclAction_ACL_ACTION_DIAL
+	if kind == AclPolicyEffectOwnRoute {
+		selves, action = self.selfV, protocol.AclAction_ACL_ACTION_ROUTE
+	}
+	for side, gains := range [2]bool{false, true} {
+		other := 1 - side
+		opened := self.opened(side, action, asker.bits[side], selves[side], nil)
+		if opened.none() {
+			continue
+		}
+		beside := map[*aclPolicyEffectClass]aclPolicyEffectPorts{}
+		for _, id := range asker.devices {
+			own := self.devices[self.owners[id]]
+			changed := aclPolicyEffectPorts{}
+			for _, ownId := range own {
+				if ownId == id && len(own) != 1 {
+					continue
+				}
+				target := askedOf[ownId]
+				ports, found := beside[target]
+				if !found {
+					named := target.bits[other]
+					if kind == AclPolicyEffectOwnRoute {
+						named = target.via[other]
+					}
+					asked := slices.Clone(selves[other])
+					for w := range asked {
+						asked[w] |= named[w]
+					}
+					held := self.opened(other, action, asker.bits[other], asked, target)
+					ports = opened.beyond(&held)
+					beside[target] = ports
+				}
+				changed.all = changed.all || ports.all
+				for _, held := range ports.ranges {
+					if !slices.Contains(changed.ranges, held) {
+						changed.ranges = append(changed.ranges, held)
+					}
+				}
+			}
+			if !changed.none() {
+				self.note([]Id{id}, AclPolicyEffect{Gains: gains, Kind: kind, Ports: changed.texts()}, nil)
+			}
+		}
 	}
 }
 

@@ -158,8 +158,8 @@ func sshLaunchWasTaken(link HarnessAttachLink) bool {
 // Whether the link still serves the run it was opened for, whose origin now is
 // given. Until the host took the launch, that must be the origin the link was
 // signed with. From then on nothing of the run goes to the host, and the run may
-// have read something untrusted meanwhile, as another child's answer: its taint
-// may have been added, and may not be gone.
+// have read something untrusted meanwhile, as another child's tainted answer: its
+// taint may have been added, and may not be gone.
 func sshDeviceRunFollow(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	if sshDeviceRunLaunch(link, origin) {
 		return true

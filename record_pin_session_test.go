@@ -131,10 +131,13 @@ func TestRecordPinSessionWriterHeads(t *testing.T) {
 type pinLateFailure struct {
 	SidecarStore
 	fault error
+	// called after the commit, before its failure is told; nil for nothing
+	committed func()
 }
 type pinLateWriter struct {
 	SidecarStoreWriter
-	fault error
+	fault     error
+	committed func()
 }
 
 func (self *pinLateFailure) Create(name string) (SidecarStoreWriter, error) {
@@ -142,11 +145,14 @@ func (self *pinLateFailure) Create(name string) (SidecarStoreWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &pinLateWriter{SidecarStoreWriter: file, fault: self.fault}, nil
+	return &pinLateWriter{SidecarStoreWriter: file, fault: self.fault, committed: self.committed}, nil
 }
 func (self *pinLateWriter) Commit() error {
 	if err := self.SidecarStoreWriter.Commit(); err != nil {
 		return err
+	}
+	if self.committed != nil {
+		self.committed()
 	}
 	return self.fault
 }

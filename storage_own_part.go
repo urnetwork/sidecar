@@ -50,20 +50,6 @@ func (self *SidecarMigrationHome) part() bool {
 	return self != nil && self.Direction == StorageHomeOwnPart
 }
 
-// Whether a part's repo is open at the store in use already, which refused its arrival with arriveErr: another device of
-// the person's brought it there under the same id and went away before it freed the source (storage_part_stores.go's opened
-// row). Only that is left to do then, and what was copied here goes.
-func (self *storageMigrationRun) partOpened(ctx context.Context, repoId Id, arriveErr error) (bool, error) {
-	if !self.home().part() || !IsEvsRefusal(arriveErr, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
-		return false, nil
-	}
-	there, _, err := storagePartStandingAt(ctx, self.destination, repoId)
-	if err != nil || there != storagePartOpen {
-		return false, err
-	}
-	return true, self.homeForget(repoId)
-}
-
 // The key under which a call's context says that it brings a member's own part of the storage.
 type storagePartKey struct{}
 

@@ -214,13 +214,24 @@ func (self *harnessTestClock) AwaitTimers(ctx context.Context, count int) error 
 
 // Returns once a timer is armed for at, or ctx ends.
 func (self *harnessTestClock) AwaitTimerAt(ctx context.Context, at time.Time) error {
+	return self.AwaitTimersAt(ctx, at, 1)
+}
+
+// Returns once count timers are armed for at, or ctx ends.
+func (self *harnessTestClock) AwaitTimersAt(ctx context.Context, at time.Time, count int) error {
 	for {
-		armed, found := func() (chan struct{}, bool) {
+		armed, enough := func() (chan struct{}, bool) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.armed, slices.ContainsFunc(self.timers, func(timer *harnessTestTimer) bool { return timer.at.Equal(at) })
+			armedCount := 0
+			for _, timer := range self.timers {
+				if timer.at.Equal(at) {
+					armedCount += 1
+				}
+			}
+			return self.armed, count <= armedCount
 		}()
-		if found {
+		if enough {
 			return nil
 		}
 		select {
