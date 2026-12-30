@@ -331,8 +331,20 @@ func TestModelTiersAlternateKeepsItsTier(t *testing.T) {
 		world.acks.versions[ComputeDisclosureIdModelTiers] = 1
 		world.key.read.Key.Alternates = alternates
 	})
+	// both rows as the device's catalog joins them with the signed policy, from which alone each has its pill
+	policy := world.policy.policy
+	policy.signature = []byte("fixture")
 	catalog := world.router.remoteCatalog.(*testInferRemoteCatalog)
-	catalog.entries = append(catalog.entries, testInferRemoteEntry("chutes", "gpt-oss-120b", ComputeLabelA1, InferEffortLow, InferEffortHigh))
+	catalog.entries = nil
+	for _, provider := range []string{"tinfoil", "chutes"} {
+		policy.Provider(provider).Profiles = []*ComputePolicyProfile{{Id: provider + "-profile", ExpiresMs: policy.NotAfterMs}}
+		row := &InferCatalogAnswerEntry{Entry: testInferRemoteEntry(provider, "gpt-oss-120b", ComputeLabelA1, InferEffortLow, InferEffortHigh)}
+		joined := inferJoinCatalogEntry(row, policy, world.policy.now)
+		if joined == nil || joined.Unavailable != "" {
+			t.Fatalf("the row of %s under the policy: %+v", provider, joined)
+		}
+		catalog.entries = append(catalog.entries, joined)
+	}
 	primary, err := world.router.brokerCatalog(t.Context()).Resolve(primaryName, "")
 	if err != nil {
 		t.Fatal(err)
