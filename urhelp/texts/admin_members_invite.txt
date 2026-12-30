@@ -8,14 +8,14 @@ them. You agree in your browser.
 Options:
   <email>  their email address
   --role=<role>
-      member, admin, network_admin, it_admin, billing_admin, auditor or owner;
+      member, admin, network-admin, it-admin, billing-admin, auditor or owner;
       member if left out
   --expire-days=<days>  how many days the link works; 7 if left out
 
 Examples:
   ur admin members invite dana@plum.example
       Dana as a member, within a week
-  ur admin members invite kim@plum.example --role=billing_admin --expire-days=2
+  ur admin members invite kim@plum.example --role=billing-admin --expire-days=2
       Kim, for the bills, within two days
 
 See also:

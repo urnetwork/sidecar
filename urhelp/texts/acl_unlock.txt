@@ -1,4 +1,4 @@
-ur acl unlock: may people approve an agent's request on its own computer
+ur acl unlock: whether a request is approved on the computer it comes from
 
 When an agent asks for something, its person can approve it by unlocking the
 same computer. Turn that off, and they have to approve on another device of

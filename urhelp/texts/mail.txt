@@ -7,6 +7,8 @@ sends anything.
 
 Options:
   <message>  the id that ur mail ls shows first on each line
+  --network=<net>  one of your networks, by its name or id. Needed only where this
+      computer is in more than one
 
 Examples:
   ur mail address add dana

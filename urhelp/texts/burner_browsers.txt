@@ -8,8 +8,6 @@ for later. Without another word this lists the browsers.
 Options:
   allow | refuse  let the browser with this number ask, or turn it down
   <number>  the number that the browser shows
-  --network=<net>  the network; where this computer is in several, its id, which
-      ur status shows
 
 Examples:
   ur burner browsers

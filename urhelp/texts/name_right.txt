@@ -18,8 +18,8 @@ Options:
 Examples:
   ur name right plum --ground=likeness --claimant=Dana --email=dana@plum.example
       claims your own name, after your yes
-  ur name right plum --ground=registered --claimant=Plum --email=d@plum.example
-      for a trademark, with --mark, --office and --number to say which
+  ur name right plum --ground=unregistered --claimant=Plum --email=d@p.example
+      for a mark that Plum uses and hasn't registered
 
 See also:
   ur name claim

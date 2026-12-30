@@ -12,8 +12,8 @@ Commands:
 
 Options:
   <days>  7 to 365, or 0 for the usual 30
-  --ref=<ref>  a branch, by its name; can be given more than once, though rebuild
-      takes the first; main if left out
+  --ref=<ref>  a branch, by its name, and with all but rebuild more than one, each
+      with a --ref of its own; main if left out
   --companion  with rebuild, the index that the git branches share
 
 Examples:

@@ -10,6 +10,8 @@ Options:
   <burner>  a burner, by its address or its label, such as meadow-4821
   <login>  a saved login, by its address, user name, title or the id that ur burner
       logins shows
+  --network=<net>  one of your networks, by its name or id. Needed only where this
+      computer is in more than one
 
 Examples:
   ur burner create shop.example

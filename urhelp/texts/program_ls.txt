@@ -9,8 +9,8 @@ Options:
   --scheduled  only those with a schedule
   --favorites  only your favorites, by id and name
   --search=<text>
-      only those with this in their name or description, among the recent ones
-      and all; the other parts stay whole
+      of the recent ones and of all, only those with this in their name or
+      description
 
 Examples:
   ur program ls

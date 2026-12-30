@@ -12,7 +12,7 @@ Options:
 
 Examples:
   ur memory note "use tabs" --why "you said so" --how "all Go" --source latest
-      proposes to remember what you just said
+      proposes to remember what you said
   ur memory note "in EUR" --why "your books" --how "all sums" --source=latest
       the same for amounts
 

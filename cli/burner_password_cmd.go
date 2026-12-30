@@ -144,6 +144,14 @@ func urOwnScope(ctx context.Context, cli *urCli, network string) (*sidecar.Membe
 	if err := cli.callDaemon(ctx, urMethodStatus, nil, false, status); err != nil {
 		return nil, err
 	}
+	if 1 < len(status.Networks) {
+		// by its name or its id, as the daemon finds it for every other call
+		found, err := cli.adminNetwork(ctx, network, false)
+		if err != nil {
+			return nil, err
+		}
+		network = found.networkId.String()
+	}
 	hosted := []urNetworkStatus{}
 	for _, own := range status.Networks {
 		if own.SidecarId != nil && (own.NetworkId.String() == network || len(status.Networks) == 1) {
@@ -151,7 +159,7 @@ func urOwnScope(ctx context.Context, cli *urCli, network string) (*sidecar.Membe
 		}
 	}
 	if len(hosted) != 1 {
-		return nil, errors.New("this computer is on more than one network: name one by its id with --network")
+		return nil, errors.New("this computer is on more than one network: name one with --network")
 	}
 	people := &urMailPeopleReply{}
 	if err := cli.callDaemon(ctx, urMethodMailPeople, &urMailAppParams{Network: network}, false, people); err != nil {

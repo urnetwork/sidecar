@@ -4,13 +4,13 @@ Lists the models of the harnesses that you connected to ur, for an agent that
 wants to give one of them a task with ur run.
 
 Options:
-  model  only the sessions with this model
+  <model>  only the sessions with this model
 
 Examples:
   ur harness models
       every model that is open now
-  ur harness models --json
-      the same, for a program
+  ur harness models claude-opus-5-5 --json
+      the sessions with this one, for a program
 
 See also:
   ur run

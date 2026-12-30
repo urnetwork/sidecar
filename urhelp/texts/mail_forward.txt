@@ -17,8 +17,6 @@ Options:
       is piped in, or what you type until Ctrl-D
   --attach=<path>  one more file to send along; again for each
   --no-files  leave the message's own files out
-  --network=<net>  the network; where this computer is in several, its id, which
-      ur status shows
 
 Examples:
   ur mail forward 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --to=lee@a.example

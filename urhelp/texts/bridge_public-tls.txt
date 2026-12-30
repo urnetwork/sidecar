@@ -12,7 +12,7 @@ Options:
   --audience=<audience>  who gets in: members, members-device (on their own
       devices), link (whoever has the link, which is shown once), invited, accounts
       (anybody signed in to URnetwork) or public; members if left out
-  --expires=<duration>  how long, such as 24h or 90m, or none for until you stop it,
+  --expires=<duration>  how long, such as 90m, 24h or 7d, or none for until you stop it,
       which needs a paid plan; as the network's rules have it if left out
   --port=<port>  443, 8443, 8883 or 5671; 443 if left out
   --sign-in  visitors sign in with URnetwork; accounts where no audience is named

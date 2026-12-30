@@ -1,8 +1,8 @@
-ur mail tls end: end such an exception before its time
+ur mail tls end: take back the exception for one domain
 
 Asks you first. Mail to the domain then goes out only where its server can be
-verified. A message that waits already keeps what held when it was written, for
-five days at most: ur mail cancel takes it back.
+verified, from now on. A message that waits already keeps what held when it was
+written, for five days at most: ur mail cancel takes it back.
 
 Options:
   <domain>  the domain, as ur mail tls lists it

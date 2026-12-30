@@ -13,8 +13,6 @@ Options:
   --file=<path>  the file with the text, or - for standard input; if left out what
       is piped in, or what you type until Ctrl-D
   --attach=<path>  a file to send along; again for each
-  --network=<net>  the network; where this computer is in several, its id, which
-      ur status shows
 
 Examples:
   ur mail reply 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4

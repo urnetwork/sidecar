@@ -145,8 +145,8 @@ func parseUrBridgePublicTls(publish string, port string, expires string, audienc
 	if expires == "none" {
 		params.ExpiresMs = sidecar.TlsNameNoEndMs
 	} else if expires != "" {
-		duration, err := time.ParseDuration(expires)
-		if err != nil || duration <= 0 {
+		duration, err := urDaysDuration(expires)
+		if err != nil {
 			return nil, usage
 		}
 		params.ExpiresMs = duration.Milliseconds()

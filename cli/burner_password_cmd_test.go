@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -125,5 +126,44 @@ func TestUrUnlockReasonsHaveWords(t *testing.T) {
 	lost := &sidecar.Id{0x51}
 	if words := urUnlockRefusalWords(&sidecar.DaemonMailSecretReply{Refused: sidecar.PersonUnlockKeysLost, LostNetworkId: lost}); !strings.Contains(words, "network "+lost.String()+" ") {
 		t.Errorf("the lost network is not named: %s", words)
+	}
+}
+
+// A computer in two networks, which finds one by its name or its id.
+type testUrBurnerTwoNetworksTarget struct {
+	testUrBurnerPasswordTarget
+}
+
+func (self *testUrBurnerTwoNetworksTarget) networkStatuses() []urNetworkStatus {
+	return append(self.testUrBurnerPasswordTarget.networkStatuses(),
+		urNetworkStatus{NetworkId: sidecar.Id{0x21}, Name: "plum-works", SidecarId: &sidecar.Id{0x22}, Generation: 3, State: "online"})
+}
+
+func (self *testUrBurnerTwoNetworksTarget) adminNetwork(hello *sidecar.DaemonHello, network string) (*urAdminNetworkReply, error) {
+	switch network {
+	case "plum-works", sidecar.Id{0x21}.String():
+		return &urAdminNetworkReply{NetworkId: &sidecar.Id{0x21}, Name: "plum-works"}, nil
+	case "":
+		return nil, errors.New("this computer is in several networks: name one with --network")
+	}
+	return nil, errors.New("this computer is in no network of that name")
+}
+
+// Where a computer is in two networks, --network takes the one's name as well as its id, and without it nothing is asked.
+func TestUrBurnerPasswordFindsTheNetworkByItsName(t *testing.T) {
+	target := &testUrBurnerTwoNetworksTarget{testUrBurnerPasswordTarget{testUrMailAppTarget{client: newTestUrMailAppClient()}}}
+	daemon, asked := startTestUrBurnerPasswordDaemon(t, target, &sidecar.DaemonMailSecretReply{Value: []byte("a synthetic password")})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{}, nil }
+	for _, name := range []string{"plum-works", sidecar.Id{0x21}.String()} {
+		*asked = nil
+		if code := cli.main(t.Context(), []string{"ur", "burner", "password", "shop.example", "--network=" + name}); code != urExitOk || len(*asked) != 1 ||
+			(*asked)[0].Network != (sidecar.Id{0x21}).String() || (*asked)[0].Generation != 3 {
+			t.Fatalf("%s: exit %d, asked %+v: %q", name, code, *asked, stderr)
+		}
+	}
+	*asked = nil
+	if code := cli.main(t.Context(), []string{"ur", "burner", "password", "shop.example"}); code != urExitFailed || len(*asked) != 0 {
+		t.Fatalf("no network named: exit %d, %d asked", code, len(*asked))
 	}
 }

@@ -4,8 +4,7 @@ The first line is the folder and its version. Folders end in /. For everyday
 use ur ls takes names and has the options of ls.
 
 Options:
-  <path>  the folder, such as docs/guide; only the first one named is shown, and
-      the top of the repository if left out
+  <path>  the folder, such as docs/guide; the top of the repository if left out
   -l  before each file, whether its old versions are kept: on, off, or index for
       a file of the search index
 

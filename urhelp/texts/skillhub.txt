@@ -12,7 +12,6 @@ Options:
   off  don't
   status  whether they are used, how old the library is, and your own skills
   update  look for a newer library now
-  delete  take the library off this computer, until ur skillhub update
   <name>  the guide, by the name that search shows
   --default  for every new session, not one that is open
   --session=<run>  a session by its run's id, as ur harness runs shows it; a

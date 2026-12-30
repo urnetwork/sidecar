@@ -6,8 +6,6 @@ burned stays burned.
 Options:
   <login>  a login in the trash, by its name, its address or the id that ur burner
       trash shows
-  --network=<net>  the network; where this computer is in several, its id, which
-      ur status shows
 
 Examples:
   ur burner put-back shop.example

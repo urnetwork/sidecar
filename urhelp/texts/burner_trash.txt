@@ -3,10 +3,6 @@ ur burner trash: the logins in the trash
 Shows each login that you ended, with the day on which it is deleted for good
 and whether its address was burned.
 
-Options:
-  --network=<net>  the network; where this computer is in several, its id, which
-      ur status shows
-
 Examples:
   ur burner trash
       what is in the trash
