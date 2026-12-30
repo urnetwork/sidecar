@@ -208,7 +208,7 @@ This document refers to it rather than repeating it.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  SKL-1 to SKL-20 and SHL-1 to SHL-16 and SHL-22 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
+  SKL-1 to SKL-22 and SHL-1 to SHL-16 and SHL-22 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -1126,7 +1126,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-16 and SHL-22. All are the
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22, and `ur bash` (§61) SHL-1 to SHL-16 and SHL-22. All are the
 repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
@@ -2203,6 +2203,7 @@ parentheses.
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
+| [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2611,6 +2612,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
 | CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
+| CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23782,6 +23784,16 @@ model that caches by itself.
 **It holds when** — `edit`, `write`, `evs_write`, `evs_delete` and a script of `ur_bash` say in the same lines what each file held and holds, what a new file was made from, where a file moved, and which version is kept of one that was deleted or written over. A replacement says first where it hit a longer number or word than the one that was meant, with what stands there now and the call that puts the file back, and then in which files that the caller may read the old text still stands, and what wasn't searched. `ur evs history` says of each version what it changed, line by line, and ends with the call that undoes the one that took out what is gone; an older version that is read says that it is one. `ur evs undo` puts back what one version took out and keeps what came since, or changes nothing and shows the lines. A replacement that fits nothing is answered with the nearest line. A search for a day's form is answered with the days that the texts have, and a move that brings a day into a name with what its text says. A name that isn't there is answered with the files of that name, and a repository that isn't with what can still be done. A written table says that it has no header, or that a row of it is the header of one that was read, and nothing of a summary. Where nobody is there, a deletion of a file that stood before the run, and that a read text names more closely than the person's words, isn't made, by whatever command. A change that brings back a line of an older version without the rest of its part says what isn't back and what went for it. A written table whose first row isn't a header, or that holds a header's words in a row, says so. A search that finds nothing says once what it didn't search, other files, repositories and the mail, and names the files, the names or the words that are nearest, how many of the words they hold, and of how many files. Files of one name or the same columns that one script read or listed get a line each with their rows, first and last day and last change, and a line of a table that was printed without its header gets its columns. What the commands of a script print, their errors and exit codes stay the real ones to the byte. None of it names or counts a file that the caller may not read, or taints or marks a run; a stranger's text is left out of a run that isn't tainted, a credential of the daemon's never stands in it, and what the person hid is out of a text before a line of it is cut. Each stays within its lines and characters. A file that a script saves as it was gets no new version and counts towards no limit. An answer is text, what was printed first and as it is, and no line of a program, a file, a mail, a commit or another agent can pass for one of ours, whichever tool shows it, while a script and a pipe have it to the byte. `ur evs read` in a script prints the file's own bytes, so that an older version can be put back. What an earlier call of the run did is said where a later one looks for what was there, and nothing of another run's. Mail that isn't there or isn't ready is never taken for a mailbox without news.
 
 *In* tool_table_test.go, harness_changed_test.go, harness_replaced_test.go, harness_near_test.go, harness_quiet_look_test.go, harness_shell_notes_test.go, harness_shell_text_test.go, harness_own_lines_test.go, harness_own_lines_ext_test.go, harness_read_text_test.go, harness_versions_test.go, harness_half_back_test.go, harness_run_memory_test.go, harness_unsearched_test.go, harness_held_deletion_test.go, harness_source_tables_test.go, harness_absent_test.go, harness_missed_test.go, harness_days_test.go, bash/hints_test.go, harness_rg_near_test.go, file_find_near_test.go, search_near_test.go: all. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`, `TestShellNamesACommandOnce`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestManyAtOnceAsksThePerson`. *In* urbash/undo_test.go: all. *In* harness_mail_test.go: `TestHarnessMailSaysWhyThereIsNone`. *In* cli/cmd_near_test.go: `TestUrSearchesSayWhatIsNearAtATerminalAlone`.
+
+<a id="skl-22"></a>
+
+##### SKL-22. Every change is said, and that there was none
+
+*P1 · third pass, on M13a · package tests · from CO-280; §31.5, §61.7*
+
+**It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
+
+*In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all.
 
 <a id="shl-1"></a>
 
