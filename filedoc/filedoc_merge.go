@@ -219,20 +219,12 @@ func mergeWord(base *WordDocument, mine *WordDocument, theirs *WordDocument) boo
 			merged = append(merged, right...)
 		case slices.Equal(before, keys(right)):
 			merged = append(merged, left...)
-		case len(left) == len(before) && len(right) == len(before):
-			// they changed rows beside each other, and none of them both
-			for j, held := range before {
-				switch held {
-				case left[j].key():
-					merged = append(merged, right[j])
-				case right[j].key():
-					merged = append(merged, left[j])
-				default:
-					return false
-				}
-			}
 		default:
-			return false
+			joined, ok := joinRows(was[start:i], left, right)
+			if !ok {
+				return false
+			}
+			merged = append(merged, joined...)
 		}
 		if i < len(was) {
 			merged = append(merged, two[inTheirs[i]])
@@ -240,6 +232,26 @@ func mergeWord(base *WordDocument, mine *WordDocument, theirs *WordDocument) boo
 		start, atMine, atTheirs = i+1, inMine[i]+1, inTheirs[i]+1
 	}
 	return theirs.withRows(two, merged) == nil
+}
+
+// Rows next to each other that two people changed. Where none came or went, each of them stands in its place, and only one
+// of the two may have changed it.
+func joinRows(was []*lineRow, mine []*lineRow, theirs []*lineRow) ([]*lineRow, bool) {
+	if len(mine) != len(was) || len(theirs) != len(was) {
+		return nil, false
+	}
+	joined := []*lineRow{}
+	for i, row := range was {
+		switch before := row.key(); {
+		case before == mine[i].key(), mine[i].key() == theirs[i].key():
+			joined = append(joined, theirs[i])
+		case before == theirs[i].key():
+			joined = append(joined, mine[i])
+		default:
+			return nil, false
+		}
+	}
+	return joined, true
 }
 
 func mergePdf(base *PdfDocument, mine *PdfDocument, theirs *PdfDocument) bool {

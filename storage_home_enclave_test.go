@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -35,6 +36,40 @@ func testHomePlaces(log *storeDesignationLogTest, holder testConfigDevice) []str
 		}
 	}
 	return names
+}
+
+// While the holder's storage goes to our servers, and until its store is cleaned up, the log says so, and no device of the
+// network that still uses that store moves it to another one, or home from our servers, where it isn't alone yet. A yes to
+// what was shown before that names nobody.
+func TestAStorageOnItsWayToOurServersGoesNowhereElse(t *testing.T) {
+	log := newStoreDesignationLogTest(t)
+	log.bringsFiles(t)
+	log.sidecar.leg = &sidecarConnectLeg{sidecar: log.sidecar, components: []SidecarComponent{newTestStorageComponent(t, log.sidecar, false)}}
+	refuses := evsRefusingHandler(t, http.StatusNotFound, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}, nil)
+	client := newEvsTestClient(t, refuses, newEvsTestStore(t)).client
+	log.sidecar.StorageMigrations().args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) { return client, nil }
+	tracker := log.sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse, tracker.initialized = storageHomeRef(log.net.log.State(), log.holder.sidecarId), true
+	}()
+	mover := &storageHomeMover{sidecar: log.sidecar}
+	before, err := mover.Look(t.Context(), StorageHomeToDevice)
+	if err != nil || before == nil || before.Blocked != "" || len(before.Places) == 0 {
+		t.Fatalf("before the move: %+v, %v", before, err)
+	}
+	log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.net.hostedIndexerSet(log.holder, false))
+	log.follow()
+	posts := len(log.deltaApi.postsSoFar())
+	for _, direction := range []StorageHomeDirection{StorageHomeToDevice, StorageHomeToEnclave, StorageHomeFromServers} {
+		if look, err := mover.Look(t.Context(), direction); err != nil || look == nil || look.Blocked != StorageMoveBlockedBusy {
+			t.Errorf("on its way to our servers it is offered the way %s: %+v, %v", direction, look, err)
+		}
+	}
+	if _, err := mover.Agree(t.Context(), before, before.Places[0], SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationUnknown) || len(log.deltaApi.postsSoFar()) != posts {
+		t.Errorf("a yes from before the move: %v, and %d statements signed", err, len(log.deltaApi.postsSoFar())-posts)
+	}
 }
 
 func TestThePageNamesAnEnclaveWhereItsMoveCanBeMade(t *testing.T) {

@@ -762,4 +762,8 @@ func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
 	if strings.Contains(lines, "unavailable") || strings.Contains(lines, "no model is offered") {
 		t.Errorf("the list speaks of an error:\n%s", lines)
 	}
+	// a Google AI plan is none here (owner decision 1599)
+	if strings.Contains(lines, "google") {
+		t.Errorf("the list names a plan that can't be connected:\n%s", lines)
+	}
 }

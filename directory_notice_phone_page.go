@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && sidecar_page
 
-// ur.io's page runs the directory's whole client and is no phone that a hint wakes, so it builds without a phone's part
-// (directory_notice_phone.go): a client here never has one.
+// A browser's Worker is no phone that a hint wakes, so ur.io's page, which runs the directory's whole client, and the
+// extension's Worker build without a phone's part (directory_notice_phone.go): a client here never has one.
 
 package sidecar
 
@@ -9,7 +9,7 @@ import (
 	"context"
 )
 
-// Whether this client has a phone part: never in a page.
+// Whether this client has a phone part: never in a browser.
 func (self *DirectoryClient) hasPhoneNotices() bool {
 	return false
 }

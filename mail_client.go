@@ -323,8 +323,8 @@ func (self MailClientReceiverStatus) equal(other *MailClientReceiverStatus) bool
 const MailSenderNotEnabledHere = "mail was enabled on another device: ur mail enable on this one sends from it"
 
 // What this device's sender says of itself, as the component last saw it: §14's SmtpSender, which the component
-// composes over the member's mailbox on a locally enabled, consented prover host (mail_component_smtp.go), sending the
-// member's internet mail from its outbox.
+// composes over the member's mailbox on a consented prover host that sends (smtpSendsHere, mail_component_smtp.go), sending
+// the member's internet mail from its outbox.
 type MailClientSenderStatus struct {
 	// The sender is composed and its workers run.
 	Running bool

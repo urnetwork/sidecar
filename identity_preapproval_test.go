@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -178,6 +179,35 @@ func TestAPreApprovalRefusedSignsNothing(t *testing.T) {
 	}
 	if posts := owner.api.postCount() + member.api.postCount(); posts != 0 {
 		t.Errorf("%d statements were posted", posts)
+	}
+}
+
+// An Admin's device that another admin let in, and that its person never confirmed, makes no key: it could not let in a
+// device by its own signature either (DESIGN-COMPUTE §16.6). It makes one once its person confirmed it, and the Admin's
+// own first device does all along.
+func TestADeviceItsPersonNeverConfirmedMakesNoKey(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin, first := net.consentedMember("admin")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{admin.Bytes()},
+	})
+	tagIds := []Id{testConfigId("tag ci")}
+	net.withTagOwner(tagIds[0], admin)
+	loaner := net.device("admin's loaner", admin)
+	net.admitDevice(net.owner, loaner, 0)
+	refusal := func(device testConfigDevice) error {
+		return preApprovalRefusal(net.log.State(), device.sidecarId, tagIds, time.UnixMilli(net.timeMs))
+	}
+
+	if err := refusal(first); err != nil {
+		t.Errorf("the admin's own device: %v", err)
+	}
+	if err := refusal(loaner); !errors.Is(err, ErrPreApprovalRefused) || !strings.Contains(err.Error(), "confirm this one first") {
+		t.Errorf("a device that its person never confirmed makes a key: %v", err)
+	}
+	net.mustPost(first, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(loaner))
+	if err := refusal(loaner); err != nil {
+		t.Errorf("once its person confirmed it: %v", err)
 	}
 }
 

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The ordinary identity route over a scripted in-memory transport. The first binding vector and
 // genesis bytes 01..20 give a fixed safety number independent of the wizard's calculation.

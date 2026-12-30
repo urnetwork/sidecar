@@ -38,7 +38,7 @@ func (self *EnclaveLauncher) startApproved(ctx context.Context, store *EnclaveSe
 		if err != nil || read == nil || read.File == nil {
 			return nil, none, ErrEnclaveSettingsUnavailable
 		}
-		at, _, err := enclaveKeeperTarget(read.File, store.settings)
+		at, _, err := enclaveRanTarget(read.File, store.settings)
 		return read.File, at, err
 	}
 	file, at, err := current()
@@ -51,14 +51,14 @@ func (self *EnclaveLauncher) startApproved(ctx context.Context, store *EnclaveSe
 	if err != nil {
 		return none, err
 	}
-	if review.EnclaveId != target.EnclaveId || review.Incarnation != target.Incarnation+1 || review.NeedsDisclosure {
+	if review.EnclaveId != target.EnclaveId || review.Incarnation <= target.Incarnation || review.NeedsDisclosure {
 		return none, ErrEnclaveLaunchChanged
 	}
 	if err := self.Launch(ctx, spec, *review, SidecarActConfirmed); err != nil {
 		return none, err
 	}
 	_, next, err := current()
-	if err != nil || next.EnclaveId != target.EnclaveId || next.Incarnation != target.Incarnation+1 {
+	if err != nil || next.EnclaveId != target.EnclaveId || next.Incarnation != review.Incarnation {
 		return none, ErrEnclaveSettingsConflict
 	}
 	return next, nil

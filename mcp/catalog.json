@@ -7363,6 +7363,25 @@
                   "type": "string"
                 }
               },
+              "away": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  },
+                  "line": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "count",
+                  "line"
+                ],
+                "additionalProperties": false
+              },
               "private": {
                 "type": "boolean"
               }
@@ -8358,7 +8377,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "description": "the repo's id"
+            "description": "the repo's name or id"
           },
           "path": {
             "type": "string",
@@ -8462,7 +8481,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "description": "the repo's id"
+            "description": "the repo's name or id"
           },
           "path": {
             "type": "string",

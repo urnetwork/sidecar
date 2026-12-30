@@ -512,6 +512,17 @@ func (self *testApprovalWorld) approve(request *StoredApprovalRequest) []byte {
 		protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
 }
 
+// The phone approves request, and the requester's inbox takes the decision.
+func (self *testApprovalWorld) phoneApproves(request *StoredApprovalRequest) []byte {
+	self.t.Helper()
+	decision := self.approve(request)
+	self.log.putDecision(request.ApprovalId(), decision)
+	if err := self.inbox.Poll(self.t.Context()); err != nil {
+		self.t.Fatal(err)
+	}
+	return decision
+}
+
 // Files the action's request, approves it from the phone and keeps that decision: the approval spends at the next
 // Authorize.
 func (self *testApprovalWorld) approved(stored *StoredCanonicalAction) *StoredApprovalRequest {

@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -388,6 +389,84 @@ func TestProgramShareDeclaredStepsRefuseInvalidArchiveWork(t *testing.T) {
 		markup, err := testRenderProgramShareWork(testProgramShareArchive(t, work))
 		if markup != "" || !errors.Is(err, agentxRefusal("archive declared work")) {
 			t.Fatalf("invalid declaration produced %q, %v", markup, err)
+		}
+	}
+}
+
+// Every text of a person's or an import's is one text of the page wherever it stands: it ends no element, starts none
+// and leaves no attribute, and the script reads the graph as it is. The page's own links stay under the share's path.
+func TestProgramSharePagesEscapeEveryText(t *testing.T) {
+	const hostile = `</title></script><b title="x">'&amp;`
+	public := programSharePublicView{
+		Id: "share", Name: hostile, Description: hostile, AgentCount: 1, SharedAt: hostile, NetworkName: hostile, MembersOnly: true,
+	}
+	imported := public
+	imported.Import = &programShareImportView{Source: hostile, Commit: hostile}
+	steps := []programShareStepView{{
+		Ordinal: 1, Title: hostile, State: AgentWorkTodo, Note: hostile, Count: &AgentWorkCount{Done: 1, Total: 2, Unit: hostile},
+	}}
+	declared := &htmlPage{}
+	declared.declaredSteps(&programShareDeclaredStepsView{
+		Goal: hostile, Steps: steps,
+		Compact: &programShareCompactSteps{VisibleSteps: steps, Groups: []programShareStepGroup{{State: AgentWorkTodo, Steps: steps}}},
+	})
+	graph := programShareGraph{
+		Agents: []programShareGraphAgent{{Name: hostile, Role: hostile, Model: hostile, Entry: true}},
+		Edges:  []programShareGraphEdge{{From: hostile, To: hostile, Kind: hostile, Seen: 3}},
+	}
+	graphPage, err := programShareGraphPage(&programShareGraphView{programSharePublicView: public, Graph: graph, History: true, Steps: htmlMarkup(declared.String())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importedPage, err := programShareGraphPage(&programShareGraphView{programSharePublicView: imported})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		page string
+		// how many of the page's texts are the hostile one
+		textCount int
+		graph     bool
+	}{
+		{name: "public", page: programSharePublicPage(&public), textCount: 6},
+		{name: "public import", page: programSharePublicPage(&imported), textCount: 6},
+		{name: "graph", page: graphPage, textCount: 21, graph: true},
+		{name: "graph import", page: importedPage, textCount: 7},
+	} {
+		document, err := html.Parse(strings.NewReader(test.page))
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		textCount, graphCount := 0, 0
+		for node := range document.Descendants() {
+			if node.Type == html.TextNode && strings.TrimSpace(node.Data) == hostile {
+				textCount += 1
+			}
+			if node.Type != html.ElementNode {
+				continue
+			}
+			if node.DataAtom == atom.B {
+				t.Errorf("%s: a text became an element", test.name)
+			}
+			for _, attr := range node.Attr {
+				if (attr.Key == "href" || attr.Key == "src") && !strings.HasPrefix(attr.Val, "/share/") {
+					t.Errorf("%s: %s leads to %q", test.name, attr.Key, attr.Val)
+				}
+				if attr.Key == "datetime" && attr.Val != hostile {
+					t.Errorf("%s: the day's attribute is %q", test.name, attr.Val)
+				}
+				if attr.Key == "id" && attr.Val == "program-share-graph-data" {
+					graphCount += 1
+					var read programShareGraph
+					if err := json.Unmarshal([]byte(node.FirstChild.Data), &read); err != nil || !slices.Equal(read.Agents, graph.Agents) || !slices.Equal(read.Edges, graph.Edges) {
+						t.Errorf("%s: the script reads %v, %v", test.name, read, err)
+					}
+				}
+			}
+		}
+		if textCount != test.textCount || (graphCount == 1) != test.graph {
+			t.Errorf("%s has the text %d times and %d graphs:\n%s", test.name, textCount, graphCount, test.page)
 		}
 	}
 }

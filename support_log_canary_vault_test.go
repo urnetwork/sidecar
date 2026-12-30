@@ -165,7 +165,8 @@ func TestSupportLogVaultEvs(t *testing.T) {
 	testVaultSupportWindow(t, "evs", "sync_started", "sync_refused", "evs_refusal", "access")
 }
 
-// Refused deliveries are counted separately from the generations that this device claimed.
+// Refused deliveries are counted separately from the new keys this device made: since MLS went, a key arrives by its
+// delivery alone, and no group is joined.
 func TestSupportLogVaultGkm(t *testing.T) {
 	testVaultSupportWindow(t, "gkm", "rekeyed", "delivery_refused", "", "")
 }

@@ -100,7 +100,7 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 	conflicts := 0
 	for {
 		if !self.withinStepSeven() {
-			return nil, true
+			return self.windowPassed()
 		}
 		next, outcome := self.nextHead()
 		if outcome != nil {
@@ -122,7 +122,7 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 			return self.committed(written), false
 		case errors.Is(err, errHeadIssueWindow):
 			self.issued = false
-			return nil, true
+			return self.windowPassed()
 		case errors.Is(err, sidecar.ErrBlobPrecondition):
 			// another write came first: this PUT can never apply, since an ETag never repeats
 			self.issued = false
@@ -198,6 +198,16 @@ func (self *pushAttempt) raiseFormat() (*pushOutcome, bool) {
 // Whether step 7 may still issue: within PushStepSevenWindow of step 4's reads.
 func (self *pushAttempt) withinStepSeven() bool {
 	return self.engine.clock.Now().Before(self.reads.readAt.Add(self.settings.PushStepSevenWindow))
+}
+
+// Step 7's window passed with no head write standing: steps 4 and 5 again. The window bounds the age of the head,
+// repo/ and the authorization state, which the next run reads again; an entry has no age, since the rule for a path's
+// newest combines it with the statements after the folded_through it was read after, whatever head they stand in, as
+// it does after a 412. So the next run keeps this run's entries: a push of thousands of paths, whose entries alone
+// take a store longer than the window to answer, would otherwise read them at every run and never commit.
+func (self *pushAttempt) windowPassed() (*pushOutcome, bool) {
+	self.keptEntries = self.reads.entries
+	return nil, true
 }
 
 // The 200 for this attempt's own commit.
@@ -840,21 +850,22 @@ func (self *EvsEngine) afterCommit(committed *EvsCommitted) {
 		self.handPurge(committed.Purge)
 		self.folder.NoteCommit(committed.ClusterId, committed.RepoId, committed.RefId, committed.Head.Head)
 		if push := committed.Statement.Push; push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-			self.queueEpochCopy(ctx, committed.RepoId, committed.RefId, push.GetPathEpoch())
+			self.queueEpochCopy(ctx, committed.RepoId, committed.RefId, push.GetPathEpoch(), 0)
 		}
 		self.appendCommittedDrop(committed)
 	}()
 }
 
-// Queues §11.6's copy of a committed PATH_EPOCH's sources into epoch (epoch_copy.go), once-keyed by repo, ref and
-// epoch. A queue that does not answer is logged: the sources stand until a copy runs, which costs reads, never
-// correctness.
-func (self *EvsEngine) queueEpochCopy(ctx context.Context, repoId sidecar.Id, refId sidecar.Id, epoch uint64) {
+// Queues §11.6's copy of a committed PATH_EPOCH's sources into epoch (epoch_copy.go) to run after wait, once-keyed by
+// repo, ref and epoch: one that is queued already keeps the sooner time. A queue that does not answer is logged: the
+// sources stand until a copy runs, which costs reads, never correctness, and a replayed version that waits for it asks
+// again (reseed.go's waitForCopy).
+func (self *EvsEngine) queueEpochCopy(ctx context.Context, repoId sidecar.Id, refId sidecar.Id, epoch uint64, wait time.Duration) {
 	if self.host.Tasks == nil {
 		self.log.Warningf("[evs] repo %s: no task queue, so its path-epoch copy waits", sidecar.EvsKeyId(repoId))
 		return
 	}
-	if err := self.host.Tasks.Schedule(ctx, EvsEpochCopyTaskRequest(repoId, refId, epoch, self.clock.Now())); err != nil {
+	if err := self.host.Tasks.Schedule(ctx, EvsEpochCopyTaskRequest(repoId, refId, epoch, self.clock.Now().Add(wait))); err != nil {
 		self.log.Warningf("[evs] repo %s: its path-epoch copy was not queued: %v", sidecar.EvsKeyId(repoId), err)
 	}
 }

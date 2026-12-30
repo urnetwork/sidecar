@@ -123,6 +123,8 @@ type gkmFakeStore struct {
 	pathWraps         map[string][]byte
 	pathRecoveryWraps map[string][]byte
 	readerKeys        map[sidecar.Id]*bridge.Signed
+	// the repo that each read of devices' keys named, a zero id for one that named none
+	readerKeyRepoIds []sidecar.Id
 	// each forwarding Delegation's reader key object, by delegation_id, as a test planted it: gkm's checks of its
 	// upload are gkmservice's tests'
 	delegationKeys map[string][]byte
@@ -659,7 +661,9 @@ func (self *gkmFakeApi) UploadMovedRecoveryWraps(ctx context.Context, repoId sid
 
 func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*bridge.Signed, error) {
 	var readerKey *bridge.Signed
+	repoId, _ := sidecar.GkmReaderRepoNamed(ctx)
 	err := self.call("ReaderKey", func() error {
+		self.store.readerKeyRepoIds = append(self.store.readerKeyRepoIds, repoId)
 		held, ok := self.store.readerKeys[sidecarId]
 		if !ok {
 			return gkmFakeRefusal(http.StatusNotFound, nil)
@@ -672,7 +676,9 @@ func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*b
 
 func (self *gkmFakeApi) ReaderKeys(ctx context.Context, sidecarIds []sidecar.Id) ([]*bridge.Signed, error) {
 	readerKeys := []*bridge.Signed{}
+	repoId, _ := sidecar.GkmReaderRepoNamed(ctx)
 	err := self.call("ReaderKeys", func() error {
+		self.store.readerKeyRepoIds = append(self.store.readerKeyRepoIds, repoId)
 		for _, sidecarId := range sidecarIds {
 			if held, ok := self.store.readerKeys[sidecarId]; ok {
 				readerKeys = append(readerKeys, held)

@@ -596,7 +596,7 @@ func (self *urNetworkClients) groupClient() (*sidecar.GkmGroupClient, error) {
 		return nil, err
 	}
 	groupArgs.ReaderPrivateKey = self.readerPrivateKey
-	groupArgs.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
+	groupArgs.ReaderKeySha256 = self.upkeep.RepoReaderKeySha256
 	groupArgs.PublishReaderKey = self.upkeep.Refresh
 	groupArgs.CheckReaderKey = self.upkeep.CheckReaderKey
 	groupArgs.ReaderRepoIds = self.readerRepoIds

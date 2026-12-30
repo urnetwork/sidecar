@@ -26,7 +26,9 @@ func (self *EvsRepo) reseedWholeMigration(ctx context.Context, mirror *EvsMirror
 	return self.replayMigration(ctx, mirror, migrationId, final, true)
 }
 
-// Replays the participating refs and sends slot bodies after the final history round.
+// Replays the participating refs and sends slot bodies after the final history round. Before that one a git-mode ref
+// goes no further than the source had it before the list (syncOpenMigration), since it can name versions of other refs
+// that the list lacks, or be named by them.
 func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool, carryPrior bool) (*EvsReseedResult, error) {
 	result := &EvsReseedResult{}
 	slots, err := openEvsMigrationSlots(mirror.store)
@@ -34,9 +36,9 @@ func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore
 		return result, err
 	}
 	run := &evsReseedRun{repo: self, store: mirror, result: result, format2: self.client.format2Reader() != nil, migrationId: migrationId}
-	err = mirror.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
+	reseed := func(ref evsMigrationReplayRef) error {
 		walk := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
-		err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain, carryPrior)
+		err := run.reseedMigrationRef(ctx, slots, walk, ref.sendThrough, ref.Chain, carryPrior)
 		result.ArrivedVersionCount += walk.Version
 		if err != nil {
 			walk.Stopped = err
@@ -44,7 +46,36 @@ func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore
 			return err
 		}
 		return nil
-	})
+	}
+	// those that name each other's versions go in an order of their own (evs_replay_order.go)
+	gitRefs := []evsMigrationReplayRef{}
+	if err := mirror.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(copied EvsMirrorRef) error {
+		ref := evsMigrationReplayRef{EvsMirrorRef: copied, sendThrough: copied.Version}
+		if ref.Version == 0 {
+			return reseed(ref)
+		}
+		isGit, err := run.isGitRef(ref.RefId)
+		if err != nil {
+			return err
+		}
+		if isGit {
+			gitRefs = append(gitRefs, ref)
+			return nil
+		}
+		return reseed(ref)
+	}); err != nil {
+		return result, err
+	}
+	if !final && 0 < len(gitRefs) {
+		if err := mirror.settleMigrationRefs(ctx, gitRefs); err != nil {
+			return result, err
+		}
+	}
+	if len(gitRefs) == 1 {
+		err = reseed(gitRefs[0])
+	} else if 1 < len(gitRefs) {
+		err = run.reseedMigrationGitRefs(ctx, slots, gitRefs, final, carryPrior)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -55,13 +86,58 @@ func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore
 	return result, run.reseedMigrationSlots(ctx, slots)
 }
 
-// Continues from the acknowledged version and verifies any carried witness over the copied ref.
-func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigrationSlots, ref *EvsReseedRef, throughChain [sha256.Size]byte, carryPrior bool) error {
+// A copied ref with the version that this replay sends it up to.
+type evsMigrationReplayRef struct {
+	EvsMirrorRef
+	sendThrough uint64
+}
+
+// Has refs, in the order of their ids, go no further than the source had them before it was listed. One that it hadn't
+// then waits for the next round.
+func (self *EvsMirrorStore) settleMigrationRefs(ctx context.Context, refs []evsMigrationReplayRef) error {
+	for i := range refs {
+		refs[i].sendThrough = 0
+	}
+	next := 0
+	return self.visitMigrationRefInventory(ctx, evsMigrationSettledRefs, func(settled EvsMirrorRef) error {
+		for next < len(refs) && refs[next].RefId.Cmp(settled.RefId) < 0 {
+			next += 1
+		}
+		if next < len(refs) && refs[next].RefId == settled.RefId {
+			refs[next].sendThrough = min(settled.Version, refs[next].Version)
+		}
+		return nil
+	})
+}
+
+// Continues from the acknowledged version up to sendThrough and, at the copied head, verifies any carried witness over
+// the ref.
+func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigrationSlots, ref *EvsReseedRef, sendThrough uint64, throughChain [sha256.Size]byte, carryPrior bool) error {
 	log := &evsMigrationLog{store: self.store.store, repoId: self.repo.repoId, refId: ref.RefId}
-	var marker *evsMigrationPriorMarker
+	hasMarker, moved := false, false
+	if err := self.beginMigrationRef(ctx, log, ref, carryPrior, func(marker *evsMigrationPriorMarker) {
+		hasMarker, moved = marker != nil, marker != nil && marker.moved
+	}); err != nil {
+		return err
+	}
+	for ref.Version < sendThrough {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := self.sendMigrationVersion(ctx, log, slots, ref, ref.Version+1, moved); err != nil {
+			return err
+		}
+	}
+	if ref.Version < ref.MirrorVersion {
+		return nil
+	}
+	return self.endMigrationRef(ctx, log, ref, throughChain, hasMarker)
+}
+
+// Stages the witness that a whole move carries for the ref, given to marked, and puts ref at the acknowledged version.
+func (self *evsReseedRun) beginMigrationRef(ctx context.Context, log *evsMigrationLog, ref *EvsReseedRef, carryPrior bool, marked func(marker *evsMigrationPriorMarker)) error {
 	if carryPrior {
-		var err error
-		marker, err = log.priorMarker(ref.MirrorVersion)
+		marker, err := log.priorMarker(ref.MirrorVersion)
 		if err != nil {
 			return err
 		}
@@ -69,10 +145,10 @@ func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigr
 			if err := self.postPriorMigrationMarker(ctx, marker, "stage"); err != nil {
 				return err
 			}
+			marked(marker)
 		}
 	}
-	cursor := log.name("arrived")
-	version, err := evsMigrationReadVersion(log.store, cursor)
+	version, err := evsMigrationReadVersion(log.store, log.name("arrived"))
 	if err != nil {
 		return err
 	}
@@ -85,30 +161,38 @@ func (self *evsReseedRun) reseedMigrationRef(ctx context.Context, slots *evsMigr
 			return err
 		}
 	}
-	for ref.Version < ref.MirrorVersion {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		next := ref.Version + 1
-		if marker != nil && marker.moved {
-			self.priorVersion = next
-		}
-		err := self.reseedMigrationVersion(ctx, log, slots, ref, next)
-		self.priorVersion = 0
-		if err != nil {
-			return err
-		}
-		if err := evsMigrationWriteVersion(log.store, cursor, next); err != nil {
-			return err
-		}
+	return nil
+}
+
+// Sends the ref's next version and acknowledges it. moved says that the ref's witness is of a move before.
+func (self *evsReseedRun) sendMigrationVersion(ctx context.Context, log *evsMigrationLog, slots *evsMigrationSlots, ref *EvsReseedRef, next uint64, moved bool) error {
+	if moved {
+		self.priorVersion = next
 	}
+	err := self.reseedMigrationVersion(ctx, log, slots, ref, next)
+	self.priorVersion = 0
+	if err != nil {
+		return err
+	}
+	return evsMigrationWriteVersion(log.store, log.name("arrived"), next)
+}
+
+// Holds a ref whose versions have all been sent to the source's chain, and has the destination check its witness.
+func (self *evsReseedRun) endMigrationRef(ctx context.Context, log *evsMigrationLog, ref *EvsReseedRef, throughChain [sha256.Size]byte, hasMarker bool) error {
 	if ref.Chain != throughChain {
 		return fmt.Errorf("%w: the arrival cursor does not reach the source mirror", ErrEvsChainBroken)
 	}
-	if marker != nil {
-		return self.postPriorMigrationMarker(ctx, marker, "verify")
+	if !hasMarker {
+		return nil
 	}
-	return nil
+	marker, err := log.priorMarker(ref.MirrorVersion)
+	if err != nil {
+		return err
+	}
+	if marker == nil {
+		return fmt.Errorf("%w: a ref's witness is gone", ErrSidecarStoreFailed)
+	}
+	return self.postPriorMigrationMarker(ctx, marker, "verify")
 }
 
 // A source witness with the version and exact signed bytes the destination must keep.
@@ -222,8 +306,11 @@ func (self *evsReseedRun) reseedMigrationVersion(ctx context.Context, log *evsMi
 	defer func() { self.mapStage = Id{} }()
 	content := &evsPushContent{Payload: held.checked, spool: spool}
 	if err := self.reseedVersion(ctx, ref, next, held, content.EachChange, func(segmentId []byte) (bool, error) {
-		return evsMigrationReplaced(content, next, segmentId, log.newest)
+		return self.store.migrationReplaced(EvsMirrorSegmentKey(segmentId))
 	}); err != nil {
+		return err
+	}
+	if err := self.noteOrder(ref.RefId, held.statement, content); err != nil {
 		return err
 	}
 	return slots.noteVersion(ref.RefId, next, held.checked)
@@ -334,10 +421,11 @@ func (self *evsMigrationSlots) note(slotId []byte, refId Id, version uint64) err
 // Indexes the new slot references of one checked payload.
 func (self *evsMigrationSlots) noteVersion(refId Id, version uint64, checked *EvsCheckedPayload) error {
 	for _, object := range checked.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
-			if err := self.note(object.Id, refId, version); err != nil {
-				return err
-			}
+		if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
+			continue
+		}
+		if err := self.note(object.Id, refId, version); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -367,6 +455,10 @@ func (self *evsReseedRun) reseedMigrationSlots(ctx context.Context, slots *evsMi
 // Sends one surviving slot and records the acknowledged digest for retries.
 func (self *evsReseedRun) reseedMigrationSlot(ctx context.Context, slots *evsMigrationSlots, id Id) error {
 	key := EvsMirrorSlotKey(id.Bytes())
+	// replaced since the mirror took it: the source has let go of it, and the destination would have to
+	if replaced, err := self.store.migrationReplaced(key); err != nil || replaced {
+		return err
+	}
 	body, err := self.held(key)
 	if errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, ErrEvsReseedMirrorPartial) {
 		var erased [1]byte

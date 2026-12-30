@@ -246,6 +246,7 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 	if (request.AtRenewal || request.RenewsTier != 0) && (!request.AtRenewal || request.Tier == 0 || request.RenewsTier == request.Tier) {
 		return fmt.Errorf("%w: a change from the next renewal names a tier and the one that renews now", ErrComputeCheckoutArgs)
 	}
+	// any of the three, since a plan may still renew as one that the settings sell no more
 	if request.RenewsTier != 0 && request.RenewsTier.String() == "" {
 		return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
 	}
@@ -327,7 +328,7 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 }
 
 // Whether networkId holds no unreversed paid lot: its next purchase is its first (§9.11's 3-D Secure rule). A network
-// whose only lots were charged back buys as a first purchase again.
+// whose only lots were refunded or charged back buys as a first purchase again.
 func computeFirstPurchase(env operator.Env, ctx context.Context, networkId operator.Id) (bool, error) {
 	db, err := env.Db()
 	if err != nil {

@@ -4377,8 +4377,9 @@ Hints (§10.6's duties):
 H3 pending        pending to the writers, the statement's signer first, at each holder change, every
                   PendingHintInterval while the gate is closed; in the directory group to the signer and the
                   config writers only (D-KEYS-23)
-wrap-pending      a holder that finds no delivery to a key it holds asks for one; gkm hints the writers, at most
-                  once a LateAskInterval for one recipient (6.2.4's Late delivery)
+wrap-pending      a holder that finds no delivery to a key it holds asks for one; gkm hints the writers and the
+                  device that let the holder in, at most once a LateAskInterval for one recipient (6.2.4's Late
+                  delivery)
 ```
 
 #### 6.2.4 The flows as state machines

@@ -148,8 +148,11 @@ type Subprotocol struct {
 	// whether connect is renewing a session with a peer: connect's outside internal tests (rpc_session_proof.go)
 	sessionRenewing subprotocolSessionRenewingFunction
 	send            subprotocolSendFunction
-	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
+	// asks for a new contract with a silent peer (stream_keepalive.go, rpc_contract_ack.go): the client's RenewContract
+	// outside internal tests
 	renewContract func(peerId connect.Id) bool
+	// when rpc_contract_ack.go last asked for one with each peer
+	contractAsks contractAsks
 	// subscribes to connect's word that an established session may have moved to a new epoch, and ends this dispatcher's
 	// own subscription (stream_session.go)
 	subscribeMoved      func(moved func()) (remove func())
@@ -395,14 +398,15 @@ func (self *Subprotocol) peerLaneOpts(destinationId connect.Id) []any {
 	return []any{connect.ForceStream()}
 }
 
-// The send option a reply rides: the request's own lane and encryption session, as connect's reply rule has it
+// The send option a reply to peerId rides: the request's own lane and encryption session, as connect's reply rule has it
 // (connect/CODESTYLE.md, routing keys), on a contract that is no companion, since a same-network reply rides the
-// reach rules like any other send (plan-ACL-network-reply-contracts). The stream lane stays only while
-// EnablePeerP2p and the network's direct_links are on: off, a sidecar asks for no stream (D-PROTO-10), so a forcing peer
-// moves only its own sends.
-func (self *Subprotocol) replyLane(transferKey connect.TransferKey) connect.TransferKey {
+// reach rules like any other send (plan-ACL-network-reply-contracts). The stream lane stays only where a send of this
+// side's own to the peer takes it (peerLaneOpts): whoever this side has not verified, or reaches over the relay alone, may
+// ask on that lane, and an answer there would show it this device's address (D-PROTO-10). So a forcing peer moves only its
+// own sends. An answer of several envelopes takes its lane once, since its chunks are put together in order.
+func (self *Subprotocol) replyLane(peerId connect.Id, transferKey connect.TransferKey) connect.TransferKey {
 	transferKey.CompanionContract = false
-	if !self.settings.EnablePeerP2p || !self.directLinksOn() {
+	if transferKey.ForceStream && len(self.peerLaneOpts(peerId)) == 0 {
 		transferKey.ForceStream = false
 	}
 	return transferKey

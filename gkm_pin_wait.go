@@ -4,8 +4,9 @@
 // rotation another device runs. That device is a moment behind, and nothing is wrong with the key.
 //
 //	who     the calls that a person's, an agent's or a run's act makes: CurrentRepoKey, RepoKey, EnsureWritable,
-//	        DropKey, Rotate and RotateRepo. What a hint runs (SyncRepo, RunPending, DeliverLate) never waits here: the
-//	        next hint, sync or call takes it up
+//	        DropKey, Rotate and RotateRepo. What a hint runs (SyncRepo, RunPending, DeliverLate) never waits here: a
+//	        sync runs again once this client was given a state that reached the pin (followAheadPin), and the next hint,
+//	        sync or call takes up the rest
 //	wait    the log is asked for the pin (GkmGroupClientArgs.AwaitPin) and the flow runs again from its start once this
 //	        client was given a state that reached it, so nothing is judged below its pin, and no pin moves. No group's
 //	        lock is held while it waits
@@ -137,5 +138,37 @@ func (self *GkmGroupClient) awaitPin(ctx context.Context, n uint64) error {
 		case <-waitCtx.Done():
 			return context.Cause(waitCtx)
 		}
+	}
+}
+
+// After a sync of repoId, begun with this device's log at entry began, that ended with err: one that ended at an entry this
+// device had yet to read (§10.9's judged row, "one above my tip waits until I reach it") runs again by itself once
+// AuthAdvanced brings a state that reaches it. A rotation's commit hint often comes a moment ahead of the entry it was
+// made at, and no hint comes again for it, so the device would hold the older key until the hourly resync. A sync begun
+// at or past the entry isn't run again: it waits for something else. Without hints attached the caller's own syncs ask
+// again, as for followUnplaced.
+func (self *GkmGroupClient) followAheadPin(repoId Id, began uint64, err error) {
+	var ahead *gkmPinAheadError
+	if !errors.As(err, &ahead) || ahead.pin <= began {
+		return
+	}
+	self.stateLock.Lock()
+	ctx := self.hintsCtx
+	// the state may have come while the sync ran at the one before it
+	reached := self.state != nil && ahead.pin <= self.state.Pin().GetVersion()
+	if ctx != nil && !reached {
+		self.repoIdAheadPins[repoId] = ahead.pin
+	}
+	self.stateLock.Unlock()
+	if reached {
+		self.syncReached(ctx, repoId)
+	}
+}
+
+// Syncs a repo whose last sync ended at an entry that this device has read since. Never blocks; nothing without hints
+// attached, ctx being AttachHints'.
+func (self *GkmGroupClient) syncReached(ctx context.Context, repoId Id) {
+	if ctx != nil {
+		self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("sync at a reached entry", self.SyncRepo(ctx, repoId)) })
 	}
 }

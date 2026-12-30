@@ -29,6 +29,8 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			*field = "synthetic"
 		case *EvsQueueWaits:
 			*field = EvsQueueWaitsFull
+		case *StorageJoinPageStage:
+			*field = StorageJoinPageAsk
 		case *bool:
 			*field = true
 		case *int:
@@ -37,15 +39,13 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			*field = 1
 		case *time.Time:
 			*field = time.UnixMilli(1)
-		case **QuotaPlanEnd:
-			*field = &QuotaPlanEnd{State: "synthetic"}
-		case *StorageJoinPageStage:
-			*field = "synthetic"
 		case *Id:
 			*field = NewId()
 		case **Id:
 			id := NewId()
 			*field = &id
+		case **QuotaPlanEnd:
+			*field = &QuotaPlanEnd{State: QuotaPlanEndStateHeld}
 		default:
 			t.Fatalf("%s has a type this test doesn't fill", fields.Type().Field(i).Name)
 		}

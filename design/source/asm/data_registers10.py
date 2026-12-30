@@ -664,7 +664,7 @@ D['D-TEAM-3'] = ("Seven built-in roles beside a team's own, compiled into the po
 assert Q['Q-TEAM-2'][1].startswith('(a) no'), 'Q-TEAM-2 row moved'
 Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 934: yes, a personal network converts in place.")
 assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
-Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Community and Pro local. Hosted storage costs 0.05 credits per logical GB-month, charged hourly.")
+Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Community and Pro local; 10 GB hosted with Pro or a Team seat, then credits.")
 # The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 934 supersedes.
 assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
 Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 934), beside members' "

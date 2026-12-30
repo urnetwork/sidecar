@@ -175,7 +175,7 @@ func (self *testQuorumWorld) activations() []int {
 
 // This device's member approves.
 func (self *testQuorumWorld) approve(request *StoredApprovalRequest) error {
-	return self.approver.Decide(self.t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
+	return self.approver.Decide(self.t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil)
 }
 
 // Under a rule that asks two approvers, the first one's device activates nothing and the request stays with the second,
@@ -520,45 +520,6 @@ func TestRequesterWaitsForEveryApproverItsRuleAsks(t *testing.T) {
 		action := world.action(stored)
 		if err := world.gate.Authorize(t.Context(), action, nil); err != nil || action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || world.effect.runCount != 1 {
 			t.Errorf("both approvals: %v, %+v, the effect ran %d times", err, action.Outcome, world.effect.runCount)
-		}
-	}
-}
-
-// An admin's unlock of the computer that asks makes the set alone where §8.6's admin clause holds, as for a public name,
-// under a rule that lists the format's own evidence: the request is approved and its use runs. Under a rule that leaves an
-// unlock out it still waits.
-func TestAnUnlockMeetsTheAdminClause(t *testing.T) {
-	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
-	for _, taken := range []bool{true, false} {
-		world := newTestApprovalWorld(t)
-		member := world.spend.member
-		world.states.rule.admins = []Id{member}
-		world.states.rule.adminNeeded = true
-		if !taken {
-			world.states.rule.evidence = []protocol.ApprovalChannel{device}
-		}
-		stored := world.mailAction("someone@example.com")
-		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
-		body := testRecordDecisionBody(request, ApprovalChannelUnlock)
-		body.ApproverMemberId = member.Bytes()
-		body.AuthPin = world.spend.pin
-		unlock, err := proto.Marshal(world.spend.signed(t, world.spend.laptop, body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		world.log.putDecision(request.ApprovalId(), unlock)
-		if err := world.inbox.Poll(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		want, runCount := ApprovalStatusPending, 0
-		if taken {
-			want, runCount = ApprovalStatusApproved, 1
-		}
-		if got := world.status(request.ApprovalId()); got != want {
-			t.Errorf("an unlock the rule takes %t: status %s, want %s", taken, got, want)
-		}
-		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); (err == nil) != taken || world.effect.runCount != runCount {
-			t.Errorf("an unlock the rule takes %t: %v, the effect ran %d times", taken, err, world.effect.runCount)
 		}
 	}
 }

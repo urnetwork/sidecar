@@ -317,31 +317,28 @@ func TestProgramImportRoomRefusesAnotherPackage(t *testing.T) {
 			publisher.addresses = append(publisher.addresses, netip.MustParseAddr("169.254.169.254"))
 		},
 	} {
-		t.Log(name)
-		{
-			world := newImportRoomsTestWorld(t)
-			change(world.publisher)
-			world.start(1)
-			guest := world.guest()
-			_, err := world.setup(guest)
-			if !errors.Is(err, ErrProgramImportPackage) || strings.Contains(err.Error(), "said") {
-				t.Fatal(err)
+		world := newImportRoomsTestWorld(t)
+		change(world.publisher)
+		world.start(1)
+		guest := world.guest()
+		_, err := world.setup(guest)
+		if !errors.Is(err, ErrProgramImportPackage) || strings.Contains(err.Error(), "said") {
+			t.Fatal(name+":", err)
+		}
+		if code, why := importSetupFailure(&ProgramImportReference{Fields: &protocol.ImportFields{Harness: "claude"}}, "setup", err); code != "setup" ||
+			why != "Claude Code could not be downloaded, or was not the version this release names." {
+			t.Error(name+":", code, why)
+		}
+		if len(world.setups) != 0 || len(world.refusedHolding) != 0 || len(world.scratchFiles()) != 0 || 1 < len(world.publisher.asked()) {
+			t.Error(name+":", len(world.setups), world.refusedHolding, world.scratchFiles(), world.publisher.asked())
+		}
+		if strings.Contains(name, "a private") || strings.Contains(name, "among") || strings.Contains(name, "no address") {
+			if asked := world.publisher.asked(); len(asked) != 0 {
+				t.Error(name+": it was dialed", asked)
 			}
-			if code, why := importSetupFailure(&ProgramImportReference{Fields: &protocol.ImportFields{Harness: "claude"}}, "setup", err); code != "setup" ||
-				why != "Claude Code could not be downloaded, or was not the version this release names." {
-				t.Error(code, why)
-			}
-			if len(world.setups) != 0 || len(world.scratchFiles()) != 0 || 1 < len(world.publisher.asked()) {
-				t.Error(len(world.setups), world.scratchFiles(), world.publisher.asked())
-			}
-			if strings.Contains(name, "a private") || strings.Contains(name, "among") || strings.Contains(name, "no address") {
-				if asked := world.publisher.asked(); len(asked) != 0 {
-					t.Error("it was dialed", asked)
-				}
-			}
-			if err := world.install(guest); !errors.Is(err, ErrProgramImportChanged) || world.agents != 0 {
-				t.Error("it was installed", err)
-			}
+		}
+		if err := world.install(guest); !errors.Is(err, ErrProgramImportChanged) || world.agents != 0 {
+			t.Error(name+": it was installed", err)
 		}
 	}
 }
@@ -353,20 +350,17 @@ func TestProgramImportRoomRefusesAPackageOfLinks(t *testing.T) {
 		"no program": {{Name: "package/package.json", Mode: 0o644}},
 		"a way out":  {{Name: "package/claude", Mode: 0o755}, {Name: "package/../../../bin/claude", Mode: 0o755}},
 	} {
-		t.Log(name)
-		{
-			world := newImportRoomsTestWorld(t)
-			world.publisher.publish(entries)
-			guest := world.guest()
-			if _, err := world.setup(guest); err != nil {
-				t.Fatal(err)
-			}
-			if err := world.install(guest); !errors.Is(err, ErrProgramImportPackage) {
-				t.Fatal(err)
-			}
-			if slices.ContainsFunc(world.ran, func(ran string) bool { return strings.Contains(ran, "ur install") }) || len(world.scratchFiles()) != 0 {
-				t.Error("it went on", world.ran, world.scratchFiles())
-			}
+		world := newImportRoomsTestWorld(t)
+		world.publisher.publish(entries)
+		guest := world.guest()
+		if _, err := world.setup(guest); err != nil {
+			t.Fatal(name+":", err)
+		}
+		if err := world.install(guest); !errors.Is(err, ErrProgramImportPackage) {
+			t.Fatal(name+":", err)
+		}
+		if slices.ContainsFunc(world.ran, func(ran string) bool { return strings.Contains(ran, "ur install") }) || len(world.refusedHolding) != 0 || len(world.scratchFiles()) != 0 {
+			t.Error(name+": it went on", world.ran, world.refusedHolding, world.scratchFiles())
 		}
 	}
 }

@@ -636,7 +636,7 @@ func (self *urHarnessPromptRun) ask(ctx context.Context) {
 		// a copy: what it waits on is its own, beside this run's calls
 		cli := *self.cli
 		go func() {
-			where, err := urApproveInPlace(ctx, &cli, id)
+			where, err := urApproveInPlace(ctx, &cli, id, nil)
 			self.approved <- urHarnessApproved{id: id, where: where, err: err}
 		}()
 	}

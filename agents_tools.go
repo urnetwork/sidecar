@@ -168,7 +168,7 @@ var (
 	ErrAgentToolRegisterOther = errors.New("agents: your agent's name is fixed for this session: agent_register answers it")
 	// A tainted run's send that is outward (§7.8's kind 24), which this build does not file yet: nothing was written.
 	ErrAgentSendOutward = errors.New("agents: this send leaves your member's own agents from a run that read untrusted content, " +
-		"an outward action (kind 24) this build does not file yet; ask your person to send it")
+		"an outward action this build does not file yet; ask your person to send it")
 	// A message other people's agents would read holds a match of the redaction patterns their person has not kept, or a
 	// value on that person's redaction list, or the list cannot be asked: nothing was written.
 	ErrAgentMessageSecret = errors.New("agents: this message is for agents of other people, and it holds something your person's " +
@@ -2265,7 +2265,7 @@ func (self *AgentsHarnessSkill) registerArgs(registration *HarnessAgentRegistrat
 	return client, &AgentRegisterArgs{
 		Name: registration.Name, Task: registration.firstWords, Harness: AgentCardFieldText(self.harness, client.settings),
 		Model: AgentCardFieldText(registration.Model, client.settings), Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, FileStatement: registration.fileStatement,
+		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, TakeName: registration.takeName, FileStatement: registration.fileStatement,
 	}, nil
 }
 

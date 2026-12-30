@@ -126,6 +126,8 @@ type testOutcome struct {
 	late bool
 	// Waits for the run's end, or for testModels.release, before it answers.
 	hold bool
+	// A file the model leaves beside its answer, by this name and with it as the content, "" for none.
+	leaves string
 }
 
 // A model by script: every run asks its limit for two calls and answers as play says.
@@ -269,6 +271,9 @@ func (self *testModels) RunHarnessTrial(ctx context.Context, args *sidecar.Harne
 	result.Files = maps.Clone(args.Files)
 	if outcome.passed {
 		result.Files = set.Task(task).Answer()
+	}
+	if outcome.leaves != "" {
+		result.Files[outcome.leaves] = []byte(outcome.leaves)
 	}
 	return result, nil
 }
@@ -668,6 +673,94 @@ func TestTuningStopsAndGoesOn(t *testing.T) {
 	}
 	if len(world.store.state.files) != 0 {
 		t.Fatalf("%d files after it was forgotten", len(world.store.state.files))
+	}
+}
+
+// TUNE-7. A tuning that ends after each run it judged, in turns by the person's stop and by a crash, judges every run once:
+// what was under way is all that is played again, and the end is the same as without a stop.
+func TestTuningStopsAfterEachRun(t *testing.T) {
+	var world *testWorld
+	judged, free := map[string]int{}, true
+	world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+		world.models.stateLock.Lock()
+		defer world.models.stateLock.Unlock()
+		// one run of each start is answered, and the others are under way when it ends
+		held := !free
+		if free {
+			free = false
+			judged[arm.String()+" "+task]++
+		}
+		outcome := testMediumIsBetter(arm, task, number)
+		outcome.hold = held
+		return outcome
+	})
+	view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 1000 * 1_000_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, spent := view.Id, uint64(0)
+	for runs := 1; ; runs++ {
+		for {
+			_, changed := world.tuner.Changes()
+			if view, err = world.tuner.Show(id); err != nil {
+				t.Fatal(err)
+			}
+			if view.State != StateRunning || view.Runs == runs {
+				break
+			}
+			select {
+			case <-changed:
+			case <-time.After(time.Minute):
+				t.Fatalf("run %d isn't judged: %+v", runs, view)
+			}
+		}
+		if view.Runs == 288 {
+			break
+		}
+		if view.State != StateRunning || view.Runs != runs {
+			t.Fatalf("after %d runs %+v", runs, view)
+		}
+		crashed := newTestStore()
+		world.store.state.stateLock.Lock()
+		crashed.state.files = maps.Clone(world.store.state.files)
+		world.store.state.stateLock.Unlock()
+		pause := PauseStopped
+		if view, err = world.tuner.Stop(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		if runs%2 == 0 {
+			pause, world.store = PauseRestarted, crashed
+			world.tuner.Close()
+			world.open()
+			if view, err = world.tuner.Show(id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if view.State != StatePaused || view.Pause != pause || view.Runs != runs || view.SpentNanoUsd <= spent {
+			t.Fatalf("ended after %d runs at %d spent: %+v", runs, spent, view)
+		}
+		spent = view.SpentNanoUsd
+		world.models.stateLock.Lock()
+		free = true
+		world.models.stateLock.Unlock()
+		if _, err := world.tuner.Go(t.Context(), id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := world.stands(id)
+	if done.State != StateDone || done.Result.Verdict != paired.Better || done.Result.Tuned.Effort != sidecar.InferEffortMedium || done.Result.Rounds != 3 || done.Runs != 288 || done.Tries <= done.Runs {
+		t.Fatalf("%+v, %+v", done, done.Result)
+	}
+	count := 0
+	for place, times := range judged {
+		count += times
+		// a choosing task is played once on a side, and a judging one in each of the three rounds
+		if want := map[bool]int{true: 1, false: 3}[strings.HasSuffix(place, "-1")]; times != want {
+			t.Errorf("%s was judged %d times, not %d", place, times, want)
+		}
+	}
+	if count != done.Runs {
+		t.Errorf("%d runs were paid to their end for %d in the result", count, done.Runs)
 	}
 }
 

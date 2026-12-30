@@ -222,6 +222,23 @@ func urTunedLine(row *sidecar.HarnessTunedView) string {
 	return sidecar.HarnessSanitizeLine(line)
 }
 
+// The one time that ur says that a person's own settings for a model ended (§55.6), "" for none.
+func urTunedEndText(end *sidecar.HarnessTunedEnd) string {
+	if end == nil {
+		return ""
+	}
+	text := ""
+	switch end.Stale {
+	case sidecar.HarnessTunedStaleDevice:
+		text = "Your settings for " + end.Model + " were last changed on a device that can no longer change them. The release's settings are used."
+	case sidecar.HarnessTunedStaleOther:
+		text = "Your settings for " + end.Model + " were last changed by something other than your devices. The release's settings are used."
+	default:
+		text = "Your settings for " + end.Model + " no longer fit this version. The release's settings are used again. Tune again: ur tune " + end.Model
+	}
+	return sidecar.HarnessSanitizeLine(text)
+}
+
 // The estimate, the question and the start.
 func runUrTuneStart(ctx context.Context, cli *urCli, params *tuning.Params, onlyEstimate bool, asJson bool) error {
 	view := &tuning.EstimateView{}

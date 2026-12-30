@@ -583,8 +583,8 @@ func TestSessionOfflineCommunityHolder(t *testing.T) {
 	}
 	defer other.release()
 	writer.holder.goAway()
-	if err := other.work(t.Context()); err != nil || !other.live() {
-		t.Fatal("a lease that isn't the person's own waited for the store", err)
+	if err := other.work(t.Context()); err != nil || !other.verify(t.Context()) || !other.live() {
+		t.Fatal("a lease that isn't the person's own waited for the store, or ended with its holder away", err)
 	}
 	if err := own.work(t.Context()); err != nil || !own.open() || own.live() {
 		t.Fatal("the person's own session stopped", err)
@@ -642,6 +642,52 @@ func newTestOfflineAgentOn(t *testing.T, args *HarnessArgs, tools map[string]*Ha
 	return session, world, agent
 }
 
+// A skill whose registration of an agent fails with err.
+type testUnregisteredSkill struct {
+	HarnessSkill
+	err error
+}
+
+// Registers nobody.
+func (self *testUnregisteredSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
+	return "", self.err
+}
+
+// The first claim of the person's own session may wait for the store, its agent's card may not: the start says that the store is
+// silent and names no request. A holder that is away and a refusal keep their own words.
+func TestAgentStartsOnlyOnceTheStoreAnswers(t *testing.T) {
+	silent := fmt.Errorf("evs %s: %w", "POST /evs/v1/repos/{repo_id}/read", storeTransportFailure{error: errTestNoRoute})
+	away := &EvsHolderOfflineError{}
+	refused := &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}
+	for _, test := range []struct {
+		name string
+		err  error
+		// what the person reads, empty for err's own words
+		want string
+	}{
+		{name: "silent", err: silent, want: errSessionStartUnanswered.Error()},
+		{name: "the holder is away", err: away},
+		{name: "refused", err: refused},
+	} {
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		world.harness.skill = &testUnregisteredSkill{HarnessSkill: world.skill, err: test.err}
+		agent, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "sam", Model: harnessTestModel})
+		if agent != nil || !errors.Is(err, test.err) {
+			t.Fatalf("%s: the start ended with %v, %v", test.name, agent, err)
+		}
+		want := test.want
+		if want == "" {
+			want = test.err.Error()
+		}
+		if err.Error() != want || errors.Is(err, ErrSessionClaimUnavailable) != (test.want != "") {
+			t.Fatalf("%s: the start says %q, want %q", test.name, err, want)
+		}
+		if len(world.harness.Agents()) != 0 {
+			t.Fatalf("%s: an agent stands that did not start", test.name)
+		}
+	}
+}
+
 // Turns of an open agent: silence lets them run, an answer that isn't the claim stops them with its reason and leaves the agent open.
 func TestSessionTurnsWithoutTheStore(t *testing.T) {
 	session, world, agent := newTestOfflineAgent(t, nil, nil)
@@ -679,6 +725,28 @@ func TestSessionTurnsWithoutTheStore(t *testing.T) {
 	}
 	if len(agent.harness.Agents()) != 1 {
 		t.Fatal("the agent was closed")
+	}
+}
+
+// A turn that the person stops while the store is away says nothing of the session's claim: the session goes on without its proof.
+func TestSessionStoppedOffline(t *testing.T) {
+	session, world, agent := newTestOfflineAgent(t, nil, nil)
+	log := harnessCollect(t, agent)
+	session.link.set(testLinkFails(errTestNoRoute))
+	call := harnessTextCall("Here.")
+	call.release = make(chan struct{})
+	world.router.script(call)
+	harnessPromptIdle(t, agent, "Hello.")
+	harnessAwait(t, "the model's call", world.router.called)
+	if agent.lease.live() || !agent.lease.open() {
+		t.Fatal("the session isn't open offline, so this tests nothing")
+	}
+	agent.Abort()
+	events := log.until(t, HarnessEventAgentSettled)
+	var shown string
+	events[len(events)-1].Decode("errorMessage", &shown)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopAborted || shown != "" {
+		t.Fatalf("the stopped turn ended %q and says %q", reason, shown)
 	}
 }
 

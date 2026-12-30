@@ -7,11 +7,14 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -26,7 +29,7 @@ type testRemovedDevice struct {
 	refusals   *MonitorValue[int]
 	// how often the log was asked for with the refused credential
 	asked *MonitorValue[int]
-	// the entry the refusal carries, nil for a refusal that says nothing more
+	// the entry the refusal carries, nil, or a nil answer, for a refusal that says nothing more
 	entry func() []byte
 }
 
@@ -57,7 +60,9 @@ func newTestRemovedDevice(t *testing.T) *testRemovedDevice {
 		self.asked.Update(func(count int) int { return count + 1 })
 		refusal := map[string]any{"error": "Not authorized."}
 		if self.entry != nil {
-			refusal["code"], refusal["revocation"] = "sidecar_revoked", self.entry()
+			if entry := self.entry(); entry != nil {
+				refusal["code"], refusal["revocation"] = "sidecar_revoked", entry
+			}
 		}
 		answer, err := json.Marshal(refusal)
 		if err != nil {
@@ -115,6 +120,7 @@ func TestARefusedDeviceLearnsItsSignedRemoval(t *testing.T) {
 // the device asks again until one does. It alarms of nothing on the way.
 func TestARefusedDeviceLearnsARemovalSignedAfterIt(t *testing.T) {
 	removed := newTestRemovedDevice(t)
+	removed.sidecar.settings.TokenRefreshSettings.RemovalCheckRetryInterval = time.Millisecond
 	var signed atomic.Pointer[[]byte]
 	removed.entry = func() []byte {
 		if entry := signed.Load(); entry != nil {
@@ -123,7 +129,8 @@ func TestARefusedDeviceLearnsARemovalSignedAfterIt(t *testing.T) {
 		return nil
 	}
 	removed.refuse(t)
-	removed.awaitAsked(0)
+	// asked again, though nothing is signed yet
+	removed.awaitAsked(1)
 	awaitSidecarStatus(t, removed.sidecar, func(status SidecarStatus) bool {
 		return status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonParentLost
 	})
@@ -238,34 +245,96 @@ func TestARefusalWithNoRemovalStaysARefusal(t *testing.T) {
 	}
 }
 
+// A clock on which every wait is over at once. It keeps how long each was to be.
+type testRemovalWaitClock struct {
+	*identityTestClock
+	waits chan time.Duration
+}
+
+// Keeps timeout, and ends the wait.
+func (self *testRemovalWaitClock) After(timeout time.Duration) <-chan time.Time {
+	over := make(chan time.Time, 1)
+	self.waits <- timeout
+	over <- self.Now()
+	return over
+}
+
+// An authority that holds no removal and is given none.
+type testNoRemovalAuthority struct {
+	*testActAuthority
+}
+
+// None is signed.
+func (self *testNoRemovalAuthority) Removed(sidecarId Id) bool { return false }
+
+// Takes none: no entry comes with a refusal here.
+func (self *testNoRemovalAuthority) TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error {
+	return ErrConfigRemovalNoState
+}
+
+// While api refuses the credential and names no removal, each wait before the next question is twice the one before: the
+// questions reach as far as the check's time, and every device refused at once doesn't ask each second of it.
+func TestARefusedDeviceWaitsLongerWhileNoRemovalIsNamed(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	sidecar.ctx = t.Context()
+	clock := &testRemovalWaitClock{identityTestClock: newIdentityTestClock(), waits: make(chan time.Duration, 8)}
+	sidecar.clock = clock
+	asked := atomic.Int64{}
+	api, err := newSidecarApi(sidecar.settings, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if asked.Add(1) <= 4 {
+			return syntheticResponse(request, http.StatusUnauthorized, `{"error":"Not authorized."}`, nil), nil
+		}
+		// nothing is left to ask
+		return syntheticResponse(request, http.StatusNotFound, "", nil), nil
+	}}, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.sidecarApi = api
+	t.Cleanup(sidecar.InstallAuthority(&testNoRemovalAuthority{testActAuthority: newTestActAuthority()}))
+	ended := sidecar.checkRemoval(sidecar.lifecycleGeneration(), testByJwt)
+	if ended == nil {
+		t.Fatal("api was not asked")
+	}
+	<-ended
+	close(clock.waits)
+	waits := []time.Duration{}
+	for wait := range clock.waits {
+		waits = append(waits, wait)
+	}
+	first := sidecar.settings.TokenRefreshSettings.RemovalCheckRetryInterval
+	if want := []time.Duration{first, 2 * first, 4 * first, 8 * first}; !slices.Equal(waits, want) {
+		t.Errorf("%d questions, with the waits %v between them, want %v", asked.Load(), waits, want)
+	}
+}
+
 // A network whose log a device's own store holds: api has no entry of it, so a refused device asks it nothing, whether the
 // store in use is known from this start or only from the record of the one before. It is gone like any refused device.
 func TestARefusedDeviceAsksApiForNoLogOfALocalStore(t *testing.T) {
 	for _, local := range []bool{false, true} {
-		removed := newTestRemovedDevice(t)
-		if local {
-			holderId := removed.net.owner.sidecarId
-			if err := removed.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
-				record.LastMode, record.StoreInUse = string(StorageModeNetwork), &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
 		for _, tracked := range []bool{false, true} {
+			removed := newTestRemovedDevice(t)
+			if local {
+				holderId := removed.net.owner.sidecarId
+				if err := removed.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+					record.LastMode, record.StoreInUse = string(StorageModeNetwork), &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tracked {
 				removed.sidecar.RefreshCurrentStore()
 			}
-			before, _ := removed.asked.Get()
 			ended := removed.sidecar.checkRemoval(removed.sidecar.lifecycleGeneration(), testByJwt)
 			if local != (ended == nil) {
 				t.Errorf("a local store %v, tracked %v: api asked %v", local, tracked, ended != nil)
 			}
 			if ended != nil {
 				// one question is enough: a removal may be signed yet, so the check goes on
-				removed.awaitAsked(before)
+				removed.awaitAsked(0)
 			}
-			if count, _ := removed.asked.Get(); local != (count == before) {
-				t.Errorf("a local store %v, tracked %v: api was asked for the log %d times", local, tracked, count-before)
+			if count, _ := removed.asked.Get(); local && count != 0 {
+				t.Errorf("a local store, tracked %v: api was asked for the log %d times", tracked, count)
 			}
 		}
 	}

@@ -190,6 +190,58 @@ func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 	}
 }
 
+// DESIGN-UI.md ST1 and ST13: ur storage status says what the plan offers to move, as the apps' bar does, on the device
+// that holds the store and on an Owner's, and never beside a move that waits.
+func TestUrStorageStatusSaysThePlansOffer(t *testing.T) {
+	offer := func(change func(*sidecar.DaemonStorageReply)) string {
+		reply := &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
+			Mode: "island", Holder: "nas", HolderThis: true, StoreBytes: 41 << 30, CanMoveToHosted: true,
+		}}
+		change(reply)
+		return strings.Join(urStorageOfferLines(reply), "\n")
+	}
+	here := "offer:      Your hosted storage is ready. Move 41 GiB from this device (nas): ur storage migrate"
+	if said := offer(func(*sidecar.DaemonStorageReply) {}); said != here {
+		t.Errorf("on the device that holds the store: %q, want %q", said, here)
+	}
+	if said := offer(func(reply *sidecar.DaemonStorageReply) {
+		reply.Storage.Migrations, reply.Storage.Migration = 1, string(sidecar.SidecarMigrationDone)
+	}); said != here {
+		t.Errorf("beside folders that an earlier move left out: %q, want %q", said, here)
+	}
+	there := "offer:      Your hosted storage is ready. Move 41 GiB from nas: ur storage migrate"
+	if said := offer(func(reply *sidecar.DaemonStorageReply) {
+		reply.Storage.Mode, reply.Storage.HolderThis, reply.OwnerDevice = "network", false, true
+	}); said != there {
+		t.Errorf("on another device of an Owner's: %q, want %q", said, there)
+	}
+	for what, change := range map[string]func(*sidecar.DaemonStorageReply){
+		"the plan offers none":       func(reply *sidecar.DaemonStorageReply) { reply.Storage.CanMoveToHosted = false },
+		"nothing is stored":          func(reply *sidecar.DaemonStorageReply) { reply.Storage.StoreBytes = 0 },
+		"the holder has no name yet": func(reply *sidecar.DaemonStorageReply) { reply.Storage.Holder = "" },
+		"another device, no Owner's": func(reply *sidecar.DaemonStorageReply) { reply.Storage.HolderThis = false },
+		"a move waits for the person": func(reply *sidecar.DaemonStorageReply) {
+			reply.Storage.Migrations, reply.Storage.Migration = 1, "pending"
+		},
+		"no state": func(reply *sidecar.DaemonStorageReply) { reply.Storage = nil },
+	} {
+		if said := offer(change); said != "" {
+			t.Errorf("%s: %q", what, said)
+		}
+	}
+	// and the command prints it
+	storage := &testUrStorage{reply: testUrStorageIsland()}
+	storage.reply.Storage.CanMoveToHosted = true
+	daemon := startTestStorageDaemon(t, storage)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "status"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if want := "offer:      Your hosted storage is ready. Move 3 MiB from this device (desk): ur storage migrate\n"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("status: %q lacks %q", stdout.String(), want)
+	}
+}
+
 // FS-141's CLI part: ur storage status prints the state Status holds, field for field: the network store's holder
 // by name and its reachability, its bytes and cap, this device's cache and its cap, the queue in the app's words for
 // sync, full in its words for full, and the migrations waiting with their bytes; hosted reads Pro's and Team's line.

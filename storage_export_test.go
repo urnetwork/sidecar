@@ -774,7 +774,8 @@ func TestStorageExportRefusesALogThatDoesNotReplay(t *testing.T) {
 	}
 }
 
-// A store with no log has no export, and a Sidecar that holds no store fails closed.
+// A store with no log has no export, and a Sidecar with no identity to sign one fails closed; so does one that holds no
+// store (TestStorageExportOfNoHeldStore).
 func TestStorageExportFailsClosed(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	backend := newStorageExportTestBackend(t, clock, nil)

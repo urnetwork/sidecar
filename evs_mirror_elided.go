@@ -77,7 +77,7 @@ func (self *evsMirrorRun) noteElided(refId Id, statement *EvsVerifiedStatement, 
 
 // Names each slot the push introduced that no version it holds names as its withheld versions'.
 func nameElidedSlots(names map[string]*evsMirrorNamed, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) {
-	paths := evsElidedPaths(statement.Statement, checked.Changes)
+	paths := evsElidedPaths(statement.Statement, statement.Version, checked.Changes)
 	if len(paths) == 0 {
 		return
 	}

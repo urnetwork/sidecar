@@ -805,8 +805,8 @@ func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
 	}
 }
 
-// Whether this device explicitly enabled mail, and it is on for the network. Only such a device may fetch proof
-// transcripts.
+// Whether this device itself turned mail on, and it is on for the network. It counts for receiving (chosenToReceive), and
+// for the sending of ur's daemon (smtpSendsHere).
 func (self *MailClient) smtpEnabledLocally() bool {
 	self.loadEnabled()
 	self.stateLock.Lock()

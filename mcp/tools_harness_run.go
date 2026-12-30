@@ -250,7 +250,7 @@ var (
 	errMcpHarnessTooDeep = NewMcpError(McpCodeRefused,
 		"the subagent depth limit (Harness.SubagentDepthMax) is reached: a subagent's own subagents nest no deeper", false)
 	errMcpHarnessModelRefused = NewMcpError(McpCodeRefused,
-		"the network can't use this model for this run (a floor, the provider list, your person's allow, a limited_use run, or no grant reaches it): name another, or ask your person", false)
+		"the network can't use this model for this run (a floor, the provider list, your person's allowed models or privacy tiers, a limited_use run, or no grant reaches it): name another, or ask your person", false)
 	errMcpHarnessLimitedModel = NewMcpError(McpCodeRefused,
 		"service_model: this session's run read a connected service whose data only some models may read, and this is none of them. "+
 			"Nothing was started: name a local model, or one your network's policy lists for limited use, your person's own key of a company it lists among them", false)

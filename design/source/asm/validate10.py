@@ -52,10 +52,13 @@ def owning_section(code):
 wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section(k.split('-')[1]) not in v[0].split(':')[0]]
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
-# Only actual definitions in the two companion documents resolve their own identifiers.
+# Only actual definitions in the three companion documents resolve their own identifiers.
+# A D-UI- row carries who took it and when in its first cell: "| D-UI-62 (taken 2026-12-23, UI-115) |".
 companion_ids = set(re.findall(r'^\| (Q-UI-\d+(?= \|)|D-UI-\d+)\b', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
 compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
 companion_ids.update(re.findall(r'^\*\*(D-[A-Z]+-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+names_doc = (design.parent.parent / 'DESIGN-NAMES.md').read_text()
+companion_ids.update(re.findall(r'^\| (Q-NAME-\d+) \|', names_doc, re.M))
 program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
@@ -365,13 +368,15 @@ for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral en
         match = re.match(r'^(?:- )?\*\*(Q-[A-Z]+-\d+)\b.*\*(?:Answer|Decided)', line)
         if not match:
             match = re.match(r'^\| (Q-UI-\d+) \|.*\*\*(?:Decided|Answered)', line)
-        if not match and source == 'DESIGN-COMPUTE.md':
-            # its Appendix B keeps the answer of a question whose section was taken out
-            match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §\d+ \|.*\| \([a-z]\), decided by the owner \(CO-\d+\)', line)
         if not match:
             match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
         if match:
             companion_answers[match[1]] = source
+        # A question whose section left DESIGN-COMPUTE.md keeps its answer in Appendix B's row, which names the
+        # owner's statement that decided it (Q-GPLAN-1: CO-109). It settles the question for that statement alone.
+        match = re.match(r'^\| (Q-[A-Z]+-\d+) \| §[^|]*\|[^|]*\| \([a-z]\), decided by the owner \((CO-\d+)\)', line)
+        if match and source == 'DESIGN-COMPUTE.md':
+            companion_refs.add((match[2], match[1]))
         # Q-OB references are to the onboarding review. Verify the attribution against the
         # very same owner statement, without treating a quotation as a local question.
         statement = re.match(r'^(?:\| |> )((?:CO|UI)-\d+)\b', line)

@@ -122,6 +122,8 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` ef01bc915d5aec511c4f292d40111942c16c37c698356f597866d4a3919e2b90: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
 - `local-strong` 42a5b81e2b1b981468757cce517a0603a406c594a025c410714796f0960f44ee: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
 - `local-weak` b5f07a6a593930fd3191843b3fe133af53167ebaddbfb9a9ffc0dc78880ca964: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
+- `local-strong` 1f5b11dd7e72e06dc7ec2a2a0bc95b03a1d41c2052eb52e5e726c46f602f0aa5: A prompt to an idle agent waits for the person (owner decision 1477). Each run on this head rewrites its cache once.
+- `local-weak` 64290820a6151cf6d57f89982436ac3099a5eb3499f993209c2cfd138d8a15e7: A prompt to an idle agent waits for the person (owner decision 1477). Each run on this head rewrites its cache once.
 - `local-strong` e6fda151ec1ca2c3941af992c7d92cbd0fd65665bed79c5084bfb0caddd53fb3: The core skill says in fewer words how other Harnesses are managed. Each run on this head rewrites its cache once.
 - `local-weak` a6ec2acc35a0179c99f9159cf9d93b403a35bc707965dbf5a4637b81be3ce284: The core skill says in fewer words how other Harnesses are managed. Each run on this head rewrites its cache once.
 - `enclave-strong` dd658e93d37d0d7d45e362fa0bbc86cd50b6b87a313cb48e165c24812617e169: The core skill's list names the skill for Go apps. Each run on this head rewrites its cache once.

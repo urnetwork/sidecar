@@ -9,8 +9,8 @@
 //	            only a device of its owner's may make
 //	admin       this device files RepoAdmin{add} for itself in the vault once it holds the key, as in a mailbox
 //	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault:
-//	            once in the vault's life (repo_admin_filed.go), so a device whose RepoAdmin was removed stays out until
-//	            another adds it
+//	            once in the vault's life (repo_admin_filed.go; Sidecar.fileVaultAdmin where it stopped before it kept
+//	            that), so a device whose RepoAdmin was removed stays out until another adds it
 //	unfinished  a vault whose maker was lost before it had a key is put away, and a new one made
 //	            (record_vault_unfinished.go)
 //	otherwise   nothing: a tagged, ephemeral, paired, read_only, suspended or parked sidecar files neither

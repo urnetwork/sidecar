@@ -59,10 +59,14 @@ func newTestAgentsPhoneWith(t *testing.T, change func(settings *sidecar.SidecarS
 	return phone, running
 }
 
-// The app closed and started again, its replica open.
+// The app closed and started again, its replica open. Time passes meanwhile: the close ends what its record still sends
+// and its store still purges by the clock.
 func (self *testPhoneIsland) restarted() *sidecar.Sidecar {
 	self.t.Helper()
-	if err := self.instance.Restart(); err != nil {
+	stop := self.passTime()
+	err := self.instance.Restart()
+	stop()
+	if err != nil {
 		self.t.Fatal(err)
 	}
 	running, _ := self.open()
@@ -134,7 +138,7 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 				cancel()
 			}
 			for isClosing && name == "agents_outbox.flush.before" && !running.Closed() && phone.ctx.Err() == nil {
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 			}
 		}})
 		if !isClosing {
@@ -250,7 +254,8 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 	if _, err := client.Send(phone.ctx, &sidecar.AgentSendArgs{From: "fix", To: "asker", Body: "still here"}); err == nil {
 		t.Fatal("an ended agent sent a message")
 	}
-	// the name starts another agent, under another name for now
+	// the name starts another agent, under another name for now. Its repo is asked for again until the store has read the
+	// entry that makes it
 	next, err := client.Register(phone.ctx, &sidecar.AgentRegisterArgs{Name: "fix"})
 	if err != nil {
 		t.Fatal(err)

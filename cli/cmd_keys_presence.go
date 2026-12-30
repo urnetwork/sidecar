@@ -227,10 +227,13 @@ func urPresenceKeyChangeOf(err error) (*urPresenceKeyChange, error) {
 	return nil, err
 }
 
-// A refusal as a terminal says it.
+// A refusal as a terminal says it. A computer without an authenticator says so, since nothing here could have signed.
 func (self *urPresenceKeyChange) err() error {
-	if self.Refused == "" {
+	switch self.Refused {
+	case "":
 		return nil
+	case urPresenceUnsupportedId:
+		return fmt.Errorf("%w (%s), so nothing changed", sidecar.ErrPresenceUnavailable, self.Refused)
 	}
 	return fmt.Errorf("the authenticator signed nothing (%s), so nothing changed", self.Refused)
 }

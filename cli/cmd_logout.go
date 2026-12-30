@@ -68,7 +68,7 @@ var (
 	// The storage can't be read, and nobody said yes to leaving it here.
 	errUrLogoutUnread = errors.New("the storage on this device can't be read, so nothing was changed: --keep-unreadable-storage signs out and leaves it here")
 	// It can't be read because it is being moved.
-	errUrLogoutMoving = errors.New("the storage on this device is being moved, so nothing was changed: finish that first with ur storage migrate")
+	errUrLogoutMoving = errors.New("the storage on this device is being moved, so nothing was changed: run this again once that's finished (ur storage migrate shows a move that waits for you)")
 )
 
 // logout's params.
@@ -559,10 +559,11 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return answer(false, sidecar.ErrSidecarLogoutStorageShared)
 	default:
 		yes, unasked = &params.KeepUnreadableStorage, errUrLogoutUnread
+		lines = []string{"The storage on this device can't be read. It stays here, and other devices of your network may still need it."}
 		if storage.Moving {
 			unasked = errUrLogoutMoving
+			lines = []string{"Your storage is being moved. This device can leave your network once that's finished. If you sign out now, it stays here, and other devices of your network may still need it."}
 		}
-		lines = []string{"The storage on this device can't be read. It stays here, and other devices of your network may still need it."}
 		question = "sign out and leave that storage on this device?"
 	}
 	if yes != nil && !*yes && (asJson || flagged) {

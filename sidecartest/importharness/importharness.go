@@ -53,6 +53,8 @@ type Step struct {
 	Fail string `json:"fail,omitempty"`
 	// Ends the program here, with this exit status less one.
 	Exit int `json:"exit,omitempty"`
+	// Codex alone, as a message's first step: it starts no turn on the message, for this reason.
+	Refuse string `json:"refuse,omitempty"`
 }
 
 // One call of a tool.

@@ -559,7 +559,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
 			}
 			if client := follower.Client(); client != nil {
-				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setConfigHold(follower.UpgradeHold())
 				networkStatus.setRefusal(client.Refusal())
 			}
 		}
@@ -1423,9 +1423,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// ends after everything this daemon runs has said what it had to, and before the instance's lock goes back: the next
 	// daemon writes the same file
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	crashFile := newUrDaemonCrashFile(cli.settings.DaemonLog)
 	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
 	idledOut := func() bool { return false }
 	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		// not as a panic ends it, whose stack the file takes
+		crashFile.end()
 		return runErr, urSupportStopReason(stopping, runErr, idledOut())
 	})
 	var log sidecar.Logger
@@ -1451,6 +1454,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
 	settings.Ingest.Scrub.Environment = urEnviron
+	settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -1571,6 +1575,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
+	if cli.inApp == nil {
+		// an app's process has a crash file of its own (the sdk's crash_output.go)
+		startUrDaemonCrashFile(crashFile, stateDirectory, log)
+	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)
 		allowOlder, _ := options.Bool("--allow-older")

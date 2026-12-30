@@ -826,10 +826,11 @@ func (self *goAppTestNetwork) sentCount() int {
 // What a Go app of the test's does, in place of a file's bytes: it has the file's end of the pipe, and its calls go the
 // way that an engine's do.
 type goAppTestProgram struct {
-	t    *testing.T
-	ctx  context.Context
-	run  *GoAppEngineRun
-	pipe *wire.Pipe
+	t     *testing.T
+	world *goAppTestWorld
+	ctx   context.Context
+	run   *GoAppEngineRun
+	pipe  *wire.Pipe
 	// what goes to the app, in its order
 	toApp *goAppTestQueue
 }
@@ -995,7 +996,7 @@ func (self *goAppTestEngine) RunGoApp(ctx context.Context, run *GoAppEngineRun) 
 	}()
 	ended := make(chan int, 1)
 	go func() {
-		ended <- program(&goAppTestProgram{t: self.world.t, ctx: ctx, run: run, pipe: pipe, toApp: toApp})
+		ended <- program(&goAppTestProgram{t: self.world.t, world: self.world, ctx: ctx, run: run, pipe: pipe, toApp: toApp})
 	}()
 	select {
 	case code := <-ended:
@@ -1066,6 +1067,8 @@ type goAppTestWorld struct {
 
 	stateLock    sync.Mutex
 	filePrograms map[string]func(program *goAppTestProgram) int
+	// the programs' calls to follow a folder that have no answer yet
+	watchCallCount int
 }
 
 const goAppTestSource = "// ur.device ur.evs ur.tls ur.mail\npackage main\n"
@@ -1180,12 +1183,16 @@ func (self *goAppTestWorld) await(what string, done func() bool) {
 	}
 }
 
-// Writes source as main.go, builds it here and answers the file's hash. program is what the file does.
+// Writes source as main.go of the world's Go app, builds it here and answers the file's hash. program is what the file does.
 func (self *goAppTestDevice) build(source string, program func(program *goAppTestProgram) int) string {
 	t := self.world.t
 	t.Helper()
-	self.world.storage.put("notes-api/go.mod", "module notes.example\n", self.id, &EvsPushProvenance{})
-	self.world.storage.put("notes-api/main.go", source, self.id, &EvsPushProvenance{})
+	_, folder, err := parseGoAppKey(self.world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.world.storage.put(folder+"/go.mod", "module notes.example\n", self.id, &EvsPushProvenance{})
+	self.world.storage.put(folder+"/main.go", source, self.id, &EvsPushProvenance{})
 	self.world.stateLock.Lock()
 	self.world.filePrograms["file of "+source] = program
 	self.world.stateLock.Unlock()

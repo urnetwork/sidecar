@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -100,6 +101,55 @@ func TestMemberSearchTailHoldsWhatTheIndexLacks(t *testing.T) {
 	world.change()
 	if _, err := past(0); !errors.Is(err, ErrSearchCursorExpired) {
 		t.Fatalf("a tail of a log that changed: %v", err)
+	}
+}
+
+// A sync that starts to read the log as a search opens a stream of it has read a part of a push: the first of two answers
+// that came as one. The stream is searched as the last sync left it. A card folded from half of a push would bear the
+// version of the whole one, and the search would drop the index's hit for the words that it lacks.
+func TestMemberSearchHeldStreamEndsWhereTheLastSyncDid(t *testing.T) {
+	world, card, turn, note := newTestMemberRecord(t)
+	item, err := proto.Marshal(&protocol.SessionEntryBody{NodeId: evsTestId("more").Bytes(), Item: []byte(`{"role":"assistant","content":"Behind the shed."}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := world.log.ordered[3].clone()
+	half.EntryId, half.Leaf, half.Body = evsTestId("half of a push"), [32]byte{5}, item
+	header := proto.Clone(half.Header.Header).(*protocol.RecordHeader)
+	header.EntryId, header.Seq = half.EntryId.Bytes(), 5
+	half.Header = &StoredRecordHeader{Header: header}
+	path, err := RecordStreamPath(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half.Copies = []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: 5, Path: path, TimeMillis: world.now.UnixMilli()}}
+	writer := world.source.record.writer
+	authNow := writer.authFunc
+	// the scan asks for the rights once the log was taken as whole
+	begun := false
+	writer.authFunc = func() RecordAuthView {
+		if !begun {
+			begun = true
+			world.reader.stateLock.Lock()
+			world.log.syncing = true
+			world.reader.stateLock.Unlock()
+			world.grow(half)
+		}
+		return authNow()
+	}
+	stream, err := world.source.heldScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+	if err != nil || stream == nil || !begun {
+		t.Fatalf("no scan beside a sync that only adds, begun %t: %v", begun, err)
+	}
+	versions := map[string]uint64{}
+	if err := stream.past(t.Context(), 0, func(found *SearchScanDocument) error {
+		versions[string(found.Name)] = found.Version
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]uint64{card: 4, turn: 4, note: 3}; !maps.Equal(versions, want) {
+		t.Fatalf("beside a sync that read half of a push the search reads %v, want %v", versions, want)
 	}
 }
 

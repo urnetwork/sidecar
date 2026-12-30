@@ -1058,6 +1058,7 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 	removed := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true}
 	refused := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true, RemovedByServers: true, Others: shared.Others}
 	unread := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}
+	moving := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}
 	hosted := newTestUrHosted(t)
 	for _, c := range []struct {
 		name    string
@@ -1091,8 +1092,8 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 		{name: "unreadable, no terminal", storage: unread, failed: true, says: []string{"--keep-unreadable-storage"}},
 		{name: "unreadable, the other flag", storage: unread, args: []string{"--delete-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--keep-unreadable-storage"}},
 		{name: "unreadable, the flag", storage: unread, args: []string{"--json", "--keep-unreadable-storage"}, out: true, kept: true, says: []string{`"logged_out":true`}},
-		{name: "being moved", storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}, args: []string{"--json"},
-			failed: true, says: []string{`"moving":true`, "ur storage migrate"}},
+		{name: "being moved", storage: moving, args: []string{"--json"}, failed: true, says: []string{`"moving":true`, "ur storage migrate"}},
+		{name: "being moved, a no", storage: moving, lines: []string{"n"}, says: []string{"Your storage is being moved", "once that's finished", "nothing changed"}},
 	} {
 		target := &testUrDaemonTarget{storage: c.storage}
 		daemon := startTestControlDaemon(t, target, nil)

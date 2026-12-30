@@ -267,6 +267,14 @@ func TestFileEditorVersionChangedByTheirAgent(t *testing.T) {
 		{name: "the person's own", version: fileEditorVersion{writer: fileWriterPerson, change: you}, want: you},
 		{name: "another person's agent", version: fileEditorVersion{writer: "an agent on Ben's laptop", byAgent: true,
 			change: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}}, want: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}},
+		{name: "the record says only that it is the person's", version: fileEditorVersion{writer: "build-helper", byAgent: true,
+			change: fileChange{by: FileChangedByYou}}, want: agent},
+		{name: "the record names another agent", version: fileEditorVersion{writer: "build-helper", byAgent: true,
+			change: fileChange{by: FileChangedByAgent, writer: "Codex"}}, want: fileChange{by: FileChangedByAgent, writer: "Codex"}},
+		{name: "a device of the person's", version: fileEditorVersion{writer: "Office", change: fileChange{by: FileChangedByYou, device: "Office"}},
+			want: fileChange{by: FileChangedByYou, device: "Office"}},
+		{name: "a device that the record doesn't know", version: fileEditorVersion{writer: "Office"}, want: fileChange{writer: "Office"}},
+		{name: "a writer that is only an id", version: fileEditorVersion{writer: NewId().String()}, want: fileChange{}},
 	} {
 		if changed := each.version.changedBy(); changed != each.want {
 			t.Errorf("%s: changed by %+v, want %+v", each.name, changed, each.want)

@@ -12,17 +12,24 @@ import (
 	"testing"
 )
 
-// As an app asks its daemon, on a device that brings no files into another store: no cloud is listed as one that takes the
-// store, and a create that asks for it all the same is refused before anything is written, invited or made. The same
-// computer without the store goes on.
+// As an app asks its daemon, whose own engine brings the files over: a cloud is listed as one that takes the store. With an
+// engine that can't, none is, and a create that asks for it all the same is refused before anything is written, invited or
+// made. The same computer without the store goes on.
 func TestDaemonCloudOffersNoStoreWhileFilesCannotFollow(t *testing.T) {
 	world := newTestCloudDaemonWorld(t)
-	installTestStorageNoMerge(t, world.sidecar)
-	clouds := []*CloudOffer{}
-	if rpcErr := world.call(t, DaemonModeControl, DaemonMethodCloudClouds, &DaemonCloudStackParams{}, false, &clouds); rpcErr != nil || len(clouds) != 1 {
-		t.Fatalf("cloud.clouds: %+v, %+v", clouds, rpcErr)
+	offered := func() bool {
+		t.Helper()
+		clouds := []*CloudOffer{}
+		if rpcErr := world.call(t, DaemonModeControl, DaemonMethodCloudClouds, &DaemonCloudStackParams{}, false, &clouds); rpcErr != nil || len(clouds) != 1 {
+			t.Fatalf("cloud.clouds: %+v, %+v", clouds, rpcErr)
+		}
+		return clouds[0].Store
 	}
-	if clouds[0].Store {
+	if !offered() {
+		t.Fatal("a computer in the cloud isn't offered as the network's store, though the files can follow")
+	}
+	installTestStorageNoMerge(t, world.sidecar)
+	if offered() {
 		t.Fatal("a computer in the cloud is offered as the network's store")
 	}
 	params := &DaemonCloudCreateParams{CloudCreateParams: *testCloudCreateParams()}
@@ -90,17 +97,18 @@ func TestCloudOffersTheStoreOnceFilesCanFollow(t *testing.T) {
 	}
 }
 
-// A Sidecar's own answer is that of the engine that would move the files: the one it makes itself brings them over.
+// A Sidecar's own answer is that of the engine that would move the files: the one it makes itself brings them over, and one
+// that can't opens nothing.
 func TestSidecarCloudTakesStoreAsItsEngineBringsFiles(t *testing.T) {
 	net := newTestConfigNet(t)
 	instance, _, _ := enrolledInstance(t)
 	sidecar := newTestStorageSidecar(t, instance, net.owner.sidecarId)
-	if !sidecar.cloudTakesStore() {
+	if sidecar.StorageMigrations() == nil || !sidecar.cloudTakesStore() {
 		t.Fatal("the Sidecar's own engine brings no files over")
 	}
 	installTestStorageNoMerge(t, sidecar)
 	if sidecar.cloudTakesStore() {
-		t.Fatal("a computer in the cloud takes a store that no file can follow into")
+		t.Fatal("an engine that brings no files over opens the store")
 	}
 	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
 		Store: newTestMemoryStore(),

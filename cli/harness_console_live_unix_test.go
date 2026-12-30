@@ -52,6 +52,7 @@ func TestUrHarnessConsoleOnPty(t *testing.T) {
 		return
 	}
 	fake := newTestUrHarnessDaemon()
+	fake.agent.TunedEnd = &sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: sidecar.HarnessTunedStaleRelease}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
 	for _, scenario := range []string{daemon.socketPath, testUrBareScenario} {
 		master, slave := testUrHarnessConsoleUnixOpenPty(t)
@@ -97,6 +98,12 @@ func TestUrHarnessConsoleOnPty(t *testing.T) {
 				t.Fatalf("help: %q", text)
 			}
 			continue
+		}
+		// TUNE-14: the console asks whether the person's own settings ended, and shows it
+		var opened sidecar.HarnessAgentParams
+		if agents := fake.callsOf(sidecar.HarnessDaemonMethodAgent); len(agents) != 1 || json.Unmarshal(agents[0].params, &opened) != nil || !opened.TellTunedEnd ||
+			!strings.Contains(text, "Your settings for engy-glm-5.2 no longer fit this version.") {
+			t.Fatalf("the end of the person's settings: %+v, %q", opened, text)
 		}
 		prompts := fake.callsOf(sidecar.HarnessDaemonMethodPrompt)
 		if len(prompts) != 1 {

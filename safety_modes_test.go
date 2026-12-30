@@ -29,8 +29,8 @@ type testSafetyApprovalWorld struct {
 }
 
 // newTestSafetyApprovalWorld adds the disclosures and a signed policy to the member's config on their own device. The
-// policy store verifies the synthetic policy signature.
-func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWorld {
+// policy store verifies the synthetic policy signature. more are the components a test needs beside these.
+func newTestSafetyApprovalWorld(t *testing.T, data string, more ...*sidecarComputeRegistration) *testSafetyApprovalWorld {
 	t.Helper()
 	attest := newTestAttestStoreWorld(t)
 	policy := attest.open(t, 0)
@@ -41,11 +41,12 @@ func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWo
 		t.Fatal(err)
 	}
 	world := &testSafetyApprovalWorld{
-		testMemberConfigCore: newTestMemberConfigCore(t, data, attest.clock,
+		testMemberConfigCore: newTestMemberConfigCore(t, data, attest.clock, append([]*sidecarComputeRegistration{
 			newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil),
 			newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 				return &ComputeAttest{store: policy, gate: gate}, nil
-			}, nil)),
+			}, nil),
+		}, more...)...),
 		attest: attest, policy: policy,
 	}
 	world.offerPolicy(t, 3, 1)

@@ -311,6 +311,56 @@ func TestUrProgramSaysWhatAScheduleWaitsFor(t *testing.T) {
 	}
 }
 
+// A change of this device's that another device's overtook is told below the schedule, in the list and on the program's own
+// page, whatever state the schedule is in, and no text of the answer acts on the terminal.
+func TestUrProgramSaysThatAChangeWasOvertaken(t *testing.T) {
+	id, phone := sidecar.NewId(), sidecar.NewId()
+	made := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
+	var schedule *sidecar.ProgramListSchedule
+	row := func() *sidecar.ProgramListRow {
+		return &sidecar.ProgramListRow{Id: id, Name: "Digest", Trusted: true, State: schedule.State, Schedule: schedule}
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: sidecar.DaemonMethodProgramList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &sidecar.ProgramListView{All: []*sidecar.ProgramListRow{row()}}, nil
+			}},
+			{Name: sidecar.DaemonMethodProgramShow, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &sidecar.ProgramPage{Program: row(), Schedule: schedule}, nil
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	overtook := "Your change of this schedule of 2026-12-20 07:00Z was overtaken by one from " + phone.String() + "."
+	for _, c := range []struct {
+		state     string
+		overtaken *sidecar.ProgramScheduleOvertaken
+		want      string
+	}{
+		{state: sidecar.ProgramStateActive, overtaken: &sidecar.ProgramScheduleOvertaken{Time: made, Device: phone.String()}, want: overtook},
+		{state: sidecar.ProgramStateOff, overtaken: &sidecar.ProgramScheduleOvertaken{Time: made, Device: phone.String()}, want: overtook},
+		{state: sidecar.ProgramStatePaused, overtaken: &sidecar.ProgramScheduleOvertaken{Time: made},
+			want: "Your change of this schedule of 2026-12-20 07:00Z doesn't count"},
+		{state: sidecar.ProgramStateActive, overtaken: &sidecar.ProgramScheduleOvertaken{Time: made, Device: "phone\x1b[2J"},
+			want: "Your change of this schedule of 2026-12-20 07:00Z was overtaken"},
+		{state: sidecar.ProgramStateActive},
+	} {
+		schedule = &sidecar.ProgramListSchedule{ProgramId: id, State: c.state, Trigger: "daily 07:00", Overtaken: c.overtaken}
+		for _, args := range [][]string{{"ur", "program", "ls"}, {"ur", "program", "show", id.String()}} {
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			if code := cli.main(t.Context(), args); code != urExitOk {
+				t.Fatalf("%v: exit %d: %q", args, code, stderr)
+			}
+			if out := stdout.String(); strings.ContainsRune(out, '\x1b') || strings.Contains(out, "Your change") != (c.want != "") || !strings.Contains(out, c.want) {
+				t.Errorf("%v of %+v: %q", args, c.overtaken, out)
+			}
+		}
+	}
+}
+
 // Every program command, including templates and schedules, has a unique entry in the subcommand table.
 // The CLI refuses unknown commands, relays nothing through the native host, and asks on /dev/tty for a person's act only
 // where the daemon refuses it unconfirmed.
@@ -449,8 +499,10 @@ func testUrProgramStatusList(t *testing.T, now time.Time, elsewhere ...*sidecar.
 		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return elsewhere, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
 		Shares: func(ctx context.Context) ([]*sidecar.ProgramListShare, error) {
-			return []*sidecar.ProgramListShare{{ProgramId: program.Id, ShareId: "whole", Host: "programs-whole"},
-				{ProgramId: program.Id, ShareId: "pruned", Host: "programs-pruned", Unavailable: true}}, nil
+			return []*sidecar.ProgramListShare{{ProgramId: program.Id, ShareId: "whole", Host: "programs-whole",
+				Audience: sidecar.ProgramShareAudienceNameTeam, AudienceNow: sidecar.ProgramShareAudienceNameTeam},
+				{ProgramId: program.Id, ShareId: "pruned", Host: "programs-pruned", Unavailable: true,
+					Audience: sidecar.ProgramShareAudienceNameAnyone, AudienceNow: sidecar.ProgramShareAudienceNameAnyone}}, nil
 		},
 		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
 			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
@@ -505,9 +557,8 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
-		"Shared at programs-whole with your network's members, closed to everyone while your network's sharing is off or unread: whole\n",
-		"Shared at programs-pruned with your network's members, closed to everyone while your network's sharing is off or unread: pruned\n" +
-			"  unavailable: a piece of its file was removed, so its link answers 404\n",
+		"Shared at programs-whole with your network's members: whole\n" +
+			"Shared at programs-pruned with any URnetwork account: pruned\n  unavailable: a piece of its file was removed, so its link answers 404\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("show lacks %q:\n%s", want, text)

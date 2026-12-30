@@ -515,6 +515,47 @@ func TestLocalEvsWalksItsReposAgainSoonAfterAFailedWalk(t *testing.T) {
 	t.Fatal("no walk is queued after the first")
 }
 
+// A person's app that closes, or is started again, just after a save that replaced something doesn't wait for the readers'
+// allowance of a minute: the store's next open sweeps what its purge left
+// (TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance).
+func TestLocalEvsDrainDoesNotWaitForTheReadersAllowance(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.engine.Close()
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, nil)
+	host.Tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	opened, err := NewLocalEvs(fixture.ctx, host, LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount), localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	segmentId := sha256.Sum256([]byte("replaced just now"))
+	opened.purger.Certain(&PurgeCommit{
+		ClusterId: "meta-1", RepoId: fixture.check.repoId, RefId: fixture.check.refId, NetworkId: fixture.check.networkId,
+		PushId: testId("the push that replaced it"), Version: 2, PathEpoch: 1,
+		List: &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{
+			TokenPath: checkTestPath("x").Components(), ReplacedVersion: 1, SegmentIds: [][]byte{segmentId[:]},
+		}}},
+	})
+	if queued := opened.purger.QueuedIdCount(); queued != 1 {
+		t.Fatalf("%d ids wait for the readers' allowance, not 1", queued)
+	}
+	// on a clock that nobody moves
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		opened.Drain()
+	}()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the store's close waits for the readers' allowance")
+	}
+	if stats := opened.purger.Stats(); stats.SweepCount != 1 || stats.DeletedCount != 0 {
+		t.Fatalf("what wasn't due yet is not the sweep's: %+v", stats)
+	}
+}
+
 // What the runs of one job returned, in order.
 type localTestTaskErrors struct {
 	sidecar.Tasks
@@ -575,41 +616,6 @@ func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
 
 // A store at home that starts again while a version replaced just now waits for its readers has lost the pass queued for
 // it, and its purge's queue. The pass of its next open leaves that version too, and has one queued again.
-// A store held by an app closes at once though a file was replaced just now, on a clock nobody moves. The replaced version
-// is still there: the pass at the next open deletes it (TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance).
-func TestLocalEvsClosesInsideTheReadersAllowance(t *testing.T) {
-	fixture := newPurgeFixture(t, nil)
-	host := fixture.host.ServiceHost()
-	host.Gates = sidecar.NewStorageGates(fixture.networkId, nil)
-	var err error
-	if host.Budget, err = NewLocalWriteOrder(fixture.clock, nil); err != nil {
-		t.Fatal(err)
-	}
-	evs, err := NewLocalEvs(fixture.ctx, host, nil, localTestEvsDeps(host))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer evs.Close()
-	id := fixture.segment("replaced", 10)
-	evs.purger.Certain(fixture.commit(checkTestPath("x"), fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil))
-	if evs.purger.QueuedIdCount() != 1 {
-		t.Fatal("the replaced version isn't queued for its deletion")
-	}
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		evs.Drain()
-	}()
-	select {
-	case <-drained:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a store that closes waits for the readers' allowance")
-	}
-	if !fixture.segmentStored(id) {
-		t.Fatal("a store that closes deleted a version that a reader may still read")
-	}
-}
-
 func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
 	ref := newRecomputeRef(fixture)

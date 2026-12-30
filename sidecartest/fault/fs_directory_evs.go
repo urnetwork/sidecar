@@ -63,6 +63,8 @@ type DirEvsWorldSettings struct {
 	Devices []*DirEvsDeviceSettings
 	// The repos the fixtures hold beside the directory, each general, by name, with its admins' device names.
 	RepoAdmins map[string][]string
+	// The logger of a device's directory client, by the device's name; nil logs nothing.
+	Log func(device string) sidecar.Logger
 }
 
 // One device: its sidecar, key and the directory as its daemon holds it.
@@ -409,8 +411,13 @@ func (self *DirEvsWorld) open(net *Net, device *DirEvsDevice) error {
 	if err != nil {
 		return err
 	}
+	var log sidecar.Logger
+	if self.settings.Log != nil {
+		log = self.settings.Log(device.Name)
+	}
 	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
 		SidecarId:  device.SidecarId,
+		Log:        log,
 		Store:      device.store,
 		Cards:      cards,
 		Streams:    func() sidecar.RecordStreams { return streams },

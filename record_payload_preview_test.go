@@ -118,7 +118,7 @@ func TestRecordPayloadPreviewPlan(t *testing.T) {
 	want := RecordErasePlanItem{EntryId: note, Kind: RecordKindNote, CopyCount: 1, TimeMillis: w.clock.at.UnixMilli(),
 		WriterSidecarId: recordIdOf(g.rows[5].entry.Header.Header.GetWriterSidecarId())}
 	if *plan.Items[0] != want || *plan.Items[1] != want {
-		t.Fatal("missing signed capture time or copy facts")
+		t.Fatal("missing signed capture time, copy facts or writer")
 	}
 	w.events(t, "sync", "open", "signed", "signed")
 	a, b := g.rows[0].entry, g.rows[1].entry

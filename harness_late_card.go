@@ -371,6 +371,10 @@ func (self *harnessAgent) tryLateCard(late *harnessLateCard) bool {
 			return false
 		}
 	}
+	if registration.takeName != nil {
+		registration.takeName = self.harness.takeLate(self, &registration)
+		defer self.harness.leaveName(&registration)
+	}
 	ctx, answers := withStoreAnswers(self.lifeCtx)
 	name, err := late.skill.registerLate(ctx, &registration)
 	switch {

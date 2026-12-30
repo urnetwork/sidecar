@@ -18,6 +18,8 @@ type harnessTestRecord struct {
 	rows  []*RecordQueryRow
 	// called after Taint returns, before rows' text is read: what the query saw of the run then
 	afterTaint func()
+	// what Append answers in place of a new entry in the log, nil for that entry
+	appendResult *RecordAppendResult
 
 	stateLock sync.Mutex
 	queries   []*RecordQueryArgs
@@ -74,6 +76,9 @@ func (self *harnessTestRecord) Append(ctx context.Context, args *RecordAppendArg
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.appends = append(self.appends, args)
+	if self.appendResult != nil {
+		return self.appendResult, nil
+	}
 	return &RecordAppendResult{EntryId: NewId(), LogId: self.logId}, nil
 }
 
@@ -183,5 +188,25 @@ func TestHarnessRecordAppendCoordinationKindsOnly(t *testing.T) {
 		if appended.RunId == nil || *appended.RunId != world.run.Id() {
 			t.Fatalf("an append's run: %v", appended.RunId)
 		}
+	}
+}
+
+// A claim that stands on the run's announcement answers the directory and the announcement's version, and no entry.
+func TestHarnessRecordAppendClaimOnAnAnnouncement(t *testing.T) {
+	network := newHarnessTestNetwork()
+	record := newHarnessTestRecord(network)
+	announcementId, directoryId := NewId(), NewId()
+	record.appendResult = &RecordAppendResult{LogId: directoryId, AnnouncementId: &announcementId, Version: 3}
+	network.record = record
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	result, err := world.call(t, HarnessToolRecordAppend, `{"kind":"claim","text":"working on the parser","targets":["src/parse.go"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &harnessRecordAppendOut{}
+	harnessDesignTestEnvelope(t, result, out)
+	want := harnessRecordAppendOut{Log: harnessRecordIdHex(&directoryId), AnnouncementId: harnessRecordIdHex(&announcementId), Version: 3}
+	if *out != want {
+		t.Fatalf("a claim answered %+v, want %+v", *out, want)
 	}
 }

@@ -185,6 +185,7 @@ func newTestGoAppHostedWorld(t *testing.T) *testGoAppJoinWorld {
 func openTestGoAppHostedWorld(t *testing.T, timeout time.Duration) (*testGoAppJoinWorld, *testUrFollowWorld, *enginenet.Engines) {
 	t.Helper()
 	world := newTestUrFollowWorldWithTimeout(t, 1, nil, timeout)
+	// the exchange doesn't follow the log by itself: as at api, it hears of a run's admission a moment after the run
 	engines := enginenet.NewEngines(t, world.net, nil)
 	network := world.networks[0]
 	world.net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: testGoAppLimits()})

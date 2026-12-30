@@ -346,3 +346,64 @@ func TestSessionClaimTakenAsItsHolderReturnsLater(t *testing.T) {
 		t.Fatal("the lost lease still speaks for the session, or displaced its successor")
 	}
 }
+
+// PAY-3, QD-2094. A store that is read-only until the network pays keeps each push that it refused for that, and has every
+// further push of the vault wait once it keeps as many as it may. It still says with a read that it takes no writes, so a
+// run goes on there as where its own claim was refused for the payment: one that has the session, one whose session begins
+// there, and an agent's, whose claim is renewed beside it. A turn ended with "session claim unavailable: your vault didn't
+// confirm that this device has the session". The same wait in a store that takes writes confirms nothing.
+func TestSessionClaimStandsWhileAnUnpaidStoreHasPushesWait(t *testing.T) {
+	refuse := func(writer *evsTestWriter, takesWrites time.Duration) {
+		writer.world.stateLock.Lock()
+		writer.world.takesWrites = func() time.Duration { return takesWrites }
+		writer.world.stateLock.Unlock()
+		// the rest of the test's time, so the client asks no more
+		refusals := testSessionClaimRefusals(writer, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT)
+		t.Cleanup(refusals)
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		for _, refusal := range writer.server.pushRefusals {
+			refusal.reply.RetryAfterMs = uint32(time.Hour.Milliseconds())
+		}
+	}
+	for _, row := range []struct {
+		name        string
+		takesWrites time.Duration
+		begun       bool
+		want        sessionStanding
+	}{
+		{name: "a session held in an unpaid store", begun: true, want: sessionHeld},
+		{name: "a session begun in an unpaid store", want: sessionHeld},
+		{name: "a session held in a store that takes writes", takesWrites: time.Hour, begun: true, want: sessionUnproved},
+	} {
+		session := newTestOfflineSession(t, NewId())
+		if !row.begun {
+			refuse(session.writer, row.takesWrites)
+		}
+		lease := session.own(t)
+		if row.begun {
+			refuse(session.writer, row.takesWrites)
+		}
+		if standing, err := lease.take(t.Context(), time.Second, true); standing != row.want || (err == nil) != (row.want == sessionHeld) {
+			t.Fatalf("%s: standing %v: %v, want %v", row.name, standing, err, row.want)
+		}
+		if row.want == sessionHeld && !lease.live() {
+			t.Fatalf("%s: the run's session is over", row.name)
+		}
+	}
+
+	runId := NewId()
+	writer, claims, second := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	refuse(writer, 0)
+	testSessionClaimHolderAway(t, ctx, lease, 6)
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatalf("the agent's session was taken: %v", err)
+	}
+}

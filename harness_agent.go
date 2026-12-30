@@ -77,7 +77,8 @@ type HarnessAgentSpec struct {
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
-	// Registered at start (§20.5); empty takes one from FirstWords, else the harness config's default.
+	// Registered at start (§20.5); empty takes one from FirstWords, else the harness config's default, and of either the first
+	// of agent, agent-2, ... that no agent open here has (harness_agent_name.go).
 	Name string
 	// What the person said first, from which an agent with no Name is named. It is kept nowhere.
 	FirstWords string
@@ -280,7 +281,9 @@ type harnessAgent struct {
 	// Immutable for the lifetime of this run.
 	controls HarnessModelSettings
 	// The fields of controls that are the person's own, nil for none (harness_tuned_settings.go). Immutable too.
-	personal         *HarnessTunedSettings
+	personal *HarnessTunedSettings
+	// How the person's own settings for the model ended, nil where none did (harness_tuned_told.go). Immutable too.
+	tunedEnd         *HarnessTunedEnd
 	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
@@ -719,7 +722,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		controls.Jobs = HarnessSwitchOff
 	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, self.settings.SmallToolsInWeak || controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -769,6 +772,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name, firstWords: spec.FirstWords,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
 		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
+	if start.carries != nil {
+		registration.takeName = start.carries.takeName
+	} else if spec.Name == "" {
+		registration.takeName = self.takeUnnamed(registration)
+		defer self.leaveName(registration)
+	}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
@@ -776,9 +785,14 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		// a remote model needs a fresh read all the same, and an agent whose calls work on another device needs its link
 		mayWait := start.carries == nil && !resolution.Entry.remote() && (spec.BillingAgentId == nil || *spec.BillingAgentId == (Id{}))
 		name, err = self.registerAgent(ctx, lease, start.parent, registration, mayWait)
+		if errors.Is(err, ErrAgentNameTaken) && spec.Name == "" {
+			// every suffix is an open agent's: this one shares rather than not start
+			registration.takeName = nil
+			name, err = self.registerAgent(ctx, lease, start.parent, registration, mayWait)
+		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, sessionStartFailure(err)
 	}
 	// a prompt program's definition names its agents as they registered, and any other names the agent its caller asked for
 	definedName := spec.Name
@@ -853,6 +867,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		personal:         personalFields,
+		tunedEnd:         self.tunedEnd(resolution, snapshot.tuned),
 		deadlineDefaults: deadlineDefaults,
 		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),
@@ -1812,8 +1827,8 @@ func (self *harnessAgent) endRun() {
 	}
 }
 
-// Queues text for after the current turn, as trusted as the person's. A turn hook writes this way too, so the text
-// starts no run by itself.
+// Queues text for after the current turn, as the person's: it stands as their words in the run and in its record, so
+// nothing of the Harness's own goes this way. The text starts no run by itself.
 func (self *harnessAgent) Steer(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, true)
 }
@@ -1824,7 +1839,7 @@ func (self *harnessAgent) steerOwn(text string) {
 	self.queueText(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true)
 }
 
-// Queues text for when no work remains, as trusted as the person's. See Steer.
+// Queues text for when no work remains, as the person's. See Steer.
 func (self *harnessAgent) FollowUp(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, false)
 }
@@ -2067,7 +2082,8 @@ func (self *harnessAgent) stopLaunched() {
 	}
 }
 
-// Keeps that the agent was stopped, since nothing starts it now but a prompt, a restart of the process neither.
+// Keeps that the agent was stopped, since nothing starts it now but a prompt or the person's answer to a question it left
+// open, a restart of the process neither.
 func (self *harnessAgent) noteStopped() {
 	self.harness.openRunStopped(self)
 	self.noteIdle()
@@ -2567,12 +2583,10 @@ type harnessInput struct {
 	origin   *HarnessOrigin
 	// the program that this prompt is of, nil for none that isn't recorded yet
 	program *ProgramPromptStart
-	// Told once the journal has the text, which came to the agent's inbox from its person (harness_inbox.go). Nil for
-	// every other.
-	delivered func()
-	// What the Harness itself says of the text, journaled before it and outside its fence (harness_inbox.go); "" for nothing.
-	note  string
-	inbox *agentInboxReceipt
+	// The message of its person's to the agent's inbox that the text is of, told once it is taken (harness_inbox.go). Nil
+	// for every other.
+	waiting *harnessInboxMessage
+	inbox   *agentInboxReceipt
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

@@ -37,7 +37,7 @@ D.update({
 'D-PROTO-19': "C13 seals the server-authenticated subject, source network, contract class and WindowDelegation on every contract; only the dialer's network escrows.",
 'D-PROTO-20': "§6's codes are frozen enums with 0 UNSPECIFIED, a protocol error; polls return `PollResponse`; partial resets advance nothing.",
 # §7
-'D-TEAM-1': "P0 stage 1, before any sidecar, refuses child and admin-refused tokens on 37 routes, confining `strict_exp` bearers to an allowlist.",
+'D-TEAM-1': "P0 stage 1, before any sidecar, refuses child and admin-refused tokens on 38 routes, confining `strict_exp` bearers to an allowlist.",
 'D-TEAM-4': "Team SSO is OIDC only, with identities keyed (idp_id, sub) to block IdP-asserted and pre-registration takeover.",
 'D-TEAM-5': "Auth keys replace urn_ keys for `ur connect --token`; a pre-approved key's Delegation secrets ride a client-only bundle.",
 'D-TEAM-7': "ur-cli tokens last 1 h, need code-matched consent, and are DPoP-bound to one command's method, path and body.",

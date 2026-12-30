@@ -387,9 +387,8 @@ func TestGitHostDeviceSigns(t *testing.T) {
 	pushed := func(repository string, edit func(request *protocol.ApprovalRequest, body *protocol.ApprovalDecision)) *protocol.GitHostApproval {
 		t.Helper()
 		made := *push
-		made.Repository = repository
-		// a push names no repository beside its own twice
-		made.AlsoRead = slices.DeleteFunc(slices.Clone(push.AlsoRead), func(name string) bool { return name == repository })
+		// a session that pushes to a repository doesn't name it among what else it read, or the action is none
+		made.Repository, made.AlsoRead = repository, gitHostAlsoRead(push.AlsoRead, repository)
 		action, err := NewGitPushAction(&made)
 		if err != nil {
 			t.Fatal(err)

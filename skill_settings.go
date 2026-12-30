@@ -222,7 +222,8 @@ type SkillSettings struct {
 	// The least time between two of a watch's reads of its inboxes, however often their leases fire: a second, so a
 	// burst of changes costs one read. Positive.
 	WatchPassMinInterval time.Duration
-	// How long a watch waits before reading again after a read failed: 30 seconds. Positive.
+	// The longest a watch waits before reading again after a read or a lease failed: 30 seconds. The wait begins at
+	// WatchPassMinInterval and doubles up to it (agentsWatchPause). Positive.
 	WatchRetryWait time.Duration
 	// How many messages one take of untaken threads hands over at once: 1,024, the rest at the next. Positive.
 	UntakenMaxCount int

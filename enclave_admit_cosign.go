@@ -14,10 +14,10 @@
 //	cosign   CosignEnclaveAdmitProposal reads the row again, so a proposal that closed or expired since signs nothing,
 //	         and signs AuthorityCosign{proposal_id} as an act on a person's confirmation alone (D-CORE-13), under its
 //	         presence check where the log covers it. This device must be approval-capable (untagged, so no
-//	         incarnation, and neither read_only nor ephemeral), never the incarnation it admits and never a signer
-//	         already (ErrEnclaveAdmitCosigner); whether its member's role admits, an Owner's, Admin's or IT admin's, is
-//	         the verifier's rule (config_authority.go), which then judges the admission whole by the enclave rule, and
-//	         this device does not judge it a second way
+//	         incarnation, neither read_only nor ephemeral, and agreed to by its person), never the incarnation it admits
+//	         and never a signer already (ErrEnclaveAdmitCosigner); whether its member's role admits, an Owner's, Admin's
+//	         or IT admin's, is the verifier's rule (config_authority.go), which then judges the admission whole by the
+//	         enclave rule, and this device does not judge it a second way
 //
 // A person reads the waiting admission among the changes that wait for signatures (TeamAccessProposal, the change
 // TeamAccessChangeEnclaveAdmit) and signs it there: CosignTeamProposal holds the signature to what they read and comes
@@ -206,7 +206,7 @@ func (self *Sidecar) enclaveAdmitToCosign(proposalId []byte) (*EnclaveAdmitPropo
 	if err != nil {
 		return nil, err
 	}
-	if _, capable := self.approvalCapableAdmission(authority); !capable || card.SidecarId == identity.SidecarId ||
+	if own, capable := self.approvalCapableAdmission(authority); !capable || !self.consentedFor(authority, own.MemberId) || card.SidecarId == identity.SidecarId ||
 		slices.ContainsFunc(card.Signers, func(signer []byte) bool { return bytes.Equal(signer, identity.SidecarId.Bytes()) }) {
 		return nil, ErrEnclaveAdmitCosigner
 	}

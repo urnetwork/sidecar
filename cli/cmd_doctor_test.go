@@ -1064,3 +1064,31 @@ func TestDoctorNamesAHarnessThatStartsPlainUr(t *testing.T) {
 		t.Errorf("the entry that ur install wrote:\n%s", output)
 	}
 }
+
+// The doctor names the trace of a daemon's last crash, beside what it says of the daemon, and says nothing of one that runs.
+func TestDoctorNamesACrash(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	doctor.cli.settings.DaemonLog = defaultUrDaemonLogSettings()
+	report := func() string {
+		output.Reset()
+		doctor.report(t.Context(), []urDoctorCheck{{name: "unit", read: doctor.daemonAndCrashes}}, true, false)
+		return output.String()
+	}
+	file := newUrDaemonCrashFile(doctor.cli.settings.DaemonLog)
+	if _, err := file.start(doctor.state); err != nil {
+		t.Fatal(err)
+	}
+	defer file.end()
+	if said := report(); strings.Contains(said, "crash") {
+		t.Fatalf("a daemon that runs is told as crashed: %s", said)
+	}
+	path := urDaemonCrashPath(doctor.state, 1)
+	testInstallFile(t, path, "panic: synthetic", 0600)
+	at := time.Date(2026, 12, 29, 13, 35, 0, 0, time.UTC)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if said, want := report(), "· The daemon crashed on 2026-12-29 at 13:35 UTC. Its trace is "+path+".\n"; !strings.Contains(said, want) {
+		t.Fatalf("the doctor says %q, not %q", said, want)
+	}
+}

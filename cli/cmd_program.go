@@ -192,6 +192,9 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 			if note := urProgramScheduleNote(row); note != "" {
 				cli.printf("    %s\n", note)
 			}
+			if note := urProgramScheduleOvertaken(row.Schedule); note != "" {
+				cli.printf("    %s\n", note)
+			}
 		}
 	}
 	if part == "" {
@@ -668,6 +671,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += ". " + off
 		}
 		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(line))
+		if note := urProgramScheduleOvertaken(page.Schedule); note != "" {
+			cli.printf("  %s\n", note)
+		}
 	}
 	if 0 < len(page.Keep) {
 		cli.printf("%s Keep one of these texts: ur program keep %s <version>\n",

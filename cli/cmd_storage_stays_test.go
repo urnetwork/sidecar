@@ -55,6 +55,27 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 	}
 }
 
+// What was deleted and can be restored only until the storage moves is named before the yes, by what ur evs restore takes,
+// and nothing is said where there is none.
+func TestUrStorageSaysWhatCanOnlyBeRestoredBeforeTheMove(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	look := scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true})
+	for _, repoIds := range [][]sidecar.Id{nil, {scene.nasId, scene.readmitId}} {
+		look.DeletedRepoIds = repoIds
+		migrations := &testUrMigrations{home: map[string]*sidecar.DaemonStorageLookHomeReply{"home": look}}
+		out, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, "n")
+		want := 0
+		if len(repoIds) != 0 {
+			want = 1
+		}
+		line := "  What was deleted in the last 7 days doesn't move and can't be restored afterwards: " + scene.nasId.String() + ", " + scene.readmitId.String() +
+			". Restore now what you want to keep: ur evs restore <repo_id>\n"
+		if strings.Count(out, line) != want || strings.Count(out, "ur evs restore") != want || !strings.HasSuffix(out, "Nothing moves until you say yes.\nstopped; nothing moved\n") {
+			t.Errorf("with %d deleted ones:\n%s%s", len(repoIds), out, refusal)
+		}
+	}
+}
+
 // What a member's device brings by itself is said as that, and is nothing that ur storage cancel takes back.
 func TestUrStorageSaysTheMembersOwnPart(t *testing.T) {
 	scene := newTestUrMigrationScene()

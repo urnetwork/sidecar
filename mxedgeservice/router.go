@@ -291,7 +291,7 @@ func (self *mxRouter) resetSplices() {
 
 // What the engine's Drain does for the router once its wait is over: resets what is still open, then
 // sends the last usage window inside RecordWriteTimeout, so a deploy bills what it moved. What it cannot
-// send then is dropped at the close, counted by the batcher (under-billing, never double-billing).
+// send then is lost at the close, which says so (under-billing, never double-billing).
 func (self *mxRouter) drained() {
 	self.resetSplices()
 	if self.usage == nil {

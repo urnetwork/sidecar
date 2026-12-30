@@ -20,6 +20,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -174,6 +175,7 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	}
 	attempt, stop := context.WithCancel(ctx)
 	defer stop()
+	attempt, answers := withStoreAnswers(attempt)
 	if self.owner != nil {
 		unwatch := context.AfterFunc(self.owner, stop)
 		defer unwatch()
@@ -196,10 +198,11 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	}
 	stopWait := self.clock.AfterFunc(settings.SessionClaimTimeout, stop)
 	defer stopWait()
-	holder, prior, version, err := self.observeClaim(attempt, vault, runId)
+	holder, read, err := self.observeClaim(attempt, vault, runId)
 	for errors.Is(err, errSessionClaimOvertaken) && attempt.Err() == nil {
 		// where many agents work in one vault at once, their writes can overtake every read one makes
-		holder, prior, version, err = self.observeClaim(attempt, vault, runId)
+		answers.forget()
+		holder, read, err = self.observeClaim(attempt, vault, runId)
 		if attempt.Err() != nil && errors.Is(err, errSessionClaimStoreAway) {
 			// the time ended in a later try, but the store had answered: another device that holds it is not away
 			err = errSessionClaimOvertaken
@@ -208,6 +211,7 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	if err != nil {
 		return nil, err
 	}
+	prior, version := read.claim, read.version
 	if how.expected != 0 && version != how.expected {
 		return nil, ErrSessionClaimUnavailable
 	}
@@ -219,6 +223,7 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	}
 	start := self.clock.Now()
 	written, err := vault.write(attempt, claim, version, settings)
+	err = vault.unpaid(read.takesWritesMs, cmp.Or(answers.refused(), err), err)
 	// a session some device held, now or before, still needs its claim: only a verified absence starts without one
 	unclaimed := version == 0 && vault.attached == nil && errors.Is(err, errSessionClaimStoreReadOnly)
 	if err != nil && !unclaimed {
@@ -500,14 +505,14 @@ func (self *harnessSessionLease) nextRenewal() time.Time {
 // finds, which ends the lease where it is another device's claim.
 func (self *harnessSessionLease) renew() error {
 	begun := self.claims.clock.Now()
-	version, err := self.confirm(self.ctx)
+	version, takesWritesMs, err := self.confirm(self.ctx)
 	if err != nil {
 		return err
 	}
 	unclaimed := version == 0
-	start, next, err := self.write(version)
+	start, next, err := self.write(version, takesWritesMs)
 	for errors.Is(err, errSessionClaimMoved) {
-		current, checkErr := self.confirm(self.ctx)
+		current, takesWritesMs, checkErr := self.confirm(self.ctx)
 		if checkErr != nil {
 			err = checkErr
 			break
@@ -517,7 +522,7 @@ func (self *harnessSessionLease) renew() error {
 			break
 		}
 		version = current
-		start, next, err = self.write(version)
+		start, next, err = self.write(version, takesWritesMs)
 	}
 	if err != nil {
 		if unclaimed {
@@ -531,12 +536,15 @@ func (self *harnessSessionLease) renew() error {
 	return nil
 }
 
-// Writes the claim over version, and answers when that began, from which the term counts, and the version written.
-func (self *harnessSessionLease) write(version uint64) (time.Time, uint64, error) {
+// Writes the claim over version, whose read said takesWritesMs, and answers when that began, from which the term counts,
+// and the version written.
+func (self *harnessSessionLease) write(version uint64, takesWritesMs uint64) (time.Time, uint64, error) {
 	start := self.claims.clock.Now()
 	operation, cancel := self.request(self.ctx)
 	defer cancel()
+	operation, answers := withStoreAnswers(operation)
 	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
+	err = self.vault.unpaid(takesWritesMs, cmp.Or(answers.refused(), err), err)
 	self.claims.wrote(self.vault, err)
 	if errors.Is(err, errSessionClaimStoreAway) && operation.Err() != nil {
 		// the device that holds the store just answered this renewal's read, so it is slow and not away: the term, in
@@ -703,7 +711,7 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 	if self == nil || !self.live() || ctx.Err() != nil {
 		return false
 	}
-	_, err := self.confirm(ctx)
+	_, _, err := self.confirm(ctx)
 	if ctx.Err() != nil || errors.Is(err, errSessionClaimUnanswered) {
 		// silence proves nothing for this use and nothing against the lease, whose renewals and term go on judging it
 		return false
@@ -715,11 +723,12 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 	return true
 }
 
-// The version at which the store has this claim, 0 for none yet. errSessionClaimStoreAway where
+// The version at which the store has this claim, 0 for none yet, and for how long it says that it has taken writes
+// (sessionClaimVault.readWithBreak). errSessionClaimStoreAway where
 // the store's holder gave no answer and everything this device can judge itself
 // still holds, errSessionClaimUnanswered where any other store gave none or the
 // time ended first; any other error where the lease is lost.
-func (self *harnessSessionLease) confirm(ctx context.Context) (uint64, error) {
+func (self *harnessSessionLease) confirm(ctx context.Context) (uint64, uint64, error) {
 	self.stateLock.Lock()
 	version := self.version
 	self.stateLock.Unlock()
@@ -729,7 +738,7 @@ func (self *harnessSessionLease) confirm(ctx context.Context) (uint64, error) {
 	defer stop()
 	operation, stopRead := self.request(ctx)
 	defer stopRead()
-	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	claim, current, takesWritesMs, err := self.vault.readWithBreak(operation, self.claim.RunId, self.claims.settings)
 	away := errors.Is(err, errSessionClaimStoreAway)
 	if away {
 		// the read may have used up its time
@@ -738,25 +747,25 @@ func (self *harnessSessionLease) confirm(ctx context.Context) (uint64, error) {
 		operation, stopGate = self.request(ctx)
 		defer stopGate()
 	} else if errors.Is(err, errSessionClaimUnanswered) {
-		return 0, err
+		return 0, 0, err
 	} else if err != nil || !self.stands(claim, current, version) {
-		return 0, ErrSessionClaimUnavailable
+		return 0, 0, ErrSessionClaimUnavailable
 	}
 	if !self.vault.current(true) {
-		return 0, ErrSessionClaimUnavailable
+		return 0, 0, ErrSessionClaimUnavailable
 	}
 	attached := self.vault.attached == nil || self.vault.attached(operation)
 	if !self.live() {
-		return 0, ErrSessionClaimUnavailable
+		return 0, 0, ErrSessionClaimUnavailable
 	}
 	if operation.Err() != nil {
 		// the time ended before the answer was judged, which says nothing of the claim
-		return 0, errSessionClaimUnanswered
+		return 0, 0, errSessionClaimUnanswered
 	}
 	if !attached {
-		return 0, ErrSessionClaimUnavailable
+		return 0, 0, ErrSessionClaimUnavailable
 	}
-	return current, err
+	return current, takesWritesMs, err
 }
 
 // A receiver already authenticated for a session must additionally verify

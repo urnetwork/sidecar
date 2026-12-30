@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -526,7 +527,8 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 
 // For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
 // the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked or its run loop has left it there, or
-// as ctx ends, with the instance's error while it stays shut. Nothing that runs by itself calls this.
+// as ctx ends, with the instance's error while it stays shut, and with ErrSidecarStoreFailed where this network's own
+// keychain fails (D-CORE-15). Nothing that runs by itself calls this.
 func (self *Sidecar) Use(ctx context.Context) error {
 	if self.instance == nil || self.isClosed() {
 		return ErrSidecarClosed
@@ -542,18 +544,25 @@ func (self *Sidecar) Use(ctx context.Context) error {
 }
 
 // Waits until the Sidecar has left Locked, or until the run loop has acted on all it was told and left it there, as it does
-// where the network's keychain fails (lockFailedKeychain): the caller's own request says so then, and none of the person's
-// stands still for it.
+// where the network's keychain fails (lockFailedKeychain): the caller's own request says so then, and none of the person's,
+// `ur status` above all, stands still for it.
 func (self *Sidecar) awaitUnlocked(ctx context.Context) error {
-	for self.done != nil {
-		state, stateChanged := self.state.Get()
+	if self.done == nil {
+		return self.instance.stateError()
+	}
+	for {
 		pass, passed := self.passes.Get()
 		instanceState, instanceChanged := self.instance.State()
+		// read after the pass, which sets it
+		state, stateChanged := self.state.Get()
 		if state != SidecarStateLocked {
 			return nil
 		}
 		if pass == (sidecarPass{wakeCount: self.wakes.Value(), instanceState: instanceState}) {
-			break
+			if err := self.instance.stateError(); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w: this network's keychain does not open", ErrSidecarStoreFailed)
 		}
 		select {
 		case <-ctx.Done():
@@ -565,7 +574,6 @@ func (self *Sidecar) awaitUnlocked(ctx context.Context) error {
 		case <-instanceChanged:
 		}
 	}
-	return self.instance.stateError()
 }
 
 // Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of

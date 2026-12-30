@@ -114,10 +114,6 @@ func (self *DirectoryClient) Format2() bool {
 	return directoryRepoFormat2 <= self.store.State().Format
 }
 
-// Whether client's items go as announce entries, as before the directory's files. No daemon writes one, so this is nil but
-// in the tests of a directory that holds some (directory_entries_export_test.go).
-var directoryWritesEntries func(client *DirectoryClient) bool
-
 // The record writer every directory writer appends through: announce drafts go to the card or the repo file, everything
 // else to next.
 type directoryCarrierWriter struct {
@@ -133,8 +129,15 @@ func (self *DirectoryClient) carrierWriter() RecordWriter {
 	return &directoryCarrierWriter{client: self, next: self.writer}
 }
 
-// See the type's comment.
+// See the type's comment. A carried draft answers no entry ref.
 func (self *directoryCarrierWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	if draft == nil || draft.Kind != RecordKindAnnounce {
+		return self.next.Append(draft)
+	}
+	item, ok := draft.Body.(*protocol.Announcement)
+	if !ok {
+		return self.next.Append(draft)
+	}
 	carrier := self.client.carrier()
 	timeout := func() time.Duration {
 		carrier.stateLock.Lock()
@@ -143,18 +146,6 @@ func (self *directoryCarrierWriter) Append(draft *RecordDraft) ([]*RecordEntryRe
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return self.appendWithin(ctx, draft)
-}
-
-// Append within ctx, for a caller that has one. A carried draft answers no entry ref.
-func (self *directoryCarrierWriter) appendWithin(ctx context.Context, draft *RecordDraft) ([]*RecordEntryRef, error) {
-	if draft == nil || draft.Kind != RecordKindAnnounce || (directoryWritesEntries != nil && directoryWritesEntries(self.client)) {
-		return self.next.Append(draft)
-	}
-	item, ok := draft.Body.(*protocol.Announcement)
-	if !ok {
-		return self.next.Append(draft)
-	}
 	if err := self.client.carryItem(ctx, item); err != nil {
 		return nil, err
 	}

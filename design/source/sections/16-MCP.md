@@ -38,7 +38,7 @@ This section owns `sidecar/mcp`, the stdio MCP server in the §5 daemon: its cat
 ### 16.4 The MCP server in the daemon
 
 - **Entry.** `ur mcp [--harness <binary>] [--agent <name>] [--instance <i>]` speaks MCP, and nothing else does. Bare `ur` prints the help of `ur -h`, with a terminal and without one, and reads nothing from stdin (CO-257, 2026-12-29, which changes owner decision 57 and CO-61). `ur harness` opens the full-screen console (DESIGN-COMPUTE §7.11). `ur doctor` names a harness whose own entry starts bare `ur`, and offers the right one. The entry sends §5.8's hello (mode `mcp`) and relays newline-delimited JSON-RPC to one go-sdk `ServerSession` over `IOTransport`. The daemon hosts a `Sidecar` per network, so tools take an optional `network`, resolved by §5.8's `.ur` rules (owner decision 23).
-- **Sessions.** Each holds its agent, run bindings and subscriptions; its run's taint lives in the run's file (D-MCP-16). A session runs at most 8 in-flight calls, 20 W calls/s (`Mcp.SessionWriteRate`, burst 20, a second's worth), and `Search.SessionSearchCount` searches at once (§5.4; 2 by default) and 5 a second (16.10); results over 256 KiB become a `resource_link` from 2025-06-18, else a text naming the `ur://` resource (D-MCP-13). Calls time out at 30 s, under Codex's 60 s `tool_timeout_sec` default (https://learn.chatgpt.com/docs/extend/mcp?surface=cli); one awaiting a person returns `pending` at once. Restarts fail in-flight calls retryably; the relay replays `initialize` and subscriptions for pre-2026-07-28 peers.
+- **Sessions.** Each holds its agent, run bindings and subscriptions; its run's taint lives in the run's file (D-MCP-16). A session runs at most 8 in-flight calls, 20 W calls/s (`Mcp.SessionWriteRate`, burst 20, a second's worth), and `Search.SessionSearchCount` searches at once (§5.4; 2 by default) and 5 a second (16.10); results over 256 KiB become a `resource_link` from 2025-06-18, else a text naming the `ur://` resource (D-MCP-13). Calls time out at 30 s, under Codex's 60 s `tool_timeout_sec` default (https://learn.chatgpt.com/docs/extend/mcp?surface=cli); one awaiting a person returns `pending` at once, but an import's call (DESIGN-COMPUTE K-126) and one that holds a stand-in for a private input (DESIGN-COMPUTE §37.15) wait in place, and that wait counts against neither the 30 s nor the calls in flight. Restarts fail in-flight calls retryably; the relay replays `initialize` and subscriptions for pre-2026-07-28 peers.
 - **Instructions** (owner decision 819). The server's instructions (go-sdk's `ServerOptions.Instructions`) open with one paragraph that names the integration skills `ur install` wrote on this device, says `sidecar` is read first, and says where they are, `~/.claude/skills/` for Claude Code and `~/.agents/skills/` for the other harnesses, or the project's, and where the rest are: the published set in `urnetwork/skill` (16.7; DESIGN-COMPUTE.md §20.9). 16.11's claims text follows it, so each of 16.11's Servers carries it. Its first 512 characters stand alone and the whole text stays within 2,048: Codex asks that the first 512 stand alone, since it reads them when deciding how to use a server (https://learn.chatgpt.com/docs/extend/mcp), and Grok Build 1.x flattens instructions to one line of at most 2,048 (its MCP client's `MAX_MCP_DESCRIPTION_LENGTH`, undocumented). They go in `initialize`'s result on MCP's legacy revisions and in `server/discover`'s on 2026-07-28, whose `instructions` are a server's "natural-language guidance for LLMs" and whose call is optional for clients (https://modelcontextprotocol.io/specification/2026-07-28/server/discover). Every harness here reads skills, and some read instructions only on demand, so the instructions point at the skills and stand in for none.
 - **Locked or Unenrolled.** Tools return FAILED_PRECONDITION naming `ur unlock` or `ur login` for the person's own terminal; MCP never asks for the pass and has no admin path (§5.7).
 
@@ -184,8 +184,9 @@ thread_file(threads) -> files up to 20 open questions or pieces of work. W. Each
                  characters), why (300), next and where, with a default for a question. Join the scan's
                  finding of the same work. Never close or drop one here (DESIGN-COMPUTE.md 36.5).
 record_append(kind: claim|handoff|ask|answer|check|note, action_id, targets, text, expires) -> entry_id
-                 in a team network claim and handoff update the calling run's announcement, and ask, answer,
-                 check and note write directory entries (16.11)
+                 in a team network claim and handoff update the calling run's announcement and answer log,
+                 announcement_id and version, since they write no entry, and ask, answer, check and note write
+                 directory entries (16.11)
 directory_list(kind?, member?, repo?, active_only?, query?, untrusted?, cursor?) -> announcements as stubs,
                  coverage (the directory's verified ref versions), next_cursor                   (16.11)
 directory_requests(view: mine | incoming, state?, cursor?) -> requests and decisions as stubs; incoming
@@ -305,7 +306,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `presence` | `ur approve <id>`, the daemon's presence prompt or the app: the deciding device's identity key, the requesting device's included, with the countersignature of a registered presence key of a profile below beside it; the presence key never signs alone (owner decision 821's answer 2; D-MCP-43) |
 | `harness` | the harness's prompt for the call, or `ur`'s `/dev/tty` confirmation of a typed command; the requesting sidecar, under `harness_ok` |
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
-| `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
+| `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it. It is spent alone: a computer offers it, and the request counts it, only where this one approval is all that the rule asks, §8.6's admin clause included, and then whoever else approved before is set aside |
 
 **The first key of somebody with one device (owner decision 1593).** Where a device is the person's only one and they have no recovery code, the page asks for a code before it makes the first presence key: "Make a recovery code" leads to the code's page, and "Continue without one" goes on. It asks and never blocks. `ur keys add-presence` asks the same, and ur.io's set-up offers the code by itself.
 
@@ -795,8 +796,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             daemon that reads it later, since it opens nothing and the approvers list the request no more; a
             denial or a cancel in a record log closes nothing unless a device admitted to approve for a member
             the request names signed it, no read_only or ephemeral one, and a denial names that member and the
-            request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
-            member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
+            request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, a
+            member may cancel what a sidecar of theirs asked, also once another approved it, and the requester's
+            own cancel closes its request, by the withdrawn row): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
             until one counts; while the approvals it keeps do not make the set, a cancel of any member the
             request names counts, and one read together with the approval it takes away leaves no use between
@@ -1003,6 +1005,10 @@ point       <state>/net/<network_id>/restore/<run_id>/, file class restore (§5.
   base      HEAD's commit id, plus an exact sealed copy of every file differing from HEAD at run start
             (modified, staged or untracked; .gitignore honored), found through git's stat cache; clean files
             restore from HEAD's blobs; files over the cap are hash-only
+            The daemon's git runs no program that a config names for the repository, a hook, a monitor, a filter or
+            a submodule's among them, and fetches nothing: a file whose blob isn't here has an unknown base, a
+            submodule changes only as its commit does. So has a clean file under a filter, git-lfs's for one: its
+            bytes were never HEAD's blob, which a restore would put in their place
   start_ns  the baseline walk's start; a file whose ctime (Windows: ChangeTime) is later than start_ns when
             the walk reaches it has an unknown base (not exact)
   ledger    per path, a chain of observations: edit{run, hook event hash, before_sha256, after_sha256},
@@ -1868,7 +1874,9 @@ group       by agent: key (network, sidecar_id, agent label, else agent_id), sho
             a run's cards joined by run_id, started the earliest, last activity the latest, title and fields the
             card's whose row time is newer (owner decisions 459, 467), runs (run_id, title, harness, started,
             last activity, ended), claims (entry_id or claim_id, text, targets, expires, state), hit_count and
-            its top 3 hits; active groups first, then the newest; by run: key run_id; by repo: key repo_id
+            its top 3 hits; active groups first, then the newest; by run: key run:<run_id>; by repo: key repo_id;
+            a group that no hit names: key hidden:<hash>; the hex digits of a run's id or a hash, alone in a field named
+            key, can read as a secret (16.7), and the answer would be refused
 agents      search_agents(task) is search(task, kind [claim, handoff, ask, note, run], group_by agent), since 30 d
             unless set; without a task it lists the agents active in the window; in a team network it groups the
             directory's run announcements, adding the caller's own vault run cards and, for admins and auditors,
@@ -2411,7 +2419,9 @@ private     at creation the repo's owner (its creating repo admin; owner-bound, 
 revoke      the owner (a repo admin; owner-bound, a consented device of its owner) may revoke at any time (ur
             directory revoke <repo>, or the app): (1) it writes the private marker over the item (from format 2
             an r/ overwrite, purged about a minute later, owner decision 161; at M6 a newer announce entry), so
-            every honest reader stops showing the name at once; (2) it appends to its stream an erasure_request
+            every honest reader stops showing the name at once, and where another admin's marker that this device
+            hadn't read stands there already, it goes one version above that one under the same request, while an
+            item older than the version that stands is refused and never goes over it; (2) it appends to its stream an erasure_request
             entry, DirectoryErasureRequest (Requests), journaled before the marker so a restart files it once,
             in the marker's push at M6; (3) the directory's erasure runner (Erasure and removal) checks that the
             entry's signer is a repo admin of the repo at its push's pin (owner-bound: its owner's consented

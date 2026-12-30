@@ -81,7 +81,7 @@ type SidecarStorageState struct {
 	Clearable bool
 	// A phone's island rides its iCloud or Google backup, sealed objects only (OsBackup).
 	Backup bool
-	// The member's recovery binding stands, so a restored island opens with the code.
+	// The member's recovery binding and its wraps stand, so an island restored from a backup taken now opens with the code.
 	BackupRecovery bool
 	// The current store's bytes, as its holder last reported them.
 	StoreBytes int64
@@ -422,7 +422,7 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	state := self.storageBaseState()
 	state.MoveVersion = self.storage.moveVersion.Load()
 	if limits, known := self.StorageLimits(); known {
-		state.readHosted(limits)
+		state.readHosted(limits, self.storageOffered())
 	}
 	self.storage.stateLock.Lock()
 	sources := slices.Clone(self.storage.sources)
@@ -491,7 +491,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	ownIsland := mode == StorageModeIsland || mode == StorageModeNetwork && state.HolderThis
 	if ownIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
-		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
+		state.BackupRecovery = state.HolderThis && self.recoveryCodeOpens()
 	}
 	if ownIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
@@ -530,6 +530,18 @@ func (self *Sidecar) storageHolderName(holderId Id) string {
 		}
 	}
 	return name
+}
+
+// The network's name for a device that our servers name by its id: the config's, or while this device holds no head of it
+// the one it last gave the store's holder (storageHolderName). "" where neither has one.
+func (self *Sidecar) storageServedName(sidecarId Id) string {
+	if name := self.storageHolderConfigName(sidecarId); name != "" {
+		return name
+	}
+	if record, err := self.storageStateRecord(); err == nil && record.NamedHolder != nil && record.NamedHolder.SidecarId == sidecarId {
+		return record.NamedHolder.Name
+	}
+	return ""
 }
 
 // Whether this host is a phone, whose island may go into its OS backup.

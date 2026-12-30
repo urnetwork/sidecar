@@ -245,6 +245,11 @@ func (self *Sidecar) openStorageBackAsHost(ctx context.Context, record *storageB
 	}); err != nil {
 		return err
 	}
+	closeStore := source.close
+	source.close = func() {
+		source.evs.Close()
+		closeStore()
+	}
 	source.names = map[Id]string{}
 	base := state.Base()
 	acl, err := state.Acl()

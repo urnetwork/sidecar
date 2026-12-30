@@ -467,7 +467,8 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 
 // The device's own two uses of the rule: the join that takes an island into another store records no merge for an empty
 // vault alone, and the sign-out of the island's device shows no such vault as a loss. A repo beside it, and what the vault
-// holds, are in both.
+// holds, are in both. The page that asks for the join says what comes along by the same rule: ur storage join waits for what
+// the page names, and waited a minute for a vault that never came.
 func TestAnIslandsEmptyVaultIsNoMergeAndNoLoss(t *testing.T) {
 	for _, row := range []struct {
 		name  string
@@ -525,6 +526,31 @@ func TestAnIslandsEmptyVaultIsNoMergeAndNoLoss(t *testing.T) {
 
 		holderId := NewId()
 		destination := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, sha256.Size)}
+		join := device.sidecar.storageJoin()
+		join.stateLock.Lock()
+		join.candidates[holderId] = &StorageJoinCandidate{HolderId: holderId, GenesisSha256: destination.GenesisSha256, Verified: true}
+		join.stateLock.Unlock()
+		page, err := device.sidecar.StorageJoinPage(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		comes, wantComes := []string{}, []string{}
+		for _, part := range page.Parts {
+			comes = append(comes, part.Kind)
+		}
+		if row.notes {
+			wantComes = append(wantComes, StorageBroughtRepositories)
+		}
+		if row.size != 0 {
+			wantComes = append(wantComes, StorageBroughtVault)
+		}
+		if page.Stage != StorageJoinPageCompare || !slices.Equal(comes, wantComes) {
+			t.Errorf("%s: the page %q says that %v come along, not %v", row.name, page.Stage, comes, wantComes)
+		}
+		join.stateLock.Lock()
+		delete(join.candidates, holderId)
+		join.stateLock.Unlock()
+
 		merge, err := device.sidecar.proposeIslandMerge(t.Context(), destination)
 		if err != nil {
 			t.Fatalf("%s: %v", row.name, err)

@@ -146,7 +146,7 @@ func (self *pushAttempt) afterUnknown(prior *EvsStoredHead) (*pushOutcome, bool)
 		if self.withinStepSeven() {
 			return nil, false
 		}
-		return nil, true
+		return self.windowPassed()
 	}
 	// another write came first: as a 412
 	self.issued = false

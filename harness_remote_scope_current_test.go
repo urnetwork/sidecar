@@ -214,15 +214,28 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	if !started.stands(t.Context()) {
 		t.Fatal("an agent was refused as it was started")
 	}
-	// the device reads the policy of a new statement a moment after the statement, and the agent goes on meanwhile
+	// the device reads the policy of a new statement a moment after the statement: the agent goes on meanwhile, and a
+	// request for new work there waits for it
 	waits := 0
 	core.clock = &testWaitClock{fixedClock: fixedClock{at: core.clock.Now()}, until: func() {
 		waits += 1
 		setTiers(nil)
 	}}
 	net.admitRemoteHarnessDevice("tablet")
-	if started.target.currentScope() || !started.stands(t.Context()) || waits != 1 {
+	if started.target.currentScope() || !started.stands(t.Context()) || waits != 0 {
 		t.Fatalf("an agent in an enclave ended as a tablet joined, after %d waits", waits)
+	}
+	if _, err := started.changed(t.Context()); err != nil || waits != 1 {
+		t.Fatalf("a request as a tablet joined: %v, after %d waits for the policy", err, waits)
+	}
+	// the enclave's tier is asked of new work alone: what runs there goes on (DESIGN-COMPUTE 59.5)
+	setTiers([]ModelTier{ModelTierLight})
+	tierOff := (*ComputeModelRefusedError)(nil)
+	if _, err := started.changed(t.Context()); !errors.As(err, &tierOff) || tierOff.Rule != ComputeModelRuleTier {
+		t.Fatalf("a request for an enclave whose tier is off: %v", err)
+	}
+	if !started.stands(t.Context()) {
+		t.Fatal("an agent in an enclave ended as the enclave's tier was switched off")
 	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))

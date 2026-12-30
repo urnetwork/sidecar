@@ -376,10 +376,17 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 }
 
 // Internal calls, an agent's tools among them, use the current signed
-// enrollment (internalHarnessScope).
+// enrollment (internalHarnessScope). A lock that other work holds for a moment
+// says nothing of the list, and is waited for.
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	capture, selected := self.internalHarnessScope(selected)
-	return self.remoteHarnessListFor(ctx, capture, selected, Id{})
+	for {
+		list, targets, host, err := self.remoteHarnessListFor(ctx, capture, selected, Id{})
+		var busy *memberTeamScopeBusy
+		if !errors.As(err, &busy) || busy.wait(ctx) != nil {
+			return list, targets, host, err
+		}
+	}
 }
 
 // Selects the member's own agents' enclaves: no device is read, named or probed.
@@ -803,6 +810,8 @@ type HarnessDeviceTarget struct {
 	Caller  Id     `json:"caller"`
 	Device  Id     `json:"device"`
 	Name    string `json:"name"`
+	// Device is another member's, whose owner granted its management to Caller, and Member is Caller's. Known here alone.
+	requested bool
 }
 
 // Recompute both sides of a management link at the exact authenticated

@@ -1018,7 +1018,8 @@ func runUrDirectoryRevoke(ctx context.Context, cli *urCli, options docopt.Opts) 
 
 // A revocation as it stands.
 func printUrDirectoryRevocation(cli *urCli, revocation *sidecar.DirectoryRevocation) {
-	marker := "waits in the spool to be sealed"
+	// a marker with no entry is on the repo's file, where readers find it at once
+	marker := "on the repo's file"
 	if revocation.MarkerEntryId != nil {
 		marker = "entry " + revocation.MarkerEntryId.String()
 	}

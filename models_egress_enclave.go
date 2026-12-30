@@ -268,10 +268,14 @@ type modelEnclaveConfigCheck struct {
 	device    *Sidecar
 	stateLock sync.Mutex
 	read      *MemberHarnessConfigRead
+	// both of the sponsor's files as an agents' incarnation read them in this check, and which one did
+	settings  *EnclaveDaemonSponsorSettings
+	enclaveId Id
+	sidecarId Id
 }
 
-// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
-// next check reads it again, so what the person changed holds from there.
+// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file, on an
+// agents' enclave with its own settings file. The next check reads again, so what the person changed holds from there.
 func (self *Sidecar) withModelEnclaveConfigCheck(ctx context.Context) context.Context {
 	return context.WithValue(ctx, modelEnclaveConfigCheckKey{}, &modelEnclaveConfigCheck{device: self})
 }
@@ -294,6 +298,36 @@ func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRea
 	defer self.stateLock.Unlock()
 	self.read = config
 	return config, nil
+}
+
+// The sponsor's settings of an agents' incarnation: what an earlier step of the same check read (withModelEnclaveConfigCheck),
+// and read's outside one. The caller judges them anew at each step. A check takes nothing from another incarnation's
+// read, nor from a failed one.
+func (self *Sidecar) enclaveSponsorSettingsOnce(ctx context.Context, enclaveId Id, sidecarId Id,
+	read func() (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonSponsorSettings, error) {
+	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if check == nil || check.device != self {
+		return read()
+	}
+	kept := func() *EnclaveDaemonSponsorSettings {
+		check.stateLock.Lock()
+		defer check.stateLock.Unlock()
+		if check.enclaveId != enclaveId || check.sidecarId != sidecarId {
+			return nil
+		}
+		return check.settings
+	}()
+	if kept != nil {
+		return kept, nil
+	}
+	settings, err := read()
+	if err != nil {
+		return nil, err
+	}
+	check.stateLock.Lock()
+	defer check.stateLock.Unlock()
+	check.settings, check.enclaveId, check.sidecarId = settings, enclaveId, sidecarId
+	return settings, nil
 }
 
 // On the daemon the sponsor's authenticated Harness file is the read source.
@@ -382,25 +416,39 @@ func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHar
 		}
 		// the file is gone or names another incarnation, which the listing below judges as a first read does
 	}
-	file, err := self.planEnclaveFile(ctx, admission)
+	listing, err := self.planEnclaveSettings()
+	if err != nil {
+		return nil, err
+	}
+	place, err := listing.place()
+	if err != nil {
+		return nil, err
+	}
+	enclaveId, err := place.planEnclaveListed(ctx, admission)
 	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 		return nil, err
 	}
 	// a vault that lists no enclave names this one no more than a file of another incarnation does
-	if !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+	if enclaveId == nil {
 		return nil, ErrPlanEnclave
 	}
-	read, err := self.enclaveDaemonSponsorReadOnce(file.EnclaveId, device)
+	stores, err := self.enclaveSponsorStores(*enclaveId, device)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := read(ctx)
+	enclave, err := stores.enclave.Read(ctx, *enclaveId)
 	if err != nil {
 		return nil, err
 	}
-	if !planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+	if !planEnclaveIncarnation(enclave.File, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
-	component.holdSponsor(&modelEnclaveSponsor{tagId: admission.EnclaveTagId, device: device, read: read})
-	return settings.Harness, nil
+	harness, err := readSponsorHarnessConfig(ctx, stores.harness)
+	if err != nil {
+		return nil, err
+	}
+	component.holdSponsor(&modelEnclaveSponsor{tagId: admission.EnclaveTagId, device: device, read: func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		return readEnclaveDaemonSponsorSettings(ctx, *enclaveId, stores.enclave, stores.harness)
+	}})
+	return harness, nil
 }

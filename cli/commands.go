@@ -803,6 +803,10 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 				if path, written := urDaemonLogPath(stateDirectory); written {
 					err = fmt.Errorf("%w; its log is %s", err, path)
 				}
+				// each start moves an earlier one's away, so this is the one that was started
+				if crash, crashed := urDaemonCrashAt(stateDirectory, 0); crashed {
+					err = fmt.Errorf("%w; it crashed, as %s says", err, crash.path)
+				}
 			}
 			return nil, &urNoDaemonError{err: err}
 		case <-time.After(self.settings.SpawnRetryInterval):
@@ -852,7 +856,9 @@ type urUntakenError struct {
 	err error
 }
 
-// err's text, and for a bare deadline what it means for the person.
+// err's text, and for a bare deadline what it means for the person. A wait for a daemon that doesn't close ends at a deadline
+// too, and to run this again helps nobody there, so that one's words, which name the lock that is held, wrap no deadline
+// (awaitDaemonLock).
 func (self *urUntakenError) Error() string {
 	if errors.Is(self.err, context.DeadlineExceeded) {
 		return "the daemon took no call in time, so nothing was asked of it: run this again"
@@ -943,6 +949,11 @@ func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, param
 
 // callDaemonUnlocking that waits more on top, for what else the person is asked.
 func (self *urCli) callDaemonUnlockingFor(ctx context.Context, more time.Duration, method string, params any, result any) error {
+	return self.callDaemonUnlocks(ctx, more, method, params, true, result)
+}
+
+// callDaemonUnlocking for a method that may be a read, which nobody confirms and which asks for the unlock all the same.
+func (self *urCli) callDaemonUnlocks(ctx context.Context, more time.Duration, method string, params any, confirmed bool, result any) error {
 	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), more+sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
@@ -951,7 +962,7 @@ func (self *urCli) callDaemonUnlockingFor(ctx context.Context, more time.Duratio
 	}
 	defer client.Close()
 	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
-	return client.CallNotified(callCtx, method, params, true, result, self.sayLogWait)
+	return client.CallNotified(callCtx, method, params, confirmed, result, self.sayLogWait)
 }
 
 // Prints to stdout, for the person, as printed writes it.

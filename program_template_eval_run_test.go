@@ -157,9 +157,12 @@ type templateEvalTestAgents struct {
 	private          bool
 	fail             error
 	draftFail        error
+	// Whether the repository's notes, which use no library, are tasks beside its modules (newTemplateTeachTest).
+	notes bool
 
 	stateLock sync.Mutex
 	works     int
+	noted     int
 	raised    []uint64
 	summaries []string
 	evidence  []string
@@ -187,15 +190,15 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 		return nil, self.fail
 	}
 	self.works++
-	// a note's change is in a folder of its own
-	module, folder := 0, "m%d"
+	module, folder := 0, "m"
 	if _, err := fmt.Sscanf(task, "Fill module %d", &module); err != nil {
-		folder = "n%d"
-		if _, err := fmt.Sscanf(task, "Write the note number %d of the widgets", &module); err != nil {
+		if _, err := fmt.Sscanf(task, "Write the note number %d of", &module); err != nil || !self.notes {
 			self.t.Errorf("the task reads %q", task)
 		}
+		folder = "n"
+		self.noted++
 	}
-	folder = fmt.Sprintf(folder, module)
+	folder = fmt.Sprintf("%s%d", folder, module)
 	self.rooms.stateLock.Lock()
 	defer self.rooms.stateLock.Unlock()
 	if self.works == 1 {
@@ -203,7 +206,7 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 	}
 	tree := self.rooms.trees[room]
 	if tree[folder+"/a_test.go"] != "" || strings.Contains(task, "test") {
-		self.t.Errorf("the agent of %s has its hidden test", folder)
+		self.t.Errorf("the agent of module %d has its hidden test", module)
 	}
 	file, section, _ := strings.Cut(name, "#")
 	if _, stands := tree[file]; rule == "" && section == "" && stands || rule == "" && strings.Contains(tree[file], "# "+section+"\n") || !strings.Contains(tree[file], rule) {

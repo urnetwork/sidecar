@@ -632,6 +632,8 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 	// a day of its own, with hours left in it
 	const day = 24 * time.Hour
 	clock.Advance(clock.Now().Truncate(day).Add(day + 6*time.Hour).Sub(clock.Now()))
+	// so many hours at once end every token, and what a call then tries again after a wait moves only while time passes
+	defer passTestTime(ctx, daemon.world.net)()
 	first := uint32(clock.Now().Unix() / int64(day/time.Second))
 	daemon.prompt(agents["fix"], "Look after the limiter.")
 	daemon.prompt(agents["fix"], "And its tests.")
@@ -793,6 +795,8 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	if err := barriers.Arm(consumeSite, "", 0); err != nil {
 		t.Fatal(err)
 	}
+	// the agents' repos were made by their own devices, which the network's own readers have not read yet
+	world.networks[0].Sync()
 	lose(members)
 	members.follow(members.owner)
 	release()
@@ -823,8 +827,6 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 func TestAMessageWhoseSendersRuleWasTakenBackIsNotRead(t *testing.T) {
 	testAgentsLateRefusal(t, func(members *testAgentsMembers) {
 		network, sender := members.world.networks[0], sidecar.AclSidecarSubject(members.other.Identity().SidecarId)
-		// the agents' repos were filed past this network's own reader
-		network.Sync()
 		rights := func() sidecar.AclEvsRights {
 			t.Helper()
 			acl, err := network.State().Acl()

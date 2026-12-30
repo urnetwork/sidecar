@@ -86,6 +86,9 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Spare: spare}); !errors.Is(err, ErrFakeReleaseArgs) {
+		t.Fatalf("a spare beside no pair: %v", err)
+	}
 	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Spare: spare, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
 		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}},
 		Harnesses: []string{"claude", "agy"}, GrokTui: true, Models: []byte(`{"version":7}`), Lacks: []string{"implicit_tag_owners"}})

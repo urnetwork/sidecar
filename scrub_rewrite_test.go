@@ -616,7 +616,8 @@ func TestRedactionRewriteOfASession(t *testing.T) {
 	}
 	world.requireGone(value, laptop)
 
-	reading, _, view := session.openOn(t, recorder.run.RunId)
+	reading, read, view := session.openOn(t, recorder.run.RunId)
+	requireSharePage(t, "after the redaction", read, view)
 	redacted := 0
 	for _, node := range view.Nodes {
 		if node.Invalid != nil || node.Body == nil {

@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -25,12 +28,12 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 	return w, sheet, draft, row
 }
 
-func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
+func testScheduleSheetOf(w *testStandingWorld, others ...*bridge.SidecarRow) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	request := w.request()
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
 		return &sidecar.ProgramPageDevices{SidecarId: w.device.sidecarId, Devices: &sidecar.ProgramCommunityDevices{
-			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: append([]*bridge.SidecarRow{row}, w.otherDevices...),
+			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: append([]*bridge.SidecarRow{row}, others...),
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
 		action := w.gate.decided[id]
@@ -188,6 +191,53 @@ func TestProgramScheduleOffAndReplacement(t *testing.T) {
 	}
 }
 
+// The phone pauses a schedule before it has read that the laptop turned it off. The row on the phone says that its change was
+// overtaken, when it was made and by which device, until the schedule is set anew. The laptop's row says nothing of it.
+func TestProgramScheduleListSaysThatAChangeWasOvertaken(t *testing.T) {
+	w, sheet, _, _ := newTestScheduleSheet(t)
+	filed := w.approve(w.review(w.request()))
+	_, body := w.schedule(filed.ScheduleId)
+	if _, err := sheet.Unschedule(t.Context(), w.program.Id); err != nil {
+		t.Fatal(err)
+	}
+	// the phone reads what reached the vault, not what the laptop still holds
+	if err := w.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	phone := newTestStandingDevice(t, w.records, w.records.device(true))
+	phone.program = w.program
+	w.records.clock.Advance(time.Minute)
+	paused := proto.Clone(body).(*protocol.ProgramScheduleBody)
+	paused.Replaces, paused.State = filed.ScheduleEntryId.Bytes(), 2
+	testRecordAppend(t, phone.record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgramSchedule, Source: sidecar.RecordSourceApprover, NoSession: true, Body: paused, LogId: &w.records.vaultId,
+	})
+	if err := phone.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	made := w.records.clock.Now()
+	phoneSheet, _, _ := testScheduleSheetOf(phone)
+	row := func(label string, sheet *sidecar.ProgramSchedules, state string) *sidecar.ProgramListSchedule {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 || rows[0].State != state {
+			t.Fatalf("%s: %+v, %v", label, rows, err)
+		}
+		return rows[0]
+	}
+	if told := row("the phone", phoneSheet, "off").Overtaken; told == nil || told.Device != w.device.sidecarId.String() || !told.Time.Equal(made.Truncate(time.Millisecond)) {
+		t.Fatalf("the phone's row says %+v of its change of %s", told, made)
+	}
+	if told := row("the laptop", sheet, "off").Overtaken; told != nil {
+		t.Fatalf("the laptop's row says %+v", told)
+	}
+	w.records.clock.Advance(time.Minute)
+	phone.approve(phone.review(phone.request()))
+	if told := row("the phone, set anew", phoneSheet, "active").Overtaken; told != nil {
+		t.Fatalf("the phone still says %+v", told)
+	}
+}
+
 // §29.10: a change to what the program does holds its next run until the person approves again, and the row says so. A
 // change outside the manifest does not.
 func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
@@ -243,7 +293,7 @@ func TestProgramScheduleListShowsARevokedRunnerHeld(t *testing.T) {
 		row.SidecarId, row.RevokedAt = step.sidecarId.Bytes(), step.revokedAt
 		rows, err := sheet.List(t.Context())
 		if err != nil || len(rows) != 1 || *rows[0].ScheduleId != filed.ScheduleId || rows[0].State != step.state ||
-			rows[0].Paused != (step.state == "paused") || (rows[0].WaitsOn == "approval") != rows[0].Paused {
+			rows[0].Paused != (step.state == "paused") || (rows[0].WaitsOn == "approval") != rows[0].Paused || rows[0].NextRun.IsZero() != rows[0].Paused {
 			t.Fatalf("%s: %+v, %v", step.label, rows, err)
 		}
 	}

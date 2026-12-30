@@ -244,6 +244,10 @@ type HarnessSettings struct {
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
 	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
+	// Whether a weak harness starts with the small set too, as it does where typed tools were measured to help. Without
+	// it a weak harness starts with its own few names and loads the rest, so a host whose tools are none of those and
+	// that has no loader needs it: the program editor's (DESIGN-COMPUTE §29.7).
+	SmallToolsInWeak bool
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), and in a message with sections no more
 	// than they leave of the item, so a message journals within it (harnessPiSystemToolRuns). A run's start or a historical strength change that declares more journals the rest in system messages that

@@ -63,7 +63,7 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 	if self == nil || ctx.Value(sshJoinTarget{}) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
+	if session, requested, err := self.requestedDeviceManagement(ctx, nil, name); requested {
 		return session, err
 	}
 	return self.openRemoteHarness(ctx, name, Id{})
@@ -167,8 +167,12 @@ func (self *RemoteHarnessListEntry) refusal(target RemoteHarnessTarget) error {
 // enclave names a writer only while it runs and is admitted, so one that is
 // stopped or on its way is not dialed.
 func (self *RemoteHarnessListEntry) openable(target RemoteHarnessTarget) bool {
-	return self.available() || self.Reach == "allowed" && self.State == "not answering" ||
-		self.Reach == RemoteHarnessReachUnknown && target.writer != (Id{})
+	return self.available() || self.away() || self.Reach == RemoteHarnessReachUnknown && target.writer != (Id{})
+}
+
+// Whether the roster's last probe of an admitted target went unanswered.
+func (self *RemoteHarnessListEntry) away() bool {
+	return self.Reach == "allowed" && self.State == "not answering"
 }
 
 // Pin discovery and opening to the same member, caller and target. The

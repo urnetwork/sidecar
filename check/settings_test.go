@@ -395,14 +395,6 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-28",
 				why:   "the guard of a fuzzing run that hangs: its firing panics with the inputs, which fails the run",
 			},
-			"sidecar_device_limit_test.go time.Sleep": {
-				since: "2026-12-28",
-				why:   "what must not happen, a refused device trying again at once, has no event to wait for; the other sleep only comes before the next look, whose own deadline fails the test",
-			},
-			"mail_browser_test.go time.Sleep": {
-				since: "2026-12-28",
-				why:   "a browser's stream that is gone or still open has no event that the desk or the test can wait for over a real socket; each wait's end only takes the next look or closes the stream",
-			},
 			"harness_subagent_remote_test.go time.Sleep": {
 				since: "2026-12-28",
 				why:   "moves the fake clock on beside two devices at work, neither of which says when it next waits on that clock, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
@@ -411,17 +403,9 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-28",
 				why:   "moves the fake clock on beside a daemon at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
 			},
-			"cli/agents_upkeep_hooks_test.go time.Sleep": {
-				since: "2026-12-28",
-				why:   "a hook holds a flush until the daemon's close is under way, which no barrier says; its end only takes the next look",
-			},
 			"enclave_container_linux_context_test.go time.AfterFunc": {
 				since: "2026-12-28",
 				why:   "writes the stand-in of the kernel's cgroup.events a moment later, which the code under test polls in real time as it polls the kernel's",
-			},
-			"directory_notice_wake_test.go time.After": {
-				since: "2026-12-28",
-				why:   "moves the fake clock on until the read that brings the notice has happened; a step's end proves nothing, and the test's own context fails it",
 			},
 			"storageengines/recovery_code_counts_test.go time.After": {
 				since: "2026-12-28",
@@ -671,20 +655,28 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "the fake socket pipe honors a real deadline the code under test sets, as net.Conn's contract has it; its firing is no proof",
 			},
+			"cli/cmd_harness_compact_test.go time.After": {
+				since: "2026-12-28",
+				why:   "as cmd_harness_test.go: the fake daemon answers that the summary goes on after the WaitMs it was asked for, as the daemon does; its firing proves nothing",
+			},
+			"cli/daemon_search_passive_erase_test.go time.After": {
+				since: "2026-12-29",
+				why:   "moves the fake clock on beside a daemon at work on real sockets, which doesn't say when it next waits on that clock; a pause's end proves nothing, at most five let time pass, and the test's own deadline fails it",
+			},
+			"cli/daemon_search_record_filters_test.go time.After": {
+				since: "2026-12-28",
+				why:   "searches again over a daemon's real socket until the index of a run that it pushes by itself is there, and a spin would take the processor from it; its end only takes the next look, and the test's own deadline fails it",
+			},
+			"directory_wake_paths_test.go time.After": {
+				since: "2026-12-28",
+				why:   "moves the fake clock on beside a device at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and a test whose upkeep never comes runs into the go tool's own limit",
+			},
+			"storage_component_test.go time.Sleep": {
+				since: "2026-12-29",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
 		},
 		testDataExceptions: map[string]testRuleException{
-			"assistant_server_test.go mcp.bringyour.com": {
-				since: "2026-12-28",
-				why:   "the product's own MCP host, which the test holds what ur shows to; nothing is dialed",
-			},
-			"assistant_use_test.go chatgpt.com": {
-				since: "2026-12-28",
-				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
-			},
-			"assistant_use_test.go claude.ai": {
-				since: "2026-12-28",
-				why:   "an assistant's own host, which the product tells the assistant by; nothing is dialed",
-			},
 			"calendar_private_name_test.go app": {
 				since: "2026-12-28",
 				why:   "a label under the test's own zone, a constant joined to the literal; no host",
@@ -704,10 +696,6 @@ func defaultCheckSettings() *checkSettings {
 			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
 				since: "2026-12-28",
 				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",
-			},
-			"cloud_image_version_test.go templates-example.s3.us-east-2.amazonaws.com": {
-				since: "2026-12-28",
-				why:   "an example bucket in the URL form that the cloud template rule reads; nothing is fetched",
 			},
 			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
 				since: "2026-12-28",
@@ -766,10 +754,6 @@ func defaultCheckSettings() *checkSettings {
 				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
 			},
 			"fill/site_test.go com": {
-				since: "2026-12-28",
-				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
-			},
-			"fill/site_test.go example.app": {
 				since: "2026-12-28",
 				why:   "a real public suffix's site, which the public suffix list alone tells apart from another's; nothing is dialed",
 			},
@@ -848,10 +832,6 @@ func defaultCheckSettings() *checkSettings {
 			"tls_names_own_test.go letsencrypt.org": {
 				since: "2026-12-28",
 				why:   "a CA's CAA issuer domain name as RFC 8659 records carry it; nothing is dialed",
-			},
-			"tls_names_own_test.go wwwexample.com": {
-				since: "2026-12-28",
-				why:   "a name that only looks like it stands under example.com, which the test refuses",
 			},
 			"websearch_brave_test.go parallelmpp.dev": {
 				since: "2026-12-28",

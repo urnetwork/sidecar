@@ -215,6 +215,57 @@ func TestStorageBringReadersOfTheRepoItGoesInto(t *testing.T) {
 	}
 }
 
+// The network's store makes its own list of listeners after the joining device listed what it brings, as a computer that has
+// just begun to hold the network's storage does. Its log names one at most, so the device's own is asked about as the
+// detection would have asked, which a join answers by itself, and isn't tried again without end.
+func TestStorageBringMeetsTheListenersRepoMadeMeanwhile(t *testing.T) {
+	source, destination := newTestStorageMergeNets(t)
+	test := newStorageClashTest(t)
+	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
+	made := test.heldRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "")
+	create := func(net *testConfigNet, repoId Id) {
+		net.nextBaseFeatures(AuthFeatureListeners)
+		if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+			t.Fatalf("the base that turns lists of listeners on: %v", verdict.Refusal)
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_LISTENERS,
+		})
+	}
+	create(source, listeners.RepoId)
+	held := []*SidecarMigrationRepo{}
+	run := storageBringTestRun(test, nil)
+	// a list of listeners is known as one by the verified log of the very store that the migration names
+	for client, net := range map[*EvsClient]*testConfigNet{test.sourceClient: source, test.destinationClient: destination} {
+		client.args.NetworkId = net.networkId
+		client.args.Config = func() GkmAuthView { return net.log.State() }
+	}
+	run.migration.Source.GenesisSha256 = bytes.Clone(source.log.State().genesisChain[:])
+	run.migration.Destination.GenesisSha256 = bytes.Clone(destination.log.State().genesisChain[:])
+	run.keys = &StorageMigrateKeys{}
+	run.mergeAccess = &StorageMigrationMergeAccess{
+		Repos: func(context.Context) ([]*SidecarMigrationRepo, error) { return held, nil },
+		CreateRepo: func(_ context.Context, migrationId Id, repoId Id) error {
+			_, err := storageBringReaders(source.log.State(), destination.log.State(), source.owner.sidecarId, repoId, time.UnixMilli(destination.timeMs))
+			return err
+		},
+	}
+	if err := run.detect(t.Context()); err != nil || len(run.migration.Clashes) != 0 {
+		t.Fatalf("the detection: %+v, %v", run.migration.Clashes, err)
+	}
+
+	create(destination, made.RepoId)
+	held = test.held
+	var asked *storageMigrateReopenError
+	if err := run.place(t.Context(), listeners); !errors.As(err, &asked) || !errors.Is(err, errStorageMergeRepoDiffers) {
+		t.Fatalf("a second listeners repo: %v", err)
+	}
+	clash := storageClashTestClashOf(t, run.migration, listeners)
+	if clash.Reason != SidecarMigrationClashSingleton || *clash.WithRepoId != made.RepoId || !clash.Open() {
+		t.Errorf("the clash: %+v", clash)
+	}
+}
+
 // What stayed keeps the page's row after its end was read, and comes when the person asks for it after all: who could read
 // it is asked anew, and a device that uses its own storage again shows no row.
 func TestStorageBringWhatStayed(t *testing.T) {

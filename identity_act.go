@@ -285,7 +285,7 @@ func (self *Sidecar) newAct(origin SidecarActOrigin) (*sidecarAct, error) {
 // pin, a fresh nonce and a not_after StatementTimeout from now. Refuses a type the identity key does not sign under a
 // statement purpose, and, unless the origin is a person's confirmation, any but an own-resource filing, the RepoCreate
 // of an agent's registration, or in the device's own filing that of its Team's directory or team record, of a repo its
-// island starts with, or its RepoAdmin of its member's mailbox.
+// island starts with, or its RepoAdmin of its member's mailbox or vault.
 func (self *sidecarAct) Add(signedType bridge.SignedType, statement proto.Message) error {
 	return self.AddSealed(signedType, statement, nil)
 }

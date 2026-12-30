@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -689,6 +690,75 @@ func TestHarnessRemoteChildFollowedUntilItsTimeRunsOut(t *testing.T) {
 	}
 	if line := "an agent on another device gave no answer: its time ran out"; !strings.Contains(world.log.all(), line) {
 		t.Errorf("the log lacks %q:\n%s", line, world.log.all())
+	}
+}
+
+// SAFE-1. What an agent on another device answers is an input of its parent's run as any text that nothing vouches for is
+// (DESIGN-COMPUTE §27.6): the run holds it, so the automatic check can still decide in it.
+func TestHarnessSafetyInputsOfARemoteChildsAnswer(t *testing.T) {
+	const answer = "The lamps are fine."
+	world := newTestRemoteChildParent(t)
+	run := world.parent.run
+	if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := NewSafetyInputs(&SafetyInputsArgs{
+		Runs:    func() (*RunStore, error) { return run.runs.(*RunStore), nil },
+		Scoring: func(context.Context) (*SafetyScoring, error) { return nil, ErrSafetyUnavailable },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inputs.Close()
+	world.harness.questions.safety = func() (*SafetyInputs, error) { return inputs, nil }
+
+	dial, far := world.linkedHost(t)
+	world.reached = func() {}
+	world.link = func() *HarnessRemoteSession {
+		return dial(func(context.Context, HarnessAttachLink, Id) error { return nil })
+	}
+	host := NewHarnessRpcCodec(far, HarnessRpcReceiver, nil)
+	host.mode = HarnessRpcModeManage
+	tainted := true
+	go func() {
+		helper := &harnessChildRegistration{Agent: NewId(), Run: NewId(), Card: NewId(), Name: "helper"}
+		for {
+			cmd, err := host.ReadCommand()
+			if err != nil {
+				return
+			}
+			var said any = helper
+			if cmd.Type != HarnessRpcLaunchAgent {
+				said = &harnessChildCompletion{Agent: helper.Agent, Run: helper.Run, Ended: true, Tainted: &tainted, Text: answer}
+			}
+			reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, said)
+			if err == nil {
+				err = host.WriteResponse(reply)
+			}
+			if err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Look at the lamps", Deadline: world.wrap,
+	})
+	if err != nil || child == nil {
+		t.Fatalf("the start answered %v:\n%s", err, world.log.all())
+	}
+	select {
+	case <-child.done:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatalf("the child's end never came:\n%s", world.log.all())
+	}
+	if out, origin := remoteChildEnd(t.Context(), child); origin == nil || out.Message != answer {
+		t.Fatalf("the parent reads %+v:\n%s", out, world.log.all())
+	}
+	if held := inputs.RunInputs(run.Id()); !run.Tainted() || len(held.Unknown) != 0 || len(held.Inputs) != 1 || held.Inputs[0].Sha256 != sha256.Sum256([]byte(answer)) {
+		t.Fatalf("with the helper's answer the run holds %d inputs, tainted %t, unknown %q", len(held.Inputs), run.Tainted(), held.Unknown)
 	}
 }
 

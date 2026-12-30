@@ -220,7 +220,8 @@ type evsTestWorld struct {
 	headOnlyExact         bool
 	// for how long the store says it has taken the network's writes, nil as an older store that says nothing
 	takesWrites func() time.Duration
-	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	// Whether a read of the repo's erasure ref answers that nothing was ever erased, and the repo's list of drops that
+	// there is none, rather than a refusal.
 	nothingErased bool
 	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
 	reseeding    bool
@@ -827,21 +828,21 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			if change.introduced {
 				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
 			}
-			if change.format2 != nil {
-				entry := &protocol.EvsEntryVersion{}
-				if err := proto.Unmarshal(p.entry, entry); err != nil {
-					self.t.Fatal(err)
-				}
-				change.format2(entry)
-				p.entry, _ = proto.MarshalOptions{Deterministic: true}.Marshal(entry)
-				format2 = true
-			}
 		default:
 			if state == nil || state.removal != nil {
 				self.t.Fatalf("removing an absent %s", change.path)
 			}
 			p.version = state.newest + 1
 			p.removal = &protocol.EvsRemovalMarker{PushId: pushId.Bytes(), RemovalVersion: version, PathVersion: state.newest + 1}
+		}
+		if change.content != nil && change.locator == nil && change.format2 != nil {
+			entry := &protocol.EvsEntryVersion{}
+			if err := proto.Unmarshal(p.entry, entry); err != nil {
+				self.t.Fatal(err)
+			}
+			change.format2(entry)
+			p.entry, _ = proto.MarshalOptions{Deterministic: true}.Marshal(entry)
+			format2 = true
 		}
 		plan.Changes = append(plan.Changes, &EvsPlannedChange{
 			TokenPath: self.tokensAt(change.path, current), BaseEntryVersion: baseEntryVersion, EntryVersion: p.entry,
@@ -1383,6 +1384,16 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: readerId, ClientId: evsTestId("reader client")}
 	test.client.args.Identity = func() *SidecarIdentity { return identity }
 	return test
+}
+
+// The readers of format 1 alone: one with no format-2 reader, as the ios_extension leg makes every client (NewEvsClient),
+// and one whose settings hold it to format 1.
+func evsTestFormat1Readers(t *testing.T, world *evsTestWorld) map[string]*evsTestClient {
+	t.Helper()
+	plain, held := world.reader(t, evsTestId("plain reader")), world.reader(t, evsTestId("format 1 reader"))
+	plain.client.format2Reads = nil
+	held.client.settings.MaxFormat = 1
+	return map[string]*evsTestClient{"no format-2 reader": plain, "MaxFormat 1": held}
 }
 
 // The events a test client saw of kind.

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The AWS fake itself (§22.4, STORAGE-814 T67): its console takes only a link for the release's template whose
 // parameters the template allows, and its IAM refuses every call that is not signed by a live session or, for

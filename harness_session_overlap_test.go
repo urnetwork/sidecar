@@ -216,45 +216,76 @@ func TestSessionClaimHolderThatAnswersNothingIsAway(t *testing.T) {
 // QD-2094, §17.8. A device that sleeps past its claim's term wakes with the lease's timers as they stood, and another one
 // may hold the session by then. The clock check at its wake ends the claim's proof at once, and has the person's own session
 // ask for its claim at once: the answer that another device has it ends the run and what it has under way. They went on
-// until the timers had run out the time slept.
+// until the timers had run out the time slept. A scheduled run's session ends with the proof.
 func TestSessionClaimEndsAtTheClockCheckAfterASleep(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	for _, start := range []func(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims){testSessionClaimSidecar, testSessionClaimScheduledSidecar} {
+		owner, agent, peer := start(t)
+		lease, runId := agent.lease, agent.Run().Id()
+		clock, settings := lease.claims.clock.(*harnessTestClock), lease.claims.settings
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+			t.Fatal("the session was taken at once", err)
+		}
+		clock.Sleep(settings.SessionClaimRenewAfter)
+		owner.CheckClock()
+		if lease.ctx.Err() != nil {
+			t.Fatal("a clock check ended a run within its claim's term")
+		}
+		clock.Sleep(settings.SessionClaimDuration)
+		peer.clock.(*harnessTestClock).Advance(peer.settings.SessionClaimDuration)
+		successor, err := peer.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal("the session's next device was refused after the term", err)
+		}
+		defer successor.release()
+		if lease.ctx.Err() != nil {
+			t.Fatal("the lease's timers ran while the device slept")
+		}
+		owner.CheckClock()
+		if lease.proved().Err() == nil {
+			t.Fatal("a claim whose term passed while its device slept is still proved")
+		}
+		// the clock stands from here on, so no timer of the lease's ends the run
+		select {
+		case <-lease.ctx.Done():
+		case <-ctx.Done():
+			t.Fatal("a run went on as its device woke, beside the one of the device that took the session")
+		}
+		agent.waitWorkClosed()
+		if !successor.verify(ctx) {
+			t.Fatal("the run that ended displaced its successor")
+		}
+	}
+}
+
+// Owner decision 1142, DESIGN-COMPUTE 7.10. The person's own session has no proof of its claim any more as its device wakes past
+// the term, and its next step asks for the claim first: with another device in the session by then, nothing more runs here.
+func TestSessionAsksForItsClaimAfterASleep(t *testing.T) {
 	owner, agent, peer := testSessionClaimSidecar(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lease, runId := agent.lease, agent.Run().Id()
-	clock, settings := lease.claims.clock.(*harnessTestClock), lease.claims.settings
-	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
 		t.Fatal("the session was taken at once", err)
 	}
-	clock.Sleep(settings.SessionClaimRenewAfter)
-	owner.CheckClock()
-	if lease.ctx.Err() != nil {
-		t.Fatal("a clock check ended a run within its claim's term")
-	}
-	clock.Sleep(settings.SessionClaimDuration)
+	lease.claims.clock.(*harnessTestClock).Sleep(lease.claims.settings.SessionClaimDuration)
 	peer.clock.(*harnessTestClock).Advance(peer.settings.SessionClaimDuration)
 	successor, err := peer.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal("the session's next device was refused after the term", err)
 	}
 	defer successor.release()
-	if lease.ctx.Err() != nil {
-		t.Fatal("the lease's timers ran while the device slept")
-	}
 	owner.CheckClock()
 	if lease.proved().Err() == nil {
-		t.Fatal("a claim whose term passed while its device slept is still proved")
+		t.Fatal("the claim counts as proved as its device wakes past the term")
 	}
-	// the clock stands from here on, so no timer of the lease's ends the run
-	select {
-	case <-lease.ctx.Done():
-	case <-ctx.Done():
-		t.Fatal("a run went on as its device woke, beside the one of the device that took the session")
+	if err := lease.work(ctx); !errors.Is(err, ErrSessionClaimHeld) || lease.open() {
+		t.Fatal("a step ran beside the device that took the session", err)
 	}
-	agent.waitWorkClosed()
 	if !successor.verify(ctx) {
-		t.Fatal("the run that ended displaced its successor")
+		t.Fatal("the session that was lost displaced its successor")
 	}
 }
 

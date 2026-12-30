@@ -391,7 +391,7 @@ func TestFailedConnectIdentityRecordLocksAndIsKept(t *testing.T) {
 }
 
 // A request of the person's doesn't stand still for a network whose keychain fails: its keys are open, the run loop leaves
-// it Locked, and no waiting changes that. It is answered once the loop has looked, and what asks next refuses.
+// it Locked, and no waiting changes that. It is answered once the loop has looked, with what is wrong.
 func TestAUseEndsWhereAFailedKeychainKeepsTheSidecarLocked(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
 	if err := enrollment.secrets.Put(sidecarConnectIdentityRecordName, []byte("synthetic damage, no connect identity record")); err != nil {
@@ -404,7 +404,7 @@ func TestAUseEndsWhereAFailedKeychainKeepsTheSidecarLocked(t *testing.T) {
 	defer cancel()
 	for i := range 2 {
 		before := len(events.of(SidecarEventRefused))
-		if err := sidecar.Use(ctx); err != nil {
+		if err := sidecar.Use(ctx); !errors.Is(err, ErrSidecarStoreFailed) {
 			t.Fatalf("use %d: %v", i, err)
 		}
 		if state := sidecar.Status().State; state != SidecarStateLocked || len(events.of(SidecarEventRefused)) <= before {

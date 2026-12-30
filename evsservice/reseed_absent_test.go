@@ -362,6 +362,7 @@ func TestReseedLossesByWhatReplacedThem(t *testing.T) {
 // names a segment where the record lists none, and one that came as zeros.
 func TestReseedLossesOfARecord(t *testing.T) {
 	absentId, heldId, dropId := sha256.Sum256([]byte("absent")), sha256.Sum256([]byte("held")), testId("lost drop")
+	pushId := testId("the record's push")
 	marshal := func(entry *protocol.EvsEntryVersion) []byte {
 		t.Helper()
 		// every entry names its push, one that stands in for a dropped one too (evsStandInElided)
@@ -373,7 +374,7 @@ func TestReseedLossesOfARecord(t *testing.T) {
 		return entryBytes
 	}
 	entryOf := func(version uint64, versioning protocol.EvsVersioning, ids ...[32]byte) []byte {
-		entry := &protocol.EvsEntryVersion{Version: version, Versioning: uint32(versioning)}
+		entry := &protocol.EvsEntryVersion{Version: version, PushId: pushId.Bytes(), Versioning: uint32(versioning)}
 		kind := protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT
 		if versioning != protocol.EvsVersioning_EVS_VERSIONING_KEPT {
 			kind = protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT
@@ -393,7 +394,7 @@ func TestReseedLossesOfARecord(t *testing.T) {
 		change("kept", entryOf(3, kept, heldId, absentId)),
 		change("whole", entryOf(4, kept, heldId)),
 		change("off", entryOf(5, off, absentId)),
-		change("elided", marshal(&protocol.EvsEntryVersion{Version: 6, Chain: []*protocol.EvsLocator{{
+		change("elided", marshal(&protocol.EvsEntryVersion{Version: 6, PushId: pushId.Bytes(), Chain: []*protocol.EvsLocator{{
 			Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE), Id: elidedSha256[:],
 		}}})),
 		{Change: &protocol.EvsChange{}, TokenPath: checkTestPath("removed")},
@@ -619,8 +620,9 @@ func TestALostVersionIsNamedToThePerson(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	on := &sidecar.EvsWriteOptions{Versioning: sidecar.EvsVersioningOn}
 	off := &sidecar.EvsWriteOptions{Versioning: sidecar.EvsVersioningOff}
-	write(world.repo, "kept.txt", []byte("kept"), nil)
+	write(world.repo, "kept.txt", []byte("kept"), on)
 	write(world.repo, "video.bin", contentOf(), off)
 	mirror := world.mirrored()
 	entry, err := parseEvsEntryVersion(world.fileEntry(world.payloadEntries(1)))

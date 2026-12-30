@@ -1409,8 +1409,8 @@ func directoryCutText(text string, byteCount int) string {
 	return strings.TrimRight(cut, " ")
 }
 
-// Appends a run's item as an announce entry in this sidecar's stream, source hook, or agent for a version
-// record_append raised, and answers the entry's ref, which a spooled draft's leaves unset.
+// Writes a run's item, source hook, or agent for a version record_append raised, and answers where it is: the
+// directory alone for one that rides this sidecar's card, which is no entry (§16.11's carrier row), else its entry's ref.
 func (self *DirectoryRuns) append(run *directoryRun, item *protocol.Announcement, source RecordSource) (*RecordEntryRef, error) {
 	if self.writer == nil {
 		return nil, ErrDirectoryNoWriter
@@ -1424,7 +1424,9 @@ func (self *DirectoryRuns) append(run *directoryRun, item *protocol.Announcement
 		return nil, err
 	}
 	if len(refs) == 0 {
-		return &RecordEntryRef{Spooled: true}, nil
+		// carried, and so in the directory already: nothing of it waits in the spool
+		directoryId, _ := self.auth().Directory()
+		return &RecordEntryRef{LogId: directoryId}, nil
 	}
 	return refs[0], nil
 }

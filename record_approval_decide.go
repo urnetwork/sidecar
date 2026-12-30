@@ -167,6 +167,9 @@ type SidecarRequestItem struct {
 	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
 	// on a daemon's host alone, as Elsewhere is.
 	Uncounted bool
+	// Channel is presence and no presence key of the person's is registered on this device, so nothing here can sign an
+	// approval. Read on a daemon's host alone.
+	KeyMissing bool
 	// The member's other devices whose approval the rule counts, by name.
 	Elsewhere []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
@@ -584,7 +587,7 @@ func approverChannel(host ApprovalHost, request *StoredApprovalRequest, identity
 // The requests waiting for this device's decision, each rendered, or shown refused. Empty on a device that is no
 // consented, approval-capable device of its member, which shows nothing to sign (D-MCP-14).
 func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestItem, error) {
-	_, identity, own, err := self.standing()
+	authority, identity, own, err := self.standing()
 	if errors.Is(err, ErrSidecarApprovalNotEligible) {
 		return []*SidecarRequestItem{}, nil
 	}
@@ -632,6 +635,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		}
 		if self.host == ApprovalHostDaemon {
 			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
+			item.KeyMissing = item.Channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && !approvalHoldsPresenceKey(authority, identity, own)
 		}
 		if item.Channel == ApprovalChannelUnlock || self.asksKey(item.Channel) && render.RequesterSidecarId == identity.SidecarId {
 			if asked, err := self.unlockAsk(ctx, waiting, identity, own, approvalFilesNamed(waiting.Request)); err == nil && counts[item.ApprovalId] == 1 {
@@ -731,8 +735,14 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 			return err
 		}
 	}
+	if decision.Decision == SidecarDecisionDeny {
+		// no denial names a file as shown, and neither does the no to this sidecar's own request below
+		if err := checkApprovalFilesShown(nil, decision); err != nil {
+			return err
+		}
+	}
 	channel, decisions := self.channel(waiting, identity, own)
-	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && len(decision.FilesShown) == 0 && slices.Contains(decisions, SidecarDecisionDeny) &&
+	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && slices.Contains(decisions, SidecarDecisionDeny) &&
 		recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {
 		return self.refuseOwn(ctx, waiting)
 	}
@@ -778,9 +788,6 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
 	if decision.Decision == SidecarDecisionDeny {
-		if err := checkApprovalFilesShown(nil, decision); err != nil {
-			return err
-		}
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err

@@ -10,9 +10,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -525,6 +529,258 @@ func TestRestorePointRunsNoProgramOfTheRepository(t *testing.T) {
 		t.Errorf("the run's points ran the program of the repository's config: %v", err)
 	}
 	env.git("status")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the person's own git does not run the program, so the test shows nothing: %v", err)
+	}
+}
+
+// D-MCP-15: a restore needs no network, and in the Linux app what git fetched would leave outside the person's VPN. The
+// points' git reads the person's own repository, with their configuration: one whose remote promises what it lacks makes
+// a person's git ask that remote for a missing object, and the points' git asks nothing.
+func TestRestorePointReachesNoRemote(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	var requests atomic.Int64
+	remote := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		http.NotFound(writer, request)
+	}))
+	defer remote.Close()
+	env.promise(remote.URL + "/repository")
+	t.Setenv("no_proxy", "127.0.0.1")
+	missing := strings.Repeat("ab", 20)
+	if _, err := env.points.runGit(t.Context(), env.dir, "cat-file", "blob", missing); err == nil {
+		t.Error("git found what is nowhere")
+	}
+	if asked := requests.Swap(0); asked != 0 {
+		t.Errorf("git asked the remote %d times", asked)
+	}
+	if _, err := env.points.runGit(t.Context(), env.dir, "cat-file", "blob", "HEAD:committed.txt"); err != nil {
+		t.Errorf("a file of this computer: %v", err)
+	}
+	if err := exec.Command("git", "-C", env.dir, "cat-file", "blob", missing).Run(); err == nil || requests.Load() == 0 {
+		t.Fatalf("the person's own git doesn't ask the remote, so the test shows nothing: %v", err)
+	}
+}
+
+// Makes the env's repository a partial clone of the remote at url, for a git that may ask it.
+func (self *restoreTestEnv) promise(url string) {
+	self.t.Helper()
+	// what the test's own shell may forbid, and what a person may allow
+	self.t.Setenv("GIT_NO_LAZY_FETCH", "0")
+	self.t.Setenv("GIT_ALLOW_PROTOCOL", "file:http:https")
+	self.git("config", "core.repositoryFormatVersion", "1")
+	self.git("config", "extensions.partialClone", "origin")
+	self.git("config", "remote.origin.url", url)
+	self.git("config", "remote.origin.promisor", "true")
+}
+
+// A program that notes in the marker file that it ran, and fails.
+func restoreTestProgram(t *testing.T) (string, string) {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "ran")
+	program := filepath.Join(t.TempDir(), "program")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return program, marker
+}
+
+// THR-4. A filter is a program too, which git runs over a changed file's content: the run's base and its scans run none,
+// whichever config names it, a submodule's among them, and they name the changed file all the same.
+func TestRestorePointRunsNoFilter(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// Names program as a filter in env, whose committed.txt has the filter planted.
+		plant func(env *restoreTestEnv, program string)
+		// The file whose content git reads.
+		path string
+		// The scans refuse the repository.
+		refused bool
+	}{
+		{name: "clean", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.git("config", "filter.planted.clean", program)
+		}},
+		{name: "required", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.git("config", "filter.planted.clean", program)
+			env.git("config", "filter.planted.required", "true")
+		}},
+		{name: "process", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.git("config", "filter.planted.process", program)
+		}},
+		{name: "the person's own", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			config := filepath.Join(env.t.TempDir(), "gitconfig")
+			env.t.Setenv("GIT_CONFIG_GLOBAL", config)
+			env.git("config", "--global", "filter.planted.clean", program)
+		}},
+		{name: "a name with dots", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "committed.txt filter=pl.An.ted\n")
+			env.git("config", "filter.pl.An.ted.clean", program)
+		}},
+		{name: "no name", path: "committed.txt", plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "committed.txt filter=\n")
+			env.git("config", "filter..clean", program)
+		}},
+		{name: "a name that no option holds", path: "committed.txt", refused: true, plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "committed.txt filter=pl=anted\n")
+			env.git("config", "filter.pl=anted.clean", program)
+		}},
+		{name: "a submodule's", path: "module/inner.txt", plant: func(env *restoreTestEnv, program string) {
+			env.write(".git/info/attributes", "")
+			env.write("module/.git/info/attributes", "inner.txt filter=inner\n")
+			env.git("-C", "module", "config", "filter.inner.clean", program)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			env := newRestoreTestEnv(t)
+			env.write("module/inner.txt", "one\n")
+			env.git("-C", "module", "init", "-q", "-b", "main")
+			env.git("-C", "module", "add", "-A")
+			env.git("-C", "module", "-c", "user.name=builder", "-c", "user.email=builder@test.example", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "inner")
+			env.git("add", "module")
+			env.git("commit", "-q", "-m", "module")
+			point := env.open()
+			program, marker := restoreTestProgram(t)
+			env.write(".git/info/attributes", "committed.txt filter=planted\n")
+			test.plant(env, program)
+			// as many bytes as before, so git has to read them
+			content := env.read(test.path)
+			env.writeBytes(test.path, bytes.ToUpper(content))
+			scan, err := env.points.Scan(t.Context(), env.networkId, env.runId)
+			if (err != nil) != test.refused {
+				t.Fatalf("the scan: %v", err)
+			}
+			if err == nil && test.path == "committed.txt" {
+				if len(scan.Changes) != 1 || scan.Changes[0].Path != test.path || !scan.Changes[0].BeforeKnown {
+					t.Errorf("the scan names %+v", scan.Changes)
+				}
+				if base, err := point.BaseBytes(t.Context(), test.path); err != nil || !bytes.Equal(base, content) {
+					t.Errorf("the changed file's base is %q, %v", base, err)
+				}
+			}
+			// a run that begins now reads it for its base
+			env.runId = sidecar.NewId()
+			if _, err := env.points.Open(t.Context(), env.network, env.networkId, env.runId, env.dir); (err != nil) != test.refused {
+				t.Errorf("a run's start: %v", err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Errorf("the run's points ran the filter: %v", err)
+			}
+			// it may fail, for the filter does
+			exec.Command("git", "-C", env.dir, "status").Run()
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("the person's own git does not run the filter, so the test shows nothing: %v", err)
+			}
+		})
+	}
+}
+
+// D-MCP-15: a restore writes only what stood there at the run's start. Under a filter, git-lfs's for one, the bytes on disk
+// aren't those of HEAD's blob, so the start of such a file that was clean is unknown: nothing offers the blob in its place, for
+// a file that a command only touched, which the points' git calls changed, and for one whose attribute the run took away. A
+// file under no filter keeps HEAD's blob as its start.
+func TestRestorePointKnowsNoStartUnderAFilter(t *testing.T) {
+	setTime := func(env *restoreTestEnv, year int) {
+		at := time.Date(year, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := os.Chtimes(filepath.Join(env.dir, "asset.bin"), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		// What the run does with asset.bin.
+		change func(env *restoreTestEnv)
+		// Only a git that reads the attributes of a commit (2.41) knows it.
+		fromCommit bool
+	}{
+		{name: "touched", change: func(env *restoreTestEnv) { setTime(env, 2026) }},
+		{name: "changed", change: func(env *restoreTestEnv) { env.write("asset.bin", "another\n") }},
+		{name: "changed, its attribute gone", fromCommit: true, change: func(env *restoreTestEnv) {
+			env.write(".gitattributes", "")
+			env.write("asset.bin", "another\n")
+		}},
+	} {
+		env := newRestoreTestEnv(t)
+		if test.fromCommit && exec.Command("git", "-C", env.dir, "--attr-source=HEAD", "status").Run() != nil {
+			t.Logf("%s: this git reads the worktree's attributes alone", test.name)
+			continue
+		}
+		env.git("config", "filter.upper.clean", "tr a-z A-Z")
+		env.git("config", "filter.upper.smudge", "tr A-Z a-z")
+		env.write(".gitattributes", "*.bin filter=upper\n")
+		env.write("asset.bin", "asset\n")
+		// older than the index, or git would read it again at the start and find it changed
+		setTime(env, 2025)
+		env.git("add", "-A")
+		env.git("commit", "-q", "-m", "asset")
+		if blob := env.git("cat-file", "blob", "HEAD:asset.bin"); blob != "ASSET\n" {
+			t.Fatalf("the blob is %q, so the test shows nothing", blob)
+		}
+		point := env.open()
+		if paths := point.BasePaths(); len(paths) != 0 {
+			t.Fatalf("the start finds %v changed, so the test shows nothing", paths)
+		}
+		test.change(env)
+		env.write("committed.txt", "changed\n")
+		scan, err := env.points.Scan(t.Context(), env.networkId, env.runId)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		known := map[string]bool{}
+		for _, change := range scan.Changes {
+			known[change.Path] = change.BeforeKnown
+		}
+		if before, ok := known["asset.bin"]; !ok || before || !known["committed.txt"] {
+			t.Errorf("%s: the scan names, with whether the start is known, %v", test.name, known)
+		}
+		if content, err := point.BaseBytes(t.Context(), "asset.bin"); err == nil {
+			t.Errorf("%s: a restore would write %q for a file that held %q", test.name, content, "asset\n")
+		}
+		if content, err := point.BaseBytes(t.Context(), "committed.txt"); err != nil || string(content) != "one\ntwo\nthree\n" {
+			t.Errorf("%s: the start of a file under no filter: %q, %v", test.name, content, err)
+		}
+		plan, err := point.Plan(t.Context(), []string{"asset.bin"})
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if len(plan.Entries) != 0 || len(plan.Refusals) != 1 || plan.Refusals[0].Reason != RestoreReasonNotExact {
+			t.Errorf("%s: a restore of it is planned as %+v, refused %+v", test.name, plan.Entries, plan.Refusals)
+		}
+	}
+}
+
+// THR-4. In a partial clone git fetches a file's bytes that this computer lacks with the programs that the repository's
+// config names for its remote. The points' git runs none of them; what stood there at the run's start is unknown then,
+// and the scan goes on.
+func TestRestorePointFetchesNothingForAPartialClone(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	program, marker := restoreTestProgram(t)
+	env.promise(filepath.Join(t.TempDir(), "remote"))
+	env.git("config", "remote.origin.uploadpack", program)
+	point := env.open()
+	blob := strings.TrimSpace(env.git("rev-parse", "HEAD:committed.txt"))
+	if err := os.Remove(filepath.Join(env.dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	env.write("committed.txt", "changed\n")
+	env.write("dir/nested.txt", "changed\n")
+	scan, err := env.points.Scan(t.Context(), env.networkId, env.runId)
+	if err != nil {
+		t.Fatalf("the scan ends at a file whose bytes are not here: %v", err)
+	}
+	known := map[string]bool{}
+	for _, change := range scan.Changes {
+		known[change.Path] = change.BeforeKnown
+	}
+	if before, ok := known["committed.txt"]; !ok || before || !known["dir/nested.txt"] || len(known) != 2 {
+		t.Errorf("the scan names, with whether the start is known, %v", known)
+	}
+	if content, err := point.BaseBytes(t.Context(), "committed.txt"); err == nil {
+		t.Errorf("a restore would write %q for bytes that are not here", content)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("the run's points ran the remote's program: %v", err)
+	}
+	exec.Command("git", "-C", env.dir, "cat-file", "blob", blob).Run()
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("the person's own git does not run the program, so the test shows nothing: %v", err)
 	}

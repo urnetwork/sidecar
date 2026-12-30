@@ -444,8 +444,8 @@ func (self *HarnessInstallPlan) beginRecord() (*harnessInstallRecord, error) {
 	return record, record.write()
 }
 
-// Runs write between the record's writing and its removal. A write that failed after it changed something leaves the
-// record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
+// Runs write between the record's writing and its removal. A write that failed after it changed one of the harness's files
+// leaves the record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
 func (self *HarnessInstallPlan) recorded(write func() error) error {
 	if self.scope != nil {
 		return write()

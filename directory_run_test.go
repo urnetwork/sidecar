@@ -413,62 +413,60 @@ func TestDirectoryRunResumeEndsRunsThatEndedMeanwhile(t *testing.T) {
 	}
 }
 
-// SetRuns' off withdraws each running item of its project at once, leaves another project's, and, with no harness
-// config writer bound, answers that the value is not kept.
+// A run of projectKey, started on runs under claims auto; its item goes out as its start delay passes.
+func testRunsStartIn(t *testing.T, runs *sidecar.DirectoryRuns, projectKey string) *sidecar.DirectoryRunStart {
+	t.Helper()
+	start := &sidecar.DirectoryRunStart{
+		RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: projectKey, AgentLabel: "builder", Harness: "claude",
+		Model: "a-model", Title: "fix the retry path", Project: projectKey, Branch: "main",
+	}
+	if err := runs.Started(start); err != nil {
+		t.Fatal(err)
+	}
+	return start
+}
+
+// SetRuns' off withdraws each running item of its project at once, its device's next card leaving it out (§16.11's
+// withdraw row), leaves another project's, and, with no harness config writer bound, answers that the value is not kept.
 func TestDirectoryClientSetRunsOffWithdraws(t *testing.T) {
-	env := newTestRunsEnv(t)
-	files := sidecartest.NewFakeStore()
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
-		SidecarId: env.sidecarId,
-		Store:     files.Root(),
-		Auth:      func() sidecar.DirectoryAuthView { return env.auth.Tip() },
-		Clock:     env.clock,
-		Settings:  sidecar.DefaultSidecarSettings().Directory,
-		Writer:    env.writer,
-		Runs:      env.runView,
-	})
-	if err != nil {
-		t.Fatal(err)
+	world := newTestDirectoryWorld(t, nil)
+	device := world.format2Device(sidecar.NewId())
+	writerId := device.writer.sidecarId
+	runs := device.client.Runs()
+	defer runs.Close()
+	app := testRunsStartIn(t, runs, "example.com/team/app")
+	other := testRunsStartIn(t, runs, "example.com/team/other")
+	world.clock.Advance(10 * time.Second)
+	shown := world.shownRuns(writerId)
+	if len(shown) != 2 || shown[app.RunId].GetVersion() != 1 || shown[other.RunId].GetVersion() != 1 {
+		t.Fatalf("the runs announced: %v", shown)
 	}
-	// each item as an entry, which env's writer keeps
-	sidecar.DirectoryWriteEntries(client, true)
-	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
-	env.runs = client.Runs()
-	app := env.start(sidecar.DirectoryRunClaimsAuto)
-	other := *app
-	other.RunId = sidecar.NewId()
-	other.ProjectKey = "example.com/team/other"
-	if err := env.runs.Started(&other); err != nil {
-		t.Fatal(err)
-	}
-	env.clock.Advance(10 * time.Second)
-	if err := client.SetRuns(t.Context(), "example.com/team/app", sidecar.DirectoryRunClaimsOff); !errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
+	if err := device.client.SetRuns(t.Context(), "example.com/team/app", sidecar.DirectoryRunClaimsOff); !errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
 		t.Fatalf("SetRuns: %v", err)
 	}
-	items := env.writer.items(t)
-	if len(items) != 3 || items[2].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) || items[2].GetVersion() != 2 {
-		t.Fatalf("items %v", items)
+	withdrawn := shown[app.RunId]
+	shown = world.shownRuns(writerId)
+	otherItem := shown[other.RunId]
+	if len(shown) != 1 || otherItem == nil || otherItem.GetVersion() != 1 || otherItem.GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) {
+		t.Fatalf("the runs once one project's are off: %v", shown)
 	}
-	withdrawnId := items[2].GetAnnouncementId()
-	if !bytes.Equal(withdrawnId, items[0].GetAnnouncementId()) && !bytes.Equal(withdrawnId, items[1].GetAnnouncementId()) {
-		t.Fatal("the withdrawal names no announced item")
+	// the withdrawn run is no open run of this device's
+	if err := device.client.Withdraw(sidecar.Id(withdrawn.GetAnnouncementId())); !errors.Is(err, sidecar.ErrDirectoryItemNone) {
+		t.Fatalf("the withdrawn run withdrawn by its id: %v", err)
 	}
 	// ur directory withdraw <id>: the other project's item by its id; an id no open run holds refused
-	otherItem := items[0]
-	if bytes.Equal(otherItem.GetAnnouncementId(), withdrawnId) {
-		otherItem = items[1]
-	}
-	if !bytes.Equal(otherItem.GetWhat().GetRunId(), other.RunId.Bytes()) {
-		t.Fatal("the other project's run was withdrawn")
-	}
-	if err := client.Withdraw(sidecar.Id(otherItem.GetAnnouncementId())); err != nil {
+	if err := device.client.Withdraw(sidecar.Id(otherItem.GetAnnouncementId())); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Withdraw(sidecar.NewId()); !errors.Is(err, sidecar.ErrDirectoryItemNone) {
+	if err := device.client.Withdraw(sidecar.NewId()); !errors.Is(err, sidecar.ErrDirectoryItemNone) {
 		t.Fatalf("an unknown id: %v", err)
 	}
-	if items := env.writer.items(t); len(items) != 4 || items[3].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
-		t.Fatalf("after the withdrawal by id: %d items", len(items))
+	if shown := world.shownRuns(writerId); len(shown) != 0 {
+		t.Fatalf("after the withdrawal by id: %v", shown)
+	}
+	device.flush(t)
+	if entries := device.entriesAtEvs(t, sidecar.RecordKindAnnounce); len(entries) != 0 {
+		t.Fatalf("%d announce entries of runs that ride the device's card", len(entries))
 	}
 }
 
@@ -803,76 +801,66 @@ func (self *testRunsConfigRefusing) SetMemberClaims(ctx context.Context, project
 
 // SetRuns at off withdraws the project's run before its value is kept, and says why the value was not.
 func TestDirectoryClientSetRunsSaysWhyNoValueIsKept(t *testing.T) {
-	env := newTestRunsEnv(t)
+	world := newTestDirectoryWorld(t, nil)
+	writer := world.memberWriter(sidecar.NewId())
+	world.publish()
 	refused := errors.New("a synthetic device that writes no harness config")
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
-		SidecarId:  env.sidecarId,
-		Store:      sidecartest.NewFakeStore().Root(),
-		Auth:       func() sidecar.DirectoryAuthView { return env.auth.Tip() },
-		Clock:      env.clock,
-		Settings:   sidecar.DefaultSidecarSettings().Directory,
-		Writer:     env.writer,
-		Runs:       env.runView,
-		RunsConfig: &testRunsConfigRefusing{err: refused},
-	})
-	if err != nil {
-		t.Fatal(err)
+	device := world.deviceWith(writer, &testDirectoryClientOptions{runsConfig: &testRunsConfigRefusing{err: refused}})
+	world.cards.RaiseFormat(world.directoryId)
+	device.mustSync(t)
+	runs := device.client.Runs()
+	defer runs.Close()
+	start := testRunsStartIn(t, runs, "example.com/team/app")
+	world.clock.Advance(10 * time.Second)
+	if shown := world.shownRuns(writer.sidecarId); len(shown) != 1 || shown[start.RunId] == nil {
+		t.Fatalf("the run announced: %v", shown)
 	}
-	// each item as an entry, which env's writer keeps
-	sidecar.DirectoryWriteEntries(client, true)
-	t.Cleanup(func() { sidecar.DirectoryWriteEntries(client, false) })
-	env.runs = client.Runs()
-	env.start(sidecar.DirectoryRunClaimsAuto)
-	env.clock.Advance(10 * time.Second)
-	err = client.SetRuns(t.Context(), "", sidecar.DirectoryRunClaimsOff)
+	err := device.client.SetRuns(t.Context(), "", sidecar.DirectoryRunClaimsOff)
 	if !errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) || !errors.Is(err, refused) {
 		t.Fatalf("SetRuns: %v", err)
 	}
-	if items := env.writer.items(t); len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
-		t.Fatalf("items %v", items)
+	if shown := world.shownRuns(writer.sidecarId); len(shown) != 0 {
+		t.Fatalf("the run once every project's are off: %v", shown)
 	}
 }
 
 // A run withdrawn, by its id or by its project's off, before its start delay passed is never announced, and what the
 // lifecycle tells of it later, a title under the value its session started with, announces it no more either.
 func TestDirectoryRunWithdrawnBeforeItsStartIsNeverAnnounced(t *testing.T) {
-	env := newTestRunsEnv(t)
-	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
-		SidecarId: env.sidecarId,
-		Store:     env.files.Root(),
-		Auth:      func() sidecar.DirectoryAuthView { return env.auth.Tip() },
-		Clock:     env.clock,
-		Settings:  sidecar.DefaultSidecarSettings().Directory,
-		Writer:    env.writer,
-		Runs:      env.runView,
-	})
-	if err != nil {
+	world := newTestDirectoryWorld(t, nil)
+	device := world.format2Device(sidecar.NewId())
+	writerId := device.writer.sidecarId
+	runs := device.client.Runs()
+	defer runs.Close()
+	withdrawn := testRunsStartIn(t, runs, "example.com/team/app")
+	if err := runs.Withdraw(withdrawn.RunId); err != nil {
 		t.Fatal(err)
 	}
-	env.runs = client.Runs()
-	withdrawn := env.start(sidecar.DirectoryRunClaimsAuto)
-	if err := env.runs.Withdraw(withdrawn.RunId); err != nil {
+	opted := testRunsStartIn(t, runs, "example.com/team/app")
+	if err := device.client.WithdrawRuns(opted.ProjectKey); err != nil {
 		t.Fatal(err)
 	}
-	opted := env.start(sidecar.DirectoryRunClaimsAuto)
-	if err := client.WithdrawRuns(opted.ProjectKey); err != nil {
-		t.Fatal(err)
-	}
-	env.clock.Advance(10 * time.Second)
+	world.clock.Advance(10 * time.Second)
 	for _, start := range []*sidecar.DirectoryRunStart{withdrawn, opted} {
 		titled := *start
 		titled.Title = "review the launch plan"
-		if err := env.runs.Started(&titled); err != nil {
+		if err := runs.Started(&titled); err != nil {
 			t.Fatal(err)
 		}
-		env.runs.Moved(start.RunId)
+		runs.Moved(start.RunId)
 	}
-	env.clock.Advance(10 * time.Second)
-	if items := env.writer.items(t); len(items) != 0 {
-		t.Fatalf("a withdrawn run was announced: %v", items)
-	}
-	if _, err := testRunsClaim(t, env.runs, withdrawn.RunId, []string{"src/billing"}, 0); err == nil {
+	world.clock.Advance(10 * time.Second)
+	if _, err := testRunsClaim(t, runs, withdrawn.RunId, []string{"src/billing"}, 0); err == nil {
 		t.Fatal("a claim announced a withdrawn run")
+	}
+	if shown := world.shownRuns(writerId); len(shown) != 0 {
+		t.Fatalf("a withdrawn run was announced: %v", shown)
+	}
+	// the device announces another run of the project
+	again := testRunsStartIn(t, runs, "example.com/team/app")
+	world.clock.Advance(10 * time.Second)
+	if shown := world.shownRuns(writerId); len(shown) != 1 || shown[again.RunId] == nil {
+		t.Fatalf("a run started after them: %v", shown)
 	}
 }
 

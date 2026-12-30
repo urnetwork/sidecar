@@ -62,9 +62,8 @@ func TestApprovalSaysWhereItCounts(t *testing.T) {
 	t.Cleanup(world.sidecar.InstallGate(testStatesGate(states)))
 	world.approver.deviceNames = testWhereNames{here: "sam-laptop", phoneId: "sam-phone", world.requesterId: "build1"}
 	own := world.put(here, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
-	shown := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
-	other := shown.ApprovalId()
-	approve, deny := testShownApproval(shown), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: shown.Sha256Hex()}
+	asked := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
+	other, approve, deny := asked.ApprovalId(), testShownApproval(asked), testShownDenial(asked)
 
 	for _, tc := range []struct {
 		evidence   []protocol.ApprovalChannel

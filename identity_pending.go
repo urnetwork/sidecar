@@ -592,18 +592,14 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		return nil, err
 	}
 	testHookBarrier("identity.post.before", id)
-	var pin *bridge.AuthPin
-	logClient, err := self.storeLogClient()
-	if err == nil {
-		pin, err = logClient.PostConfigDelta(ctx, pending.signed)
-	}
+	pin, err := self.postConfigDelta(ctx, pending.signed)
 	testHookBarrier("identity.post.after", id)
 	if err != nil {
 		apiErr := &SidecarApiError{}
-		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
-		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
-		// admission, which nobody can sign again (bundleAdmissionRefused).
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
+		// A log that is at another store, or on its way to this one, does not refuse the statement itself. Keep the exact
+		// signed act pending until a verified route is available, without using the reply as a route. No 409 refuses a
+		// bundle's admission, which nobody can sign again (bundleAdmissionRefused).
+		if errors.As(err, &apiErr) && !sidecarLogIsElsewhere(err) && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest ||
 				pending.endsAtLimit(apiErr)) {
 			self.noteRecoveryPosted(id, 0)

@@ -1124,8 +1124,8 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
 
-// The person's models key for a model on this device: as ModelsKey reads it, or where the store doesn't answer as this device last read it
-// (models_member_held.go). Never for a remote model.
+// The person's models key for a model on this device, and for whether a run has a reviewer: as ModelsKey reads it, or where the store
+// doesn't answer as this device last read it (models_member_held.go). Never for a remote model.
 func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	return self.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadOnDevice)
 }

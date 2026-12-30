@@ -101,6 +101,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.HostedLog = args.Host.HostedLog
 		serviceArgs.HostedRepos = args.Host.HostedRepos
 		serviceArgs.AloneEnded = args.Host.AloneEnded
+		serviceArgs.released = args.Host.LogReleased
 		if giver, ok := args.Host.(storageHandoffHost); ok {
 			serviceArgs.HandoffTo, serviceArgs.HandoffHolds = giver.HandoffTo, true
 		}
@@ -358,6 +359,16 @@ func (self *StorageService) FilePairingRevoke(ctx context.Context, holderId Id, 
 		return fmt.Errorf("%w: the island log has a different revocation at its reply's position", ErrSidecarActState)
 	}
 	return nil
+}
+
+// See StorageHeld.
+func (self *StorageService) RepoHasRefs(ctx context.Context, repoId Id) (bool, error) {
+	cluster, err := self.backend.BlobStore().Cluster(StorageMetadataClusterId)
+	if err != nil {
+		return false, err
+	}
+	heads, _, err := cluster.List(ctx, storageExportHeadKeyPrefix+EvsKeyId(repoId)+"/", "", 1)
+	return 0 < len(heads), err
 }
 
 // See StorageHeld.

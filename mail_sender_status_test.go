@@ -98,19 +98,49 @@ func TestMailSenderStatusReportsNoProblemWhileRunning(t *testing.T) {
 	}
 }
 
-// Each gate this device does not pass says which, and a sender a gate closes stops, its status saying why: mail on for
-// the network but enabled on another device alone, then mail off, then a host with no prover, whose internet mail
-// waits in the member's outbox for one.
+// An app sends its member's mail whichever of the network's devices turned mail on: a phone whose person ran ur mail
+// enable on their computer proves and sends what they write on it (D-SMTP-18; owner decisions 1197, 1214). Its prover
+// host stands ready with the sender. Mail turned off on the device itself ends both there, and there alone.
+func TestMailSenderRunsWhereAnotherDeviceTurnedMailOn(t *testing.T) {
+	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
+	resolvers := &testMailSenderResolvers{}
+	sender := newTestMailSenderRun(t, prover, resolvers.factory)
+	client, run := sender.client, sender.run
+	client.settings.Profile = MailHostProfileAndroid
+	if client.EnabledHere() || !client.Enabled() {
+		t.Fatalf("turned on here %t, on for the network %t", client.EnabledHere(), client.Enabled())
+	}
+	client.passSmtp(run, sender.binding)
+	if status := testMailSenderStatus(t, client); run.smtp == nil || status != (MailClientSenderStatus{Running: true}) {
+		t.Fatalf("with mail turned on by another device, a sender %t and the status %+v", run.smtp != nil, status)
+	}
+	if who, err := client.OutsideSender(t.Context()); err != nil || who != MailOutsideSenderHere {
+		t.Errorf("who sends mail outside: %q, %v", who, err)
+	}
+	// the host measures the prover, which it does for a device that sends alone
+	select {
+	case <-prover.entered:
+	case <-t.Context().Done():
+		t.Fatal("the prover host never measured")
+	}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.disabledLocally = true
+	}()
+	client.passSmtp(run, sender.binding)
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.Problem != "mail is off" {
+		t.Fatalf("with mail turned off here, a sender %t and the status %+v", run.smtp != nil, status)
+	}
+}
+
+// Each gate this device does not pass says which, and a sender a gate closes stops, its status saying why: mail off,
+// then a host with no prover, whose internet mail waits in the member's outbox for one.
 func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
 	resolvers := &testMailSenderResolvers{}
 	sender := newTestMailSenderRun(t, prover, resolvers.factory)
 	client, run := sender.client, sender.run
-	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running ||
-		status.Problem != "mail was enabled on another device: ur mail enable on this one sends from it" {
-		t.Fatalf("enabled on another device, a sender %t and the status %+v", run.smtp != nil, status)
-	}
 	client.enabledLocally = true
 	client.passSmtp(run, sender.binding)
 	if status := testMailSenderStatus(t, client); run.smtp == nil || !status.Running {

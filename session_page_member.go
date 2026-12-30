@@ -7,17 +7,82 @@ package sidecar
 
 import "context"
 
-// Reads one page of a run of the member's history, as they may see it (session_page_shown.go).
+// Reads one page of a run of the member's history, as their screens show it (session_page_shown.go).
 func (self *Sidecar) SessionPage(ctx context.Context, args *SessionPageArgs) (*SessionPage, error) {
-	return sidecarSessionRead(ctx, self, nil, func(ctx context.Context, reader *SessionReader) (*SessionPage, error) {
-		return self.shownSessionPage(ctx, reader, args)
+	return sidecarSessionPage(ctx, self, nil, args)
+}
+
+// Reads a range of one large part of a run's node, likewise.
+func (self *Sidecar) SessionPart(ctx context.Context, args *SessionPartArgs) (*SessionPartRange, error) {
+	return sidecarSessionPart(ctx, self, nil, args)
+}
+
+// Waits until this device's list took another number of redactions than count since it was made, from this device or another, and
+// answers how many: a view of a run draws it again then (DESIGN-COMPUTE §37.11). A list that this device has not, or that doesn't
+// apply to it, takes none.
+func (self *Sidecar) AwaitRedacted(ctx context.Context, count int) (int, error) {
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return 0, err
+	}
+	if list == nil {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	told := make(chan struct{}, 1)
+	defer list.onRedacted(func() {
+		select {
+		case told <- struct{}{}:
+		default:
+		}
+	})()
+	for {
+		if now := list.redactedTold(); now != count {
+			return now, nil
+		}
+		select {
+		case <-told:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
+// The page as the person's screens show it (RedactionList.showPage).
+func sidecarSessionPage(ctx context.Context, self *Sidecar, expectedNetwork *Id, args *SessionPageArgs) (*SessionPage, error) {
+	return sidecarSessionRead(ctx, self, expectedNetwork, func(ctx context.Context, reader *SessionReader) (*SessionPage, error) {
+		page, err := reader.Page(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		list, err := self.appliedRedactions()
+		if err != nil || list == nil {
+			return page, err
+		}
+		return page, list.showPage(page)
 	})
 }
 
-// Reads a range of one large part of a run's node.
-func (self *Sidecar) SessionPart(ctx context.Context, args *SessionPartArgs) (*SessionPartRange, error) {
-	return sidecarSessionRead(ctx, self, nil, func(ctx context.Context, reader *SessionReader) (*SessionPartRange, error) {
-		return self.shownSessionPart(ctx, reader, args)
+// The range as the person's screens show it (RedactionList.showPart).
+func sidecarSessionPart(ctx context.Context, self *Sidecar, expectedNetwork *Id, args *SessionPartArgs) (*SessionPartRange, error) {
+	return sidecarSessionRead(ctx, self, expectedNetwork, func(ctx context.Context, reader *SessionReader) (*SessionPartRange, error) {
+		part, err := reader.Part(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		list, err := self.appliedRedactions()
+		if err != nil || list == nil {
+			return part, err
+		}
+		return part, list.showPart(part, func(offset int64, count int) ([]byte, error) {
+			around := *args
+			around.Offset, around.FromEnd, around.Count = offset, false, count
+			read, err := reader.Part(ctx, &around)
+			if err != nil {
+				return nil, err
+			}
+			return read.Data, nil
+		})
 	})
 }
 

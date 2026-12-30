@@ -11,7 +11,8 @@
 //	            an index push naming another index_epoch than the ref's newest CUT before it alarmed (I-EVS-17), and
 //	            an erasure set version from a signer who may not erase listed bad and alarmed at step 4, a push that
 //	            removes every file of a bucket and writes a/m read as that bucket's roll-up; or past the catch-up
-//	            budget, a re-pin and a listing, whose roll-ups are one entry and retain nothing
+//	            budget, a re-pin and a listing, whose roll-ups are one entry and retain nothing; a listing the ref
+//	            moves under restarts the round, as step 4's collected does
 //	2 target    T = h; staged files T lists at their version stay, the rest go
 //	3 reproduce SEARCH-M10-21's, behind searchSyncReproducer, nil until it lands, when every wanted file is fetched
 //	4 fetch     search_fetch.go: the latest set, then the all set where it is kept, in a fixed order that reads
@@ -932,6 +933,10 @@ func (self *SearchSync) roundOnce(ctx context.Context, ref *searchSyncRef, more 
 	key := searchSyncBarrierKey(ref.args.repoId, ref.args.refId)
 	manifest, plan := self.state(ref)
 	target, err := self.head(ctx, ref, manifest)
+	if errors.Is(err, errIndexCollected) {
+		// a push moved the ref while step 1 listed it, so what it listed is of no one head
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}

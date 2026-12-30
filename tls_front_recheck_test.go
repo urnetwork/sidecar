@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"io"
 	"net/http"
-	"runtime"
 	"testing"
 	"time"
 
@@ -163,15 +162,8 @@ func TestTlsFrontRecheckEndsWithItsRequest(t *testing.T) {
 	conn.CloseWrite()
 	io.Copy(io.Discard, reader)
 	conn.Close()
-	guard := time.Now().Add(tlsFrontTestGuard)
-	for {
+	testAwaitDone(t, "the end of the socket's check with the socket", func() bool {
 		count, _ := fixture.clock.armed(fixture.settings.AudienceRecheckInterval)
-		if count == 0 {
-			return
-		}
-		if guard.Before(time.Now()) {
-			t.Fatalf("%d checks after its end", count)
-		}
-		runtime.Gosched()
-	}
+		return count == 0
+	})
 }

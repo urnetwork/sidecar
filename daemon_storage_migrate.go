@@ -507,9 +507,8 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 		wire.Stage, wire.KeptByteCount, wire.KeptCount = string(migration.Stage), migration.KeptByteCount, migration.KeptCount
 		wire.TrashNames, wire.ReconnectNames, wire.DepositingNames = migration.TrashNames, migration.ReconnectNames, migration.DepositingNames
 		wire.ReaderNames = migration.ReaderNames
-		if migration.Stage == StorageMoveStageCleaning && migration.State == SidecarMigrationRunning {
-			// everything has moved: what is left to clean here is nobody's concern
-			wire.State = string(SidecarMigrationDone)
+		if shown := migration.shownState(); shown != migration.State {
+			wire.State, wire.Running = string(shown), false
 		}
 	}
 	for _, clash := range migration.Clashes {

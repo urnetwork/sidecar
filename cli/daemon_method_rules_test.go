@@ -28,8 +28,8 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 			t.Errorf("%s: Confirm is %t, and its row says %t", method.Name, method.Confirm, rule.Confirms())
 		}
 	}
-	// registered beside them: the daemon's own end, the desktop app's background switch, the gateway's, the sign-in edge's, the MCP server's
-	// hook, the telemetry's, the support log's, ur bash's and an agent's run on another device
+	// registered beside them: the daemon's own end, the desktop app's background switch, the gateway's, the sign-in edge's,
+	// the MCP server's hook, the telemetry's, the support log's, ur bash's and an agent's run on another device
 	beside := []string{
 		urMethodBackground, urMethodBackgroundSet, urMethodDaemonEnd,
 		"gateway.fronts", "gateway.grants", "gateway.key", "gateway.run_token", "gateway.status", "gateway.token", "hook.event",

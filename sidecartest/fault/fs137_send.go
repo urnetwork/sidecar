@@ -5,11 +5,11 @@
 // beside another network's prover host that sends through §14's outbound path to the network's MX.
 //
 //	Fs137OutboxWaitsForTheReceiver   a message to the network's mailbox waits in its sender's o/: with D offline the
-//	                                 sender's pass reaches the router, which finds no receiver and closes the
-//	                                 handshake, so the domain is deferred in the sender's or/, the entry stays, the
-//	                                 router opened nothing and nothing stands; D serving, the sender's retry once its
-//	                                 time has come reaches D at TL1 over the TLSA of D's key, its outcome sent, and the
-//	                                 message stands in D's island, once
+//	                                 sender's pass reaches the router, which finds no receiver through its wake hold
+//	                                 (§15.6) and closes the handshake, so the domain is deferred in the sender's or/,
+//	                                 the entry stays, the router opened nothing and nothing stands; D serving, the
+//	                                 sender's retry once its time has come reaches D at TL1 over the TLSA of D's key,
+//	                                 its outcome sent, and the message stands in D's island, once
 //
 // Readings and gaps, held as the report names them:
 //   - The sender is another network's sidecar: §22.8's row has mail from another URnetwork network travel as internet
@@ -40,7 +40,8 @@ func Fs137OutboxWaitsForTheReceiver(t testing.TB, tier *mailworld.MailCommunityW
 	message := send.Message("waits in the outbox")
 	send.Queue(message)
 
-	// D offline: the router finds no receiver, the handshake closes, and the domain waits on the sender's retry
+	// D offline: the router finds no receiver through its wake hold, the handshake closes, and the domain waits on the
+	// sender's retry
 	if pass := send.RunOnce(); pass.Sent != 1 || pass.Refused != 0 {
 		t.Fatalf("the pass with no receiver online: %+v", pass)
 	}

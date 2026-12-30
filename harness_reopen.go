@@ -15,14 +15,16 @@
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
-//	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent. One
-//	          that only can't be read yet is tried again, as a claim is
+//	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
 //	          an older run with unsalted system text records a salt in a new system message patch before it can call
 //	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, on which nobody
 //	          relies any more, and takes the run up at once (owner decision 1275). A run whose claim another device has, or
 //	          that can't be read yet, is tried again until it can be had or the session went on there
-//	          (harness_session_moved.go). One that the store was told nothing of is read from this device and goes on without
-//	          asking (harness_untold.go)
+//	          (harness_session_moved.go). So is one that only can't be read yet: a daemon that starts before the network is
+//	          there, or while the store's holder is away, opens its runs once they can be read. What the store refuses to
+//	          give waits for the next start, or for the person who returns to the run by its agent's name. One that the
+//	          store was told nothing of is read from this device and goes on without asking (harness_untold.go)
+//	parent    a launched child's run opens after its parent's: while that one is tried again, so is the child's
 //	parked    a call that waits for its person's approval waits on, under the same request (harness_wait_reopen.go)
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
@@ -50,6 +52,8 @@ var (
 	errHarnessRunErased = errors.New("the run was erased from the record")
 	// The app ended while the run was being closed.
 	errHarnessRunClosing = errors.New("the run was being closed")
+	// The parent's own run is opened later, and the child's after it.
+	errHarnessParentNotOpen = errors.New("the run's parent isn't open yet")
 	// Some of it was erased or has expired, and all the rest is here.
 	errHarnessRunPartGone = errors.New("a part of the run was erased from the record")
 )
@@ -453,6 +457,22 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 	return runs, nil
 }
 
+// The names of the runs that are registered as open: each open agent's, and each that a restart takes up again later.
+func (self *Harness) openRunNames() map[string]bool {
+	names := map[string]bool{}
+	if self.openRuns == nil {
+		return names
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		self.log.Warningf("[harness]the open runs' names were not read: %v", err)
+	}
+	for _, run := range runs {
+		names[run.Name] = true
+	}
+	return names
+}
+
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
@@ -571,6 +591,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 				// it opens once the claim can be had, as after a start behind a sign-in page
 				self.log.Infof("[harness]a run is reopened once its session's claim can be had")
 			case harnessReopensLater(err):
+				// as before the network is there, or behind its parent's run
 				self.log.Infof("[harness]a run is reopened once it can be read")
 			default:
 				self.log.Warningf("[harness]a run was not reopened")

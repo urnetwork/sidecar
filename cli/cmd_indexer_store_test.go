@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +46,8 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	}
 	// the other devices with a store of their own that the daemon knows
 	elsewhere := []*sidecar.StoreElsewhere{}
+	// what becomes of the next designation at the store's log, nil for what the log itself does
+	var refused error
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		budget, err := sidecar.NewSidecarRemoteBudget(sidecar.DefaultSidecarSettings().Search, nil)
 		if err != nil {
@@ -62,6 +65,17 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 						indexers.Stores = append(indexers.Stores, elsewhere...)
 					}
 					return reply, err
+				}
+			} else if method.Name == urMethodIndexerDesignate {
+				method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+					if err := refused; err != nil {
+						params := &urIndexerParams{}
+						if err := decodeUrParams(call, params); err != nil {
+							return nil, err
+						}
+						return urIndexerDesignated(params, err)
+					}
+					return handler(ctx, call)
 				}
 			}
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -157,8 +171,26 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 		t.Fatalf("the store indexer once the log took its designation: %+v, %v", indexer, ok)
 	}
 
+	// the device that holds the store is off, or takes no such change: said in the person's words, and nothing waits
+	for _, one := range []struct {
+		err  error
+		says string
+	}{
+		{err: fmt.Errorf("%w: %w", sidecar.ErrSidecarActRefused, &sidecar.EvsHolderOfflineError{HolderId: listed}), says: "does not answer: turn it on, and ask again"},
+		{err: fmt.Errorf("%w: %w", sidecar.ErrSidecarActRefused, &sidecar.SidecarApiError{Status: 409}), says: "did not take this change"},
+	} {
+		refused = one.err
+		if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "the device that holds the network's storage "+one.says) ||
+			strings.Contains(shown, "rpc") || strings.Contains(shown, "refused the statement") || strings.Contains(shown, "sends it again") {
+			t.Errorf("a store designation that met %v: %d %s", one.err, code, shown)
+		}
+	}
+	refused = nil
+	asked()
+
+	// the person's word is all that a store another device holds needs to come here, so nobody is told to start its move
 	code, shown := command("add", "--store")
-	if code != urExitOk || !strings.Contains(shown, "store indexer") {
+	if code != urExitOk || !strings.Contains(shown, "store indexer") || !strings.Contains(shown, "moves here by itself") || strings.Contains(shown, "you start") {
 		t.Fatalf("the store designation: %d %s", code, shown)
 	}
 	if questions := asked(); len(questions) != 1 || !strings.Contains(questions[0], "store indexer") || !strings.Contains(questions[0], "keeping the services") ||

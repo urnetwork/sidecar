@@ -358,12 +358,15 @@ func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, 
 		return none, err
 	}
 	defer remove()
-	ack := self.forgetPeerOnAckError(clientId)
+	watch := self.watchContract(clientId)
+	defer watch.end()
+	ack := watch.ack(self.forgetPeerOnAckError(clientId))
 	for _, envelope := range envelopes {
 		// each send waits what is left of the Hello's own, as its one envelope did
 		if err := self.sendEnvelopeAcked(clientId, envelope, ack, max(deadline.Sub(self.clock.Now()), 0)); err != nil {
 			return none, sendFailure(err, requestId)
 		}
+		watch.sent()
 	}
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)

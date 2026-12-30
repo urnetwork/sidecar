@@ -209,13 +209,10 @@ func (self *testMemberVaultWorld) during(what string, act func() error) {
 	})
 }
 
-// Closes running as its daemon does, time going on: what it still tries to send then has a limit on the network's clock.
+// Closes running as its daemon does: what it still tries to send then has a limit on the network's clock, which is moved to it.
 func (self *testMemberVaultWorld) close(running *sidecar.Sidecar) {
 	self.t.Helper()
-	stopTime := passTestTime(self.ctx, self.net)
-	err := running.CloseAndWait(self.ctx)
-	stopTime()
-	if err != nil {
+	if err := self.net.CloseSidecar(self.ctx, running); err != nil {
 		self.t.Fatal(err)
 	}
 }

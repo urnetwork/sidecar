@@ -277,6 +277,15 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	if !world.follower(running).bootstraps(StorageModeHosted) {
 		t.Fatal("the asked device starts no log")
 	}
+	// the config client that the app's replica opens for the start serves on after it, so what the person confirms in the
+	// app, her first policy among it, needs its writer from here on (START-1)
+	replica := &MemberReplica{running: running}
+	if replica.ConfirmedAclConfigRef() == nil {
+		t.Error("the app that starts its network gets no writer for what its person confirms")
+	}
+	if page := (&MemberReplica{running: running, browserSignIn: true}); page.ConfirmedAclConfigRef() != nil {
+		t.Error("a page that only reads gets a writer")
+	}
 	world.api.stateLock.Lock()
 	removed := slices.Contains(world.api.removed, child.ClientId)
 	world.api.stateLock.Unlock()
@@ -297,6 +306,9 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	world.serve(running, starter)
 	if start := running.NetworkStart(); start != SidecarNetworkStartReturn {
 		t.Fatalf("with the log standing: %q", start)
+	}
+	if replica.ConfirmedAclConfigRef() == nil {
+		t.Error("the app that started its network gets no writer for what its person confirms")
 	}
 	if world.follower(running).bootstraps(StorageModeHosted) {
 		t.Fatal("an anchored device starts another log")
@@ -975,8 +987,10 @@ func TestTheStartersClientIsRemovedOnceTheChildIsBack(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("%s: %v", test.name, err)
 			}
-			if !running.Paired() || running.Identity().ClientId != childId || testNetworkStartAsked(running) {
-				t.Fatalf("%s: the child isn't back: paired %t, %q", test.name, running.Paired(), running.NetworkStart())
+			// the run loop is what reads the new identity from the keychain, and it may do so after Enroll returned
+			awaitSidecarStatus(t, running, func(status SidecarStatus) bool { return status.Generation == 3 })
+			if paired, clientId, asked := running.Paired(), running.Identity().ClientId, testNetworkStartAsked(running); !paired || clientId != childId || asked {
+				t.Fatalf("%s: the child isn't back: paired %t on %s, not on %s, the start asked %t and %q", test.name, paired, clientId, childId, asked, running.NetworkStart())
 			}
 			world.api.stateLock.Lock()
 			defer world.api.stateLock.Unlock()

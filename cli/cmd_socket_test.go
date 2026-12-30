@@ -246,6 +246,26 @@ func TestUrSocketAndShareTellAnUnansweredCallFromOneNeverTaken(t *testing.T) {
 	}
 }
 
+// A call beside a daemon that has the instance's lock and neither answers nor ends says which lock is held, once the wait
+// for it is over. To run the command again, as a call that found no answer in time says, would wait for the same daemon.
+func TestUrCallBesideADaemonThatNeverClosesNamesItsLock(t *testing.T) {
+	directory := shortTestDirectory(t)
+	held, err := sidecar.LockDaemonState(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	cli, _, stderr := newTestUrCli(filepath.Join(directory, "s"))
+	cli.settings.CloseTimeout = 20 * time.Millisecond
+	if code := cli.main(t.Context(), []string{"ur", "socket", "dial", "db/primary", "--listen=15432"}); code != urExitFailed {
+		t.Errorf("exit %d", code)
+	}
+	if said := stderr.String(); !strings.Contains(said, "it neither answers nor ends") || !strings.Contains(said, filepath.Join(directory, "lock")) ||
+		strings.Contains(said, "run this again") {
+		t.Errorf("a call beside a daemon that never closes: %q", said)
+	}
+}
+
 // A socket in a directory of its own whose every connection serve runs on and then ends: a daemon that does not behave.
 func serveTestUrSocketPeer(t *testing.T, serve func(conn net.Conn)) string {
 	t.Helper()

@@ -1128,6 +1128,7 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 // The device's own Harness makes that vault: without it the first session of a member with none could take no claim.
 func TestSessionClaimOfADeviceMakesItsVault(t *testing.T) {
 	device, _, _ := newIdentityTestSidecar(t)
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)
@@ -1242,7 +1243,12 @@ func testSessionClaimSidecarOver(t *testing.T, runsOver func(runs HarnessRunStor
 	if err != nil || len(opened) != 1 {
 		t.Fatal("could not reopen the registered run", err)
 	}
-	return owner, opened[0].(*harnessAgent), second
+	agent := opened[0].(*harnessAgent)
+	_, scheduled := runsOver(world.runs).(testScheduledRuns)
+	if agent.lease.goesOn == scheduled {
+		t.Fatalf("a run whose schedule is %t goes on without its claim: %t", scheduled, agent.lease.goesOn)
+	}
+	return owner, agent, second
 }
 
 // A daemon that crashed finds its own claim standing, on which nobody relies any more, and takes its run up without a wait

@@ -525,11 +525,7 @@ func (self *Sidecar) storeJoinStatusSwitching(switching *StorageSwitchingError) 
 		Lists:          join.lists,
 		ListError:      join.listError,
 
-		Switching:       switching != nil,
 		FinishingWrites: join.finishingWrites,
-	}
-	if switching != nil {
-		status.SwitchingWaitsFor = switching.HolderId
 	}
 	if join.joined != nil {
 		status.Joined = join.joined.clone()
@@ -775,7 +771,9 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 				// nobody takes the island over any more
 				return nil, "", false
 			}
-			if err != nil || !record.StoreLeft {
+			// a storage that went from here to our servers is another device's once it went on from there: this device only
+			// cleans up what is left of it
+			if err != nil || !record.StoreLeft && !self.hostedRepos().goesOnward() {
 				return answer(thisId)
 			}
 		}

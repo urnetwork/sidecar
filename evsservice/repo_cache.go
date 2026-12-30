@@ -7,8 +7,9 @@
 // the creator's activation ends right after KF1's deliveries, and a 404, a placed repo whose repo/ the creator's PUT
 // writes right after place/. Each is seen at once by a request on any process after the change, a push right after
 // the activation above all, where a cached keying answer would refuse 409 REPO_KEYING, recorded, on a process the
-// activation did not run on. An answer the cache held says so (EvsRepoRead.Cached), so a push records no refusal on
-// one whose state can still move on to active (push.go's restsOnCache).
+// activation did not run on. So is moved: a repo may come back at any time, without a wait (place.go), and its mover
+// sends the first file at once, to any process. An answer the cache held says so (EvsRepoRead.Cached), so a push records
+// no refusal on one whose state can still move on to active (push.go's restsOnCache).
 //
 // The codec and the state machine are the root's (evs_repo_state.go), which gkm and taskworker read by too. Safe for
 // concurrent use.
@@ -38,6 +39,9 @@ type EvsRepoRead struct {
 	// have moved on since: what a push reads again from the cluster before it refuses on a state that can (push.go's
 	// restsOnCache).
 	Cached bool
+	// When the store last wrote the object, by its own clock and in whole seconds in some answers. Zero on what a
+	// transition answers for its own write.
+	WrittenAt time.Time
 }
 
 // One cached answer, good until expiresAt: a read, or a 404 when read is nil.
@@ -87,7 +91,7 @@ func (self *RepoCache) Read(ctx context.Context, cluster sidecar.BlobCluster, re
 }
 
 // repo/ from the cluster, replacing what the cache held: what a refusal rests on, and a lifecycle CAS's read. A
-// keying repo/, or a 404, is kept only RepoKeyingCacheTtl (the file header).
+// keying or moved repo/, or a 404, is kept only RepoKeyingCacheTtl (the file header).
 func (self *RepoCache) ReadFresh(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*EvsRepoRead, error) {
 	readAt := self.clock.Now()
 	object, err := cluster.Get(ctx, RepoKey(repoId))
@@ -109,12 +113,16 @@ func (self *RepoCache) ReadFresh(ctx context.Context, cluster sidecar.BlobCluste
 		return nil, err
 	}
 	ttl := self.settings.RepoCacheTtl
-	if parsed.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
-		// keying until the creator's activation, right after KF1's deliveries
+	switch parsed.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_MOVED:
+		// keying until the creator's activation, right after KF1's deliveries; moved until the repo comes back
 		ttl = min(ttl, self.settings.RepoKeyingCacheTtl)
 	}
-	self.remember(repoId, &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt, Cached: true}, readAt, ttl)
-	return &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt}, nil
+	read := &EvsRepoRead{Object: parsed, Etag: object.Etag, ReadAt: readAt, WrittenAt: object.LastModified}
+	cached := *read
+	cached.Cached = true
+	self.remember(repoId, &cached, readAt, ttl)
+	return read, nil
 }
 
 // Keeps read, nil for a 404, until readAt plus ttl, evicting another repo's first when the cache is full. An answer

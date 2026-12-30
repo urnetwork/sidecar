@@ -316,6 +316,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
 				AnswerRetryInterval:        15 * time.Second,
+				LandReplanCount:            2,
 				HoldNoticeAfter:            15 * time.Second,
 				HoldNoticeInterval:         1 * time.Hour,
 				HoldReasonByteCount:        240,
@@ -502,6 +503,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		PingTimeout:                      15 * time.Second,
 		PeerSilenceTimeout:               45 * time.Second,
 		ContractRenewTimeout:             10 * time.Second,
+		ContractAckTimeout:               1 * time.Second,
 		HeadCheckInterval:                1 * time.Hour,
 		HeadCheckRoundPeerCount:          4,
 		HeadCheckRoundOtherMemberCount:   2,

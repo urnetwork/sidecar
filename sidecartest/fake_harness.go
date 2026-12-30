@@ -111,11 +111,14 @@ func (self *FakeProcessTable) SpawnPid(pid int, parentPid int, name string) *sid
 
 // A process that runs on this machine, under parentPid and by name, with the start the system gives it: a daemon reads
 // the caller of its socket from the system, and takes no other process for it. The table is one around the test's own
-// process, whose spawns all started before what the test starts.
+// process, whose spawns all started before what the test starts. An error where the system tells no start of it.
 func (self *FakeProcessTable) AdoptPid(pid int, parentPid int, name string) (*sidecar.ProcessInfo, error) {
 	system, err := sidecar.SystemProcessTable().Process(pid)
 	if err != nil {
 		return nil, err
+	}
+	if !system.Identity.Known() {
+		return nil, sidecar.ErrProcessUnknown
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

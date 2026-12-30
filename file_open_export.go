@@ -60,7 +60,8 @@ func (self *fileOpenSession) endExport(id string, destination *FileDestination, 
 		active.owed = destination
 	}
 	err := record(active)
-	if err == nil || errors.Is(err, ErrFileExportCanceled) {
+	// a download is recorded before it starts, so one that the record didn't take has not left and is owed nothing
+	if err == nil || errors.Is(err, ErrFileExportCanceled) || active.owed.Kind == "download" {
 		self.export = nil
 	}
 	return err

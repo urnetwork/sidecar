@@ -43,8 +43,11 @@ func (self *urHarnessConsoleInputView) installPicker(view *sidecar.InferPicker, 
 			add(&row, "recommended:"+string(view.Task))
 		}
 	}
-	for _, row := range view.Rows {
-		add(row, string(view.Task))
+	// the same rows as ur models lists, under the same headings (DESIGN-COMPUTE 59.3)
+	for _, original := range urPickerRows(view) {
+		row := *original
+		row.Group = urPickerGroup(original)
+		add(&row, string(view.Task))
 	}
 	selected = max(0, selected)
 	self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: urHarnessConsoleChoiceId{subject: "filter", choice: "show_all"}, text: "Show all"})
@@ -143,6 +146,10 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 func urHarnessPickerLine(row *sidecar.InferPickerRow, columns int) string {
 	line := urPickerRowLine(row)
 	prefix := row.Group + " · "
+	if row.Group == urModelTierWords(row.Tier) {
+		// the heading is the pill, which stands on the row once
+		line = strings.Replace(line, " · "+row.Group, "", 1)
+	}
 	tag := row.Tag.Display
 	if urHarnessConsoleColumns(prefix+line) <= columns {
 		return prefix + line

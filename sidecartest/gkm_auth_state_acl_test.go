@@ -439,6 +439,13 @@ func TestGkmAuthStateJudgesATokenByTheGatesState(t *testing.T) {
 	if facts, answer := world.state.Sidecar(world.principal(owner), ephemeral.SidecarId); answer != allowed || facts.ReadOnly || facts.Revoked || !bytes.Equal(facts.IdentityPublicKey, ephemeral.PublicKey()) {
 		t.Errorf("an ephemeral device's facts: %+v, %d", facts, answer)
 	}
+	// who let each in, whom a late ask of its hints beside the writers (KF2): nobody for the network's first device
+	if facts, answer := world.state.Sidecar(world.principal(secondPhone), secondPhone.SidecarId); answer != allowed || !slices.Equal(facts.AdmissionSignerIds, []sidecar.Id{owner.SidecarId}) {
+		t.Errorf("a device that the owner's laptop let in: %+v, %d", facts, answer)
+	}
+	if len(facts.AdmissionSignerIds) != 0 {
+		t.Errorf("the bootstrap sidecar was let in by %v", facts.AdmissionSignerIds)
+	}
 	if facts, answer := world.state.Sidecar(world.principal(owner), admission.Id("gkm stranger")); answer != denied || facts != nil {
 		t.Errorf("a sidecar the log never admitted: %+v, %d", facts, answer)
 	}

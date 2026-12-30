@@ -176,20 +176,6 @@ func TestWordChanges(t *testing.T) {
 	}
 }
 
-// An app draws a row anew where its revision rises, also at the first change of an opened file.
-func TestWordRowsRiseWithEachChange(t *testing.T) {
-	document := openDocument(t, testDocument(t, testBody))
-	for range 2 {
-		before := document.Rows()[2]
-		if err := document.Do(&Step{Op: OpText, Id: before.Id, Text: "very "}); err != nil {
-			t.Fatal(err)
-		}
-		if after := document.Rows()[2]; after.Id != before.Id || after.Text == before.Text || after.Revision <= before.Revision {
-			t.Errorf("%+v became %+v", before, after)
-		}
-	}
-}
-
 func TestWordTyping(t *testing.T) {
 	document := openDocument(t, testDocument(t, `<w:p/><w:sectPr/>`))
 	id := document.Rows()[0].Id
@@ -219,6 +205,37 @@ func TestWordTyping(t *testing.T) {
 	document.Undo()
 	if got := bodyOf(t, document); got != wanted {
 		t.Errorf("%s", got)
+	}
+}
+
+// A row that is another than before is newer than every row that was shown, from the first change on, and also where undo
+// brought it back.
+func TestWordRowRevisions(t *testing.T) {
+	document := openDocument(t, testDocument(t, `<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:r><w:t>Two</w:t></w:r></w:p>`))
+	id := document.Rows()[1].Id
+	newest := document.Rows()[1].Revision
+	for _, one := range []struct {
+		name, text string
+		act        func() bool
+	}{
+		{"the first change", "Two!", func() bool { return document.Do(&Step{Op: OpText, Id: id, Start: 3, End: 3, Text: "!"}) == nil }},
+		{"undo", "Two", document.Undo},
+		{"redo", "Two!", document.Redo},
+		{"a change that is refused", "Two!", func() bool { return document.Do(&Step{Op: OpText, Id: id, Start: 9, End: 9, Text: "x"}) != nil }},
+		{"the next change", "Two", func() bool { return document.Do(&Step{Op: OpText, Id: id, Start: 3, End: 4}) == nil }},
+	} {
+		if !one.act() {
+			t.Fatalf("%s: it went another way", one.name)
+		}
+		row := document.Rows()[1]
+		isRefused := strings.Contains(one.name, "refused")
+		if row.Id != id || row.Text != one.text || row.Revision < newest || row.Revision == newest && !isRefused {
+			t.Errorf("%s: the row is %q of revision %d, after %d", one.name, row.Text, row.Revision, newest)
+		}
+		newest = row.Revision
+		if first := document.Rows()[0]; first.Text != "One" || first.Revision != 0 {
+			t.Errorf("%s: a row that nobody changed is %q of revision %d", one.name, first.Text, first.Revision)
+		}
 	}
 }
 

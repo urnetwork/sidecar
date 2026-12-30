@@ -102,7 +102,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenReplyLines(reply), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network), urStorageEnclaveStatusLines(ctx, cli, network)) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageOfferLines(reply), urStorageNotOpenReplyLines(reply), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network), urStorageEnclaveStatusLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		if reply.Storage != nil && reply.Storage.Mode == "hosted" {
@@ -525,6 +525,23 @@ func urStorageMigrationLines(state *sidecar.DaemonStorageState) []string {
 		migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
 	}
 	return []string{migrations}
+}
+
+// What the network's plan offers, in the words of the apps' bar (DESIGN-UI.md ST1, ST13): its storage with our servers
+// stands ready, and nothing moves before the person starts it. As in the bar it shows on the device that holds the store
+// and on an Owner's, once the holder's name is known, and not beside a move that waits or runs, which has its own lines.
+func urStorageOfferLines(reply *sidecar.DaemonStorageReply) []string {
+	state := reply.Storage
+	switch {
+	case state == nil || !state.CanMoveToHosted || state.StoreBytes <= 0:
+		return nil
+	case !state.HolderThis && !reply.OwnerDevice || urSearchSafe(state.Holder) == "":
+		return nil
+	case 0 < state.Migrations && state.Migration != string(sidecar.SidecarMigrationDone):
+		return nil
+	}
+	return []string{fmt.Sprintf("offer:      Your hosted storage is ready. Move %s from %s: ur storage migrate",
+		urStorageSizeText(state.StoreBytes), urStorageHolderText(state))}
 }
 
 // What ur storage status prints.

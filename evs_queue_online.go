@@ -86,6 +86,22 @@ func (self *EvsClient) queuesAt(endpoint *evsHttpEndpoint) bool {
 	return err == nil && self.writeQueue().waitsForStore(source.GenesisSha256)
 }
 
+// Whether a change still waits for the store in use, which its delivery sends to wherever the change's repo is by now
+// (evsHttp.sendOnce). An error where the queue does not load. Nothing waits for a store that queues nothing.
+func (self *EvsClient) queueWaitsHere() (bool, error) {
+	source, err := self.queueSource(self.http.currentEndpoint())
+	if err != nil {
+		return false, nil
+	}
+	queue := self.writeQueue()
+	err = func() error {
+		queue.lock.Lock()
+		defer queue.lock.Unlock()
+		return queue.loadWithLock()
+	}()
+	return err == nil && queue.waitsForStore(source.GenesisSha256), err
+}
+
 // Whether any change waits. A queue that does not load yet tells of none.
 func (self *evsQueue) waits() bool {
 	if !self.loadedOnce.Load() {

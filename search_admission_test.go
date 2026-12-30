@@ -140,6 +140,7 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 		documents := map[string]bool{}
 		args, ctx := test.args, callCtx
 		var last *SearchToolResult
+		counted := 0
 		for range 8 {
 			result, err := tools.Search(ctx, env, &args)
 			if err != nil {
@@ -148,13 +149,14 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 			for _, hit := range result.Hits {
 				documents[hit.Doc.Key] = true
 			}
+			counted += result.Counts.Confirmed + result.Counts.Possible
 			if last = result; result.Status.NextCursor == "" {
 				break
 			}
 			args, ctx = SearchToolArgs{Cursor: result.Status.NextCursor}, t.Context()
 		}
-		if len(documents) != 2 || last.Status.NextCursor != "" || last.Status.Complete == test.gap || last.Counts.Confirmed+last.Counts.Possible != 2 {
-			t.Errorf("%s: the hits %v, counts %+v, complete %t", test.name, documents, last.Counts, last.Status.Complete)
+		if len(documents) != 2 || last.Status.NextCursor != "" || last.Status.Complete == test.gap || counted != 2 || last.Counts.Confirmed+last.Counts.Possible != 2 {
+			t.Errorf("%s: the hits %v, %d counted, the last page %+v, %+v", test.name, documents, counted, last.Counts, last.Status)
 		}
 	}
 }
@@ -225,5 +227,32 @@ func TestSearchMoreCountsNothingTheGuardRefuses(t *testing.T) {
 	counts := progress.Counts
 	if !slices.Equal(paths, []string{"notes/new.md"}) || progress.FetchedBytes == 0 || counts.Confirmed+counts.Possible+counts.Near+counts.Masked != 1 {
 		t.Fatalf("the search finds %q, counts %+v, %d bytes fetched", paths, counts, progress.FetchedBytes)
+	}
+}
+
+// A host is asked about a hit, before it counts, by the ref that the session's cursor keeps of it once it is returned:
+// one that lacked a field, as whether the path is cut, could be let in as another document than the one given.
+func TestSearchAsksOfAHitByTheRefItsCursorKeeps(t *testing.T) {
+	repoId, refId := NewId(), NewId()
+	asked := []SearchHitRef{}
+	stream := &searchEngineStream{callCtx: t.Context(), refNames: map[[2]Id]string{{repoId, refId}: "draft"}}
+	stream.setAdmission(newSearchView(false, nil, func(ctx context.Context, ref *SearchHitRef) bool {
+		asked = append(asked, *ref)
+		return true
+	}))
+	want := []SearchHitRef{}
+	for _, flags := range []uint64{0, indexRowInexact} {
+		hit := &searchRankedHit{repoId: repoId, refId: refId, key: versionTestKey("doc", 1), version: 7,
+			row: &indexRow{docKind: indexDocFile, flags: flags, locator: "notes/harbor.md"}}
+		if admitted, err := stream.admitsHit(hit); err != nil || !admitted {
+			t.Fatalf("flags %d: %t, %v", flags, admitted, err)
+		}
+		// as a page gives it (searchEngineStream.nextReporting)
+		given := searchHitOf(hit)
+		given.refName = "draft"
+		want = append(want, given.opened())
+	}
+	if !slices.Equal(asked, want) || want[0].inexact || !want[1].inexact || want[0].Path != "notes/harbor.md" || want[0].DocKind != int(IndexDocFile) {
+		t.Fatalf("asked of %+v, want %+v", asked, want)
 	}
 }

@@ -1,7 +1,7 @@
 //go:build !js && !android && !sidecar_http && !ios_extension && (!ios || macos) && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// Burner in the person's web browser where an app holds the logins itself and runs no daemon: the Mac app (mail_browser.go
-// has the rules, nativehost the browser's side of it).
+// Burner in the person's web browser where an app holds the logins itself and runs no daemon: the Mac app. The root's
+// mail_browser.go has the rules and its desk answers; here is the way from the browser to that desk.
 //
 //	the app       listens on a socket in the folder that its own programs alone share, the app group's container, and
 //	              answers there what the extension asks, by the same desk that ur daemon has
@@ -14,7 +14,7 @@
 //
 // Safe for concurrent use.
 
-package sidecar
+package nativehost
 
 import (
 	"context"
@@ -28,44 +28,44 @@ import (
 	"slices"
 	"time"
 
-	"github.com/urnetwork/sidecar/nativehost"
+	"github.com/urnetwork/sidecar"
 )
 
 // The socket's name in the app's folder: short, since a socket's whole path has about 100 bytes.
-const mailBrowserSocketName = "b.sock"
+const appSocketName = "b.sock"
 
 // The largest message either way, and how long a program that is there may take to say who asks.
 const (
-	mailBrowserMessageByteCount = 256 * 1024
-	mailBrowserHelloTimeout     = 10 * time.Second
+	appMessageByteCount = 256 * 1024
+	appHelloTimeout     = 10 * time.Second
 )
 
 // How many programs of browsers are served at a time: each that waits for an unlock is one.
-const mailBrowserConnMaxCount = 32
+const appConnMaxCount = 32
 
 // The program's first message.
-type mailBrowserHello struct {
+type appHello struct {
 	Extension string `json:"extension"`
 }
 
 // A request as the extension sends it, and nothing more.
-type mailBrowserMessage struct {
+type appMessage struct {
 	JsonRpc string          `json:"jsonrpc"`
 	Id      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-// The app's answer to the native host, in JSON-RPC's form.
-type mailBrowserAnswer struct {
-	JsonRpc string          `json:"jsonrpc"`
-	Id      json.RawMessage `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *DaemonRpcError `json:"error,omitempty"`
+// The answer to one request of the extension, as JSON-RPC has it.
+type appAnswer struct {
+	JsonRpc string                  `json:"jsonrpc"`
+	Id      json.RawMessage         `json:"id"`
+	Result  json.RawMessage         `json:"result,omitempty"`
+	Error   *sidecar.DaemonRpcError `json:"error,omitempty"`
 }
 
 // The browser that an extension's id names, as the person reads it: each store has its own.
-func mailBrowserOfExtension(ids *nativehost.Ids, extension string) string {
+func browserOfExtension(ids *Ids, extension string) string {
 	switch {
 	case slices.Contains(ids.Firefox, extension):
 		return "firefox"
@@ -77,38 +77,77 @@ func mailBrowserOfExtension(ids *nativehost.Ids, extension string) string {
 	return ""
 }
 
-// Serves the browsers on a socket in folder until ctx ends: the app calls it once. A socket that an ended app left is
+// What an app serves the browsers with.
+type AppServeArgs struct {
+	Desk *sidecar.MailBrowserDesk
+	// The folder that the app and its own programs alone share, which has the socket.
+	Folder string
+	// Nil logs nothing.
+	Log sidecar.Logger
+}
+
+// Serves the browsers on a socket in the folder until ctx ends: the app calls it once. A socket that an ended app left is
 // replaced, and one that answers belongs to another copy of the app, which goes on serving.
-func (self *MailBrowserDesk) ServeApp(ctx context.Context, folder string) error {
-	path := filepath.Join(folder, mailBrowserSocketName)
+func ServeApp(ctx context.Context, args *AppServeArgs) error {
+	self, err := newAppServer(args, checkAppPeer)
+	if err != nil {
+		return err
+	}
+	listener, err := self.listen()
+	if err != nil {
+		return err
+	}
+	return self.serve(ctx, listener)
+}
+
+// The app's end of the socket.
+type appServer struct {
+	args *AppServeArgs
+	ids  *Ids
+	log  sidecar.Logger
+	// refuses a program at the other end that isn't this person's
+	check func(conn net.Conn) error
+}
+
+// The app's end for the programs that check takes.
+func newAppServer(args *AppServeArgs, check func(conn net.Conn) error) (*appServer, error) {
+	ids, err := PublishedIds()
+	if err != nil {
+		return nil, err
+	}
+	self := &appServer{args: args, ids: ids, log: args.Log, check: check}
+	if self.log == nil {
+		self.log = sidecar.NewNoopLogger()
+	}
+	return self, nil
+}
+
+// See ServeApp.
+func (self *appServer) listen() (net.Listener, error) {
+	path := filepath.Join(self.args.Folder, appSocketName)
 	if conn, err := net.DialTimeout("unix", path, time.Second); err == nil {
 		conn.Close()
-		return errors.New("another copy of the app serves the browsers")
+		return nil, errors.New("another copy of the app serves the browsers")
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	listener, err := net.Listen("unix", path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		listener.Close()
-		return err
+		return nil, err
 	}
-	return self.serveApp(ctx, listener, checkMailBrowserPeer)
+	return listener, nil
 }
 
-// Takes connections on the app's socket from the browser's native host, a bounded number at a time, until the context ends.
-func (self *MailBrowserDesk) serveApp(ctx context.Context, listener net.Listener, check func(conn net.Conn) error) error {
-	ids, err := nativehost.PublishedIds()
-	if err != nil {
-		listener.Close()
-		return err
-	}
+// Serves the browsers' relays that connect to listener, each once check took it, until ctx ends.
+func (self *appServer) serve(ctx context.Context, listener net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
-	slots := make(chan struct{}, mailBrowserConnMaxCount)
+	slots := make(chan struct{}, appConnMaxCount)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -126,31 +165,31 @@ func (self *MailBrowserDesk) serveApp(ctx context.Context, listener net.Listener
 		go func() {
 			defer func() { <-slots }()
 			defer conn.Close()
-			if err := check(conn); err != nil {
+			if err := self.check(conn); err != nil {
 				self.log.Warningf("[mail]a program that isn't the person's asked for logins: %s", err)
 				return
 			}
-			self.serveAppConn(ctx, conn, ids)
+			self.serveConn(ctx, conn)
 		}()
 	}
 }
 
 // Answers one program's requests, one at a time and in order, until its stream ends, which ends a prompt that it waits for.
-func (self *MailBrowserDesk) serveAppConn(ctx context.Context, conn net.Conn, ids *nativehost.Ids) {
+func (self *appServer) serveConn(ctx context.Context, conn net.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	context.AfterFunc(ctx, func() { conn.Close() })
-	helloRead := self.clock.AfterFunc(mailBrowserHelloTimeout, func() { conn.Close() })
-	first, err := nativehost.ReadFrame(conn, mailBrowserMessageByteCount)
-	helloRead()
+	conn.SetReadDeadline(time.Now().Add(appHelloTimeout))
+	first, err := ReadFrame(conn, appMessageByteCount)
 	if err != nil {
 		return
 	}
-	hello := &mailBrowserHello{}
+	conn.SetReadDeadline(time.Time{})
+	hello := &appHello{}
 	if err := json.Unmarshal(first, hello); err != nil {
 		return
 	}
-	caller := &MailBrowserCaller{Program: mailBrowserOfExtension(ids, hello.Extension), Done: ctx.Done()}
+	caller := &sidecar.MailBrowserCaller{Program: browserOfExtension(self.ids, hello.Extension), Done: ctx.Done()}
 	if caller.Program == "" {
 		return
 	}
@@ -158,7 +197,7 @@ func (self *MailBrowserDesk) serveAppConn(ctx context.Context, conn net.Conn, id
 	go func() {
 		defer cancel()
 		for {
-			message, err := nativehost.ReadFrame(conn, mailBrowserMessageByteCount)
+			message, err := ReadFrame(conn, appMessageByteCount)
 			if err != nil {
 				return
 			}
@@ -174,8 +213,8 @@ func (self *MailBrowserDesk) serveAppConn(ctx context.Context, conn net.Conn, id
 		case <-ctx.Done():
 			return
 		case message := <-messages:
-			answer := self.answerApp(ctx, message, hello.Extension, caller)
-			err := nativehost.WriteFrame(conn, answer)
+			answer := self.answer(ctx, message, hello.Extension, caller)
+			err := WriteFrame(conn, answer)
 			clear(answer)
 			if err != nil {
 				return
@@ -185,14 +224,14 @@ func (self *MailBrowserDesk) serveAppConn(ctx context.Context, conn net.Conn, id
 }
 
 // The answer to one message of the extension's.
-func (self *MailBrowserDesk) answerApp(ctx context.Context, message []byte, extension string, caller *MailBrowserCaller) []byte {
-	request := &mailBrowserMessage{}
+func (self *appServer) answer(ctx context.Context, message []byte, extension string, caller *sidecar.MailBrowserCaller) []byte {
+	request := &appMessage{}
 	refuse := func(code int, text string) []byte {
 		id := request.Id
 		if len(id) == 0 {
 			id = json.RawMessage("null")
 		}
-		encoded, err := json.Marshal(&mailBrowserAnswer{JsonRpc: "2.0", Id: id, Error: &DaemonRpcError{Code: code, Message: text}})
+		encoded, err := json.Marshal(&appAnswer{JsonRpc: "2.0", Id: id, Error: &sidecar.DaemonRpcError{Code: code, Message: text}})
 		if err != nil {
 			return []byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request"}}`)
 		}
@@ -201,10 +240,10 @@ func (self *MailBrowserDesk) answerApp(ctx context.Context, message []byte, exte
 	if err := json.Unmarshal(message, request); err != nil || request.JsonRpc != "2.0" || len(request.Id) == 0 {
 		return refuse(-32600, "invalid request")
 	}
-	if !slices.Contains(MailBrowserMethods(), request.Method) {
+	if !slices.Contains(sidecar.MailBrowserMethods(), request.Method) {
 		return refuse(-32601, "the native host does not relay this method")
 	}
-	asked := &MailBrowserRequest{}
+	asked := &sidecar.MailBrowserRequest{}
 	if 0 < len(request.Params) {
 		if err := json.Unmarshal(request.Params, asked); err != nil {
 			return refuse(-32602, "invalid params")
@@ -212,20 +251,9 @@ func (self *MailBrowserDesk) answerApp(ctx context.Context, message []byte, exte
 	}
 	// the browser's word on which extension asks, in place of whatever the request says
 	asked.Extension = extension
-	if self.args.Use != nil {
-		// the person asks: a keychain that the idle time closed opens, as for a call of ur daemon's
-		self.args.Use(ctx)
-	}
-	reply, err := self.Serve(ctx, request.Method, asked, caller)
+	result, err := self.args.Desk.ServeJson(ctx, request.Method, asked, caller)
 	if err != nil {
-		return refuse(DaemonRpcFailed, "the app did not answer")
-	}
-	result := []byte{}
-	if fill, ok := reply.(*MailBrowserFill); ok {
-		result = fill.appendUnlocked(make([]byte, 0, fill.unlockedByteCount()))
-		fill.clearUnlocked()
-	} else if result, err = json.Marshal(reply); err != nil {
-		return refuse(-32603, "internal error")
+		return refuse(sidecar.DaemonRpcFailed, "the app did not answer")
 	}
 	defer clear(result)
 	// by hand, since encoding/json's own buffers would keep a secret
@@ -235,7 +263,7 @@ func (self *MailBrowserDesk) answerApp(ctx context.Context, message []byte, exte
 }
 
 // What the app's program is given by the browser that started it.
-type MailBrowserAppHostArgs struct {
+type AppHostArgs struct {
 	// The program's own, without its name.
 	Arguments []string
 	Stdin     io.Reader
@@ -248,8 +276,8 @@ type MailBrowserAppHostArgs struct {
 
 // Relays the browser to the app until the browser's stream ends. A browser that is not asking for URnetwork's extension gets
 // no byte.
-func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) error {
-	ids, err := nativehost.PublishedIds()
+func RunAppHost(ctx context.Context, args *AppHostArgs) error {
+	ids, err := PublishedIds()
 	if err != nil {
 		return err
 	}
@@ -257,7 +285,7 @@ func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) er
 	if extension == "" {
 		return errors.New("the native host serves only URnetwork's extension")
 	}
-	relay := &mailBrowserAppRelay{args: args, extension: extension}
+	relay := &appRelay{args: args, extension: extension}
 	defer relay.close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -266,7 +294,7 @@ func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) er
 	go func() {
 		defer cancel()
 		for {
-			message, err := nativehost.ReadFrame(args.Stdin, mailBrowserMessageByteCount)
+			message, err := ReadFrame(args.Stdin, appMessageByteCount)
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
 					readErr = err
@@ -289,7 +317,7 @@ func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) er
 			if answer == nil {
 				continue
 			}
-			err := nativehost.WriteFrame(args.Stdout, answer)
+			err := WriteFrame(args.Stdout, answer)
 			clear(answer)
 			if err != nil {
 				return err
@@ -298,16 +326,16 @@ func RunMailBrowserAppHost(ctx context.Context, args *MailBrowserAppHostArgs) er
 	}
 }
 
-// The native host's side toward the app: which extension it speaks for and its connection, once opened.
-type mailBrowserAppRelay struct {
-	args      *MailBrowserAppHostArgs
+// The program that a browser starts, between the extension and the app.
+type appRelay struct {
+	args      *AppHostArgs
 	extension string
 	// the app's end, dialed at the first request and again after it is lost
 	conn net.Conn
 }
 
-// Drops the connection to the app, so that the next question opens a new one.
-func (self *mailBrowserAppRelay) close() {
+// Closes the connection to the app, where there is one.
+func (self *appRelay) close() {
 	if self.conn != nil {
 		self.conn.Close()
 		self.conn = nil
@@ -315,8 +343,8 @@ func (self *mailBrowserAppRelay) close() {
 }
 
 // The answer to message, nil for a notification.
-func (self *mailBrowserAppRelay) answer(ctx context.Context, message []byte) []byte {
-	request := &mailBrowserMessage{}
+func (self *appRelay) answer(ctx context.Context, message []byte) []byte {
+	request := &appMessage{}
 	if err := json.Unmarshal(message, request); err != nil {
 		return []byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request"}}`)
 	}
@@ -328,37 +356,37 @@ func (self *mailBrowserAppRelay) answer(ctx context.Context, message []byte) []b
 		if err != nil {
 			return nil
 		}
-		answer, err := json.Marshal(&mailBrowserAnswer{JsonRpc: "2.0", Id: request.Id, Result: encoded})
+		answer, err := json.Marshal(&appAnswer{JsonRpc: "2.0", Id: request.Id, Result: encoded})
 		if err != nil {
 			return nil
 		}
 		return answer
 	}
-	if request.Method == MailBrowserOpenAppMethod {
+	if request.Method == sidecar.MailBrowserOpenAppMethod {
 		opened := self.args.OpenApp != nil && self.args.OpenApp() == nil
-		return own(&MailBrowserOpened{Opened: opened})
+		return own(&sidecar.MailBrowserOpened{Opened: opened})
 	}
 	answer, err := self.ask(ctx, message)
 	if err != nil {
 		self.close()
-		return own(MailBrowserAway(request.Method, MailBrowserTextAppClosed, self.args.OpenApp != nil))
+		return own(sidecar.MailBrowserAway(request.Method, sidecar.MailBrowserTextAppClosed, self.args.OpenApp != nil))
 	}
 	return answer
 }
 
-// Passes one of the extension's messages to the app and returns its answer, connecting and saying which extension asks first.
-func (self *mailBrowserAppRelay) ask(ctx context.Context, message []byte) ([]byte, error) {
+// Sends message to the app, which is dialed first where no connection stands, and answers its reply.
+func (self *appRelay) ask(ctx context.Context, message []byte) ([]byte, error) {
 	if self.conn == nil {
-		conn, err := (&net.Dialer{Timeout: mailBrowserHelloTimeout}).DialContext(ctx, "unix", filepath.Join(self.args.Folder, mailBrowserSocketName))
+		conn, err := (&net.Dialer{Timeout: appHelloTimeout}).DialContext(ctx, "unix", filepath.Join(self.args.Folder, appSocketName))
 		if err != nil {
 			return nil, err
 		}
 		self.conn = conn
-		hello, err := json.Marshal(&mailBrowserHello{Extension: self.extension})
+		hello, err := json.Marshal(&appHello{Extension: self.extension})
 		if err != nil {
 			return nil, err
 		}
-		if err := nativehost.WriteFrame(conn, hello); err != nil {
+		if err := WriteFrame(conn, hello); err != nil {
 			return nil, err
 		}
 	}
@@ -366,10 +394,10 @@ func (self *mailBrowserAppRelay) ask(ctx context.Context, message []byte) ([]byt
 	// the browser's end takes the app's with it, and the person's prompt
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if err := nativehost.WriteFrame(conn, message); err != nil {
+	if err := WriteFrame(conn, message); err != nil {
 		return nil, err
 	}
-	answer, err := nativehost.ReadFrame(conn, nativehost.MaxFrameByteCount)
+	answer, err := ReadFrame(conn, MaxFrameByteCount)
 	if err != nil {
 		return nil, fmt.Errorf("the app did not answer: %w", err)
 	}

@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// What becomes of a long text that is journaled before this device knows its store, and of one that the record doesn't
-// hold as its run is reopened (session_cap.go, harness_record.go).
+// What becomes of a long text that the record doesn't hold as its run is reopened (harness_record.go). One that is
+// journaled before this device knows its store is TestCommunitySessionCapPartWaitsForAnUnreadStore's.
 
 package sidecar
 
@@ -13,27 +13,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// A new network's first run begins before the store in use is known. Its bodies wait here, and none of its parts is left
-// out: a run whose system message lacks a section can't go on after the app's next start.
-func TestSessionPartsAreKeptWhileTheStoreIsUnknown(t *testing.T) {
-	known := false
-	caps := &SessionCaps{sources: &SessionCapSources{storeSelection: func() (StorageMode, uint64) {
-		if known {
-			return StorageModeIsland, 1
-		}
-		return "", 0
-	}}}
-	if !caps.holds(Id{}) || !caps.Capped() || caps.partCapped(1<<20) {
-		t.Errorf("unknown: holds %t, capped %t, a part capped %t", caps.holds(Id{}), caps.Capped(), caps.partCapped(1<<20))
-	}
-	known = true
-	caps.state = &SessionCapState{StoreSize: SessionStoreSizeCap, AtNetworkCap: true, selection: 1}
-	caps.capped = true
-	if !caps.holds(Id{}) || !caps.partCapped(1) {
-		t.Errorf("at the cap: holds %t, a part capped %t", caps.holds(Id{}), caps.partCapped(1))
-	}
-}
 
 func TestHarnessReopensAnEntryWithoutAPartsText(t *testing.T) {
 	kept, lost := strings.Repeat("kept ", 100), strings.Repeat("lost ", 100)

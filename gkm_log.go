@@ -12,7 +12,8 @@
 //	         chain, and then their log is named. A pin before what the state retains tells nothing. They are then of the
 //	         log the device enrolled in, the only one it followed before its first join
 //	moved    a verified GroupForm that carries the ladder of the records' log takes them along (adoptReformInFlow), on
-//	         the word of a device of that log alone (checkCarrier; owner decisions 1259 and 1263)
+//	         the word of a device of that log alone (checkCarrier; owner decisions 1259 and 1263). The same device's
+//	         next form of that move finds them in this log already (gkmVerifiedForm.goesOnIn)
 //	refused  a repo of the state whose records are of another log isn't followed, and nothing this device does by itself
 //	         ends that: it raises an alarm (alarmOtherLog)
 //	coming   a merge names a repo in its new log before it forms the group there that carries the ladder. Every flow is
@@ -22,6 +23,10 @@
 //	         flow raises the alarm, or the follow-up does without one (followOtherLog). What is left of the wait at each
 //	         refusal is kept beside the records with that refusal's time, so a restart begins no new one, and a clock that
 //	         stands before that time ends it. Another log has a wait of its own
+//	moving   but for a repo that a move of this device's own names and has not ended (GkmGroupClientArgs.OwnMove). Its
+//	         RepoCreate stands in the new log before the form that brings its keys, for as long as the move waits, for
+//	         room there, say. That is this device's own word, so it isn't followed either, and no wait begins and no
+//	         alarm says so
 
 package sidecar
 
@@ -200,8 +205,8 @@ func (self *gkmGroupManager) recordsFloor(newest *gkmHeldGeneration) (*bridge.Au
 // repo whose form carries no ladder: see the coming row. Whether a form that carries one may take the records along
 // adoptReformInFlow judges. The caller holds the group's flow.
 func (self *gkmGroupManager) refuseOtherLog(ctx context.Context, state GkmAuthView, newest *gkmHeldGeneration) error {
-	if state.Repo(self.repoId) == nil {
-		// a repo of the other log alone is nothing to follow here
+	if state.Repo(self.repoId) == nil || self.ownMoveBrings() {
+		// a repo of the other log alone is nothing to follow here, and this device's own move needs nobody's word
 		return errGkmOtherLog
 	}
 	if self.noteOtherLog(gkmStateLog(state)) {
@@ -216,6 +221,12 @@ func (self *gkmGroupManager) refuseOtherLog(ctx context.Context, state GkmAuthVi
 	return self.alarmOtherLog(state, newest)
 }
 
+// Whether a move of this device's own names the repo and has not ended: see the moving row.
+func (self *gkmGroupManager) ownMoveBrings() bool {
+	ownMove := self.client.args.OwnMove
+	return ownMove != nil && ownMove(self.repoId)
+}
+
 // Whether gkm says nothing against the repo's keys being on their way: no answer, no group yet, or a form that says it
 // carries a ladder. Its word, which only an ended wait goes past.
 func (self *gkmGroupManager) otherLogOnItsWay(ctx context.Context) bool {
@@ -227,11 +238,12 @@ func (self *gkmGroupManager) otherLogOnItsWay(ctx context.Context) bool {
 	return proto.Unmarshal(form.GetBody(), body) == nil && len(body.GetMoved()) != 0
 }
 
-// errGkmOtherLog, with an alarm the first time this process comes to one under state's log for a repo that state holds:
-// this device goes on reading what it kept of the repo and follows it no further.
+// errGkmOtherLog, with an alarm the first time this process comes to one under state's log for a repo that state holds
+// and no move of this device's own is about: this device goes on reading what it kept of the repo and follows it no
+// further.
 func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGeneration) error {
 	log := string(gkmStateLog(state))
-	first := state.Repo(self.repoId) != nil && func() bool {
+	first := state.Repo(self.repoId) != nil && !self.ownMoveBrings() && func() bool {
 		self.otherLogLock.Lock()
 		defer self.otherLogLock.Unlock()
 		if self.otherLogAlarmed[log] {

@@ -142,11 +142,12 @@ func createRaceRoute(device *FsKeysDevice, engine *gkmservice.GkmEngine, route f
 	return served
 }
 
-// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed: a key on its way, which a device asks
-// for again by itself. It carries gkm's own answer, which neither a repo that nothing was ever sealed to does, nor one with a
-// group whose key only did not reach the device.
+// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed (§11.8): a key on its way, which a device
+// asks for again by itself. Neither a repo that gkm has and that holds no group yet reads so, nor one with a group whose key
+// only did not reach the device.
 func createRaceUnplaced(err error) bool {
-	return errors.Is(err, sidecar.ErrGkmKeyMissing) && sidecar.IsGkmStatus(err, http.StatusNotFound)
+	return errors.Is(err, sidecar.ErrGkmKeyMissing) && sidecar.IsGkmStatus(err, http.StatusNotFound) &&
+		strings.Contains(err.Error(), "gkm has no placement of the repo yet")
 }
 
 // Whether a request is a wraps batch, POST /gkm/groups/<id>/wraps/<g>/<c8>.

@@ -164,6 +164,8 @@ type Net struct {
 	api              *FakeApi
 	defaultNetworkId sidecar.Id
 	testSidecars     []*TestSidecar
+	// the signing keys the Net's apis find by hash (fake_api_config.go), made at first use
+	configSigningKeys *sidecar.SigningKeyStore
 	// NetSettings.Sidecars' tier, built at first use (net_sidecars.go)
 	sidecars netSidecars
 
@@ -317,7 +319,7 @@ func (self *Net) clientCloseContext() (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
 
-// How a Sidecar's close that stands gets the time it waits for (Net.closeSidecar): the real time after which the clock
+// How a Sidecar's close that stands gets the time it waits for (Net.CloseSidecar): the real time after which the clock
 // goes on, and by how much it moves each interval of real time, five times as fast as time.
 const (
 	closeStandTimeout = 2 * time.Second
@@ -325,12 +327,17 @@ const (
 	closePassStep     = 100 * time.Millisecond
 )
 
-// Closes running and waits for it within NetSettings.ClientCloseTimeout. What it still tries to send as it closes has a
-// limit on the Net's clock, which nothing moves while a test waits here: once the close has taken closeStandTimeout, time
-// goes on, closePassStep each closePassInterval, until it ends.
+// Closes running and waits for it within NetSettings.ClientCloseTimeout.
 func (self *Net) closeSidecar(running *sidecar.Sidecar) error {
 	ctx, cancel := self.clientCloseContext()
 	defer cancel()
+	return self.CloseSidecar(ctx, running)
+}
+
+// CloseAndWait of running, for a test in whose middle a Sidecar stops. What it still tries to send as it closes, what the
+// record and its index files owe (RECORD.md 5.3) among it, has a limit on the Net's clock, which nothing moves while a test
+// waits here: once the close has taken closeStandTimeout, time goes on, closePassStep each closePassInterval, until it ends.
+func (self *Net) CloseSidecar(ctx context.Context, running *sidecar.Sidecar) error {
 	ended, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)

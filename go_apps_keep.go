@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -263,7 +264,9 @@ func (self *GoApps) awaitPlace(ctx context.Context, key string, deviceId Id, sha
 type goAppStatusWrite struct {
 	// a write is due
 	due bool
-	// what stands there, without its time
+	// held through a write, so that one which the vault kept waiting doesn't end up over a later one
+	writeLock sync.Mutex
+	// what stands there, without its time, by writeLock
 	digest string
 }
 
@@ -294,6 +297,10 @@ func (self *GoApps) runChanged(key string) {
 func (self *GoApps) writeStatus(ctx context.Context, key string) {
 	self.stateLock.Lock()
 	written := self.keyStatus[key]
+	self.stateLock.Unlock()
+	written.writeLock.Lock()
+	defer written.writeLock.Unlock()
+	self.stateLock.Lock()
 	written.due = false
 	self.stateLock.Unlock()
 	view := self.ownRun(ctx, key)
@@ -315,9 +322,7 @@ func (self *GoApps) writeStatus(ctx context.Context, key string) {
 		}
 		return
 	}
-	self.stateLock.Lock()
 	written.digest = digest
-	self.stateLock.Unlock()
 }
 
 // Does what the vault says for this device, whenever it changes and now and then without word of a change, until the

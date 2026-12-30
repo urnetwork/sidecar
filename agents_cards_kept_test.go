@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,8 +127,45 @@ func TestAgentWatchReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	}
 	// from then on it holds each card's judgment (agents_walk.go), and a pass still asks for every card's newest version and its bytes
 	nothing := pass("a pass that kept nothing", agentCount, nil)
-	if again := pass("another pass that kept nothing", agentCount, nil); nothing < 2*agentCount || again != nothing {
+	if again := pass("another pass that kept nothing", agentCount, nil); nothing != 2*agentCount || again != nothing {
 		t.Errorf("two passes that keep nothing read %d and %d paths of %d cards", nothing, again, agentCount)
+	}
+}
+
+// A walk of a card asks for one version a step (agents_walk.go), and each step's answer is kept as that step's own: the
+// next pass walks the same versions in the same order, and reads none of them again.
+func TestAKeptWalkOfACardReadsNoStepAgain(t *testing.T) {
+	env := newTestAgentCardsKeptEnv(t)
+	for _, model := range []string{"local-gemma", "local-qwen", "local-llama"} {
+		env.write(t, &AgentCard{Name: "helper", Model: model})
+	}
+	repo, kept := env.place.agentsRepo.(*EvsRepo), newAgentCardsKept(env.client)
+	pass := func(what string) int {
+		t.Helper()
+		before := env.pathReads
+		kept.begin(t.Context(), repo)
+		walk, versions := &agentPathWalk{path: AgentCardPath("helper")}, []uint64{}
+		// one step more than the card has versions, so that a walk that never ends fails here
+		for range 4 {
+			version, err := walk.next(t.Context(), &agentCardsKeptRepo{EvsRepo: repo, kept: kept})
+			if err != nil {
+				t.Fatalf("%s: below %v: %v", what, versions, err)
+			}
+			if version == nil {
+				break
+			}
+			versions = append(versions, version.Version)
+		}
+		if !slices.Equal(versions, []uint64{3, 2, 1}) {
+			t.Fatalf("%s: the card's versions are %v", what, versions)
+		}
+		return env.pathReads - before
+	}
+	if first := pass("the first pass"); first < 3 {
+		t.Fatalf("the first pass read %d steps of 3", first)
+	}
+	if again := pass("a pass with no push since"); again != 0 {
+		t.Errorf("a pass with no push since read %d steps again", again)
 	}
 }
 

@@ -89,14 +89,31 @@ func aclTargetIsPublicName(target *protocol.AclTarget) bool {
 	return fields == 1
 }
 
-// resolve for the checks of a publish: a standing agents' enclave that holds a publish grant of its own is resolved to
-// it, and everybody else as resolve does.
+// resolve for an access that a publish needs: a standing agents' enclave that holds a publish grant of its own is resolved
+// to it, and everybody else as resolve does. A check of the log asks resolveLogPublisher.
 func (self *AclState) resolvePublisher(subject *AclSubject, nowMs int64) aclResolved {
 	resolved := self.resolve(subject, nowMs)
 	if resolved.deny != AclReasonUnadmitted || resolved.sidecar == nil || !resolved.sidecar.publishes {
 		return resolved
 	}
 	if sponsor := self.enclaveServesFor(*subject, time.UnixMilli(nowMs)); sponsor != (Id{}) {
+		resolved.deny, resolved.owner, resolved.hasOwner = 0, sponsor, true
+	}
+	return resolved
+}
+
+// resolvePublisher for a check of the log, whose subjects carry no deny of their own. A person's Suspend stops their
+// device there as logDeny counts it. An agents' enclave stops only by a Suspend that names it (§8.6), so its sponsor is
+// the one that grantSigner and requesterFor take, suspended or not.
+func (self *AclState) resolveLogPublisher(subject *AclSubject, nowMs int64) aclResolved {
+	resolved := self.resolve(subject, nowMs)
+	if resolved.sidecar != nil {
+		resolved.deny = self.logDeny(resolved.sidecar, nowMs)
+	}
+	if resolved.deny != AclReasonUnadmitted || resolved.sidecar == nil || !resolved.sidecar.publishes {
+		return resolved
+	}
+	if sponsor := self.harnessEnclaveMember(*subject, time.UnixMilli(nowMs)); sponsor != (Id{}) {
 		resolved.deny, resolved.owner, resolved.hasOwner = 0, sponsor, true
 	}
 	return resolved

@@ -585,7 +585,18 @@ func (self *WordDocument) put(at int, count int, blocks ...*wordBlock) {
 	}
 	size := len(blocks)
 	self.blocks = slices.Replace(self.blocks, at, at+count, blocks...)
-	self.undos = append(self.undos, func() { self.blocks = slices.Replace(self.blocks, at, at+size, before...) })
+	self.undos = append(self.undos, func() {
+		// they come back as they were, and newer than what stood in their place
+		for i, one := range before {
+			if one.row != nil {
+				held, row := *one, *one.row
+				row.Revision = self.revision
+				held.row = &row
+				before[i] = &held
+			}
+		}
+		self.blocks = slices.Replace(self.blocks, at, at+size, before...)
+	})
 }
 
 // block with another XML.

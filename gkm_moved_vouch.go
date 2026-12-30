@@ -9,14 +9,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Who vouches for a merged repo's carried keys once its moved GroupForm's pin is before what a reader retains (§10.5's
-// merge row): the form's signer while it may form the group in the reader's newest state, and after that any device that
-// may, by a generation it signed on top of the carried ladder. That GenRotate names the commitment of the key below it,
+// Who vouches for a merged repo's carried keys where no merge entry names the store they come from (§10.5's merge row):
+// the form's signer while it may form the group in the reader's newest state, and after that any device that may, by a
+// generation it signed on top of the carried ladder. That GenRotate names the commitment of the key below it,
 // whose GenLinks open every key the ladder carried. So another admin's device turns the key once the signer is gone
 // (VouchMovedForm), and a device that joins later reads what was moved in.
 
-// A moved GroupForm before what the reader retains, by a signer who may form the group no more, on whose ladder no device
-// that may has signed a generation yet. One may come.
+// A moved GroupForm by a signer who may form the group no more, or whose right at its pin the reader can't tell, on whose
+// ladder no device that may has signed a generation yet. One may come.
 var ErrGkmMovedFormUnvouched = fmt.Errorf("%w: a moved GroupForm whose signer may form the group no more", ErrGkmWait)
 
 // What a key client does about the group and the keys a merge gave a repo: GkmGroupClient, and a host's key client over one.
@@ -36,12 +36,18 @@ type gkmRetainedView interface {
 }
 
 // Whether this device takes form, which nobody vouches for, so that it can do so itself (VouchMovedForm): it may form the
-// group now, and form's signer might in the oldest state this device retains, which is past the form's pin. That is the
-// proof it signs a merged history again by (§11.13.1's proof row). Else a device that was away for the move, and heard of
+// group now, and form's signer might at the form's pin, or in the oldest state this device retains, which is past it. That
+// is the proof it signs a merged history again by (§11.13.1's proof row). Else a device that was away for the move, and heard of
 // the signer's end before it took the form, waited without end for a voucher, which it was the one to be.
 func (self *GkmGroupClient) takesToVouch(state GkmAuthView, repoId Id, form *gkmVerifiedForm) bool {
+	if GkmFormSignerAllowed(state, repoId, self.args.SidecarId) != nil {
+		return false
+	}
+	if form.allowedAtPin {
+		return true
+	}
 	retained, ok := state.(gkmRetainedView)
-	if !ok || GkmFormSignerAllowed(state, repoId, self.args.SidecarId) != nil {
+	if !ok {
 		return false
 	}
 	oldest := retained.OldestRetainedView()

@@ -271,7 +271,7 @@ func TestSearchGroupByAgentActiveFirst(t *testing.T) {
 	if groups := group(SearchGroupByAgent); !groups[0].Active || !groups[1].Active {
 		t.Fatal("a moving run card did not keep its agent active")
 	}
-	if runs := group(SearchGroupByRun); len(runs) != 1 || runs[0].Key != runId || runs[0].HitCount != 5 {
+	if runs := group(SearchGroupByRun); len(runs) != 1 || runs[0].Key != "run:"+runId || runs[0].HitCount != 5 {
 		t.Fatalf("by run: %+v", runs)
 	}
 	if repos := group(SearchGroupByRepo); len(repos) != 2 {

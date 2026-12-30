@@ -18,7 +18,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | start-pro | The same with Pro | A1 T68 | START-1 | SetUp SidecarShell |  |  | StartOnPro |
 | buy-pro | Choose Pro in the app and pay for it | A6 | PAY-6 | ProFeatures PlanChange CryptoInvoice TrialQuestion |  |  | BuysPro RenewsAndEndsPro |
 | words | See the 12 recovery words and write them down |  | START-1 START-5 | SetUp |  | recovery_code | StartOnPro MakesANewRecoveryCode |
-| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro |
+| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 HOME-12 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro AsksForTheAccountOnceAStart |
 | unlock | Open the app again with the device's own unlock |  | HOME-12 SITE-11 | Waiting |  |  | UnlocksAfterAWhile UnlocksAtItsStart |
 | who-reads | Be told once, plainly, who can read what leaves the device, and agree or not | T86 T12 T22 S3 T59 | SAFE-2 | Disclosures RunPrivacy |  | disclosures | KeepsADisclosure ReadsWhoReadsAlong |
 
@@ -34,12 +34,12 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | words-back | Lose the only device, and come back with the 12 words alone |  | START-5 | SetUp Waiting |  |  | ComesBackWithTheWords |
 | words-new | Make a new recovery code |  | START-5 | SetUp |  | recovery_code | MakesANewCode MakesANewRecoveryCode |
 | keys-lost | Get going again on a device that lost its keys and is still signed in |  | START-5 | LostKeys |  |  | OpensLostKeysWithTheWords StartsNewAfterLostKeys |
-| export | Export the network's storage to a folder or disk | ST5 | HOME-6 | Storage StorageRestore |  | storage | RestoresFromAnExport |
+| export | Export the network's storage to a folder or disk | ST5 | HOME-6 HOME-13 | Storage StorageRestore |  | storage | RestoresFromAnExport |
 | takeout | Take everything out, as files that open without us, also after a plan has ended (decisions 1497, 1500 to 1502) | ST21 |  | Takeout |  | storage | TakesEverythingOut TakesEverythingOutAfterThePlanEnded |
 | restore | Bring an export back, also when it stopped halfway | ST16 | HOME-6 | StorageRestore |  | storage | RestoresFromAnExport RestoresWithAnotherAttemptOpen |
 | sign-out | Sign out, and in again; also on the only device and on one that holds the storage |  | START-7 | SignOut Kept KeptStorage TakeBack SignedOutStorage |  | account | SignsOutAndInAgain SignsTheOnlyDeviceOut SignsOutWithItsOwnStorage |
 | left-behind | Erase what a signed-out network left on this device: each network is asked for by its name, and one can stay (decision 1471) |  | START-7 | LeftData |  | account | ErasesWhatASignedOutNetworkLeft |
-| approval-key | Make this device's approval key, by its own unlock |  | SAFE-1 | PresenceKey |  | pending_approvals | MakesAnAddressWhenApproved IsAskedForACodeBeforeTheFirstKey |
+| approval-key | Make this device's approval key, by its own unlock |  | SAFE-1 START-5 | PresenceKey |  | pending_approvals | MakesAnAddressWhenApproved IsAskedForACodeBeforeTheFirstKey |
 
 ## Mail and calendar
 
@@ -66,7 +66,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | mail-leave | Leave a mailing list | B19 | MAIL-6 | MailMessage MailTools | 30 |  | LeavesAListRotatesAndBurns |
 | mail-block | Block a sender, and unblock | B25 B26 B18 | MAIL-6 | MailBlocked |  |  | MailComesWhileTheAppIsClosedAndASenderIsBlocked |
 | mail-wizard | Go through the senders one at a time | B23 B24 | MAIL-6 | MailCleanup | 30 |  | GoesThroughTheSenders |
-| mail-spam | See what is spam and why, and say what isn't | B20 | MAIL-6 | MailList MailMessage |  |  | SeesSpamAndPutsItRight |
+| mail-spam | See what is spam and why, and say what isn't | B20 B18 | MAIL-6 | MailList MailMessage |  |  | SeesSpamAndPutsItRight |
 | mail-rules | Rules that sort mail with a model on the device |  | MAIL-6 | MailRules |  |  | ARuleLeavesTheListsNobodyOpens |
 | mail-spam-model | Choose the model that looks for spam, and whom a report of spam tells | B18 B20 | MAIL-6 | MailSpam |  |  | ChoosesWhatLooksForSpam |
 | mail-records | See the mail's records, and let one be repaired | B21 B22 | MAILDNS-8 MAILDNS-9 | MailRecords |  |  | MailToTheirOwnDomain |
@@ -145,7 +145,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | git-push | Clone, commit and push to an outside host with one's own key | T83 T84 | STORE-1 | Git | 33 34 |  | PushesWithThePersonsKey AnAgentAsksForARepository |
 | git-unsaved | See work that isn't saved anywhere else, and save it | T85 | THR-4 | LeftOpen Kept UnsavedWork |  |  | SavesWorkThatWasLeft DeletesWorkThatWasLeft |
 | git-terminal | Mount a folder on a computer that has only `ur`, and let any git there clone the repository and push to it; keep git's ports on that computer alone |  | STORE-1 | Storage |  |  | ServesARepositoryToAnyGit |
-| program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram ReadsWhyAProgramDoesNotStart |
+| program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 T15 T17 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram ReadsWhyAProgramDoesNotStart |
 | program-schedule | Run a program at its times | T18 | PROG-2 | ProgramSchedule StandingApprovals | 29 | lasting_approvals | SchedulesAProgram |
 | program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgramOnOwnStorage SharesAProgramOnCompute |
 | program-import | Take a program over from a file or link | T17 | PROG-1 | ProgramImport |  |  | TakesOverAProgram ReadsWhyAProgramDoesNotStart |
@@ -187,9 +187,9 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | storage-move | Move the network's storage, also after buying a plan | ST7 ST8 ST9 ST10 ST11 ST12 ST13 ST6 ST15 | HOME-4 HOME-7 | StorageMove SidecarStorageMove |  | storage | MovesItsStorage |
 | storage-home | Bring the network's storage back from our servers to one's own device, up again after paying, or to another of one's own devices (decision 1593) | ST7 ST8 | HOME-4 HOME-7 | StorageMove SidecarStorageMove |  | storage | BringsItsStorageHomeAndUpAgain FollowsItsStorageHome MovesItsStorageToAnotherDevice LeavesEachColleagueTheirOwnToMove |
 | storage-pair | Pair two devices that hold their own data | ST18 | HOME-2 | StoragePairing |  | storage | PairsTwoDevices |
-| storage-join | Bring a device that already has files into the network's storage, wherever that is: everything comes along, and of two things with one name both stay (decision 1593) | ST18 | HOME-2 HOME-7 | StorageJoin |  | storage | BringsItsFilesIntoTheNetworksStorage |
+| storage-join | Bring a device that already has files into the network's storage, wherever that is: everything comes along, and of two things with one name both stay (decision 1593) | ST18 ST7 ST8 ST9 | HOME-2 HOME-7 | StorageJoin |  | storage | BringsItsFilesIntoTheNetworksStorage |
 | storage-bring-back | Bring an export or a takeout back into the storage in use, all of it or chosen parts (decision 1593) | ST5 ST16 ST21 | HOME-6 | StorageBringBack |  | storage | BringsAnExportBackIntoTheStorageInUse |
-| storage-copies | Keep a full copy of the network's storage on another computer, and have it take the lost device's place (decision 1593) | ST18 | HOME-5 HOME-7 | StorageCopies |  | storage | GoesOnWithAFullCopyOfTheStorage |
+| storage-copies | Keep a full copy of the network's storage on another computer, and have it take the lost device's place (decision 1593) | ST18 ST6 | HOME-5 HOME-7 | StorageCopies |  | storage | GoesOnWithAFullCopyOfTheStorage |
 
 ## Team
 
@@ -207,7 +207,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | team-leave | Leave a Team oneself (decision 1431) | A3 | TEAM-9 | Team SidecarTeamLeave TeamLeave |  | team | LeavesATeam CantLeaveAsTheLastOwner |
 | team-code | Recovery codes in a Team, by role |  |  | SetUp |  | recovery_code | MakesCodesInATeam |
 | team-sign-in | Sign in through the company's provider, take it alone, and repair it | TM8 | TEAM-2 | TeamLogin TeamRepair TeamSignIn SidecarTeamSignIn |  | team | SignsInThroughTheCompany SignsInWithTheTeamsKey RequiresTheCompany RepairsTheCompanysSignIn GivesTheCompanysNewSecret RemovesTheCompany LetsSomebodyBackIn EndsAccessByTheDirectory |
-| team-group-roles | Let a role follow a group at the company's provider: give it by name, and whoever leaves the group loses it with nobody asked | TM8 TM6 | TEAM-2 | TeamGroupRoles |  | team | LetsARoleFollowAGroup |
+| team-group-roles | Let a role follow a group at the company's provider: give it by name, and whoever leaves the group loses it with nobody asked | TM8 TM6 TM5 | TEAM-2 | TeamGroupRoles |  | team | LetsARoleFollowAGroup |
 | team-domain | The Team's own domain | TM9 | TEAM-7 | TeamDomains SidecarTeamDomains |  | team | AddsTheTeamsDomain |
 | team-own-keys | Allow or forbid the members' own provider keys, by the Team's switch, from every app and ur.io (decisions 1136 and 1554) | TM1 A7 | TEAM-1 MODEL-3 | Team TeamOwnKeys |  | team | SwitchesTheMembersOwnKeys |
 | team-key | Bring devices in by a key | TM4 | TEAM-3 START-3 | TeamAdd |  | team | BringsADeviceInByAKey |

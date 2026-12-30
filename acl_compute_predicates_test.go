@@ -39,6 +39,27 @@ func testPredicateState(t testing.TB, fixture *aclTestFixture, features AuthFeat
 	return state
 }
 
+// A test's view as a replay of the log reads it, which says of the features whether the log counts them
+// (aclRecordedFeatureView).
+type aclTestLogView struct {
+	*testPredicateView
+}
+
+func (self *aclTestLogView) recordedFeatureOn(feature AuthFeature) bool {
+	return self.AuthFeatureOn(feature)
+}
+
+// The fixture's state as a check of a log with features on reads it.
+func aclTestLogState(t *testing.T, fixture *aclTestFixture, features AuthFeature) *AclState {
+	t.Helper()
+	view := &aclTestLogView{testPredicateView: &testPredicateView{aclTestView: fixture.view, features: features}}
+	state, err := NewAclState(fixture.rows, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
 // Capability bit 3, SIDECAR_CAPABILITY_ENCLAVE.
 const testPredicateBit3 = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 

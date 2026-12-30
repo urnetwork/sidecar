@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -101,6 +102,12 @@ func newTestFirstStart(t *testing.T) *testFirstStart {
 	test.expiresMs = clock.Now().Add(time.Hour).UnixMilli()
 	device.identity = &SidecarIdentity{NetworkId: test.net.networkId, SidecarId: test.net.sponsorDevice.sidecarId}
 	test.vault.writer = test.net.sponsorDevice.sidecarId
+	// the person approves on this device, which a removal asks of the store's own reading of the network too
+	authority, err := test.launch.store.args.Authority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority.(*testMemberConfigAuthority).approvalCapable[test.net.sponsorDevice.sidecarId] = true
 	test.launch.store.args.Vault = func(Id) MemberHarnessConfigVault {
 		return &testFirstVault{testEnclaveDirectory: test.vault, test: test}
 	}
@@ -440,7 +447,8 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 		{stopsAt: testFirstStopTakenBack, does: testFirstRefuses, asked: 1},
 	} {
 		for _, then := range []string{"start", "remove"} {
-			t.Log(step.stopsAt + " " + step.does + ", then " + then)
+			name := step.stopsAt + " " + step.does + ", then " + then
+			t.Log(name)
 			func() {
 				test := newTestFirstStart(t)
 				if step.does != "" {
@@ -448,49 +456,49 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 				}
 				test.stopsAt = step.stopsAt
 				if stopped, err := test.start(testFirstSpec); !stopped {
-					t.Fatal("the device didn't stop", err)
+					t.Fatal(name+": the device didn't stop", err)
 				}
 				test.boot()
 				test.does = testFirstTakes
 				card := test.listed()
 				if (card != nil) != step.file || len(test.asked) != step.asked {
-					t.Fatalf("left behind: %+v, asked %v", card, test.asked)
+					t.Fatalf("%s: left behind: %+v, asked %v", name, card, test.asked)
 				}
 				if card == nil {
 					// nothing was made, and the name is free
 					if _, err := test.start(testFirstSpec); test.listed() == nil {
-						t.Fatal("the same enclave can't be started afterwards", err)
+						t.Fatal(name+": the same enclave can't be started afterwards", err)
 					}
 					return
 				}
 				if card.Name != testFirstSpec.Name || card.Incarnation != 1 || card.SidecarId != nil {
-					t.Fatalf("the card %+v", card)
+					t.Fatalf("%s: the card %+v", name, card)
 				}
 				// the broker gives up a machine that nobody goes on with, and until then the enclave isn't removed
 				if room := test.rooms[EvsKeyId(card.EnclaveId)]; room != nil && room.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
 					if err := test.remove(card.EnclaveId); !errors.Is(err, ErrEnclaveLaunchPending) {
-						t.Fatal("the removal of an enclave whose machine is on its way", err)
+						t.Fatal(name+": the removal of an enclave whose machine is on its way", err)
 					}
 					room.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
 				}
 				if then == "remove" {
 					if err := test.remove(card.EnclaveId); err != nil {
-						t.Fatal("it can't be removed", err)
+						t.Fatal(name+": it can't be removed", err)
 					}
 					if test.listed() != nil {
-						t.Fatal("it is still listed")
+						t.Fatal(name + ": it is still listed")
 					}
 					return
 				}
 				asked := len(test.asked)
 				if _, err := test.start(EnclaveLaunchSpec{Name: card.Name, StartId: card.EnclaveId}); err == nil || errors.Is(err, ErrSidecarEffectNotDone) {
-					t.Fatal("the broker wasn't asked again", err)
+					t.Fatal(name+": the broker wasn't asked again", err)
 				}
 				if len(test.asked) != asked+1 || test.asked[asked] != step.next {
-					t.Fatalf("asked for %v, the last of which should be %d", test.asked, step.next)
+					t.Fatalf("%s: asked for %v, the last of which should be %d", name, test.asked, step.next)
 				}
 				if again := test.listed(); again == nil || again.EnclaveId != card.EnclaveId || again.Incarnation != step.next {
-					t.Fatalf("listed after the second start: %+v", again)
+					t.Fatalf("%s: listed after the second start: %+v", name, again)
 				}
 			}()
 		}
@@ -532,6 +540,37 @@ func TestEnclaveFirstStartRefused(t *testing.T) {
 	}
 }
 
+// What the device refuses after the approval, before it asks the seller, was never a launch: without the policy's daily
+// ticket nothing is asked for, no list shows an enclave that failed, and its name is free. One that the seller was asked
+// for and that failed is in the list.
+func TestEnclaveRefusedBeforeTheSellerIsAsked(t *testing.T) {
+	test := newTestFirstStart(t)
+	ticketed := test.gate
+	unticketed := newTestAttestGateWorld(t, false)
+	unticketed.clock.Set(time.Date(2026, time.December, 3, 1, 0, 0, 0, time.UTC))
+	test.gate = unticketed.gate
+	test.boot()
+	var lapsed *ComputeRemoteLapsedError
+	if stopped, err := test.start(testFirstSpec); stopped || !errors.As(err, &lapsed) || lapsed.Reason != ComputeRemoteLapseTicketUnavailable {
+		t.Fatalf("a start without a ticket: %t, %v", stopped, err)
+	}
+	if card := test.listed(); card != nil || len(test.asked) != 0 {
+		t.Fatalf("the seller was asked %d times, saved: %+v", len(test.asked), card)
+	}
+	if cards := test.launch.startCards(nil, ""); len(cards) != 0 {
+		t.Fatalf("the list shows a launch that was never made: %+v", cards[0])
+	}
+
+	test.gate, test.does = ticketed, testFirstForbids
+	test.boot()
+	if stopped, err := test.start(testFirstSpec); stopped || err == nil || len(test.asked) != 1 {
+		t.Fatalf("a start that the seller refuses: %t, %v, asked %d times", stopped, err, len(test.asked))
+	}
+	if cards := test.launch.startCards(nil, ""); len(cards) != 1 || cards[0].State != EnclaveStartFailed || cards[0].Name != testFirstSpec.Name {
+		t.Fatalf("the list after the seller's refusal: %+v", cards)
+	}
+}
+
 // A refusal takes back only a file that the same attempt made: one that stood in the person's list stays there.
 func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 	test := newTestFirstStart(t)
@@ -547,6 +586,63 @@ func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 	}
 	if card := test.listed(); card == nil || card.EnclaveId != id {
 		t.Fatalf("listed: %+v", card)
+	}
+}
+
+// The broker's no to a later start, as at a plan's limit, takes back the entry that the attempt added: the stopped enclave
+// reads as it did, its Start is there again and has the same number. A start that the broker holds, or may hold, keeps it.
+func TestEnclaveLaterStartRefusedLeavesItsNumberFree(t *testing.T) {
+	for _, test := range []struct {
+		does string
+		// whether the entry stays, and the number that the start after it has
+		stays bool
+		next  uint64
+	}{
+		{does: testFirstForbids, next: 2}, {does: testFirstLimits, next: 2},
+		{does: testFirstRefuses, stays: true, next: 3}, {does: testFirstShowsFailed, stays: true, next: 3},
+		{does: testFirstGateway, stays: true, next: 2}, {does: testFirstLost, stays: true, next: 3},
+	} {
+		later := newTestFirstStart(t)
+		later.stopsAt = testFirstStopAsked
+		if stopped, err := later.start(testFirstSpec); !stopped {
+			t.Fatal(err)
+		}
+		later.boot()
+		// the first incarnation ran, and the person stopped it
+		id, store := later.listed().EnclaveId, later.launch.store
+		read, err := store.Read(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sidecarId := testConfigId("the first room")
+		ran := read.File.Incarnations[0]
+		ran.Step, ran.SidecarId = EnclaveStepRunning, &sidecarId
+		if _, err := store.Write(t.Context(), read, read.File); err != nil {
+			t.Fatal(err)
+		}
+		later.rooms[EvsKeyId(id)].State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+		before := later.file(id)
+		again := EnclaveLaunchSpec{Name: testFirstSpec.Name, StartId: id}
+
+		later.does = test.does
+		if stopped, err := later.start(again); stopped || err == nil {
+			t.Fatal(test.does+":", "the start", stopped, err)
+		}
+		after := later.file(id)
+		if test.stays {
+			if !enclaveUnfinished(after) || len(after.Incarnations) != 2 {
+				t.Fatalf("%s: the settings lost a start that the broker may hold: %+v", test.does, after)
+			}
+		} else if !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s: the settings hold %+v, before %+v", test.does, after, before)
+		} else if target, _, err := enclaveKeeperTarget(after, store.settings); err != nil || target != (EnclaveLifecycleTarget{EnclaveId: id, SidecarId: sidecarId, Incarnation: 1}) {
+			t.Fatalf("%s: the stopped enclave reads as %+v, %v", test.does, target, err)
+		}
+		later.boot()
+		later.does = testFirstLost
+		if _, _ = later.start(again); later.asked[len(later.asked)-1] != test.next {
+			t.Fatalf("%s: the start after it was asked for as %v, want %d", test.does, later.asked, test.next)
+		}
 	}
 }
 

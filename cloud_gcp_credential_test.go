@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential against FakeGcp (STORAGE-814 T66; DESIGN-COMPUTE.md §11.3; D-ENC-21; FS-144): the mTLS
 // exchange, the 900 s impersonation held in memory until it lapses, and the refusals the app shows as access removed.

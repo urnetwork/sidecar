@@ -37,8 +37,9 @@ type storageTakeTestHost struct {
 	storageHeldHost
 }
 
+// See StorageHeldHost: no log, and no reservation of one.
 func (self storageTakeTestHost) HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
-	return ConfigHostedLog{}, nil
+	return ConfigHostedLog{State: ConfigHostedLogNone}, nil
 }
 
 func newStorageTakeTestLeft(t *testing.T, readsPastStop bool) *storageTakeTestLeft {
@@ -177,6 +178,69 @@ func TestTheOldDeviceSaysWhatItStillHas(t *testing.T) {
 	if answer, _, err := sidecar.readStorageLeft(t.Context()); err != nil || answer != nil {
 		t.Errorf("a device that gave no storage away has %+v, %v", answer, err)
 	}
+}
+
+// The storage that this device gave whole to another one is nobody's here once its last folder went there, which the store
+// itself says: a sign-out asks nothing about it then, and the page before it names nothing. Until then, and while it is on
+// its way back, both hold on to it, though the move's record ended as this device's clients went over.
+func TestASignOutAsksNothingOfAStorageThatWentToAnotherDevice(t *testing.T) {
+	take := newStorageTakeTestLeft(t, false)
+	ctx, sidecar, networkId := t.Context(), take.device.sidecar, take.world.net.networkId
+	component, thisId, holderId := sidecar.storageComponent(), sidecar.currentIdentity().SidecarId, take.world.holder.sidecarId
+	here := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: storageJoinTestGenesis(take.world.net)}
+	there := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: here.GenesisSha256}
+	save := func(migration *SidecarMigration) {
+		t.Helper()
+		if err := sidecar.StorageMigrations().save(migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(&SidecarMigration{
+		MigrationId: take.moveId, Whole: true, State: SidecarMigrationDone, Source: here, Destination: &there,
+		Home: &SidecarMigrationHome{Direction: StorageHomeToDevice, Stage: StorageHomeStageClear, Committed: true, Elsewhere: true},
+		Repos: []*SidecarMigrationRepo{
+			{RepoId: take.closed, Kind: protocol.RepoKind_REPO_KIND_GENERAL}, {RepoId: take.open, Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+		},
+	})
+	goes := func(repoId Id) {
+		t.Helper()
+		object, etag, err := ReadEvsRepoObject(ctx, take.cluster(), repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		object.State, object.MigrationId = protocol.EvsRepoState_EVS_REPO_MOVED, take.moveId.Bytes()
+		object.MovedTo = protocol.EvsStoreMode_EVS_STORE_NETWORK
+		content, err := MarshalEvsRepoObject(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := take.cluster().PutIfMatch(ctx, EvsRepoObjectKey(repoId), etag, content, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := func(when string, want SidecarLogoutStorageState, wantNamed int) {
+		t.Helper()
+		if held, err := component.readHeldStore(ctx, networkId); err != nil || held.State != want {
+			t.Errorf("%s a sign-out reads %+v, %v", when, held, err)
+		}
+		migrations, err := sidecar.logoutMigrations(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named := logoutOnlyCopies(thisId, &SidecarStorageState{}, nil, migrations, func(Id) bool { return false }); len(named) != wantNamed {
+			t.Errorf("%s the page names %d folders that are only here, not %d", when, len(named), wantNamed)
+		}
+	}
+	reads("with two folders on their way", SidecarLogoutStorageShared, 2)
+	goes(take.open)
+	reads("with one folder on its way", SidecarLogoutStorageShared, 2)
+	goes(take.closed)
+	reads("once every folder went", SidecarLogoutStorageNone, 0)
+	save(&SidecarMigration{
+		MigrationId: NewId(), Whole: true, State: SidecarMigrationRunning, Source: there, Destination: &here,
+		Home: &SidecarMigrationHome{Direction: StorageHomeToDevice, Stage: StorageHomeStageArrive, Committed: true},
+	})
+	reads("on its way back", SidecarLogoutStorageShared, 2)
 }
 
 // Every folder that the move had closed opens again, once, and nothing else changes.

@@ -323,17 +323,21 @@ func TestModelsKeySearchEngine(t *testing.T) {
 		t.Fatal("a change naming search_engine reads empty")
 	}
 
-	// of two versions of the vault, the one that names an engine is the stricter; two engines are a question
+	// of two versions of the vault, the one that names an engine is the stricter; two engines are a question. A version
+	// that leaves it out has a nil value
+	named := func(engine string) json.RawMessage { return json.RawMessage(`"` + engine + `"`) }
 	for _, c := range []struct {
-		held, wanted, want string
-		comparable         bool
+		held, wanted json.RawMessage
+		want         string
+		comparable   bool
 	}{
-		{held: ``, wanted: `"brave"`, want: `"brave"`, comparable: true},
-		{held: `"brave"`, wanted: `"auto"`, want: `"brave"`, comparable: true},
-		{held: `"brave"`, wanted: `"brave"`, want: `"brave"`, comparable: true},
-		{held: `"brave"`, wanted: `"parallel"`},
+		{wanted: named("brave"), want: `"brave"`, comparable: true},
+		{held: named("brave"), want: `"brave"`, comparable: true},
+		{held: named("brave"), wanted: named("auto"), want: `"brave"`, comparable: true},
+		{held: named("brave"), wanted: named("brave"), want: `"brave"`, comparable: true},
+		{held: named("brave"), wanted: named("parallel")},
 	} {
-		stricter, comparable, err := stricterSearchEngine(json.RawMessage(c.held), json.RawMessage(c.wanted))
+		stricter, comparable, err := stricterSearchEngine(c.held, c.wanted)
 		if err != nil || comparable != c.comparable || string(stricter) != c.want {
 			t.Errorf("%s against %s: %s, %v, %v", c.held, c.wanted, stricter, comparable, err)
 		}

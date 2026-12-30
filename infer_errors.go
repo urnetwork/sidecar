@@ -109,6 +109,8 @@ type InferError struct {
 	planWait bool
 	// A plan's limit alone; nil for any other. By pointer, so that errors stay comparable.
 	planLimit *inferPlanLimit
+	// The device's own budget that has no room for the call, and what is left of it; nil for any other. By pointer too.
+	exceeded *ComputeBudgetExceededError
 	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
 	unspent bool
 	// The broker or the provider had taken the request and did not refuse it, so the call may have been charged though no

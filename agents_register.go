@@ -66,6 +66,10 @@ type AgentRegisterArgs struct {
 	// A schedule of Program's started the session. Its agent then has a card, a repo and budgets of its own: a name that
 	// stands for another program's agent is taken, though this sidecar gave it.
 	Scheduled bool
+	// Takes a name for the agent before its card is read, false for one it can't have though this sidecar gave it: an agent
+	// that was given no name, or stands for a subagent on another device, shares no card or status with an open one
+	// (harness_agent_name.go). Nil takes any.
+	TakeName func(name AgentName) bool
 	// The agent that began under Name before it was registered (registerHere), zero for any other. Refused once this device ended it.
 	lateAgentId Id
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
@@ -89,7 +93,7 @@ type AgentRegistration struct {
 }
 
 // The name that Register would try first and the agent that this device keeps for it, by what the device holds itself: asks nobody, and
-// writes nothing. Whether the name is free is Register's to find out.
+// writes nothing. Whether another device's agent has the name is Register's to find out.
 func (self *AgentsClient) registerHere(args *AgentRegisterArgs) (AgentName, Id, error) {
 	if args == nil || self.args.AgentId == nil {
 		return "", Id{}, fmt.Errorf("%w: a registration's args", errInvalidSettings)
@@ -101,8 +105,12 @@ func (self *AgentsClient) registerHere(args *AgentRegisterArgs) (AgentName, Id, 
 	if err != nil {
 		return "", Id{}, err
 	}
-	if name == AgentNameMe {
-		name = AgentNameWithSuffix(name, 2, self.settings)
+	base := name
+	for suffix := 1; name == AgentNameMe || args.TakeName != nil && !args.TakeName(name); {
+		if suffix += 1; max(self.settings.NameSuffixMax, 2) < suffix {
+			return "", Id{}, fmt.Errorf("%w: %s and its suffixes to %d", ErrAgentNameTaken, base, self.settings.NameSuffixMax)
+		}
+		name = AgentNameWithSuffix(base, suffix, self.settings)
 	}
 	agentId, err := self.args.AgentId(string(name))
 	return name, agentId, err
@@ -215,7 +223,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		// where the read got no answer, that is why
 		return nil, errors.Join(err, readErr)
 	}
-	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, func(name AgentName, agentId Id) *AgentCard {
+	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, args.TakeName, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
 			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
@@ -261,9 +269,9 @@ func (self *AgentsClient) parentRepo(ctx context.Context, place *agentsPlace, pa
 // (connectionRepoUnsettled), AgentsRepoWaitCount times AgentsRepoWait: a program due as the member's first agent starts
 // would else end before its first model call.
 func (self *AgentsClient) claimNameSettled(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
-	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
+	takeName func(name AgentName) bool, newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
 	for waitCount := 0; ; waitCount += 1 {
-		registration, err := self.claimName(ctx, place, base, scheduled, newCard)
+		registration, err := self.claimName(ctx, place, base, scheduled, takeName, newCard)
 		if err == nil || !connectionRepoUnsettled(err) || self.settings.AgentsRepoWaitCount <= waitCount {
 			return registration, err
 		}
@@ -276,16 +284,16 @@ func (self *AgentsClient) claimNameSettled(ctx context.Context, place *agentsPla
 }
 
 // Step 2: the first of base, base-2, ... up to NameSuffixMax that is free or this agent's own, its card written by
-// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped. scheduled is
-// AgentRegisterArgs.Scheduled.
+// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped. scheduled and takeName are
+// AgentRegisterArgs.Scheduled and TakeName.
 func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
-	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
+	takeName func(name AgentName) bool, newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
 	for suffix := 1; suffix <= max(self.settings.NameSuffixMax, 1); suffix += 1 {
 		name := base
 		if 1 < suffix {
 			name = AgentNameWithSuffix(base, suffix, self.settings)
 		}
-		if name == AgentNameMe {
+		if name == AgentNameMe || takeName != nil && !takeName(name) {
 			continue
 		}
 		registration, taken, err := self.claimOne(ctx, place, name, scheduled, newCard)

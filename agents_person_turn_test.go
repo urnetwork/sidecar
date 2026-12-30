@@ -12,12 +12,10 @@ package sidecar
 
 import (
 	"context"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // A Harness whose agents hear their inboxes as the upkeep has it, on a laptop beside its person's phone.
@@ -126,13 +124,7 @@ func (self *testPersonTurns) deafen() {
 
 func (self *testPersonTurns) await(what string, done func() bool) {
 	self.t.Helper()
-	deadline := time.Now().Add(harnessTestGuard())
-	for !done() {
-		if deadline.Before(time.Now()) {
-			self.t.Fatalf("waited too long for %s", what)
-		}
-		runtime.Gosched()
-	}
+	testAwaitDone(self.t, what, done)
 }
 
 // Waits until everything that was written is handed over and agent rests again.

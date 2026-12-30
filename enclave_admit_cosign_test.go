@@ -72,6 +72,8 @@ func newTestEnclaveCosignWorld(t *testing.T) *testEnclaveCosignWorld {
 		Row:      &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), MemberId: net.admin.memberId.Bytes()},
 		MemberId: net.admin.memberId,
 	}
+	// its person agreed to it
+	actAuthority.consents[[2]Id{identity.SidecarId, net.admin.memberId}] = true
 	authority := &testEnclaveCosignAuthority{testActAuthority: actAuthority, net: net.testConfigNet, rows: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
 	world := &testEnclaveCosignWorld{
@@ -132,7 +134,8 @@ func TestEnclaveAdmitProposalCard(t *testing.T) {
 }
 
 // An Admin's device signs the cosign on its person's confirmation, the AuthorityCosign the log takes to admit the
-// incarnation; a call no person confirmed, a device that may not cosign and a closed proposal sign nothing.
+// incarnation; a call no person confirmed, a device that may not cosign, as one that its person never agreed to
+// (DESIGN-COMPUTE §16.6), and a closed proposal sign nothing.
 func TestEnclaveAdmitCosignSignsOnConfirmation(t *testing.T) {
 	world := newTestEnclaveCosignWorld(t)
 	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActMcp, nil); !errors.Is(err, ErrSidecarActMode) {
@@ -146,6 +149,12 @@ func TestEnclaveAdmitCosignSignsOnConfirmation(t *testing.T) {
 	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), signedAlreadyId[:], SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveAdmitCosigner) {
 		t.Errorf("a signer already: %v", err)
 	}
+	consent := [2]Id{identity.SidecarId, world.net.admin.memberId}
+	world.authority.consents[consent] = false
+	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveAdmitCosigner) {
+		t.Errorf("a device that its person never agreed to: %v", err)
+	}
+	world.authority.consents[consent] = true
 	if len(world.delta.postsSoFar()) != 0 {
 		t.Fatal("a refused cosign was posted")
 	}

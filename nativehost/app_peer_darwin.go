@@ -1,6 +1,6 @@
 //go:build darwin && !ios_extension && !sidecar_http
 
-package sidecar
+package nativehost
 
 import (
 	"errors"
@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The other end is a program of this person's (mail_browser_app.go), by the uid that the system names.
-func checkMailBrowserPeer(conn net.Conn) error {
+// The other end is a program of this person's (app.go), by the uid that the system names.
+func checkAppPeer(conn net.Conn) error {
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
 		return errors.New("not a unix socket")

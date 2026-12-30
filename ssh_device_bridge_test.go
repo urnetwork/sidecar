@@ -135,7 +135,7 @@ func TestSshOwnKeyFollowsConfig(t *testing.T) {
 			return device.RequestHarnessManagement(ctx, laptop.sidecarId, time.Now().Add(time.Hour))
 		},
 		"a granted request": func(ctx context.Context) error {
-			_, _, err := device.requestedDeviceManagement(ctx, "device:"+laptop.sidecarId.String())
+			_, _, err := device.requestedDeviceManagement(ctx, nil, "device:"+laptop.sidecarId.String())
 			return err
 		},
 		"a session that comes in": func(ctx context.Context) error {

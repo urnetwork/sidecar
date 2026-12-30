@@ -486,6 +486,38 @@ func TestUrOpenDisplaced(t *testing.T) {
 	}
 }
 
+// A save that conflicts says who changed the file meanwhile, and calls the person's own change what a merge calls it: the
+// device's, or theirs, and never "while you edited by you".
+func TestUrFileConflicted(t *testing.T) {
+	for _, one := range []struct{ by, writer, device, want string }{
+		{sidecar.FileChangedByYou, "", "", "Changed while you edited · your change"},
+		{sidecar.FileChangedByYou, "", "dana-laptop", "Changed while you edited · dana-laptop's change"},
+		{sidecar.FileChangedByAgent, "Codex", "Laptop", "Changed while you edited by Codex on Laptop"},
+		{sidecar.FileChangedByPerson, "Sam", "", "Changed while you edited by Sam"},
+		{"", "", "", "Changed while you edited"},
+	} {
+		result := &sidecar.FileEditorResult{Path: "notes/one.md", Text: "theirs", ChangedBy: one.by, Writer: one.writer, WriterDevice: one.device}
+		if got := urFileConflicted(result); got != one.want {
+			t.Errorf("%+v: %q", one, got)
+		}
+		if frame := (&urConsoleConflict{}).frame(result, 100, 20); !strings.Contains(frame, one.want+" · notes/one.md") {
+			t.Errorf("%+v: the console shows %q", one, frame)
+		}
+		tty := &testUrDisplacedTty{}
+		editor := &urFileEditor{tty: tty, opened: &sidecar.FileEditorResult{SessionId: "one"}, call: func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			conflict := *result
+			conflict.State = "conflict"
+			return &sidecar.FileEditorAnswer{Editor: &conflict}, nil
+		}}
+		if err := editor.save(t.Context(), "mine", ""); err != nil {
+			t.Fatal(err)
+		}
+		if shown := tty.output.String(); !strings.HasPrefix(shown, one.want+"\ntheirs\n") || tty.prompts != 1 {
+			t.Errorf("%+v: the shell shows %q, and asks %d times", one, shown, tty.prompts)
+		}
+	}
+}
+
 // The line says what is known of who changed a file, and nothing where nothing is.
 func TestUrFileChanged(t *testing.T) {
 	for _, one := range []struct{ when, by, writer, device, want string }{

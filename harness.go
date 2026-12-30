@@ -87,6 +87,8 @@ type HarnessAgentRegistration struct {
 	parentName AgentName
 	// The spec's, for the agent's own repos.
 	fileStatement EvsFileStatementFunction
+	// AgentRegisterArgs.TakeName, nil for an agent that takes any name.
+	takeName func(name AgentName) bool
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -540,9 +542,11 @@ type Harness struct {
 	// (harness_trial.go). Set before its first run.
 	trialSettings *HarnessTunedSettings
 	// Seams a test build sets before the first prompt (harness_outcome_testhooks.go): each check of finished work as it
-	// starts and ends, and each mentor finding once it is ready to deliver.
+	// starts and ends, each mentor finding once it is ready to deliver, and each call whose limit runs, before its tool
+	// does.
 	outcomeCheck  func(ctx context.Context, name string, ended bool)
 	mentorFinding func(agentId Id, advice string)
+	callBegan     func(ctx context.Context, tool string)
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims *harnessSessionClaims
 	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
@@ -631,18 +635,21 @@ type Harness struct {
 	// Independent receiving connections share the durable confirmation registry.
 	continuationLock sync.Mutex
 	agents           map[Id]*harnessAgent
-	// the labels of the agents that stand for subagents on other devices, each held until its run is over
-	// (harness_subagent_remote.go)
-	carriedLabels map[AgentName]bool
+	// The names that starts under way have, and those of the subagents on other devices until each is over
+	// (harness_agent_name.go).
+	heldNames map[AgentName]any
 	// the yeses for a session that the person said no to, by id (harness_limited_use.go); nil until the first
 	limitedUseDeclinedIds map[string]bool
 	// the runs that were open as the last process ended, until each is open again or is over
 	waitingRuns map[Id]*HarnessWaitingRun
 	closed      bool
 	closeDone   chan struct{}
-	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go)
+	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go), and
+	// the open questions whether a program keeps its approved plan (program_kept_work.go)
 	followCtx    context.Context
 	followCancel context.CancelFunc
+	// how many follow each run (Harness.followLost)
+	followedRuns map[Id]int
 	followers    sync.WaitGroup
 }
 
@@ -713,6 +720,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
+		followedRuns:    map[Id]int{},
 		hostSet:         make(chan struct{}),
 	}
 	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())

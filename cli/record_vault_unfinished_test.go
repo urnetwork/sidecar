@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -544,6 +545,17 @@ func testNothingIsSealedForAVaultNobodyFinished(t *testing.T, plan sidecartest.F
 	if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady {
 		t.Fatalf("a thread while the vault is unfinished: %q, %v", reason, err)
 	}
+	// nor can a message with a part that is kept beside it, as a chat's first one has, and its person reads why
+	journal, err := first.SessionJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := fmt.Sprintf(`{"type":"message","id":"0000000c","parentId":"0000000b","timestamp":"2026-11-06T00:00:00.000Z",`+
+		`"message":{"role":"user","content":[{"type":"text","text":%q}],"timestamp":1762387200000}}`, strings.Repeat("a synthetic line. ", 16*1024))
+	_, err = journal.Journal(world.ctx, run, &sidecar.SessionNode{Key: "0000000c", ParentKey: "0000000b", Type: sidecar.SessionNodeMessage, Item: []byte(long)})
+	if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady || !errors.Is(err, sidecar.ErrSessionJournalSpooled) {
+		t.Fatalf("a long message while the vault is unfinished: %q, %v", reason, err)
+	}
 	world.net.Faults().Clear()
 	if vaultId := world.awaitVault(first); vaultId != begun {
 		t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
@@ -650,9 +662,7 @@ func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
 	begun := world.stopMaker(first, testVaultStopKeyed)
-	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-	world.open(second)
+	// before the second device opens: it may put the vault away while its replica still opens
 	api := world.engines.Api()
 	landed := make(chan struct{})
 	var lands sync.Once
@@ -668,6 +678,9 @@ func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 		return pin, err
 	})
 	t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.open(second)
 	world.awaitClosed("the RepoDelete in the log", landed)
 	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 	made := world.awaitVault(first, second)

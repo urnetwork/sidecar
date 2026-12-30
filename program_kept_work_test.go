@@ -245,15 +245,17 @@ func TestHarnessKeepsApprovedProgramWork(t *testing.T) {
 }
 
 // In a browser the Go asks for the person's presence key too, and the run doesn't wait for it: their yes keeps the plan once
-// the run settled, whichever is first, and neither a no nor a run tainted since the Go keeps one.
+// the run settled, whichever is first, and neither a no nor a run tainted since the Go keeps one. A question that nobody
+// answers outlives the run and ends with the Harness.
 func TestHarnessKeepsApprovedProgramWorkThePersonConfirms(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		err   error
-		late  bool
-		taint bool
-		kept  bool
-	}{{name: "yes", kept: true}, {name: "yes after the run", late: true, kept: true}, {name: "no", err: ErrSidecarActPresence}, {name: "tainted since the Go", taint: true}} {
+		name   string
+		err    error
+		late   bool
+		silent bool
+		taint  bool
+		kept   bool
+	}{{name: "yes", kept: true}, {name: "yes after the run", late: true, kept: true}, {name: "no", err: ErrSidecarActPresence}, {name: "tainted since the Go", taint: true}, {name: "no answer", silent: true}} {
 		router := newHarnessScriptedRouter(t)
 		programs := &testHarnessKeptPrograms{testHarnessPrograms: &testHarnessPrograms{}, works: make(chan *AgentWorkPlan, 4),
 			answers: make(chan error, 1), asked: make(chan *AgentWorkPlan, 4)}
@@ -289,7 +291,7 @@ func TestHarnessKeepsApprovedProgramWorkThePersonConfirms(t *testing.T) {
 			}
 		}
 		answer := func() { programs.answers <- c.err }
-		if !c.late {
+		if !c.late && !c.silent {
 			answer()
 		}
 		// the question alone holds nothing up, and nothing is written while the run is at work

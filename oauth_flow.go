@@ -665,7 +665,7 @@ func (self *ConnectFlow) beginNew(ctx context.Context, args *ConnectArgs, member
 		return false, fmt.Errorf("%w: an egress other than auto or direct", ErrConnectionInvalid)
 	}
 	self.genericOff = args.GenericOff
-	entries, err := self.store.list(ctx, memberId)
+	entries, err := self.store.listSettled(ctx, memberId)
 	if err != nil {
 		return false, err
 	}

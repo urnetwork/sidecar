@@ -42,7 +42,10 @@ func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err != nil {
 			return urAclEditError(err)
 		}
-		cli.sayAclPolicySaved(document)
+		if document.Saved {
+			// a daemon of before it was said names no version
+			cli.sayAclPolicySaved(document)
+		}
 		cli.printAclSource(document.Source)
 		return nil
 	}

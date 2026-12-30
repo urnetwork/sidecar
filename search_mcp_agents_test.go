@@ -320,8 +320,8 @@ func TestSearchMcpAgentsAsksAgainAtDelivery(t *testing.T) {
 		t.Fatal("the answer was refused")
 	}
 	world.allowed = false
-	if world.answered(result, data) {
-		t.Fatal("the read grant ended, and the answer went out")
+	if world.answered(result, data) || !result.ProofEnded() {
+		t.Fatal("the read grant ended, and the answer went out, or doesn't say that its proof ended")
 	}
 	world.allowed = true
 	matcher := NewSecretMatcher(nil, nil)
@@ -337,14 +337,14 @@ func TestSearchMcpAgentsAsksAgainAtDelivery(t *testing.T) {
 	if result.VerifiedSearchDocumentKeys(world.running, world.tools.networkId, world.env.Session, data, stored) {
 		t.Fatal("a stored credential went out as a document id")
 	}
-	if !world.answered(result, data) {
+	if !world.answered(result, data) || result.ProofEnded() {
 		t.Fatal("the answer was refused after the grant came back")
 	}
 	if err := world.engine.sync.cache.cache.ApplyCut(t.Context(), world.engine.sync.repoId, world.engine.sync.refId, &protocol.IndexErasureSet{}); err != nil {
 		t.Fatal(err)
 	}
-	if world.answered(result, data) {
-		t.Fatal("the index was cut, and the answer went out")
+	if world.answered(result, data) || !result.ProofEnded() {
+		t.Fatal("the index was cut, and the answer went out, or doesn't say that its proof ended")
 	}
 }
 

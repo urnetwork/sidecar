@@ -187,7 +187,8 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			}
 			return sessionHeld, nil
 		}
-		isReadOnly := errors.Is(err, errSessionClaimStoreReadOnly)
+		// what a store that has every push wait says no more, the read below finds out (sessionClaimVault.unpaid)
+		isReadOnly := errors.Is(err, errSessionClaimStoreReadOnly) || evsHasPushesWait(answers.refused())
 		if standing, cause := self.judge(operation, answers, err); standing != sessionUnproved || !evsCreationConflict(err) && !isReadOnly {
 			return standing, cause
 		}
@@ -242,6 +243,10 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 		start := self.claims.clock.Now()
 		self.mayStand.Store(true)
 		written, err := self.vault.write(operation, self.claim, version, settings)
+		if refused := self.vault.unpaid(read.takesWritesMs, cmp.Or(answers.refused(), err), err); refused != err {
+			// the read said so, and not the write's refusal
+			start, err = read.begun, refused
+		}
 		self.claims.wrote(self.vault, err)
 		if err == nil {
 			if !self.install(start, written) {

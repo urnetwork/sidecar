@@ -86,6 +86,8 @@ type programImportFacts struct {
 	card        *EnclaveKeeperCard
 	view        *protocol.EnclaveView
 	observation *programImportObservation
+	// what the removal under way addresses, target's sidecar under the newest start's number (removalAction)
+	removal EnclaveLifecycleTarget
 }
 
 // A new revision invalidates the owner's previous tap. The local pull
@@ -279,13 +281,38 @@ func (self *programImportOwner) importFacts(ctx context.Context, receipt *Progra
 		lifecycle.Keeper.Store != lifecycle.Store || lifecycle.Keeper.Observe == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	read, err := lifecycle.Store.Read(ctx, id)
-	if err != nil || read == nil || read.Version == 0 || len(read.PassedOver) != 0 || read.File == nil ||
-		read.File.EnclaveId != id || read.File.Role != "agents" || read.File.Shape != receipt.Reference.Fields.Size {
+	standing, err := programImportStanding(ctx, lifecycle, id, self.deviceId, receipt.Reference.Fields.Size)
+	if err != nil {
+		return nil, err
+	}
+	target := standing.target
+	facts, err := self.provider.importObservation(ctx, target, period)
+	if err != nil {
+		return nil, importMoved("what its enclave answers", err)
+	}
+	if facts == nil || facts.uncertain || facts.revision == (Id{}) || !facts.exclusive || facts.holds == nil ||
+		facts.target != target || facts.period != period || facts.memberId != self.scope.memberId ||
+		facts.billingAgentId != receipt.billingAgentId || facts.snapshot.String() != receipt.Reference.Snapshot || facts.seal != receipt.Seal {
 		return nil, ErrProgramImportChanged
 	}
-	target, boot, err := enclaveKeeperTarget(read.File, lifecycle.Store.settings)
-	if err != nil || !bytes.Equal(boot.GetSidecarId(), self.deviceId.Bytes()) {
+	observation := *facts
+	observation.holds = maps.Clone(facts.holds)
+	observation.commands = maps.Clone(facts.commands)
+	standing.observation = &observation
+	return standing, self.liveCurrent(ctx)
+}
+
+// The enclave of an import that device set up at size, without what the enclave itself says: its settings, the
+// incarnation that stands of it and its card. A start that came to nothing changes none of it, so the import reads as
+// it did before, stopped, with its Start and its removal.
+func programImportStanding(ctx context.Context, lifecycle *EnclaveLifecycle, id Id, device Id, size string) (*programImportFacts, error) {
+	read, err := lifecycle.Store.Read(ctx, id)
+	if err != nil || read == nil || read.Version == 0 || len(read.PassedOver) != 0 || read.File == nil ||
+		read.File.EnclaveId != id || read.File.Role != "agents" || read.File.Shape != size {
+		return nil, ErrProgramImportChanged
+	}
+	target, boot, err := enclaveRanTarget(read.File, lifecycle.Store.settings)
+	if err != nil || !bytes.Equal(boot.GetSidecarId(), device.Bytes()) {
 		return nil, ErrProgramImportChanged
 	}
 	card, err := lifecycle.Keeper.Card(ctx, id)
@@ -309,19 +336,7 @@ func (self *programImportOwner) importFacts(ctx context.Context, receipt *Progra
 	if card.Running != (view.State == protocol.EnclaveState_ENCLAVE_STATE_RUNNING) {
 		return nil, importMoved("its enclave's state", nil)
 	}
-	facts, err := self.provider.importObservation(ctx, target, period)
-	if err != nil {
-		return nil, importMoved("what its enclave answers", err)
-	}
-	if facts == nil || facts.uncertain || facts.revision == (Id{}) || !facts.exclusive || facts.holds == nil ||
-		facts.target != target || facts.period != period || facts.memberId != self.scope.memberId ||
-		facts.billingAgentId != receipt.billingAgentId || facts.snapshot.String() != receipt.Reference.Snapshot || facts.seal != receipt.Seal {
-		return nil, ErrProgramImportChanged
-	}
-	observation := *facts
-	observation.holds = maps.Clone(facts.holds)
-	observation.commands = maps.Clone(facts.commands)
-	return &programImportFacts{target: target, read: read, lifecycle: lifecycle, card: card, view: view, observation: &observation}, self.liveCurrent(ctx)
+	return &programImportFacts{target: target, read: read, lifecycle: lifecycle, card: card, view: view}, nil
 }
 
 // Whether nothing can leave the import's enclave at now (§7.8, §43.8, QD-2062): its settings and the mode in force at its
@@ -809,7 +824,7 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 		if err != nil || read == nil || read.File == nil {
 			return ErrProgramImportChanged
 		}
-		prior, _, err := enclaveKeeperTarget(read.File, facts.lifecycle.Store.settings)
+		prior, _, err := enclaveRanTarget(read.File, facts.lifecycle.Store.settings)
 		if err != nil || prior != facts.target {
 			return ErrProgramImportChanged
 		}
@@ -820,7 +835,7 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 		}
 		fields := req.Action.Action.GetEnclave()
 		if req.Kind != SidecarActionEnclaveCreate || req.Uses != 1 || !bytes.Equal(fields.GetEnclaveId(), b.EnclaveId.Bytes()) ||
-			fields.GetIncarnation() != b.Incarnation+1 {
+			fields.GetIncarnation() <= b.Incarnation {
 			return ErrProgramImportChanged
 		}
 		action, err := NewSidecarAction(req.Action, req.PolicyRisk, req.AgentAskedRisk, &tools.run, &tools.agent)
@@ -856,7 +871,7 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 			return ErrProgramImportChanged
 		}
 		next, _, err = enclaveKeeperTarget(current.File, facts.lifecycle.Store.settings)
-		if err != nil || next.EnclaveId != b.EnclaveId || next.Incarnation != b.Incarnation+1 || next.SidecarId == facts.target.SidecarId {
+		if err != nil || next.EnclaveId != b.EnclaveId || next.Incarnation != fields.GetIncarnation() || next.SidecarId == facts.target.SidecarId {
 			return ErrProgramImportChanged
 		}
 	}

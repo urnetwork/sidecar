@@ -61,6 +61,8 @@ type testUrDisclosureStand struct {
 	registry *sidecar.ComputeDisclosureRegistry
 	// what plan.ls answers; nil for the plan tests' usual one
 	plans []*sidecar.PlanView
+	// what each act on a plan answers, nil for done
+	planErr error
 
 	stateLock sync.Mutex
 	calls     []string

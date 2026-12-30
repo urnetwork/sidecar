@@ -107,11 +107,12 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 		fields["shared"] = "bool"
 		// told of a target whose link opened, so the device roster reads it as answering; it opens nothing itself
 		fields["opened"] = "func(RemoteHarnessTarget)"
-		// asks whether a device can be reached, by a connection that says nothing: it opens no session and reads nothing
-		fields["answers"] = "func(context.Context, RemoteHarnessTarget) error"
 		// the connections that commands to one enclave share, each dialed through enclaveDial: it opens nothing itself
 		fields["commands"] = "*sshCommandConnections"
 		fields["launch"] = "func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)"
+		// says whether a device answers before the person is asked for a subagent there (DESIGN-MCP §51.11, D-AG-24). It returns
+		// an error or nothing, so it hands no link on
+		fields["answers"] = "func(context.Context, RemoteHarnessTarget) error"
 		fields["ListAgents"] = "func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)"
 		fields["Manage"] = "func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)"
 		fields["Open"] = "func(context.Context, RemoteHarnessTarget, Id) (*HarnessRemoteSessionArgs, error)"
@@ -206,6 +207,9 @@ func TestComputePageRosterRejectsCapabilityChanges(t *testing.T) {
 		{name: "ordinary signature", file: pageRosterStandIn, before: "Watch    func(func()) func()", after: "Watch    func() func()", want: "callbacks or their admission"},
 		{name: "controller signature", file: pageRosterController, before: "[]RemoteHarnessEnclave", after: "[]string", want: "callbacks or their admission"},
 		{name: "lost controls", file: pageRosterController, before: "ListAgents func", after: "Other func", want: "callbacks or their admission"},
+		{name: "answer with a link", file: pageRosterController, before: "answers func(context.Context, RemoteHarnessTarget) error", after: "answers func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSession, error)", want: "callbacks or their admission"},
+		{name: "another control", file: pageRosterController, before: "RemoteHarnessHost struct {", after: "RemoteHarnessHost struct {\nforward func(context.Context, RemoteHarnessTarget) error", want: "exact RemoteHarnessHost fields"},
+		{name: "answers on the ordinary page", file: pageRosterStandIn, before: "struct {", after: "struct {\nanswers func(context.Context, RemoteHarnessTarget) error", want: "exact RemoteHarnessHost fields"},
 		{name: "empty host", file: pageRosterStandIn, before: "self.Watch != nil", after: "self.Watch == nil", want: "callbacks or their admission"},
 		{name: "missing observation", file: pageRosterController, before: "self.Open == nil && ", after: "", want: "callbacks or their admission"},
 		{name: "unreviewed method", file: "harness_added.go", after: "package sidecar\nfunc (self *RemoteHarnessHost) Open() {}\n", want: "adds RemoteHarnessHost.Open"},

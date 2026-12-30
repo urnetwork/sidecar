@@ -425,7 +425,8 @@ func (self *sshDeviceLink) sent(n int) {
 }
 
 // Closes the link at the first interval that allowed no longer holds at. Each command and event is checked as it passes,
-// but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended.
+// but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended. A link that
+// closes leaves no check armed.
 func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
 	self.checks.start(clock, interval, allowed, func() { self.Close() })
 }

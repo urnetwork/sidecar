@@ -213,7 +213,8 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
-		// before it, that tool's own change would be somebody else's (changed-since)
+		// before it, that tool's own change would be left out, or be somebody else's (changed-since). A run restored by
+		// another session has no hook of its own before this call that waits for it
 		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
 			return nil, err
 		}

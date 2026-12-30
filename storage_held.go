@@ -46,6 +46,8 @@ type StorageHeld interface {
 
 	// The verified state of the store's own log, nil before it has one.
 	LogState(ctx context.Context) (*ConfigState, error)
+	// Whether the store has a ref of repoId: false where nothing was ever saved in the repo here, or all of it was freed.
+	RepoHasRefs(ctx context.Context, repoId Id) (bool, error)
 	// Files a paired device's removal, which holderId signed, in the store's log, and makes sure that it stands there. A
 	// repeat is no error.
 	FilePairingRevoke(ctx context.Context, holderId Id, peerId Id, signed []byte) error
@@ -157,6 +159,8 @@ type StorageHeldHost interface {
 	SendWakes(ctx context.Context, items []*SidecarHintItem) ([]*SidecarHintItemResult, error)
 	// See StorageServiceArgs.AloneEnded.
 	AloneEnded()
+	// See StorageServiceArgs.released.
+	LogReleased()
 }
 
 // A closed store's disk, for a restore alone and for what a stopped one left (storage_recover_alone_stopped.go).
@@ -254,6 +258,12 @@ func (self storageHeldHost) HostedRepos(ctx context.Context, configRepoId Id, re
 // See StorageHeldHost. Whoever hears the event reads the store, so it is raised beside the caller.
 func (self storageHeldHost) AloneEnded() {
 	go self.sidecar.tellStorageAloneEnded()
+}
+
+// See StorageHeldHost. The pass that this wakes has this device's own clients follow the store (leaveHeldStore); the next
+// one by itself is ListenersListInterval away.
+func (self storageHeldHost) LogReleased() {
+	self.sidecar.storageJoin().signal(false)
 }
 
 // See StorageHeldHost.

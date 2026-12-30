@@ -183,6 +183,37 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 	}
 }
 
+// A list that gained a company needs a new draft even while no notice can be shown for it, and the message stays when the
+// earlier list and its notice are back (DESIGN-COMPUTE §28.13).
+func TestSupportQueuedApprovalStaysAfterAListItsNoticeLeavesOut(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.host.approved = true
+	queued, err := world.send(world.harnessArgs("The synthetic rehearsal build stopped.", testSupportCleanRun("grown-list")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(readers []*SupportSubprocessor, current uint32) {
+		world.sources.stateLock.Lock()
+		defer world.sources.stateLock.Unlock()
+		world.sources.readers, world.sources.current = readers, current
+	}
+	version := world.sources.current
+	// the device takes no notice that leaves out a company, so none is current
+	set([]*SupportSubprocessor{{Name: "Fixture company", Purpose: "synthetic triage", Retention: "0 days", Hosts: []string{"model.example.com"}}}, 0)
+	world.pass()
+	held, err := world.client.outboxItem(queued.ClientRef)
+	if err != nil || held.Hold != SupportHoldNewDraft || held.Attempts != 0 {
+		t.Fatalf("the message under a list that grew: %+v, %v", held, err)
+	}
+	set(nil, version)
+	world.pass()
+	world.pass()
+	held, err = world.client.outboxItem(queued.ClientRef)
+	if err != nil || held.Hold != SupportHoldNewDraft || len(world.service.snapshot()) != 0 {
+		t.Fatalf("the message after the earlier list came back: %+v, %d posts, %v", held, len(world.service.snapshot()), err)
+	}
+}
+
 // Observes a private feedback request after it returned to the production transport.
 type testSupportObserveTransport struct {
 	http.RoundTripper

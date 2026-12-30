@@ -121,6 +121,12 @@ func (self *planTokensForTest) PlanToken(ctx context.Context, planId string) (*P
 	return access, err
 }
 
+// ctx watching the bytes that a call under it sends, as the Harness's calls run, and those bytes' prefix.
+func PlanWatchForTest(ctx context.Context) (context.Context, func() *InferCachePrefix) {
+	ctx, watch := harnessWatchCacheBody(ctx)
+	return ctx, watch.prefix
+}
+
 // Runs then between each token's read and the call that uses it.
 func (self *PlanRouterForTest) AfterEachToken(then func()) {
 	path := self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath)

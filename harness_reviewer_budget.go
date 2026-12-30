@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -78,8 +79,8 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 	reserve.budgets = append(self.callBudgetChain(), self.periodBudgetChain()...)
 	subject := self.run.agentForBilling(self.id)
 	if limits := self.currentBudget(); limits != nil {
-		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < uint64(2-reserve.checks)*worst {
-			return nil, ErrBudgetExceeded
+		if left := limits.RunNanoUsd - min(self.runCharge(), limits.RunNanoUsd); limits.RunNanoUsd > 0 && left < uint64(2-reserve.checks)*worst {
+			return nil, &ComputeBudgetExceededError{Budget: ComputeBudgetNameRun, Period: ComputeBudgetPeriodRun, RoomNanoUsd: left}
 		}
 		add := func(period ComputeBudgetPeriod, capNanoUsd uint64) {
 			if capNanoUsd > 0 {
@@ -106,14 +107,19 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 	if err != nil || ledger == nil || reserve.owner != nil && reserve.owner != ledger {
 		return nil, ErrHarnessReviewUnavailable
 	}
-	slots := []**harnessRunBudgetHold{&reserve.initial, &reserve.revised}
+	slots, held := []**harnessRunBudgetHold{&reserve.initial, &reserve.revised}, uint64(0)
 	for _, slot := range slots[reserve.checks:] {
 		hold := &harnessRunBudgetHold{ledger: ledger, log: self.harness.log, callId: NewId(), worstCase: worst}
 		if err := ledger.Hold(hold.callId, reserve.budgets, worst); err != nil {
 			reserve.close()
+			var exceeded *ComputeBudgetExceededError
+			if errors.As(err, &exceeded) {
+				// what is left counts the check that was held before this one, which is back
+				return nil, &ComputeBudgetExceededError{Budget: exceeded.Budget, Period: exceeded.Period, RoomNanoUsd: exceeded.RoomNanoUsd + held}
+			}
 			return nil, err
 		}
-		*slot = hold
+		*slot, held = hold, held+worst
 	}
 	return reserve, nil
 }

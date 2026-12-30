@@ -219,6 +219,30 @@ func TestAgentPromptWaitsToSeeTheAgentStart(t *testing.T) {
 	}
 }
 
+// A prompt that something else than the agent's turn holds says what that is, and never that a report comes: the agent is
+// away, its own harness reads it at a turn of its own, or the message was sent before.
+func TestAgentPromptSaysWhatHoldsIt(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return world.client(world.laptop), nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, answered := range map[string]struct {
+		sent *AgentSendResult
+		want string
+	}{
+		"away":            {sent: &AgentSendResult{RecipientState: AgentStateOffline}, want: "builder is offline. It reads this once its run is open again."},
+		"another harness": {sent: &AgentSendResult{RecipientState: AgentStateIdle, Waits: "its harness's next turn"}, want: "builder is idle. The message waits for its harness's next turn."},
+		"sent before":     {sent: &AgentSendResult{RecipientState: AgentStateIdle, Duplicate: true}, want: "builder is idle."},
+	} {
+		answered.sent.Message = &AgentMessage{Kind: AgentMessageKindMessage, Seq: 1, To: &AgentAddress{Name: "builder"}, ReplyTo: &AgentAddress{Name: AgentNameMe}}
+		text := tools.promptAnswer(t.Context(), &AgentsToolCaller{forPerson: true}, answered.sent, false).Text
+		if !strings.Contains(text, answered.want) || strings.Contains(text, "Its report goes") {
+			t.Errorf("%s: the prompt answered %q, wanted %q and no report", name, text, answered.want)
+		}
+	}
+}
+
 // From a tainted run the prompt is kind 24, filed for agent_prompt with the enclave's agent as its target, and nothing is
 // written before the person decided.
 func TestAgentPromptFromTaintedRunIsKind24(t *testing.T) {

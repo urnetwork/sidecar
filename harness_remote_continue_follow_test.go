@@ -117,14 +117,20 @@ func TestHarnessContinueWaitsForABusyScope(t *testing.T) {
 }
 
 // ENC-3. The agent's new repo moves the configuration while the enclave is looked for, and takes nobody's right to reach
-// it away. Another device of the member may, so that look refuses and the next is judged by it. An ended enclave is none.
+// it away: the look waits for the policy of that configuration, which says whether the enclave's privacy tier is on.
+// Another device of the member may, so that look refuses and the next is judged by it. An ended enclave is none.
 func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 	link, devices, directory, host, follow := newTestHarnessContinueLink(t)
 	net := devices.net
-	// the policy of a new statement is read while the look waits for it
-	link.owner.clock = &testWaitClock{fixedClock: fixedClock{at: link.owner.clock.Now()}, until: follow}
+	// the policy of a new statement is read while the look waits for it, so only the scope refuses one
+	waits := 0
+	link.owner.clock = &testWaitClock{fixedClock: fixedClock{at: link.owner.clock.Now()}, until: func() {
+		waits += 1
+		follow()
+	}}
 	during := func(change func()) (*harnessCrossingView, error) {
 		moved := false
+		waits = 0
 		directory.pushed = func() {
 			if !moved {
 				moved = true
@@ -145,8 +151,8 @@ func TestHarnessContinueStandsThroughANewRepo(t *testing.T) {
 			Header: net.header(), RepoId: testConfigId("the agent's repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
 		})
 	})
-	if err != nil || view.guest != host.device || net.log.State() == before {
-		t.Fatalf("a new repo ended the look: %v", err)
+	if err != nil || view.guest != host.device || net.log.State() == before || waits != 1 {
+		t.Fatalf("a new repo ended the look: %v, after %d waits for its policy", err, waits)
 	}
 	if _, err := during(func() { net.admitRemoteHarnessDevice("tablet") }); !errors.Is(err, ErrSessionContinueEnclave) {
 		t.Fatalf("a device admitted during the look: %v", err)

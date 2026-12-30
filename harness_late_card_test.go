@@ -318,6 +318,31 @@ func TestLateCardNameTakenMeanwhile(t *testing.T) {
 	}
 }
 
+// Two chats that were given no name and begin without the store have a name each (COMPUTE 20.5), as they would with it. The card of one
+// comes under the name that it works under, or, where another device's agent got that, under none that an agent here has.
+func TestLateCardUnnamedChatsHaveNamesOfTheirOwn(t *testing.T) {
+	app := newTestLateCardApp(t)
+	harness := app.start(t)
+	app.cut()
+	first, second := app.open(t, harness, ""), app.open(t, harness, "")
+	if first.Name() != "agent" || second.Name() != "agent-2" || !first.run.awaitsCard() || !second.run.awaitsCard() {
+		t.Fatalf("the two begin as %s and %s", first.Name(), second.Name())
+	}
+	take := harness.takeLate(first, t)
+	for _, c := range []struct {
+		name AgentName
+		want bool
+	}{{name: "agent", want: true}, {name: "agent-2"}, {name: "agent-3", want: true}} {
+		if took := take(c.name); took != c.want {
+			t.Errorf("the first one's card may have the name %s: %t", c.name, took)
+		}
+	}
+	harness.leaveName(t)
+	if names := len(harness.heldNames); names != 0 {
+		t.Errorf("%d names are held after the starts", names)
+	}
+}
+
 // The network doesn't take the agent: the session ends and says why, the device keeps what was said, and nothing more is asked of the model.
 func TestLateCardRefusedLater(t *testing.T) {
 	for _, c := range []struct {

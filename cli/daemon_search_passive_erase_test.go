@@ -456,9 +456,13 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	erase := erasures[0]
 	// it destroys the note's key, and the erasure goes on into the vault's search index before an ERASE ends it
 	if erase.Version == 0 || erase.PushId == (sidecar.Id{}) || erase.ErasureId == (sidecar.Id{}) ||
-		erase.EraserSidecarId != writerId || erase.Complete || erase.Completion || len(erase.Keys) != 1 ||
+		erase.EraserSidecarId != writerId || erase.Completion || len(erase.Keys) != 1 ||
 		erase.Keys[0] == nil || erase.Keys[0].SlotId != targetCopy.SlotId || uint32(erase.Keys[0].KeyIndex) != targetCopy.KeyIndex {
 		t.Fatal("the sole signed erasure did not destroy only the requested note's key")
+	}
+	if erase.Complete {
+		// the search index's part of it is still to come (DESIGN-DETAILS 15.2.10)
+		t.Fatal("the erasure says complete before the index was cut")
 	}
 	live(target, targetText)
 	live(control, controlText)
@@ -522,10 +526,17 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	}
 	if eraseErr != nil || eraseResult == nil || eraseResult.LogId != vault || eraseResult.ErasureId != erase.ErasureId ||
 		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 {
-		t.Fatalf("the writer did not finish the same erasure: %v", eraseErr)
+		t.Fatalf("the writer did not finish the same erasure: %+v, %v", eraseResult, eraseErr)
 	}
-	if index := eraseResult.Index; index == nil || !index.Fenced || !index.Completed || index.Unproven || index.DocumentCount != 1 {
-		t.Fatalf("the erasure did not end in the vault's search index: %+v", index)
+	if index := eraseResult.Index; index == nil || index.DocumentCount != 1 || !index.Fenced || !index.Completed || index.Unproven || index.Waiting {
+		t.Fatalf("the erasure did not end in the search index: %+v", index)
+	}
+	erasures, err = writerRepo.ReadErasures(ctx, 0)
+	if err != nil || len(erasures) < 2 {
+		t.Fatalf("reading the finished erasure's %d parts: %v", len(erasures), err)
+	}
+	if last := erasures[len(erasures)-1]; last.ErasureId != erase.ErasureId || !last.Complete {
+		t.Fatalf("the erasure's last part does not say complete: %+v", last)
 	}
 	t.Log("verified the passive signed ERASE, old cursor expiry, and the surviving signed note")
 }

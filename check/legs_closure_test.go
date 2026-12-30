@@ -81,7 +81,7 @@ var iosExtensionLegSeams = []*closureSeam{
 	},
 	{
 		name:   "directory_card.go",
-		reason: "init sets directory_client.go's directoryFoldFiles and directoryRepoFileWaits (QD-1065): on the legs a fold folds entries alone, judging and repairing no card or repo file",
+		reason: "init sets directory_client.go's directoryFoldFiles (QD-1065) and directory_repo.go's directoryRepoFilesUnjudged: on the legs a fold folds entries alone, judging and repairing no card or repo file",
 	},
 	{
 		name:   "directory_format2.go",

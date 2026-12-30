@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
 // Owner decision 1482: the person's no to what they pressed themselves ends that request alone. The press that waited on it
 // hears the no, and the next press files a new request, which needs a yes of its own. An agent's act, one in a run or with

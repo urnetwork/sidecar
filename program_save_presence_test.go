@@ -102,6 +102,15 @@ func TestProgramSaveTakesPresenceOnce(t *testing.T) {
 			_, err := world.list.SetSingleAttempt(t.Context(), world.program.Id, world.version, true, true)
 			return err
 		}},
+		"another text for an agent": {asked: true, save: func(world *testProgramSaves) error {
+			_, err := world.list.SetInstructions(t.Context(), world.program.Id, &sidecar.ProgramInstructionsChange{Version: world.version, Instructions: "Say it in two lines."}, true)
+			return err
+		}},
+		"the same text for an agent": {still: true, save: func(world *testProgramSaves) error {
+			_, err := world.list.SetInstructions(t.Context(), world.program.Id,
+				&sidecar.ProgramInstructionsChange{Version: world.version, Instructions: world.program.Agents[0].Spec.Instructions}, true)
+			return err
+		}},
 		"the star": {save: func(world *testProgramSaves) error {
 			_, err := world.list.Favorite(t.Context(), world.program.Id, true, true)
 			return err

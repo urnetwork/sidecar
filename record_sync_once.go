@@ -41,6 +41,11 @@ func withRecordSyncOnce(ctx context.Context) (once context.Context, end func()) 
 	}
 }
 
+// ctx for a step of a check that must see what the store holds now: each of its syncs reads the store again.
+func withoutRecordSyncOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recordSyncOnceKey{}, (*recordSyncOnce)(nil))
+}
+
 // withRecordSyncOnce for a check that is also a step of a larger one: inside a check still under way it goes by that
 // one's looks, which are as new as the answer it is part of.
 func withinRecordSyncOnce(ctx context.Context) (once context.Context, end func()) {
@@ -66,6 +71,16 @@ func (self *recordSyncOnce) has(log *recordReadLog) bool {
 	return !self.ended && self.logs[log]
 }
 
+// The check begins again: its next look at each log reads the store anew.
+func (self *recordSyncOnce) again() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.logs)
+}
+
 // Whether the check is under way.
 func (self *recordSyncOnce) stands() bool {
 	if self == nil {
@@ -74,16 +89,6 @@ func (self *recordSyncOnce) stands() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return !self.ended
-}
-
-// Has the check read log from the store again at its next look, since this device wrote in it after the last.
-func (self *recordSyncOnce) forget(log *recordReadLog) {
-	if self == nil {
-		return
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.logs, log)
 }
 
 // Tells the check that log was read to its end.

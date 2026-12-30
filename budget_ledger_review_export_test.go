@@ -6,7 +6,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -49,6 +48,9 @@ func testBudgetReviewSpend(t *testing.T, ledger *BudgetLedger, limits []*Compute
 	}
 }
 
+// What the person reads before the budget and what is left of it.
+const testBudgetReviewRefusal = "independent review needs more room. Raise the budget or turn off independent review: compute budget exceeded: "
+
 // Use a distinct registered billing subject, the real budget gate and
 // ordinary signed config follower. No inference provider is opened.
 func VerifyReviewDeviceBudgetForTest(t *testing.T, device *Sidecar) {
@@ -66,8 +68,32 @@ func VerifyReviewDeviceBudgetForTest(t *testing.T, device *Sidecar) {
 	testBudgetReviewSpend(t, ledger, []*ComputeBudget{day}, testBudgetUsd(4.90))
 	low, err := agent.reserveReview(selection)
 	err = harnessReviewReservationError(err)
-	if low != nil || !errors.Is(err, ErrBudgetExceeded) || !strings.Contains(err.Error(), "kind 21") || !strings.Contains(err.Error(), "turn off independent review") || ledger.Room(day) != testBudgetUsd(.10) {
+	if low != nil || !errors.Is(err, ErrBudgetExceeded) ||
+		err.Error() != testBudgetReviewRefusal+"the agent budget for the day has $0.10 left" || ledger.Room(day) != testBudgetUsd(.10) {
 		t.Fatalf("short day: %v, %d left", err, ledger.Room(day))
+	}
+	// the check before the hold, which reads whether a model can be asked at all, refuses in the same words
+	gate := &sidecarBudgetGate{sidecar: device}
+	check := &InferRequest{Model: selection.Name}
+	run.bindInferRequest(check)
+	refused := gate.Admit(t.Context(), &InferCall{Request: check, Entry: selection.Entry, Name: selection.Name, Effort: selection.Effort})
+	offer := harnessReviewOffer{selection: selection}
+	if !offer.lacksRoom(refused) || offer.exceeded == nil || harnessReviewReservationError(offer.exceeded).Error() != err.Error() {
+		t.Fatalf("short day before the hold: %v, kept %v", refused, offer.exceeded)
+	}
+	// room for one check of two: the first one's hold is back, and is counted as left
+	billing = NewId()
+	day.SubjectId = billing
+	testBudgetReviewSpend(t, ledger, []*ComputeBudget{day}, testBudgetUsd(4.80))
+	if low, err := agent.reserveReview(selection); low != nil || err == nil ||
+		harnessReviewReservationError(err).Error() != testBudgetReviewRefusal+"the agent budget for the day has $0.20 left" || ledger.Room(day) != testBudgetUsd(.20) {
+		t.Fatalf("room for one check: %v, %d left", err, ledger.Room(day))
+	}
+	// the run's own limit
+	agent.spec.Budget = &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(.25)}
+	if low, err := agent.reserveReview(selection); low != nil || err == nil ||
+		harnessReviewReservationError(err).Error() != testBudgetReviewRefusal+"the run budget for the run has $0.25 left" {
+		t.Fatalf("short run: %v", err)
 	}
 	billing = NewId()
 	day.SubjectId = billing
@@ -94,7 +120,6 @@ func VerifyReviewDeviceBudgetForTest(t *testing.T, device *Sidecar) {
 		t.Fatalf("merged caps %v", periods)
 	}
 	testBudgetReviewSpend(t, ledger, reserve.budgets, testBudgetUsd(1.70))
-	gate := &sidecarBudgetGate{sidecar: device}
 	for index := range 2 {
 		charge, err := reserve.start()
 		if err != nil {

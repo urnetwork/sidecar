@@ -97,7 +97,8 @@ type testStaleWorld struct {
 func newTestStaleWorld(t *testing.T, member bool) *testStaleWorld {
 	t.Helper()
 	sidecar, authority, deltaApi := newActTestSidecar(t)
-	// a device that is in itself, as Devices needs
+	// a device that is in itself, as Devices needs, under whose context the list has the browsers' last use read
+	sidecar.ctx = t.Context()
 	sidecar.lifecycle.state = SidecarStateOffline
 	world := &testStaleWorld{
 		sidecar:     sidecar,
@@ -577,8 +578,6 @@ func TestAClosedFullBrowserIsRevokedAndNoOtherDevice(t *testing.T) {
 // waiting for it; one that runs again is live at the next read. A device that is no browser is neither.
 func TestDevicesShowsAClosedBrowserAsStale(t *testing.T) {
 	world := newTestStaleWorld(t, true)
-	// the read of the list runs on for as long as the device does
-	world.sidecar.ctx = t.Context()
 	browser, laptop := world.admitWorker(), world.admitWorker()
 	world.authority.stateLock.Lock()
 	world.authority.sidecars[laptop].Row.Capabilities = 0
@@ -624,5 +623,44 @@ func TestDevicesShowsAClosedBrowserAsStale(t *testing.T) {
 	}
 	if device := read()[browser]; device.State != MemberDeviceLive {
 		t.Errorf("a browser that runs again is %s", device.State)
+	}
+}
+
+// A panic in the read of when the browsers last ran ends that read alone: not the process, and the list has it read again
+// once the last read is old enough.
+func TestAPanicInTheReadOfBrowsersEndsThatReadAlone(t *testing.T) {
+	world := newTestStaleWorld(t, true)
+	browser := world.admitWorker()
+	world.view.set(browser, true)
+	world.view.changeAt[1] = func() { panic("a fault of the view") }
+	changed := make(chan struct{}, 8)
+	t.Cleanup(world.sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState {
+			changed <- struct{}{}
+		}
+	}))
+	reads := func() (began bool, underWay bool) {
+		world.sidecar.workerUses.stateLock.Lock()
+		defer world.sidecar.workerUses.stateLock.Unlock()
+		return !world.sidecar.workerUses.readAt.IsZero(), world.sidecar.workerUses.reads
+	}
+	if _, err := world.sidecar.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	testAwaitDone(t, "the end of the read that panicked", func() bool {
+		began, underWay := reads()
+		if !began {
+			t.Fatal("the list began no read")
+		}
+		return !underWay
+	})
+	world.sidecar.clock.(*identityTestClock).advance(world.sidecar.settings.alarmSettings().WorkerUseReadInterval)
+	if _, err := world.sidecar.Devices(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the browsers' last use was not read again")
 	}
 }

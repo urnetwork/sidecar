@@ -5,6 +5,7 @@ package sidecar_test
 // A session's approved work kept as its program's next version.
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -51,8 +52,8 @@ func TestProgramSessionKeepsApprovedWork(t *testing.T) {
 	}
 }
 
-// In a browser the person's presence key confirms the plan before the program keeps it, once: the version is written later,
-// a no writes none, a plan the program keeps asks nobody, and what they confirmed isn't written over a version saved since.
+// In a browser the person's presence key confirms the plan before the program keeps it, once, however long they take: the
+// time that a record's write has ends no question. The version is written later, a no writes none, a plan the program keeps asks nobody, and what they confirmed isn't written over a version saved since.
 func TestProgramSessionKeepsApprovedWorkOfABrowser(t *testing.T) {
 	host := newTestProgramHost(t)
 	agent, _ := host.newSession("planner")
@@ -68,6 +69,11 @@ func TestProgramSessionKeepsApprovedWorkOfABrowser(t *testing.T) {
 		t.Fatalf("an app asks the person again: %v", err)
 	}
 	person := sidecar.NewProgramSaverForTest(t, host.store)
+	person.OpenWithin(func(ctx context.Context) {
+		if end, ok := ctx.Deadline(); ok {
+			t.Errorf("the question ends at %v with the write", end)
+		}
+	})
 	first := host.programVersion(program)
 	accept := person.Refuse()
 	if _, write, err := sidecar.ConfirmProgramWorkForTest(t.Context(), session, program, planOf("Tag")); !errors.Is(err, sidecar.ErrSidecarActPresence) || write != nil {

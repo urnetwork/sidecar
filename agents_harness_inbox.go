@@ -35,7 +35,8 @@
 //	          approves nothing and stands for no request of theirs. A message that taints its reader taints the run
 //	          first, and stays held where the taint did not persist
 //	taken     once the run's journal has it, or once the agent read it with agent_inbox. A device that stops before
-//	          then finds it in the inbox when the run is opened again
+//	          then finds it in the inbox when the run is opened again. An agent that runs in a harness of its own reads
+//	          no journal, so its messages go there, and are taken, once that harness has them (harness_driven.go)
 //	closed    a closed run's messages wait in the inbox. So do a scheduled run's, whose actions the person allowed
 //	          beforehand and which nobody else directs: it reads them with agent_inbox. An isolated attempt has a single
 //	          consumer, its launcher, and takes none either
@@ -510,7 +511,8 @@ func (self *agentsHarnessInbox) next(agent *harnessAgent) []*harnessInboxMessage
 // A held message as agent's model reads it.
 func (self *agentsHarnessInbox) messageOf(client *AgentsClient, agent *harnessAgent, held *agentsHeldMessage) *harnessInboxMessage {
 	shown := agentInboxMessageOf(held.read)
-	message := &harnessInboxMessage{untrusted: held.read.Trust.Taints(), sender: shown.From, delivered: func() {
+	key := agentInboxReceiptKey{agent: AgentName(agent.name), thread: held.read.Message.Thread, message: held.read.Message.Id}
+	message := &harnessInboxMessage{key: key, untrusted: held.read.Trust.Taints(), sender: shown.From, delivered: func() {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

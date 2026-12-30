@@ -67,7 +67,8 @@ func TestDeviceActionFieldsOnlyOnUncheckedKinds(t *testing.T) {
 	for value := range protocol.SidecarActionKind_name {
 		kind := SidecarActionKind(value)
 		allowed := kind == SidecarActionProgramShare || kind == SidecarActionProgramSchedule || kind == SidecarActionDeliveryReview || kind == SidecarActionThreadsFinish ||
-			kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush || kind == SidecarActionGivenFolderChange || kind == SidecarActionAssistantUse
+			kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush || kind == SidecarActionGivenFolderChange ||
+			kind == SidecarActionAssistantUse
 		row, ok := CanonicalActionFields(kind)
 		if (ok && row.allows(canonicalActionFieldDeviceAction, canonicalActionVersionCompute)) != allowed {
 			t.Errorf("kind %d unexpectedly has or lacks a device action", kind)

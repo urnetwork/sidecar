@@ -50,8 +50,9 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 	}
 	sources := self.currentSources()
 	line, lineErr := supportLine(sources.Policy)
-	// a list that shrank still covers what was written under the longer one. One that grew asks for a new draft whatever
-	// the text beside it says, also where the device shows no text because it leaves out who reads
+	// A list that shrank still covers what was written under the longer one. One that grew asks for a new draft whatever the
+	// text beside it says, also where the device shows no text because it leaves out who reads, and once the earlier list is
+	// back (§28.13).
 	if lineErr == nil && item.Scope != supportInitialHost && item.Scope != line.scope() && !line.coveredBy(item.Scope) {
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}

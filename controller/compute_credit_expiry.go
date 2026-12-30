@@ -276,8 +276,10 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err := model.ComputeLotsChangeInTx(env, ctx, tx, changes); err != nil {
 			return err
 		}
-		if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
-			return err
+		if 0 < lapsed {
+			if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
+				return err
+			}
 		}
 		result.lapsed = lapsed
 		result.drawn = drawn

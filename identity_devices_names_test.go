@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -20,7 +21,7 @@ func TestDevicesHaveTheConfigsNames(t *testing.T) {
 	device := &Sidecar{
 		identity:  &SidecarIdentity{SidecarId: net.host.sidecarId},
 		lifecycle: sidecarLifecycle{state: SidecarStateOffline, generation: 1},
-		clock:     RealClock{},
+		clock:     fixedClock{at: time.UnixMilli(net.timeMs)},
 	}
 	device.authorities.authority = &ConfigAuthority{client: client}
 

@@ -78,6 +78,46 @@ func TestComputePersonBuys(t *testing.T) {
 	}
 }
 
+// A plan that a store sold stops no purchase (DESIGN-COMPUTE 48.6): the plans name the device whose app reported it, each
+// read with an id of its own, and the person's yes to a change of that plan stands. One that another device reported since
+// is another plan.
+func TestComputePersonChangesAPlanAStoreSold(t *testing.T) {
+	networkId, phoneId := NewId(), NewId()
+	sold := func(deviceId Id) string {
+		return strings.TrimSuffix(testComputePersonTiers(true, true, "", 10), "}") +
+			fmt.Sprintf(`,"period":{"tier":"mini","state":"active","market":"app_store","start_ms":1,"end_ms":2,"store_sidecar_id":%q}}`, deviceId)
+	}
+	for _, test := range []struct {
+		name     string
+		deviceId Id
+		shown    func(period *ComputePeriod)
+		buys     bool
+	}{
+		{name: "the plan that was shown", deviceId: phoneId, buys: true},
+		{name: "a plan that another device reported", deviceId: NewId()},
+		// what an app shows is its device's own read, and the service names the store's device to nobody who may not buy there
+		{name: "a plan shown without its device", deviceId: phoneId, shown: func(period *ComputePeriod) { period.StoreSidecarId = nil }, buys: true},
+		// that device's config names the phone, and the person's own read has no config
+		{name: "a plan shown with its device's name", deviceId: phoneId, shown: func(period *ComputePeriod) { period.StoreDevice = "Dana's iPhone" }, buys: true},
+	} {
+		api := &testComputePersonApi{answers: map[string]string{"GET /compute/tiers": sold(phoneId), "POST /compute/checkout": testComputePersonCheckout}}
+		client := NewComputePersonClient(networkId, nil, api.send)
+		tiers, err := client.Tiers(t.Context())
+		if err != nil || tiers.Period == nil || tiers.Period.StoreSidecarId == nil || *tiers.Period.StoreSidecarId != phoneId {
+			t.Fatalf("%s: %+v, %v", test.name, tiers, err)
+		}
+		if test.shown != nil {
+			test.shown(tiers.Period)
+		}
+		reviewed := tiers.Review(ComputeTierPro)
+		api.answers["GET /compute/tiers"] = sold(test.deviceId)
+		checkout, sent, err := client.Checkout(t.Context(), &ComputeCheckoutArgs{Tier: ComputeTierPro}, reviewed)
+		if test.buys && (err != nil || !sent || checkout.Url == "") || !test.buys && (!errors.Is(err, ErrComputeReviewMoved) || sent) {
+			t.Errorf("%s: %+v, sent %v, %v", test.name, checkout, sent, err)
+		}
+	}
+}
+
 // A store's plan names the sidecar that reported it, and each answer that this is read from has its own copy of the id:
 // the same plan is the same review, and another reporter's isn't.
 func TestComputeTierReviewSameOfAStorePlan(t *testing.T) {

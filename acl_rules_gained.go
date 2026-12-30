@@ -10,9 +10,10 @@ func init() {
 	configRulesGained = aclRulesGained
 }
 
-// See configRulesGained: the first aclPolicyEffectMaxCount.
+// See configRulesGained: the first aclPolicyEffectMaxCount. What approvals activated stands on both sides with its details
+// closed, so it hides nothing that the rules allow more beside it.
 func aclRulesGained(state *ConfigState, before *ConfigHead, after *ConfigHead) ([]*AclPolicyEffect, int, error) {
-	compile, numbers := ConfigCompileRowsOf(state), map[Id]int{}
+	compile, numbers := ConfigCompileRowsOf(state), map[string]int{}
 	input, err := NewAclCompileInput(before, compile)
 	if err != nil {
 		return nil, 0, err
@@ -25,11 +26,11 @@ func aclRulesGained(state *ConfigState, before *ConfigHead, after *ConfigHead) (
 	if err != nil {
 		return nil, 0, err
 	}
-	had, err := newAclPolicyEffectSideOf(state, before, compile, rows, local, numbers)
+	had, err := newAclPolicyEffectSideOf(state, before, compile, rows, local, nil, numbers)
 	if err != nil {
 		return nil, 0, err
 	}
-	has, err := newAclPolicyEffectSideOf(state, after, compile, nil, nil, numbers)
+	has, err := newAclPolicyEffectSideOf(state, after, compile, nil, nil, nil, numbers)
 	if err != nil {
 		return nil, 0, err
 	}

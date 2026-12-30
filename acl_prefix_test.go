@@ -773,8 +773,8 @@ func binary64(value uint64) []byte {
 }
 
 // 16.6's second bullet: a set's states. Opened; each void cause in turn (a wrong key, a flipped byte, bad padding,
-// rules out of order, a rule twice, a 15 B subject, a 33-component path, an empty component, a slash, a NUL, a rule past the most,
-// an action of 0); newer (an unknown field on the set and on a rule, an action of 2); and a body sealed for another
+// rules out of order, a rule twice, a 15 B subject, a 33-component path, an empty component, a slash, a NUL, a rule past the
+// most, an action of 0); newer (an unknown field on the set and on a rule, an action of 2); and a body sealed for another
 // repo, for another statement type or to generation 0, which opens in none.
 func TestOpenPrefixRuleSetSaysWhatEachBodyIs(t *testing.T) {
 	repoId := testConfigId("prefix states repo")
@@ -850,7 +850,7 @@ func TestOpenPrefixRuleSetSaysWhatEachBodyIs(t *testing.T) {
 		}
 	}
 	// the last rule under the cap is not past it
-	if got := open(seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules[:ruleMaxCount]})); got.State != AclPrefixSetOpened {
+	if got := open(seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules[:ruleMaxCount]})); ruleMaxCount != 4096 || got.State != AclPrefixSetOpened {
 		t.Errorf("%d rules: %s (%s)", ruleMaxCount, got.State, got.VoidCause)
 	}
 	// 32 components are a token path's most

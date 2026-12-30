@@ -11,7 +11,8 @@
 //	                          tier-month-reserve-shapes), which MG-C1, not yet registered (§19.7), may still change
 //	compute_lot               each credit and what is left of it, unique by (market, market_ref) so a replayed
 //	                          webhook credits once; a Play subscription's reference is its order id, never its
-//	                          purchase token; with a self-serve refund's amount (QD-1252) (compute-2)
+//	                          purchase token; with a self-serve refund's amount (QD-1252), and whether a chargeback
+//	                          or a refund reversed it (a later step) (compute-2)
 //	compute_charge            each charge, partitioned by range on start_time, one partition a UTC day: the
 //	                          migration makes the parent and today's, compute_rollup_day the rest (BAL-M12-05)
 //	                          through ComputeChargePartitionStatement (compute-1); with what of a direct call's amount
@@ -98,7 +99,7 @@ func ComputeChargePartitionStatement(day time.Time) string {
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
 // credit expiry, x402 lookup, storage warnings and metered billing. The direct provider decisions and reservation
 // details (§44) follow metered billing, then the receipt for retained storage deletion (QD-1898) and the other plans
-// (§48.6).
+// (§48.6). What reversed a lot (§9.11, §9.12) is the last.
 func ComputeLedgerMigrations() []*operator.Migration {
 	steps := []*operator.Migration{
 		{
@@ -552,7 +553,24 @@ func ComputeLedgerMigrations() []*operator.Migration {
 	steps = append(steps, computeTierStoreSidecarMigrations()...)
 	steps = append(steps, computeOtherPlanMigrations()...)
 	steps = append(steps, computeCreditClosedMigrations()...)
-	return append(steps, computeMonthlyStartMigrations()...)
+	steps = append(steps, computeMonthlyStartMigrations()...)
+	return append(steps, computeLotChargebackMigrations()...)
+}
+
+// What reversed a lot (§9.11, §9.12), after every earlier step: true for a chargeback, which suspends its network's
+// compute until a person has looked, false for a refund, which doesn't. NULL while nothing reversed the lot, and for
+// one reversed before the column or by a release that doesn't write it: nobody can tell which it was, so it is read as
+// a chargeback, as every reversed Stripe lot was until then, and no network that a chargeback suspended is let in by
+// the step (ComputeChargebackSuspendedInTx). So the column has no default: false would say refund of each of those.
+func computeLotChargebackMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_lot_chargeback",
+			Sql: `
+				ALTER TABLE compute_lot ADD COLUMN chargeback boolean
+			`,
+		},
+	}
 }
 
 // Which sidecar's app reported the store purchase a tier stands on (§48.6, TIER-2), after every earlier step: another

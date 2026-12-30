@@ -5,11 +5,14 @@
 //
 //	revoke    a device holding D-MCP-35's right on the repo now (a repo admin; owner-bound, a consented device of its
 //	          owner), for a person's confirmed act only (§5.8): it journals the revocation first, its request id, the
-//	          marker's version and the marker's fields, then appends the private marker over the repo's item and the
-//	          erasure_request entry, DirectoryErasureRequest, back to back with the record writer's pump held, so the
-//	          two leave in one push. A restart that finds the journal unfiled appends the same marker and the same
-//	          request again: one request id whatever the kill. A second revoke of a repo whose marker still stands
-//	          files nothing and answers the first
+//	          marker's version and the marker's fields, then puts the private marker over the repo's file, so every
+//	          reader stops showing the name at once, and appends the erasure_request entry, DirectoryErasureRequest, to
+//	          its own stream. A restart that finds the journal unfiled puts the same marker and appends the same
+//	          request again: one request id whatever the kill. Where another admin's version, which this copy had not
+//	          read, stands above the marker, the marker is journaled and put once more above that one, under the same
+//	          request. Where this device's state cannot judge that version yet, nothing goes over it (WriteRepoFile):
+//	          the revoke answers a path conflict and files nothing, and the next one takes up its journal. A second
+//	          revoke of a repo whose marker still stands files nothing and answers the first
 //	pending   until a directory admin's ERASE or erasure entry names the request, the revocation reads pending with
 //	          its age (Revocations, RevocationStatusLines); an ordinary writer never destroys another writer's key
 //	          (I-EVS-16), so the revoker waits for the directory's erasure runner (directory_erasure.go) and is never
@@ -31,10 +34,10 @@
 //
 // The journal is one file a repo, revoke/<repo id>, in the directory's own store, beside the requests an ERASE named,
 // erased, and the requests found lapsed, lapsed, both of which outlive the reader's memory. Barriers:
-// directory.revoke.journaled after the journal and before the first append, and directory.revoke.filed after both,
+// directory.revoke.journaled after the journal and before the marker is put, and directory.revoke.filed after both,
 // keyed by the repo's id.
 //
-// Not here: format 2's r/ overwrite and its purge (RECORD-M10-02), and the runner. Safe for concurrent use.
+// Not here: the r/ overwrite itself and its purge (RECORD-M10-02), and the runner. Safe for concurrent use.
 
 package sidecar
 
@@ -100,8 +103,10 @@ type DirectoryRevocation struct {
 	MarkerVersion uint64
 	// When this device journaled it.
 	TimeMillis int64
-	// The marker's and the request's entries; nil while they wait unsealed in the spool.
-	MarkerEntryId  *Id
+	// The marker's entry where a build before format 2 wrote one; nil for a marker on the repo's file, which stands
+	// there once the revocation is answered.
+	MarkerEntryId *Id
+	// The request's entry; nil while it waits unsealed in the spool.
 	RequestEntryId *Id
 	State          DirectoryRevocationState
 	// Lapsed by the superseded rule alone: this copy no longer opens its marker and a later marker of the repo stands,
@@ -156,10 +161,11 @@ type directoryRevokeDocument struct {
 	StartedMillis int64  `json:"started_millis"`
 	Requests      uint32 `json:"requests"`
 	TimeMillis    int64  `json:"time_millis"`
-	// both entries are with the record writer, journaled or spooled
-	Filed          bool `json:"filed"`
-	MarkerEntryId  *Id  `json:"marker_entry_id,omitempty"`
-	RequestEntryId *Id  `json:"request_entry_id,omitempty"`
+	// the marker is on the repo's file and the request with the record writer, journaled or spooled
+	Filed bool `json:"filed"`
+	// a build before format 2 wrote the marker as an entry; nil since
+	MarkerEntryId  *Id `json:"marker_entry_id,omitempty"`
+	RequestEntryId *Id `json:"request_entry_id,omitempty"`
 }
 
 // One request an ERASE named.
@@ -268,6 +274,27 @@ func (self *DirectoryClient) standingRepoItem(auth DirectoryAuthView, repoId Id,
 	return item
 }
 
+// Journals a revocation of repo under requestId, not filed yet, its marker above every version of the repo's item this
+// copy holds and keeping what standing, the item it replaces, nil for none, said of requests.
+func (self *DirectoryClient) journalRevoke(auth DirectoryAuthView, repo *DirectoryRepo, requestId Id, standing *DirectoryItem, nowMillis int64) (*directoryRevokeDocument, error) {
+	version, startedMillis := self.repoVersionAbove(auth, repo.RepoId, nowMillis)
+	requests := DirectoryRequestsOpen
+	if aclRepoKindOwnerBound(repo.Kind) {
+		requests = DirectoryRequestsClosed
+	}
+	if standing != nil && standing.Announcement.GetWhat().GetRequests() != 0 {
+		requests = DirectoryRequests(standing.Announcement.GetWhat().GetRequests())
+	}
+	journal := &directoryRevokeDocument{
+		Version: directoryRevokeJournalVersion, RepoId: repo.RepoId, RequestId: requestId, MarkerVersion: version,
+		StartedMillis: startedMillis, Requests: uint32(requests), TimeMillis: nowMillis,
+	}
+	if err := self.store.writeDocument(directoryRevokeJournalName(repo.RepoId), journal); err != nil {
+		return nil, err
+	}
+	return journal, nil
+}
+
 // The private marker a journaled revocation writes, built from the journal alone, so a restart builds it again the
 // same.
 func (self *DirectoryClient) revokeMarker(auth DirectoryAuthView, repo *DirectoryRepo, journal *directoryRevokeDocument) (*protocol.Announcement, error) {
@@ -338,20 +365,7 @@ func (self *DirectoryClient) RevokeRepo(ctx context.Context, args *DirectoryRevo
 		return self.revocationOf(auth, journal, standing, nowMillis), nil
 	}
 	if journal == nil || journal.Filed {
-		version, startedMillis := self.repoVersionAbove(auth, args.RepoId, nowMillis)
-		requests := DirectoryRequestsOpen
-		if aclRepoKindOwnerBound(repo.Kind) {
-			requests = DirectoryRequestsClosed
-		}
-		if standing != nil && standing.Announcement.GetWhat().GetRequests() != 0 {
-			// the marker keeps what the item it replaces said of requests
-			requests = DirectoryRequests(standing.Announcement.GetWhat().GetRequests())
-		}
-		journal = &directoryRevokeDocument{
-			Version: directoryRevokeJournalVersion, RepoId: args.RepoId, RequestId: NewId(), MarkerVersion: version,
-			StartedMillis: startedMillis, Requests: uint32(requests), TimeMillis: nowMillis,
-		}
-		if err := self.store.writeDocument(directoryRevokeJournalName(args.RepoId), journal); err != nil {
+		if journal, err = self.journalRevoke(auth, repo, NewId(), standing, nowMillis); err != nil {
 			return nil, err
 		}
 	}
@@ -361,41 +375,45 @@ func (self *DirectoryClient) RevokeRepo(ctx context.Context, args *DirectoryRevo
 	if err != nil {
 		return nil, err
 	}
+	// The marker is an r/ overwrite, purged about a minute later, and the request an entry of its own push; the journal,
+	// written first, files the same request once whatever the kill (RECORD-M10-03). Until both are with their carriers
+	// it stands unfiled, and the next revoke of this repo writes the same marker and request.
+	err = self.carryItem(ctx, marker)
+	if directoryPathConflict(err) {
+		// another admin's version came between, and the put read it: the marker goes above that one. No entry names the
+		// request yet, so it keeps its id
+		auth, nowMillis = self.auth(), self.clock.Now().UnixMilli()
+		standing = self.standingRepoItem(auth, args.RepoId, nowMillis)
+		if journal, err = self.journalRevoke(auth, repo, journal.RequestId, standing, nowMillis); err != nil {
+			return nil, err
+		}
+		if marker, err = self.revokeMarker(auth, repo, journal); err != nil {
+			return nil, err
+		}
+		err = self.carryItem(ctx, marker)
+	}
+	if err != nil {
+		return nil, err
+	}
 	request := &protocol.DirectoryErasureRequest{RequestId: journal.RequestId.Bytes(), RepoId: args.RepoId.Bytes(), MarkerVersion: journal.MarkerVersion}
 	if err := DirectoryCheckErasureRequest(request); err != nil {
 		return nil, err
 	}
-	// The marker is an r/ overwrite, purged about a minute later, and the request an entry of its own push; the journal,
-	// written first, files the same request once whatever the kill (RECORD-M10-03).
-	carrier := &directoryCarrierWriter{client: self, next: self.writer}
-	refs := [][]*RecordEntryRef{}
-	for _, draft := range []*RecordDraft{
-		{Kind: RecordKindAnnounce, Source: RecordSourceApprover, NoSession: true, Body: marker},
-		{Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request},
-	} {
-		var appended []*RecordEntryRef
-		if appended, err = carrier.appendWithin(ctx, draft); err != nil {
-			break
-		}
-		refs = append(refs, appended)
-	}
+	appended, err := self.writer.Append(&RecordDraft{
+		Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request,
+	})
 	if err != nil {
-		// the journal stands unfiled: the next revoke of this repo appends the same marker and request
 		return nil, err
 	}
 	directoryId, _ := self.DirectoryId()
-	entryIdOf := func(appended []*RecordEntryRef) *Id {
-		for _, ref := range appended {
-			if !ref.Spooled && ref.LogId == directoryId {
-				entryId := ref.EntryId
-				return &entryId
-			}
-		}
-		return nil
-	}
 	journal.Filed = true
-	journal.MarkerEntryId = entryIdOf(refs[0])
-	journal.RequestEntryId = entryIdOf(refs[1])
+	for _, ref := range appended {
+		if !ref.Spooled && ref.LogId == directoryId {
+			entryId := ref.EntryId
+			journal.RequestEntryId = &entryId
+			break
+		}
+	}
 	if err := self.store.writeDocument(directoryRevokeJournalName(args.RepoId), journal); err != nil {
 		return nil, err
 	}

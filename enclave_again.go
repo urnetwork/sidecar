@@ -58,8 +58,8 @@ const (
 	EnclaveStartRequested = "requested"
 	// Approved: the seller was asked for the machine.
 	EnclaveStartCreating = "creating"
-	// It ended after its approval, and something may have been made: its settings file, where one was saved, says more. Or
-	// nothing was, and only the list can say so (enclaveStarts.end).
+	// It ended after the seller was asked, and something may have been made: its settings file, where one was saved, says
+	// more. Or nothing was, and only the list can say so (enclaveStarts.end).
 	EnclaveStartFailed = "failed"
 	// Nothing was made.
 	EnclaveStartRefused = "refused"
@@ -70,7 +70,7 @@ const (
 const (
 	// What "wouldn't last the day" means, in hours.
 	enclaveDayHours = 24
-	// How long an ended start stays readable for the caller that waits on it.
+	// How long an ended start stays readable for the caller that waits on it, and one that failed among the cards.
 	enclaveStartKeptFor = 10 * time.Minute
 )
 
@@ -159,6 +159,11 @@ type enclaveStart struct {
 	changed chan struct{}
 }
 
+// Whether it ended so long ago that nothing shows it any more.
+func (self *enclaveStart) over(nowMs int64) bool {
+	return self.endMs != 0 && self.endMs+enclaveStartKeptFor.Milliseconds() <= nowMs
+}
+
 // The launches of one launcher that no settings file holds yet, by enclave.
 type enclaveStarts struct {
 	stateLock sync.Mutex
@@ -173,7 +178,7 @@ func (self *enclaveStarts) add(review EnclaveLaunchReview, nowMs int64) {
 		self.starts = map[Id]*enclaveStart{}
 	}
 	for id, start := range self.starts {
-		if start.endMs != 0 && start.endMs+enclaveStartKeptFor.Milliseconds() <= nowMs {
+		if start.over(nowMs) {
 			delete(self.starts, id)
 		}
 	}
@@ -204,12 +209,16 @@ func (self *enclaveStarts) get(id Id) (enclaveStart, bool) {
 	return *start, true
 }
 
-// Copies of the launches that a list shows: under way, or failed.
-func (self *enclaveStarts) shown() []enclaveStart {
+// Copies of the launches that a list shows: under way, or failed after the seller was asked. A failed one leaves the list
+// by itself: no settings file holds it, so nobody could remove it.
+func (self *enclaveStarts) shown(nowMs int64) []enclaveStart {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	starts := []enclaveStart{}
 	for _, start := range self.starts {
+		if start.over(nowMs) {
+			continue
+		}
 		switch start.state {
 		case EnclaveStartRequested, EnclaveStartCreating, EnclaveStartFailed:
 			starts = append(starts, *start)
@@ -218,10 +227,10 @@ func (self *enclaveStarts) shown() []enclaveStart {
 	return starts
 }
 
-// Ends a launch by its outcome. An effect that wasn't done made nothing: the seller said no, or was never asked, as by a
-// device that finds itself without a ticket once the approval is spent. Whoever launched hears that from the launch
-// itself, so no card stays of an enclave that never was. A tap on New enclave was answered as its request was filed, so
-// there the list says for a while that it failed.
+// Ends a launch by its outcome. An effect that wasn't done made nothing: the seller said no, or was never asked
+// (EnclaveSellerAsked), as by a device that finds itself without a ticket once the approval is spent. Whoever launched
+// hears that from the launch itself, so no card stays of an enclave that never was. A tap on New enclave was answered as
+// its request was filed, so where its seller said no the list says for a while that it failed.
 func (self *enclaveStarts) end(id Id, err error, form string, nowMs int64) {
 	self.update(id, func(start *enclaveStart) {
 		start.endMs = nowMs
@@ -247,6 +256,18 @@ func enclaveAcceptedTerms(ctx context.Context, review EnclaveLaunchReview, nowMs
 	return &EnclaveAcceptedTerms{
 		HourNanoUsd: review.HourNanoUsd, ReserveMonth: review.ReserveMonth, ReserveNanoUsd: review.ReserveNanoUsd,
 		DisclosureVersion: review.DisclosureVersion, Egress: review.Egress, AtMs: nowMs,
+	}
+}
+
+// Tells a launch that its seller is asked now.
+type enclaveAskedContextKey struct{}
+
+// Tells the launch that ctx is of, if any, that its seller is asked now. An EnclaveLaunchHost's Run calls it once nothing
+// on this device refuses the launch any more, just before it asks the seller: one that ends without it made nothing, and
+// no list shows it.
+func EnclaveSellerAsked(ctx context.Context) {
+	if asked, ok := ctx.Value(enclaveAskedContextKey{}).(func()); ok {
+		asked()
 	}
 }
 
@@ -305,7 +326,7 @@ func (self *EnclaveLauncher) againTerms(ctx context.Context) (*enclaveAgainTerms
 	if err != nil {
 		return nil, err
 	}
-	for _, start := range self.starts.shown() {
+	for _, start := range self.starts.shown(self.device.clock.Now().UnixMilli()) {
 		if start.state != EnclaveStartFailed {
 			terms.names[start.review.Name] = true
 		}
@@ -485,7 +506,7 @@ func (self *EnclaveLauncher) lastsTheDay(ctx context.Context, review EnclaveLaun
 			return false, nil
 		}
 	}
-	for _, start := range self.starts.shown() {
+	for _, start := range self.starts.shown(self.device.clock.Now().UnixMilli()) {
 		other := start.review
 		if other.EnclaveId == review.EnclaveId || saved[other.EnclaveId] || setAside[other.EnclaveId] || start.state == EnclaveStartFailed {
 			continue
@@ -684,15 +705,15 @@ func (self *Sidecar) enclaveBalance(ctx context.Context) (*ComputeBalance, error
 // The cards of the launches that cards doesn't hold yet, so that a new enclave is in the list from the tap on.
 func (self *EnclaveLauncher) startCards(cards []*EnclaveSummary, name string) []*EnclaveSummary {
 	starts := []*EnclaveSummary{}
-	for _, start := range self.starts.shown() {
+	for _, start := range self.starts.shown(self.device.clock.Now().UnixMilli()) {
 		review := start.review
 		if name != "" && review.Name != name {
 			continue
 		}
 		if i := slices.IndexFunc(cards, func(card *EnclaveSummary) bool { return card.EnclaveId == review.EnclaveId }); 0 <= i {
 			// saved just before the broker is asked, which has no answer for a moment
-			if card := cards[i]; card.unsaved && card.State == "unavailable" && start.state == EnclaveStartCreating {
-				card.State = start.state
+			if card := cards[i]; card.unsaved && card.State == "unavailable" && start.endMs == 0 {
+				card.State = EnclaveStartCreating
 			}
 			continue
 		}

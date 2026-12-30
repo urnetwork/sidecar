@@ -103,7 +103,18 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	}
 	show(resolved)
 
-	item.Uncounted, item.Decisions = false, nil
+	// a request of this device's own whose approval takes a presence key, and the person has none here (owner decision 1151)
+	item.Uncounted, item.KeyMissing, item.Decisions = false, true, []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}
+	pending()
+	press(open)
+	// the line is as wide as the screen, so its last word goes on in the next row
+	if text := show(nil); strings.Contains(text, "your presence key signs the answer") || !strings.Contains(text, "you have none here") ||
+		!strings.Contains(strings.ReplaceAll(text, "\n  ", ""), "Approve it on sam-phone.") || !strings.Contains(text, "› Deny") || strings.Contains(text, "  Approve\n") {
+		t.Errorf("an approval that takes a missing presence key shows\n%s", text)
+	}
+	show(resolved)
+
+	item.KeyMissing, item.Decisions = false, nil
 	pending()
 	press(open)
 	if text := show(nil); !strings.Contains(text, "another of your devices") || strings.Contains(text, "Approve") {
