@@ -538,8 +538,8 @@ The tables here and in section 11 come from `sidecare2e/schedule_tables.py`, whi
 of the schedule, `sidecare2e/schedule_tables.py --into <this file>` writes them again.
 
 **Build tags.** Every file carries `sidecar_e2e && sidecar_pending`, almost all `sidecar_localstack`. A user row's build
-adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more, as `sidecar_page_console`. Most user
-tests carry `linux &&`.
+adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more. Most user tests carry
+`linux &&`.
 
 **Running it.** `sidecare2e/container/worker.py` runs the suite on an arm64 host with Docker, a Mac or Linux. It builds
 the test binaries and `ur` on the host and gives each shard a container of its own, with no network and its own
