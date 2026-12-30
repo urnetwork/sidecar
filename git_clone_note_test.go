@@ -15,8 +15,6 @@ import (
 func TestGitCloneSaysWhatItDid(t *testing.T) {
 	world, network := newGitTestFolderWorld(t)
 	writer := newTestHarnessGitRepository(t)
-	network.repoKinds[writer.world.repoId], network.names[writer.world.repoId] = network.repoKinds[network.repoNamed(t, "lantern")], "boat"
-	network.repos[writer.world.repoId] = newHarnessTestEvsRepo(writer.world.repoId)
 	world.tool.evsOf = func(context.Context, *HarnessCall, *GitRemoteUrl) (*EvsClient, error) { return writer.test.client, nil }
 	root := world.workspace.HostPath()
 	put := func(name string) {
@@ -34,30 +32,30 @@ func TestGitCloneSaysWhatItDid(t *testing.T) {
 		argv   []string
 		want   string
 	}{
-		{name: "the first clone", argv: []string{"clone", "boat"},
-			want: "Cloning into 'boat'...\n[sidecar] boat is your clone of /evs/boat, branch main, 1 file: README.md\n"},
-		{name: "the same again", argv: []string{"clone", "boat"},
-			want: "fatal: destination path 'boat' already exists and is not an empty directory.\nexit status 128\n[sidecar] boat is already your clone of /evs/boat, and nothing in it was changed. Nothing was cloned: work there\n"},
-		{name: "again from a script in a folder of the network", folder: "/evs/boat", argv: []string{"clone", "/evs/boat"},
-			want: "|fatal: destination path 'boat' already exists and is not an empty directory.\n[sidecar] /tmp/boat is already your clone of /evs/boat, and nothing in it was changed. Nothing was cloned: work there\n"},
-		{name: "a script's first", folder: "/tmp", argv: []string{"clone", "boat", "deep/two"},
-			want: "|Cloning into 'deep/two'...\n[sidecar] deep/two is your clone of /evs/boat, branch main, 1 file: README.md\n"},
-		{name: "a folder with something else", argv: []string{"clone", "boat", "notes"},
-			want: "fatal: destination path 'notes' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: the folder notes of your workspace holds a.txt, b/. Another folder: git clone boat notes-3\n"},
-		{name: "the clone of another", argv: []string{"clone", "boat", "lamp"},
-			want: "fatal: destination path 'lamp' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: lamp is your clone of /evs/lantern. Another folder: git clone boat lamp-2\n"},
+		{name: "the first clone", argv: []string{"clone", "lantern"},
+			want: "Cloning into 'lantern'...\n[sidecar] lantern is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
+		{name: "the same again", argv: []string{"clone", "lantern"},
+			want: "fatal: destination path 'lantern' already exists and is not an empty directory.\nexit status 128\n[sidecar] lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
+		{name: "again from a script in a folder of the network", folder: "/evs/lantern", argv: []string{"clone", "/evs/lantern"},
+			want: "|fatal: destination path 'lantern' already exists and is not an empty directory.\n[sidecar] /tmp/lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
+		{name: "a script's first", folder: "/tmp", argv: []string{"clone", "lantern", "deep/two"},
+			want: "|Cloning into 'deep/two'...\n[sidecar] deep/two is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
+		{name: "a folder with something else", argv: []string{"clone", "lantern", "notes"},
+			want: "fatal: destination path 'notes' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: the folder notes of your workspace holds a.txt, b/. Another folder: git clone lantern notes-3\n"},
+		{name: "the clone of another", argv: []string{"clone", "lantern", "lamp"},
+			want: "fatal: destination path 'lamp' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: lamp is your clone of /evs/house. Another folder: git clone lantern lamp-2\n"},
 	} {
 		if step.name == "a folder with something else" {
 			put("notes/a.txt")
 			put("notes/b/c.txt")
 			put("notes-2/d.txt")
-			world.clone(network, "lantern", "lamp")
+			world.clone(network, "house", "lamp")
 		}
 		if answer, err := world.streams(step.folder, step.argv...); err != nil || answer != step.want {
 			t.Errorf("%s: %v\n%q\nnot %q", step.name, err, answer, step.want)
 		}
 	}
-	if status, err := world.streams("/tmp", "-C", "boat", "status", "--short"); err != nil || status != "|" {
+	if status, err := world.streams("/tmp", "-C", "lantern", "status", "--short"); err != nil || status != "|" {
 		t.Errorf("a script's git says more than git does: %q, %v", status, err)
 	}
 }

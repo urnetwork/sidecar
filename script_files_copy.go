@@ -72,50 +72,6 @@ type scriptCopyFile interface {
 	io.Closer
 }
 
-// The most links on the way to one file.
-const scriptCopyLinkCount = 40
-
-// Where name leads in a copy, its links followed, the last one's too. A part that isn't there yet stays as it is named. An
-// error for a name that leads out of the copy.
-func scriptCopyFollow(name string, lstat func(name string) (fs.FileInfo, error), readlink func(name string) (string, error)) (string, error) {
-	at, rest := "", strings.Split(name, "/")
-	for links := 0; len(rest) != 0; {
-		part := rest[0]
-		rest = rest[1:]
-		switch part {
-		case "", ".":
-			continue
-		case "..":
-			if at == "" {
-				return "", fs.ErrPermission
-			}
-			if at = path.Dir(at); at == "." {
-				at = ""
-			}
-			continue
-		}
-		next := path.Join(at, part)
-		info, err := lstat(next)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			at = next
-			continue
-		}
-		links += 1
-		target, err := readlink(next)
-		if err != nil {
-			return "", err
-		}
-		if scriptCopyLinkCount < links || path.IsAbs(target) {
-			return "", fs.ErrPermission
-		}
-		rest = append(strings.Split(filepath.ToSlash(target), "/"), rest...)
-	}
-	return at, nil
-}
-
 // The terminal's copy, a folder on this computer.
 type scriptRootCopy struct {
 	root *os.Root
@@ -137,13 +93,22 @@ func (self *scriptRootCopy) Open(name string) (scriptCopyFile, error) {
 	return self.root.Open(scriptCopyName(name))
 }
 
+// Where name lands in the copy with its links followed, which only git may change where that is git's.
+func (self *scriptRootCopy) landed(name string) (string, error) {
+	held, ok := harnessFollowLinks(name, func(name string) (string, error) { return self.root.Readlink(scriptCopyName(name)) })
+	if !ok {
+		return "", fs.ErrPermission
+	}
+	if harnessInGit(held) {
+		return "", errScriptGit
+	}
+	return held, nil
+}
+
 func (self *scriptRootCopy) WriteFile(name string, content []byte) error {
-	held, err := scriptCopyFollow(name, self.Lstat, func(name string) (string, error) { return self.root.Readlink(scriptCopyName(name)) })
+	held, err := self.landed(name)
 	if err != nil {
 		return err
-	}
-	if scriptInGit(held) {
-		return errScriptGit
 	}
 	if err := self.root.MkdirAll(scriptCopyName(path.Dir(held)), 0o755); err != nil {
 		return err
@@ -151,14 +116,15 @@ func (self *scriptRootCopy) WriteFile(name string, content []byte) error {
 	return self.root.WriteFile(scriptCopyName(held), content, 0o644)
 }
 
-func (self *scriptRootCopy) Remove(name string) error { return self.root.Remove(scriptCopyName(name)) }
+func (self *scriptRootCopy) Remove(name string) error {
+	folder, err := self.landed(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	return self.root.Remove(scriptCopyName(path.Join(folder, path.Base(name))))
+}
 
 func (self *scriptRootCopy) Close() error { return self.root.Close() }
-
-// Whether any part of a path is .git, in any spelling that a disk may open as it.
-func scriptInGit(name string) bool {
-	return slices.ContainsFunc(strings.Split(name, "/"), harnessGitPathComponent)
-}
 
 // A repo's copy where there is one, opened so that no name leads out of it. nil for none.
 func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (scriptCopy, error) {
@@ -365,6 +331,10 @@ func scriptCopySave(copied scriptCopy, changes []*ScriptChange) (*ScriptSaveRepl
 		}
 		if change.Remove {
 			if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				if refusal := scriptCopyRefusal(err); refusal != nil {
+					refusal.Path = change.Path
+					return &ScriptSaveReply{Refusal: refusal}, nil
+				}
 				return nil, err
 			}
 			removeEmptyFolders(copied, path.Dir(change.Path))

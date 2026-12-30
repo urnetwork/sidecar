@@ -145,7 +145,9 @@ func (self *gitWorkspaceFileSystem) cloneFile(source *os.File, name string, perm
 func (self *gitWorkspaceFileSystem) Rename(oldName string, newName string) error {
 	self.note(oldName, true)
 	self.note(newName, true)
-	return self.workspace.changeFiles(func() error { return self.GitFileSystem.Rename(oldName, newName) })
+	return self.workspace.changeFiles(func() error {
+		return self.workspace.holdLinks(func() error { return self.GitFileSystem.Rename(oldName, newName) })
+	})
 }
 
 // See GitFileSystem.
@@ -165,7 +167,7 @@ func (self *gitWorkspaceFileSystem) MkdirAll(name string, perm fs.FileMode) erro
 // See GitFileSystem.
 func (self *gitWorkspaceFileSystem) Symlink(target string, name string) error {
 	self.note(name, false)
-	return self.GitFileSystem.Symlink(target, name)
+	return self.workspace.holdLinks(func() error { return self.GitFileSystem.Symlink(target, name) })
 }
 
 // See GitFileSystem.

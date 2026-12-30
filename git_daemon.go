@@ -389,7 +389,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 				if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
 					return &DaemonGitRunResult{Stderr: "fatal: cannot change to '" + dir + "': No such file or directory\n", ExitCode: 128}, nil
 				}
-				if err != nil || scriptInGit(prefix) {
+				if err != nil || harnessInGit(prefix) {
 					return &DaemonGitRunResult{Stderr: "fatal: this operation must be run in a work tree\n", ExitCode: 128}, nil
 				}
 				if params.Jj {

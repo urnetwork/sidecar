@@ -18,7 +18,7 @@ var (
 )
 
 // A deletion of a folder, which would take every file in it, those that a person's approval guards among them.
-var ErrEvsDeleteFolder = errors.New("a folder stands at that path, and a deletion takes one file: name each file, which evs_list shows")
+var ErrEvsDeleteFolder = errors.New("a folder stands at that path, and a deletion is of one file: name each file, which evs_list shows")
 
 // Refuses the removal of a folder. A store that can't be asked now tells nothing, and the removal then fails or waits as any
 // other does.

@@ -69,6 +69,10 @@ type harnessWorkspace struct {
 	removed   bool
 	// the mutation queue: one write at a time per path
 	pathLocks map[string]*sync.Mutex
+
+	// held as a link is made or moved, and from the look at where a path lands until its file is open. Taken after a path's
+	// lock and the count's, never before.
+	linksLock sync.Mutex
 }
 
 // The directory workspaces stand in.
@@ -290,7 +294,11 @@ func (self *harnessWorkspace) Open(name string) (*os.File, string, error) {
 		file, err := self.container.openFile(held)
 		return file, held, harnessWorkspaceError(err)
 	}
-	file, err := self.root.OpenFile(harnessWorkspaceHostName(held), os.O_RDONLY|gitOpenNoWaitFlag, 0)
+	var file *os.File
+	err = self.lookAt(held, func() (err error) {
+		file, err = self.root.OpenFile(harnessWorkspaceHostName(held), os.O_RDONLY|gitOpenNoWaitFlag, 0)
+		return err
+	})
 	if err != nil {
 		return nil, held, harnessWorkspaceError(err)
 	}
@@ -318,8 +326,23 @@ func (self *harnessWorkspace) Stat(name string) (fs.FileInfo, string, error) {
 		info, err := self.container.Stat(held)
 		return info, held, harnessWorkspaceError(err)
 	}
-	info, err := self.root.Stat(harnessWorkspaceHostName(held))
+	var info fs.FileInfo
+	err = self.lookAt(held, func() (err error) {
+		info, err = self.root.Stat(harnessWorkspaceHostName(held))
+		return err
+	})
 	return info, held, harnessWorkspaceError(err)
+}
+
+// Reads what is at held, where nothing is if a link leads from there to the working copies of /evs: their files are read at
+// /evs, which marks a run that reads what others wrote.
+func (self *harnessWorkspace) lookAt(held string, act func() error) error {
+	return self.holdLinks(func() error {
+		if harnessInCopies(self.landed(held)) {
+			return fs.ErrNotExist
+		}
+		return act()
+	})
 }
 
 // The bytes of a file of the workspace, at most limit of them; refuses a larger one.
@@ -373,11 +396,6 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 		}
 	}
 	err := self.replaceFile(held, int64(len(data)), func() error {
-		if parent := path.Dir(held); parent != "." {
-			if err := self.root.MkdirAll(harnessWorkspaceHostName(parent), 0o700); err != nil {
-				return harnessWorkspaceError(err)
-			}
-		}
 		started := self.volume.begin()
 		if err := self.writeRegular(held, data); err != nil {
 			return harnessWorkspaceError(err)
@@ -397,9 +415,48 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 	return nil
 }
 
-// Writes data whole to the file at held, made where none stands, waiting on nothing that took its place meanwhile.
+// Runs act while no tool, script or git of ours makes or moves a link in the workspace, so that where a path lands stays
+// so from the look at it until its file is open.
+func (self *harnessWorkspace) holdLinks(act func() error) error {
+	self.linksLock.Lock()
+	defer self.linksLock.Unlock()
+	return act()
+}
+
+// Where a path lands with its links followed.
+func (self *harnessWorkspace) landed(held string) string {
+	return harnessLinkedName(held, func(name string) (string, error) { return self.root.Readlink(harnessWorkspaceHostName(name)) })
+}
+
+// Refuses to write at a path that a link leads into what git keeps, which only git writes, or into the working copies of
+// /evs, whose files are written at /evs.
+func (self *harnessWorkspace) checkLanded(held string) error {
+	landed := self.landed(held)
+	switch {
+	case harnessInCopies(landed):
+		return fmt.Errorf("%w: %s leads by a link to a working copy of /evs", ErrHarnessWorkspacePath, held)
+	case harnessInGit(landed):
+		return fmt.Errorf("%w: %s leads to %s by a link, and only git writes there", ErrHarnessWorkspacePath, held, landed)
+	}
+	return nil
+}
+
+// Writes data whole to the file at held, made with its folders where none stands, waiting on nothing that took its place
+// meanwhile.
 func (self *harnessWorkspace) writeRegular(held string, data []byte) error {
-	file, err := self.root.OpenFile(harnessWorkspaceHostName(held), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|gitOpenNoWaitFlag, 0o600)
+	var file *os.File
+	err := self.holdLinks(func() (err error) {
+		if err := self.checkLanded(held); err != nil {
+			return err
+		}
+		if parent := path.Dir(held); parent != "." {
+			if err := self.root.MkdirAll(harnessWorkspaceHostName(parent), 0o700); err != nil {
+				return err
+			}
+		}
+		file, err = self.root.OpenFile(harnessWorkspaceHostName(held), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|gitOpenNoWaitFlag, 0o600)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -423,7 +480,15 @@ func (self *harnessWorkspace) ReadDir(name string) ([]fs.DirEntry, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	entries, err := fs.ReadDir(self.walkFS(), held)
+	if self.container != nil {
+		entries, err := fs.ReadDir(self.container, held)
+		return entries, held, harnessWorkspaceError(err)
+	}
+	var entries []fs.DirEntry
+	err = self.lookAt(held, func() (err error) {
+		entries, err = fs.ReadDir(self.walkFS(), held)
+		return err
+	})
 	return entries, held, harnessWorkspaceError(err)
 }
 

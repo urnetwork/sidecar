@@ -115,9 +115,9 @@ func (self *gitCopy) held(name string, isLast bool) (string, error) {
 	if !isLast {
 		folder, last = path.Split(name)
 	}
-	held, err := scriptCopyFollow(folder, self.gitOpenedWorktree.Lstat, self.gitOpenedWorktree.Readlink)
-	if err != nil {
-		return "", err
+	held, ok := harnessFollowLinks(folder, self.gitOpenedWorktree.Readlink)
+	if !ok {
+		return "", fs.ErrPermission
 	}
 	return path.Join(".", held, last), nil
 }
@@ -185,7 +185,7 @@ func (self *gitCopy) WriteFile(name string, content []byte) error {
 	if err != nil {
 		return err
 	}
-	if scriptInGit(held) {
+	if harnessInGit(held) {
 		return errScriptGit
 	}
 	if err := self.MkdirAll(path.Dir(held), 0o755); err != nil {
@@ -199,7 +199,7 @@ func (self *gitCopy) Remove(name string) error {
 	if err != nil {
 		return err
 	}
-	if scriptInGit(held) {
+	if harnessInGit(held) {
 		return errScriptGit
 	}
 	return self.gitOpenedWorktree.Remove(held)

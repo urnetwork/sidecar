@@ -134,6 +134,9 @@ func (self *harnessMemoryWorkspace) inContainer() bool { return false }
 // Nor its folders.
 func (self *harnessMemoryWorkspace) followFolder(string) error { return nil }
 
+// See harnessWorkspace's: there are no links here.
+func (self *harnessMemoryWorkspace) holdLinks(act func() error) error { return act() }
+
 // Nor a container to open again.
 func (self *harnessMemoryWorkspace) again() (*harnessMemoryWorkspace, error) { return nil, nil }
 

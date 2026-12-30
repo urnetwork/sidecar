@@ -97,6 +97,32 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 	if saved, err := files.save(ctx, &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: ".git/HEAD", Content: []byte("x")}}}); err != nil || saved.Refusal == nil || saved.Refusal.Kind != ScriptDenied {
 		t.Errorf("a change in .git: %+v, %v", saved, err)
 	}
+	// nor by a link that the repository brought
+	for name, target := range map[string]string{"g": ".git", "docs/head": "../.git/HEAD"} {
+		if err := os.Symlink(target, filepath.Join(way.Directory, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []*ScriptChange{{Path: "g/new", Content: []byte("x")}, {Path: "docs/head", Content: []byte("x")}, {Path: "g/HEAD", Remove: true}} {
+		stands, err := files.stat(ctx, &ScriptStatParams{ScriptPlace: place(change.Path)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stands.Version != nil {
+			change.BaseVersion = stands.Version.Version
+		}
+		if saved, err := files.save(ctx, &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{change}}); err != nil || saved.Refusal == nil || saved.Refusal.Kind != ScriptDenied {
+			t.Errorf("a change of %s, which leads into .git: %+v, %v", change.Path, saved, err)
+		}
+	}
+	if got := read("docs/head"); got != "ref: refs/heads/topic\n" {
+		t.Errorf("read through a link, git's HEAD holds %q", got)
+	}
+	for _, name := range []string{"g", "docs/head"} {
+		if err := os.Remove(filepath.Join(way.Directory, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if listed, err := files.list(ctx, &ScriptPlace{RepoId: repoId, Path: "docs/new.md"}); err != nil || listed.Refusal == nil || listed.Refusal.Kind != ScriptNotFolder {
 		t.Errorf("a listing of a file: %+v, %v", listed, err)
 	}
