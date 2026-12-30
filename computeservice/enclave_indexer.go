@@ -45,19 +45,22 @@ func enclaveCheckOneIndexer(ctx context.Context, tx operator.DbTx, ref EnclaveIn
 	return rows.Err()
 }
 
-// Checks what a keeper's start of ref, asked for at the time given, needs beside the cause that ended the incarnation
-// before it (checkKeeperCause) and that one's own profile (enclaveCheckStart).
-func enclaveCheckIndexerKeeper(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation, at time.Time, limits enclaveLaunchLimits) error {
+// Checks what a keeper's start of ref, asked for at the time given, needs beside the end of the incarnation cause, which
+// it is made for (checkKeeperEnd), and the profile of the one before it (enclaveCheckStart). A person's stop of either, or
+// of one between them, ends the keeper's part.
+func enclaveCheckIndexerKeeper(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation, cause uint64, at time.Time, limits enclaveLaunchLimits) error {
 	rows, err := tx.Query(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM compute_enclave
 				WHERE enclave_id = $1 AND network_id = $2 AND incarnation = 1 AND role = $4 AND approval_id IS NOT NULL),
 			EXISTS (SELECT 1 FROM compute_enclave
-				WHERE enclave_id = $1 AND network_id = $2 AND incarnation = $3 AND role = $4 AND NOT stop_asked),
+				WHERE enclave_id = $1 AND network_id = $2 AND incarnation = $3 AND role = $4)
+			AND NOT EXISTS (SELECT 1 FROM compute_enclave
+				WHERE enclave_id = $1 AND network_id = $2 AND incarnation BETWEEN $7 AND $3 AND stop_asked),
 			(SELECT count(*) FROM compute_enclave
 				WHERE enclave_id = $1 AND network_id = $2 AND incarnation <> $5 AND keeper_start AND create_time > $6)
 	`, ref.EnclaveId, ref.NetworkId, int64(ref.Incarnation-1), int16(protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER),
-		int64(ref.Incarnation), at.Add(-limits.indexerKeeperStartWindow))
+		int64(ref.Incarnation), at.Add(-limits.indexerKeeperStartWindow), int64(cause))
 	if err != nil {
 		return err
 	}
@@ -141,9 +144,9 @@ func ClaimIndexerInvite(env operator.Env, ctx context.Context, tx operator.DbTx,
 			return nil, false, nil
 		}
 		store := &EnclaveStore{env: env, balanceSettings: ledger}
-		err = store.checkKeeperCause(ctx, tx, previous)
+		cause, err := store.checkKeeperEnd(ctx, tx, previous.Ref)
 		if err == nil {
-			err = enclaveCheckIndexerKeeper(ctx, tx, ref, record.CreatedTime, enclaveLaunchLimits{
+			err = enclaveCheckIndexerKeeper(ctx, tx, ref, cause.Ref.Incarnation, record.CreatedTime, enclaveLaunchLimits{
 				indexerKeeperStartMaxCount: settings.IndexerKeeperStartMaxCount, indexerKeeperStartWindow: settings.IndexerKeeperStartWindow,
 			})
 		}
