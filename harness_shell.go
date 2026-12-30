@@ -78,6 +78,8 @@ type HarnessScriptAnswer struct {
 	Status int
 	// What the Harness says of the command, which the script doesn't see.
 	said string
+	// The older version of a file that it read, nil for none.
+	older *harnessOlderRead
 }
 
 type HarnessScriptEnd struct {
@@ -217,6 +219,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 			}
 			if answer != nil {
 				seen.noteSaid(answer.said)
+				seen.noteOlder(answer.older)
 			}
 			return answer, err
 		},
@@ -573,6 +576,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			// the file itself, so that a script can keep it
 			if content, guidance, ok := harnessScriptFile(ran.result); ok {
 				answer.Stdout, answer.Stderr = content, guidance
+				answer.older = harnessOlderReadOf(args, ran.result)
 			}
 		}
 		if command.tool == HarnessToolEvsHistory {

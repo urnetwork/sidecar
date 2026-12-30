@@ -148,6 +148,8 @@ type harnessShellSeen struct {
 	searchCount   int
 	hasFound      bool
 	keptByteCount int64
+	// The older versions of files that it read.
+	olderReads []*harnessOlderRead
 	// What was said of its commands, each once, and how much more there was.
 	said          []string
 	moreSaidCount int
@@ -440,6 +442,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	if read := self.filesRead(ctx); read != "" {
 		files = append(files, read)
 	}
+	files = append(files, self.olderVersions(ctx)...)
 	files = append(files, self.goneFrom(ctx)...)
 	notes.files = strings.Join(files, "\n")
 	return notes
@@ -707,6 +710,12 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
 	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
 		lines = append(lines, text)
+	}
+	for _, save := range self.seen.saves {
+		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
+			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
+			lines = append(lines, back.said(ctx, self.text(self.read(ctx, save.place, save.base)), settings.text(save.content))...)
+		}
 	}
 	return strings.Join(lines, "\n")
 }

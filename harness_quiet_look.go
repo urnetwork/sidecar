@@ -12,6 +12,7 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -235,6 +236,10 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	text := harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
 	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
 		text += "\n" + stands
+	}
+	if change.stood && !change.removed {
+		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
+		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
 	}
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
