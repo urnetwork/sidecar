@@ -359,7 +359,9 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 	if isSame && isOwn {
 		return harnessFolderChanged("Nothing was changed: " + place + " held that already"), nil
 	}
-	call.runCounts().wrote(use.counted(args.Path))
+	if !isSame {
+		call.runCounts().wrote(use.counted(args.Path))
+	}
 	if isOwn {
 		return harnessFolderChanged("changed " + place + ", " + harnessCountedLines(string(data)) + " now"), nil
 	}
