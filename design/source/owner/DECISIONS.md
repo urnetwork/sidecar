@@ -9642,3 +9642,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1711. **May an agent undo what a run changed on this device while the network or the storage is away?**
     - Answer: “Yes, allow offline (Recommended)”: for `run_restore` alone, by the model settings this device last verified. Where the person turned “Not private” off on another device meanwhile, the agent may still get the names, kinds, sizes and hashes of the files that the run changed on this device, never their contents.
     - Statement: the owner's own answer, 2026-12-30.
+
+1715. **When should people be warned that their compute credit is running low?**
+    - Answer: “Under $1 (Recommended)”: a compute account is low, and its billing contacts are emailed, when its balance is under 24 hours of its burn, or under $1. It was under $5, which is also the smallest purchase and what Compute Mini's month leaves to spend, so the warning came after the first cent. Large users are still warned early, by the 24 hours. Pay as you go still adds its $5 block once the balance is under $5, whatever the state. DESIGN-COMPUTE.md §9.9 carries it.
+    - Statement: the owner's own answer, 2026-12-30.
