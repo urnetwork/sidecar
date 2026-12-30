@@ -327,11 +327,11 @@ func TestDaemonListingOpensNoLink(t *testing.T) {
 	if _, err := world.read(t, client, HarnessDeviceList, &HarnessDeviceRequest{Selector: world.desktop.sidecarId.String(), Live: true}); err == nil {
 		t.Error("a live row was not refused")
 	}
-	// a device that did not answer the last probe may have come back since: it is dialed too, so the unlock comes first
+	// nobody is asked about a device that is away, so that comes before the missing unlock (harness_device_link.go)
 	world.answers = false
 	err = client.Call(t.Context(), HarnessDaemonMethodRemote,
 		&HarnessRemoteParams{Network: world.net.networkId.String(), Operation: "manage", Harness: name}, true, nil)
-	requireTestLinkRefusal(t, err, HarnessLinkUnlockUnsupported)
+	requireTestDaemonRefusal(t, err, ErrHarnessRpcRefused)
 	if world.opened != 0 {
 		t.Errorf("%d links were opened", world.opened)
 	}
