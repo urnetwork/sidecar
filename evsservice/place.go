@@ -437,13 +437,14 @@ func (self *EvsEngine) arriveAgain(request *EvsRequest, cluster sidecar.BlobClus
 // Whether a delete of a repo that moved away may still land at now, after its tombstone turned arriving. The removal's
 // first delete comes evsShredSettleWait after the move at the earliest. Its last one is sent before the tombstone says
 // done, so none is on its way once that was written evsShredSettleWait ago: the time a delete takes to land, and as
-// much again for a store's clock that is behind this one.
+// much again for a store's clock that is behind this one. A move that lies in the future was dated by a clock that was set
+// back since, and tells nothing.
 func evsRemovalMayLand(tombstone *EvsRepoRead, now time.Time) bool {
 	if tombstone.Object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE && !tombstone.WrittenAt.IsZero() &&
 		evsShredSettleWait <= now.Sub(tombstone.WrittenAt) {
 		return false
 	}
-	return evsRemovalDeleteWait <= now.Sub(time.UnixMilli(tombstone.Object.GetStateMs()))
+	return evsRemovalDeleteWait <= now.Sub(time.UnixMilli(tombstone.Object.GetStateMs())).Abs()
 }
 
 // Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. While a removal takes the
