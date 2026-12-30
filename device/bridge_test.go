@@ -74,6 +74,61 @@ func TestNewBridgeOnAnEmptyStoreIsLegacy(t *testing.T) {
 	}
 }
 
+// A store that lists nothing it can read.
+type bridgeTestUnreadableStore struct{ device.PostureStore }
+
+func (self bridgeTestUnreadableStore) List() ([]string, error) {
+	return nil, device.ErrPostureStoreFailed
+}
+
+// A start makes no bridge in legacy alone: whatever was stored, cannot be read or lies below the floor has one, which
+// refuses until a state is there.
+func TestRestoreBridgeMakesNoneInLegacyAlone(t *testing.T) {
+	floor := device.DefaultBridgeSettings()
+	floor.PostureSettings = device.DefaultPostureSettings()
+	floor.PostureSettings.Floor = &device.PostureFloor{
+		Load:   func() (uint64, []byte, error) { return 7, make([]byte, 32), nil },
+		Commit: func(n uint64, chain []byte) error { return nil },
+	}
+	for _, check := range []struct {
+		name     string
+		store    device.PostureStore
+		settings *device.BridgeSettings
+		state    device.PostureState
+	}{
+		{name: "nothing stored", store: device.EmptyPostureStoreForTest(), state: device.PostureLegacy},
+		{name: "an anchor", store: device.PendingPostureStoreForTest(t), state: device.PosturePending},
+		{name: "a store that cannot be read", store: bridgeTestUnreadableStore{PostureStore: device.EmptyPostureStoreForTest()}, state: device.PosturePending},
+		{name: "nothing stored below a floor", store: device.EmptyPostureStoreForTest(), settings: floor, state: device.PosturePending},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			// what the two make of the same store
+			if state := bridgeTestNew(t, check.store, check.settings).Status().State; state != check.state {
+				t.Fatalf("a new bridge is %v, want %v", state, check.state)
+			}
+			restored, err := device.RestoreBridge(t.Context(), check.store, nil, check.settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored == nil {
+				if check.state != device.PostureLegacy {
+					t.Fatalf("no bridge for a posture that is %v", check.state)
+				}
+				return
+			}
+			defer restored.Close()
+			if state := restored.Status().State; check.state == device.PostureLegacy || state != check.state {
+				t.Fatalf("a restored bridge is %v, want %v", state, check.state)
+			}
+		})
+	}
+	invalid := device.DefaultBridgeSettings()
+	invalid.ClockCheckInterval = -1
+	if _, err := device.RestoreBridge(t.Context(), device.EmptyPostureStoreForTest(), nil, invalid); !errors.Is(err, device.ErrBridgeSettingsInvalid) {
+		t.Fatalf("settings that are none: %v", err)
+	}
+}
+
 // Pending: an anchor and no state, which the status shows as a wait.
 func TestNewBridgePendingWaitsForAState(t *testing.T) {
 	status := bridgeTestNew(t, device.PendingPostureStoreForTest(t), nil).Status()

@@ -15,9 +15,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,6 +138,26 @@ func TestFilePostureStoreWritesWhole(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(directory, filePostureTempPrefix+"killed")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the killed write's temp file is still there: %v", err)
+	}
+}
+
+// Every name of up to two bytes, and the lengths about the longest, are taken and refused as the pattern does.
+func TestPostureRecordNameValid(t *testing.T) {
+	pattern := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	names := []string{"", postureManifestName}
+	for first := range 256 {
+		names = append(names, string([]byte{byte(first)}))
+		for second := range 256 {
+			names = append(names, string([]byte{byte(first), byte(second)}))
+		}
+	}
+	for _, length := range []int{63, 64, 65, 200} {
+		names = append(names, strings.Repeat("a", length), strings.Repeat("-", length), strings.Repeat("a", length-1)+"\n")
+	}
+	for _, name := range names {
+		if valid := postureRecordNameValid(name); valid != pattern.MatchString(name) {
+			t.Errorf("%q is valid %t", name, valid)
+		}
 	}
 }
 

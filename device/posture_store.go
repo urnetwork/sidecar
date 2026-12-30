@@ -46,11 +46,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -82,10 +80,19 @@ type PostureStore interface {
 // The manifest's name, which every commit writes last.
 const postureManifestName = "posture"
 
-// What a record's name may be: lowercase letters, digits and dashes, starting with a letter or digit.
-var postureRecordNamePattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-})
+// Whether name may be a record's: at most 64 lowercase letters, digits and dashes, starting with a letter or digit.
+// By hand, since every device looks into its store at each start, and to compile the pattern took 55 KB there.
+func postureRecordNameValid(name string) bool {
+	if len(name) == 0 || 64 < len(name) || name[0] == '-' {
+		return false
+	}
+	for i := range len(name) {
+		if c := name[i]; !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 // The manifest format's values.
 const (
@@ -546,7 +553,7 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 		return nil, failed("version %d", version)
 	}
 	for _, name := range []string{manifest.rowsRecord, manifest.entriesRecord, manifest.stateRecord} {
-		if name != "" && !postureRecordNamePattern().MatchString(name) {
+		if name != "" && !postureRecordNameValid(name) {
 			return nil, failed("names a record outside the store")
 		}
 	}
@@ -643,7 +650,7 @@ func NewFilePostureStore(directoryPath string) (PostureStore, error) {
 
 // The record's path, or an error for a name outside the store.
 func (self *filePostureStore) path(name string) (string, error) {
-	if !postureRecordNamePattern().MatchString(name) {
+	if !postureRecordNameValid(name) {
 		return "", fmt.Errorf("%w: a record name outside the store", ErrPostureStoreFailed)
 	}
 	return filepath.Join(self.directoryPath, name), nil
@@ -737,7 +744,7 @@ func (self *filePostureStore) List() ([]string, error) {
 	}
 	names := []string{}
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && postureRecordNamePattern().MatchString(entry.Name()) {
+		if entry.Type().IsRegular() && postureRecordNameValid(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

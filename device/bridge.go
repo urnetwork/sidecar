@@ -132,6 +132,17 @@ type Bridge struct {
 // Restores the posture from store and publishes its decision before it returns, then starts run. host builds links and
 // may be nil, as on a device that runs none. Nil settings are DefaultBridgeSettings.
 func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, settings *BridgeSettings) (*Bridge, error) {
+	return newBridge(ctx, store, host, settings, false)
+}
+
+// NewBridge for a device that starts: nil in legacy, where a bridge routes nothing, so a device without a sidecar takes
+// one look at its store and makes no bridge only to close it. A store that cannot be read, or that lies below the floor,
+// is pending and never legacy (NewPosture), and gets its bridge.
+func RestoreBridge(ctx context.Context, store PostureStore, host BridgeHost, settings *BridgeSettings) (*Bridge, error) {
+	return newBridge(ctx, store, host, settings, true)
+}
+
+func newBridge(ctx context.Context, store PostureStore, host BridgeHost, settings *BridgeSettings, pastLegacy bool) (*Bridge, error) {
 	if settings == nil {
 		settings = DefaultBridgeSettings()
 	}
@@ -140,6 +151,9 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 		return nil, err
 	}
 	posture, decision := newPosture(store, settings.PostureSettings, settings)
+	if pastLegacy && decision.State == PostureLegacy {
+		return nil, nil
+	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	reject := NewBridgeRejectClient(nil, settings)
 	self := &Bridge{
