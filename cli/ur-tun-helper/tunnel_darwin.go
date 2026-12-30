@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 // A default route in two halves, IPv4's and then IPv6's: each wins over the computer's own default route, which stays.

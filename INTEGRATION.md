@@ -23955,7 +23955,7 @@ model that caches by itself.
 
 **It holds when** — The helper takes `hello` and then `set`, as often as the tunnel changes, in that form alone. An unknown field, a message too long, cut short or with more behind it, a wrong type or a number out of range ends the connection, and the tunnel with it. Fuzzed bytes never stop the reader
 
-*In* cli/tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
+*In* tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
 
 <a id="tun-2"></a>
 
@@ -23965,7 +23965,7 @@ model that caches by itself.
 
 **It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: counts, addresses, routes, zones. A route that another interface already covers is left to it and counted, an address there stays off, and another program's file for a name stays. A link where the helper writes or reads leads it nowhere. Setting the same again changes nothing
 
-*In* cli/tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
+*In* tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
 
 <a id="tun-3"></a>
 

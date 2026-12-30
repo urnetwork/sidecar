@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 const (

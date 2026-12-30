@@ -27,7 +27,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 // How long the other end has for its hello.

@@ -21,6 +21,9 @@ program=/Library/PrivilegedHelperTools/$label
 unit=/Library/LaunchDaemons/$label.plist
 socket=/var/run/$label.sock
 log=/var/log/$label.log
+# the helper makes this folder for its file of a name, where a Mac has none yet
+resolver=there
+[ -d /etc/resolver ] || resolver=new
 
 undo() {
 	trap - EXIT INT TERM
@@ -28,6 +31,7 @@ undo() {
 	echo "Undoing: the unit, the program, the log and this run's folder"
 	sudo launchctl bootout "system/$label" 2>/dev/null || true
 	sudo rm -f "$unit" "$program" "$log" "$socket"
+	[ "$resolver" = there ] || sudo rmdir /etc/resolver 2>/dev/null || true
 	rm -rf "$work"
 	left=$(ls /Library/PrivilegedHelperTools /Library/LaunchDaemons /var/run /etc/resolver 2>/dev/null | grep -c 'tun-helper-try\|^network.ur.tun-helper\.[0-9]*\.[0-9]*$' || true)
 	echo "Files left: $left"

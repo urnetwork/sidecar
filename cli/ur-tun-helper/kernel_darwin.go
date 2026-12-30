@@ -14,7 +14,7 @@ import (
 	routing "golang.org/x/net/route"
 	"golang.org/x/sys/unix"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 // <sys/sys_domain.h> and <net/if_utun.h>.

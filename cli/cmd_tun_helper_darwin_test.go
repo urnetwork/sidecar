@@ -18,7 +18,7 @@ import (
 
 	"github.com/docopt/docopt-go"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 const testTunHelperProgram = "the helper of this ur"

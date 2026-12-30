@@ -1092,7 +1092,7 @@ ur tun --> ur daemon, as the person                       ur-tun-helper, as root
                                         <===== Windows: keeps Wintun and passes packets on, by a second pipe
 ```
 
-**What crosses** is one file, `cli/tunhelper/tunhelper.go`, which both ends read. One connection is one tunnel. A message is a 4-byte big-endian length and a JSON object, 64 KiB at most. A field the file doesn't have, or a value outside the bounds, ends the connection and with it the tunnel.
+**What crosses** is one file, `tunhelper/tunhelper.go`, which both ends read. One connection is one tunnel. A message is a 4-byte big-endian length and a JSON object, 64 KiB at most. A field the file doesn't have, or a value outside the bounds, ends the connection and with it the tunnel.
 
 ```text
 hello  {protocol, open}         -> {protocol, build, device}, and on macOS and Linux the device's descriptor
@@ -1203,7 +1203,7 @@ ur tun helper remove     ends this account's tunnels and removes its unit, and w
 
 The first row is what the one yes allows. On macOS such a program calls the helper directly today; the signature check above would leave it the real `ur` alone.
 
-**Its review holds the first release (owner decision 1702).** Asked whether the whole first release of `ur` waits for it, the owner said, 2026-12-29: “Yes, wait for the review”. So three helpers, their tests on real computers and three reviews stand between us and the release. The reviewer reads two folders: `cli/ur-tun-helper`, which shares no code with `ur`, and `cli/tunhelper`, the wire. They import the standard library and `golang.org/x/net/route` and `golang.org/x/sys/unix`, and a test holds them to that list, with nothing that dials, listens on a network or starts a program. Beside them the reviewer gets the unit's text and root's steps. TUN-HELPER-HANDOFF.md says when each system's review can start.
+**Its review holds the first release (owner decision 1702).** Asked whether the whole first release of `ur` waits for it, the owner said, 2026-12-29: “Yes, wait for the review”. So three helpers, their tests on real computers and three reviews stand between us and the release. The reviewer reads two folders: `cli/ur-tun-helper`, which shares no code with `ur`, and `tunhelper`, the wire. They import the standard library and `golang.org/x/net/route` and `golang.org/x/sys/unix`, and a test holds them to that list, with nothing that dials, listens on a network or starts a program. Beside them the reviewer gets the unit's text and root's steps. TUN-HELPER-HANDOFF.md says when each system's review can start.
 
 ### 17.12 Alternatives considered
 

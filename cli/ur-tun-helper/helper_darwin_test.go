@@ -23,7 +23,7 @@ import (
 	routing "golang.org/x/net/route"
 	"golang.org/x/sys/unix"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 const testTunnelIndex = 90
@@ -682,9 +682,9 @@ func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
 		"bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "net", "net/netip", "os", "os/signal",
 		"path/filepath", "slices", "strconv", "strings", "syscall", "time", "unsafe",
-		"golang.org/x/net/route", "golang.org/x/sys/unix", "github.com/urnetwork/sidecar/cli/tunhelper",
+		"golang.org/x/net/route", "golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
 	}
-	for _, pattern := range []string{"*.go", "../tunhelper/*.go"} {
+	for _, pattern := range []string{"*.go", "../../tunhelper/*.go"} {
 		paths, _ := filepath.Glob(pattern)
 		if len(paths) == 0 {
 			t.Fatalf("no file at %s", pattern)

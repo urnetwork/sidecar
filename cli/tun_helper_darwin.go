@@ -30,7 +30,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 // The helper's label and the start of its files' names (tun_helper_install_darwin.go), each with a person's number.

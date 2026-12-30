@@ -10,7 +10,7 @@ All three systems stand before the first release, each with its tries on real co
 
 | # | Part | Where | Lines | Its review can start |
 |---|---|---|---:|---|
-| 1 | macOS: the helper, the wire, private addresses and default traffic | `cli/ur-tun-helper`, `cli/tunhelper` | 1,090, built | once `try-on-a-mac.sh` passes |
+| 1 | macOS: the helper, the wire, private addresses and default traffic | `cli/ur-tun-helper`, `tunhelper` | 1,090, built | once `try-on-a-mac.sh` passes |
 | 2 | macOS: the daemon's side, `ur tun helper`, the question | `cli/tun_helper_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go` | 945, built | the plist and root's steps go to the reviewer with 1 |
 | 3 | Linux with systemd: the same program over netlink, two unit templates; connect's sockets bound to an interface | sidecar, connect | 700 | once it runs on Ubuntu and Fedora |
 | 4 | Windows: the service, the packets' pipe, installing itself | sidecar | 1,300 | once it runs on Windows 11 |
@@ -23,7 +23,7 @@ All three systems stand before the first release, each with its tries on real co
 
 ## What the reviewer gets
 
-- `cli/ur-tun-helper` and `cli/tunhelper`, their tests, and `go list -deps`: the standard library, `golang.org/x/net/route`, `golang.org/x/sys/unix`. No code of `ur`'s is in the program.
+- `cli/ur-tun-helper` and `tunhelper`, their tests, and `go list -deps`: the standard library, `golang.org/x/net/route`, `golang.org/x/sys/unix`. No code of `ur`'s is in the program.
 - The plist, and `ur tun helper install --dry-run`'s output, which is what root runs.
 - DESIGN.md §17.11.1, above all its bounds and its worst case, and this list of what to try to break:
   - a message, or an order of messages, that puts on what the bounds refuse, or stops the program without taking its things off
@@ -63,7 +63,7 @@ connect     egress_linux.go: SO_BINDTODEVICE by the interface indexes, beside th
 ## For whoever tests
 
 - INTEGRATION.md, TUN-1 to TUN-13, all of which gate the release. Each names its functions where they're written.
-- `cd cli && go test ./tunhelper ./ur-tun-helper` takes seconds. The daemon's side is in package `cli`: `-run 'TunHelper|LostTun|TunOffers'`.
+- `go test ./tunhelper`, and in `cli` `go test ./ur-tun-helper`, take seconds. The daemon's side is in package `cli`: `-run 'TunHelper|LostTun|TunOffers'`.
 - `cli/ur-tun-helper/try-on-a-mac.sh` needs a Mac and a password. It undoes itself, also after Ctrl-C, and `try-on-a-mac.sh undo` does that alone.
 
 ## For whoever packages

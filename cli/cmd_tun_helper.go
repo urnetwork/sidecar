@@ -20,7 +20,7 @@ import (
 
 	"github.com/docopt/docopt-go"
 
-	"github.com/urnetwork/sidecar/cli/tunhelper"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 // The helper on this computer, for one account.
