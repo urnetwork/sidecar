@@ -424,7 +424,7 @@ func mcpEvsVersioningName(versioning uint32) string {
 func mcpEvsDroppedError(drop *sidecar.EvsDropState) *McpError {
 	refusal := *errMcpEvsDropped
 	refusal.Drop = &McpErrorDrop{
-		DropId: drop.DropId.String(), SignerId: drop.SignerSidecarId.String(), NotBefore: sidecar.ToolTimeText(drop.NotBefore),
+		DropId: drop.DropId.String(), SignerId: drop.SignerSidecarId.String(), NotBefore: sidecar.ToolTimeText(drop.NotBefore), notBefore: drop.NotBefore,
 	}
 	return &refusal
 }
@@ -526,7 +526,7 @@ type mcpEvsGraceOut struct {
 }
 
 // The store a status names, as evs_repos shows it.
-func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
+func mcpEvsStoreOf(state *sidecar.SidecarStorageState, zone *sidecar.TimeZone) *mcpEvsStoreOut {
 	store := &mcpEvsStoreOut{
 		Mode: state.Mode, Queued: state.Queued, WaitingFor: string(state.QueueWaits), Unsaved: state.Conflicts, Full: state.Full,
 	}
@@ -543,7 +543,7 @@ func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
 	store.Reachable = hosted || state.HolderThis || state.HolderReachable
 	if state.GraceKind != "" {
 		// never its reason: the network's billing is its Owner's and Billing admins', no agent's (§20.7)
-		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndTime: sidecar.ToolTimeText(state.GraceEnd)}
+		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndTime: zone.TimeText(state.GraceEnd)}
 	}
 	return store
 }
@@ -993,7 +993,7 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
 		SignerId:      info.SignerSidecarId.String(),
-		Time:          sidecar.ToolTimeText(info.Time),
+		Time:          call.timeZone().TimeText(info.Time),
 		Size:          info.Size,
 		Encoding:      "utf-8",
 		Versioning:    mcpEvsVersioningName(info.Versioning),
@@ -1006,7 +1006,7 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		// a pending drop's version reads, with its drop named and a warning (§16.5's format-2 text)
 		out.State = sidecar.EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
-		out.NotBefore = sidecar.ToolTimeText(drop.NotBefore)
+		out.NotBefore = call.timeZone().TimeText(drop.NotBefore)
 		out.Warning = mcpEvsDropPendingWarning
 	}
 	if queued := info.Queued; queued != nil {
@@ -1318,7 +1318,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		out := &mcpEvsReposOut{}
 		out.Repos, out.Note = sidecar.PickRepos(repos, in.Query, func(row *mcpEvsRepoOut) (string, string) { return row.Id, row.Repo })
 		if state := mcpStorageStatus(call); state != nil {
-			out.Store = mcpEvsStoreOf(state)
+			out.Store = mcpEvsStoreOf(state, call.timeZone())
 		}
 		return out, nil
 	})
@@ -1404,6 +1404,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return mcpEvsAccess(place.RepoId, protocol.AclAction_ACL_ACTION_READ), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsHistoryIn, result *McpResult) (*mcpEvsHistoryOut, error) {
+		zone := call.timeZone()
 		place, err := mcpEvsPlace(call, in.Repo, in.Path, false)
 		if err != nil {
 			return nil, err
@@ -1432,7 +1433,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 				CommitVersion: version.CommitVersion,
 				PushId:        version.PushId.String(),
 				SignerId:      version.SignerSidecarId.String(),
-				Time:          sidecar.ToolTimeText(version.Time),
+				Time:          zone.TimeText(version.Time),
 				Removed:       version.Removed,
 				Versioning:    mcpEvsVersioningName(version.Versioning),
 				State:         state,
@@ -1440,7 +1441,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			if version.DropId != (sidecar.Id{}) {
 				// a listed version names its drop, its signer and its window's end (§16.5)
 				shown.DropId, shown.DropSignerId = version.DropId.String(), version.DropSignerId.String()
-				shown.NotBefore = sidecar.ToolTimeText(version.DropNotBefore)
+				shown.NotBefore = zone.TimeText(version.DropNotBefore)
 			}
 			out.Versions = append(out.Versions, shown)
 		}

@@ -52,7 +52,7 @@ import (
 type McpSearch interface {
 	Search(ctx context.Context, env *sidecar.SearchToolEnv, args *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error)
 	Agents(ctx context.Context, env *sidecar.SearchToolEnv, args *sidecar.SearchAgentsToolArgs) (*sidecar.SearchAgentsToolResult, error)
-	StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error)
+	StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces, zone *sidecar.TimeZone) (*sidecar.SearchStatusToolResult, error)
 }
 
 // How a tool reaches a call's search.
@@ -193,6 +193,7 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	}
 	return &sidecar.SearchToolEnv{
 		Places:      call.evsPlaces(),
+		Zone:        call.timeZone(),
 		Visible:     visible,
 		Session:     call.Session.SearchSessionId(),
 		ExcludeMail: mailOff,
@@ -416,7 +417,7 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 		if err != nil {
 			return nil, err
 		}
-		out, err := search.StatusIn(in, call.evsPlaces())
+		out, err := search.StatusIn(in, call.evsPlaces(), call.timeZone())
 		if err != nil {
 			return nil, mcpSearchError(err)
 		}

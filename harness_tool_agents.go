@@ -256,6 +256,8 @@ func harnessNanoUsdOf(usd float64) uint64 {
 	return uint64(math.Floor(usd * 1e9))
 }
 
+const harnessTakesDeadline = "a time with its offset, as 2026-12-29T09:12:00-06:00"
+
 // Omission inherits the parent limit. A supplied deadline must name a real instant.
 type harnessLaunchDeadline time.Time
 
@@ -263,11 +265,11 @@ type harnessLaunchDeadline time.Time
 func (self *harnessLaunchDeadline) UnmarshalJSON(raw []byte) error {
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
-		return refusalOfMember(errHarnessAgentArguments, "deadline", ToolTakesTime)
+		return refusalOfMember(errHarnessAgentArguments, "deadline", harnessTakesDeadline)
 	}
 	at, ok := harnessToolDateTime(text)
 	if !ok {
-		return refusalOfMember(errHarnessAgentArguments, "deadline", ToolTakesTime)
+		return refusalOfMember(errHarnessAgentArguments, "deadline", harnessTakesDeadline)
 	}
 	*self = harnessLaunchDeadline(at)
 	return nil
@@ -341,13 +343,13 @@ type harnessThreadLeft struct {
 	Blocks        bool     `json:"blocks,omitempty"`
 }
 
-func harnessThreadsLeftOf(views []*HarnessThreadView) []*harnessThreadLeft {
+func harnessThreadsLeftOf(views []*HarnessThreadView, zone *TimeZone) []*harnessThreadLeft {
 	left := []*harnessThreadLeft{}
 	for _, view := range views {
 		thread := &harnessThreadLeft{
 			Id: ToolIdTextOf(view.Id), Kind: view.Kind, What: view.What, Title: view.Title, Why: view.Why, Next: view.Next, Repository: view.Repository,
 			Branch: view.Branch, Paths: view.Paths, Worktree: view.Worktree, Message: view.Message, Default: view.Default, State: view.State,
-			WaitsOn: view.WaitsOn, OpenedTime: ToolMillisText(view.OpenedMs), Time: ToolMillisText(view.ActivityMs), Closed: view.Closed,
+			WaitsOn: view.WaitsOn, OpenedTime: zone.MillisText(view.OpenedMs), Time: zone.MillisText(view.ActivityMs), Closed: view.Closed,
 			AtRisk: view.AtRisk, Found: view.Found, Unverified: view.Unverified, Untrusted: view.Untrusted, Count: view.Count, Blocks: view.Blocks,
 		}
 		for _, runId := range view.ProblemRunIds {

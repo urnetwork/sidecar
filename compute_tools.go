@@ -37,7 +37,6 @@ import (
 	"math/big"
 	"strings"
 	"sync"
-	"time"
 )
 
 // The tools' descriptions, which the model reads: fixed by the build.
@@ -149,6 +148,14 @@ type computeBudgetRaises interface {
 // network's rules. Yes while the device doesn't know yet where the network's store is.
 func (self *Sidecar) computeBudgetRaisesTaken() bool {
 	return self.StorageMode() == StorageModeHosted
+}
+
+// The zone that host's answers are in, nil for one that has none.
+func computeHostTimeZone(host ComputeToolHost) *TimeZone {
+	if zoned, ok := host.(interface{ TimeZone() *TimeZone }); ok {
+		return zoned.TimeZone()
+	}
+	return nil
 }
 
 // See Sidecar.computeBudgetRaisesTaken. Yes for a host that can't say.
@@ -349,15 +356,16 @@ func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, opti
 }
 
 // A spend view as the model reads it: each service's figures, in UTC days with their bounds, each row by its name's
-// ModelText, so a name no signed source vouches for comes between the untrusted-data markers.
-func ComputeSpendViewModelText(view *ComputeSpendView) string {
+// ModelText, so a name no signed source vouches for comes between the untrusted-data markers. The hours at which those days
+// begin and end are told in zone.
+func ComputeSpendViewModelText(view *ComputeSpendView, zone *TimeZone) string {
 	dayCount := len(view.Days)
 	window := ""
 	if dayCount != 0 {
-		window = view.Days[0] + " to " + view.Days[dayCount-1] + ", " + ToolTimeText(view.WindowStart) + " to " + ToolTimeText(view.WindowEnd)
+		window = view.Days[0] + " to " + view.Days[dayCount-1] + ", " + zone.TimeText(view.WindowStart) + " to " + zone.TimeText(view.WindowEnd)
 	}
 	lines := []string{
-		"Where your person's compute credits went, exact as of " + view.UpdateTime.UTC().Format(time.RFC3339) + ".",
+		"Where your person's compute credits went, exact as of " + zone.TimeText(view.UpdateTime) + ".",
 		fmt.Sprintf("The last %d days are UTC days (%s).", dayCount, window),
 	}
 	if view.FirstChargeDay != "" {
@@ -799,7 +807,7 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 				if readErr != nil {
 					return readErr
 				}
-				prepared, err := result(ComputeSpendViewModelText(view), view)
+				prepared, err := result(ComputeSpendViewModelText(view, computeHostTimeZone(self.tools.host)), view)
 				staged = prepared
 				return err
 			},

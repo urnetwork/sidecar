@@ -41,6 +41,7 @@ type harnessSituationSnapshot struct {
 	agentId              Id
 	runId                Id
 	at                   time.Time
+	zone                 *TimeZone
 	profile              HarnessProfile
 	deviceLabel          string
 	deviceScope          *harnessSituationDeviceScope
@@ -80,6 +81,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		agentId:   agentId,
 		runId:     runId,
 		at:        at,
+		zone:      self.timeZone(),
 		profile:   agent.profile,
 		work:      agent.run.situationWork(),
 		template:  agent.template,
@@ -253,11 +255,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 		self.profile != HarnessProfileLocal && self.template == nil || self.at.IsZero() || countTokens == nil || limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return ""
 	}
-	at, err := self.at.Truncate(time.Second).MarshalText()
-	if err != nil {
-		return ""
+	at := self.at.Format(time.RFC3339)
+	if self.zone != nil {
+		at = self.zone.TimeText(self.at) + ", " + self.zone.Text()
 	}
-	lines := []string{"Situation", "Local time " + string(at)}
+	lines := []string{"Situation", "Local time " + at}
 	var deviceScope *harnessSituationDeviceScope
 	if label := self.deviceLabel; 0 < len(label) && len(label) <= limits.DeviceLabelByteCount && isDnsLowerBytes(label, "-") &&
 		label[0] != '-' && label[len(label)-1] != '-' {

@@ -63,7 +63,9 @@ type HarnessScript struct {
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
 	Temporary any
 	Now       func() time.Time
-	Timeout   time.Duration
+	// The zone of the script's clocks where it names none in TZ, and whose it is. Nil for UTC.
+	Zone    *TimeZone
+	Timeout time.Duration
 	// The most bytes that standard output and standard error keep, each: its first and last half.
 	OutputByteCount int
 	// Hears what its commands look for and move.
@@ -181,7 +183,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace,
-		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now, Zone: self.harness.timeZone(),
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)

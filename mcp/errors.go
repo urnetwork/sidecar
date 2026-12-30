@@ -208,6 +208,25 @@ func mcpRefusalNaming(err error, refusal *McpError, member string, takes string)
 	return err
 }
 
+// The error with its times in zone.
+func (self *McpError) zoned(zone *sidecar.TimeZone) *McpError {
+	if zone == nil || self.Drop == nil && self.Offline == nil {
+		return self
+	}
+	shown := *self
+	if self.Drop != nil {
+		drop := *self.Drop
+		drop.NotBefore = zone.TimeText(drop.notBefore)
+		shown.Drop = &drop
+	}
+	if self.Offline != nil {
+		offline := *self.Offline
+		offline.Since = zone.TimeText(offline.since)
+		shown.Offline = &offline
+	}
+	return &shown
+}
+
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 	refusal := *errMcpHolderOffline
@@ -215,7 +234,7 @@ func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 		if offline.Moving {
 			refusal = *errMcpRepoMoving
 		}
-		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
+		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since, nil)
 	}
 	return &refusal
 }
@@ -242,17 +261,18 @@ type McpMailReceiver struct {
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
 func mcpWireError(err error) error {
-	return mcpTierError(err, 0)
+	return mcpTierError(err, 0, nil)
 }
 
-// mcpWireError for a call of a tool of tier, by which a failure that isn't explained says what to do next. 0 for none.
-func mcpTierError(err error, tier McpTier) error {
+// mcpWireError for a call of a tool of tier, by which a failure that isn't explained says what to do next, 0 for none, with
+// its times in the call's zone.
+func mcpTierError(err error, tier McpTier, zone *sidecar.TimeZone) error {
 	if err == nil {
 		return nil
 	}
 	var mcpError *McpError
 	if errors.As(err, &mcpError) {
-		return mcpError.advised(tier).wire()
+		return mcpError.advised(tier).zoned(zone).wire()
 	}
 	var wire *jsonrpc.Error
 	if errors.As(err, &wire) {
@@ -261,7 +281,7 @@ func mcpTierError(err error, tier McpTier) error {
 	}
 	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
 		// any call that met the Community store's holder away, retryable and naming it
-		return mcpHolderOfflineError(offline).wire()
+		return mcpHolderOfflineError(offline).zoned(zone).wire()
 	}
 	if onReceiver, ok := sidecar.MailOnReceiverOf(err); ok {
 		// a mail tool on a Community device that is not paired with the receiver (D-MCP-41)

@@ -199,12 +199,12 @@ func (self *AgentsTools) promptElsewhere(ctx context.Context, caller *AgentsTool
 	if err != nil {
 		return nil, err
 	}
-	return self.shown(ctx, agentPromptAnswer(sent)), nil
+	return self.shown(ctx, agentPromptAnswer(sent, self.zone())), nil
 }
 
 // What a prompt to an agent elsewhere answers the caller.
-func agentPromptAnswer(sent *AgentSendResult) *AgentsToolAnswer {
-	result := agentSendToolResultOf(sent)
+func agentPromptAnswer(sent *AgentSendResult, zone *TimeZone) *AgentsToolAnswer {
+	result := agentSendToolResultOf(sent, zone)
 	text := result.text()
 	if sent.Message.ReplyTo != nil {
 		text += " Its report goes to your person in that thread."

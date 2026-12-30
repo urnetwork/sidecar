@@ -43,7 +43,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -272,7 +271,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 			return nil, mcpRestoreApplyError(err)
 		}
 		self.record(call.Network, call.RunId, point, applied, nil, nil)
-		return mcpRestoreApplyOut(plan, applied), nil
+		return mcpRestoreApplyOut(plan, applied, call.timeZone()), nil
 	}
 
 	// a decision: §5.4's gate, whose effect is the apply
@@ -329,7 +328,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 		applied = replayed
 		self.record(call.Network, callRunId, point, applied, nil, nil)
 	}
-	return mcpRestoreApplyOut(plan, applied), nil
+	return mcpRestoreApplyOut(plan, applied, call.timeZone()), nil
 }
 
 // Whether runId's run reads tainted on network: true where its run file is missing or does not read.
@@ -385,12 +384,12 @@ func mcpRestorePlanOut(plan *RestorePlan) *mcpRunRestoreOut {
 }
 
 // An apply's data: the plan's diff, the paths restored, and each conflict with its copies.
-func mcpRestoreApplyOut(plan *RestorePlan, applied *RestoreApplyResult) *mcpRunRestoreOut {
+func mcpRestoreApplyOut(plan *RestorePlan, applied *RestoreApplyResult, zone *sidecar.TimeZone) *mcpRunRestoreOut {
 	out := mcpRestorePlanOut(plan)
 	out.Status = "applied"
 	out.AppliedBefore = applied.Replayed
 	if applied.Replayed && 0 < applied.EndMillis {
-		out.AppliedTime = time.UnixMilli(applied.EndMillis).UTC().Format(time.RFC3339)
+		out.AppliedTime = zone.MillisText(applied.EndMillis)
 	}
 	for _, path := range applied.Paths {
 		if path.Result == RestoreResultRestored {

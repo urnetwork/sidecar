@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 // A run whose network has the repository notes, one file in it, and the commands that a test gives.
@@ -26,6 +27,7 @@ type testRun struct {
 	watch   *testWatch
 	// The agent's workspace, nil for none on a disk.
 	workspace *sidecar.HarnessScriptWorkspace
+	zone      *sidecar.TimeZone
 }
 
 func (self *testRun) files(_ context.Context, method string, params any, result any) error {
@@ -70,7 +72,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
 	script := &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace, Zone: self.zone,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
 			self.commands, self.folders = append(self.commands, strings.Join(words, " ")), append(self.folders, sidecar.HarnessScriptFolder(ctx))
@@ -122,6 +124,24 @@ func TestShellPipesFilesAndCommands(t *testing.T) {
 	// /tmp is the agent's from one script to the next
 	if end, err := run.run(`cat /tmp/found`); err != nil || end.Stdout != "from Ines\nfrom Plum\n" {
 		t.Errorf("/tmp later: %+v, %v", end, err)
+	}
+}
+
+// A script has the network's clocks, unless it says another zone's. It is an evening in Chicago, and the next day in UTC.
+func TestShellHasTheNetworksZone(t *testing.T) {
+	chicago, err := timezone.Load("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &testRun{t: t, notesId: sidecar.NewId(), zone: &sidecar.TimeZone{Location: chicago, Name: "America/Chicago", IsNetworks: true}}
+	// 1800000000 is 2027-01-15T08:00:00Z
+	const script = "date '+%F %R %Z'; date -u '+%F %R %Z'; TZ=Asia/Tokyo date '+%F %R'; date -d @1799982000 +%F; date -u -d @1799982000 +%F; calc 'today()'"
+	if end, err := run.run(script); err != nil || end.Stdout != "2027-01-15 02:00 CST\n2027-01-15 08:00 UTC\n2027-01-15 17:00\n2027-01-14\n2027-01-15\n2027-01-15\n" {
+		t.Errorf("%+v, %v", end, err)
+	}
+	run.zone = nil
+	if end, err := run.run("date '+%F %R %Z'"); err != nil || end.Stdout != "2027-01-15 08:00 UTC\n" {
+		t.Errorf("without a zone: %+v, %v", end, err)
 	}
 }
 

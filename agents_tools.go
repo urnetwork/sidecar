@@ -274,6 +274,8 @@ type AgentsToolsArgs struct {
 	ScanSharedWrite func(text []byte) ([]RedactMatch, error)
 	// What the network calls its repositories, for the tools' answers; nil leaves the ids that cards and messages have.
 	Places func(ctx context.Context) *EvsPlaces
+	// The zone that the tools' answers have their times in; nil leaves them in UTC, as cards and messages have them.
+	Zone func() *TimeZone
 }
 
 // The tools over one network's agents client: see the file header.
@@ -293,7 +295,7 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
 	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
 		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite,
-		Places: self.ReadablePlaces})
+		Places: self.ReadablePlaces, Zone: self.TimeZone})
 }
 
 // This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
@@ -702,7 +704,7 @@ type AgentSendToolResult struct {
 }
 
 // The result of a send.
-func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
+func agentSendToolResultOf(sent *AgentSendResult, zone *TimeZone) *AgentSendToolResult {
 	message := sent.Message
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
@@ -713,7 +715,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 		result.To = string(message.To.Name)
 	}
 	if !sent.SentTime.IsZero() {
-		result.SentTime = approvalRecordedTimeText(sent.SentTime)
+		result.SentTime = zone.TimeText(sent.SentTime)
 	}
 	return result
 }
@@ -1220,7 +1222,7 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
-	result := agentSendToolResultOf(sent)
+	result := agentSendToolResultOf(sent, self.zone())
 	return self.shown(ctx, &AgentsToolAnswer{Text: result.text(), Data: result}), nil
 }
 
@@ -1296,7 +1298,7 @@ func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller
 	if err != nil {
 		return nil, err
 	}
-	result := agentSendToolResultOf(sent)
+	result := agentSendToolResultOf(sent, self.zone())
 	text := result.text() + " Replies come back in this thread: read them with agent_inbox."
 	if island := resolved.client.island(); island != nil && resolved.send.teamInboxId == (Id{}) {
 		// the member's own agents repo, the island's alone; a Team inbox is no island's
@@ -1349,7 +1351,7 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 	if err != nil {
 		return nil, err
 	}
-	result := agentSendToolResultOf(sent)
+	result := agentSendToolResultOf(sent, self.zone())
 	return self.shown(ctx, &AgentsToolAnswer{Text: "Closed thread " + ToolIdTextOf(result.Thread) + ".", Data: result}), nil
 }
 
@@ -2015,9 +2017,9 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
 		} else if self.spec.Name == HarnessToolAgentPrompt {
-			answer = agentPromptAnswer(sent)
+			answer = agentPromptAnswer(sent, self.tools.zone())
 		} else {
-			result := agentSendToolResultOf(sent)
+			result := agentSendToolResultOf(sent, self.tools.zone())
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}
 		}
 	} else {

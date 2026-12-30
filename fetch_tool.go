@@ -578,7 +578,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 	switch {
 	case call.Outcome() != nil:
 		// an O call: what kind 23's effect came to, never fetched again here
-		page, err = self.outwardPage(call.Outcome(), effect, runId, arguments.Url)
+		page, err = self.outwardPage(call.Outcome(), effect, runId, arguments.Url, call.timeZone())
 		if err != nil {
 			return nil, err
 		}
@@ -640,7 +640,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 
 // The page an O call's effect came to: done gives the page this call fetched, or the run cache's where the use was
 // done before; not_done the fetch's refusal; uncertain an error saying the fetch is never sent again.
-func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnlistedUrlEffect, runId Id, rawUrl string) (*FetchedPage, error) {
+func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnlistedUrlEffect, runId Id, rawUrl string, zone *TimeZone) (*FetchedPage, error) {
 	var page *FetchedPage
 	var err error
 	if effect != nil {
@@ -656,7 +656,7 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 		}
 		if at, before := outcome.DoneBefore(); before {
 			return nil, fmt.Errorf("web_fetch: this same fetch was already made at %s, and its page is no longer held; it is not fetched again",
-				approvalRecordedTimeText(at))
+				zone.TimeText(at))
 		}
 		return nil, errors.New("web_fetch: the approved fetch was made, and its page is no longer held; it is not fetched again")
 	case ApprovalOutcomeNotDone:

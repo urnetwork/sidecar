@@ -330,7 +330,7 @@ func mcpSocketGrantExpires(call *McpCall, grantId []byte, now time.Time) string 
 	}
 	for _, grant := range list.Grants(now) {
 		if bytes.Equal(grant.GrantId, grantId) && !sidecar.AclGrantHasNoEnd(grant.ExpiresMs) {
-			return time.UnixMilli(grant.ExpiresMs).UTC().Format(time.RFC3339)
+			return call.timeZone().MillisText(grant.ExpiresMs)
 		}
 	}
 	return ""
@@ -338,12 +338,12 @@ func mcpSocketGrantExpires(call *McpCall, grantId []byte, now time.Time) string 
 
 // When the grant an outward listen's action asked ends, RFC 3339: its stored expiry, which the grant a decision on it
 // activated ends at; "" for an action that names none.
-func mcpSocketActionExpires(action *sidecar.SidecarAction) string {
+func mcpSocketActionExpires(call *McpCall, action *sidecar.SidecarAction) string {
 	stored, err := sidecar.ParseStoredCanonicalAction(action.Canonical)
 	if err != nil || len(stored.Action.GetRuleId()) == 0 || sidecar.AclGrantHasNoEnd(stored.Action.GetExpiresMillis()) {
 		return ""
 	}
-	return time.UnixMilli(stored.Action.GetExpiresMillis()).UTC().Format(time.RFC3339)
+	return call.timeZone().MillisText(stored.Action.GetExpiresMillis())
 }
 
 func init() {
@@ -437,7 +437,7 @@ func addSocketTools(catalog *McpCatalog, sockets func() McpSockets, listenAction
 		}
 		var expires time.Time
 		if in.Expires != "" {
-			expires, err = time.Parse(time.RFC3339, in.Expires)
+			expires, err = call.timeZone().Parse(in.Expires, true)
 			if err != nil || !now().Before(expires) {
 				return nil, errMcpSocketExpires
 			}
@@ -502,7 +502,7 @@ func addSocketTools(catalog *McpCatalog, sockets func() McpSockets, listenAction
 					if 0 < len(outcome.EffectRef) {
 						// the grant a decision on this action activated, now or before, which ends at its expiry
 						out.GrantId = hex.EncodeToString(outcome.EffectRef)
-						out.Expires = mcpSocketActionExpires(action)
+						out.Expires = mcpSocketActionExpires(call, action)
 					}
 				case sidecar.ApprovalOutcomeNotDone:
 					return nil, errMcpSocketHeld

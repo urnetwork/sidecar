@@ -216,7 +216,7 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 	if err != nil {
 		return nil, err
 	}
-	lines := []string{}
+	lines, zone := []string{}, self.sidecar.TimeZone()
 	for _, entry := range entries {
 		if use.settings.EntryCount <= len(lines) {
 			lines = append(lines, fmt.Sprintf("[%d more]", len(entries)-len(lines)))
@@ -228,7 +228,7 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 		}
 		line := fmt.Sprintf("%s  %d bytes", entry.Name, entry.ByteCount)
 		if 0 < entry.ModifiedMs {
-			line += "  " + ToolMillisText(entry.ModifiedMs)
+			line += "  " + zone.MillisText(entry.ModifiedMs)
 		}
 		lines = append(lines, line)
 	}

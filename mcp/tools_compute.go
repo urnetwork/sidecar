@@ -131,7 +131,7 @@ func mcpComputeSpend(ctx context.Context, call *McpCall, in *mcpComputeSpendIn) 
 	if slot, ok := ctx.Value(mcpComputeSpendReleaseKey{}).(*func() error); ok {
 		*slot = check
 	}
-	return &mcpComputeSpendOut{Text: sidecar.ComputeSpendViewModelText(view), View: view}, nil
+	return &mcpComputeSpendOut{Text: sidecar.ComputeSpendViewModelText(view, call.timeZone()), View: view}, nil
 }
 
 func mcpComputeSpendError(err error) error {

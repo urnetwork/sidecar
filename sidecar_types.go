@@ -629,11 +629,6 @@ func (self *SidecarOutcome) DoneBefore() (time.Time, bool) {
 	return self.RecordedTime, true
 }
 
-// A time as an answer to a model or a program names it.
-func approvalRecordedTimeText(at time.Time) string {
-	return at.UTC().Format(time.RFC3339)
-}
-
 // A kind's Lookup (§16.6's spend step 5): from the stored action and its effect key alone, so a restart reconciles a
 // reserved use with no caller alive, whether the effect happened. done and not_done are the component's proof;
 // uncertain, or an error, leaves the use uncertain.

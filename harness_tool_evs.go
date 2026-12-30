@@ -855,6 +855,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err != nil {
 		return nil, err
 	}
+	zone := harnessTimeZoneOf(network)
 	for _, version := range history.Versions {
 		state := version.State
 		if state == "" {
@@ -865,14 +866,14 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 			CommitVersion: version.CommitVersion,
 			PushId:        version.PushId.String(),
 			SignerId:      version.SignerSidecarId.String(),
-			Time:          ToolTimeText(version.Time),
+			Time:          zone.TimeText(version.Time),
 			Removed:       version.Removed,
 			Versioning:    harnessEvsVersioningName(version.Versioning),
 			State:         state,
 		}
 		if version.DropId != (Id{}) {
 			shown.DropId, shown.DropSignerId = version.DropId.String(), version.DropSignerId.String()
-			shown.NotBefore = ToolTimeText(version.DropNotBefore)
+			shown.NotBefore = zone.TimeText(version.DropNotBefore)
 		}
 		out.Versions = append(out.Versions, shown)
 	}
@@ -1112,14 +1113,14 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
-	places := tool.places(ctx, network)
+	places, zone := tool.places(ctx, network), harnessTimeZoneOf(network)
 	out := &harnessEvsReadOut{Held: info.Held,
 		Repo:          places.Repo(ref.RepoId),
 		Path:          places.File(EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}),
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
 		SignerId:      info.SignerSidecarId.String(),
-		Time:          ToolTimeText(info.Time),
+		Time:          zone.TimeText(info.Time),
 		Size:          info.Size,
 		Encoding:      "utf-8",
 		Versioning:    harnessEvsVersioningName(info.Versioning),
@@ -1131,7 +1132,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	if drop := info.Drop; drop != nil {
 		out.State = EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
-		out.NotBefore = ToolTimeText(drop.NotBefore)
+		out.NotBefore = zone.TimeText(drop.NotBefore)
 		out.Warning = harnessEvsDropPendingWarning
 	}
 	if queued := info.Queued; queued != nil {

@@ -287,7 +287,7 @@ func harnessSupportSend(ctx context.Context, tool *harnessSupportTool, call *Har
 	if err != nil {
 		return nil, tool.error(err)
 	}
-	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: SupportToolManifestOf(answer.Manifest)}
+	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: SupportToolManifestOf(answer.Manifest, tool.harness.timeZone())}
 	if answer.ApprovalId != nil {
 		out.ApprovalId = answer.ApprovalId.String()
 		// the request's card in the run's view; the message waits in the outbox for the decision, and the run goes on
@@ -307,7 +307,7 @@ func harnessSupportList(ctx context.Context, tool *harnessSupportTool, call *Har
 	if err != nil {
 		return nil, tool.error(err)
 	}
-	return harnessSupportResult(&harnessSupportListAnswer{Items: SupportToolItems(items)}, HarnessToolTrusted)
+	return harnessSupportResult(&harnessSupportListAnswer{Items: SupportToolItems(items, tool.harness.timeZone())}, HarnessToolTrusted)
 }
 
 // An item's messages and replies, the run tainted before any of it returns.
@@ -336,7 +336,7 @@ func harnessSupportRead(ctx context.Context, tool *harnessSupportTool, call *Har
 		return nil, tool.error(err)
 	}
 	// untrusted: the model reads it between the untrusted-data markers, each reply from support
-	return harnessSupportResult(SupportToolReadOf(read), HarnessToolUntrusted)
+	return harnessSupportResult(SupportToolReadOf(read, tool.harness.timeZone()), HarnessToolUntrusted)
 }
 
 // A tool's answer as the model reads it: its JSON.

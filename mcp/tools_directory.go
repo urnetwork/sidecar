@@ -466,7 +466,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 			return nil, errMcpDirectoryTarget
 		}
 		if in.Expires != "" {
-			expires, err := sidecar.ParseToolTime(in.Expires, true)
+			expires, err := call.timeZone().Parse(in.Expires, true)
 			if err != nil || !mcpCallNow(call).Before(expires) {
 				return nil, errMcpDirectoryTarget
 			}
@@ -488,6 +488,6 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		if filed == nil {
 			return nil, errMcpFailed
 		}
-		return &mcpDirectoryRequestOut{State: "pending", RequestId: filed.RequestId.String(), NotAfter: sidecar.ToolMillisText(filed.NotAfterMillis)}, nil
+		return &mcpDirectoryRequestOut{State: "pending", RequestId: filed.RequestId.String(), NotAfter: call.timeZone().MillisText(filed.NotAfterMillis)}, nil
 	})
 }

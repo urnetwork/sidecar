@@ -646,7 +646,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		movedLock.Unlock()
 		switch {
 		case errors.Is(err, expired):
-			self.settle(ctx, entry, HarnessParkedExpired, "no decision came by "+entry.view.Expires.UTC().Format(time.RFC3339)+
+			self.settle(ctx, entry, HarnessParkedExpired, "no decision came by "+self.harness.timeZone().TimeText(entry.view.Expires)+
 				", so it did not run")
 			return
 		case ctx.Err() != nil:

@@ -107,6 +107,8 @@ type CalendarToolsArgs struct {
 	// The calendar component, kind 25's effect and the person's pending answers (calendar_component.go); nil, or one
 	// that answers an error, leaves every outward write refused at its effect, nothing written.
 	Component func() (*CalendarComponent, error)
+	// The network's time zone, whose hour stands beside an event's own; nil shows the event's alone.
+	TimeZone func() *TimeZone
 }
 
 // See the file header.
@@ -121,6 +123,7 @@ type CalendarTools struct {
 	safety    *SafetySettings
 	clock     Clock
 	component func() (*CalendarComponent, error)
+	timeZone  func() *TimeZone
 
 	stateLock sync.Mutex
 	// each agent's W writes within AgentWriteWindow, oldest first, one per event written
@@ -151,6 +154,7 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 		safety:        args.Safety,
 		clock:         clockOrReal(args.Clock),
 		component:     args.Component,
+		timeZone:      args.TimeZone,
 		agentIdWrites: map[Id][]time.Time{},
 	}, nil
 }
@@ -377,6 +381,7 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 		Safety:    safety,
 		Clock:     sidecar.clock,
 		Component: sidecar.CalendarComponent,
+		TimeZone:  sidecar.TimeZone,
 		MailReads: &calendarSidecarMailReads{sidecar: sidecar},
 	})
 }

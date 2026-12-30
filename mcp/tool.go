@@ -233,7 +233,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		if err != nil {
 			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
-			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier))
+			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier, call.timeZone()))
 		}
 		return result, nil
 	}

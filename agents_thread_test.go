@@ -475,7 +475,7 @@ func TestATaintedSendDoneBeforeSaysWhereAndWhen(t *testing.T) {
 	if tainted.prepared.message.Thread != composed {
 		t.Error("the composed message was changed")
 	}
-	result := agentSendToolResultOf(sent)
+	result := agentSendToolResultOf(sent, nil)
 	if want := "Not sent again: this same message to fix was already sent at 2026-12-26T15:04:05Z, in thread " + ToolIdTextOf(thread.String()) + "."; result.text() != want ||
 		result.SentTime != "2026-12-26T15:04:05Z" {
 		t.Errorf("the answer %q, %q", result.text(), result.SentTime)

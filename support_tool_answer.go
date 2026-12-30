@@ -27,13 +27,13 @@ type SupportToolItem struct {
 	Hold     SupportHold `json:"hold,omitempty"`
 }
 
-func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
+func SupportToolItems(stubs []*SupportItemStub, zone *TimeZone) []*SupportToolItem {
 	items := []*SupportToolItem{}
 	for _, stub := range stubs {
 		items = append(items, &SupportToolItem{
 			Entry: stub.Entry, Status: stub.Status, FixedIn: stub.FixedIn, Final: stub.Final, FixCheck: stub.FixCheck, Senders: stub.Senders,
-			Messages: stub.Messages, Replies: stub.Replies, UnreadReplies: stub.UnreadReplies, FirstTime: ToolMillisText(stub.FirstMillis),
-			Time: ToolMillisText(stub.UpdatedMillis), Waiting: stub.Waiting, NotSent: stub.NotSent, Approval: supportToolIds(stub.Approval), Hold: stub.Hold,
+			Messages: stub.Messages, Replies: stub.Replies, UnreadReplies: stub.UnreadReplies, FirstTime: zone.MillisText(stub.FirstMillis),
+			Time: zone.MillisText(stub.UpdatedMillis), Waiting: stub.Waiting, NotSent: stub.NotSent, Approval: supportToolIds(stub.Approval), Hold: stub.Hold,
 		})
 	}
 	return items
@@ -66,11 +66,11 @@ type SupportToolRead struct {
 	Messages []*SupportToolMessage `json:"messages"`
 }
 
-func SupportToolReadOf(read *SupportReadResult) *SupportToolRead {
+func SupportToolReadOf(read *SupportReadResult, zone *TimeZone) *SupportToolRead {
 	out := &SupportToolRead{Entry: read.Entry, Status: read.Status, FixedIn: read.FixedIn, Final: read.Final, Messages: []*SupportToolMessage{}}
 	for _, message := range read.Messages {
 		out.Messages = append(out.Messages, &SupportToolMessage{
-			Seq: message.Seq, From: message.From, Tier: message.Tier, Text: message.Text, Time: ToolMillisText(message.Millis), Reply: message.Reply,
+			Seq: message.Seq, From: message.From, Tier: message.Tier, Text: message.Text, Time: zone.MillisText(message.Millis), Reply: message.Reply,
 		})
 	}
 	return out
@@ -87,12 +87,12 @@ type SupportToolManifest struct {
 }
 
 // Nil for no bundle.
-func SupportToolManifestOf(manifest *SupportLogManifest) *SupportToolManifest {
+func SupportToolManifestOf(manifest *SupportLogManifest, zone *TimeZone) *SupportToolManifest {
 	if manifest == nil {
 		return nil
 	}
 	return &SupportToolManifest{
-		Events: manifest.Events, FirstTime: ToolMillisText(manifest.First), LastTime: ToolMillisText(manifest.Last), Size: manifest.ByteCount,
+		Events: manifest.Events, FirstTime: zone.MillisText(manifest.First), LastTime: zone.MillisText(manifest.Last), Size: manifest.ByteCount,
 		Sha256: hex.EncodeToString(manifest.Sha256), Codes: manifest.Codes,
 	}
 }

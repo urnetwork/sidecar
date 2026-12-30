@@ -63,7 +63,7 @@ func (self *harnessAgent) retryWithin(now time.Time, failure *InferError) (*Infe
 	}
 	late := *failure
 	late.Message = fmt.Sprintf("%s; it takes calls again at %s", failure.Message,
-		time.UnixMilli(failure.RetryAtMs).UTC().Format(time.RFC3339))
+		self.harness.timeZone().MillisText(failure.RetryAtMs))
 	return &late, false
 }
 

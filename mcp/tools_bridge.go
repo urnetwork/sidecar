@@ -265,23 +265,20 @@ func mcpBridgeOwnStatement(signedType bridge.SignedType) McpTarget {
 }
 
 // expires as a time, zero for none; a time not ahead of now is refused.
-func mcpBridgeExpires(text string, now time.Time) (time.Time, error) {
+func mcpBridgeExpires(call *McpCall, text string, now time.Time) (time.Time, error) {
 	if text == "" {
 		return time.Time{}, nil
 	}
-	expires, err := time.Parse(time.RFC3339, text)
+	expires, err := call.timeZone().Parse(text, true)
 	if err != nil || !now.Before(expires) {
 		return time.Time{}, errMcpBridgeArguments
 	}
 	return expires, nil
 }
 
-// ms as RFC 3339 text, "" for none.
-func mcpBridgeTimeText(ms int64) string {
-	if ms <= 0 {
-		return ""
-	}
-	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+// ms as every tool writes a time, "" for none.
+func mcpBridgeTimeText(call *McpCall, ms int64) string {
+	return call.timeZone().MillisText(max(0, ms))
 }
 
 // tcp, udp or "".
@@ -330,7 +327,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 			for _, rule := range list.Rules {
 				out.Rules = append(out.Rules, &mcpBridgeRuleOut{
 					RuleId: rule.RuleId, Kind: rule.Kind, Owner: rule.Owner.String(), Own: rule.Own, State: rule.State,
-					Prefixes: rule.Prefixes, Exposed: rule.Exposed, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(rule.ExpiresMs),
+					Prefixes: rule.Prefixes, Exposed: rule.Exposed, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(call, rule.ExpiresMs),
 				})
 			}
 		}
@@ -338,7 +335,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 			out.Forwards = append(out.Forwards, &mcpBridgeForwardOut{
 				ForwardId: forward.ForwardId, Target: forward.Target.String(), Protocol: forward.Protocol, Port: int(forward.Port),
 				LocalPort: forward.LocalPort, LanExposed: forward.LanExposed, GrantId: forward.GrantId,
-				Expires: mcpBridgeTimeText(forward.ExpiresMs), ConnCount: forward.ConnCount,
+				Expires: mcpBridgeTimeText(call, forward.ExpiresMs), ConnCount: forward.ConnCount,
 			})
 		}
 		return out, nil
@@ -360,7 +357,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 		if in.Target == "" || !mcpBridgePort(in.Port) || !mcpBridgePort(in.LocalPort) {
 			return nil, errMcpBridgeArguments
 		}
-		expires, err := mcpBridgeExpires(in.Expires, now())
+		expires, err := mcpBridgeExpires(call, in.Expires, now())
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +411,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 					return nil, errMcpBridgeArguments
 				}
 			}
-			expires, err := mcpBridgeExpires(in.Expires, now())
+			expires, err := mcpBridgeExpires(call, in.Expires, now())
 			if err != nil {
 				return nil, err
 			}
