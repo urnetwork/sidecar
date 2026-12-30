@@ -12,6 +12,9 @@
 //	        arguments, no line between the system text and the tools, and the end of a turn whose last word is a result
 //	qwen3.5 LiteRT-LM's own for the model, with the spaces that Qwen's template has, and the empty thought in every answer
 //
+// The last one renders a message in parts as well, its start before its text (is_appending_to_prefill). A model with a
+// running state can't leave out what it has read, so a kept opening of its has to stop right where a first text goes on.
+//
 // A kept opening and a conversation that goes on are known by the template too (inferEngineHistoryHash), so none is ever
 // continued by another.
 
