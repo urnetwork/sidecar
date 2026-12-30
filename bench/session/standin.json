@@ -114,6 +114,25 @@
       "control_tokens": ["<pad>", "<eos>", "<bos>", "<unk>", "<|tool>", "<tool|>", "<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>", "<|\"|>", "<|think|>", "<|channel>", "<channel|>", "<|turn>", "<turn|>", "<|image>", "<|audio>", "<|image|>", "<|audio|>", "<image|>", "<audio|>", "<|video|>"],
       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
       "thinking_sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0}
+    },
+    {
+      "name": "nemotron-3.5-bolt-e4b-q4_0",
+      "weights": {
+        "url": "https://huggingface.co/bartowski/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/7a243bc11b80212594a71d2ecddde5798a43e265/NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf",
+        "path": "dl/bolt-e4b-q4_0/NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf",
+        "sha256": "576045a32183bd9945ecf4b7b007592da8eaa9f277beb7de566101571b1b6628",
+        "byte_count": 5223863648,
+        "license": "OpenMDW-1.1"
+      },
+      "template": {
+        "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16/resolve/45cdd367821cb229f1484dfa665954f738f710dc/chat_template.jinja",
+        "path": "dl/bolt-e4b-q4_0/chat_template.jinja",
+        "sha256": "eb6e372b1e1dbdb3782d3c264a292afb446df162d3afaed6a8d7052c570fb571",
+        "byte_count": 20555
+      },
+      "control_tokens": ["<pad>", "<eos>", "<bos>", "<unk>", "<|tool>", "<tool|>", "<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>", "<|\"|>", "<|think|>", "<|channel>", "<channel|>", "<|turn>", "<turn|>", "<|image>", "<|audio>", "<|image|>", "<|audio|>", "<image|>", "<audio|>", "<|video|>"],
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
+      "thinking_sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0}
     }
   ]
 }
