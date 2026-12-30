@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +118,21 @@ func (self *testAgentsDaemon) passSecond() {
 	testPassStep(self.world.ctx, self.world.net.Clock(), time.Second)
 }
 
+// Lets time pass as fast as a person's clock until the function it answers is called: the daemon's waits between its tries
+// end by it, and so do its requests and a session's claim, which a loaded disk answers in time at no faster pace.
+func (self *testAgentsDaemon) passRealTime() (stop func()) {
+	ctx, cancel := context.WithCancel(self.world.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		self.world.net.Clock().FollowRealTime(ctx, 20*time.Millisecond)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 func (self *testAgentsDaemon) client() *sidecar.AgentsClient {
 	self.t.Helper()
 	client, err := self.running.AgentsClient()
@@ -173,6 +189,13 @@ func (self *testAgentsDaemon) prompt(agent sidecar.HarnessAgent, text string) []
 	if err := self.model.Script(&computetest.ScriptedTurn{Text: []string{"Noted."}}); err != nil {
 		self.t.Fatal(err)
 	}
+	// how the run ended, for the test's failure
+	var ended atomic.Pointer[sidecar.HarnessEvent]
+	defer agent.Subscribe(func(event *sidecar.HarnessEvent) {
+		if event.Type == sidecar.HarnessEventAgentEnd {
+			ended.Store(event)
+		}
+	})()
 	if err := agent.Prompt(self.world.ctx, text, nil); err != nil {
 		self.t.Fatal(err)
 	}
@@ -181,7 +204,8 @@ func (self *testAgentsDaemon) prompt(agent sidecar.HarnessAgent, text string) []
 	}
 	calls := self.model.Calls()
 	if len(calls) != before+1 {
-		self.t.Fatalf("a prompt took %d calls of the model", len(calls)-before)
+		end, _ := json.Marshal(ended.Load())
+		self.t.Fatalf("a prompt took %d calls of the model: %s", len(calls)-before, end)
 	}
 	read, err := json.Marshal(calls[len(calls)-1].Request)
 	if err != nil {
@@ -593,8 +617,13 @@ func (self *testAgentsDaemon) inventories(count int) []*protocol.InventoryBody {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	// the daemon may read the vault at the same time, and ask the store again after a wait by this clock
+	sync := func() error {
+		defer self.passRealTime()()
+		return record.Reader().Sync(self.world.ctx, self.vaultId)
+	}
 	for {
-		if err := record.Reader().Sync(self.world.ctx, self.vaultId); err != nil {
+		if err := sync(); err != nil {
 			self.t.Fatal(err)
 		}
 		entries, _ := record.Reader().EntriesOfKinds(self.vaultId, 0, sidecar.RecordKindInventory)
@@ -633,9 +662,15 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 	const day = 24 * time.Hour
 	clock.Advance(clock.Now().Truncate(day).Add(day + 6*time.Hour).Sub(clock.Now()))
 	first := uint32(clock.Now().Unix() / int64(day/time.Second))
-	daemon.prompt(agents["fix"], "Look after the limiter.")
-	daemon.prompt(agents["fix"], "And its tests.")
-	daemon.prompt(agents["docs"], "Write it down.")
+	// a day at once ends what the daemon had under way with the store, and it asks again after a wait by this clock
+	prompt := func(name string, text string) {
+		t.Helper()
+		defer daemon.passRealTime()()
+		daemon.prompt(agents[name], text)
+	}
+	prompt("fix", "Look after the limiter.")
+	prompt("fix", "And its tests.")
+	prompt("docs", "Write it down.")
 
 	clock.Advance(day)
 	check := func(body *protocol.InventoryBody, day uint32, names ...string) {
@@ -657,7 +692,7 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 	}
 	check(bodies[0], first, "fix", "docs")
 
-	daemon.prompt(agents["fix"], "Go on.")
+	prompt("fix", "Go on.")
 	clock.Advance(day)
 	bodies = daemon.inventories(2)
 	if len(bodies) != 2 {
