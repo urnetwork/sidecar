@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -337,9 +338,13 @@ func (self *mailConfigTestStore) Writable(ctx context.Context) error {
 	return nil
 }
 
+// A subscription names the ref, whose sealed name takes the repo's key as a read does.
 func (self *mailConfigTestStore) Follow(ctx context.Context, changed func()) (func(), error) {
 	self.repo.stateLock.Lock()
 	defer self.repo.stateLock.Unlock()
+	if err := self.repo.failReads; err != nil {
+		return nil, err
+	}
 	index := self.repo.nextFollower
 	self.repo.nextFollower += 1
 	self.repo.followers[index] = changed
@@ -1772,6 +1777,52 @@ func TestMailConfigFollowerSyncsAtEachChange(t *testing.T) {
 		t.Fatalf("a Sync after Close: %v", err)
 	default:
 	}
+}
+
+// A phone just admitted follows the mailcfg before the repo's key reaches it, so the follower's first Sync fails and its
+// next comes FollowRetryInterval later. The key comes, and the app's first look syncs the table itself. The follower goes
+// on at once then: an address that another device makes next is in the phone's list with no time passed.
+func TestMailConfigFollowsOnceACallerSyncedIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo, authority := newMailConfigTestWorld(t)
+		laptop := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, func(args *MailConfigArgs) {
+			args.Clock = nil
+		})
+		began := time.Now()
+		repo.stateLock.Lock()
+		repo.failReads = fmt.Errorf("%w: the key is on its way", ErrGkmKeyMissing)
+		repo.stateLock.Unlock()
+		phone.config.startFollower()
+		defer phone.config.Close()
+		synctest.Wait()
+		if _, err := phone.config.Burners(); !errors.Is(err, ErrMailConfigNotSynced) {
+			t.Fatalf("before the key the phone's table answers %v", err)
+		}
+		repo.stateLock.Lock()
+		repo.failReads = nil
+		repo.stateLock.Unlock()
+		phone.sync(t)
+		synctest.Wait()
+
+		const label = "glade-1429"
+		path, err := MailBurnerPath(label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.commit(path, testMailConfigDesktopId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_LIVE))
+		laptop.createId(t, "ada")
+		synctest.Wait()
+		if burners, err := phone.config.Burners(); err != nil || len(burners) != 1 || burners[0].Label != label {
+			t.Errorf("the phone lists %d of the laptop's throwaway addresses, not 1: %v", len(burners), err)
+		}
+		if addresses, err := phone.config.Addresses(); err != nil || len(addresses) != 1 {
+			t.Errorf("the phone lists %d of the laptop's addresses, not 1: %v", len(addresses), err)
+		}
+		if took := time.Since(began); took != 0 {
+			t.Errorf("the phone waited %v", took)
+		}
+	})
 }
 
 // Every request a device sends evs, kept: what a server sees of mailcfg.

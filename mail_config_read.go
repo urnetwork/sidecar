@@ -548,7 +548,27 @@ func mailConfigEntryOf(name *mailConfigName, replay *mailConfigReplay) *mailConf
 // Reads the repo and brings the table up to it: see the file header. One Sync runs at a time, and a second waits
 // for the first. A read that fails fails the Sync, leaving the table as it was; a path that is read and does not open
 // leaves its own entry as it was.
+//
+// One that passes while the follower has no subscription yet wakes it: on a device just admitted the follower's first
+// Sync comes before the repo's key and waits out FollowRetryInterval, and callers read the table a Sync filled as it
+// is, so without the wake they would miss for that long what other devices make.
 func (self *MailConfig) Sync(ctx context.Context) error {
+	if err := self.syncOnce(ctx); err != nil {
+		return err
+	}
+	subscribed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.subscribed
+	}()
+	if !subscribed {
+		self.wakeFollower()
+	}
+	return nil
+}
+
+// Sync for the follower itself, which it does not wake.
+func (self *MailConfig) syncOnce(ctx context.Context) error {
 	select {
 	case self.syncToken <- struct{}{}:
 	case <-ctx.Done():
