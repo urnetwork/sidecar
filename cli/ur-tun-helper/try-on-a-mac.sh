@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tries ur's tunnel helper on a real Mac, for what no test without root can show (INTEGRATION.md, TUN-11):
 #
-#   1  what macOS itself takes and refuses, each route by itself: the helper's own calls, run by root
+#   1  what macOS itself takes and refuses, each route by itself, and where its sockets go then: the helper's own calls,
+#      run by root
 #   2  the helper takes the Mac's internet traffic, IPv6 too, with the ways round it, and gives it back
 #   3  another account gets nothing of yours; and whichever side is killed, all of it goes
 #   4  if you say yes: the network goes and comes back while the tunnel is up
@@ -10,12 +11,14 @@
 #      checkout's own ur installs its helper, sees it, and removes it
 #
 # Run it as yourself, from any folder: sh cli/ur-tun-helper/try-on-a-mac.sh
+# With the word internet behind it, it asks nothing but the password and does 2 alone, with what 2 needs of 1.
 # It asks what to leave out first, and then sudo asks for your password once. In 1 to 5 the Mac's internet traffic goes
 # into the tunnel for a few seconds at a time. Every program that takes it lets it go by itself, whatever happens, and the
 # helper then takes all of it off. Nothing stays installed: the helper runs under a name of this test's own, and the last
 # step, which also runs when you press Ctrl-C, takes everything off again. After a crash in the middle, the same script
 # with the word undo behind it does that alone.
 set -eu
+case "${1:-}" in "" | internet | undo) ;; *) echo "It takes internet, undo or nothing."; exit 2 ;; esac
 [ "$(uname)" = Darwin ] || { echo "This is for a Mac."; exit 1; }
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself. It asks sudo for the steps that need root."; exit 1; }
 top=$(cd "$(dirname "$0")/../.." && pwd)
@@ -84,8 +87,8 @@ summary() {
 # The routes and the file of a name that a tunnel of this test's puts on this Mac. One with a W is macOS's own note of a
 # way it took lately.
 found() {
-	netstat -rn -f inet | awk '$3 !~ /W/' | grep -E '^(100\.127\.255|1\.1\.1\.1 |0/1 |128\.0/1 )' || true
-	netstat -rn -f inet6 | awk '$3 !~ /W/' | grep -E '^(::/1 |8000::/1 |2606:4700:4700::1111 |fd12:3456:789a:)' || true
+	netstat -rn -f inet | awk '$3 !~ /W/' | grep -E '^(100\.127\.25[45]|1\.1\.1\.1 |0/1 |1 |2/7 |4/6 |8/5 |16/4 |32/3 |64/2 |128\.0/1 )' || true
+	netstat -rn -f inet6 | awk '$3 !~ /W/' | grep -E '^(::/1 |(40|80|[1248]00|[1248]000)::/[0-9]+ |2606:4700:4700::1111 |fd12:3456:789a:)' || true
 	ls /etc/resolver 2>/dev/null | grep '^ur-tun-helper-try' || true
 }
 # what this Mac had of them before is not ours
@@ -134,9 +137,18 @@ undo() {
 	done
 	root rm -f "$program" "/var/log/$name.log"
 	if [ "$installed" = yes ] && [ -e "$real" ]; then "$work/ur" tun helper remove --yes || true; fi
-	# a route that part 1 left, had it been killed in the middle
+	# a route that part 1 left outside its tunnel, had it been killed in the middle
 	for half in ::/1 8000::/1; do
 		if on | grep -q "^$half "; then root route -n delete -inet6 -net "$half" || true; fi
+	done
+	# part 1 says each step: only a default route that it put on and didn't take off is its own
+	for family in IPv4 IPv6; do
+		link=$(sed -n "s/^  yes  $family the other way.*, the route by \(.*\) itself: ok\$/\1/p" "$work/part1" 2>/dev/null || true)
+		if [ -n "$link" ] && ! grep -q "^  yes  $family the other way.* itself off again: ok\$" "$work/part1"; then
+			flag=-inet
+			[ $family = IPv4 ] || flag=-inet6
+			root route -n delete $flag -ifscope "$link" default || true
+		fi
 	done
 	if on | grep -q '^1\.1\.1\.1 '; then root route -n delete -host 1.1.1.1 || true; fi
 	if on | grep -q '^2606:4700:4700::1111 '; then root route -n delete -inet6 -host 2606:4700:4700::1111 || true; fi
@@ -152,11 +164,13 @@ if [ "${1:-}" = undo ]; then
 	exit
 fi
 
-echo "Three questions, then it runs by itself, but for one Enter in part 4."
 older=no network=no sleeps=no
-if ask "Part 4: you turn the network off and on again, about a minute. Include it?"; then network=yes; fi
-if ask "Part 5: the Mac sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Include it?"; then sleeps=yes; fi
-if ask "Part 6: what passed on 2026-12-29 already. It compiles ur, which can take minutes. Include it?"; then older=yes; fi
+if [ "${1:-}" = "" ]; then
+	echo "Three questions, then it runs by itself, but for one Enter in part 4."
+	if ask "Part 4: you turn the network off and on again, about a minute. Include it?"; then network=yes; fi
+	if ask "Part 5: the Mac sleeps for about 30 seconds and wakes by itself. Everything on it stops meanwhile. Include it?"; then sleeps=yes; fi
+	if ask "Part 6: what passed on 2026-12-29 already. It compiles ur, which can take minutes. Include it?"; then older=yes; fi
+fi
 
 echo
 echo "Building, as you"
@@ -179,19 +193,27 @@ root chmod 755 "$program"
 while sleep 60; do sudo -n -v 2>/dev/null || exit 0; done &
 keeper=$!
 unit mine "$uid" own-build
-unit signed "$uid"
-unit other "$(id -u $other)" own-build
+if [ "${1:-}" = "" ]; then
+	unit signed "$uid"
+	unit other "$(id -u $other)" own-build
+fi
 mine=/var/run/$name.mine.sock
 
-begin 1 "What macOS takes and refuses, each route by itself"
+tests=
+[ "${1:-}" = "" ] || tests=LetsBoundSocketsGoRound
+begin 1 "What macOS takes and refuses, each route by itself, and where its sockets go then"
 echo "   Each line is macOS's answer to one call of the helper's. yes: the helper is built on that answer"
-root "$work/kernel" -test.timeout=60s -test.run '^TestRealKernelTakesWhatTheTunnelNeeds$' -test.count=1 > "$work/said" 2>&1 || bad=yes
-grep -vE '^(PASS|FAIL|ok|---)' "$work/said" || true
+root "$work/kernel" -test.timeout=60s -test.run "^TestRealKernel$tests" -test.count=1 > "$work/part1" 2>&1 || bad=yes
+grep -vE '^(PASS|FAIL|ok|---)' "$work/part1" || true
 gone "all of it is off"
 finish
 
-# What the parts after it need of macOS: every half taken once the tunnel has both addresses.
-halves=$(grep -cE '^  yes  with (that address, (0\.0\.0\.0|128\.0\.0\.0)/1|both, (::|8000::)/1): ok$' "$work/said" || true)
+internet() {
+	begin 2 "The Mac's internet traffic goes into the tunnel now, for a few seconds"
+	"$work/try" internet "$mine" || bad=yes
+	gone "all of it is off"
+	finish
+}
 hold() {
 	"$work/try" hold "$mine" > "$work/held" 2>&1 &
 	holder=$!
@@ -202,16 +224,15 @@ hold() {
 	no "the tunnel to be killed didn't come up: $(cat "$work/held")"
 	return 1
 }
-if [ "$halves" != 4 ]; then
+part1=$bad
+internet
+if [ "${1:-}" = internet ]; then
+	leave_out "3 to 6  which passed on 2026-12-29"
+elif [ "$part1$bad" != nono ]; then
 	echo
-	echo "macOS doesn't take the whole default route even so. Parts 2 to 5 need it, so they are left out"
-	for words in "2  the internet traffic" "3  another account, and either side killed" "4  the network's return" "5  sleep"; do leave_out "$words"; done
+	echo "Parts 3 to 5 need all of this, so they are left out"
+	for words in "3  another account, and either side killed" "4  the network's return" "5  sleep"; do leave_out "$words"; done
 else
-	begin 2 "The Mac's internet traffic goes into the tunnel now, for a few seconds"
-	"$work/try" internet "$mine" || bad=yes
-	gone "all of it is off"
-	finish
-
 	begin 3 "Again, for a few seconds each: another account, and either side killed"
 	if hold; then
 		echo "  as $other: try other"
@@ -223,7 +244,7 @@ else
 	if hold; then
 		root pkill -9 -f "^$program $uid own-build" || no "no helper to kill"
 		wait $holder 2>/dev/null || no "the program didn't see the helper's end: $(cat "$work/held")"
-		if on | grep -qE '^(0/1|128\.0/1|::/1|8000::/1) '; then no "the internet traffic still goes into the tunnel"; else
+		if on | grep -qE '^(1|128\.0/1|8000::/1) '; then no "the internet traffic still goes into the tunnel"; else
 			echo "  yes  the helper was killed, and the Mac had its internet back at once"
 		fi
 		echo "       what it couldn't take off: $(on | tr -s ' ' | tr '\n' ';')"
@@ -254,7 +275,9 @@ else
 	else leave_out "5  sleep"; fi
 fi
 
-if [ "$older" = no ]; then leave_out "6  the small tunnel, who is heard, and ur's own install"; else
+if [ "$older" = no ]; then
+	[ "${1:-}" = internet ] || leave_out "6  the small tunnel, who is heard, and ur's own install"
+else
 	begin 6 "A small tunnel, who is heard, and ur's own install"
 	"$work/try" tunnel "$mine" || bad=yes
 	"$work/try" refused "/var/run/$name.signed.sock" || bad=yes

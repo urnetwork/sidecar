@@ -1064,19 +1064,24 @@ strict   where rp_filter is strict (1) on all or on the interface of the main ta
          trying again at each sync; ur changes no host security setting, firewall rule or global sysctl a
          person did not choose, and wg-quick's src_valid_mark and connmark recipe is a later task of its own
 carve    each carved address (17.4) the host reaches only by its default route keeps the host's own route:
-         a throw route in T on Linux; on macOS and Windows, where the exits ride IPv4's halves (0.0.0.0/1,
-         128.0.0.0/1), a host route through the default route's gateway and interface, as wg-quick on macOS
+         a throw route in T on Linux; on macOS and Windows, where the exits ride IPv4's default route in
+         parts (the row below), a host route through the default route's gateway and interface, as wg-quick on macOS
          and WireGuard for Windows route an endpoint's /32, an address an on-link or local route reaches
          taking none; the routes follow the carve and the default route at each sync and leave with the
          exits, adding nothing by the platform's addresses, so the host's own DNS to an off-link resolver
          leaves outside the exits, as the carve already accepts for apps
+parts    on Windows the halves 0.0.0.0/1 and 128.0.0.0/1, ::/1 and 8000::/1; on macOS all but 0.0.0.0/8 and ::/10,
+         in which no host of the internet is: 1.0.0.0/8, 2.0.0.0/7 and so on to 128.0.0.0/1, and 40::/10 to
+         8000::/1; xnu finds the default route for a socket that is bound to an interface by looking up 0.0.0.0
+         or :: (route.c's node_lookup_default), so the half 0.0.0.0/1 hid the host's default route from the
+         daemon's own sockets, which then reached nothing
 own      macOS takes no route into an interface that has no address of the route's family (xnu's route.c,
          ENETUNREACH), and a device has an address only once it claims one, and never an IPv6 one; so the
          utun gets one of its own for a family that lacks one: 100.64.117.1, from the /16 no block is drawn
          from (17.4), until an address is claimed, and one of a fixed /48 of fd00::/8 with the default
          routes; the same on every Mac, as a web page may see them, and the first of 8 that is free
 ipv6     ::/0 goes through the tun too, with IPv6 copies of the two rules on Linux and the platforms'
-         equivalents beside the IPv4 halves on macOS and Windows, and the bridge rejects IPv6 there (17.5);
+         equivalents beside IPv4's parts on macOS and Windows, and the bridge rejects IPv6 there (17.5);
          the carve's off-link IPv6 addresses take IPv6 throws, or IPv6 host routes through the IPv6 default
          route's gateway, as IPv4's do; the daemon's own IPv6 sockets keep the mark, so its traffic leaves
          by the host's route
@@ -1086,7 +1091,7 @@ ipv6     ::/0 goes through the tun too, with IPv6 copies of the two rules on Lin
 
 #### 17.11.1 The tunnel helper
 
-**What it is (owner decision 1700).** Only root may open a tunnel on macOS, only CAP_NET_ADMIN on Linux and only an administrator on Windows, and `ur` runs as the person (§5.8). The helper, `ur-tun-helper`, is a small program of its own beside `ur` in every release (§4.10). It is installed once, with the person's password, and from then on opens the tunnel for that person's daemon. `ur` itself never runs as root. macOS is built and no release has it (2026-12-29); Linux and Windows are designed here. On the owner's Mac (Darwin 27.2, 2026-12-29) a tunnel that the helper opened as root was read and written in the person's own process, a program that isn't `ur` wasn't heard, `ur tun helper install` and `remove` worked, and nothing was left afterwards. Default traffic was refused there, for want of an IPv6 address on the tunnel. That is mended and waits for its next try.
+**What it is (owner decision 1700).** Only root may open a tunnel on macOS, only CAP_NET_ADMIN on Linux and only an administrator on Windows, and `ur` runs as the person (§5.8). The helper, `ur-tun-helper`, is a small program of its own beside `ur` in every release (§4.10). It is installed once, with the person's password, and from then on opens the tunnel for that person's daemon. `ur` itself never runs as root. macOS is built and no release has it (2026-12-29); Linux and Windows are designed here. On the owner's Mac (Darwin 27.2, 2026-12-29) a tunnel that the helper opened as root was read and written in the person's own process, a program that isn't `ur` wasn't heard, `ur tun helper install` and `remove` worked, and nothing was left afterwards. A third run that evening took all of the Mac's traffic, IPv6 too, gave it back, and took everything off after either side was killed, after the network had gone and come back, and after sleep. One thing failed: the daemon's own sockets reached nothing meanwhile. That is mended (17.11's `parts`) and waits for its next try.
 
 ```text
 ur tun --> ur daemon, as the person                       ur-tun-helper, as root (Windows: LocalSystem)
@@ -1118,15 +1123,15 @@ The helper compares each `set` with what it has put on and changes the differenc
 | `routes` that meet others | none that another interface's route of a /8 or less already covers, but inside 100.64.0.0/10, where a carrier's wide route may lie around the block (17.4), only the very same route is another's | leaves them to the other and counts them, as `ur tun` does |
 | `resolver`, `zones` | a private address, for 8 zones: one label under ur.network, or the reverse zone of a private /16 | ends the tunnel; a zone that has another program's file, it leaves |
 | `keep` | 256 addresses, 17.4's carve: each that only the default route reaches keeps that way while default traffic is on, by the gateway the helper reads itself | ends the tunnel |
-| `default_traffic` | 17.11's halves or table T, IPv4's and IPv6's, all of them or none; only a computer with no IPv6 of its own goes without IPv6's | answers why not: no default route, another VPN's half, or refused |
+| `default_traffic` | 17.11's parts or table T, IPv4's and IPv6's, all of them or none; only a computer with no IPv6 of its own goes without IPv6's | answers why not: no default route, another VPN's half, or refused |
 
 `ur` leaves out what the helper takes none of before it asks, so nothing of the network's ends a tunnel.
 
 **One yes covers all (owner decision 1701).** The owner, 2026-12-29: “No, one yes covers all”. So whoever installs the helper allows it to carry all internet traffic of the computer, other accounts' too, and the question says so. Whether it does is no choice of the helper's: 17.11's plan turns it on, by the network's egress mode and the person's own `--default-egress` and `--route-local`, which stay the person's to set and never an agent's.
 
-**IPv6 never leaves beside the tunnel** while default traffic is said to be on. macOS takes IPv6's halves only once the tunnel has an IPv6 address, so `ur` asks for one with them (17.11's `own` row). The bridge then refuses the IPv6 that comes in at once, and programs fall back to IPv4. The other way was a route that refuses IPv6 by itself. It would do the same, and stay after a crash of both sides, with the computer's IPv6 off until somebody removed it, while what goes into the tunnel's device is gone with the device. Where the address or a half is refused, all of default traffic stays off, IPv4's too.
+**IPv6 never leaves beside the tunnel** while default traffic is said to be on. macOS takes IPv6's parts only once the tunnel has an IPv6 address, so `ur` asks for one with them (17.11's `own` row). The bridge then refuses the IPv6 that comes in at once, and programs fall back to IPv4. The other way was a route that refuses IPv6 by itself. It would do the same, and stay after a crash of both sides, with the computer's IPv6 off until somebody removed it, while what goes into the tunnel's device is gone with the device. Where the address or a part is refused, all of default traffic stays off, IPv4's too.
 
-**The daemon's own sockets** must not enter the tunnel that carries default traffic. On macOS and Windows the daemon binds them to the default route's interface as before, which takes no right (xnu-12377.121.6's `IP_BOUND_IF` has no check, and `IP_UNICAST_IF`'s page names none). On Linux the mark takes CAP_NET_ADMIN or CAP_NET_RAW (socket(7)), so a daemon that uses the helper binds them too, by `SO_BINDTODEVICE`, open to any user for a socket not yet bound since Linux 5.7; a bound socket's lookup skips other devices' next hops, T's default route among them. That is a change in connect: `SetEgressInterfaceIndex` takes effect on Linux. On an older kernel default traffic is held. The daemon binds before it asks for default traffic, and lets go after it is off.
+**The daemon's own sockets** must not enter the tunnel that carries default traffic. On macOS and Windows the daemon binds them to the default route's interface as before, which takes no right (xnu-12377.121.6's `IP_BOUND_IF` has no check, and `IP_UNICAST_IF`'s page names none). On macOS that is enough only with 17.11's `parts`: a bound socket still finds the host's own default route, whichever it is by then, and nothing outside the tunnel is needed for it. A default route of the interface's own (RTF_IFSCOPE) would do as well, and would outlive a crash, have to follow the network, and meet the ones that macOS itself puts there. Any other program that binds itself to the interface goes round the tunnel too, so the tunnel is no firewall. On Linux the mark takes CAP_NET_ADMIN or CAP_NET_RAW (socket(7)), so a daemon that uses the helper binds them too, by `SO_BINDTODEVICE`, open to any user for a socket not yet bound since Linux 5.7; a bound socket's lookup skips other devices' next hops, T's default route among them. That is a change in connect: `SetEgressInterfaceIndex` takes effect on Linux. On an older kernel default traffic is held. The daemon binds before it asks for default traffic, and lets go after it is off.
 
 **Who may ask.**
 - *One account.* Each person has a socket or pipe of their own, which no other account can open: mode 0600, or on Windows a DACL of their SID and SYSTEM, remote clients refused. The helper asks the kernel for the peer's account as well (`LOCAL_PEERCRED`, `SO_PEERCRED`, the pipe client's token) and hears nobody else but root. On Windows `ur` checks that the pipe's server is the service's process before it speaks.
@@ -1168,7 +1173,7 @@ So it holds off every program that calls the helper by itself, and none that is 
 - *The connection is the lease.* `ur tun down`, the daemon's end and its crash all close it. The helper then takes off default routes, the ways round them, routes, names and addresses, and ends. It keeps no copy of the descriptor, so the device goes with the daemon. On Linux it deletes a device that is still there, since the holder of a descriptor can make the device outlast it.
 - *Its own crash* ends the connection as well: the daemon closes the device, owes itself the tunnel as after a lost bridge, and opens it again. What outlasts a device is the ways round it, which leave by another interface, and macOS' and Windows' names. Each run lists its ways round in a locked file that only root reads, in `/var/run` or `/run`, which a restart empties, and signs its files of names with that file's own name. The next run, and every daemon's start calls for one, takes off what a file with no lock lists and every name with no file behind it. So nothing waits for a restart or a person, as it does for a daemon run as root.
 - *Sleep and another network.* The helper watches nothing. The daemon notices, as before, binds its sockets again and sends `set`, and the helper reads the routes anew. It puts on again what is no longer there: an interface that goes down takes the ways round by it along (xnu's `rip_ctlinput`), also when the same network comes back. On another network whose gateway has the same address, as many homes' do, it puts them on anew, since macOS goes on having programs call from the address that the computer had when a route went on.
-- *Two people* have two units and two tunnels. A route or the default traffic that one has is left to them. A computer's routes are everybody's, so another account's programs can send into the tunnel, as into any VPN.
+- *Two people* have two units and two tunnels. A route or the default traffic that one has is left to them. Where neither device has claimed an address, the second's tunnel takes the next of the 8 (17.11's `own` row). A computer's routes are everybody's, so another account's programs can send into the tunnel, as into any VPN.
 - *Two instances* of `ur` are two connections. *An app's VPN* beside it: the daemon yields before it opens anything (17.11), and the helper leaves the other's routes alone.
 
 **Versions and updates.**
