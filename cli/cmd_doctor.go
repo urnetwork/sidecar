@@ -326,6 +326,9 @@ func runUrDoctor(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		{name: "Hosts", read: doctor.hosts},
 		{name: "Setup requirements", read: doctor.requirements},
 	}
+	if urTunHelperPlatform != nil {
+		checks = append(checks, urDoctorCheck{name: "ur tun's helper", read: doctor.tunHelper})
+	}
 	for _, name := range doctor.instances() {
 		instance := *cli
 		instance.instance = name

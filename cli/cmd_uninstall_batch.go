@@ -112,6 +112,9 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 		}
 		return rows, nil
 	}
+	if project == "" && !urOptionBool(options, "--all") {
+		list.notes += urUninstallTunHelperNote()
+	}
 	if len(rows) == 0 {
 		cli.printf("%snothing to uninstall for this instance\n", list.notes)
 		return nil, nil
