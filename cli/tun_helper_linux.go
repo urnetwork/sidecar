@@ -93,9 +93,9 @@ func urTunHelperDeviceOf(file *os.File) (tun.Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	// fd is the device's from here on, also where this fails
 	device, _, err := tun.CreateUnmonitoredTUNFromFD(fd)
 	if err != nil {
-		unix.Close(fd)
 		return nil, err
 	}
 	file.Close()

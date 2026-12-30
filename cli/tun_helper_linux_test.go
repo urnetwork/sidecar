@@ -1,0 +1,169 @@
+//go:build linux
+
+// ur tun by way of its root helper on Linux, over the test's own helper (tun_helper_unix_test.go) and a recorded host
+// (tun_linux_test.go): the sockets' binding, what holds default traffic, and the search on the link.
+// cli/ur-tun-helper has the real one's tests.
+
+package cli
+
+import (
+	"errors"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/tunhelper"
+)
+
+// Linux' system of a person's daemon, over a recorded host, with helper to call. bound is each binding of connect's sockets.
+func testTunHelperLinuxSystem(t *testing.T, helper *testTunHelper) (*urTunHelperSystem, *testTunNetlink, *[][2]uint32) {
+	t.Helper()
+	recorded, netlink := newTestTunLinuxExits(t)
+	helper.device = "ur0"
+	bound := &[][2]uint32{}
+	return &urTunHelperSystem{
+		urTunLinuxSystem: recorded.system,
+		privileged:       func() bool { return false },
+		socketPath:       helper.socketPath,
+		device: func(file *os.File) (tun.Device, error) {
+			file.Close()
+			return newTestTunIdleDevice(), nil
+		},
+		setEgressInterface: func(index4 uint32, index6 uint32) { *bound = append(*bound, [2]uint32{index4, index6}) },
+		mayBind:            func(index int) bool { return true },
+	}, netlink, bound
+}
+
+func openTestTunHelperLinux(t *testing.T, change func(system *urTunHelperSystem)) (*urTunHelperLinuxInterface, *testTunHelper, *[][2]uint32) {
+	t.Helper()
+	helper := newTestTunHelper(t)
+	system, _, bound := testTunHelperLinuxSystem(t, helper)
+	if change != nil {
+		change(system)
+	}
+	opened, err := system.Open("ur-test", connect.DefaultTunnelMtu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { opened.Close() })
+	return opened.(*urTunHelperLinuxInterface), helper, bound
+}
+
+// The daemon's sockets are bound before default traffic is asked for, and let go after it is off. The tunnel gets no address
+// of ur's choosing: Linux takes a route into an interface that has none.
+func TestTunHelperLinuxBindsBeforeDefaultTraffic(t *testing.T) {
+	iface, helper, bound := openTestTunHelperLinux(t, nil)
+	boundWhenAsked := 0
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			boundWhenAsked = len(*bound)
+			return &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}
+		}
+		return &tunhelper.Done{Names: true}
+	}
+	if _, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := iface.SetExits(true); !on || err != nil || boundWhenAsked != 1 || (*bound)[0] != [2]uint32{2, 2} {
+		t.Fatalf("%v, %v, bound %v, %d of it when asked", on, err, *bound, boundWhenAsked)
+	}
+	if got := helper.last(t); 0 < len(got.Addresses) || !got.DefaultTraffic {
+		t.Fatalf("asked for %+v", got)
+	}
+	if on, err := iface.SetExits(false); on || err != nil || !slices.Equal(*bound, [][2]uint32{{2, 2}, {0, 0}}) {
+		t.Fatalf("%v, %v, bound %v", on, err, *bound)
+	}
+}
+
+// What holds default traffic says so, and nothing is asked of the helper but to leave it off.
+func TestTunHelperLinuxHoldsDefaultTraffic(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(system *urTunHelperSystem)
+		answer string
+		want   error
+	}{
+		"a kernel before 5.7": {change: func(system *urTunHelperSystem) { system.mayBind = func(int) bool { return false } }, want: errUrTunExitsNoBinding},
+		"a strict path filter": {change: func(system *urTunHelperSystem) {
+			system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 0, "eth0": 1})
+		}, want: errUrTunExitsStrictReversePath},
+		"no way out":        {change: func(system *urTunHelperSystem) { system.netlink = &testTunNetlink{} }, want: errUrTunExitsNoDefault},
+		"another account's": {answer: tunhelper.DefaultHalfInUse, want: errUrTunExitsTaken},
+	} {
+		iface, helper, bound := openTestTunHelperLinux(t, c.change)
+		helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+			if wanted.DefaultTraffic {
+				return &tunhelper.Done{DefaultTraffic: c.answer}
+			}
+			return &tunhelper.Done{}
+		}
+		if on, err := iface.SetExits(true); on || !errors.Is(err, c.want) || helper.last(t).DefaultTraffic {
+			t.Errorf("%s: %v, %v", name, on, err)
+		}
+		if 0 < len(*bound) && (*bound)[len(*bound)-1] != [2]uint32{0, 0} {
+			t.Errorf("%s: bound to %v", name, *bound)
+		}
+	}
+}
+
+func TestTunLinuxDefaultRouteOfTheLeastMetric(t *testing.T) {
+	defaultRoute := func(metric uint32, oifs ...int) urTunLinuxRoute {
+		return urTunLinuxRoute{family: unix.AF_INET, table: unix.RT_TABLE_MAIN, routeType: unix.RTN_UNICAST,
+			dst: netip.MustParsePrefix("0.0.0.0/0"), oifs: oifs, priority: metric}
+	}
+	other := defaultRoute(0, 9)
+	other.table = 52
+	routes := []urTunLinuxRoute{other, defaultRoute(600, 3), defaultRoute(100, 2), defaultRoute(50, 7), defaultRoute(200, 4, 5)}
+	if index := urTunLinuxDefaultIndex(routes, 7); index != 2 {
+		t.Errorf("by %d", index)
+	}
+	if index := urTunLinuxDefaultIndex(routes[4:], 7); index != 4 {
+		t.Errorf("of several ways by %d", index)
+	}
+	if index := urTunLinuxDefaultIndex(routes[3:4], 7); index != 0 {
+		t.Errorf("by the tunnel, %d", index)
+	}
+}
+
+func TestTunHelperLinuxTurnsTheSearchOn(t *testing.T) {
+	iface, helper, _ := openTestTunHelperLinux(t, nil)
+	for _, on := range []bool{true, false} {
+		if err := iface.SetMulticastDns(on); err != nil || helper.last(t).Mdns != on {
+			t.Fatalf("%v: %v, asked for %+v", on, err, helper.last(t))
+		}
+	}
+}
+
+// With no helper the person hears of it, and a daemon with the right, or with no systemd to help it, never asks one.
+func TestTunHelperLinuxIsAskedOnlyWhereItHelps(t *testing.T) {
+	helper := newTestTunHelper(t)
+	system, _, _ := testTunHelperLinuxSystem(t, helper)
+	system.socketPath += "x"
+	if _, err := system.Open("ur-test", connect.DefaultTunnelMtu); !errors.Is(err, errUrTunPrivilege) || !strings.Contains(err.Error(), urTunHelperRefusal) {
+		t.Fatalf("open: %v", err)
+	}
+	system.ClearPastEnd("ur-test")
+	system.socketPath = helper.socketPath
+	system.ClearPastEnd("ur-test")
+	system.privileged = func() bool { return true }
+	system.ClearPastEnd("ur-test")
+	if calls, open := helper.counts(); calls != 1 || open != 0 {
+		t.Fatalf("%d calls, %d tunnels", calls, open)
+	}
+}
+
+func TestTunHelperLinuxLostEndsTheTunnel(t *testing.T) {
+	iface, helper, _ := openTestTunHelperLinux(t, nil)
+	if err := iface.SetAddresses(nil); err != nil {
+		t.Fatal(err)
+	}
+	helper.die()
+	if _, err := iface.Read([][]byte{make([]byte, 64)}, make([]int, 1), 4); !errors.Is(err, errUrTunHelperLost) {
+		t.Fatalf("read: %v", err)
+	}
+}
