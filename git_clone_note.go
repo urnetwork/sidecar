@@ -5,7 +5,7 @@
 // that a directory isn't empty clones into the next one, and the next.
 //
 //	made      <folder> is your clone of <repository>, branch <branch>, <count> files: <names>
-//	there     <folder> is already your clone of <repository>, and nothing in it was changed. Nothing was cloned: work there
+//	there     Nothing was cloned: <folder> is already your clone of <repository>, and nothing in it was changed. Work there
 //	other     Nothing was cloned: the folder <folder> of your workspace holds <names>. Another folder: <the call>
 
 package sidecar
@@ -94,7 +94,7 @@ func (self *GitTool) cloneNote(ctx context.Context, workspace *harnessWorkspace,
 	if held := self.clonedUrl(workspace, worktree); held != "" {
 		other, _ := self.clonedRepo(held)
 		if other == repo {
-			return fmt.Sprintf("[sidecar] %s is already your clone of %s, and nothing in it was changed. Nothing was cloned: work there\n", folder, repo)
+			return fmt.Sprintf("[sidecar] Nothing was cloned: %s is already your clone of %s, and nothing in it was changed. Work there\n", folder, repo)
 		}
 		return fmt.Sprintf("[sidecar] Nothing was cloned: %s is your clone of %s. %s\n", folder, other, another)
 	}

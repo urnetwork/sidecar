@@ -257,7 +257,7 @@ func TestShellTellsWhatACloneMade(t *testing.T) {
 	made := world.router.made()
 	text := testHarnessAskToolText(t, made[len(made)-1], "c")
 	if want := "[sidecar] lantern is your clone of /evs/lantern, branch main, which has no commit yet\n" +
-		"[sidecar] lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there"; !strings.Contains(text, "exists and is not an empty directory.\n"+want) || strings.Count(text, "is already your clone") != 1 {
+		"[sidecar] Nothing was cloned: lantern is already your clone of /evs/lantern, and nothing in it was changed. Work there"; !strings.Contains(text, "exists and is not an empty directory.\n"+want) || strings.Count(text, "is already your clone") != 1 {
 		t.Errorf("the clones are answered with\n%s\nand not with\n%s", text, want)
 	}
 }
