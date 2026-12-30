@@ -208,6 +208,7 @@ func (self *harnessApprovedWork) ask(harness *Harness, keeper harnessProgramWork
 	})
 }
 
+// Takes the question away where the person has not answered it: the run it was asked beside is over. Nil has none.
 func (self *harnessApprovedWork) end() {
 	if self != nil && self.leave != nil {
 		self.leave()

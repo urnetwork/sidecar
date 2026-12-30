@@ -39,6 +39,8 @@ func (self *Sidecar) McpRestoreFloor(ctx context.Context, networkId Id) (Compute
 	})
 }
 
+// The model rule that stands for networkId at an agent's read, by the member's models as modelsKey reads them. An error where
+// the network, the models or the policy is unknown, and the read is refused then.
 func (self *Sidecar) mcpModelFloor(ctx context.Context, networkId Id, modelsKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (ComputeModelRule, error) {
 	identity := self.Identity()
 	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
