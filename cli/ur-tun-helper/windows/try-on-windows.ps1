@@ -6,7 +6,7 @@
 #   3  that person may start the service and change nothing, and another account can't call it
 #   4  it takes the computer's internet traffic, IPv6 too, with the ways round it, and gives it back
 #   5  whichever side is killed, all of it goes
-#   6  the network goes away and comes back while the tunnel is up
+#   6  the network goes away and comes back while the tunnel is up, and nothing leaves beside it meanwhile
 #   7  how fast packets go through
 #   8  if you say yes: the computer sleeps while the tunnel is up
 #   9  ur removes the helper, and nothing is left

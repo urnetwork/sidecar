@@ -8,7 +8,9 @@
 //	                        ipv6, the network has to have it
 //	try hold                takes it and waits to be killed, or for the helper to be
 //	try other <SID>         as another account: that person's pipe doesn't open
-//	try again <file>        takes it, waits until file is there, and takes it again on the network that is there then
+//	try again <file>        takes it, asks for it over and over as ur does while the network changes, until file is there,
+//	                        and once more on the network that is there then. It sends without a pause meanwhile, and
+//	                        sees that nothing leaves beside the tunnel
 //	try speed               measures how fast packets go through
 //	try left                sees that nothing of a tunnel is on
 
@@ -733,13 +735,20 @@ func tryAgain(args []string) error {
 	if done, err := opened.set(true); err != nil || done.DefaultTraffic != tunhelper.DefaultOn {
 		return fmt.Errorf("the helper could not take the internet traffic: %+v, %v", done, err)
 	}
-	fmt.Println("holding")
 	if len(args) != 1 {
 		return errors.New("which file says that the network is back?")
 	}
+	allInside := opened.sends()
+	fmt.Println("holding")
 	for deadline := time.Now().Add(holdTimeout); ; time.Sleep(200 * time.Millisecond) {
 		if _, err := os.Stat(args[0]); err == nil {
 			break
+		}
+		// with no network too, the tunnel keeps the traffic
+		if done, err := opened.set(true); err != nil {
+			return err
+		} else if done.DefaultTraffic != tunhelper.DefaultOn {
+			return fmt.Errorf("while the network changed the helper let the internet traffic go: %s. Windows refused: %s", done.DefaultTraffic, done.Why())
 		}
 		if deadline.Before(time.Now()) {
 			return errors.New("the network wasn't back in time")
@@ -763,6 +772,9 @@ func tryAgain(args []string) error {
 		}
 	}
 	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
+	if err := allInside(); err != nil {
+		return err
+	}
 	if err := opened.end(); err != nil {
 		return err
 	}
@@ -771,6 +783,52 @@ func tryAgain(args []string) error {
 	}
 	say("the computer has its internet back")
 	return nil
+}
+
+// Sends to two hosts that nobody has, as any program may, about once a millisecond, and has each packet's own address say
+// which way it went. The answer ends that, and says whether all of them went into the tunnel. One that has no way at all
+// goes nowhere, which is no leak.
+func (self *tunnel) sends() func() error {
+	stop, ended := make(chan struct{}), make(chan struct{})
+	insideCount, besideCount := 0, 0
+	first, last := time.Time{}, time.Time{}
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+			for _, host := range []string{nobody, nobody6} {
+				conn, err := net.Dial("udp", net.JoinHostPort(host, "9"))
+				if err != nil {
+					continue
+				}
+				conn.Write([]byte("try"))
+				from := conn.LocalAddr().(*net.UDPAddr)
+				conn.Close()
+				// the adapter's own link-local address is the tunnel's as well
+				if from.IP.String() == own || from.IP.String() == own6 || from.Zone == self.name {
+					insideCount += 1
+					continue
+				}
+				besideCount += 1
+				if last = time.Now(); first.IsZero() {
+					first = last
+				}
+			}
+		}
+	}()
+	return func() error {
+		close(stop)
+		<-ended
+		if 0 < besideCount || insideCount == 0 {
+			return fmt.Errorf("%d packets went into the tunnel and %d beside it, the last %v after the first", insideCount, besideCount, last.Sub(first))
+		}
+		say(fmt.Sprintf("all %d packets that a program sent meanwhile went into the tunnel", insideCount))
+		return nil
+	}
 }
 
 // How many packets of the tunnel's MTU go through in a few seconds, each way.
