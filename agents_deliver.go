@@ -14,8 +14,10 @@
 //	person    the person's own message to an agent by its name, as the push's signer and sealed provenance show it and
 //	          never its from (agentsPlace.personsOwn), starts a turn of it where it is idle (owner decision 1477):
 //	          AgentDelivery.Person
-//	harness   a Harness's own runs hold a message until their next request, and only the person's own to them by name
-//	          starts one (agents_harness_inbox.go)
+//	prompt    what a run that the person started asks of their agent on another host with agent_prompt starts one too,
+//	          within the wake limits (owner decision 1717; agentsPlace.personsPrompt): AgentDelivery.Prompt
+//	harness   a Harness's own runs hold a message until their next request, and only these two to them by name start one
+//	          (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
 //	          answers every message of each thread its runs have not taken, by the thread and message ids the taken
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
@@ -69,9 +71,9 @@ type AgentInboxDelivery interface {
 // taken itself once a run's journal has it.
 type agentInboxHolder interface {
 	AgentInboxDelivery
-	// Whether message, the person's own or not, is not to be handed now: name's run holds it already, or all of its
-	// kind that it takes at once.
-	Holds(name AgentName, message *AgentMessageRead, person bool) bool
+	// Whether message, which may start a turn (the person's own, or a prompt for them) or not, is not to be handed now:
+	// name's run holds it already, or all of its kind that it takes at once.
+	Holds(name AgentName, message *AgentMessageRead, starts bool) bool
 }
 
 // One message for one agent.
@@ -83,6 +85,10 @@ type AgentDelivery struct {
 	// The person's own act, as this device verified it (agentsPlace.personsOwn): it starts a turn of an idle agent that
 	// it names.
 	Person bool
+	// A prompt that a run the person started sent this agent by its name, as this device verified it
+	// (agentsPlace.personsPrompt): it starts a turn of an idle agent too, within the wake limits, and is not the person's
+	// word.
+	Prompt bool
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
 	// What the run that queues the message takes or releases, nil outside a watch.
@@ -744,8 +750,12 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		if limited && !person {
 			continue
 		}
+		prompt := place.personsPrompt(message, func() Id {
+			_, repoId := self.client.personRepo(ctx, place, self.client.cardReader(ctx, place))
+			return repoId
+		})
 		holder, isHolder := self.args.Delivery.(agentInboxHolder)
-		if isHolder && holder.Holds(target.name, message, person) {
+		if isHolder && holder.Holds(target.name, message, person || prompt) {
 			self.hold(key, agentBusyWait(target.name))
 			continue
 		}
@@ -774,7 +784,7 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		}
 		receipt := self.handReceipt(key)
 		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
-			Taints: message.Trust.Taints(), receipt: receipt})
+			Prompt: prompt && wake, Taints: message.Trust.Taints(), receipt: receipt})
 		if err != nil {
 			receipt.release()
 			return err
@@ -810,6 +820,24 @@ func (self *agentsPlace) personsOwn(message *AgentMessageRead) bool {
 		return false
 	}
 	return message.Message.From.Person && self.attachedSender(message, true)
+}
+
+// Whether message is a prompt that a run the member's person started sent one agent of theirs on another host with
+// agent_prompt (CO-23, owner decision 1717, DESIGN-COMPUTE §7.10). It is held to what this device verified, as personsOwn
+// is: an untainted run of the member's on an untagged consented device signed the push, neither imported nor under limited
+// use. That a person started the run is said by reply_to, which names their me: only the core writes it, as it writes
+// agent_prompt's message for such a run (resolvePrompt), no tool, shell or hook takes one, and nothing else on a device
+// writes under inbox/ (agents_inbox_guard.go). me answers the repo of the person's me, zero for none.
+func (self *agentsPlace) personsPrompt(message *AgentMessageRead, me func() Id) bool {
+	sent := message.Message
+	if sent.Kind != AgentMessageKindMessage && sent.Kind != AgentMessageKindReply || sent.ToAll() || sent.From.Person {
+		return false
+	}
+	if sent.ReplyTo == nil || sent.ReplyTo.MemberId != self.memberId || sent.ReplyTo.RepoId == (Id{}) {
+		return false
+	}
+	return message.Trust != nil && message.Trust.Class == AgentMessageTrustMemberRun && self.attachedSender(message, false) &&
+		sent.ReplyTo.RepoId == me()
 }
 
 // What a reopened run asks of its inboxes.

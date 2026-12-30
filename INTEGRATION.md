@@ -23844,7 +23844,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
 | MAILDNS | 23 | 11 | 12 | 0 | 34 | 34 | 5 | 1 | 3 |
 | PICK | 18 | 10 | 8 | 0 | 19 | 19 | 2 | 0 | 1 |
-| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
+| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 32 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
 | IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
@@ -23862,7 +23862,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **630** | **30** | **51** |
+| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **631** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24487,7 +24487,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [TMPL-1](#tmpl-1) | P0 | hosted | `Gallery`, `Preview` (hosted) | — |
 | [TMPL-2](#tmpl-2) | P0 | default | `Install` (default) | — |
-| [TMPL-3](#tmpl-3) | P0 | default | — | — |
+| [TMPL-3](#tmpl-3) | P0 | default | `Broken` (default) | — |
 | [TMPL-4](#tmpl-4) | P0 | default | `Refusals` (default) | — |
 | [TMPL-5](#tmpl-5) | P0 | default | `Agent`, `Limit` (default) | — |
 | [TMPL-6](#tmpl-6) | P0 | default | `Notes` (default) | — |

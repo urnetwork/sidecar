@@ -76,7 +76,15 @@ func TestAgentPromptReachesAnEnclavesAgent(t *testing.T) {
 	if err != nil || len(thread.Messages) != 2 {
 		t.Fatalf("the prompts' thread: %+v, %v", thread, err)
 	}
+	place, err := env.laptop.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, message := range thread.Messages {
+		// the person started the bot's run, so it starts a turn of builder (agents_person_turn_test.go)
+		if !place.personsPrompt(message, func() Id { return env.me.InboxRepoId }) || place.personsPrompt(message, func() Id { return Id{} }) {
+			t.Errorf("message %d is no prompt for the person", i)
+		}
 		if to := message.Message.ReplyTo; to == nil || to.Name != env.me.Name || message.Message.To == nil || message.Message.To.Name != "builder" || message.Trust.Sender.Name != "bot" {
 			t.Errorf("message %d: %+v, trust %+v", i, message.Message, message.Trust)
 		}
