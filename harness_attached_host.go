@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -59,6 +60,9 @@ type AttachedHarnessHook struct {
 	Start        bool
 	End          bool
 	Idle         bool
+	// It came while the network was locked, so its run could not be read: it binds no session, and of a bound one it says
+	// how that session stands now (owner decision 1716).
+	Locked bool
 	// Authenticated on the original daemon peer, outside the host lock.
 	Codex *AttachedCodexDelivery
 	// Starts further sessions of the harness while this one is busy (§34.11),
@@ -108,6 +112,16 @@ type AttachedHarnessHost struct {
 	endedStop func() bool
 	// Those of the last vault the host published in, nil before the first.
 	settings *SkillSettings
+
+	// The keychain under the vault, nil where a test gives the vault itself.
+	keychain *attachedKeychain
+	// One waits for the keychain to open (awaitKeychain), and the polls of the open sessions stand still until publish can write.
+	awaiting bool
+	asleep   bool
+	// The last vault an event was judged by, which judges a bound session's while none can be opened.
+	last *attachedVault
+	// The sessions of the last offer written, less those that ended since. Read without stateLock.
+	offered atomic.Pointer[[]attachedOfferedSession]
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -172,7 +186,8 @@ func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
 		settings = DefaultHarnessSettings()
 	}
 	claims := &harnessSessionClaims{open: self.sessionClaimVault, clock: agents.clock, settings: settings}
-	return &AttachedHarnessHost{claims: claims, sessions: map[string]*attachedHostSession{}, clock: agents.clock, vault: self.attachedVault, open: agents.OpenRepo,
+	host := &AttachedHarnessHost{claims: claims, sessions: map[string]*attachedHostSession{}, clock: agents.clock, vault: self.attachedVault, open: agents.OpenRepo,
+		keychain: &attachedKeychain{closed: self.keychainClosed, awaitOpen: func(wait time.Duration) error { return self.awaitKeychainOpen(agents.clock, wait) }},
 		register: register, eligible: self.attachedGatewayClear, consent: func(ctx context.Context, binary string) error {
 			check, err := self.ComputeDisclosureCheck()
 			if err != nil {
@@ -182,7 +197,10 @@ func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
 				return errAttachedDisclosure
 			}
 			return nil
-		}}, nil
+		}}
+	// a host stands for as long as its Sidecar
+	self.offeredHarnesses.Add(host.offeredHarness)
+	return host, nil
 }
 
 // A verified event must be unambiguous even where two machines use the same
@@ -206,7 +224,8 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 		return errAttachedSession
 	}
-	if event.End || event.Version != "" && event.Version != relay.Version {
+	closed := self.keychainClosed()
+	if event.End || event.Version != "" && event.Version != relay.Version || closed && event.Start && previous != nil {
 		if previous == nil {
 			return errAttachedSession
 		}
@@ -217,16 +236,26 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if previous == nil && !event.Start && !(event.FirstCapture && event.RecordStart != nil && (relay.Binary == "grok" || relay.Binary == "codex" && event.Codex != nil)) {
 		return errAttachedSession
 	}
+	if closed && previous == nil {
+		return ErrSidecarStoreLocked
+	}
 	vault, err := self.vault()
-	if errors.Is(err, ErrAgentsRepoAbsent) && self.open != nil {
+	if errors.Is(err, ErrAgentsRepoAbsent) && self.open != nil && !closed {
 		// the first agent that this person has anywhere: its card needs the repo
 		if err = self.open(ctx); err == nil {
 			vault, err = self.vault()
 		}
 	}
+	// What an event says of a bound session holds without the vault too, so that the session is offered as it stands
+	// once there is one again.
+	unread := closed || errors.Is(err, ErrAgentsUnavailable)
+	if unread && previous != nil && !event.Start && self.last != nil {
+		vault, err = self.last, nil
+	}
 	if err != nil {
 		return err
 	}
+	self.last = vault
 	if previous != nil {
 		// Without the store's answer the event still changes the session here,
 		// and publish asks again before it offers that.
@@ -261,6 +290,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		hook.Codex = previous.hook.Codex
 		if hook.Starter == nil {
 			hook.Starter = previous.hook.Starter
+		}
+		if event.Locked {
+			hook.RecordStart = previous.hook.RecordStart
 		}
 		if previous.codex != nil {
 			temporary := previous.codex.leaving && previous.session.Path == "app-server"
@@ -313,12 +345,15 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		return errAttachedSession
 	}
 	// A policy refusal keeps the session, and publish refuses what waits on it.
+	// One that can't be read now, or a vault that can't, decides nothing: publish asks again.
 	if err := self.eligible(ctx, vault, relay); err != nil && !attachedPolicyRefusal(relay.Binary, err) {
 		if previous == nil {
 			return err
 		}
-		self.forget(event.Session)
-		return errors.Join(err, self.publish(ctx))
+		if !unread && !attachedPolicyUnread(err) && !self.closedSince(previous) {
+			self.forget(event.Session)
+			return errors.Join(err, self.publish(ctx))
+		}
 	}
 	var registration Id
 	installed := false
@@ -405,23 +440,38 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		self.stop()
 		self.stop = nil
 	}
+	if self.keychainClosed() {
+		self.awaitKeychain()
+		return ErrSidecarStoreLocked
+	}
 	vault, err := self.vault()
 	if err != nil {
+		self.noteOffered(nil)
+		if errors.Is(err, ErrAgentsUnavailable) && self.settings != nil && len(self.sessions) != 0 {
+			// the device has no store or no identity to read by for now, as while its store changes
+			self.asleep = true
+			self.publishIn(self.settings.WatchRetryWait)
+			return err
+		}
 		for key := range self.sessions {
 			self.forget(key)
 		}
 		return err
 	}
-	self.settings = vault.agents.settings
+	self.settings, self.last = vault.agents.settings, vault
 	// What the device offers is not its caller's, whose process may have gone:
 	// a session that ended is withdrawn by then too, and no other with it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
 	defer cancel()
 	sessions := []*attachedSession{}
+	offered := []attachedOfferedSession{}
 	var refused, unanswered error
 	for key, row := range self.sessions {
 		held, over := self.checkRegistration(ctx, vault, row)
 		over = over || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
+		if !held && !over && ctx.Err() == nil && row.claim != nil && !row.claim.lease.live() {
+			held, over = self.claimAgain(ctx, vault, row)
+		}
 		var cause error
 		if held && !over {
 			cause = self.eligible(ctx, vault, row.relay)
@@ -434,8 +484,9 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			self.forget(key)
 			continue
 		}
-		if !held {
-			// Nor does a store that did not answer for its claim.
+		if !held || attachedPolicyUnread(cause) || cause != nil && self.closedSince(row) {
+			// Nor does a store that did not answer for its claim, or for what
+			// the person's settings allow.
 			unanswered = errAttachedStale
 			break
 		}
@@ -446,6 +497,9 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			}
 		}
 		sessions = append(sessions, row.session)
+		if cause == nil {
+			offered = append(offered, attachedOfferedSession{session: key, relay: row.relay})
+		}
 	}
 	slices.SortFunc(sessions, func(a *attachedSession, b *attachedSession) int { return strings.Compare(a.Session, b.Session) })
 	device := agentCardIdText(vault.place.sidecarId)
@@ -457,20 +511,36 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	if err = errors.Join(ctx.Err(), unanswered); err == nil {
 		err = vault.publish(ctx, device, sessions)
 	}
+	if err == nil {
+		self.noteOffered(offered)
+	}
 	if len(sessions) > 0 || err != nil {
 		wait := vault.agents.settings.Attached.OfferRefresh
 		if err != nil {
 			wait = vault.agents.settings.WatchRetryWait
 		}
-		if wait > 0 {
-			next := self.clock.Now().Add(wait)
-			self.next = next
-			self.stop = self.clock.AfterFunc(wait, func() {
-				self.refreshModels(next)
-			})
-		}
+		self.publishIn(wait)
+	}
+	if self.asleep {
+		self.asleep = false
+		self.arm()
 	}
 	return errors.Join(refused, err)
+}
+
+// Has the next publication come after wait, in place of any other that was due, or where wait is zero leaves that.
+func (self *AttachedHarnessHost) publishIn(wait time.Duration) {
+	if wait <= 0 {
+		return
+	}
+	if self.stop != nil {
+		self.stop()
+	}
+	next := self.clock.Now().Add(wait)
+	self.next = next
+	self.stop = self.clock.AfterFunc(wait, func() {
+		self.refreshModels(next)
+	})
 }
 
 // Exactly the facts §7.12 keeps in a session's vault-only context entry.

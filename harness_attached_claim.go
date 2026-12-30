@@ -51,6 +51,9 @@ type attachedSessionClaim struct {
 	client       string
 	version      string
 	agent        string
+	// How often the keychain had closed as the claim was taken, or was last found standing (closedSince). Under the
+	// host's lock.
+	lockCount uint64
 }
 
 // Also used by the renewal goroutine, which cannot take the host lock:
@@ -66,6 +69,11 @@ func (self *attachedSessionClaim) matches(vault *attachedVault, relay *AttachedH
 // Acquire before advertising or registering a new task destination. A
 // detached fixture without any member vault has no shared EVS namespace.
 func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, session string, registration Id) (*attachedSessionClaim, error) {
+	return self.takeClaim(ctx, vault, relay, session, registration, sessionClaimStart{})
+}
+
+// claimSession's work, asked for as how says.
+func (self *AttachedHarnessHost) takeClaim(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, session string, registration Id, how sessionClaimStart) (*attachedSessionClaim, error) {
 	if vault == nil || vault.agents == nil || ctx.Err() != nil || self.eligible == nil {
 		return nil, ErrSessionClaimUnavailable
 	}
@@ -85,6 +93,7 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 		relay: relay, registration: registration, network: relay.NetworkId, vault: vault.vaultId,
 		member: vault.place.memberId, device: vault.place.sidecarId, process: relay.Process,
 		session: session, harness: relay.Binary, client: relay.Client, version: relay.Version, agent: relay.Agent,
+		lockCount: self.lockCount(),
 	}
 	if !claim.matches(vault, relay) {
 		return nil, ErrSessionClaimUnavailable
@@ -107,12 +116,13 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 	// The lease only names the device that speaks for this open session, so
 	// it outlives a policy that refuses the session new tasks: that device
 	// must answer what waits, and take tasks again once the policy allows it.
-	// Each task still needs the full gate (holdsSession).
+	// Each task still needs the full gate (holdsSession). Nor does it end where
+	// the person's settings give no answer for a moment.
 	bound.attached = func(ctx context.Context) bool {
 		err := currentGate(ctx)
-		return err == nil || attachedPolicyRefusal(claim.harness, err)
+		return err == nil || attachedPolicyRefusal(claim.harness, err) || attachedPolicyUnread(err)
 	}
-	lease, err := self.claims.acquireIn(ctx, id, &bound)
+	lease, err := self.claims.acquireLease(ctx, id, &bound, how)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +147,8 @@ func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *at
 // known where the check ended with its caller, at a hook's deadline or a
 // closing pipe, or the store did not answer for the claim: that proves nothing
 // about the session, whose lease goes on until its renewals or its term end it.
+// Nor is it known while the keychain is closed, or of a lease that ended with
+// it, until publish has asked for the claim again (claimAgain).
 func (self *AttachedHarnessHost) checkRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) (held bool, over bool) {
 	if ctx.Err() != nil {
 		return false, false
@@ -146,6 +158,9 @@ func (self *AttachedHarnessHost) checkRegistration(ctx context.Context, vault *a
 	}
 	claim := row.claim
 	if claim == nil {
+		if self.keychainClosed() {
+			return false, false
+		}
 		held = self.claims == nil && vault.vaultId == (Id{})
 		return held, !held
 	}
@@ -153,8 +168,14 @@ func (self *AttachedHarnessHost) checkRegistration(ctx context.Context, vault *a
 		row.session.Harness != claim.harness || row.session.Version != claim.version || !claim.matches(vault, row.relay) {
 		return false, true
 	}
-	held = claim.lease.verify(ctx)
-	return held, !held && ctx.Err() == nil && !claim.lease.live()
+	if self.keychainClosed() {
+		return false, false
+	}
+	count := self.lockCount()
+	if held = claim.lease.verify(ctx); held {
+		claim.lockCount = count
+	}
+	return held, !held && ctx.Err() == nil && !claim.lease.live() && !self.closedSince(row)
 }
 
 // Whether this device was the last to hold the session. Unlike a lease's own
@@ -195,7 +216,9 @@ func (self *AttachedHarnessHost) watchClaim(claim *attachedSessionClaim) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if row := self.sessions[claim.session]; row != nil && row.claim == claim {
-			self.forget(claim.session)
+			if !self.closedSince(row) {
+				self.forget(claim.session)
+			}
 			self.publish(context.Background())
 		}
 	})

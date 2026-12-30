@@ -99,6 +99,8 @@ type HookEvent struct {
 	fileReply  *HookFileReply
 	// Only the local ingest can produce this binding, after a verified hook.
 	attached *attachedRecordTarget
+	// The network was locked as the event came, or by the time it was noted for its session: its run took nothing of it.
+	locked bool
 	// The hook's own reply takes something of the capture's, so it waits for it (hook_follow.go).
 	answerNeedsCapture bool
 	// Notes the event for the harness's attached session, once it is captured.
@@ -505,6 +507,9 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	takesTask := params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar
 	event.answerNeedsCapture = takesTask
 	event.noteAttached = func(ctx context.Context) {
+		if event.attached == nil && network.Status().State == sidecar.SidecarStateLocked {
+			event.locked = true
+		}
 		if reply != nil && 0 < len(reply.Saves) {
 			if _, err := self.floorAtHook(ctx, hello, network, networkId, caller); err != nil {
 				// under TEE only or a Team's floor a hook brings work in and hands nothing out (DESIGN-COMPUTE §47.6): the
@@ -526,7 +531,7 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 			attachedWait = self.settings.Ingest.HookTaskTimeout
 		}
 		var ended sidecar.AgentThreadId
-		if params.Attached == nil && HookTakesTask(event) {
+		if params.Attached == nil && HookTakesTask(event) || event.locked && (HookTakesTask(event) || event.StopError != "") {
 			// read before the session is noted idle, when its next task may start
 			ended = self.runningTask(hello, networkId, caller, event.SessionId)
 		}

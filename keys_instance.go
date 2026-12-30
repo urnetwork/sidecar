@@ -180,6 +180,8 @@ type SidecarInstance struct {
 	autoLocked atomic.Bool
 	// The person closed the keychain: only an unlock of theirs opens it.
 	personLocked atomic.Bool
+	// How often it closed while it was open, counted before anything of it is dropped.
+	lockCount atomic.Uint64
 	// How the key store last refused, SidecarKeyStoreLocked or SidecarKeyStoreFailed, and when, since startedAt;
 	// SidecarKeyStoreOk where it was read, or where somebody has opened or locked the instance since.
 	storeRefusal              *MonitorValue[SidecarKeyStoreStatus]
@@ -873,7 +875,8 @@ func (self *SidecarInstance) removeTreeWithLock(prefix string) error {
 type SidecarAutoLockRule struct {
 	// When the last request on a local socket came or was answered, now while one is being answered.
 	LastRequest func() time.Time
-	// Whether the daemon is busy (§5.8), which keeps the keychain open. Asked with no lock of the instance's held.
+	// Whether the daemon is busy (§5.8) or offers an open session of a harness (owner decision 1716), which keeps the
+	// keychain open. Asked with no lock of the instance's held.
 	Busy func() bool
 }
 
@@ -1046,6 +1049,9 @@ func (self *SidecarInstance) Lock() {
 
 // See Lock. Answers the networks it closed, with every log cut that would be where isEnd says the instance closes.
 func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
+	if self.state.Value() == SidecarInstanceOpen {
+		self.lockCount.Add(1)
+	}
 	var keychains []*keychain
 	func() {
 		self.stateLock.Lock()
