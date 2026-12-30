@@ -1,6 +1,6 @@
 # Fact sheet: the connect/SDK IP data path as the substrate for "IP Address and Port Forward (bridge)"
 
-Scope: the bridge section of the plan (sidecar/PLAN.md:113-119): subnets associated with a client, destination ip:port remapping when IP-providing for the same network, and rules stored on the server and pushed to clients in real time. Code was read at connect `49f285f1` and sdk `eb552288` (HEAD, 2026-11-03). Paths are relative to /Users/brien/urnetwork. Where a comment and the code disagree, the code is treated as correct.
+Scope: the bridge section of the plan (sidecar/PLAN.md:113-119): subnets associated with a client, destination ip:port remapping when IP-providing for the same network, and rules stored on the server and pushed to clients in real time. Code was read at connect `49f285f1` and sdk `eb552288` (HEAD, 2026-11-03). Paths are relative to urnetwork. Where a comment and the code disagree, the code is treated as correct.
 
 ## 1. Summary
 

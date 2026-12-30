@@ -2,7 +2,7 @@
 
 Research input for the design writers, 2026-11-03. Topic: what recURd and the consumer Burner product require of the sidecar infrastructure, traced to sources. Nothing described here is built.
 
-Citations are `repo/path:LINE`, relative to `/Users/brien/urnetwork`. Short names: `PLAN` = `sidecar/PLAN.md`; `R` = `sidecar/mocks/recurd-app.html`; `M` = `sidecar/mocks/urnetwork-mobile.html`; `T` = `sidecar/mocks/team-management.html`; `UI` = `cli/UI.md`; `P5` = `sidecar/pitch5.html`; `FB` = `sidecar/FEEDBACK-SYSTEM.md`; `M2` = `sidecar/market2.md`; `TS` = `sidecar/reports/Tailscale tailnet onboarding and access.md`; `REC` = `sidecar/reports/Agent work record gaps and features.md`; `EXT` = `connect/EXTENDERUPDATE.md`. Line numbers in the HTML files are source lines. "inference:" marks my reasoning. Where a design note and the code disagree, the code wins, and the text says so.
+Citations are `repo/path:LINE`, relative to `urnetwork`. Short names: `PLAN` = `sidecar/PLAN.md`; `R` = `sidecar/mocks/recurd-app.html`; `M` = `sidecar/mocks/urnetwork-mobile.html`; `T` = `sidecar/mocks/team-management.html`; `UI` = `cli/UI.md`; `P5` = `sidecar/pitch5.html`; `FB` = `sidecar/FEEDBACK-SYSTEM.md`; `M2` = `sidecar/market2.md`; `TS` = `sidecar/reports/Tailscale tailnet onboarding and access.md`; `REC` = `sidecar/reports/Agent work record gaps and features.md`; `EXT` = `connect/EXTENDERUPDATE.md`. Line numbers in the HTML files are source lines. "inference:" marks my reasoning. Where a design note and the code disagree, the code wins, and the text says so.
 
 ## 1. Summary
 

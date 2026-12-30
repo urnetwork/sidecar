@@ -225,7 +225,7 @@ Volume is about 8.3B tokens/day (estimate for 2026-11-22), with 84.6% of it on Q
 
 ### Inferences
 - **"TEE yes, E2EE no."** OpenRouter-routed Chutes traffic runs on Chutes' TEE chutes, so miners cannot read it per Chutes' design. But it crosses OpenRouter and Chutes' API gateway in plaintext. It is also exposed to the open TEE issues recorded in the earlier notes: unmeasured serving code (chutes#75) and a prompt cache shared across accounts (chutes#78).
-- **The route fails URnetwork's own TEE rule.** R-PROV-3 requires that "For a TEE label, no hop outside the TEE, the provider's own gateway included, sees plaintext". Chutes' OpenRouter route breaks that at two hops. — [DESIGN-COMPUTE.md R-PROV-3](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
+- **The route fails URnetwork's own TEE rule.** R-PROV-3 requires that "For a TEE label, no hop outside the TEE, the provider's own gateway included, sees plaintext". Chutes' OpenRouter route breaks that at two hops. — [DESIGN-COMPUTE.md R-PROV-3](<../../DESIGN-COMPUTE.md>)
 - **Why `retainsPrompts: true`, probably.** The label most plausibly reflects the privacy-policy exceptions that apply to non-E2EE traffic: transient buffers of up to 24 h and abuse investigations. Without ZDR, Chutes gets no traffic from users who set `zdr: true` or ZDR-only privacy settings.
 - **OpenRouter may now be about half of Chutes' LLM traffic.** 8.3B ÷ 17.7B ≈ 47% in November 2026, against the claimed 20–25% in May. The two methods differ, so treat the ratio as indicative only.
 - **No room to undercut.** Chutes' OpenRouter prices are its own list prices. A reseller of the same Chutes TEE models could not undercut Chutes' own listing.
@@ -337,9 +337,9 @@ Demand is now highly salient. Dragos' canary research (2026-11-19) found prompt 
   - NEAR: "When you need confidentiality, skip the router." — [NEAR blog](https://near.ai/blog/near-ai-cloud-on-openrouter)
 
 **URnetwork's own design rules (repo, read 2026-11-24)**
-- DESIGN.md §0: "A server component that would see plaintext content is a design error and is never offered as an option." — [DESIGN.md](</Users/brien/urnetwork/sidecar/DESIGN.md>)
-- DESIGN-COMPUTE.md applies it to a relay: "A relay URnetwork ran inside a TEE would still be one". — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
-- R-PROV-3: "For a TEE label, no hop outside the TEE, the provider's own gateway included, sees plaintext; for any label, no URnetwork server does". — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
+- DESIGN.md §0: "A server component that would see plaintext content is a design error and is never offered as an option." — [DESIGN.md](<../../DESIGN.md>)
+- DESIGN-COMPUTE.md applies it to a relay: "A relay URnetwork ran inside a TEE would still be one". — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
+- R-PROV-3: "For a TEE label, no hop outside the TEE, the provider's own gateway included, sees plaintext; for any label, no URnetwork server does". — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
 
 ### Inferences
 - **The ceiling on OpenRouter.** OpenRouter terminates the user's TLS and forwards OpenAI-format JSON to the provider's `baseUrl`, so OpenRouter always sees plaintext. Its docs offer no end-to-end path and NEAR confirms the gateway hop. "Most private on OpenRouter" therefore means "most private after OpenRouter". No listing can match URnetwork's own device-direct E2EE path to Chutes, so an OpenRouter listing would be a funnel, not the flagship.
@@ -489,7 +489,7 @@ The precedents show three things:
   - `api.targon.com/v1/*` returns 410 Gone.
   - The Targon inference hub repo was deleted by 2026-05-25, and the subnet is now a GPU/CVM rental auction.
 
-  — [pydantic-ai issue #8885](https://github.com/pydantic/pydantic-ai/issues/8885); [targon_sn4.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/targon_sn4.md>); [DevProof Targon report](https://github.com/amiller/devproof-audits-guide/blob/main/case-studies/targon-confidential-compute/DEVPROOF-REPORT.md)
+  — [pydantic-ai issue #8885](https://github.com/pydantic/pydantic-ai/issues/8885); [targon_sn4.md](<../../research_notes/Bittensor TEE inference and enclaves/targon_sn4.md>); [DevProof Targon report](https://github.com/amiller/devproof-audits-guide/blob/main/case-studies/targon-confidential-compute/DEVPROOF-REPORT.md)
 - **An unverified May 2026 claim:** "Targon and Nineteen" were "operational on OpenRouter", and SN28 gm was the core of a "confidential routing" integration. No mechanism is given. Its source is CryptoBriefing. — [KuCoin (2026-05-30)](https://www.kucoin.com/news/flash/bittensor-integrates-confidential-routing-layer-with-openrouter-processes-up-to-120-billion-tokens-daily)
 - **Chutes' OpenRouter arc:**
   - **[earlier notes]** OpenRouter peak of about 42B tokens/day on 2026-02-07. — [Own Your Mind](https://ownyourmind.ai/tokenomics/chutes-bittensor-revenue-machine/)
@@ -512,7 +512,7 @@ The precedents show three things:
 
   — [routers.vantage.sh/providers](https://routers.vantage.sh/providers); [ZDR API](https://openrouter.ai/api/v1/endpoints/zdr)
 - **Routing penalties.** OpenRouter gives no traffic to providers whose errors or 429s are far worse than peers'. **[earlier notes]** Chutes' GLM-5.2-TEE was rate-limiting 52% of requests in the last hour of a 2026-11-23 snapshot. — [provider routing docs](https://openrouter.ai/docs/guides/routing/provider-selection.md); [api.chutes.ai/chutes/utilization](https://api.chutes.ai/chutes/utilization)
-- **Design context.** DESIGN-COMPUTE.md Q-PROV-5 decided that the catalog does not take OpenRouter as an *upstream* at launch (owner-confirmed, CO-42). Listing URnetwork *on* OpenRouter is the reverse direction and is not covered there. — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
+- **Design context.** DESIGN-COMPUTE.md Q-PROV-5 decided that the catalog does not take OpenRouter as an *upstream* at launch (owner-confirmed, CO-42). Listing URnetwork *on* OpenRouter is the reverse direction and is not covered there. — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
 
 ### Inferences
 - **engy and SayGM face no evident bar.** Both run OpenAI-compatible, streaming APIs and could apply as providers themselves, subject to the backlog and "fill gaps" test.

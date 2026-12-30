@@ -431,9 +431,14 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
 			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run "+self.command("keychain recover")+" with your recovery code, or "+
 				self.command("keychain start-over")+" without it."))
-		case network.State == "unenrolled" && 0 < len(network.KeptDevices):
+		case network.State == "unenrolled" && (network.StartedOver || 0 < len(network.KeptDevices)):
+			back := ""
+			if 0 < len(network.KeptDevices) {
+				// where the old device's keys are gone from the disk, nothing brings it back
+				back = ", or " + self.command("keychain start-over --undo") + " to bring the old device back"
+			}
 			findings = append(findings, urDoctorFailure("This computer started over in network "+network.NetworkId.String()+" and isn't in it yet. Run "+
-				self.command("login --network="+network.NetworkId.String())+", or "+self.command("keychain start-over --undo")+" to bring the old device back."))
+				self.command("login --network="+network.NetworkId.String())+back+"."))
 		case network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":

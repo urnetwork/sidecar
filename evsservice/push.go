@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -586,6 +588,9 @@ func (self *pushAttempt) busy() *pushOutcome {
 // 503 {push_id, outcome: unknown} once a step 7 may have been issued, else a plain 503: nothing this attempt wrote
 // can commit it.
 func (self *pushAttempt) unavailable() *pushOutcome {
+	if self.issued {
+		self.logUnsettled()
+	}
 	reply := &protocol.EvsRefusalReply{PushId: self.pushId.Bytes(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}
 	if self.issued {
 		reply.Outcome = protocol.EvsPushOutcome_EVS_PUSH_OUTCOME_UNKNOWN
@@ -596,6 +601,7 @@ func (self *pushAttempt) unavailable() *pushOutcome {
 // 503 {push_id, outcome: unknown}, whatever was issued: a fence ended the attempt, or the store did not answer a
 // write.
 func (self *pushAttempt) unknown() *pushOutcome {
+	self.logUnsettled()
 	return refusedOutcome(&protocol.EvsRefusalReply{
 		PushId:  self.pushId.Bytes(),
 		Code:    protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE,
@@ -709,4 +715,11 @@ func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
 		return refusal
 	}
 	return nil
+}
+
+// Names the step that left a push's outcome unknown. A client sends such a push again for as long as it is answered
+// so, and no alarm counts it.
+func (self *pushAttempt) logUnsettled() {
+	_, file, line, _ := runtime.Caller(2)
+	self.engine.log.Infof("[evs] push unsettled at %s:%d: repo %s ref %s", filepath.Base(file), line, sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId))
 }

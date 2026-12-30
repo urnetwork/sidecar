@@ -93,7 +93,7 @@ REPORTDATA binds `SHA-512(gateway_pubkey ‖ base64-decoded nonce)`. The nonce i
   - The PCK Platform CA CRL and the root CRL both have valid signatures and are current. The leaf, the Platform CA and the TCB signer are not revoked.
 
   — [Intel PCS TCB Info](https://api.trustedservices.intel.com/tdx/certification/v4/tcb?fmspc=20a06f000000); [Intel PCS QE Identity](https://api.trustedservices.intel.com/tdx/certification/v4/qe/identity); [Intel PCK CRL (platform)](https://api.trustedservices.intel.com/sgx/certification/v4/pckcrl?ca=platform&encoding=pem); [Intel root CRL](https://certificates.trustedservices.intel.com/IntelSGXRootCA.der)
-- Collateral anomaly [live]: `certificates.trustedservices.intel.com/IntelSGXRootCA.der` now serves a 294-byte **CRL**, not the certificate. The CRL is issued by Intel SGX Root CA, with thisUpdate 2026-02-26, nextUpdate 2027-02-26 and Last-Modified 2026-09-30. The root certificate is at `Intel_SGX_Provisioning_Certification_RootCA.pem`. The earlier notes called the `.der` URL the "Root CA cert". — [IntelSGXRootCA.der](https://certificates.trustedservices.intel.com/IntelSGXRootCA.der); earlier: [tee_attestation_verification.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
+- Collateral anomaly [live]: `certificates.trustedservices.intel.com/IntelSGXRootCA.der` now serves a 294-byte **CRL**, not the certificate. The CRL is issued by Intel SGX Root CA, with thisUpdate 2026-02-26, nextUpdate 2027-02-26 and Last-Modified 2026-09-30. The root certificate is at `Intel_SGX_Provisioning_Certification_RootCA.pem`. The earlier notes called the `.der` URL the "Root CA cert". — [IntelSGXRootCA.der](https://certificates.trustedservices.intel.com/IntelSGXRootCA.der); earlier: [tee_attestation_verification.md](<../../research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
 - Event log: 30 events, 13 for RTMR0, 5 for RTMR1, 2 for RTMR2 and 10 for RTMR3.
   - Boot events carry digests but empty `event` and `event_payload`.
   - The RTMR3 events carry names and payloads but empty digests: `system-preparing`, `app-id`, `compose-hash`, `instance-id`, `boot-mr-done`, `mr-kms` (`beb00fed…f48c`), `os-image-hash`, `key-provider`, `storage-fs` (`zfs`) and `system-ready`.
@@ -148,7 +148,7 @@ REPORTDATA binds `SHA-512(gateway_pubkey ‖ base64-decoded nonce)`. The nonce i
   - `gw-mainnet-1` answered at 17:05 UTC (earlier notes) and in all 6 successful calls here.
   - The panel read "gw-mainnet-1 … Last verified 23/11/2026, 18:09:41 UTC".
 
-  — [other_subnets_survey.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>); [all_inference_providers.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>); [saygm.com](https://saygm.com/)
+  — [other_subnets_survey.md](<../../research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>); [all_inference_providers.md](<../../research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>); [saygm.com](https://saygm.com/)
 
 ### Inferences
 - **What a device can establish for the gateway hop today, all locally:**
@@ -248,7 +248,7 @@ So plaintext exists in three TEEs. The model TEE is verified by the *miner's* op
 **Catalog and routing as a client sees it**
 - [live] `/v1/models` lists 67 models, 11 of them confidential (`tier: confidential`, `confidential: true`): `deepseek-v3.2-tee`, `deepseek-v4-flash-0731-tee`, `gemma-4-31b-turbo-tee`, `glm-5.1-tee`, `glm-5.2-tee`, `glm-5.3-flash-tee`, `kimi-k2.6-tee`, `kimi-k3-tee`, `qwen3.5-397b-a17b-tee`, `qwen3.6-27b-tee` and `qwen3.8-27b-tee`. Their `gateway_provider` values are `deepseek`, `google`, `zai`, `moonshot` and `qwen`, i.e. the model makers. — [api.saygm.com/v1/models](https://api.saygm.com/v1/models)
 - SayGM says "The `gateway_provider` field names the upstream service that receives the request when the route leaves the gateway", and "The `confidential` field is true only when inference runs in a TEE." — [saygm.com/privacy](https://saygm.com/privacy); [SayGM docs: privacy model](https://docs.saygm.com/security/privacy/)
-- Buyers can restrict providers with `X-GM-Providers`; names include `kubetee`, `chutes`, `near` and `deepinfra`. Messages responses carry `x-gm-model-served` (`provider:model`). — [SayGM docs: routing](https://docs.saygm.com/api/routing/); [SayGM docs: Anthropic](https://docs.saygm.com/api/anthropic/) (via [all_inference_providers.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>))
+- Buyers can restrict providers with `X-GM-Providers`; names include `kubetee`, `chutes`, `near` and `deepinfra`. Messages responses carry `x-gm-model-served` (`provider:model`). — [SayGM docs: routing](https://docs.saygm.com/api/routing/); [SayGM docs: Anthropic](https://docs.saygm.com/api/anthropic/) (via [all_inference_providers.md](<../../research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>))
 - [live] The OpenAPI's paths are `/chat/completions`, `/responses`, `/credits`, `/messages`, `/v1beta/models/{modelAndAction}`, `/models`, `/models/{model}`, `/images/generations`, `/videos…`, `/messages/count_tokens`, `/guard/preview` and `/attestation/info`. The words "evidence" and "signature" appear nowhere in it. — [SayGM OpenAPI](https://saygm.com/openapi.json)
 
 **Hop 1: the gateway**
@@ -300,7 +300,7 @@ So plaintext exists in three TEEs. The model TEE is verified by the *miner's* op
   - The miner strips `x-kubetee-*` and `x-litellm-*` response headers.
 
   — [gm-miner docs/sourcing.md](https://github.com/taostat/gm-miner/blob/main/docs/sourcing.md); [kubetee_verify/mod.rs](https://github.com/taostat/gm-miner/blob/main/attestd/src/kubetee_verify/mod.rs); [kubetee_verify/evidence.rs](https://github.com/taostat/gm-miner/blob/main/attestd/src/kubetee_verify/evidence.rs)
-- KubeTEE's own plaintext path is "Traefik TLS passthrough into an in-guest terminator, then attestation-gated TLS to model backends". — [KubeTEE README](https://github.com/KubeTEE-AI/kubetee-subnet) (via [other_subnets_survey.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>))
+- KubeTEE's own plaintext path is "Traefik TLS passthrough into an in-guest terminator, then attestation-gated TLS to model backends". — [KubeTEE README](https://github.com/KubeTEE-AI/kubetee-subnet) (via [other_subnets_survey.md](<../../research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>))
 - **NEAR:** "A new TLS connection receives nonce-bound evidence, and the verifier validates its Intel TDX quote, exact model id, live TLS public-key fingerprint, and compose measurement binding. A positive NVIDIA NRAS verdict is required". Connections are reused for 10 minutes or 100 requests. — [gm-miner docs/sourcing.md](https://github.com/taostat/gm-miner/blob/main/docs/sourcing.md)
 
 **Who else checks**
@@ -345,7 +345,7 @@ No. Every request is TLS to the gateway, which decrypts it. The only E2E encrypt
   - "so inference itself runs sealed and the prompt stays inside the enclave end-to-end". — [saygm.com/llms.txt](https://saygm.com/llms.txt)
 - The miner, not the client, does E2E to Chutes: "Each request is then encrypted end to end to an admitted instance's key and sent through Chutes' encrypted invocation endpoint". — [gm-miner docs/sourcing.md](https://github.com/taostat/gm-miner/blob/main/docs/sourcing.md)
 - On a "lower-level attestation verification interface": "still being prepared for general buyer use". — [SayGM docs: TEE attestation](https://docs.saygm.com/security/attestation/)
-- June 2026 roadmap items were "Attested Logs", BYOK, Teams and "Pay with Alpha"; there was no client E2E. — [TAO Daily, 2026-06-13](https://taodaily.io/gm-wants-to-be-bittensors-private-door-to-every-frontier-model/) (via [other_subnets_survey.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>))
+- June 2026 roadmap items were "Attested Logs", BYOK, Teams and "Pay with Alpha"; there was no client E2E. — [TAO Daily, 2026-06-13](https://taodaily.io/gm-wants-to-be-bittensors-private-door-to-every-frontier-model/) (via [other_subnets_survey.md](<../../research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>))
 
 ### Inferences
 - The building blocks for an E2E pass-through already exist in SayGM's open miner code: Chutes evidence admission plus an ML-KEM-768 client. A pass-through would move that code to the device (URnetwork's sidecar), with the gateway and miner forwarding ciphertext and the chute and instance headers. See §6.
@@ -368,21 +368,21 @@ Only Intel and the gateway's measurements are checkable by the device today.
 
 ### Cited Findings
 - **SayGM (T34 Corporation FZCO):**
-  - The operator is "T34 Corporation FZCO, Dubai World Trade Centre Authority trade licence L-3102", under UAE law with Dubai courts. — [SayGM terms](https://saygm.com/terms) (via [all_inference_providers.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>))
+  - The operator is "T34 Corporation FZCO, Dubai World Trade Centre Authority trade licence L-3102", under UAE law with Dubai courts. — [SayGM terms](https://saygm.com/terms) (via [all_inference_providers.md](<../../research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>))
   - The gateway and registry code is private (§2).
   - The registry holds every miner's node secret ("registers it with the registry"). — [gm-miner dstack/docker-compose.yaml](https://github.com/taostat/gm-miner/blob/main/dstack/docker-compose.yaml)
   - "The gm-operated epoch-finalizer is the single source of truth for per-record cost derivation". — [gm-validator README](https://github.com/taostat/gm-validator)
   - [live] `saygm.com`, `account.saygm.com`, `registry.saygm.com` and `docs.saygm.com` resolve to Cloudflare addresses (104.21.2.20, 172.67.128.151) with no CAA. Only `api.saygm.com` is TEE-terminated. — [Google DoH: account.saygm.com](https://dns.google/resolve?name=account.saygm.com&type=A)
 - **Miners:**
   - Each runs its own Phala Cloud account and CVM, holds upstream API keys inside it, and chooses which upstream (Chutes, KubeTEE, NEAR) its worker serves. "A single worker can serve only one route per model." — [gm-miner README](https://github.com/taostat/gm-miner)
-  - Miners use their own Chutes keys. Chutes' terms bar handing keys to end users (§3.3) and require a written agreement for standalone resale (§9.3). — [chutes_sn64.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>)
+  - Miners use their own Chutes keys. Chutes' terms bar handing keys to end users (§3.3) and require a written agreement for standalone resale (§9.3). — [chutes_sn64.md](<../../research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>)
 - **Phala:**
   - The gateway CVM runs on Phala Cloud `prod9` (CNAME `_.dstack-pha1-prod9.phala.network`). Its RTMR3 names a KMS key provider (`{"name":"kms",…}`). Miner CVMs use "the registry's default Phala KMS contract". — [api.saygm.com/attestation/info](https://api.saygm.com/attestation/info); [gm-miner README](https://github.com/taostat/gm-miner)
   - dstack's KMS derives app keys, including the gateway and miner identity keys ("derived from a dstack-KMS sealed key"). — [attestd/src/keypair.rs](https://github.com/taostat/gm-miner/blob/main/attestd/src/keypair.rs)
-  - Phala is a Proof of Cloud Alliance member, and TEE.fail showed forged dstack attestation by a malicious provider with physical access. — [tee_attestation_verification.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
-- **Chutes:** "AP for inference … the tenant image and serving code are Chutes' and unmeasured (RTMR3 = 0), and Chutes' platform releases the disk key". — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
-- **KubeTEE:** "KubeTEE AI LTD", two contributors, owner-run control plane; the miner's verifier pins no measurements (§3). — [other_subnets_survey.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>); [kubetee_verify/mod.rs](https://github.com/taostat/gm-miner/blob/main/attestd/src/kubetee_verify/mod.rs)
-- **NEAR AI:** an SGLang RCE was reported 2026-11-09, and "an 18-agent legacy deployment outside the TEE" was found. — [CSA research note](https://labs.cloudsecurityalliance.org/research/csa-research-note-confidential-ai-inference-tee-limits-20261/) (via [tee_attestation_verification.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>))
+  - Phala is a Proof of Cloud Alliance member, and TEE.fail showed forged dstack attestation by a malicious provider with physical access. — [tee_attestation_verification.md](<../../research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
+- **Chutes:** "AP for inference … the tenant image and serving code are Chutes' and unmeasured (RTMR3 = 0), and Chutes' platform releases the disk key". — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
+- **KubeTEE:** "KubeTEE AI LTD", two contributors, owner-run control plane; the miner's verifier pins no measurements (§3). — [other_subnets_survey.md](<../../research_notes/Bittensor TEE inference and enclaves/other_subnets_survey.md>); [kubetee_verify/mod.rs](https://github.com/taostat/gm-miner/blob/main/attestd/src/kubetee_verify/mod.rs)
+- **NEAR AI:** an SGLang RCE was reported 2026-11-09, and "an 18-agent legacy deployment outside the TEE" was found. — [CSA research note](https://labs.cloudsecurityalliance.org/research/csa-research-note-confidential-ai-inference-tee-limits-20261/) (via [tee_attestation_verification.md](<../../research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>))
 - **Let's Encrypt and the DNS operator:** the TLS-to-TEE binding holds "while these [CAA] records are in place". — [dstack-ingress README](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress)
 
 ### Inferences
@@ -415,15 +415,15 @@ The shortest route to **AP** is an E2E pass-through: the device verifies Chutes'
   - E3 End to end: "the key the device encrypts to is generated inside the TEE and bound in the quote's report data; the provider's gateway, validators and load balancers carry ciphertext".
   - E4 Measurements: "the provider publishes the measurements its images produce … with enough of the build to review".
 
-  — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
-- What would move Chutes itself to A1: "the chute's image digest and serving code bound into the evidence (its issue #75 …), single-tenant VMs or a per-tenant key, and a disk key released by measurement". — [DESIGN-COMPUTE.md](</Users/brien/urnetwork/sidecar/DESIGN-COMPUTE.md>)
+  — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
+- What would move Chutes itself to A1: "the chute's image digest and serving code bound into the evidence (its issue #75 …), single-tenant VMs or a per-tenant key, and a disk key released by measurement". — [DESIGN-COMPUTE.md](<../../DESIGN-COMPUTE.md>)
 - Chutes' E2E interface:
   - `GET /chutes/{id}/evidence?nonce=` works anonymously. `/e2e/instances/{chute_id}` needs an API key and returns instance keys and single-use nonces. `POST /e2e/invoke` takes `X-Chute-Id`, `X-Instance-Id` and `X-E2E-Nonce`; there is also an `X-E2EE-Usage-Passthrough` header.
   - The binding is `REPORTDATA[0:32] = SHA256(nonce_hex ‖ e2e_pubkey_b64)`.
   - Relaying evidence without the instance keys leaves the client unable to check it (teep's NanoGPT note).
 
-  — [chutes_sn64.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>)
-- Binding guidance: a static key bound in REPORTDATA is relay-prone once that key is extracted. Bind to a TLS exporter or handshake, or use HPKE to an attested key. — [tee_attestation_verification.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
+  — [chutes_sn64.md](<../../research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>)
+- Binding guidance: a static key bound in REPORTDATA is relay-prone once that key is extracted. Bind to a TLS exporter or handshake, or use HPKE to an attested key. — [tee_attestation_verification.md](<../../research_notes/Bittensor TEE inference and enclaves/tee_attestation_verification.md>)
 - SayGM's miner already implements Chutes admission (DCAP, pinned MRTD/RTMR, NRAS, nonce-to-E2E-key binding) and ML-KEM E2E. — [gm-miner docs/sourcing.md](https://github.com/taostat/gm-miner/blob/main/docs/sourcing.md)
 
 ### Inferences

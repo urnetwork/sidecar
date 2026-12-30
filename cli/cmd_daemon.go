@@ -183,6 +183,8 @@ type urNetworkStatus struct {
 	Generation int64 `json:"generation,omitempty"`
 	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
 	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
+	// The person started over here, and the new device isn't signed in yet.
+	StartedOver bool `json:"started_over,omitempty"`
 	// The devices kept here beside the one in place that can come back, the newest first (keychain.start_over.take_back).
 	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
 	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
@@ -532,6 +534,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			UnwitnessedRemovals: status.UnwitnessedRevocations,
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens:  status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
+			StartedOver:    network.Sidecar.DaemonStartedOver(),
 			KeptDevices:    network.Sidecar.DaemonKeptDevices(),
 			TakeBackState:  network.Sidecar.DaemonTakeBackState(),
 			StorageStart:   string(network.Sidecar.StorageStart()),

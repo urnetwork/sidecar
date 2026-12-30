@@ -715,6 +715,37 @@ func TestEvsPrefixRepairOfATopLevelFile(t *testing.T) {
 	requireRead("a write over an ignored version", edited)
 }
 
+// ur evs repair <repo_id> names no path: it takes what this device's own read of the note journalled, one push and one
+// unit, and finds nothing the next time.
+func TestEvsPrefixRepairOfARepoWithATopLevelFile(t *testing.T) {
+	test := newEvsPrefixWriterTest(t)
+	writer := test.writer
+	ctx := context.Background()
+	test.enableRepairs(DefaultAclPrefixSettings())
+	test.mirrorRef()
+	good := []byte("the note")
+	if _, err := writer.write(t, "note.md", good); err != nil {
+		t.Fatal(err)
+	}
+	test.breach("note.md", []byte("a text written against the rules"))
+	shown := &bytes.Buffer{}
+	if info, err := writer.repo.ReadHead(ctx, &EvsReadArgs{Path: "note.md", Fresh: true}, shown); err != nil || shown.String() != string(good) || info.IgnoredAbove != 1 {
+		t.Fatalf("this device reads %q past the breach: %+v %v", shown, info, err)
+	}
+	args := &EvsPrefixRepairArgs{RepoId: writer.world.repoId, ByHand: true}
+	result, err := writer.test.client.RepairPrefix(ctx, args)
+	if err != nil || result.PushCount != 1 || result.ByteCount != int64(len(good)) || result.SettledCount != 1 || result.WaitingCount != 0 {
+		t.Fatalf("the repair of the repo: %+v %v", result, err)
+	}
+	content, info, err := test.read(test.ruledReader("reader"), "note.md")
+	if err != nil || content != string(good) || info.IgnoredAbove != 0 {
+		t.Fatalf("after the repair: %q %+v %v", content, info, err)
+	}
+	if result, err := writer.test.client.RepairPrefix(ctx, args); err != nil || result.PushCount != 0 || result.SettledCount != 0 || result.WaitingCount != 0 {
+		t.Fatalf("the repair of the repo once more: %+v %v", result, err)
+	}
+}
+
 // The planner's local refusal covers a rekey of a shared git-mode ref (8.2.10 as amended): a path outside the device's
 // prefixes is EVS_PREFIX_RULE before any request.
 func TestEvsPrefixRekeyOfAGitModeRefRefusedBeforeAnyRequest(t *testing.T) {

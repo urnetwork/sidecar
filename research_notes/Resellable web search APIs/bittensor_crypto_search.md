@@ -3,7 +3,7 @@
 Conventions used in these notes:
 - **[chain 2026-11-23]** marks a fact this researcher read directly from Finney (Bittensor mainnet) over public JSON-RPC on 2026-11-23. Current state was read at **finalized block 9,570,155 (2026-11-23 14:58:48 UTC, runtime spec 493)** from the [Finney entrypoint RPC](https://entrypoint-finney.opentensor.ai). History was read from the [Finney archive RPC](https://archive.chain.opentensor.ai). Storage items read: `GammaEnabled`, `SubnetGammaEnabled`, `Services`, `SubnetIdentitiesV3`, `NetworkRegisteredAt`, `SubnetOwner`, `Timestamp.Now`. Keyed maps were enumerated with `state_getKeysPaged`, so every netuid was covered.
 - Verbatim quotes from desearch.ai were taken from page HTML fetched with curl on 2026-11-23 and converted to text. Quotes from other sites came through a fetch tool that summarizes pages; short quotes from those are marked as quotes, and the rest is paraphrase.
-- The baseline is the Brave notes, [brave_search_api.md](</Users/brien/urnetwork/sidecar/research_notes/Brave web search tool/brave_search_api.md>), and the gamma background is [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>) (chain read at 07:26 UTC the same day).
+- The baseline is the Brave notes, [brave_search_api.md](<../../research_notes/Brave web search tool/brave_search_api.md>), and the gamma background is [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>) (chain read at 07:26 UTC the same day).
 
 ## 1. Desearch (SN22): API, raw vs LLM endpoints, price and limits, terms, sources, miners and TEE, gamma, quality
 
@@ -98,7 +98,7 @@ All from the [Desearch Terms of Service](https://www.desearch.ai/terms-of-servic
 
 #### Gamma
 - **SN22 is not gamma-enabled and has published no service** [chain 2026-11-23]. `SubnetGammaEnabled` is true only for 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117. `Services` has no SN22 entry.
-- SN22's on-chain identity: name "Desearch", url `https://desearch.ai`, repo `https://github.com/datura-ai/desearch`, description "Decentralized search engine". SN51's identity (Lium) points to `https://github.com/Datura-ai/lium-io` [chain 2026-11-23]. SN51 has been gamma-enabled since 2026-11-12 — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>).
+- SN22's on-chain identity: name "Desearch", url `https://desearch.ai`, repo `https://github.com/datura-ai/desearch`, description "Decentralized search engine". SN51's identity (Lium) points to `https://github.com/Datura-ai/lium-io` [chain 2026-11-23]. SN51 has been gamma-enabled since 2026-11-12 — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>).
 - SN22 was registered at block 2,009,702 (2023-12-26 00:06 UTC) [chain 2026-11-23].
 
 #### Quality evidence
@@ -242,7 +242,7 @@ As of 2026-11-23, **SN22 is the only subnet that sells general web search.**
 **No.** At finalized block 9,570,155 (2026-11-23 14:58 UTC), gamma is on network-wide. The 13 gamma-enabled subnets are the same as at 07:26 UTC that morning (25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103, 117). The `Services` map now has **11** entries: SN80 OpenRoboto added one during the day, pointing at its homepage. **None of the 11 service documents, and none of the gamma-enabled subnets, sells web search.** The search subnets (SN22 Desearch, SN13 Data Universe) are not gamma-enabled. There is therefore no rate per gamma for search. Gamma cannot pay for web search from any provider as of 2026-11-23.
 
 ### Cited Findings
-- `GammaEnabled` = true; `SubnetGammaEnabled` true for exactly 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103, 117 [chain 2026-11-23]. This matches the 07:26 UTC read in [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>).
+- `GammaEnabled` = true; `SubnetGammaEnabled` true for exactly 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103, 117 [chain 2026-11-23]. This matches the 07:26 UTC read in [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>).
 - `Services` entries (netuid → url) [chain 2026-11-23]:
   - 25 → `https://api.bringyour.com/pay/gamma/services.json`
   - 28 → `https://saygm.com/services.json`
@@ -274,7 +274,7 @@ As of 2026-11-23, **SN22 is the only subnet that sells general web search.**
 - A search for "search", "web", "crawl", "scrap", "serp", "brave", "exa" and "tavily" across all 11 documents found no match. A search of the SayGM gamma guide and llms.txt, engy's llms.txt and docs, and the Terza page for "web search", "search", "online", "browse" and "grounding" found no web-search product.
   - SayGM describes itself as a "Privacy-first inference gateway on Bittensor… every request is sealed inside an Intel TDX TEE", and says it "does not make retention or training claims about upstream providers" — [SayGM llms.txt](https://saygm.com/llms.txt).
   - engy's only tool feature is ordinary function calling — [engy llms.txt](https://engy.ai/llms.txt).
-- For comparison, the gamma-to-USD credit rates at the services that state one are 1 gamma = $1 (Lium, Hippius, SayGM, EveryFrame) and $1.05 (engy) — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>); [engy service doc](https://engy.ai/services.json).
+- For comparison, the gamma-to-USD credit rates at the services that state one are 1 gamma = $1 (Lium, Hippius, SayGM, EveryFrame) and $1.05 (engy) — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>); [engy service doc](https://engy.ai/services.json).
 
 ### Inferences
 - The owner's rule ("people pay us fiat for compute balance, and we pay the providers in gamma") cannot be applied to web search today. Every candidate is paid in USD by card, in TAO (Desearch "where supported"), or in USDC (x402 providers).
@@ -317,7 +317,7 @@ Every provider's terms checked restrict resale. Exa also forbids copying or dist
 ### Cited Findings
 
 #### Providers, prices and payment mechanics
-- **Brave (baseline):** "5000 base units ($0.005)" per request for web, LLM Context, news, videos, images, place search, POIs and descriptions; USDC on Base. "There is no session, no credit balance, and no top-up" — [Brave x402 llms.txt](https://search.agent.s.brave.app/llms.txt), via [brave_search_api.md §3](</Users/brien/urnetwork/sidecar/research_notes/Brave web search tool/brave_search_api.md>). Brave's privacy notice: "the resulting transaction is recorded publicly and permanently on the Base blockchain, which may be linked to you by others" — [Brave Search API Privacy Notice](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), via the same notes.
+- **Brave (baseline):** "5000 base units ($0.005)" per request for web, LLM Context, news, videos, images, place search, POIs and descriptions; USDC on Base. "There is no session, no credit balance, and no top-up" — [Brave x402 llms.txt](https://search.agent.s.brave.app/llms.txt), via [brave_search_api.md §3](<../../research_notes/Brave web search tool/brave_search_api.md>). Brave's privacy notice: "the resulting transaction is recorded publicly and permanently on the Base blockchain, which may be linked to you by others" — [Brave Search API Privacy Notice](https://api-dashboard.search.brave.com/documentation/resources/privacy-notice), via the same notes.
 - **You.com** — [You.com x402 docs](https://you.com/docs/administration/machine-payments/x402):
   - `GET /v1/search` costs $0.005, and `GET` or `POST /v1/agents/search` costs $0.005. `livecrawl` adds $0.001 per result. `POST /v1/finance_research` costs $0.11 (`deep`) or $0.50 (`exhaustive`); it is a research product.
   - Contents and Research APIs "return `401`… and do not offer payment terms".
@@ -398,7 +398,7 @@ Every provider's terms checked restrict resale. Exa also forbids copying or dist
 - **Prepaid keys bought off-chain** (card) leave no per-request chain record:
   - Keenable: $4 per 1,000 requests — [Keenable](https://docs.keenable.ai/pay-per-request).
   - Desearch: card, or a single TAO top-up — [Desearch billing](https://www.desearch.ai/docs/guide/introduction/pricing-and-billing).
-  - Brave: card — [Brave notes](</Users/brien/urnetwork/sidecar/research_notes/Brave web search tool/brave_search_api.md>).
+  - Brave: card — [Brave notes](<../../research_notes/Brave web search tool/brave_search_api.md>).
 
 ### Inferences
 - **What the public chain reveals.** In URnetwork's design the relay pays, not the end user. Per-request x402 payments would publish URnetwork's search volume and per-second timing, plus the provider and endpoint price, from a wallet anyone can link to URnetwork once it is identified. Query text never goes on chain. An adversary can still:

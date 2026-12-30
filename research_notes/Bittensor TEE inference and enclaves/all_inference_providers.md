@@ -260,7 +260,7 @@ MiniMax-H3 video costs $0.03 per second. — [engy models and pricing](https://e
 - The `provider` object takes `zdr` (bool), `region_only`, `region_exclude` (`eu`, `us`, `cn`, `apac`, `other`) and `require_proof`. "If no available worker meets them, the request fails with status `503`. … Engy removes the `provider` object before the request reaches the model." — [engy inference API overview](https://engy.ai/docs/api-reference/inference-api/overview)
 - "ZDR-certified workers either use confidential computing, which keeps request content sealed from the operator, or are operated by Engy without request logging." ZDR can also be "required on your API key or account". — [engy data retention](https://engy.ai/docs/using-the-api/data-retention); [engy terms](https://engy.ai/terms)
 - A receipt's `served.zdr` is "`true` only if every worker that received the prompt, including any worker attempted before a retry, is covered by zero data retention." — [engy signed receipts](https://engy.ai/docs/using-the-api/signed-receipts)
-- No attestation reaches the client. [earlier notes] — [engy_privacy_addendum.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/engy_privacy_addendum.md>)
+- No attestation reaches the client. [earlier notes] — [engy_privacy_addendum.md](<../../research_notes/Bittensor TEE inference and enclaves/engy_privacy_addendum.md>)
 
 **Payments and refunds**
 - Payment methods are Card, USDC (Ethereum, Base), TAO, Alpha (SN53) and Gamma (SN53). Top-ups run from $1 to $100,000.
@@ -439,7 +439,7 @@ Of the 13 gamma-enabled subnets, three sell LLM inference: SN53 engy, SN28 SayGM
 EveryFrame (SN117) takes btauth, but it sells speech, video and image generation, not LLMs. The rest sell compute, storage, sandboxes, robot data or coding outcomes, or have published no service.
 
 ### Cited Findings
-- The gamma-enabled set on 2026-11-23 was 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117. Published services: 25 URnetwork, 28 saygm.com, 51 Lium, 53 engy.ai, 58 Attune, 75 Hippius, 76 Ormas, 94 Cathedral, 103 `terza.si`, 117 EveryFrame. SN37, SN80 and SN81 had enabled gamma without publishing a service. [earlier notes] — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
+- The gamma-enabled set on 2026-11-23 was 25, 28, 37, 51, 53, 58, 75, 76, 80, 81, 94, 103 and 117. Published services: 25 URnetwork, 28 saygm.com, 51 Lium, 53 engy.ai, 58 Attune, 75 Hippius, 76 Ormas, 94 Cathedral, 103 `terza.si`, 117 EveryFrame. SN37, SN80 and SN81 had enabled gamma without publishing a service. [earlier notes] — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
 - **SN51 Lium:** "GPU pods by the second. Gamma spent at Lium's service hotkey becomes the hotkey's USD balance." — [Lium service doc](https://lium.io/api/gamma/service.json). Its docs index lists no hosted LLM API. Inference appears only as self-serving on a rented pod ("Run a vLLM Server", "Remote Inference with @lium.machine"). — [Lium llms.txt](https://docs.lium.io/llms.txt)
 - **SN58 Attune:** "Robot data (simulation and egocentric, pre-train and post-train). Robot policies. Playground runs." Its gamma payment has no `signature` field. — [Attune service doc](https://api.robotensor.ai/services.json)
 - **SN75 Hippius:** "a decentralized cloud (compute, storage, S3)". Its payment entry is btauth/1. — [Hippius service doc](https://api.hippius.com/api/billing/gamma/service.json). Its docs index still lists paying with gamma "(not live yet)". — [Hippius llms.txt](https://docs.hippius.com/llms.txt)
@@ -447,7 +447,7 @@ EveryFrame (SN117) takes btauth, but it sells speech, video and image generation
 - **SN94 Cathedral:** "Confidential sandboxes (AMD SEV-SNP)… every paid route takes btauth/1". — [Cathedral service doc](https://cathedral.computer/v1/gamma/services.json). Its gamma price list has one product, `sealed_sandbox`, at $0.005/h (1 vCPU, 2 GiB) and up. — [Cathedral gamma pricing](https://api.polaris.computer/v1/gamma/pricing)
 - **SN117 EveryFrame:** "AI video, image and speech generation for agents. Spend SN117 Gamma at the publisher hotkey, then sign every API request with your hotkey (btauth/1). No sign-up or API key. 1 Gamma = 1 USD." `max_spend` is 1000. — [EveryFrame service doc](https://app.everyframe.studio/services.json). Its speech models are ElevenLabs `eleven-v4` ($0.08/1k chars) and `eleven-v4-turbo` ($0.04). — [EveryFrame speech models](https://app.everyframe.studio/api/v1/speech/models)
 - **SN37 Aurelius** is categorised "Security", **SN80 OpenRoboto** "Robotics" and **SN81 Reliquary** "Training". None sells an LLM API. — [SubnetRadar SN37](https://subnetradar.com/subnet/37); [SubnetRadar SN80](https://subnetradar.com/subnet/80); [SubnetRadar SN81](https://subnetradar.com/subnet/81)
-- **SN25 URnetwork:** its service document covers UR Pro plans and data, not inference. [earlier notes] — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
+- **SN25 URnetwork:** its service document covers UR Pro plans and data, not inference. [earlier notes] — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
 
 **Terza Inference (SN103)**
 - Product: "One API key for models served by independent miners on Bittensor… Every request is routed to the best offer, checked, and billed by what was actually delivered." It is "LIVE ON BITTENSOR SUBNET 103 · EARLY ACCESS". — [terza.si](https://terza.si)
@@ -459,7 +459,7 @@ EveryFrame (SN117) takes btauth, but it sells speech, video and image generation
 
   — [Terza API quickstart](https://terza.si/docs/quickstart/)
 - Keys and payment: "top up (minimum $5) with USDC or USDT on AllScale's checkout page, or send TAO". "Under API keys, create a key. Give it a monthly budget and, optionally, restrict its models or IP addresses." Buyers "pay per use in USDC, USDT or TAO". — [Terza API quickstart](https://terza.si/docs/quickstart/); [Terza docs](https://terza.si/docs/)
-- Gamma or btauth: none of the docs pages read mention gamma or btauth (quickstart, overview, privacy, miners, integrations, pricing). `https://terza.si/services.json` and `/terms/` return 404. The on-chain service URL is the bare `terza.si`. — [terza.si/services.json](https://terza.si/services.json); [Terza docs](https://terza.si/docs/); [earlier notes](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
+- Gamma or btauth: none of the docs pages read mention gamma or btauth (quickstart, overview, privacy, miners, integrations, pricing). `https://terza.si/services.json` and `/terms/` return 404. The on-chain service URL is the bare `terza.si`. — [terza.si/services.json](https://terza.si/services.json); [Terza docs](https://terza.si/docs/); [earlier notes](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
 - Models: the Claude Code integration uses `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-opus-5-5`. Codex uses GPT models `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-astra` and `gpt-6-luna`, "for Gemini, DeepSeek, Kimi, GLM or Qwen, use Cursor or another OpenAI-compatible tool". The Codex example sets `model_reasoning_effort = "medium"`. — [Terza integrations](https://terza.si/docs/integrations/). `GET /v1/models` needs a key (401 without one). — [terza.si/v1/models](https://terza.si/v1/models)
 - Pricing: "Each row is one miner's quote for one tier… The percentage compares it with the model maker's official list price." Quotes load by script, so none were captured. — [Terza pricing](https://terza.si/pricing/)
 - Usage checks:
@@ -476,7 +476,7 @@ EveryFrame (SN117) takes btauth, but it sells speech, video and image generation
 
   — [Terza privacy](https://terza.si/docs/privacy/)
 - Miners "supply models through its own upstream" and must have "Upstream capacity for the models you will quote". — [Terza docs](https://terza.si/docs/); [Terza miners](https://terza.si/docs/miners/)
-- Depth: the SN103 pool held about 438 TAO, so a $10k mint would lose about 10.6% to price impact. [earlier notes] — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
+- Depth: the SN103 pool held about 438 TAO, so a $10k mint would lose about 10.6% to price impact. [earlier notes] — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
 
 ### Inferences
 - **For the btauth plan, the gamma LLM providers today are engy and SayGM only.** Terza would need its own API keys on devices. Its per-key monthly budget and IP restriction make that a bounded risk, but it is still a bearer secret, and there are no published terms to check against. Terza's frontier models carry the same upstream-resale question as SayGM's.
@@ -499,7 +499,7 @@ Chutes offers no x402, btauth/1 or gamma path: none appears in its OpenAPI, and 
 The Standard models also carry extra content rules in Schedule 1, including a ban on submitting personal and sensitive data.
 
 ### Cited Findings
-- No gamma: SN64's `SubnetGammaEnabled` is off, and no service is published. [earlier notes] — [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
+- No gamma: SN64's `SubnetGammaEnabled` is off, and no service is published. [earlier notes] — [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>)
 - No x402 or btauth: the live management OpenAPI has 189 paths and contains the strings `x402` and `btauth` zero times. Its only declared security scheme is `APIKeyHeader` (`Authorization`). — [api.chutes.ai/openapi.json](https://api.chutes.ai/openapi.json)
 - The Standard (non-TEE) models served since 2026-11-04 are:
   - DeepSeek-V4-Pro-0813, DeepSeek-V4.1-Flash-1017;
@@ -507,7 +507,7 @@ The Standard models also carry extra content rules in Schedule 1, including a ba
   - Qwen4-Max, Qwen3.8-Max-0902, Qwen3.8-2.4T-A95B;
   - Kimi-K2.7-Code, Hy4.
 
-  [earlier notes] — [chutes_sn64.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>). The current llms.txt labels several of them "no TEE". — [chutes.ai/llms.txt](https://chutes.ai/llms.txt)
+  [earlier notes] — [chutes_sn64.md](<../../research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>). The current llms.txt labels several of them "no TEE". — [chutes.ai/llms.txt](https://chutes.ai/llms.txt)
 
 **Key-management API**
 - `POST /api_keys/` ("Create a new API key. OAuth access tokens and existing API keys cannot mint credentials.") takes `{admin: bool, name, scopes: [{object_type, object_id?, action?}]}`. There are also `GET /api_keys/`, `GET` and `DELETE /api_keys/{id}`. — [api.chutes.ai/openapi.json](https://api.chutes.ai/openapi.json)

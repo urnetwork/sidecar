@@ -10,16 +10,10 @@ import (
 	"testing"
 )
 
-// A signed but unrenderable plan draft cannot appear in disclosure settings or
-// be acknowledged by borrowing the current notice of a same-slug connector.
-func TestSignedDisclosureReadbackDoesNotUsePlanDraftAsConnectorConsent(t *testing.T) {
-	const (
-		connectorId    = "connect:grok"
-		planId         = "plan:grok"
-		initialSummary = "The fixture connector receives its own requests."
-		currentSummary = "The signed connector revision receives its own requests."
-		draftSummary   = "An unfilled plan notice names <account>."
-	)
+// A core whose disclosures are the product's own over a policy store that holds none yet, and the daemon's method that
+// lists them.
+func newTestSignedDisclosureCore(t *testing.T) (*testAttestStoreWorld, *ComputePolicyStore, *Sidecar, *DaemonMethod) {
+	t.Helper()
 	world := newTestAttestStoreWorld(t)
 	store := world.open(t, 0)
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
@@ -46,9 +40,58 @@ func TestSignedDisclosureReadbackDoesNotUsePlanDraftAsConnectorConsent(t *testin
 	if listIndex < 0 {
 		t.Fatal("the daemon has no disclosure settings list")
 	}
+	return world, store, core, methods[listIndex]
+}
+
+// compute.disclosure.list with an id answers that one disclosure, a yes's for one session too, which no list holds, and
+// an empty list for an id that the device has no text for: never an error, so a surface can say so in its own words.
+// With no verified policy it answers the code, as the whole list does.
+func TestDaemonComputeDisclosureListNamesOne(t *testing.T) {
+	world, store, core, method := newTestSignedDisclosureCore(t)
+	named := func(id string) *ComputeDisclosureList {
+		t.Helper()
+		params, err := json.Marshal(&DaemonComputeDisclosureListParams{Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := method.Handler(t.Context(), &DaemonCall{Sidecar: core, Params: params})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return reply.(*ComputeDisclosureList)
+	}
+	if list := named("inference:local"); list.Unavailable != ComputeDisclosureCodePolicyUnavailable || len(list.Disclosures) != 0 {
+		t.Errorf("no policy: %+v", list)
+	}
+	if _, err := store.Offer(world.policy(t, 3)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"inference:local", limitedUseYesId(ProviderKeyAnthropic, NewId())} {
+		if list := named(id); list.Unavailable != "" || len(list.Disclosures) != 1 || list.Disclosures[0].Id != id {
+			t.Errorf("%s: %+v", id, list)
+		}
+	}
+	for _, id := range []string{"inference:nobody", "limited:anthropic", limitedUseYesId("nobody", NewId())} {
+		if list := named(id); list.Unavailable != "" || list.Disclosures == nil || len(list.Disclosures) != 0 {
+			t.Errorf("%s: %+v", id, list)
+		}
+	}
+}
+
+// A signed but unrenderable plan draft cannot appear in disclosure settings or
+// be acknowledged by borrowing the current notice of a same-slug connector.
+func TestSignedDisclosureReadbackDoesNotUsePlanDraftAsConnectorConsent(t *testing.T) {
+	const (
+		connectorId    = "connect:grok"
+		planId         = "plan:grok"
+		initialSummary = "The fixture connector receives its own requests."
+		currentSummary = "The signed connector revision receives its own requests."
+		draftSummary   = "An unfilled plan notice names <account>."
+	)
+	world, store, core, method := newTestSignedDisclosureCore(t)
 	read := func(policyVersion uint64, revision uint32, summary string) {
 		t.Helper()
-		reply, err := methods[listIndex].Handler(t.Context(), &DaemonCall{
+		reply, err := method.Handler(t.Context(), &DaemonCall{
 			Sidecar: core, Params: json.RawMessage("{\"locale\":\"en-US\"}"),
 		})
 		if err != nil {

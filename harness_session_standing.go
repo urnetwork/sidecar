@@ -24,7 +24,8 @@
 //
 // A store that is read-only until the network pays refuses every device's claim alike. Where its answer just before says that this
 // device has the session, that it gave it up and nobody took it, or that no device ever had it, the session is held there, with no term
-// (standReadOnly).
+// (standReadOnly). It is refused one write to learn that, and then says in each answer to a read whether it still takes none
+// (harness_session_unpaid.go).
 //
 // An enclave's session, a scheduled run's and an attached one's end with their proof (goesOn is false). Their steps ask nothing of the
 // store and never wait for it (holds).
@@ -124,17 +125,21 @@ func (self *harnessSessionLease) judge(operation context.Context, answers *store
 // Reads the claim of a lease that is live.
 func (self *harnessSessionLease) look(ctx context.Context, limit time.Duration) (sessionStanding, error) {
 	self.stateLock.Lock()
-	version := self.version
+	version, isReadOnly := self.version, !self.refused.IsZero()
 	self.stateLock.Unlock()
 	operation, answers, end := self.operation(ctx, limit)
 	defer end()
-	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	claim, current, err := self.read(operation)
 	switch {
 	case err != nil:
 		return self.judge(operation, answers, err)
 	case !self.vault.current(true):
 		return sessionLost, ErrSessionClaimUnavailable
 	case claim != nil && *claim == self.released():
+		if isReadOnly && current == version && self.claims.isUnpaid(self.vault) {
+			// taken again where the store takes no claim, and no other device's either (standReadOnly)
+			return sessionHeld, nil
+		}
 		return sessionResting, nil
 	case claim != nil && *claim != self.claim:
 		return sessionLost, self.lostTo(claim)
@@ -169,18 +174,16 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 	self.takingAnswers = answers
 	isResting, restVersion := self.standing == sessionResting, self.version
 	self.stateLock.Unlock()
-	settings := self.claims.settings
 	if isResting && renew {
 		// given up since the renewal was due
 		return sessionResting, nil
 	}
-	if isResting {
+	if isResting && !self.claims.isUnpaid(self.vault) {
 		if !self.vault.current(true) {
 			return sessionLost, ErrSessionClaimUnavailable
 		}
 		start := self.claims.clock.Now()
-		written, err := self.vault.write(operation, self.claim, restVersion, settings)
-		self.claims.wrote(self.vault, err)
+		written, err := self.claims.write(operation, self.vault, self.claim, restVersion, false)
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable
@@ -240,9 +243,13 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			}
 		}
 		start := self.claims.clock.Now()
-		self.mayStand.Store(true)
-		written, err := self.vault.write(operation, self.claim, version, settings)
-		self.claims.wrote(self.vault, err)
+		isFree := claim == nil || *claim == self.claim || last != 0 && *claim == self.released()
+		if isFree && self.claims.isUnpaid(self.vault) {
+			start = read.begun
+		} else {
+			self.mayStand.Store(true)
+		}
+		written, err := self.claims.write(operation, self.vault, self.claim, version, isFree)
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable
@@ -250,7 +257,7 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			return sessionHeld, nil
 		}
 		if errors.Is(err, errSessionClaimStoreReadOnly) {
-			if (claim == nil || *claim == self.claim || last != 0 && *claim == self.released()) && self.standReadOnly(start, version) {
+			if isFree && self.standReadOnly(start, version) {
 				return sessionHeld, nil
 			}
 			// another device had the session, whose holder can't renew there either, so its unchanged claim shows no lapse

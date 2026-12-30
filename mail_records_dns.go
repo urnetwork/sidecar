@@ -27,6 +27,8 @@ type mailAuthority struct {
 	clock    Clock
 	timeout  time.Duration
 	exchange func(context.Context, string, string, []byte) ([]byte, error)
+	// what a validated DoH answer is held to; nil takes the DNS root's keys
+	anchors *SmtpDnssecAnchors
 }
 
 // Return no network transport to a test. A truncated UDP answer needs the same question over TCP.
@@ -95,7 +97,8 @@ func mailAuthorityFrame(conn io.ReadWriter, network string, query []byte) ([]byt
 
 // Require a direct response to this question. A truncated datagram may have
 // no complete resource records, so inspect the header before decoding them.
-func (self *mailAuthority) ask(ctx context.Context, endpoint string, question dnsmessage.Question) (*dnsmessage.Message, error) {
+// heard is set once anything came back from the server.
+func (self *mailAuthority) ask(ctx context.Context, endpoint string, question dnsmessage.Question, heard *bool) (*dnsmessage.Message, error) {
 	var nonce [2]byte
 	rand.Read(nonce[:])
 	id := binary.BigEndian.Uint16(nonce[:])
@@ -109,6 +112,7 @@ func (self *mailAuthority) ask(ctx context.Context, endpoint string, question dn
 		if err != nil {
 			return nil, err
 		}
+		*heard = true
 		var parser dnsmessage.Parser
 		header, err := parser.Start(wire)
 		if err != nil || !header.Response || header.ID != id || header.OpCode != 0 {
@@ -139,14 +143,19 @@ func (self *mailAuthority) lookup(ctx context.Context, name string, rrtype uint1
 		return nil, ErrSidecarApiReply
 	}
 	question := dnsmessage.Question{Name: owner, Type: dnsmessage.Type(rrtype), Class: dnsmessage.ClassINET}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, self.timeout)
 	defer cancel()
 	var values []string
+	dialed, heard, missing := false, false, false
 	for index, ns := range []string{"ns1.", "ns2."} {
+		// each name server has half the time, so a silent first one leaves the second its turn
+		nsCtx, nsCancel := context.WithTimeout(ctx, self.timeout/2)
+		defer nsCancel()
 		var result []string
 		found := false
 		for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
-			answer, ok := smtpDohLookup(ctx, self.doh, self.clock, self.timeout, kind, ns+self.root)
+			answer, ok := smtpDohLookup(nsCtx, self.doh, self.clock, self.timeout, kind, ns+self.root)
 			if !ok {
 				continue
 			}
@@ -161,7 +170,8 @@ func (self *mailAuthority) lookup(ctx context.Context, name string, rrtype uint1
 				if !address.IsGlobalUnicast() || address.IsPrivate() {
 					continue
 				}
-				reply, err := self.ask(ctx, net.JoinHostPort(address.String(), "53"), question)
+				dialed = true
+				reply, err := self.ask(nsCtx, net.JoinHostPort(address.String(), "53"), question, &heard)
 				if err != nil {
 					continue
 				}
@@ -193,7 +203,11 @@ func (self *mailAuthority) lookup(ctx context.Context, name string, rrtype uint1
 			}
 		}
 		if !found {
-			return nil, ErrMailUnbound
+			if heard {
+				return nil, ErrMailUnbound
+			}
+			missing = true
+			continue
 		}
 		slices.Sort(result)
 		if index > 0 && !slices.Equal(values, result) {
@@ -201,5 +215,44 @@ func (self *mailAuthority) lookup(ctx context.Context, name string, rrtype uint1
 		}
 		values = result
 	}
+	if missing {
+		if dialed && !heard && rrtype == DnsWatchTypeTxt {
+			return nil, &mailAuthoritySilentError{checked: self.checked(parent, owner.String())}
+		}
+		return nil, ErrMailUnbound
+	}
 	return values, nil
+}
+
+// The TXT records at name as the sender's DoH answers them, only where the answer validates to the root's keys. Asked
+// once no name server could be reached, as on a network that blocks port 53. nil for a denial, an unsigned answer,
+// an alias or a resolver with no DNSSEC transport.
+func (self *mailAuthority) checked(ctx context.Context, name string) []string {
+	forwarder, ok := self.doh.(DnsWatchDnssecForwarder)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.timeout)
+	defer cancel()
+	text := strings.TrimSuffix(name, ".")
+	asked, _ := smtpDnsNameFromText(text)
+	lookup, err := NewSmtpMxDnsResolver(forwarder, self.anchors, nil, self.clock).lookup(ctx, text, DnsWatchTypeTxt)
+	if err != nil || !lookup.secure || lookup.nameError || lookup.owner != asked {
+		return nil
+	}
+	var values []string
+	for _, record := range lookup.records {
+		// the parser kept each string behind its length
+		var value []byte
+		for rest := record.rdata; 0 < len(rest); {
+			end := 1 + int(rest[0])
+			if len(rest) < end {
+				return nil
+			}
+			value = append(value, rest[1:end]...)
+			rest = rest[end:]
+		}
+		values = append(values, string(value))
+	}
+	return values
 }

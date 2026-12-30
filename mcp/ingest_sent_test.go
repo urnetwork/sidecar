@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -200,6 +201,93 @@ func TestScrubAttachedSessionNamesWhereAValueSealedAsWrittenWent(t *testing.T) {
 		if want := []string{"feedback Anthropic", "harness Anthropic", "push git.example/acme/app", "synced Anthropic"}; entry.State != state || !slices.Equal(went, want) {
 			t.Errorf("the token, %s where it should be %s, went to %q, not to %q", entry.State, state, went, want)
 		}
+	}
+}
+
+// A harness is answered before its call is captured (hook_follow.go): until that is done the token's push is not named,
+// and from then on it is, with the session's end already answered.
+func TestScrubAttachedSessionNamesAPushOnceItsHookIsCaptured(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2c3D4e", 4)
+	restoreEnv := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restoreEnv.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.server.settings.Ingest.HookAnswersFirst = true
+	// held, a capture waits for the list it writes to
+	var held atomic.Pointer[chan struct{}]
+	NewIngest(&IngestArgs{
+		Server: env.server, Restore: env.restore, Record: sidecar.DefaultSidecarSettings().Record,
+		Writers: func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) {
+			if release := held.Load(); release != nil {
+				<-*release
+			}
+			return env.redactor, nil
+		},
+	})
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.redactor.SetList(list, func() bool { return true })
+	network := &teamMcpNetwork{fakeMcpNetwork: env.network, settings: &sidecar.ConfigTeamSettings{Known: true}}
+	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
+		return env.server.HandleHook(t.Context(), hello, env.networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
+	})
+	shell := func(command, printed string) {
+		t.Helper()
+		if err := harness.Hook(harness.Payload("s1", "PostToolUse", map[string]any{
+			"tool_name": "Bash", "tool_use_id": "toolu_" + sidecar.NewId().String(), "tool_input": map[string]any{"command": command},
+			"tool_response": map[string]any{"stdout": "", "stderr": printed, "interrupted": false},
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captured := func() {
+		t.Helper()
+		if err := env.server.hooks.followers.waitAll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	went := func() []string {
+		kinds := []string{}
+		for _, sent := range ingestSentEntry(t, list).SentTo {
+			kinds = append(kinds, sent.Kind+" "+sent.Provider)
+		}
+		return kinds
+	}
+
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	text := "deploy_with: " + token + "\n"
+	input := map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt"), "content": text}
+	if err := harness.ToolCall("s1", true, "Write", input); err != nil {
+		t.Fatal(err)
+	}
+	restoreEnv.write("committed.txt", text)
+	if err := harness.ToolCall("s1", false, "Write", input); err != nil {
+		t.Fatal(err)
+	}
+	captured()
+	restoreEnv.git("commit", "-q", "-a", "-m", "second")
+	shell("git commit -a -m second", "")
+	captured()
+
+	release := make(chan struct{})
+	held.Store(&release)
+	shell("git push origin main", "To https://git.example/acme/app.git\n   3f4e5a6..8a2b9c0  main -> main\n")
+	if err := harness.SessionEnd("s1", "prompt_input_exit"); err != nil {
+		t.Fatal(err)
+	}
+	if sent, want := went(), []string{"harness Anthropic"}; !slices.Equal(sent, want) {
+		t.Errorf("before the push is captured the token went to %q, not to %q", sent, want)
+	}
+	held.Store(nil)
+	close(release)
+	captured()
+	if sent, want := went(), []string{"harness Anthropic", "push git.example/acme/app"}; !slices.Equal(sent, want) {
+		t.Errorf("once the push is captured the token went to %q, not to %q", sent, want)
 	}
 }
 

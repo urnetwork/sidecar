@@ -1,6 +1,6 @@
 # Fact sheet: the SDK and client apps as sidecar hosts
 
-Researched 2026-11-03, read-only. Paths are relative to `/Users/brien/urnetwork`. "inference:" marks a conclusion no code or doc states. Where docs and code disagree, the code wins and the disagreement is noted. The message repo and `connect/MESSAGEREVIEW.md` were not used.
+Researched 2026-11-03, read-only. Paths are relative to `urnetwork`. "inference:" marks a conclusion no code or doc states. Where docs and code disagree, the code wins and the disagreement is noted. The message repo and `connect/MESSAGEREVIEW.md` were not used.
 
 ## 1. Summary
 

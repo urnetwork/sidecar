@@ -48,7 +48,7 @@ Never re-open an owner decision. If a decision causes a real technical problem, 
 - Put every placeholder (`<net>`, `<root>`, `<env>`, `<svc>`, `<me>`) inside a code span. HTML renderers drop bare angle brackets.
 - Use no daggers (†, ‡) and no "predates" notes.
 - **Budget.** Stay at or under the section's OUTLINE ceiling, counting words outside fenced code blocks. The decided design may justify up to +10%; if you use it, say so in your return value. Cut duplication: keep content in its owning section (OUTLINE.md) and cross-reference elsewhere. Prefer tables to prose.
-- Verify every code fact you add or change against the repos under /Users/brien/urnetwork, read-only. Never open key, certificate, credential or token files, and never copy secret values.
+- Verify every code fact you add or change against the repos under urnetwork, read-only. Never open key, certificate, credential or token files, and never copy secret values.
 - Never use or cite the message repo.
 
 ## 5. Owner questions already open (reuse these ids; never duplicate them)

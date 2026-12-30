@@ -285,6 +285,11 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 			t.Fatal(name, "moved", moved)
 		}
 	}
+	log.complete = false
+	if write := (&templateHealthWrite{head: claimed, revision: log.searchRevision}); !write.moved(log, runner.sidecarId) {
+		t.Fatal("another sync that was cut off after the whole read ends the write")
+	}
+	log.complete = true
 	fixture.observe()
 	observed, settled := fixture.observed, fixture.settled
 	prefix, err := proof.prefix(log, log.pins, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})

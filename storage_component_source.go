@@ -34,7 +34,7 @@ import (
 
 // The island open as a source, and what serializes its opening and closing.
 type storageSourceStore struct {
-	// held over each opening and closing, never while a caller's code runs
+	// held over each opening and closing and a sign-out's reading (readStoreAt), never while a caller's code runs
 	openLock sync.Mutex
 
 	// the fields below are the component's stateLock's

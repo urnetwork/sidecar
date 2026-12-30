@@ -817,14 +817,16 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 	}
 	retryState := self.domainRetry(message.EffectKey, domain)
 	// a lost connection says nothing of the receiving server, so its retry comes sooner than the schedule's
-	lost := func(reached bool) *SmtpDomainOutcome {
+	// the schedule's next try, or one soon: reached says whether the edge had answered
+	soonAgain := func(reached bool, reason string) *SmtpDomainOutcome {
 		now := self.clock.Now()
 		next, held := self.retry.Next(message.CreateTime, now)
 		if wait, soon := retryState.lost(self.settings, reached); held && soon && now.Add(wait).Before(next) {
 			next = now.Add(wait)
 		}
-		return hold(next, held, "")
+		return hold(next, held, reason)
 	}
+	lost := func(reached bool) *SmtpDomainOutcome { return soonAgain(reached, "") }
 	if len(pending) == 0 {
 		if len(progress.record.Delivered) != 0 {
 			return end(SmtpOutcomeSent, nil)
@@ -984,8 +986,10 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 				return hold(next, held, reason)
 			}
 			if errors.Is(connectionResult.Err, ErrSmtpDkimSelectorUnanswered) {
-				// a custom domain's first selector awaits the domain's answer (QD-1130): held, and named if it ends
-				return scheduled("The sender's domain does not publish this device's signing key yet: a network admin adds the DKIM CNAME the network's DNS settings list.")
+				// a custom domain's first selector awaits the domain's answer (QD-1130), or our name servers could not
+				// be asked: soon again, then less often, and named if it ends. A custom domain is looked up no more
+				// often than DkimAnswerRetryInterval however soon the send comes back
+				return soonAgain(false, "The sender's domain does not publish this device's signing key yet: a network admin adds the DKIM CNAME the network's DNS settings list.")
 			}
 			return lost(false)
 		case protocol.SmtpPreambleCode_SMTP_PREAMBLE_HALTED, protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA,

@@ -1,6 +1,6 @@
 # ext-email-zk: email infrastructure and zero-knowledge header attestation
 
-Fact sheet for the PLAN.md "SMTP edge" (PLAN.md:87-97), "Local Email server" (PLAN.md:102-104) and the burner-email product. Research date 2026-11-03. Code facts cite `repo/path:LINE` under /Users/brien/urnetwork. External facts cite URLs. "inference:" marks reasoning, not sourced fact. Live DNS was checked with `dig @1.1.1.1` on 2026-11-03.
+Fact sheet for the PLAN.md "SMTP edge" (PLAN.md:87-97), "Local Email server" (PLAN.md:102-104) and the burner-email product. Research date 2026-11-03. Code facts cite `repo/path:LINE` under urnetwork. External facts cite URLs. "inference:" marks reasoning, not sourced fact. Live DNS was checked with `dig @1.1.1.1` on 2026-11-03.
 
 ## 1. Summary
 

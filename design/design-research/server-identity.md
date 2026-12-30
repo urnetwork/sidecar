@@ -2,7 +2,7 @@
 
 Scope: the base for the sidecar's network/team client management, access control and usage limits.
 Snapshot: server `5bb504212`, connect `49f285f1`, sdk `d0c609ee`, config `909e0ec` (all 2026-11-03).
-Paths are relative to `/Users/brien/urnetwork`. "inference:" marks reasoning; everything else is cited.
+Paths are relative to `urnetwork`. "inference:" marks reasoning; everything else is cited.
 Where a design note and the code disagree, the code is reported and the note is flagged. The message repo
 and connect/MESSAGEREVIEW.md were ignored. No vault secret, key or certificate file was opened.
 

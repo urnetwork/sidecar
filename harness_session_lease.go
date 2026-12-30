@@ -218,9 +218,10 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 		return nil, err
 	}
 	start := self.clock.Now()
-	written, err := vault.write(attempt, claim, version, settings)
 	// a session some device held, now or before, still needs its claim: only a verified absence starts without one
-	unclaimed := version == 0 && vault.attached == nil && errors.Is(err, errSessionClaimStoreReadOnly)
+	isNew := version == 0 && vault.attached == nil
+	written, err := self.write(attempt, vault, claim, version, isNew)
+	unclaimed := isNew && errors.Is(err, errSessionClaimStoreReadOnly)
 	if err != nil && !unclaimed {
 		// A competing first writer that won the CAS also has a name.
 		if winner, _, readErr := self.observe(attempt, vault, runId); readErr == nil && winner != (Id{}) {
@@ -229,12 +230,10 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 		}
 		if errors.Is(err, errSessionClaimStoreReadOnly) {
 			// the session's holder can't renew there either, so its unchanged claim shows no lapse
-			self.wrote(vault, err)
 			self.forget(runId)
 		}
 		return nil, err
 	}
-	self.wrote(vault, err)
 	lease.enter(claim)
 	lease.prior = self.before(prior)
 	if unclaimed {
@@ -437,7 +436,7 @@ func (self *harnessSessionLease) holds() bool {
 func (self *harnessSessionLease) superseded(version uint64) bool {
 	operation, cancel := self.request(self.ctx)
 	defer cancel()
-	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	claim, current, err := self.read(operation)
 	return err == nil && !self.stands(claim, current, version)
 }
 
@@ -536,8 +535,7 @@ func (self *harnessSessionLease) write(version uint64) (time.Time, uint64, error
 	start := self.claims.clock.Now()
 	operation, cancel := self.request(self.ctx)
 	defer cancel()
-	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
-	self.claims.wrote(self.vault, err)
+	next, err := self.claims.write(operation, self.vault, self.claim, version, true)
 	if errors.Is(err, errSessionClaimStoreAway) && operation.Err() != nil {
 		// the device that holds the store just answered this renewal's read, so it is slow and not away: the term, in
 		// which no other device can take the session, runs on
@@ -591,7 +589,7 @@ func (self *harnessSessionLease) release() {
 	if sent != nil && sent(ctx) != nil {
 		return
 	}
-	prior, current, err := self.vault.read(ctx, self.claim.RunId, self.claims.settings)
+	prior, current, err := self.read(ctx)
 	if err != nil || prior == nil || *prior != self.claim || current != version {
 		return
 	}
@@ -601,7 +599,7 @@ func (self *harnessSessionLease) release() {
 	} else {
 		released.Released = true
 	}
-	if _, err := self.vault.write(ctx, released, version, self.claims.settings); err == nil && self.isBack {
+	if _, err := self.claims.write(ctx, self.vault, released, version, true); err == nil && self.isBack {
 		self.claims.stateLock.Lock()
 		defer self.claims.stateLock.Unlock()
 		self.claims.givenBack = &sessionClaimGivenBack{claim: released, prior: self.prior}
@@ -729,7 +727,7 @@ func (self *harnessSessionLease) confirm(ctx context.Context) (uint64, error) {
 	defer stop()
 	operation, stopRead := self.request(ctx)
 	defer stopRead()
-	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	claim, current, err := self.read(operation)
 	away := errors.Is(err, errSessionClaimStoreAway)
 	if away {
 		// the read may have used up its time

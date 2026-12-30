@@ -1,6 +1,6 @@
 # Fact sheet: server runtime platform for new horizontally scaled sidecar services
 
-Research date 2026-11-03. Paths are relative to `/Users/brien/urnetwork`. I read vault and config files for their structure only: no secret values, hidden route prefixes or TLS key material were opened or copied. Where a design note and the code disagree, the code wins, and §5 lists each case.
+Research date 2026-11-03. Paths are relative to `urnetwork`. I read vault and config files for their structure only: no secret values, hidden route prefixes or TLS key material were opened or copied. Where a design note and the code disagree, the code wins, and §5 lists each case.
 
 ## 1. Summary
 
@@ -136,7 +136,7 @@ Paths to avoid or that are unavailable:
 - **Replaces in a sidecar go.mod:** replace directives apply only in the main module (https://go.dev/ref/mod#go-mod-file-replace). Inference: a sidecar `go.mod` must repeat connect's replace set to build on its own.
 - **Server already imports sdk.** The proxy uses `sdk.NewPlatformDeviceLocal`/`sdk.NewPlatformNetworkSpace` (`server/proxy/proxy_device.go:18`, `:346`, `:1268`). An sdk → sidecar import is therefore also a transitive server dependency.
 - **Release rewrite:** the release rewrites each module to a versioned path and a tagged `require`, in chain order glog → connect (`go_mod_fork 'api'`) → userwireguard → … (`build/all/run.sh:1545-1565`, `:1826-1840`).
-- **Repo location:** `/Users/brien/urnetwork/sidecar` is not a git repo and holds docs only, but `../sidecar` is where a server `replace` and the source lock would point.
+- **Repo location:** `sidecar` is not a git repo and holds docs only, but `../sidecar` is where a server `replace` and the source lock would point.
 
 ### 2.2 Configuration plumbing
 - **Container environment:** each container gets `WARP_ENV`, `WARP_SERVICE`, `WARP_BLOCK`, `WARP_VERSION`, `WARP_DOMAIN`, `WARP_HOST`, `WARP_PORTS` (service:host pairs), `WARP_HOST_IPV4`/`IPV6`, `WARP_FWMARK`, `GOMEMLIMIT` (90% of `memory_limit`), `GOMAXPROCS` (`cores`), plus the vault, config and site mounts (`warp/warpctl/run.go:2025-2240`).
@@ -279,4 +279,4 @@ Paths to avoid or that are unavailable:
 5. Is the "new file cluster" a second MinIO deployment on new hosts? What capacity and redundancy target applies, given that today's MinIO is one host?
 6. Should evs be reached at one shared host (for example `evs.ur.network`) through the lb http path with a raised per-service body limit, or per network through tlsedge passthrough?
 7. Do platform-owned service clients (evs notifier, tlsedge) get a no-contract or companion-contract allowance, or do their exchange bytes count against the network's transfer balance?
-8. Where do the current docs in `/Users/brien/urnetwork/sidecar` go once that path becomes the git checkout of `github.com/urnetwork/sidecar`?
+8. Where do the current docs in `sidecar` go once that path becomes the git checkout of `github.com/urnetwork/sidecar`?
