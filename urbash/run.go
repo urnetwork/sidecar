@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // What a script of `ur bash` runs with.
@@ -40,6 +41,8 @@ type Args struct {
 	Say func(text string)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
+	// The command that makes a repository where the caller is who makes them, "" for any other.
+	MakeRepo string
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
@@ -132,6 +135,11 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		}
 		fmt.Fprintf(stderr, "bash: the script ended before sync, so %d %s saved\n", dropped, text)
 		status = max(status, 1)
+	}
+	if absent := evsFiles.absentRepository(); args.Say != nil && args.MakeRepo != "" && absent != "" {
+		if quoted, err := syntax.Quote(absent, syntax.LangBash); err == nil {
+			args.Say(args.MakeRepo + " " + quoted + " makes the repository " + quoted)
+		}
 	}
 	if args.Say != nil && err == nil {
 		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {

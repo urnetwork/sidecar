@@ -36,6 +36,10 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
 			says: []string{"1\n[sidecar] The place held another number", `[sidecar]   to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv`}},
 		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
+		// a repository that nobody made takes no file, and says so with a / at its end too
+		{script: `mv /evs/house/list.csv /evs/attic/`, version: 5, says: []string{"mv: cannot move '/evs/house/list.csv' to '/evs/attic/': there is no repository \"attic\". There are 2: boat, house\n",
+			"\n[sidecar] Nothing was moved: /evs/house/list.csv is where it was, and can be changed there\n[sidecar] A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create attic"}},
+		{script: `cat /evs/attic/list.csv`, version: 5, says: []string{"[sidecar] /evs/attic/list.csv isn't there. There is /evs/house/list.csv"}},
 		// each file of a repository of files is saved as it is written, so the same words end well there too
 		{script: `cd /evs/house && printf 'due\n' > rent.md && git add -A && git commit -m Rent && git push && echo all`, version: 5,
 			says: []string{"all\n", "\n[sidecar] /evs/house saves each file as it is written, so nothing is left to push"}},

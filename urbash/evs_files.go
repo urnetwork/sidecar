@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,8 @@ type evsState struct {
 	sessionFolders *MadeFolders
 	// The names that the script's mkdir made.
 	newFolders []string
+	// The first repository that the script wanted to change something in and that isn't there.
+	absentRepo string
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
@@ -340,13 +343,51 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, kind, err := self.find(ctx, operation, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		if strings.Contains(strings.Trim(name, "/"), "/") {
-			err = pathError(operation, name, self.writable(&Place{}))
-		} else {
-			err = pathError(operation, name, fs.ErrPermission)
-		}
+		err = pathError(operation, name, self.noRepository(ctx, name))
 	}
 	return place, kind, err
+}
+
+// How many repositories are named where one isn't there.
+const namedRepoCount = 4
+
+// Why nothing is made in a repository that isn't there: that it isn't, and which are.
+func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
+	first, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
+	text := "there is no repository " + strconv.Quote(first)
+	shown, err := self.shownNames(ctx)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	if self.absentRepo == "" {
+		self.absentRepo = first
+	}
+	self.stateLock.Unlock()
+	names := slices.Sorted(maps.Keys(shown))
+	switch {
+	case len(names) == 1:
+		text += ". There is one: " + names[0]
+	case namedRepoCount < len(names):
+		text += fmt.Sprintf(". There are %d: %s and %d more", len(names), strings.Join(names[:namedRepoCount], ", "), len(names)-namedRepoCount)
+	case 1 < len(names):
+		text += fmt.Sprintf(". There are %d: %s", len(names), strings.Join(names, ", "))
+	}
+	return &bash.Refusal{Text: text}
+}
+
+func (self *evsState) absentRepository() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.absentRepo
+}
+
+// See bash.ReasonFiles.
+func (self *EvsFiles) Reason(ctx context.Context, name string) error {
+	if _, err := self.place(ctx, name); errors.Is(err, fs.ErrNotExist) {
+		return self.noRepository(ctx, name)
+	}
+	return nil
 }
 
 func (self *EvsFiles) Stat(ctx context.Context, name string) (fs.FileInfo, error) {
@@ -1363,7 +1404,7 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	place, kind, err := self.find(ctx, "mkdir", name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pathError("mkdir", name, self.writable(&Place{}))
+		return pathError("mkdir", name, self.noRepository(ctx, name))
 	}
 	if err != nil {
 		return err

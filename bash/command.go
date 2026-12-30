@@ -64,6 +64,16 @@ func (self *Call) Path(name string) string {
 	return path.Join(self.Dir, name)
 }
 
+// Why nothing can be made at a name: the files' own reason where they have one, else err.
+func (self *Call) reasonOf(ctx context.Context, name string, err error) error {
+	if files, ok := self.Files.(ReasonFiles); ok {
+		if reason := files.Reason(ctx, self.Path(name)); reason != nil {
+			return reason
+		}
+	}
+	return err
+}
+
 // Says what went wrong, after the command's name, and answers 1.
 func (self *Call) Fail(format string, values ...any) int {
 	text := fmt.Sprintf(format, values...)
