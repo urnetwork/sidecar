@@ -280,7 +280,14 @@ func (self *harnessAgent) heldSave(ctx context.Context, look *harnessQuietLook, 
 	if common == "." {
 		common = ""
 	}
-	if others := len(params.Changes) - len(names); 0 < others {
+	others := len(params.Changes) - len(names)
+	for _, change := range params.Changes {
+		if change.Folder && change.Remove {
+			// the folder of those files
+			others -= 1
+		}
+	}
+	if 0 < others {
 		text += ". " + harnessCounted(others, "other change was", "other changes were") + " to be saved with it, and that wasn't done either"
 	}
 	seen.noteSaid(text)

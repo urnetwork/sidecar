@@ -369,7 +369,9 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 		reply, err = serve(in, func() (any, error) {
 			if self.held != nil {
 				if refusal := self.held(ctx, in); refusal != nil {
-					return &ScriptSaveReply{Refusal: refusal}, nil
+					reply := &ScriptSaveReply{Refusal: refusal}
+					self.seen.noteSave(in, reply)
+					return reply, nil
 				}
 			}
 			reply, err := self.save(ctx, in)
