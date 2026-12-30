@@ -75,7 +75,7 @@ func (self *Sidecar) reconcileOpen() {
 				if !stop {
 					return
 				}
-				self.stopGeneration()
+				self.stopGenerationAtPause()
 				if self.lifecycleState() == SidecarStateOnline {
 					self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: running.generation})
 				}
