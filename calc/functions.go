@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -129,6 +130,7 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "days", kind: kindDate, usage: "days(end, start)", least: 2, most: 2, each: eachDays, takesAll: true, example: "days(\"2021-03-15\", \"2021-02-01\")", answer: "42"},
 
 		{name: "log2", kind: kindOurs, isOurs: true, usage: "log2(x)", least: 1, most: 1, each: eachLog2, example: "log2(1024)", answer: "10"},
+		{name: "countunique", kind: kindOurs, isOurs: true, usage: "countunique(range), how many different ones", least: 1, most: anyCount, all: allCountUnique, takesAll: true, example: "countunique(4, 7, 4)", answer: "2"},
 		{name: "range", kind: kindOurs, isOurs: true, usage: "range(range), the largest less the smallest", least: 1, most: anyCount, all: allRange, example: "range(10, 7, 9, 27, 2)", answer: "25"},
 		{name: "l", kind: kindOurs, isOurs: true, usage: "l(x)", least: 1, most: 1, each: eachLn, example: "l(1)", answer: "0"},
 		{name: "e", kind: kindOurs, isOurs: true, usage: "e(x)", least: 1, most: 1, each: eachExp, example: "e(1)", answer: "2.71828182845905"},
@@ -468,6 +470,26 @@ func allRows(self *call) value {
 
 func allCountAll(self *call) value {
 	return self.countOf(func(one value) bool { return one.kind != valueBlank })
+}
+
+// How many different cells there are, which is as many as --by has groups.
+func allCountUnique(self *call) value {
+	seen, spellings := map[string]bool{}, map[string]string{}
+	return self.countOf(func(one value) bool {
+		text := one.show(self.evaluator.settings)
+		if one.kind == valueNumber {
+			text = plainNumber(numberReading{number: one.number})
+		}
+		if one.kind == valueBlank || seen[text] {
+			return false
+		}
+		lower := strings.ToLower(text)
+		if other, ok := spellings[lower]; ok {
+			addOnce(&self.facts.told, fmt.Sprintf("%q and %q count as two", other, text))
+		}
+		seen[text], spellings[lower] = true, text
+		return true
+	})
 }
 
 func allCountBlank(self *call) value {

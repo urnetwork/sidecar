@@ -65,10 +65,10 @@ type facts struct {
 	// The columns that were read, by their place.
 	columns map[int]bool
 	// What the where says and what came of it, the cells that it asked to be more or less than a number and that hold a text,
-	// and the conditions of SUMIF and its kin that no cell meets.
+	// and what functions tell: a condition of SUMIF that no cell meets, texts that differ by their case.
 	wheres []string
 	unlike int
-	unmet  []string
+	told   []string
 }
 
 func newFacts() *facts {

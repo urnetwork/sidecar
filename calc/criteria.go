@@ -132,7 +132,7 @@ func (self *call) meeting(from int, count int) ([]bool, *value) {
 			made[i], found = made[i] && holds, found || holds
 		}
 		if !found {
-			addOnce(&self.facts.unmet, self.source(self.node.parts[at])+" has no cell that is "+self.source(self.node.parts[at+1]))
+			addOnce(&self.facts.told, self.source(self.node.parts[at])+" has no cell that is "+self.source(self.node.parts[at+1]))
 		}
 	}
 	return made, nil

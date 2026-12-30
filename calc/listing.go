@@ -80,7 +80,7 @@ func nearestFunction(name string) string {
 
 // What takes the place of a function of Excel's that isn't here.
 var insteadNames = map[string]string{
-	"subtotal": "sum", "aggregate": "sum", "averagea": "average", "rank": "large or small", "rank.eq": "large or small", "unique": "--by", "groupby": "--by", "pivotby": "--by",
+	"subtotal": "sum", "aggregate": "sum", "averagea": "average", "rank": "large or small", "rank.eq": "large or small", "unique": "--by, or countunique for how many", "groupby": "--by", "pivotby": "--by",
 	"percentile.exc": "percentile", "quartile.exc": "quartile", "stdeva": "stdev", "stdevpa": "stdevp", "vara": "var", "varpa": "varp", "maxa": "max", "mina": "min",
 	"mode.mult": "mode", "floor.precise": "floor", "ceiling.precise": "ceiling", "iso.ceiling": "ceiling",
 }

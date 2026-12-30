@@ -193,6 +193,10 @@ func (self *parser) unexpected() error {
 		return refuse("a condition stands at the end, as in: sum(amount) where name = \"Ilse\"")
 	case one.kind == tokenName && slices.Contains([]string{"and", "or"}, strings.ToLower(one.text)):
 		return refuse("outside of a where it is %s(..., ...), as in Excel", strings.ToUpper(one.text))
+	case one.kind == tokenName && slices.Contains([]string{"order", "sort", "sorted", "limit", "top"}, strings.ToLower(one.text)):
+		return refuse("ur calc has no %s. Its rows go on to other commands, as in: | sort -t, -k2 -nr | head -3", one.text)
+	case one.kind == tokenName && strings.EqualFold(one.text, "from"):
+		return refuse("the file stands after the expression, as in: ur calc 'sum(price)' orders.csv")
 	case one.kind == tokenSign && one.text == ")":
 		return refuse("a ) has no ( before it")
 	case one.kind == tokenSign && 0 < self.at:
@@ -207,6 +211,9 @@ func (self *parser) statement(several bool) (*statement, error) {
 	made := &statement{}
 	for self.takes("=") {
 		// a formula begins so in a spreadsheet
+	}
+	if next := self.tokens[min(self.at+1, len(self.tokens)-1)]; self.isWord("select") && next.kind != tokenSign && next.kind != tokenEnd && !self.isColumn(self.peek()) {
+		self.at += 1
 	}
 	if one := self.peek(); one.kind == tokenName && self.tokens[self.at+1].kind == tokenSign && self.tokens[self.at+1].text == "=" {
 		name := strings.ToLower(one.text)
@@ -633,11 +640,36 @@ func (self *parser) primary() (*node, error) {
 		if next := self.tokens[self.at+1]; next.kind == tokenSign && next.text == "(" && !one.isLetters {
 			return self.call(one)
 		}
+		if made, err := self.callOfOne(one); made != nil || err != nil {
+			return made, err
+		}
 		return self.name(one)
 	case tokenQuoted, tokenBracketed:
 		return self.region(one)
 	}
 	return nil, self.unexpected()
+}
+
+// sum price and sum of price are sum(price), where price is a column and sum isn't. Nil for anything else.
+func (self *parser) callOfOne(one token) (*node, error) {
+	function := functionNamed(one.text)
+	if function == nil || len(one.text) == 1 || function.least != 1 || one.isLetters || self.isColumn(one) {
+		return nil, nil
+	}
+	at := self.at
+	if self.at += 1; self.isWord("of") {
+		self.at += 1
+	}
+	if next := self.peek(); next.kind != tokenName && next.kind != tokenQuoted && next.kind != tokenBracketed || !self.isColumn(next) {
+		self.at = at
+		return nil, nil
+	}
+	part, err := self.region(self.peek())
+	if err != nil {
+		return nil, err
+	}
+	made := &node{kind: nodeCall, function: function, parts: []*node{part}, from: one.from, to: part.to}
+	return made, self.complete(made)
 }
 
 // Whether the word at hand goes on with a text without quotes.
@@ -711,7 +743,12 @@ func (self *parser) call(one token) (*node, error) {
 		return nil, unknownFunction(one.text)
 	}
 	made := &node{kind: nodeCall, function: function, from: one.from}
-	if self.at += 2; function.name == "count" && self.isSign("*") && self.tokens[self.at+1].text == ")" {
+	if self.at += 2; (function.name == "count" || function.name == "counta") && self.isWord("distinct") && self.tokens[self.at+1].kind != tokenSign && !self.isColumn(self.peek()) {
+		self.at += 1
+		function = functionNamed("countunique")
+		made.function = function
+	}
+	if function.name == "count" && self.isSign("*") && self.tokens[self.at+1].text == ")" {
 		// as a database has it: the rows, whatever is in them
 		self.at += 2
 		made.function, made.to = functionNamed("rows"), self.tokens[self.at-1].to

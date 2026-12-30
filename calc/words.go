@@ -93,6 +93,7 @@ func (self *run) read(ctx context.Context) (*options, error) {
 		words = words[1:]
 	}
 	parts := []string{}
+	words = withoutFrom(words)
 	for i, word := range words {
 		name, err := self.fileOf(ctx, words, i)
 		if err != nil {
@@ -165,10 +166,45 @@ func (self *run) fileOf(ctx context.Context, words []string, at int) (string, er
 		return "", refuse("%s is a folder. Name the files in it that belong together", file.Name)
 	case file.IsThere && !file.IsFolder:
 		return file.Name, nil
+	case hasEnding && beginsWithCall(word):
+		// sum(price) from orders.csv, all in one
+		return "", nil
 	case hasEnding || isRooted:
 		return "", refuse("there is no file %s%s", file.Name, self.neighbours(file))
 	}
 	return "", nil
+}
+
+// Takes sum(price) from orders.csv where ..., in one word or in several, for the expression with its file apart.
+func withoutFrom(words []string) []string {
+	made := []string{}
+	isTable := func(word string) bool { return slices.Contains(tableEndings, strings.ToLower(path.Ext(word))) }
+	for i, word := range words {
+		if strings.EqualFold(word, "from") && i+1 < len(words) && isTable(words[i+1]) {
+			continue
+		}
+		at := max(strings.Index(word, " from "), strings.Index(word, " FROM "))
+		if at < 0 || strings.Count(word[:at], `"`)%2 != 0 {
+			made = append(made, word)
+			continue
+		}
+		name, rest, _ := strings.Cut(strings.TrimSpace(word[at+len(" from "):]), " ")
+		if !isTable(name) {
+			made = append(made, word)
+			continue
+		}
+		made = append(made, word[:at])
+		if rest != "" {
+			made = append(made, rest)
+		}
+		made = append(made, name)
+	}
+	return made
+}
+
+func beginsWithCall(word string) bool {
+	name, _, ok := strings.Cut(strings.TrimPrefix(word, "="), "(")
+	return ok && functionNamed(name) != nil
 }
 
 // The files that a wrong name may have meant: those that hold tables, the nearest first.

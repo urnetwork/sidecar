@@ -452,7 +452,7 @@ func (self *run) tell(made *answerJson, facts *facts) []string {
 	if facts.unlike != 0 {
 		notes = append(notes, fmt.Sprintf("%s in the where is no number, and is neither more nor less than one", counted(facts.unlike, "cell")))
 	}
-	notes = append(append(slices.Clone(facts.wheres), facts.unmet...), notes...)
+	notes = append(append(slices.Clone(facts.wheres), facts.told...), notes...)
 	made.Notes = append(slices.Clone(notes), facts.cut...)
 	return notes
 }
