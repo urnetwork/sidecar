@@ -153,10 +153,19 @@ func ioctl[T any](family int, request uint, argument *T) error {
 	return nil
 }
 
-// Writes the route's message to a routing socket. The kernel's refusal is the write's.
 func (self *darwinKernel) route(route route, on bool) error {
+	return self.send(routeMessage(route, on, os.Getpid()))
+}
+
+func (self *darwinKernel) lean(route route, address netip.Addr) error {
+	return self.send(leanMessage(route, address, os.Getpid()))
+}
+
+// Writes message to a routing socket. The kernel's refusal is the write's.
+func (self *darwinKernel) send(message *routing.RouteMessage) error {
 	self.sequence += 1
-	wire, err := routeMessage(route, on, os.Getpid(), self.sequence).Marshal()
+	message.Seq = self.sequence
+	wire, err := message.Marshal()
 	if err != nil {
 		return err
 	}
@@ -173,14 +182,13 @@ func (self *darwinKernel) route(route route, on bool) error {
 
 // The message that puts route on or takes it off. One with no gateway names its interface in the gateway's place. A
 // gateway's way names the interface too, so that one two interfaces reach takes the right one.
-func routeMessage(route route, on bool, id int, sequence int) *routing.RouteMessage {
+func routeMessage(route route, on bool, id int) *routing.RouteMessage {
 	message := &routing.RouteMessage{
 		Version: unix.RTM_VERSION,
 		Type:    unix.RTM_DELETE,
 		Flags:   unix.RTF_UP | unix.RTF_STATIC,
 		Index:   route.Index,
 		ID:      uintptr(id),
-		Seq:     sequence,
 		Addrs:   make([]routing.Addr, unix.RTAX_IFP+1),
 	}
 	if on {
@@ -197,16 +205,28 @@ func routeMessage(route route, on bool, id int, sequence int) *routing.RouteMess
 	}
 	if route.Gateway.IsValid() {
 		message.Flags |= unix.RTF_GATEWAY
-		gateway := route.Gateway
-		if gateway.Is6() && gateway.IsLinkLocalUnicast() {
-			// the kernel keeps a link-local address's interface in its second 16 bits
-			octets := gateway.As16()
-			binary.BigEndian.PutUint16(octets[2:4], uint16(route.Index))
-			gateway = netip.AddrFrom16(octets)
+		message.Addrs[unix.RTAX_GATEWAY] = routeAddr(route.Gateway)
+		if gateway, ok := message.Addrs[unix.RTAX_GATEWAY].(*routing.Inet6Addr); ok && route.Gateway.IsLinkLocalUnicast() {
+			// the kernel has a link-local address's interface in the second 16 bits, as macOS's own configd writes it, or
+			// beside the address where this setting is 0. It must never get one without
+			if embedded, err := unix.SysctlUint32("net.inet6.ip6.in6_embedded_scope"); err == nil && embedded == 0 {
+				gateway.ZoneID = route.Index
+			} else {
+				binary.BigEndian.PutUint16(gateway.IP[2:4], uint16(route.Index))
+			}
 		}
-		message.Addrs[unix.RTAX_GATEWAY] = routeAddr(gateway)
 		message.Addrs[unix.RTAX_IFP] = &routing.LinkAddr{Index: route.Index}
 	}
+	return message
+}
+
+// The message that names address for a route that is on, and the interface that has it, since the kernel would search for
+// one by itself.
+func leanMessage(route route, address netip.Addr, id int) *routing.RouteMessage {
+	message := routeMessage(route, true, id)
+	message.Type = unix.RTM_CHANGE
+	message.Addrs[unix.RTAX_IFP] = &routing.LinkAddr{Index: route.Index}
+	message.Addrs = append(message.Addrs, routeAddr(address))
 	return message
 }
 
@@ -268,7 +288,7 @@ func parseRoute(message *routing.RouteMessage) (heldRoute, bool) {
 	if err != nil {
 		return heldRoute{}, false
 	}
-	parsed := heldRoute{route: route{To: prefix, Index: message.Index}, flags: message.Flags}
+	parsed := heldRoute{route: route{To: prefix, Index: message.Index}, from: addr(unix.RTAX_IFA), flags: message.Flags}
 	if message.Flags&unix.RTF_GATEWAY != 0 {
 		parsed.Gateway = addr(unix.RTAX_GATEWAY)
 	}

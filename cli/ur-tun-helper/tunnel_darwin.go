@@ -31,12 +31,22 @@ type route struct {
 	To      netip.Prefix `json:"to"`
 	Gateway netip.Addr   `json:"gateway"`
 	Index   int          `json:"index"`
+	// Of an IPv4 way round, the computer's address on that network. macOS goes on having programs use the one there was
+	// when a route went on, so with another one the way round goes on anew.
+	From netip.Addr `json:"from"`
 }
 
-// A route the computer has, with the kernel's flags.
+// A route the computer has, with the kernel's flags and the address that programs which take it use.
 type heldRoute struct {
 	route
+	from  netip.Addr
 	flags int
+}
+
+// Whether route is on as this one, from whichever address.
+func (self *heldRoute) is(route route) bool {
+	route.From = netip.Addr{}
+	return self.route == route && self.usable()
 }
 
 // Whether any program's packets may take the route: not one of a single interface's own, nor a cached one.
@@ -50,8 +60,11 @@ type kernel interface {
 	open() (*os.File, string, int, error)
 	// Puts an address on the interface name, or takes it off.
 	address(name string, address netip.Addr, on bool) error
-	// Puts a route on, or takes it off: EEXIST where one is there, ESRCH where none is.
+	// Puts a route on, or takes it off: EEXIST where one is there, ESRCH where none is, and ENETUNREACH where the
+	// interface it leaves by has no address of the route's family.
 	route(route route, on bool) error
+	// Has programs that take a route which is on use address as their own.
+	lean(route route, address netip.Addr) error
 	// Every route the computer has.
 	table() ([]heldRoute, error)
 }
@@ -92,12 +105,13 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	if err != nil {
 		// without the table nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
+		done.Refuse(tunhelper.ChangeTable, false, err)
 		if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
 		}
 		return done
 	}
-	done.FailedCount += self.setAddresses(wanted.Addresses, held)
+	self.setAddresses(wanted.Addresses, held, done)
 	routes := []route{}
 	for _, to := range wanted.Routes {
 		if self.takenByOther(held, to) {
@@ -109,9 +123,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	if wanted.DefaultTraffic {
 		self.setDefault(routes, held, wanted, done)
 	} else {
-		left, failed := self.setRoutes(routes, held)
-		done.LeftCount += left
-		done.FailedCount += len(failed)
+		done.LeftCount += self.setRoutes(routes, held, done)
 	}
 	done.Names = self.setNames(wanted.Zones, wanted.Resolver)
 	return done
@@ -134,26 +146,29 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 	}
 	if done.DefaultTraffic == "" {
 		// the ways round the tunnel go on before the halves, so nothing meets a half that should not
-		left, failed := self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves), held)
-		// a computer with no IPv6 of its own may refuse IPv6's halves, and loses nothing by it
-		failed = slices.DeleteFunc(failed, func(route route) bool {
-			return default6.Index == 0 && slices.Contains(halves6, route.To)
-		})
-		if !slices.ContainsFunc(failed, func(route route) bool { return slices.Contains(halves, route) }) {
-			done.LeftCount += left
-			done.FailedCount += len(failed)
+		tried := &tunhelper.Done{}
+		tried.LeftCount = self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves), held, tried)
+		// IPv4's halves and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A
+		// computer with no IPv6 of its own may refuse IPv6's, and loses nothing by it
+		off := slices.DeleteFunc(halves, func(half route) bool { return slices.Contains(self.routes, half) })
+		if !slices.ContainsFunc(off, func(half route) bool { return half.To.Addr().Is4() || default6.Index != 0 }) {
+			done.LeftCount += tried.LeftCount
+			done.FailedCount += tried.FailedCount - len(off)
+			done.Refused = append(done.Refused, tried.Refused...)
 			done.DefaultTraffic = tunhelper.DefaultOn
 			return
 		}
 		done.DefaultTraffic = tunhelper.DefaultRefused
+		// the network's own routes are tried once more below
+		done.Refused = append(done.Refused, slices.DeleteFunc(tried.Refused, func(refusal tunhelper.Refusal) bool {
+			return refusal.What == tunhelper.ChangeRoute
+		})...)
 	}
-	left, failed := self.setRoutes(routes, held)
-	done.LeftCount += left
-	done.FailedCount += len(failed)
+	done.LeftCount += self.setRoutes(routes, held, done)
 }
 
 // The routes that keep wanted.Keep on the computer's own way: one for each address that only its default route reaches.
-func (self *tunnel) waysRound(held []heldRoute, wanted *tunhelper.Set, default4 route, default6 route) []route {
+func (self *tunnel) waysRound(held []heldRoute, wanted *tunhelper.Set, default4 heldRoute, default6 heldRoute) []route {
 	ways := []route{}
 	for _, address := range wanted.Keep {
 		way := default6
@@ -167,31 +182,35 @@ func (self *tunnel) waysRound(held []heldRoute, wanted *tunhelper.Set, default4 
 		whole := netip.PrefixFrom(address, address.BitLen())
 		reached := slices.ContainsFunc(held, func(other heldRoute) bool {
 			return other.usable() && 0 < other.To.Bits() && other.To.Contains(address) && other.Index != self.index &&
-				!slices.Contains(self.routes, other.route)
+				!slices.ContainsFunc(self.routes, other.is)
 		})
 		if reached || slices.ContainsFunc(wanted.Routes, func(to netip.Prefix) bool { return to.Contains(address) }) {
 			continue
 		}
-		ways = append(ways, route{To: whole, Gateway: way.Gateway, Index: way.Index})
+		round := route{To: whole, Gateway: way.Gateway, Index: way.Index}
+		if address.Is4() {
+			round.From = way.from
+		}
+		ways = append(ways, round)
 	}
 	return ways
 }
 
 // The computer's own default routes, IPv4's and IPv6's, of index 0 where it has none: the one for every program, else
 // the first of a single interface.
-func (self *tunnel) ownDefaults(held []heldRoute) (route, route) {
-	pick := func(ipv4 bool) route {
-		ofOne := route{}
+func (self *tunnel) ownDefaults(held []heldRoute) (heldRoute, heldRoute) {
+	pick := func(ipv4 bool) heldRoute {
+		ofOne := heldRoute{}
 		for _, other := range held {
 			if other.To.Bits() != 0 || other.To.Addr().Is4() != ipv4 || other.Index == self.index ||
 				other.flags&unix.RTF_UP == 0 {
 				continue
 			}
 			if other.flags&unix.RTF_IFSCOPE == 0 {
-				return other.route
+				return other
 			}
 			if ofOne.Index == 0 {
-				ofOne = other.route
+				ofOne = other
 			}
 		}
 		return ofOne
@@ -214,25 +233,35 @@ func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix) bool {
 }
 
 // Puts exactly wanted on, the last to go on the first to come off. Of what is on already, it puts on again what held no
-// longer has: a network that goes away takes the ways round by it along. Answers how many another program has, and those
-// the system refused, which stay as they were.
-func (self *tunnel) setRoutes(wanted []route, held []heldRoute) (int, []route) {
+// longer has: an interface that goes down takes the ways round by it along. Answers how many another program has, and
+// notes in done what the system refused, which stays as it was.
+func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.Done) int {
 	// first the file, so a crash in the middle leaves nothing that no file names
 	self.rememberLeft(slices.Concat(self.routes, wanted))
-	leftCount, failed, on := 0, []route{}, []route{}
+	leftCount, on := 0, []route{}
+	refuse := func(route route, err error) {
+		what := tunhelper.ChangeRoute
+		if route.Index != self.index {
+			what = tunhelper.ChangeWayRound
+		} else if slices.Contains(halves4, route.To) || slices.Contains(halves6, route.To) {
+			what = tunhelper.ChangeDefault
+		}
+		done.FailedCount += 1
+		done.Refuse(what, route.To.Addr().Is6(), err)
+	}
 	for _, held := range slices.Backward(self.routes) {
 		if !slices.Contains(wanted, held) {
 			err := self.helper.kernel.route(held, false)
 			if err == nil || errors.Is(err, unix.ESRCH) {
 				continue
 			}
-			failed = append(failed, held)
+			refuse(held, err)
 		}
 		on = append(on, held)
 	}
 	for _, route := range wanted {
 		ours := slices.Contains(on, route)
-		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route && other.usable() }) {
+		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.is(route) }) {
 			continue
 		}
 		err := self.helper.kernel.route(route, true)
@@ -243,7 +272,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute) (int, []route) {
 		case errors.Is(err, unix.EEXIST) && !slices.Contains(halves4, route.To) && !slices.Contains(halves6, route.To):
 			leftCount += 1
 		default:
-			failed = append(failed, route)
+			refuse(route, err)
 		}
 	}
 	// in wanted's order, whenever each went on, so that a half always comes off before the ways round it
@@ -254,42 +283,58 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute) (int, []route) {
 		}
 	}
 	self.rememberLeft(self.routes)
-	return leftCount, failed
+	return leftCount
 }
 
 // Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
-// host's place, and answers how many changes were refused.
-func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute) int {
-	failedCount, on := 0, []netip.Addr{}
-	for _, held := range self.addresses {
-		if !slices.Contains(wanted, held) {
-			err := self.helper.kernel.address(self.name, held, false)
-			if err == nil || errors.Is(err, unix.EADDRNOTAVAIL) {
-				continue
-			}
-			failedCount += 1
-		}
-		on = append(on, held)
+// host's place. The new ones go on first. macOS has programs use the address that their route leans on, and a route goes
+// on leaning on one that is gone, so the tunnel's lean on one that stays before the others come off.
+func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tunhelper.Done) {
+	refuse := func(address netip.Addr, err error) {
+		done.FailedCount += 1
+		done.Refuse(tunhelper.ChangeAddress, address.Is6(), err)
 	}
+	on := slices.Clone(self.addresses)
 	for _, address := range wanted {
 		if slices.Contains(on, address) {
 			continue
 		}
-		if self.takenByOther(held, netip.PrefixFrom(address, address.BitLen())) ||
-			self.helper.kernel.address(self.name, address, true) != nil {
-			failedCount += 1
+		err := error(unix.EADDRINUSE)
+		if !self.takenByOther(held, netip.PrefixFrom(address, address.BitLen())) {
+			err = self.helper.kernel.address(self.name, address, true)
+		}
+		if err != nil {
+			refuse(address, err)
 			continue
 		}
 		on = append(on, address)
 	}
-	self.addresses = on
-	return failedCount
+	stays := slices.IndexFunc(on, func(address netip.Addr) bool { return address.Is4() && slices.Contains(wanted, address) })
+	goes := slices.ContainsFunc(on, func(address netip.Addr) bool { return address.Is4() && !slices.Contains(wanted, address) })
+	for _, route := range self.routes {
+		if goes && 0 <= stays && route.Index == self.index && route.To.Addr().Is4() {
+			if err := self.helper.kernel.lean(route, on[stays]); err != nil && !errors.Is(err, unix.ESRCH) {
+				refuse(on[stays], err)
+			}
+		}
+	}
+	self.addresses = []netip.Addr{}
+	for _, address := range on {
+		if !slices.Contains(wanted, address) {
+			err := self.helper.kernel.address(self.name, address, false)
+			if err == nil || errors.Is(err, unix.EADDRNOTAVAIL) {
+				continue
+			}
+			refuse(address, err)
+		}
+		self.addresses = append(self.addresses, address)
+	}
 }
 
 // Takes off all that is on. What lies in the tunnel alone goes with the daemon's descriptor in any case.
 func (self *tunnel) close() {
-	self.setRoutes(nil, nil)
+	self.setRoutes(nil, nil, &tunhelper.Done{})
 	self.setNames(nil, netip.Addr{})
-	self.setAddresses(nil, nil)
+	self.setAddresses(nil, nil, &tunhelper.Done{})
 	self.helper.removeLeft(self.left)
 }

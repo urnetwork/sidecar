@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +36,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A kernel with a table of its own. asked is each change in order, "+" on and "-" off.
+// A kernel with a table of its own, which refuses what xnu does (route.c's ifa_ifwithroute_common_locked): a route into
+// the tunnel while that has no address of the route's family. asked is each change in order, "+" on and "-" off.
 type testKernel struct {
 	held      []heldRoute
 	addresses []netip.Addr
@@ -72,17 +75,49 @@ func (self *testKernel) route(route route, on bool) error {
 	}
 	at := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.To == route.To && held.usable() })
 	if on {
+		lean := slices.IndexFunc(self.addresses, func(address netip.Addr) bool { return address.Is4() == route.To.Addr().Is4() })
+		if route.Index == testTunnelIndex && lean < 0 {
+			return unix.ENETUNREACH
+		}
 		if 0 <= at {
 			return unix.EEXIST
 		}
-		self.held = append(self.held, heldRoute{route: route, flags: unix.RTF_UP | unix.RTF_STATIC})
+		// programs use the address that its interface has now, whatever that has later
+		from := netip.Addr{}
+		if route.Index == testTunnelIndex {
+			from = self.addresses[lean]
+		} else if way := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.Index == route.Index }); 0 <= way {
+			from = self.held[way].from
+		}
+		route.From = netip.Addr{}
+		self.held = append(self.held, heldRoute{route: route, from: from, flags: unix.RTF_UP | unix.RTF_STATIC})
 		return nil
 	}
-	if at < 0 || self.held[at].route != route {
+	if at < 0 || !self.held[at].is(route) {
 		return unix.ESRCH
 	}
 	self.held = slices.Delete(self.held, at, at+1)
 	return nil
+}
+
+func (self *testKernel) lean(route route, address netip.Addr) error {
+	at := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.is(route) })
+	if at < 0 {
+		return unix.ESRCH
+	}
+	self.held[at].from = address
+	return nil
+}
+
+// The routes into the tunnel for which programs would use an address that it no longer has.
+func (self *testKernel) stale() []route {
+	stale := []route{}
+	for _, held := range self.held {
+		if held.Index == testTunnelIndex && !slices.Contains(self.addresses, held.from) {
+			stale = append(stale, held.route)
+		}
+	}
+	return stale
 }
 
 func (self *testKernel) table() ([]heldRoute, error) {
@@ -217,9 +252,12 @@ func (self *testCaller) wait() error {
 	}
 }
 
+// An address of the tunnel's own for IPv6, as ur gives it one whenever default traffic is wanted.
+var testOwnIpv6 = netip.MustParseAddr("fd12:3456:789a::1")
+
 func testSet() *tunhelper.Set {
 	return &tunhelper.Set{
-		Addresses: []netip.Addr{netip.MustParseAddr("100.72.3.7")},
+		Addresses: []netip.Addr{netip.MustParseAddr("100.72.3.7"), testOwnIpv6},
 		Routes:    []netip.Prefix{netip.MustParsePrefix("100.72.0.0/16")},
 		Zones:     []string{"plum.ur.network", "72.100.in-addr.arpa"},
 		Resolver:  netip.MustParseAddr("100.72.0.53"),
@@ -249,7 +287,7 @@ func TestTunnelFromOpenToEnd(t *testing.T) {
 	defer device.Close()
 
 	done := caller.set(testSet())
-	if *done != (tunhelper.Done{Names: true}) {
+	if !reflect.DeepEqual(done, &tunhelper.Done{Names: true}) {
 		t.Fatalf("done %+v", done)
 	}
 	if !kernel.has("100.72.0.0/16") || !slices.Equal(kernel.addresses, testSet().Addresses) {
@@ -503,7 +541,7 @@ func TestAddressTakesNoHostsPlace(t *testing.T) {
 	if done := caller.set(wanted); done.FailedCount != 2 {
 		t.Fatalf("done %+v", done)
 	}
-	if !slices.Equal(kernel.addresses, []netip.Addr{netip.MustParseAddr("100.72.3.7"), netip.MustParseAddr("10.4.4.4")}) {
+	if !slices.Equal(kernel.addresses, []netip.Addr{netip.MustParseAddr("100.72.3.7"), testOwnIpv6, netip.MustParseAddr("10.4.4.4")}) {
 		t.Fatalf("on: %v", kernel.addresses)
 	}
 	if err := caller.end(); err != nil {
@@ -558,7 +596,7 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	} {
 		wanted.Keep = append(wanted.Keep, netip.MustParseAddr(address))
 	}
-	if done := caller.set(wanted); *done != (tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}) {
+	if done := caller.set(wanted); !reflect.DeepEqual(done, &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}) {
 		t.Fatalf("done %+v", done)
 	}
 	if !slices.Equal(kernel.asked, []string{
@@ -635,6 +673,101 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 	requireNothingLeft(t, helper, before)
 }
 
+// The root cause of a resolver that nobody would reach on another network whose gateway has the same address, as many
+// homes' do: the way round read as the one wanted, and went on having programs call from the first network's address.
+func TestNetworkWithTheSameGatewayGetsNewWaysRound(t *testing.T) {
+	kernel := newTestKernel()
+	kernel.held[0].from = netip.MustParseAddr("192.0.2.9")
+	caller := callTestHelper(t, newTestHelper(t, kernel))
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic, wanted.Keep = true, []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	caller.set(wanted)
+	kernel.asked = nil
+	caller.set(wanted)
+	if 0 < len(kernel.asked) {
+		t.Fatalf("on the same network it asked %v", kernel.asked)
+	}
+	kernel.held[0].from = netip.MustParseAddr("192.0.2.77")
+	caller.set(wanted)
+	if !slices.Equal(kernel.asked, []string{"-198.51.100.53/32", "+198.51.100.53/32"}) {
+		t.Fatalf("on the next network it asked %v", kernel.asked)
+	}
+}
+
+// The root cause of the owner's second try, 2026-12-29: xnu takes no route into an interface that has no address of the
+// route's family, so IPv6's half of the default route never went into a tunnel that has an IPv4 address alone. On a
+// computer with IPv6 all of it then stays off, so that no IPv6 leaves beside the tunnel, and the answer and the log say
+// which route it was and what the kernel said. An IPv6 address of the tunnel's own is all it takes (ur gives it one:
+// TestTunHelperGivesTheTunnelAnAddressOfEachFamily).
+func TestDefaultTrafficNeedsAnAddressOfEachFamily(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	helper := newTestHelper(t, newTestKernel(testHeld("::/0", "fe80::1", 4, 0)))
+	kernel := helper.kernel.(*testKernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	both := wanted.Addresses
+	for _, c := range []struct {
+		addresses      []netip.Addr
+		defaultTraffic string
+		why            string
+	}{
+		{addresses: both[:1], defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 2: network is unreachable"},
+		{addresses: both, defaultTraffic: tunhelper.DefaultOn},
+		{
+			addresses: both[1:], defaultTraffic: tunhelper.DefaultRefused,
+			why: "IPv4's default route, 2: network is unreachable; IPv4's route, 1: network is unreachable",
+		},
+	} {
+		// each from nothing: a route that is on stays on when its address goes
+		wanted.Addresses = nil
+		caller.set(&tunhelper.Set{})
+		wanted.Addresses = c.addresses
+		written.Reset()
+		done := caller.set(wanted)
+		if done.DefaultTraffic != c.defaultTraffic || done.Why() != c.why {
+			t.Errorf("%v: %s, %q", c.addresses, done.DefaultTraffic, done.Why())
+		}
+		on := slices.ContainsFunc(kernel.held, func(held heldRoute) bool { return held.To.Bits() == 1 })
+		if on != (c.defaultTraffic == tunhelper.DefaultOn) {
+			t.Errorf("%v: the table is %v", c.addresses, kernel.held)
+		}
+		if said := written.String(); (c.why != "") != strings.Contains(said, "macOS refused "+c.why+"\n") {
+			t.Errorf("%v: the log says %q", c.addresses, said)
+		}
+		// the same again is no line more
+		lineCount := strings.Count(written.String(), "\n")
+		if caller.set(wanted); strings.Count(written.String(), "\n") != lineCount {
+			t.Errorf("%v: asked twice, the log says %q", c.addresses, written.String())
+		}
+	}
+}
+
+// The root cause of a program that would call from an address its computer has no more: xnu has it use the address that
+// its route leans on, and leaves the route as it is when that address goes. The tunnel's routes lean on one that stays
+// first, so none is without at any moment, and none is taken off for it.
+func TestRoutesLeanOnAnAddressThatStays(t *testing.T) {
+	kernel := newTestKernel()
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	caller.set(wanted)
+	kernel.asked = nil
+	wanted.Addresses = []netip.Addr{netip.MustParseAddr("100.72.9.9"), testOwnIpv6}
+	if done := caller.set(wanted); done.FailedCount != 0 || done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	if stale := kernel.stale(); 0 < len(stale) || 0 < len(kernel.asked) {
+		t.Fatalf("stale: %v, asked %q", stale, kernel.asked)
+	}
+}
+
 func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 	refuse := func(refused ...string) func(route route, on bool) bool {
 		return func(route route, on bool) bool { return on && slices.Contains(refused, route.To.String()) }
@@ -645,13 +778,24 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		refuse         func(route route, on bool) bool
 		noDefault      bool
 		defaultTraffic string
+		// what a person reads of it
+		why string
 	}{
 		"no way out":              {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
 		"another VPN's half":      {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
 		"another VPN's IPv6 half": {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
-		"a refused half":          {refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused},
-		"IPv6 refused":            {more: []heldRoute{ipv6}, refuse: refuse("8000::/1"), defaultTraffic: tunhelper.DefaultRefused},
-		"no IPv6 to lose":         {refuse: refuse("::/1", "8000::/1"), defaultTraffic: tunhelper.DefaultOn},
+		"a refused half": {
+			refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused,
+			why: "IPv4's default route, 1: operation not permitted",
+		},
+		"IPv6 refused": {
+			more: []heldRoute{ipv6}, refuse: refuse("8000::/1"), defaultTraffic: tunhelper.DefaultRefused,
+			why: "IPv6's default route, 1: operation not permitted",
+		},
+		"no IPv6 to lose": {
+			refuse: refuse("::/1", "8000::/1"), defaultTraffic: tunhelper.DefaultOn,
+			why: "IPv6's default route, 2: operation not permitted",
+		},
 	} {
 		kernel := newTestKernel(c.more...)
 		if c.noDefault {
@@ -666,8 +810,8 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		wanted.DefaultTraffic = true
 		wanted.Keep = []netip.Addr{netip.MustParseAddr("198.51.100.53")}
 		done := caller.set(wanted)
-		if *done != (tunhelper.Done{Names: true, DefaultTraffic: c.defaultTraffic}) {
-			t.Errorf("%s: done %+v", name, done)
+		if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names || done.DefaultTraffic != c.defaultTraffic || done.Why() != c.why {
+			t.Errorf("%s: done %+v, %q", name, done, done.Why())
 		}
 		on := c.defaultTraffic == tunhelper.DefaultOn
 		if kernel.has("198.51.100.53/32") != on || !kernel.has("100.72.0.0/16") || slices.ContainsFunc(kernel.held, func(held heldRoute) bool {
@@ -769,7 +913,7 @@ func TestRouteMessagesReadBack(t *testing.T) {
 		{To: netip.MustParsePrefix("2001:db8::53/128"), Gateway: netip.MustParseAddr("2001:db8::1"), Index: 4},
 		{To: netip.MustParsePrefix("2001:db8::53/128"), Gateway: netip.MustParseAddr("fe80::1"), Index: 4},
 	} {
-		wire, err := routeMessage(want, true, 77, 3).Marshal()
+		wire, err := routeMessage(want, true, 77).Marshal()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -786,6 +930,28 @@ func TestRouteMessagesReadBack(t *testing.T) {
 		if gateway, ok := message.Addrs[unix.RTAX_GATEWAY].(*routing.Inet6Addr); ok && want.Gateway.IsLinkLocalUnicast() && gateway.ZoneID != 4 {
 			t.Errorf("%v names interface %d", want, gateway.ZoneID)
 		}
+	}
+}
+
+// What try-on-a-mac.sh shows of the helper's messages holds for a daemon that runs as root too: both write the same ones
+// (TestTunDarwinWritesTheHelpersMessages).
+func TestMessagesAreTheDaemonsToo(t *testing.T) {
+	half, block := route{To: netip.MustParsePrefix("8000::/1"), Index: 4}, route{To: netip.MustParsePrefix("100.72.0.0/16"), Index: 4}
+	way4 := route{To: netip.MustParsePrefix("198.51.100.53/32"), Gateway: netip.MustParseAddr("192.0.2.1"), Index: 4}
+	way6 := route{To: netip.MustParsePrefix("2001:db8::53/128"), Gateway: netip.MustParseAddr("fe80::1"), Index: 4}
+	written := ""
+	for _, message := range []*routing.RouteMessage{
+		routeMessage(half, true, 77), routeMessage(block, true, 77), routeMessage(way4, true, 77), routeMessage(way6, true, 77),
+		routeMessage(way6, false, 77), leanMessage(block, netip.MustParseAddr("100.72.3.7"), 77),
+	} {
+		wire, err := message.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		written += fmt.Sprintf("%x\n", bytes.TrimRight(wire, "\x00"))
+	}
+	if want, err := os.ReadFile("../testdata/tun_darwin_messages.txt"); err != nil || written != string(want) {
+		t.Fatalf("%v, wrote\n%s", err, written)
 	}
 }
 

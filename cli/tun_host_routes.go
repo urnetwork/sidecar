@@ -40,11 +40,13 @@ import (
 
 // The host route of one carved address: the next hop it goes by, the host's own default route's of the address's
 // family, not valid where that route names none, and the interface it leaves by, its index on macOS and its luid on
-// Windows.
+// Windows. source is IPv4's on macOS alone: the host's own address on that network, since macOS goes on having programs
+// use the one there was when the route went on, so with another one the route goes on anew.
 type urTunHostRoute struct {
 	address netip.Addr
 	gateway netip.Addr
 	link    uint64
+	source  netip.Addr
 }
 
 // What the platform does for a host route.

@@ -132,6 +132,7 @@ func (self *helper) serve(conn *net.UnixConn) error {
 		return err
 	}
 	log.Print("a tunnel is open")
+	refused := ""
 	for {
 		wanted := &tunhelper.Set{}
 		if err := self.read(conn, wanted); errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
@@ -142,7 +143,13 @@ func (self *helper) serve(conn *net.UnixConn) error {
 		if err := wanted.Check(); err != nil {
 			return err
 		}
-		if err := write(conn, tunnel.set(wanted), nil); err != nil {
+		done := tunnel.set(wanted)
+		// once for each reason, however often ur asks again
+		if why := done.Why(); why != "" && why != refused {
+			log.Printf("macOS refused %s", why)
+			refused = why
+		}
+		if err := write(conn, done, nil); err != nil {
 			return err
 		}
 	}

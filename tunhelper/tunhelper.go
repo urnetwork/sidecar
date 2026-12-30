@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -34,7 +35,8 @@ const (
 	messageMaxByteCount = 64 * 1024
 	headerByteCount     = 4
 
-	addressMaxCount = 8
+	// a device's 8, the translator's, and the one that ur gives the tunnel where a family has none
+	addressMaxCount = 10
 	routeMaxCount   = 1024
 	zoneMaxCount    = 8
 	keepMaxCount    = 256
@@ -92,6 +94,24 @@ type Set struct {
 	Keep []netip.Addr `json:"keep"`
 }
 
+// What a Refusal was about.
+const (
+	ChangeAddress  = "address"
+	ChangeRoute    = "route"
+	ChangeWayRound = "way_round"
+	ChangeDefault  = "default_route"
+	ChangeTable    = "table"
+)
+
+// Changes of one kind that the system refused for one reason. It never says which address, range or name.
+type Refusal struct {
+	What string `json:"what"`
+	Ipv6 bool   `json:"ipv6,omitempty"`
+	// The system's error number, 0 for none.
+	Errno int `json:"errno"`
+	Count int `json:"count"`
+}
+
 // Set's answer.
 type Done struct {
 	// How many routes were left to another interface that has them.
@@ -102,6 +122,44 @@ type Done struct {
 	Names bool `json:"names"`
 	// DefaultOn or why not, empty where it was not wanted.
 	DefaultTraffic string `json:"default_traffic,omitempty"`
+	// Each change that the system refused, also one that DefaultTraffic then took back.
+	Refused []Refusal `json:"refused,omitempty"`
+}
+
+// Notes that the system refused a change, and why.
+func (self *Done) Refuse(what string, ipv6 bool, err error) {
+	errno := syscall.Errno(0)
+	errors.As(err, &errno)
+	refusal := Refusal{What: what, Ipv6: ipv6, Errno: int(errno)}
+	for i := range self.Refused {
+		if counted := &self.Refused[i]; counted.What == what && counted.Ipv6 == ipv6 && counted.Errno == int(errno) {
+			counted.Count += 1
+			return
+		}
+	}
+	refusal.Count = 1
+	self.Refused = append(self.Refused, refusal)
+}
+
+// What the system refused, as a person reads it, "" for nothing: "IPv6's default route, 2: network is unreachable".
+func (self *Done) Why() string {
+	words := map[string]string{
+		ChangeAddress: "address", ChangeRoute: "route", ChangeWayRound: "way round the tunnel", ChangeDefault: "default route",
+	}
+	parts := []string{}
+	for _, refusal := range self.Refused {
+		reason := "for no reason it gave"
+		if refusal.Errno != 0 {
+			reason = syscall.Errno(refusal.Errno).Error()
+		}
+		what := words[refusal.What]
+		if what == "" {
+			parts = append(parts, "the routes didn't read: "+reason)
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s's %s, %d: %s", map[bool]string{false: "IPv4", true: "IPv6"}[refusal.Ipv6], what, refusal.Count, reason))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Whether the tunnel may have address: a private one.

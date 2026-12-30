@@ -150,8 +150,11 @@ func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error
 		conn.Close()
 		return nil, err
 	}
+	ownIpv4, ownIpv6 := self.ownAddresses()
 	iface := &urTunHelperInterface{
 		system:     self,
+		ownIpv4:    ownIpv4,
+		ownIpv6:    ownIpv6,
 		conn:       conn,
 		device:     device,
 		name:       welcome.Device,
@@ -192,6 +195,9 @@ type urTunHelperInterface struct {
 	name       string
 	index      int
 	eventsDone chan struct{}
+	// what the tunnel gets of a family in which the network gives it no address (tun_own_address_darwin.go)
+	ownIpv4 netip.Addr
+	ownIpv6 netip.Addr
 	// each answer of the helper's, and its end
 	dones chan *tunhelper.Done
 	lost  chan struct{}
@@ -261,9 +267,15 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 		return nil, errUrTunClosed
 	}
 	wanted := self.wanted
+	wanted.Addresses = slices.Clone(wanted.Addresses)
+	if !slices.ContainsFunc(wanted.Addresses, netip.Addr.Is4) && (0 < len(wanted.Routes) || wanted.DefaultTraffic) {
+		wanted.Addresses = append(wanted.Addresses, self.ownIpv4)
+	}
 	if self.translatorAddress.IsValid() {
-		wanted.Addresses = append(slices.Clone(wanted.Addresses), self.translatorAddress)
+		wanted.Addresses = append(wanted.Addresses, self.translatorAddress)
 		wanted.Routes = append(slices.Clone(wanted.Routes), self.translatorInstances)
+	} else if wanted.DefaultTraffic {
+		wanted.Addresses = append(wanted.Addresses, self.ownIpv6)
 	}
 	// the helper would end the tunnel over it
 	if err := wanted.Check(); err != nil {
@@ -281,7 +293,7 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 	select {
 	case done := <-self.dones:
 		if 0 < done.FailedCount {
-			return done, fmt.Errorf("the system refused %d changes of the tunnel", done.FailedCount)
+			return done, fmt.Errorf("macOS refused %s", done.Why())
 		}
 		return done, nil
 	case <-self.lost:
@@ -389,7 +401,11 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		case tunhelper.DefaultHalfInUse:
 			return off(errUrTunExitsHalfInUse)
 		}
-		return off(errors.New("the system refused the default route"))
+		why := done.Why()
+		if why == "" {
+			why = "the default route"
+		}
+		return off(fmt.Errorf("macOS refused %s", why))
 	}()
 	if rebound {
 		// a socket made before the binding takes the tunnel's way: connect's transports dial again, bound

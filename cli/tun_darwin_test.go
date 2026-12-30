@@ -134,11 +134,16 @@ func TestTunDarwinRouteMessagesReadBack(t *testing.T) {
 	}
 }
 
-// The kernel's calls as the device makes them, and a table to answer from.
+// The kernel's calls as the device makes them, and a table to answer from. It refuses what xnu does (route.c's
+// ifa_ifwithroute_common_locked): a route through the utun while that has no address of the route's family. The utun's
+// own addresses (tun_own_address_darwin.go) count and are not among the calls.
 type testDarwinKernel struct {
 	stateLock sync.Mutex
 	calls     []string
 	table     []urTunDarwinRoute
+	addresses []netip.Addr
+	// the address that programs use for each route through the utun: the first there was, whether or not it still is
+	leans map[netip.Prefix]netip.Addr
 	// what AddRoute and DeleteRoute answer for a prefix, nil for success
 	addErrs    map[netip.Prefix]error
 	deleteErrs map[netip.Prefix]error
@@ -161,28 +166,78 @@ func (self *testDarwinKernel) SetUp(name string) error {
 }
 
 func (self *testDarwinKernel) AddAddress(name string, address netip.Addr) error {
-	self.record("add address " + address.String())
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.addresses = append(self.addresses, address)
+	if address != urTunDarwinOwnIpv4 && address != urTunDarwinOwnIpv6 {
+		self.calls = append(self.calls, "add address "+address.String())
+	}
 	return nil
 }
 
+var _ urTunDarwinIpv6Kernel = (*testDarwinKernel)(nil)
+
+func (self *testDarwinKernel) AddIpv6Address(name string, address netip.Addr) error {
+	return self.AddAddress(name, address)
+}
+
 func (self *testDarwinKernel) DeleteAddress(name string, address netip.Addr) error {
-	self.record("delete address " + address.String())
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.addresses = slices.DeleteFunc(self.addresses, func(held netip.Addr) bool { return held == address })
+	if address != urTunDarwinOwnIpv4 {
+		self.calls = append(self.calls, "delete address "+address.String())
+	}
 	return nil
 }
 
 func (self *testDarwinKernel) AddRoute(index int, prefix netip.Prefix) error {
 	self.stateLock.Lock()
-	err := self.addErrs[prefix]
-	self.stateLock.Unlock()
-	if err == nil {
-		self.record("add route " + prefix.String())
+	defer self.stateLock.Unlock()
+	if err := self.addErrs[prefix]; err != nil {
+		return err
 	}
-	return err
+	lean := slices.IndexFunc(self.addresses, func(held netip.Addr) bool { return held.Is4() == prefix.Addr().Is4() })
+	if lean < 0 {
+		return unix.ENETUNREACH
+	}
+	if self.leans == nil {
+		self.leans = map[netip.Prefix]netip.Addr{}
+	}
+	self.leans[prefix] = self.addresses[lean]
+	self.calls = append(self.calls, "add route "+prefix.String())
+	return nil
+}
+
+func (self *testDarwinKernel) LeanRoute(index int, prefix netip.Prefix, address netip.Addr) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.leans[prefix]; !ok {
+		return unix.ESRCH
+	}
+	self.leans[prefix] = address
+	return nil
+}
+
+// The routes through the utun for which programs would use an address that it no longer has.
+func (self *testDarwinKernel) stale() []netip.Prefix {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stale := []netip.Prefix{}
+	for prefix, address := range self.leans {
+		if !slices.Contains(self.addresses, address) {
+			stale = append(stale, prefix)
+		}
+	}
+	return stale
 }
 
 func (self *testDarwinKernel) DeleteRoute(index int, prefix netip.Prefix) error {
 	self.stateLock.Lock()
 	err := self.deleteErrs[prefix]
+	if err == nil {
+		delete(self.leans, prefix)
+	}
 	self.stateLock.Unlock()
 	if err == nil {
 		self.record("delete route " + prefix.String())
@@ -338,6 +393,7 @@ func newTestDarwinWorld(t *testing.T) *testDarwinWorld {
 			}
 			return 0, errors.New("no such interface")
 		},
+		ownAddresses:      func() (netip.Addr, netip.Addr) { return urTunDarwinOwnIpv4, urTunDarwinOwnIpv6 },
 		resolverDirectory: filepath.Join(directory, "resolver"),
 		resolvConfPath:    filepath.Join(directory, "resolv.conf"),
 		setEgressInterface: func(index4 uint32, index6 uint32) {
