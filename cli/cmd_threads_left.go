@@ -28,11 +28,7 @@ func urHeldMessages(ctx context.Context, cli *urCli, network string) urHeldCount
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsAppRequests, &sidecar.DaemonApprovalsAppParams{Network: network}, false, reply); err != nil {
 		return urHeldCount{refused: isUrPersonOnly(err)}
 	}
-	if reply.Unread {
-		// the daemon answers, and its list tells nothing
-		return urHeldCount{}
-	}
-	held := urHeldCount{read: true}
+	held := urHeldCount{read: !reply.Unread}
 	for _, item := range reply.Items {
 		if item != nil && item.Kind == urHeldMessageKind {
 			held.count += 1

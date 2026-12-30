@@ -1,15 +1,16 @@
 //go:build !js
 
-// computetest.FakeRelease (INTEGRATION.md §10.8 item 16; DESIGN §4.10, DESIGN-COMPUTE §45.7): one release of `ur` as
-// build's release and its two holders make it, under a test key pair (release_keys.go):
+// computetest.FakeRelease (INTEGRATION.md §10.8 item 16; DESIGN §4.10, DESIGN-COMPUTE §45.7; owner decision 1149): one
+// release of `ur` as factury/release's ur-github channel publishes it, under a test key pair (release_keys.go):
 //
-//	artifacts       every file all/ur/artifacts.txt lists, by name, and the two uninstall scripts and the browser
-//	                bundle a promotion requires; what a test installs is real (release_packages.go), the rest stand-ins
-//	                a line long, so the statement and the sums always list a whole release
-//	ur-release.json its exact form: version, artifacts, sizes, signed, expires
-//	SHA256SUMS      `shasum -a 256`'s lines over the artifacts and ur-release.json, sorted by name
-//	SHA256SUMS.sig  the Ed25519 key's signature, base64; SHA256SUMS.sigs both keys' with their keys' ids, connect's
-//	                releasesig form; SHA256SUMS.sshsig the Ed25519 key's again for install.sh (owner decision 1149)
+//	artifacts          every file build's all/ur/artifacts.txt lists, by name, and the uninstall scripts and browser files
+//	                   that go with every release; what a test installs is real (release_packages.go), the rest stand-ins a
+//	                   line long, so the statement and the sums always list a whole release
+//	ur-release.json    the statement: version, commit, artifacts, sizes, signed, expires
+//	SHA256SUMS         `shasum -a 256`'s lines over the artifacts and ur-release.json, sorted by name
+//	SHA256SUMS.sig     the Ed25519 key's signature over the sums
+//	SHA256SUMS.sigs    both keys' signatures over them, each with its key's id (connect's releasesig)
+//	SHA256SUMS.sshsig  the Ed25519 key's again in ssh-keygen's form, for install.sh alone
 //
 // A release broken one way (FakeReleaseBreak) is a good one with that one thing wrong, so what refuses it refuses it
 // for that. release_site.go serves releases.
@@ -21,7 +22,6 @@ package computetest
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -37,20 +37,22 @@ import (
 type FakeReleaseBreak string
 
 const (
-	// The sums are published without one of their signatures.
-	FakeReleaseNoEd25519Signature FakeReleaseBreak = "no-ed25519-signature"
-	FakeReleaseNoMldsaSignature   FakeReleaseBreak = "no-mldsa-signature"
-	// One signature is another pair's, whole and valid under its own key.
+	// The sums are published without one of the two signature files ur reads.
+	FakeReleaseNoSig  FakeReleaseBreak = "no-ed25519-signature-file"
+	FakeReleaseNoSigs FakeReleaseBreak = "no-signatures-file"
+	// SHA256SUMS.sigs holds no ML-DSA-87 signature.
+	FakeReleaseNoMldsaSignature FakeReleaseBreak = "no-mldsa-signature"
+	// One kind's signatures are another pair's, whole and valid under its own key.
 	FakeReleaseOtherEd25519Key FakeReleaseBreak = "ed25519-signature-by-another-key"
 	FakeReleaseOtherMldsaKey   FakeReleaseBreak = "mldsa-signature-by-another-key"
-	// The signature for install.sh is the right key's under another namespace. ur never reads that one.
-	FakeReleaseOtherInstallNamespace FakeReleaseBreak = "install-signature-under-another-namespace"
 	// The ML-DSA-87 signature is the right key's under another context.
 	FakeReleaseOtherMldsaContext FakeReleaseBreak = "mldsa-signature-under-another-context"
-	// One signature is over other bytes.
+	// One kind's signatures are over other bytes.
 	FakeReleaseEd25519OverOtherBytes FakeReleaseBreak = "ed25519-signature-over-other-bytes"
 	FakeReleaseMldsaOverOtherBytes   FakeReleaseBreak = "mldsa-signature-over-other-bytes"
-	// The signed sums' line for ur-release.json is not that of the one served.
+	// The signature for install.sh is the right key's under another namespace. ur never reads that one, and takes the release.
+	FakeReleaseOtherInstallNamespace FakeReleaseBreak = "install-signature-under-another-namespace"
+	// The signed sums' line for ur-release.json is not the served statement's.
 	FakeReleaseOtherStatement FakeReleaseBreak = "statement-not-the-one-listed"
 	// The signed sums hold no line for ur-release.json.
 	FakeReleaseUnlistedStatement FakeReleaseBreak = "statement-not-listed"
@@ -61,17 +63,17 @@ const (
 // Every way a release can be broken, for a test that serves each in turn.
 func FakeReleaseBreaks() []FakeReleaseBreak {
 	return []FakeReleaseBreak{
-		FakeReleaseNoEd25519Signature, FakeReleaseNoMldsaSignature, FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey,
-		FakeReleaseOtherInstallNamespace, FakeReleaseOtherMldsaContext, FakeReleaseEd25519OverOtherBytes,
-		FakeReleaseMldsaOverOtherBytes, FakeReleaseOtherStatement, FakeReleaseUnlistedStatement, FakeReleaseOtherArtifacts,
+		FakeReleaseNoSig, FakeReleaseNoSigs, FakeReleaseNoMldsaSignature, FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey,
+		FakeReleaseOtherMldsaContext, FakeReleaseEd25519OverOtherBytes, FakeReleaseMldsaOverOtherBytes, FakeReleaseOtherInstallNamespace,
+		FakeReleaseOtherStatement, FakeReleaseUnlistedStatement, FakeReleaseOtherArtifacts,
 	}
 }
 
 // How a release is made (QD-702).
 type FakeReleaseSettings struct {
-	// How long a statement holds from its signing: 60 days, as build/all/ur/statement.py's lifetime.
+	// How long a statement holds from its signing: 60 days, as factury/release's urStatementLife.
 	Lifetime time.Duration
-	// The files a promotion requires beside artifacts.txt's: the uninstall scripts and the browser bundle.
+	// The files that go with every release beside artifacts.txt's: the uninstall scripts and the browser files.
 	OtherArtifactNames []string
 }
 
@@ -79,9 +81,10 @@ type FakeReleaseSettings struct {
 func DefaultFakeReleaseSettings() *FakeReleaseSettings {
 	return &FakeReleaseSettings{
 		Lifetime: 60 * 24 * time.Hour,
-		// the browser bundle is every file that the key origin serves of a release (DESIGN 18.8)
-		OtherArtifactNames: []string{"uninstall.sh", "uninstall.ps1", "index.html", "loader.js", "worker.js", "sidecar.wasm", "sidecar-store.wasm",
-			"sidecar-proof.wasm", "sidecar-tuning.wasm", "sidecar-cloud.wasm", "sidecar-whole.wasm", "cloud-return.html", "cloud-return.js"},
+		OtherArtifactNames: []string{
+			"uninstall.sh", "uninstall.ps1", "index.html", "loader.js", "worker.js", "sidecar.wasm", "sidecar-store.wasm",
+			"sidecar-proof.wasm", "sidecar-tuning.wasm", "sidecar-cloud.wasm", "sidecar-whole.wasm", "cloud-return.html", "cloud-return.js",
+		},
 	}
 }
 
@@ -136,18 +139,28 @@ func FakeReleaseArtifactNames(version string) []string {
 	return names
 }
 
-// A version a release is named by: install.sh takes no other form.
-var fakeReleaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$`)
+// A version a release is named by, yyyy.m.d-code: ur's checks take no other form.
+var fakeReleaseVersionPattern = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]{1,19}$`)
+
+const (
+	// The statement's name in a release and in its sums.
+	fakeReleaseStatementName = "ur-release.json"
+	// The sums' signature in ssh-keygen's form, which install.sh checks.
+	FakeReleaseSshsigName = "SHA256SUMS.sshsig"
+)
+
+// The commit a release says it was built from, where a test names none.
+const fakeReleaseCommit = "0123456789abcdef0123456789abcdef01234567"
 
 // What NewFakeRelease makes.
 type FakeReleaseArgs struct {
 	// Nil takes DefaultFakeReleaseSettings.
 	Settings *FakeReleaseSettings
-	// yyyy.m.d-code, or any three numbers and a code: 0.4.2-1. Required.
+	// yyyy.m.d-code: 2026.12.1-1. Required.
 	Version string
-	// The pair whose holders sign. Required.
+	// The pair that signs. Required.
 	Pair *FakeReleasePair
-	// When they sign. Required: a release has no default time.
+	// When it signs. Required: a release has no default time.
 	Signed time.Time
 	// When the statement stops holding; zero is Lifetime after Signed.
 	Expires time.Time
@@ -158,7 +171,7 @@ type FakeReleaseArgs struct {
 	Break FakeReleaseBreak
 }
 
-// See the file header. Every field is what is served; a nil signature is one not published.
+// See the file header. Every field is what is served; a nil signature file is one not published.
 type FakeRelease struct {
 	Version string
 	Signed  time.Time
@@ -172,14 +185,15 @@ type FakeRelease struct {
 	Statement []byte
 	Sums      []byte
 	// SHA256SUMS.sig, SHA256SUMS.sigs and SHA256SUMS.sshsig.
-	Signature        []byte
-	Signatures       []byte
-	InstallSignature []byte
+	Sig    []byte
+	Sigs   []byte
+	Sshsig []byte
 }
 
-// ur-release.json as build's ursums and statement.py write it, its fields in their order.
+// ur-release.json as build's ursums and the release channel write it, its fields in their order.
 type fakeReleaseStatement struct {
 	Version   string           `json:"version"`
+	Commit    string           `json:"commit"`
 	Artifacts []string         `json:"artifacts"`
 	Sizes     map[string]int64 `json:"sizes"`
 	Signed    string           `json:"signed"`
@@ -189,7 +203,7 @@ type fakeReleaseStatement struct {
 // A signed release. A Break it does not know is refused, since a release made whole would pass for a broken one.
 func NewFakeRelease(args *FakeReleaseArgs) (*FakeRelease, error) {
 	if args == nil || args.Pair == nil || args.Signed.IsZero() || !fakeReleaseVersionPattern.MatchString(args.Version) {
-		return nil, fmt.Errorf("%w: a release needs a version such as 0.4.2-1, a key pair and a signing time", ErrFakeReleaseArgs)
+		return nil, fmt.Errorf("%w: a release needs a version such as 2026.12.1-1, a key pair and a signing time", ErrFakeReleaseArgs)
 	}
 	if args.Break != "" && !slices.Contains(FakeReleaseBreaks(), args.Break) {
 		return nil, fmt.Errorf("%w: no release is broken by %q", ErrFakeReleaseArgs, args.Break)
@@ -233,6 +247,7 @@ func NewFakeRelease(args *FakeReleaseArgs) (*FakeRelease, error) {
 	}
 	statement, err := json.MarshalIndent(&fakeReleaseStatement{
 		Version:   release.Version,
+		Commit:    fakeReleaseCommit,
 		Artifacts: names,
 		Sizes:     sizes,
 		Signed:    release.Signed.Format(time.RFC3339),
@@ -254,10 +269,10 @@ func (self *FakeRelease) sum() {
 	}
 	switch self.Break {
 	case FakeReleaseOtherStatement:
-		sums[FakeReleaseStatementName] = append(bytes.Clone(self.Statement), ' ')
+		sums[fakeReleaseStatementName] = append(bytes.Clone(self.Statement), ' ')
 	case FakeReleaseUnlistedStatement:
 	default:
-		sums[FakeReleaseStatementName] = self.Statement
+		sums[fakeReleaseStatementName] = self.Statement
 	}
 	names := make([]string, 0, len(sums))
 	for name := range sums {
@@ -281,58 +296,76 @@ func (self *FakeRelease) sum() {
 
 // Signs the sums as Break leaves it.
 func (self *FakeRelease) sign() error {
-	ed25519Pair, mldsaPair := self.Pair, self.Pair
-	namespace, context := FakeInstallNamespace, releasesig.ReleaseContext
-	ed25519Message, mldsaMessage := self.Sums, self.Sums
+	edPair, mldsaPair := self.Pair, self.Pair
+	mldsaContext, sshNamespace := releasesig.ReleaseContext, FakeInstallNamespace
+	edMessage, mldsaMessage := self.Sums, self.Sums
 	otherMessage := append([]byte("other "), self.Sums...)
-	switch self.Break {
-	case FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey:
+	if self.Break == FakeReleaseOtherEd25519Key || self.Break == FakeReleaseOtherMldsaKey {
 		// a pair no build pins
 		other, err := NewFakeReleasePair("another holder", 1)
 		if err != nil {
 			return err
 		}
 		if self.Break == FakeReleaseOtherEd25519Key {
-			ed25519Pair = other
+			edPair = other
 		} else {
 			mldsaPair = other
 		}
-	case FakeReleaseOtherInstallNamespace:
-		namespace = "ur-compute-policy"
+	}
+	switch self.Break {
 	case FakeReleaseOtherMldsaContext:
-		context = "ur-compute-policy"
+		mldsaContext = "urnetwork-policy-1"
+	case FakeReleaseOtherInstallNamespace:
+		sshNamespace = "ur-compute-policy"
 	case FakeReleaseEd25519OverOtherBytes:
-		ed25519Message = otherMessage
+		edMessage = otherMessage
 	case FakeReleaseMldsaOverOtherBytes:
 		mldsaMessage = otherMessage
 	}
-	sigLines := []releasesig.SigLine{}
-	if self.Break != FakeReleaseNoEd25519Signature {
-		installSignature, err := ed25519Pair.SignInstall(namespace, ed25519Message)
-		if err != nil {
-			return err
-		}
-		line := ed25519Pair.ed25519Line(ed25519Message)
-		self.InstallSignature = installSignature
-		self.Signature = []byte(base64.StdEncoding.EncodeToString(line.Signature) + "\n")
-		sigLines = append(sigLines, line)
-	}
+	lines := []releasesig.SigLine{edPair.ed25519Line(edMessage)}
 	if self.Break != FakeReleaseNoMldsaSignature {
-		line, err := mldsaPair.mldsaLine(context, mldsaMessage)
+		line, err := mldsaPair.mldsaLine(mldsaContext, mldsaMessage)
 		if err != nil {
 			return err
 		}
-		sigLines = append(sigLines, line)
+		lines = append(lines, line)
 	}
-	self.Signatures = releasesig.RenderSigs(sigLines)
+	sshsig, err := edPair.SignSsh(sshNamespace, edMessage)
+	if err != nil {
+		return err
+	}
+	self.Sig, self.Sigs, self.Sshsig = edPair.SignEd25519(edMessage), releasesig.RenderSigs(lines), sshsig
+	switch self.Break {
+	case FakeReleaseNoSig:
+		self.Sig = nil
+	case FakeReleaseNoSigs:
+		self.Sigs = nil
+	}
 	return nil
 }
 
-// The published files ur and install.sh read of a release beside its artifacts, by name.
+// The same artifacts signed at another time, by the same pair or another: a statement for ur's checks of its times. A
+// published release itself is never signed again.
+func (self *FakeRelease) Refresh(signed time.Time, pair *FakeReleasePair) (*FakeRelease, error) {
+	if pair == nil {
+		pair = self.Pair
+	}
+	return NewFakeRelease(&FakeReleaseArgs{
+		Version: self.Version, Pair: pair, Signed: signed, Files: self.Files,
+		Settings: &FakeReleaseSettings{
+			Lifetime:           self.Expires.Sub(self.Signed),
+			OtherArtifactNames: DefaultFakeReleaseSettings().OtherArtifactNames,
+		},
+	})
+}
+
+// The statement, the sums and the signature files published, by name: what a release holds beside its artifacts.
 func (self *FakeRelease) Published() map[string][]byte {
-	published := map[string][]byte{FakeReleaseStatementName: self.Statement, releasesig.Sha256SumsName: self.Sums, releasesig.SigsName: self.Signatures}
-	if self.Signature != nil {
-		published[releasesig.SigName], published[FakeReleaseInstallSignatureName] = self.Signature, self.InstallSignature
+	published := map[string][]byte{fakeReleaseStatementName: self.Statement, releasesig.Sha256SumsName: self.Sums}
+	for name, content := range map[string][]byte{releasesig.SigName: self.Sig, releasesig.SigsName: self.Sigs, FakeReleaseSshsigName: self.Sshsig} {
+		if content != nil {
+			published[name] = content
+		}
 	}
 	return published
 }

@@ -406,7 +406,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 	replicaState, installedState := self.configState, self.installedState
 	if self.follower == nil {
 		// nothing on this device reads the network's log, so no later read finds a policy either
-		return nil, ErrConnectionRefused
+		return nil, fmt.Errorf("%w: nothing here reads the network's log", ErrConnectionRefused)
 	}
 	if self.config == nil || self.installedConfig == nil ||
 		replicaState == nil || installedState == nil || replicaState.Base() == nil || installedState.Base() == nil ||
@@ -420,7 +420,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 	}
 	acl, err := replicaState.Acl()
 	if err != nil {
-		return nil, ErrConnectionRefused
+		return nil, fmt.Errorf("%w: %w", ErrConnectionRefused, err)
 	}
 	readers := [...]connectionServiceConfig{
 		{client: self.config, state: replicaState},
@@ -464,7 +464,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 			}
 			defer log.stateLock.Unlock()
 			if log.fork != nil || log.rederive != nil {
-				return nil, ErrConnectionRefused
+				return nil, fmt.Errorf("%w: the network's log has stopped here", ErrConnectionRefused)
 			}
 			previousLog = log
 		}

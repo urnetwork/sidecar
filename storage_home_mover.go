@@ -34,7 +34,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Links the mover for the builds that have the engine.
+// Gives the storage its mover for the moves a person chooses.
 func init() {
 	newStorageHomeMover = func(sidecar *Sidecar) StorageHomeMover { return &storageHomeMover{sidecar: sidecar} }
 }
@@ -42,7 +42,7 @@ func init() {
 // After how long without a word from it a device counts as off, for a move that it would have to make.
 const storageHomeAwayInterval = 5 * time.Minute
 
-// The moves that the person chooses, over the Sidecar's engine.
+// Carries out the moves a person chooses, for one Sidecar.
 type storageHomeMover struct {
 	sidecar *Sidecar
 }
@@ -80,7 +80,7 @@ func (self *storageHomeStanding) goesUp() bool {
 	return !storageRefHosted(self.inUse) && len(self.state.HostedStorageSources()) != 0
 }
 
-// See StorageHomeMover.
+// What a person is shown before they choose: where the storage can go in this direction and what would move.
 func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDirection) (*StorageHomeLook, error) {
 	standing, err := self.standing()
 	if standing == nil || err != nil {
@@ -304,7 +304,7 @@ func storageHomeRef(state *ConfigState, holderId Id) StorageStoreRef {
 	return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Clone(state.genesisChain[:])}
 }
 
-// See StorageHomeMover.
+// Records the person's yes to a move and the place chosen, which only a confirmed act may give.
 func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, place *StorageHomePlace, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -389,7 +389,7 @@ func storageHomeProposed(engine *StorageMigrationEngine, source StorageStoreRef)
 	return nil, nil
 }
 
-// Which way a move from source goes.
+// Which way a move goes, from where the storage is and whether it goes into an enclave.
 func storageHomeDirectionTo(source StorageStoreRef, enclave bool) StorageHomeDirection {
 	switch {
 	case enclave:
@@ -431,7 +431,7 @@ func (self *Sidecar) leaveStoreHere() error {
 	return nil
 }
 
-// See StorageHomeMover.
+// Runs a chosen move on from where it stands, holding the claim on it meanwhile.
 func (self *storageHomeMover) GoOn(ctx context.Context, migrationId Id) error {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
@@ -567,7 +567,7 @@ func (self *storageHomeMover) away(ctx context.Context, sidecarId Id) bool {
 	})
 }
 
-// See StorageHomeMover.
+// Takes a chosen move back where it can still be; an unknown one is already gone.
 func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
@@ -589,6 +589,9 @@ func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error 
 		}
 	}
 	if !storageRefHosted(migration.Source) {
+		if err := self.sidecar.keepCancelledHolder(ctx, migration); err != nil {
+			return err
+		}
 		// the device that has the storage is its holder again by name, or the other one would go on
 		designation := &IndexerDesignation{SidecarId: self.sidecar.storageHolderNow(storageMigrateHolder(migration.Source)), home: true}
 		if err := self.sidecar.designateStoreHolder(ctx, designation, nil); err != nil && !errors.Is(err, ErrSidecarActPending) {

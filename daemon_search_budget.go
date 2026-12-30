@@ -390,6 +390,9 @@ type SidecarRemotePage struct {
 	// the CPU meter's reading when the page started
 	startedAt time.Time
 	verified  int
+	// the steps run, and how long the longest took on that meter
+	steps       int
+	longestStep time.Duration
 }
 
 // Whether the page has spent its PageCpu, on the CPU meter, or its PageCandidateCount verifications, when it stops
@@ -407,6 +410,24 @@ func (self *SidecarRemotePage) Verify() bool {
 	}
 	self.verified += 1
 	return true
+}
+
+// Runs one step of the page's work that is no verification, such as one all shard read. False, running nothing, once the
+// page has spent its PageCpu or would with a step as long as its longest: the next page goes on there, so no page costs
+// more for what its search still has to read. A page's first step always runs, so each page gets on. Nil bounds nothing.
+func (self *SidecarRemotePage) Step(step func() error) (bool, error) {
+	if self == nil {
+		return true, step()
+	}
+	pool := self.admission.budget.pool
+	startedAt := pool.cpuClock.Now()
+	if 0 < self.steps && pool.settings.PageCpu <= startedAt.Sub(self.startedAt)+self.longestStep {
+		return false, nil
+	}
+	err := step()
+	self.steps += 1
+	self.longestStep = max(self.longestStep, pool.cpuClock.Now().Sub(startedAt))
+	return true, err
 }
 
 // The verifications counted.

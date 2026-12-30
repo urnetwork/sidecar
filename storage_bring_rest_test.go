@@ -153,10 +153,10 @@ func TestStorageBringAsksBeforeItMergesIntoARepo(t *testing.T) {
 		}
 		mailcfg.Step, mailcfg.ClashId = SidecarMigrationStepInventoried, &clashId
 		if cut {
-			// a merge gives its source back by the cut that it recorded with the step
-			cutId := NewId()
-			mailcfg.Step, mailcfg.SourceCutId = SidecarMigrationStepCut, &cutId
-			test.source.cuts[evsUrlId(mailcfg.RepoId)] = cutId
+			if err := run.cutOver(t.Context(), mailcfg); err != nil || mailcfg.SourceCutId == nil {
+				t.Fatalf("the source's cut: %v", err)
+			}
+			mailcfg.Step = SidecarMigrationStepCut
 		}
 		run.migration.Clashes = []*SidecarMigrationClash{{
 			ClashId: &clashId, RepoId: mailcfg.RepoId, WithRepoId: &held.RepoId, Kind: mailcfg.Kind, Choice: SidecarMigrationMerge,
@@ -273,7 +273,6 @@ func TestStorageBringWhatStayed(t *testing.T) {
 	island := newStorageJoinTestNet(t, "joined network", "phone")
 	device := newStorageJoinTestDevice(t, island.networkId, island.owner)
 	engine := world.engine()
-	// the enrollment's own, or the device makes itself another
 	engine.enrollment = device.sidecar.migrationEnrollment()
 	device.sidecar.migrationEngine.value = engine
 	thisId, holderId := island.owner.sidecarId, NewId()

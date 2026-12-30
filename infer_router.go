@@ -388,6 +388,34 @@ func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*In
 
 // See InferRouter.
 func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error {
+	if request != nil {
+		self.readFirst(ctx, request.Model)
+	}
+	err := self.checkOnce(ctx, request)
+	refused := (*InferError)(nil)
+	if errors.As(err, &refused) && refused.Reason == InferRefusedRulePolicy && refused.Message == inferPolicyChangedMessage {
+		// A device's first remote work fetches the newest policy, here in the middle of the check. Nothing was sent, so the
+		// model is resolved again under it, once.
+		return self.checkOnce(ctx, request)
+	}
+	return err
+}
+
+// Before one answer about model: see inferRemoteCatalog.readFirst.
+func (self *inferRouter) readFirst(ctx context.Context, model string) {
+	if remote, ok := self.remoteCatalog.(*inferRemoteCatalog); ok && inferBrokerModel(model) {
+		remote.readFirst(ctx)
+	}
+}
+
+// Whether the broker's catalog names model: no local one, none of a person's own key and none of their plan.
+func inferBrokerModel(model string) bool {
+	provider, _, _ := strings.Cut(model, "-")
+	return provider != computeLocalProvider && !ProviderKeySlug(provider) && !planLoginIdKnown(provider)
+}
+
+// One check of request, for a call that isn't sent.
+func (self *inferRouter) checkOnce(ctx context.Context, request *InferRequest) error {
 	call, err := self.prepareSelection(ctx, request, nil, true)
 	if err != nil {
 		return err
@@ -612,6 +640,8 @@ func (self *inferRouter) refusal(catalog *InferCatalog, model string, err error)
 	if parseErr == nil && parsed.Provider == computeLocalProvider && errors.Is(err, ErrInferModelUnknown) &&
 		catalog.LocalUnavailable() != "" {
 		refused.Message = "no local model here: " + catalog.LocalUnavailable()
+	} else if catalog.remoteUnread && errors.Is(err, ErrInferModelUnknown) && inferBrokerModel(model) {
+		refused.Message = "no model of a provider can be used now: " + catalog.RemoteUnavailable()
 	}
 	return refused
 }

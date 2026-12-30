@@ -13,7 +13,7 @@ func (self *Sidecar) deviceLetIns() func(row *bridge.SidecarRow) *DeviceLetIn {
 	return state.deviceLetIns(head, self.statementTime().UnixMilli())
 }
 
-// Says it of rows at this state, with the names of head, the one its newest base names; nil for none held.
+// Says of rows what let each device in, judged at this state and with the names of head, the one its newest base names; nil for none held.
 func (self *ConfigState) deviceLetIns(head *ConfigHead, nowMs int64) func(row *bridge.SidecarRow) *DeviceLetIn {
 	if self == nil {
 		return func(row *bridge.SidecarRow) *DeviceLetIn { return nil }

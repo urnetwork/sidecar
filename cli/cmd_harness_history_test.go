@@ -7,12 +7,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A daemon target that answers the history methods as a test sets them, recording each call in order.
@@ -179,4 +181,43 @@ func TestUrHarnessContinueEnclaveAsksOnTheTerminal(t *testing.T) {
 			t.Fatalf("confirmed, steps %v and reply %q", steps, stdout.String())
 		}
 	}
+}
+
+// The person's act alone, in the enclave of theirs too: a program that doesn't say it is confirmed, one that the daemon can't
+// tell and an agent's shell start nothing, and the person's own call goes on to the review it must carry.
+func TestUrHarnessContinueIsThePersonsAlone(t *testing.T) {
+	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		settings := testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
+		// whoever runs the test, an agent too, is no part of it
+		settings.Ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
+		return settings
+	})
+	running := world.host(world.networks[0], nil)
+	world.standing(running, world.networks[0])
+	target := &urDaemonNetwork{daemon: world.daemon(running).daemon}
+	params := &sidecar.HarnessContinueParams{SessionContinueSpec: sidecar.SessionContinueSpec{RunId: sidecar.NewId(), Enclave: "studio"}}
+	pid := os.Getpid()
+	refused := func(what string, pid int, confirmed bool) {
+		t.Helper()
+		if started, err := target.harnessContinue(world.ctx, params, pid, confirmed); started != nil || !errors.Is(err, sidecar.ErrHarnessPersonOnly) {
+			t.Errorf("%s: %+v, %v", what, started, err)
+		}
+	}
+	refused("an unconfirmed call", pid, false)
+	refused("a call of no process", 0, true)
+	if started, err := target.harnessContinue(world.ctx, params, pid, true); started != nil || !errors.Is(err, sidecar.ErrSessionEnclaveConfirm) {
+		t.Errorf("the person's own call without the review: %+v, %v", started, err)
+	}
+	process, err := sidecar.SystemProcessTable().Process(pid)
+	if err != nil || !process.Identity.Known() {
+		t.Fatalf("this process cannot be read: %v", err)
+	}
+	runs, err := running.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: sidecar.NewId(), Harness: "fixture", ProcessId: pid, ProcessStartMillis: process.Identity.StartMillis}); err != nil {
+		t.Fatal(err)
+	}
+	refused("an agent's shell", pid, true)
 }

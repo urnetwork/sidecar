@@ -400,6 +400,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatalf("reading the sole durable erasure before hint delivery: %v", err)
 	}
 	erase := erasures[0]
+	// it destroys the note's key, and the erasure goes on into the vault's search index before an ERASE ends it
 	if erase.Version == 0 || erase.PushId == (sidecar.Id{}) || erase.ErasureId == (sidecar.Id{}) ||
 		erase.EraserSidecarId != writerId || erase.Completion || len(erase.Keys) != 1 ||
 		erase.Keys[0] == nil || erase.Keys[0].SlotId != targetCopy.SlotId || uint32(erase.Keys[0].KeyIndex) != targetCopy.KeyIndex {

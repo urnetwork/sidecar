@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Sessions the daemon starts for runs beside a busy connected harness
 // (DESIGN-COMPUTE §34.11's new). Only a release adapter with a passing live

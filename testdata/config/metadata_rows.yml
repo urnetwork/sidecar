@@ -241,7 +241,7 @@ ProposalSigner.at: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAIL
 ProjectionSettings.self_admit: {number: 1, type: uint32, row: api-7, pending: "details-5-settings-in-rows: api-7 gains the id-level settings self_admit and scim_signer"}
 ProjectionSettings.scim_signer: {number: 2, type: bytes, row: api-7, pending: "details-5-settings-in-rows: api-7 gains the id-level settings self_admit and scim_signer"}
 ProjectionSettings.go_apps: {number: 4, type: uint32, row: api-7, sees: "go_apps, whether the members' Go apps may join the network"}
-ProjectionSettings.direct_links: {number: 5, type: uint32, row: api-7, pending: "owner decision 1593: api-7 gains the setting direct_links, whether the network's devices may reach each other directly, which connect-2 names already"}
+ProjectionSettings.direct_links: {number: 5, type: uint32, row: connect-2, sees: "unless its direct_links is off"}
 RingRow.statement_id: {number: 1, type: bytes, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains the applied-id ring"}
 RingRow.n: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains the applied-id ring"}
 SidecarRow.confirmations: {number: 21, type: repeated ConfirmationRow, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}

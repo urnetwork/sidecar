@@ -78,7 +78,8 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(owner)); err != nil {
 		t.Fatalf("the owner's moved form past what is retained: %v", err)
 	}
-	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); !errors.Is(err, sidecar.ErrGkmMovedFormUnvouched) {
+	// whoever signed it, it counts for nothing until a device that may form the group turns its key (gkm_moved_vouch.go)
+	if form, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); form != nil || !errors.Is(err, sidecar.ErrGkmMovedFormUnvouched) {
 		t.Fatalf("a moved form by another member's admin past what is retained: %v", err)
 	}
 	facts := &sidecar.GkmGroupFormFacts{GroupId: newGroup, PreviousGroupId: source.groupId, Generation: 1, Moved: carried}

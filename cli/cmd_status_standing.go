@@ -17,6 +17,9 @@ import (
 // sidecar.SidecarWaiting for a person at a terminal. Nothing in it is secret: the other device shows the number too.
 type urNetworkStanding struct {
 	State sidecar.SidecarWaitState `json:"state"`
+	// once it is in: the person's role in the network, as ur admin members names it, and whether others are in it too
+	Role   string `json:"role,omitempty"`
+	Shared bool   `json:"shared,omitempty"`
 	// The rest only while it waits. The number is empty before the network's first entry is known.
 	SafetyNumber string                  `json:"safety_number,omitempty"`
 	By           sidecar.SidecarAdmitter `json:"by,omitempty"`
@@ -46,6 +49,7 @@ func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
 	if waiting.State != sidecar.SidecarWaitWaiting {
 		standing.AwaitsExport = waiting.State == sidecar.SidecarWaitNoFirstDevice && device.NetworkStartHeld()
 		if waiting.State == sidecar.SidecarWaitAdmitted {
+			standing.Role, standing.Shared = device.OwnRole()
 			key, known := device.CurrentRecoveryKey()
 			standing.NoCode = known && len(key) == 0
 			standing.CodeWaits = known && len(device.WaitingRecoveryKey()) != 0
@@ -61,6 +65,14 @@ func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
 		standing.By, standing.Code, standing.CodeNeeded = waiting.Admission.By, waiting.Admission.Code, waiting.Admission.CodeNeeded
 	}
 	return standing
+}
+
+// The person's role in a Team, which every role may know of itself: the Team's list of people is for some only. Nothing in a
+// network that is one person's.
+func printUrNetworkRole(out io.Writer, network *urNetworkStatus) {
+	if standing := network.Standing; standing != nil && standing.Shared && standing.Role != "" {
+		fmt.Fprintf(out, "  role:     %s\n", standing.Role)
+	}
 }
 
 // What a waiting device's person needs: the number, who lets it in, and what they do there. Nothing for any other.

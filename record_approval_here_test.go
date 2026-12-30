@@ -92,8 +92,8 @@ func (self *testApprovalPollClock) After(timeout time.Duration) <-chan time.Time
 	return wait.due
 }
 
-// Ends wait: its time has passed on the clock then, as it has where a wait comes due by itself.
-func (self *testApprovalPollClock) comeDue(wait testApprovalPollWait) {
+// Lets wait come due, its time over.
+func (self *testApprovalPollClock) over(wait testApprovalPollWait) {
 	self.advance(wait.timeout)
 	wait.due <- self.Now()
 }
@@ -336,7 +336,7 @@ func TestADecisionLeftInTheJournalIsFoundAtTheNextStart(t *testing.T) {
 		if wait.timeout != want*time.Second || world.status(approvalId) != ApprovalStatusPending {
 			t.Fatalf("wait %d is %s, the approval is %s", i, wait.timeout, world.status(approvalId))
 		}
-		clock.comeDue(wait)
+		clock.over(wait)
 	}
 	// the journal goes out by itself after the first of the start's waits
 	clock = world.restart()
@@ -345,7 +345,7 @@ func TestADecisionLeftInTheJournalIsFoundAtTheNextStart(t *testing.T) {
 	if err := world.here.sendFiled(t.Context()); err != nil || wait.timeout != time.Second || world.status(approvalId) != ApprovalStatusPending {
 		t.Fatalf("%v, a wait of %s, the approval is %s", err, wait.timeout, world.status(approvalId))
 	}
-	clock.comeDue(wait)
+	clock.over(wait)
 	world.awaitStatus(approvalId, ApprovalStatusApproved)
 
 	// and here with the start's own send, no wait over
@@ -374,7 +374,7 @@ func TestAStartWithNothingWaitingAsksNobody(t *testing.T) {
 		if wait.timeout != 30*time.Second {
 			t.Fatalf("a wait of %s", wait.timeout)
 		}
-		clock.comeDue(wait)
+		clock.over(wait)
 	}
 	world.awaitArmed(clock)
 	if len(world.here.asked) != 0 || world.here.sends() != 0 {

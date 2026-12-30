@@ -97,31 +97,6 @@ func TestFileChangeNamesTheGoApp(t *testing.T) {
 	}
 }
 
-// A version that an agent pushed is the agent's by its own provenance, also while the person's record doesn't hold the
-// agent's write yet and so leaves the version to the person.
-func TestFileChangeOfAnAgentWhoseWriteIsNotRecordedYet(t *testing.T) {
-	theirs := &fileEditorVersion{writer: "build-helper", byAgent: true}
-	for _, one := range []struct {
-		version fileEditorVersion
-		change  fileChange
-		want    fileChange
-	}{
-		{version: *theirs, change: fileChange{by: FileChangedByYou}, want: fileChange{by: FileChangedByAgent, writer: "build-helper"}},
-		{version: *theirs, change: fileChange{by: FileChangedByYou, device: "Laptop"}, want: fileChange{by: FileChangedByAgent, writer: "build-helper", device: "Laptop"}},
-		{version: *theirs, want: fileChange{by: FileChangedByAgent, writer: "build-helper"}},
-		{version: *theirs, change: fileChange{by: FileChangedByAgent, writer: "Codex"}, want: fileChange{by: FileChangedByAgent, writer: "Codex"}},
-		{version: fileEditorVersion{writer: "Office"}, change: fileChange{by: FileChangedByYou, device: "Office"}, want: fileChange{by: FileChangedByYou, device: "Office"}},
-		{version: fileEditorVersion{writer: "Office"}, want: fileChange{writer: "Office"}},
-		{version: fileEditorVersion{writer: NewId().String()}, want: fileChange{}},
-		{version: fileEditorVersion{writer: fileWriterPerson}, change: fileChange{by: FileChangedByYou}, want: fileChange{by: FileChangedByYou}},
-	} {
-		one.version.change = one.change
-		if got := one.version.changedBy(); got != one.want {
-			t.Errorf("a version by %q (an agent's: %t) that the record calls %+v is said to be by %+v, want %+v", one.version.writer, one.version.byAgent, one.change, got, one.want)
-		}
-	}
-}
-
 // Who changed a file is said by name, and only where it is known: never an id.
 func TestFileChangeNamesOnlyWhatIsKnown(t *testing.T) {
 	core, net := newTestRemoteHarnessRoster(t)
@@ -273,5 +248,36 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 	// typing opens nothing
 	if _, err := core.FileOpen(t.Context(), FileOpenArgs{Path: "notes/roofs-gone.txt", Typing: true}); err == nil {
 		t.Error("a file opened while its name was typed")
+	}
+}
+
+// A version that an agent of theirs has just written is the agent's, though their record can't say so yet: the merge
+// notice said "your change" of it.
+func TestFileEditorVersionChangedByTheirAgent(t *testing.T) {
+	you, agent := fileChange{by: FileChangedByYou, device: "build1"}, fileChange{by: FileChangedByAgent, writer: "build-helper"}
+	for _, each := range []struct {
+		name    string
+		version fileEditorVersion
+		want    fileChange
+	}{
+		{name: "the record has nothing of it", version: fileEditorVersion{writer: "build-helper", byAgent: true, change: you},
+			want: fileChange{by: FileChangedByAgent, writer: "build-helper", device: "build1"}},
+		{name: "nothing says who", version: fileEditorVersion{writer: "build-helper", byAgent: true}, want: agent},
+		{name: "the record names it", version: fileEditorVersion{writer: "an agent on build1", byAgent: true, change: agent}, want: agent},
+		{name: "the person's own", version: fileEditorVersion{writer: fileWriterPerson, change: you}, want: you},
+		{name: "another person's agent", version: fileEditorVersion{writer: "an agent on Ben's laptop", byAgent: true,
+			change: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}}, want: fileChange{by: FileChangedByPerson, writer: "ben@example.com"}},
+		{name: "the record says only that it is the person's", version: fileEditorVersion{writer: "build-helper", byAgent: true,
+			change: fileChange{by: FileChangedByYou}}, want: agent},
+		{name: "the record names another agent", version: fileEditorVersion{writer: "build-helper", byAgent: true,
+			change: fileChange{by: FileChangedByAgent, writer: "Codex"}}, want: fileChange{by: FileChangedByAgent, writer: "Codex"}},
+		{name: "a device of the person's", version: fileEditorVersion{writer: "Office", change: fileChange{by: FileChangedByYou, device: "Office"}},
+			want: fileChange{by: FileChangedByYou, device: "Office"}},
+		{name: "a device that the record doesn't know", version: fileEditorVersion{writer: "Office"}, want: fileChange{writer: "Office"}},
+		{name: "a writer that is only an id", version: fileEditorVersion{writer: NewId().String()}, want: fileChange{}},
+	} {
+		if changed := each.version.changedBy(); changed != each.want {
+			t.Errorf("%s: changed by %+v, want %+v", each.name, changed, each.want)
+		}
 	}
 }

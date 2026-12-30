@@ -15,6 +15,7 @@ type testUrStorageEnclave struct {
 	unlockErr []error
 	unlocked  []sidecar.Id
 	stand     testUrCloudStand
+	more      []*sidecar.DaemonMethod
 }
 
 func (self *testUrStorageEnclave) cli(t *testing.T, ttyLines ...string) (*urCli, *testUrComputeOutput, *testTty) {
@@ -23,7 +24,7 @@ func (self *testUrStorageEnclave) cli(t *testing.T, ttyLines ...string) (*urCli,
 	urStorageUnlockPoll, urCloudOpenBrowser = time.Millisecond, func(string) error { return nil }
 	t.Cleanup(func() { urStorageUnlockPoll, urCloudOpenBrowser = poll, openBrowser })
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		for _, method := range []*sidecar.DaemonMethod{
+		for _, method := range append([]*sidecar.DaemonMethod{
 			testUrCloudMethod(&self.stand, sidecar.DaemonMethodStorageEnclave, false, func(params *sidecar.DaemonCloudStackParams) (any, error) {
 				status := self.statuses[0]
 				if 1 < len(self.statuses) && 0 < len(self.unlocked) {
@@ -48,7 +49,7 @@ func (self *testUrStorageEnclave) cli(t *testing.T, ttyLines ...string) (*urCli,
 			testUrCloudMethod(&self.stand, sidecar.DaemonMethodCloudSignInEnd, false, func(params *sidecar.DaemonCloudSignInEndParams) (any, error) {
 				return &sidecar.CloudCredential{}, nil
 			}),
-		} {
+		}, self.more...) {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}

@@ -31,6 +31,9 @@ message EvsStoreManifest {              // §6 Signed, purpose store-export, by 
   repeated EvsStoreManifestRepo repos = 7; // every repo, by repo_id ascending
   bytes objects_sha256 = 8;             // SHA-256 of the export's object list, which the importer streams and hashes
   uint64 object_count = 9;              // the list's lines, one an object
+  repeated string left_out_keys = 10;   // the keys of the objects that the store's disk didn't give, by key ascending: they
+                                        // are in neither the folder nor the list. At most 2,000
+  uint64 left_out_count = 11;           // how many they were; 0 for an export that has everything
 }
 message EvsStoreManifestRepo {          // one repo of an export
   bytes repo_id = 1;

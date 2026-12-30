@@ -34,24 +34,27 @@ func TestEveryStoreTakesFormat2FromItsFirstWrite(t *testing.T) {
 			gates:    func(networkId sidecar.Id) sidecar.ServiceGates { return sidecar.NewStorageGates(networkId, nil) },
 		},
 	} {
-		world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
-		world.returnGroups(world.loseSiteUnplacedTo(&depositAuthState{networkId: world.networkId, kind: world.kind}, store.settings, store.gates(world.networkId)))
-		placeEpochRepo(t, world)
-		if repo := epochRepoObject(t, world); repo.GetFormat() != sidecar.EvsRepoFormat2 {
-			t.Fatalf("%s: a repo placed at format %d", name, repo.GetFormat())
-		}
-		writer := world.device("w", nil)
-		first, second := []byte("the first write"), []byte("the write over it")
-		for i, content := range [][]byte{first, second} {
-			if _, err := writer.writeSetting("settings/key", content, sidecar.EvsVersioningOff); err != nil {
-				t.Fatalf("%s: versionless write %d: %v", name, i+1, err)
+		t.Log(name)
+		{
+			world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
+			world.returnGroups(world.loseSiteUnplacedTo(&depositAuthState{networkId: world.networkId, kind: world.kind}, store.settings, store.gates(world.networkId)))
+			placeEpochRepo(t, world)
+			if repo := epochRepoObject(t, world); repo.GetFormat() != sidecar.EvsRepoFormat2 {
+				t.Fatalf("a repo placed at format %d", repo.GetFormat())
 			}
-		}
-		if content, _, err := world.device("r", nil).read("settings/key"); err != nil || !bytes.Equal(content, second) {
-			t.Fatalf("%s: another device reads %q, %v", name, content, err)
-		}
-		if versioning := writer.newestVersioning("settings/key"); versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
-			t.Fatalf("%s: the file was written with versioning %d", name, versioning)
+			writer := world.device("w", nil)
+			first, second := []byte("the first write"), []byte("the write over it")
+			for i, content := range [][]byte{first, second} {
+				if _, err := writer.writeSetting("settings/key", content, sidecar.EvsVersioningOff); err != nil {
+					t.Fatalf("versionless write %d: %v", i+1, err)
+				}
+			}
+			if content, _, err := world.device("r", nil).read("settings/key"); err != nil || !bytes.Equal(content, second) {
+				t.Fatalf("another device reads %q, %v", content, err)
+			}
+			if versioning := writer.newestVersioning("settings/key"); versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+				t.Fatalf("the file was written with versioning %d", versioning)
+			}
 		}
 	}
 }

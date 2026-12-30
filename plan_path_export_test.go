@@ -19,6 +19,14 @@ type PlanRouterForTest struct {
 	Reads   int
 }
 
+// Asks as the person's own agent does, which says whose work a call is (plan_work.go). InferRouter itself takes one that says nothing.
+func (self *PlanRouterForTest) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	if request.planWork == nil {
+		request.planWork = &planWork{}
+	}
+	return self.InferRouter.Infer(ctx, request)
+}
+
 // Count broker catalog lookups, including any made during direct selection.
 func (self *PlanRouterForTest) Entries(ctx context.Context) ([]*InferCatalogEntry, error) {
 	self.Reads++
@@ -57,13 +65,6 @@ func (self *PlanRouterForTest) Broken(source string, broken bool) {
 		}
 		self.world.acks.acknowledge(PlanDisclosureId(PlanIdGrok), version)
 	}
-}
-
-// request as the person's own agent makes it: it says whose work it is (harnessAgent.bindRun), without which no plan
-// answers a call (DESIGN-COMPUTE §30.7).
-func PlanOwnWorkForTest(request *InferRequest) *InferRequest {
-	request.planWork = &planWork{}
-	return request
 }
 
 // Any ticket request, budget ask or dispatch to a priced model.

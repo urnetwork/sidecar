@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,8 @@ type sidecarStartWatch struct {
 	// moves with each progress it makes
 	since    time.Time
 	progress uint64
+	// when the device was first seen to stand, zero while it doesn't
+	stood time.Time
 }
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
@@ -48,6 +51,9 @@ type Sidecar struct {
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
+	// What another company's web server is reached through (newWebTransport), nil on a leg without a client strategy. Set
+	// once at construction.
+	webTransport http.RoundTripper
 	// A member host consumes this network's core rollout across client generations. Guarded by stateLock.
 	followCoreGates bool
 	// Mirrors lifecycle's state for a caller waiting on a change, and is written only with it.
@@ -277,6 +283,8 @@ type Sidecar struct {
 	endedGeneration int64
 	// Why it ended, which outlasts a lock of the keychain (identity_deleted_question.go).
 	endedReason sidecarEndedReason
+	// the last sign-in's, zero for none (identity_revoke_self.go)
+	revokedAnswer sidecarRevokedAnswer
 	// How often the connection came back, as the host heard of it (ConnectionReturned).
 	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.

@@ -792,6 +792,11 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			}
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
 		}
+		if signOut.Removed {
+			for _, line := range urLogoutRemovedLines(signOut) {
+				cli.printf("%s\n", line)
+			}
+		}
 		if what == "" {
 			// a store it held before it joined the one it uses now stays here until its move
 			unmoved, err := unmovedStore(ctx, cli, &network)

@@ -108,19 +108,23 @@ type HarnessRemoteCommand struct {
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
 	terminalOwner func(context.Context) bool
-	terminals     *sshPersonTerminals
-	key           *sshKeyReview
-	presence      func(*Sidecar) SidecarPresenceCheck
-	settings      *HarnessSettings
-	owner         context.Context
-	end           context.CancelFunc
-	core          *Sidecar
+	// Asks the person for one login as root in an enclave, before it opens: nil once they said yes. Nil is an app's own
+	// control, whose UI asked them itself. ur daemon's is ssh_root_login.go's, since a confirmed call is any program's to
+	// send.
+	rootLogin func(ctx context.Context, login *SshReview) error
+	terminals *sshPersonTerminals
+	key       *sshKeyReview
+	presence  func(*Sidecar) SidecarPresenceCheck
+	settings  *HarnessSettings
+	owner     context.Context
+	end       context.CancelFunc
+	core      *Sidecar
 	// The member scope a listing is read over: an app's own replica, or ur daemon's follower for a person's control
 	// session, which harness_remote_daemon.go alone sets. An opened view never takes it.
 	listScope memberTeamScopeCapture
 	// Asks for the person's permission to open links to one device, before the first and at every later one. Nil is an
 	// app's own control, whose person's tap is enough; ur daemon's is harness_device_link.go's. A nil permission is a
-	// target that needs none and opens over the member replica.
+	// target that opens over the member replica alone.
 	permitLink func(ctx context.Context, name string) (*harnessLinkPermit, error)
 	// this device's list of what its person redacted, nil for none, and its watch (harness_remote_shown.go)
 	redactions func() *RedactionList
@@ -130,7 +134,10 @@ type HarnessRemoteControl struct {
 	views      map[Id]*harnessRemoteControlView
 }
 
-// A person's permission for one control connection to open links to one other device.
+// What the name of an enclave of the member's begins with, in a listing and in a call.
+const harnessOwnEnclaves = "enclave:"
+
+// A person's permission for one control connection to open links to one other device, or to their own agents' enclaves.
 type harnessLinkPermit struct {
 	// ends with the permission, and every link opened by it with it
 	life context.Context
@@ -142,6 +149,19 @@ type harnessLinkPermit struct {
 	opened func(session *HarnessRemoteSession) error
 	// whether the device is another member's, whose owner granted its management (requestedSshDevice)
 	requested bool
+	// for the member's own agents' enclaves alone, and else for one device alone (harness_enclave_link.go)
+	ownEnclaves bool
+}
+
+// The permission for one act or reading of the person's, or of ur daemon's for them, in their own agents' enclaves, whose
+// caller checked who asks: its links end with life, and nobody else holds it. Nil in an app, whose links stand on its
+// member replica (owner decisions 1671 and 1682).
+func (self *Sidecar) ownEnclavePermit(life context.Context) *harnessLinkPermit {
+	if self.registeredMemberReplica() != nil {
+		return nil
+	}
+	return &harnessLinkPermit{life: life, capture: self.captureEnclaveCommandScope, current: func() bool { return life.Err() == nil },
+		opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: true}
 }
 
 // A view's requested session is independent of its shared management
@@ -413,13 +433,20 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	var session Id
 	joining := p.Operation == "join"
 	var pack *programImportAttachment
+	var permit *harnessLinkPermit
 	if p.Operation == "talk_pack" {
 		var request ProgramImportTalk
 		if !importRequestFields(p.Body, false) || !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
 			return nil, ErrHarnessRpcRefused
 		}
 		var err error
-		pack, err = self.core.importTalkTarget(ctx, request)
+		if self.permitLink != nil {
+			// the session of an import's agent is one in the member's own enclave
+			if permit, err = self.permitLink(ctx, harnessOwnEnclaves); err != nil {
+				return nil, err
+			}
+		}
+		pack, err = self.core.importTalkTarget(ctx, permit, request)
 		if err != nil {
 			return nil, err
 		}
@@ -440,15 +467,14 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		return nil, ErrHarnessRpcRefused
 	}
 	owner := self.owner
-	var permit *harnessLinkPermit
 	if self.permitLink != nil && pack == nil {
 		var err error
 		if permit, err = self.permitLink(ctx, p.Harness); err != nil {
 			return nil, err
 		}
-		if permit != nil {
-			owner = permit.life
-		}
+	}
+	if permit != nil {
+		owner = permit.life
 	}
 	life, cancel := context.WithCancel(owner)
 	interrupted := context.AfterFunc(ctx, cancel)
@@ -600,15 +626,11 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		if p.View != "" || p.Harness != "" || !harnessRemoteBody(p.Body, &filter) {
 			return nil, ErrHarnessRpcRefused
 		}
-		selected, scope := "", self.listScope
+		selected := ""
 		if filter.Enclave != "" {
 			selected = self.core.namedRemoteHarness(ctx, "enclave:"+filter.Enclave)
 		}
-		if filter.Live {
-			// it opens a link to each harness it names, which is no listing
-			scope = self.core.remoteHarnessScope(selected)
-		}
-		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live, false)
+		list, err := self.core.remoteHarnessSnapshot(ctx, self.listScope, selected, filter.Live)
 		if err != nil {
 			return nil, err
 		}

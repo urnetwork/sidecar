@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // QD-1603 and QD-2148. Stage only private, unregistered files. A seal
 // authorizes a later removal of exactly those files, never activation.

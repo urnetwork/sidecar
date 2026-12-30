@@ -17,17 +17,17 @@ import (
 	"time"
 )
 
-// The programs in the person's own vault.
+// The programs' part of a takeout.
 type takeoutProgramsSection struct {
 	sidecar *Sidecar
 }
 
-// See takeoutSection.
+// Says that this section is the programs.
 func (self *takeoutProgramsSection) partKind() TakeoutPartKind {
 	return TakeoutPartPrograms
 }
 
-// See takeoutSection.
+// Visits each program of the person's own vault as an export file, with its history where that can be exported.
 func (self *takeoutProgramsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	store, err := self.sidecar.ProgramStore()
 	if errors.Is(err, ErrComputeComponentUnavailable) {
@@ -103,7 +103,7 @@ func (self *takeoutProgramsSection) erased(ctx context.Context) (func(programId 
 	return func(programId Id) string { return takeoutProgramErased(programId, cards, sizes.Runs) }, nil
 }
 
-// What the program's sessions have lost, as a text that is another one after each further loss. "" for no session.
+// What of a program's history was erased or dropped, as one mark that changes when more of it goes.
 func takeoutProgramErased(programId Id, cards []*ProgramListAgent, runs []*SessionRunSize) string {
 	var first *SessionRunSize
 	lost := []string{}

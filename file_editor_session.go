@@ -225,7 +225,7 @@ func (self *fileEditorSession) draft(ctx context.Context, text string) error {
 	return self.draftChange(ctx, &fileEditorChange{text: text})
 }
 
-// Keeps change as the session's draft, against the version that the person opened.
+// Keeps the person's unsaved change as a draft against the version they opened, without saving the file.
 func (self *fileEditorSession) draftChange(ctx context.Context, change *fileEditorChange) error {
 	if err := self.begin(); err != nil {
 		return err
@@ -339,8 +339,7 @@ func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*
 	return self.saveChange(ctx, &fileEditorChange{text: text}, choice)
 }
 
-// Saves change against the version that the person opened. choice says what to do with a file that somebody else
-// changed meanwhile.
+// Saves the person's change, or settles a conflict with another version in the way they chose.
 func (self *fileEditorSession) saveChange(ctx context.Context, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	if err := self.begin(); err != nil {
 		return nil, err

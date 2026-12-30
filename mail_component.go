@@ -997,7 +997,8 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 			if !ok {
 				return nil, errors.New("no config repo in the verified state")
 			}
-			return gkm.CurrentRepoKey(ctx, configRepoId)
+			// a designation's services are sealed under it
+			return gkmStatementKey(ctx, gkm, configRepoId)
 		}
 	}
 	binding.Event = sidecar.emitEvent

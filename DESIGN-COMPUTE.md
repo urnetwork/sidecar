@@ -785,8 +785,9 @@ Private
   charge.
 
 inference:chutes · version 3 · AP: in a TEE, Chutes trusted · anonymous holder · asks nothing
-Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. It keeps the
-miner out, short of a physical attack; Chutes itself is trusted.
+Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. If the GPU is
+in that machine too, as Chutes says, the miner is kept out, short of a physical attack. Chutes itself is
+trusted.
 
 Could be exposed
 - Chutes itself. The check does not cover its code that reads your conversation inside the TEE, and
@@ -799,6 +800,11 @@ Could be exposed
   machine they run.
 - The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
   has, someone could fake the check without touching a machine.
+- We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely
+  on Chutes. If its own check of its machines fails, someone who holds one could answer our check
+  with a protected GPU elsewhere and read your conversation on an unprotected one.
+- On a machine with several GPUs of Nvidia's Hopper generation, such as the H200, the GPUs talk to
+  each other unencrypted, which whoever holds the machine could read there by a physical attack.
 - Who holds the machine, and where it is: neither Chutes nor this device can tell.
 - Without touching the machine, its holder can see the size and timing of each piece of the answer, as
   can the network it crosses, which can tell the conversation's topic. The holder can also read a
@@ -808,7 +814,8 @@ Could be exposed
 
 Private
 - Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this
-  device checked. URnetwork, Chutes' API and the miner who holds the machine see only ciphertext.
+  device checked. URnetwork and Chutes' API see only ciphertext. So does the miner who holds the
+  machine, if the GPU is in it too, for which we rely on Chutes.
 - Chutes sees URnetwork's account, never you, your device or your address.
 - Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in
   this encrypted mode (2026-11-01).
@@ -2121,6 +2128,8 @@ message AttestationResult {
   string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
   string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
   repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
+  bool gpu_placement_unproven = 20;    // the scheme's CPU report commits to no GPU report: the provider's word for it
+  string gpu_topology = 21;            // "single" | "ppcie", whose GPUs talk unencrypted; empty for no GPU
 }
 ```
 
@@ -3704,7 +3713,7 @@ refused  the reason in words: not one of the person's own devices, no such offer
 | Operation | Members and meaning |
 |---|---|
 | `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
-| `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
+| `queued` | `device`, `label`, `place`, optional `reason` and `can_start`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. `can_start` is true where the harness can start another session for this run: only then does the card offer to start it now instead. |
 | `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
@@ -6055,7 +6064,7 @@ For invoke, send exactly one `Ur-Compute-Infer` header containing the determinis
 | `POST …/{id}/evidence` | the VM's init, by a per-VM token the orchestrator gave the provider | a room’s first empty post returns B once (`EnclaveVmEvidencePoll.bootstrap` at 3). The guest checks the enclave id and broker URL against the launch environment. The VM posts evidence and reads nonces by long poll |
 | `POST …/{id}/provision` | sidecar (sponsor's device) | the sealed bundle, relayed once to the VM, never stored |
 | `POST …/{id}/stop`, `/start`, `DELETE …/{id}` | sidecar, per §16.2; a start with its approved kind 19 where a tool asked for it (§7.5) | lifecycle; a stop's cause stays in the record, not here (§11.11) |
-| `GET api/compute/balance` | sidecar, an enclave's excepted (`may_not_see`, §9.7), or network credential | available, holds, state and since when (§11.11), auto-renew, and whether the caller may buy (§9.10), so the apps offer credit only to one who may; with `?with=period`, and for a role that sees the network's spend, also what was used and is set aside in the plan's period, and for every caller the storage that the plan includes and what is held of it (§9.13) |
+| `GET api/compute/balance` | sidecar, an enclave's excepted (`may_not_see`, §9.7), or network credential | available, holds, state and since when (§11.11), auto-renew, and whether the caller may buy (§9.10), so the apps offer credit only to one who may; with `?with=period`, and for a role that sees the network's spend or the device that the owner's own sign-in brought to a network with its own storage, also what was used and is set aside in the plan's period, and for every caller the storage that the plan includes and what is held of it (§9.13) |
 | `POST /pay/crypto/intent` (server's crypto rail) | the network's credential, as for Pro's invoices | with `item_id` `compute_credits` and `quantity` 1 to 20, an invoice for credits in $5 steps; once the rail credits it, the broker writes a `crypto` lot (§48.8) |
 | `GET api/compute/charges`, `/statement` | per §9.10's roles | charges and statements; `/statement?part=lots`, the credits' history alone (§9.13) |
 | `GET api/compute/overruns` | per §9.10's roles, as charges | the network's overrun questions by provider, open, kept, stopped or paused; each overrun with its agent, budget and amounts for a role that sees every charge, a Member's own calls' alone (§44.5) |
@@ -6452,7 +6461,8 @@ func (self *Sidecar) Compute() *SidecarCompute         // Balance() json, with w
                                                         // Charges is; AnswerOverrun(provider, answer) error, keep,
                                                         // stop or resume, an app's UI act (§44.8)
 func (self *Sidecar) Plans() *SidecarPlans             // §30: List json; Connect(id), the sign-in through the
-                                                        // host's browser or a device code; Disconnect(id);
+                                                        // host's browser or a device code, and ConnectAnother(id),
+                                                        // with another account; Disconnect(id);
                                                         // SetGateway(id, harness, on); whether work nobody
                                                         // started may use it (§30.11); Limit events
 func (self *Sidecar) ModelEgresses() string            // json: the exits this device may use for model calls, each
@@ -9406,6 +9416,7 @@ message CallContext {                       // ModelCallBody field 15 (§6.8)
 - **No server-side deduplication.** Bytes are never shared across runs, members or networks: that would take convergent encryption, which shows the server which items are equal, or content-defined chunking, whose chunk sizes leak (DESIGN §11.7). Deduplication happens on the device, within one run, over plaintext the device already holds.
 - **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them; a redaction replaces one only as an erasure does, a `redacted` entry standing in its place (§37.9).
 - **Headers in the chain, bodies apart.** A session entry (kinds 54 and 55) is one record entry filed as two files of its writer's stream: at `e/<n>`, where every entry sits (RECORD.md section 5.2), its `RecordEntry` with the signed header, `sealed_body` empty and `body_apart` (field 6) set; and at `s/<n>`, the same n, its sealed body alone, opened with the key row its `e/` file names. Every reader reads every `e/` file, so it verifies each writer's chain seq by seq with nothing taken on trust: an approval filed after any number of session entries, and the session entries up to the writer's head, verify on a device that has fetched no session body. A reader fetches a body when it opens, continues, forks or exports the run (24.7), or shows a page of it (24.6), the vault's mirror every body, and holds it to its header's `body_commitment`: a match completes the entry, and a mismatch alarms and shows the body invalid, as for any body (RECORD.md section 5.5's step 5). Until then the body reads `deferred` while its file is in the stream; `withheld` while its writer still holds it (24.10); and `dropped` once a `coverage` entry the writer files for its run at the drop names its seq in `bodies_dropped`, or once the writer is revoked or removed, its spool gone with it. None of the three alarms or moves a chain; a missing header is still a gap and a second header at one seq a fork, alarmed as RECORD.md section 5.5 has them, and a file at `s/<n>` with no header at `e/<n>` in its push or an earlier one is ignored and alarmed. An ingester files a deposited session entry the same way in its own stream (RECORD.md section 5.4). Every reader learns `s/` and `body_apart` at format 1, before `record.proto` freezes at M3 (RECORD.md section 5.7; Appendix D), so a reader released before M11 still verifies a vault's chains whole and shows session entries generically, their bodies deferred, and the layout needs no activation point (Q-CTXH-17).
+- **A person's search reads what it lacks (2026-12-28).** A device searches the text that it holds. Where a person searches on a device of theirs, the runs that it never opened are read first, the newest before the others, for at most 5 seconds and within the 16 MiB of text that a search may hold. What is still missing then is named in the answer as not searched, and the next search goes on from there. The page of ur.io/app searches held text alone (QD-2118).
 - **The vault, not the agent repo.** The history is the record, so it lives where §7.7 put it: the author's vault, owner-bound, under the record's chains, erasure, retention and disclosure (Q-CTXH-1). The agent repo (§20.4) is readable by the member's other agents and holds an agent's inbox and notes, never history.
 - **Journal first.** The Harness and the gateway journal each node, sealed and signed, before the call that reads it is sent, and each node of the response before the event that completes it goes out (`response.output_item.done`, `content_block_stop`, the chunk carrying `finish_reason`), so before any tool it asks for can start, since a harness may start a tool as its item completes (Codex takes function calls from `response.output_item.done`, §8.3), and before the stream's terminal event (IC-19); the record's journal (RECORD.md section 5.3), local and fsynced, is all IC-19 waits for. A call whose context cannot be journaled is not made.
 - **This device's copy** (CO-187). The bodies of the runs a device wrote or has shown are also kept, sealed, under its session component (`copy/`), at most 512 MiB in all (`LocalCopyByteCount`), the runs used longest ago going whole. In a browser it is at most 128 MiB, since a browser drops everything a site keeps once it keeps too much (DESIGN-UI.md D-UI-71; not built yet: every leg has 512 MiB today). A run's thread opens and pages back from it with no request. It is a cache of the vault and never a source: each entry was signed here or verified as it was fetched, an erased or expired entry leaves it with the sync that says so, and losing it costs one fetch.
@@ -12207,7 +12218,15 @@ Preserve entry 27’s per-member TLS page, its full audience and host choices in
 
 **Serving it.** The share host is a system publish, as MTA-STS is (DESIGN §13.9; Appendix D): AppMode `http`; the sidecar's own fixed program page; no `tls_endpoints` unit and no publish time box, on every plan, until revoked (CO-51); `network_verified` required, the kill switch and §21.6's published-names check applying to it as to any name. While the member holds an active share, each of their devices running `ur daemon`, a Mac's app while it runs, and their agents' enclave's daemon outside the agents' container (§11.10), registers `tls/443/programs-<h>` and serves every active share from the vault; Find picks one (DESIGN §9). When none is online, the edge finds no listener and the connection fails, since the edge never ends TLS; the link answers again when one returns, and the share sheet warns when no device that is always on holds the share.
 
-**On Community** ([owner decision 816](DESIGN.md#od-816); D-PROG-11) the share's record is in the network's current store, so its servers are the person's devices running `ur daemon` or a Mac's app, and agents' enclaves, that read that store: with a network store any of them, from the store or, while the holder is away, from their caches; on an island only the island's own device and the enclaves it admitted, an enclave serving from its cache while that device is off. Since the edge routes a host to any of its listeners, which Q-PROG-7 answers between Team members, an island's shares take a host of their own: there `<h>` is the first 8 characters of the lowercase, unpadded base32 SHA-256 of the member_id followed by the island's Genesis's SHA-256, so two islands never answer for each other's shares. A share keeps the host its record names for its life, through every migration, and each serving device registers every host that its readable active shares name, so a link made on an island still answers once a store indexer has gathered it. The share sheet names the device that will serve it, and on an island with no `ur daemon` device, no Mac's app and no enclave, such as a phone's, says that nothing will serve it until a store indexer gathers it.
+**On Community** ([owner decision 816](DESIGN.md#od-816); D-PROG-11) the share's record is in the network's current store, so its servers are the person's devices running `ur daemon` or a Mac's app, and agents' enclaves, that read that store: with a network store any of them, from the store or, while the holder is away, from their caches; on an island only the island's own device and the enclaves it admitted, an enclave serving from its cache while that device is off. Since the edge routes a host to any of its listeners, which Q-PROG-7 answers between Team members, an island's shares take a host of their own: there `<h>` is the first 26 characters of the lowercase, unpadded base32 SHA-256 of the member_id followed by the island's Genesis's SHA-256, so two islands never answer for each other's shares. It is longer there because a member's device chooses the Genesis, and could try many until 8 characters met a colleague's host. A share keeps the host its record names for its life, through every migration, and each serving device registers every host that its readable active shares name, so a link made on an island still answers once a store indexer has gathered it. The share sheet names the device that will serve it, and on an island with no `ur daemon` device, no Mac's app and no enclave, such as a phone's, says that nothing will serve it until a store indexer gathers it.
+
+**Whose host it is, where our servers hold no log** (QD-1984). In a network that keeps its own storage, and for an island's link after its storage moved to us, the sockets service takes the listener only on evidence. Being of the network, or in control of its zone, is none.
+- *The statement* is the serving device's own signed registration of the name (`SocketRegistrationClaim`, DESIGN §9.5), with `program_share` in it: the member, the island's Genesis's SHA-256 where the host was made on one, and from when and until when it counts. The service computes the host from the two and compares. It counts at most an hour, and the device signs it again at half of that. The share's record keeps the Genesis for it.
+- *The member's own yes* to that device: in a network with a hosted log, that log's consent (DESIGN §8.5). In one that keeps its own, what its devices signed for api (DESIGN §7.10's let-in): the device began the network, one of the same person's that counts let it in, or it is an invited member's first. An agents' enclave counts by the admission that a device of its sponsor's signed, until its end. No cloud computer and no other tagged device counts, and neither does a wait or an Admin's yes for another person.
+- *The key* is the device's identity key, which api has from its sign-up and gives the service with the network's other listen facts.
+- *It is asked again* at each heartbeat, each sweep and each visitor. It ends with the share, since the device signs only while its vault holds an active share that names the host, with the device or the member at api, with the certificate, and by itself after the hour.
+
+Without it nothing is lost: the share and its link stay, nothing serves them, and the person reads that the name isn't proved. api knows no recovery key, so for a person who lost every device and came back by recovery words this holds until an earlier device of theirs lets the new one in. The sign-in to a page is given only for a host whose listener stands at that moment.
 
 **The page.** Routes, by DESIGN §13.7's modes (owner decision 811): `/<share id>`, `public`: the name, the description, the agent count, when it was shared and the sharing network's name, and Sign in with URnetwork; `/<share id>/graph` and `/<share id>/program.agentx`, `required`, under the share's own audience, `members` or `accounts`, never wider than `programs.share` (29.12). Signed in, the viewer sees the graph: each agent a node with its name, role and model, each edge a launch or a message thread, which the share's sessions also count where it carries history, and the entry agent first, so the order the agents work in reads from left to right; under it the steps the program declared, and no progress, since a share is a frozen copy (DESIGN-UI.md Q-UI-105); and Import, which downloads the file for the URnetwork app to open (29.9), and Download. `/` and any other path answer 404, as an unknown or revoked share does, so the host lists nothing. The page is the sidecar's own: text escaped, URLs shown as text and never linked, `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, no third-party request, and no cookie but the front's session.
 
@@ -12215,7 +12234,7 @@ One host serves shares of both audiences. So the front takes the audience of the
 
 **Revoking.** The person revokes one share, or all, or leaves one to the network's members, from the program's page or with `ur program unshare` and `ur program narrow`. A revoked share's record says so, every serving device answers 404 at its next request, and with no active share left the devices withdraw the listener.
 
-**What servers see.** The share host's name in SNI, DESIGN §2.8's connection records for it, Find's listeners, and edge login's sign-ins: which account signed in to which published name, for which of the two audiences, and when (DESIGN §13.7). Never a share id, the page or the program.
+**What servers see.** The share host's name in SNI, DESIGN §2.8's connection records for it, Find's listeners with whose host it is (sock-1), and edge login's sign-ins: which account signed in to which published name, for which of the two audiences, and when (DESIGN §13.7). Never a share id, the page or the program.
 
 ### 29.12 Favorites, Teams, tagged sidecars and enclaves
 
@@ -14846,7 +14865,9 @@ memory    memory is the hard limit: running short of CPU throttles work, while r
           available and no memory pressure, each kind of work counted by its measured peak (below)
 cpu       CPU is soft: the scheduler stops starting more work at the CPU target, 95% of measured load by
           default (35.19), never a cap on what runs; each kind counts by its average use, so work that mostly
-          waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL)
+          waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL);
+          the file tools of the agent that the person waits on start over the target too, since another
+          program may keep every core for an hour
 storage   storage keeps room for the work's writes plus a 10% reserve, each writer child's workspace copy
           counted at its measured size (§34.8), and its throughput too: unpacking and copying run only as
           many at once as the volume's bandwidth carries (SWE-MiniSandbox)
@@ -15601,6 +15622,14 @@ work      a run with the thread as its task: check, commit, merge by the reposit
           where the open one is busy; with no session open there, the row says "Open Claude Code or another
           harness with sidecar on dana-laptop to finish this", and the thread stays open, nothing waiting on
           it
+          an agent's own folder on the device it runs on is no such folder, as no other harness ever opens
+          there: that device's Harness merges its branch itself, in every app, as it does an enclave's (below),
+          but reads the clone itself, commits there what the sheet listed, and publishes the merge with the
+          branch's commits and no push of the branch. The merge is untrusted data where the run that left the
+          work or the clone it stands in is, and no standing approval covers it. It is taken where the clone's
+          origin is a listed repository in EVS that the device may read and write; else a merge would publish
+          nothing, and the row says "book isn't in your network's storage. Ask the agent that left this to
+          merge it there"
           while a Finish of the same repository still holds that session, the sheet waits for it, up to 5
           seconds, and then says "The harness on dana-laptop is still finishing other work in this
           repository": a session is open, so opening one is not what helps
@@ -15696,7 +15725,8 @@ removed   only then the branch, the worktree or the stash the thread names, and 
           changed after the sheet listed it, the removal stops and the sheet shows it again
 who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
           the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
-          the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
+          the Harness, and in its agents' own folders on this device too, which nobody adds; never an agent;
+          dropped from a phone for a laptop's folder, it is carried out when the
           laptop is next online, the row saying so; where the work has changed by then, or its folder isn't
           there, as on a disk that isn't plugged in, the laptop removes and closes nothing and asks again (QD-2064)
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
@@ -16513,8 +16543,13 @@ input     masked, with no echo, in the platform's secure field; nothing can copy
           password manager may fill ur's field, and nothing else
 presence  required: Submit waits for the person's presence on that device, its own authenticator, a
           fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
-          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
-          prompt and names one that can
+          synthetic input answers; a terminal over SSH answers no human-only prompt and names a device that can
+no key    a computer where the person has no presence key confirms with its own unlock (DESIGN §8.5; decision
+          1645): one request, one value, one destination, all of it in the dialog first and again in the
+          prompt's words; the value goes to that one call, so neither use for the run nor a save is offered,
+          and a saved value confirmed this way is held for no later call; a call for two values, a computer
+          with no unlock and a network whose policy takes no unlock (evidenceUnlock) answer none, and name a
+          device that can; the prompt opens after the person's own answer alone, never for an agent's ask
 submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
 cancel    fails only that call, "declined", as a message to the agent; the run goes on
 waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
@@ -16529,7 +16564,8 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open. An app's dialog does the same: it clears its fields, says that nothing was sent and asks again, before any request that waits behind it.
 - A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
 - Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
-- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A daemon whose authenticator lost the device's registered presence key, or one with neither such a key nor an unlock that confirms, refuses the call at once and names a device that can answer.
+- The Windows and Linux apps show the dialog over the same methods (`human.pending`, `human.submit`, `human.decline`), since their agents run in ur's daemon; the daemon asks for the presence key or the unlock itself.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you. That wait is outside the 30 seconds a call over MCP has (DESIGN §16.4), which begin anew with the person's answer.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
 - A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
@@ -19102,7 +19138,7 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
-**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. A schedule the person turned off or narrowed is such a change: no approval that comes after turns it on by itself, whenever it was asked for, and only their own second press does (29.10). One turned off or narrowed while its install is under way lets nothing more of that install leave. The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
+**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. A schedule the person turned off or narrowed is such a change: no approval that comes after turns it on by itself, whenever it was asked for, and only their own second press does (29.10). A schedule that the runner paused because no approval covered its program (`approval`, 29.10), as one does whose time comes between an update's request and the person's yes, was waiting for just this approval and goes on with it; one paused for another reason waits for the person's own press. One turned off or narrowed while its install is under way lets nothing more of that install leave. The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
 
 **A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
 
@@ -22369,7 +22405,7 @@ plan:grok
   calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and
   your Grok settings decide what is kept or used for training. xAI may train its models, and others',
   on what you send unless you turn off "Improve the model", under Settings › Data Controls; it doesn't
-  say whether that starts on, or whether it covers apps that sign in as Grok Build, as this one does.
+  say whether that starts on, or whether it covers other apps that use your plan, as this one does.
 ```
 
 `support:urnetwork` names none: our own models train on nothing people send to support, and an agreement bars it for each company on the list (§28.13). `inference:saygm`'s text already says an upstream "may keep or train on what it is sent, as its terms allow".
@@ -27637,7 +27673,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 - **QD-1980 · Signed run windows (§§29.10, 35.12, UI T18).** Calendar schedules sign ` due HH:MM`. An earlier end means the next day and equal times are invalid. Interval triggers sign ` due in Nm` for a positive whole number of minutes at most the interval length. Show the trigger and duration. Add the chosen number of minutes to the actual start across clock changes and late runs. Preserve existing bytes and deadline precedence for schedules without a suffix.
 - **QD-1982 · Native compatibility for retired purchases (§§48.5, 48.7, 48.9, 48.18, QD-1756).** Keep `urnet_sidecar_compute_packs` and `urnet_sidecar_compute_auto_renew` as C adapters. List eligible products from the current Tiers reply. Only acknowledge an explicit off request after verifying the account already has that mode off. Reject malformed requests, unverified status and all changes to recurring billing. Keep pay as you go changes on the web. Verify old and new symbols and confirm the adapters cannot authorize a payment.
 - **QD-1983 · Tier changes with immediate proration (§§48.5–6, 48.17–18, QD-1930).** The daemon requires control-mode confirmation of the exact reviewed network, tier and monthly price before any tier change. Show that a prorated invoice may be charged immediately. Continue confirms the app selection. The CLI requires a person at its terminal. Refuse missing, stale or mismatched confirmations. Preserve one-time card checkout, the separate device invoice scope and the single-use approval for x402 credits.
-- **QD-1984 · Share hosts and member consent (§29.11).** For hosted names, verify the current member and device consent in the host projection. Community and retained island names need verified evidence connecting that member to the exact host and the serving device or agents’ enclave. When that evidence is absent, keep the local share and its original link, mark serving unavailable and refuse the listener. Network membership and control of the zone alone cannot authorize a share. Test ordinary hosted publication, missing or stale consent, mismatched hosts and preservation of links through migration.
+- **QD-1984 · Share hosts and member consent (§29.11).** For hosted names, verify the current member and device consent in the host projection. Community and retained island names need verified evidence connecting that member to the exact host and the serving device or agents’ enclave. When that evidence is absent, keep the local share and its original link, mark serving unavailable and refuse the listener. Network membership and control of the zone alone cannot authorize a share. Test ordinary hosted publication, missing or stale consent, mismatched hosts and preservation of links through migration. The evidence is the serving device's signed statement of member, island and time in its registration, checked against the key that api holds for the device and against that member's own yes to it (§29.11).
 - **QD-1985 · Clean scheduled actions outside scope (§§16.3, 29.10).** The trusted schedule adapter supplies `scheduled_scope` in field 48 of kinds 23, 24 and 26 only when an otherwise clean action needs review outside its approved scope. Display “This action needs your approval under the program’s schedule.” Keep the run and request clean. The marker confers no permission. Preserve actual taint reasons, earlier requests and ordinary unscheduled behavior. Scheduled actions bypass the classifier and still require the person wherever the rules say so.
 - **QD-1986 · Scheduled enclave runner (§§11.4, 29.10).** Limit the admitted agents’ enclave to kind 59 run claims and outcomes for its own incarnation on an existing approved schedule. Check admission, current consent, the sponsor’s vault ACLs, the island signer, exact approval and runner identity at each claim. Readers verify the writer and approval link per entry. Missing evidence makes the runner unavailable. A tag, bare capability, sponsor ID or indexer alone grants no rights. Keep authorship, schedule changes, shares and personal approvals with their original actors.
 - **QD-1987 · Scheduled runner’s vault access (§§11.4, 29.10).** QD-1986 requires actual read and write access with a verified stream for the runner. A share, deposit or sponsor identity alone is insufficient. Keep program checks separate from the EVS entitlement for a current authenticated agents’ incarnation with active sponsor consent, its sponsor’s actual owner-bound vault and current verified readers. Require real signed ACL, generation and reader checks before enabling that entitlement. Preserve unrelated membership, admin, configuration, editing and key restrictions. Keep the runner unavailable until both rights are proven. Device schedules remain independent.

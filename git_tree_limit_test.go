@@ -447,6 +447,23 @@ func (self *gitTestCountingContext) Err() error {
 	return self.Context.Err()
 }
 
+// A template's read of a repository ends at the most folders it takes, by path: a few trees that name one another twice
+// are more folders than any walk could finish, and hold no file that would end it.
+func TestTemplateRepositoryFoldersEnd(t *testing.T) {
+	git := gitTestLimitRepository(t, DefaultGitSettings())
+	empty, err := git.objects.WriteGitObject(evsGitTreeKind, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := gitTestLimitCommit(t, git.objects, gitTestNestedTree(t, git.objects.WriteGitObject, 40, empty, "a", "b"))
+	repository := &programTemplateRepository{git: git, settings: &ProgramSettings{TemplateTreeFileMaxCount: 100}}
+	tree, err := repository.read(t.Context(), commit)
+	var refusal *programTemplateRefusal
+	if tree != nil || !errors.As(err, &refusal) || refusal.refused == nil || refusal.refused.Code != ProgramTemplateRefusedLarge {
+		t.Fatalf("%+v, %v", tree, err)
+	}
+}
+
 // A walk by oid takes up each object once, however many entries, parents or roots name it.
 func TestGitObjectWalksTakeEachObjectOnce(t *testing.T) {
 	const levelCount = 10
@@ -535,7 +552,7 @@ func TestGitTreeReadersCount(t *testing.T) {
 		"evs_git_publish_tree.go evsGitFileAt":        "those along one path",
 		"evs_git_publish_tree.go evsGitSortedEntries": "one tree, a reader",
 		"evs_git_write_at_tip.go gitTreeWithPath":     "those along one path",
-		"evs_local_import_trees.go checkTrees":        "each tree that git lists, one at a time",
+		"evs_local_import_trees.go checkTrees":        "each tree git's own listing names, one at a time",
 		"evs_local_sync.go checkChanges":              "those along the paths a push lists",
 		"git_borrow.go gitObjectNames":                "one object",
 		"git_host_store.go see":                       "one object",
@@ -544,7 +561,7 @@ func TestGitTreeReadersCount(t *testing.T) {
 		"git_store.go gitPackNames":                   "each tree of a pack, one at a time",
 		"jj_tree.go readTree":                         "one tree, a reader",
 		"program_template_branch.go file":             "those along one path",
-		"program_template_branch.go write":            "those along the paths of a run's changed files",
+		"program_template_branch.go write":            "those along the paths a change names",
 		"thread_drop_snapshot.go threadDropChildren":  "one object",
 	}
 	readers := []string{"ReadTree", "EvsGitTreeRead", "evsGitSortedEntries", "evsGitPrefixEntries"}

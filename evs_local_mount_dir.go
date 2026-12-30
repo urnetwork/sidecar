@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // One directory is mounted for one repo. Whatever asks for the directory's repo by the directory alone, ur mount share and
 // ur mount add without --repo, means the one that its person mounted there, so an agent can't put another in its place: its

@@ -10,7 +10,7 @@ import "testing"
 // alias or Team scope, or use a malformed hash as an ordinary host.
 func TestScreenHostPassesShareHost(t *testing.T) {
 	for _, facts := range []*ScreenFacts{nil, {}, {ScopeLabels: []string{"design"}}} {
-		for _, label := range []string{"programs-xzc4wjqf", "programs-paypalab", "programs-234567ab"} {
+		for _, label := range []string{"programs-xzc4wjqf", "programs-paypalab", "programs-234567ab", "programs-vcuv4wxkisxwrjl67ezadrtdee"} {
 			if got := ScreenHost(label, facts); got != ScreenVerdictAllow {
 				t.Errorf("share label %q got %s", label, got)
 			}
@@ -18,7 +18,7 @@ func TestScreenHostPassesShareHost(t *testing.T) {
 				t.Errorf("share label as a name got %s", got)
 			}
 		}
-		for _, label := range []string{"programs-x", "programs-xzc4wjqfa", "programs-xzc0wjqf", "programs-Xzc4wjqf", "programs-xzc4wjqf.design"} {
+		for _, label := range []string{"programs-x", "programs-xzc4wjqfa", "programs-vcuv4wxkisxwrjl67ezadrtde", "programs-vcuv4wxkisxwrjl67ezadrtdeea", "programs-xzc0wjqf", "programs-Xzc4wjqf", "programs-xzc4wjqf.design"} {
 			if ScreenHost(label, facts) != ScreenVerdictDeny || ScreenName(label, facts) != ScreenVerdictDeny {
 				t.Errorf("permitted a malformed share owner %q", label)
 			}

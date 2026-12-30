@@ -105,7 +105,7 @@ func (self *Sidecar) storageBackContext() context.Context {
 	return self.ctx
 }
 
-// Sets what the bringing waits for, and tells the page of a change.
+// Says what the bringing back waits for, telling the storage's watchers when that changes.
 func (self *storageBack) setWaits(sidecar *Sidecar, waits string) {
 	self.stateLock.Lock()
 	changed := self.waits != waits
@@ -116,28 +116,28 @@ func (self *storageBack) setWaits(sidecar *Sidecar, waits string) {
 	}
 }
 
-// Sets why the last act failed, "" for none.
+// Keeps the problem that the page shows.
 func (self *storageBack) setProblem(problem string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.problem = problem
 }
 
-// Sets how much of the part of key is in.
+// Sets how much of one part is done.
 func (self *storageBack) setDone(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.doneByteCounts[key] = byteCount
 }
 
-// Adds to how much of the part of key is in.
+// Adds to how much of one part is done.
 func (self *storageBack) addDone(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.doneByteCounts[key] += byteCount
 }
 
-// Adds to how much of the source was read.
+// Adds to how much of the picked files has been read.
 func (self *storageBack) addRead(byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -278,7 +278,7 @@ func (self *Sidecar) installStorageBack() {
 	}
 }
 
-// Goes on with a bringing that a restart cut off, or says that its files have to be picked again.
+// After a restart, goes on with a bringing back that was underway, or forgets a takeout that is no longer open.
 func (self *Sidecar) resumeStorageBack() {
 	back := self.storageBack()
 	back.actLock.Lock()
@@ -401,7 +401,7 @@ type storageBackCounting struct {
 	told   func(byteCount int64)
 }
 
-// See StorageFolder. What is read of the file is told.
+// Opens a file of the folder, counting what is read from it.
 func (self *storageBackCounting) OpenFile(name string) (io.ReadCloser, int64, error) {
 	file, byteCount, err := self.folder.OpenFile(name)
 	if err != nil {
@@ -410,18 +410,18 @@ func (self *storageBackCounting) OpenFile(name string) (io.ReadCloser, int64, er
 	return &storageBackCountingFile{ReadCloser: file, told: self.told}, byteCount, nil
 }
 
-// See StorageFolder.
+// Lists the folder's files.
 func (self *storageBackCounting) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	return self.folder.ListFiles(prefix, visit)
 }
 
-// An open file whose reads are told.
+// A file that reports each read's size, for the page's progress.
 type storageBackCountingFile struct {
 	io.ReadCloser
 	told func(byteCount int64)
 }
 
-// Reads, and tells how much.
+// Reads on and reports how much was read.
 func (self *storageBackCountingFile) Read(p []byte) (int, error) {
 	count, err := self.ReadCloser.Read(p)
 	self.told(int64(count))
@@ -591,6 +591,8 @@ func (self *Sidecar) checkStorageBackExport(ctx context.Context, picked StorageF
 		record.SourceId, record.SignerId, record.RecoveryId = exportId, signerId, recoveryId
 		record.GenesisSha256 = slices.Clone(manifest.GetGenesisSha256())
 		record.MadeAtMs, record.DeviceName = manifest.GetTimeMs(), self.storageHolderConfigName(signerId)
+		record.LeftOutCount, record.LeftOut = int64(manifest.GetLeftOutCount()), storageLeftOutOf(manifest.GetLeftOutKeys())
+		record.LeftOut = record.LeftOut[:min(len(record.LeftOut), StorageCopyMissingNameMaxCount)]
 		return nil
 	}); err != nil {
 		return err
@@ -635,7 +637,7 @@ func (self *Sidecar) compareStorageBack(ctx context.Context) error {
 	}
 }
 
-// Holds the picked files against what is here once, and keeps the lines.
+// Compares what was picked with what is here once, and records the parts that would be brought in.
 func (self *Sidecar) compareStorageBackOnce(ctx context.Context) error {
 	record, err := self.storageBackRecord()
 	if err != nil {
@@ -831,7 +833,12 @@ func (self *Sidecar) StorageBringBackPage(ctx context.Context) (*StorageBringBac
 		return page, nil
 	}
 	page.SourceKind, page.MadeAtMs, page.DeviceName = record.SourceKind, record.MadeAtMs, record.DeviceName
-	page.Own, page.UnknownCount = record.Own, record.UnknownCount
+	page.Own, page.UnknownCount, page.LeftOutCount = record.Own, record.UnknownCount, record.LeftOutCount
+	for _, each := range record.LeftOut {
+		leftOut := *each
+		page.LeftOut = append(page.LeftOut, &leftOut)
+	}
+	self.nameStorageLeftOut(page.LeftOut)
 	page.Progress.Waits = waits
 	switch page.Stage {
 	case StorageBringBackLetIn:

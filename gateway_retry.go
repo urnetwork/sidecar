@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Retries and joins (DESIGN-COMPUTE §8.5's retries table; D-GW-5, IC-19, Q-GW-7; GW-M12-05): whether a request repeats
 // an earlier call is decided only by what its caller supplies, and never across run handles, so no run takes another's

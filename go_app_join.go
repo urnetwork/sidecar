@@ -613,7 +613,10 @@ type goAppKeys struct {
 	member *goAppSidecarMember
 }
 
-var _ GkmClient = (*goAppKeys)(nil)
+var (
+	_ GkmClient          = (*goAppKeys)(nil)
+	_ GkmStatementSealer = (*goAppKeys)(nil)
+)
 
 // Reads a key as the log stands now, and has this device wrap it to the Delegation where it isn't there yet.
 func (self *goAppKeys) open(ctx context.Context, read func(client *GkmGroupClient) (*EvsRepoKey, error)) (*EvsRepoKey, error) {
@@ -678,11 +681,26 @@ func (self *goAppKeys) RepoKey(ctx context.Context, repoId Id, generation uint64
 
 // See GkmClient: this device rotates where that is due, and the run writes with that very generation.
 func (self *goAppKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return self.ensured(ctx, repoId, func(host GkmClient) (*EvsRepoKey, error) { return host.EnsureWritable(ctx, repoId) })
+}
+
+// See GkmStatementSealer, as EnsureWritable.
+func (self *goAppKeys) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	return self.ensured(ctx, configRepoId, func(host GkmClient) (*EvsRepoKey, error) { return gkmStatementKey(ctx, host, configRepoId) })
+}
+
+// See GkmStatementSealer, as EnsureWritable.
+func (self *goAppKeys) EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return self.ensured(ctx, repoId, func(host GkmClient) (*EvsRepoKey, error) { return gkmRulesKey(ctx, host, repoId) })
+}
+
+// The run's own key of the generation that ensure gets from this device's client.
+func (self *goAppKeys) ensured(ctx context.Context, repoId Id, ensure func(host GkmClient) (*EvsRepoKey, error)) (*EvsRepoKey, error) {
 	host, err := self.host()
 	if err != nil {
 		return nil, err
 	}
-	newest, err := host.EnsureWritable(ctx, repoId)
+	newest, err := ensure(host)
 	if err != nil {
 		return nil, err
 	}

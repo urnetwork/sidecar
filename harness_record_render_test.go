@@ -248,7 +248,7 @@ func (self *harnessRenderTestSession) addRandom(t *testing.T, random *rand.Rand)
 }
 
 // Long, compacted, forked, tainted, untrusted, redacted, stubbed and patched paths, and contexts whose texts are kept
-// as parts: every call's request, hash, context and receipt are the whole path's.
+// as parts: every call's request, hash, context and receipt are the whole path's, with the tools and without.
 func TestHarnessRenderIsTheWholePaths(t *testing.T) {
 	for seed := range uint64(4) {
 		random := rand.New(rand.NewPCG(seed, 53))
@@ -263,6 +263,12 @@ func TestHarnessRenderIsTheWholePaths(t *testing.T) {
 				// some calls stand after several nodes
 				if session.check(t, session.args()); !session.lastExact() {
 					inexact += 1
+				}
+				// a consult's or a judge's, which is sent without the tools
+				args := session.args()
+				args.NoTools = true
+				if request := session.check(t, args); request != nil && len(request.Tools) != 0 {
+					t.Fatalf("a call that may use no tool lists %d", len(request.Tools))
 				}
 			}
 			switch random.IntN(12) {

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A person's own computer as the server of their private tools for assistants outside URnetwork (DESIGN-MCP.md §51.30; owner
 // decisions 1593, 1596 and 1597):
@@ -64,7 +64,7 @@ type AssistantServerSettings struct {
 	HoldsReadTimeout time.Duration
 }
 
-// The settings that ship.
+// The server's limits and timeouts as they are unless a host changes them.
 func DefaultAssistantServerSettings() *AssistantServerSettings {
 	return &AssistantServerSettings{
 		Use:                  DefaultAssistantUseSettings(),
@@ -144,7 +144,8 @@ type assistantHolding struct {
 	err  error
 }
 
-// One computer's server for assistants: its address, its open requests and the grants that it follows.
+// This computer's server for outside assistants: its open questions, codes and connections, and the loop that keeps it published
+// or closed as the person chose.
 type AssistantServer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -194,7 +195,7 @@ func (self *assistantPace) take(now time.Time, maxCount int) bool {
 	return true
 }
 
-// A server that doesn't run yet.
+// A server that isn't running yet, with an empty book read from the device's store when first needed.
 func newAssistantServer(ctx context.Context, args *assistantServerArgs) *AssistantServer {
 	runCtx, cancel := context.WithCancel(ctx)
 	return &AssistantServer{
@@ -216,7 +217,7 @@ func (self *AssistantServer) Attach(env *SidecarEnv) error {
 // See SidecarActiveComponent: a computer that serves assistants stays reachable for them.
 func (self *AssistantServer) Active() bool { return self.serving(self.args.Clock.Now()) }
 
-// Runs the server, once, unless it is closed.
+// Starts the server's loop once, unless it was closed.
 func (self *AssistantServer) start() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -226,7 +227,7 @@ func (self *AssistantServer) start() {
 	}
 }
 
-// Makes a pass at each check, at each wake and at the start, until the server ends.
+// Brings the server in line with the person's choice at each interval and whenever it is woken, until the server is closed.
 func (self *AssistantServer) run() {
 	defer close(self.done)
 	for {
@@ -382,12 +383,12 @@ func (self *AssistantServer) pass(ctx context.Context) {
 	self.args.Changed()
 }
 
-// The address that an assistant is given, at the first of the names.
+// The address an assistant is given, from the first of the server's names.
 func assistantAddressOf(serverNames []string) string {
 	return "https://" + serverNames[0] + AssistantMcpPath
 }
 
-// Whether the address is open to the internet.
+// Whether the server is reachable from outside now.
 func (self *AssistantServer) published() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

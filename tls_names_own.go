@@ -237,7 +237,7 @@ type tlsNameOwnLook struct {
 	account    *TlsOwnAccount
 }
 
-// Reads how the host stands: its proved zone, its DNS, its account and its certificate.
+// Looks at where a person's own address for a public name stands: its DNS record, its proof and what still has to be done.
 func (self *tlsNameOwnLook) read(ctx context.Context) error {
 	backend := self.names.own
 	self.seen, self.accountUri = self.row.OwnSeen, self.row.OwnAccount

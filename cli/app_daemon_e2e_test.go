@@ -768,7 +768,18 @@ func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
 	if err := writeUrDaemonRelease(state, release); err != nil {
 		t.Fatal(err)
 	}
-	before, log := testUrTree(t, state), testUrDaemonLogs(t, state)[urDaemonLogFileName]
+	logPath, _ := urDaemonLogPath(state)
+	// the state as it stands, and its log, which holds what each start said and whose lines stay
+	read := func() (map[string]string, string) {
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree := testUrTree(t, state)
+		delete(tree, logPath)
+		return tree, string(log)
+	}
+	before, logBefore := read()
 
 	computer.install(testAppPath)
 	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion,
@@ -782,15 +793,13 @@ func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
 		}
 	}
 	computer.awaitProcessCount(0)
-	// the daemon's log alone grows: every daemon says there why it ended, one that is refused too (DESIGN 5.9's log/)
-	after, logPath := testUrTree(t, state), filepath.Join(state, urDaemonLogDirectoryName, urDaemonLogFileName)
-	if said, grew := strings.CutPrefix(testUrDaemonLogs(t, state)[urDaemonLogFileName], log); !grew || !strings.Contains(said, "cannot read what it wrote") {
-		t.Errorf("the log after an older ur, %q, was %q", said, log)
-	}
-	delete(before, logPath)
-	delete(after, logPath)
+	after, logAfter := read()
 	if !maps.Equal(before, after) {
 		t.Fatalf("an older ur changed the state: %v, was %v", after, before)
+	}
+	// every daemon says there why it ended, one that is refused too (DESIGN 5.9's log/)
+	if said, grew := strings.CutPrefix(logAfter, logBefore); !grew || !strings.Contains(said, "cannot read what it wrote") {
+		t.Fatalf("an older ur dropped lines of the log, or doesn't say there why it ended: %s, was %s", logAfter, logBefore)
 	}
 
 	release.Format = urDaemonStateFormat

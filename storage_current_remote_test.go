@@ -2668,6 +2668,79 @@ func TestStorageExportRefusesAHolderBehindThisDevice(t *testing.T) {
 	}
 }
 
+// A store that stays open on a device though it isn't the one in use, whose export would be one of files that are gone.
+type storageExportTestStoreLeft struct {
+	StorageHeld
+	exports int
+}
+
+func (self *storageExportTestStoreLeft) Standing() bool {
+	return true
+}
+
+func (self *storageExportTestStoreLeft) Export(context.Context, *StorageHeldExportArgs) (*StorageExportResult, error) {
+	self.exports += 1
+	return nil, errors.New("the store that isn't in use was exported")
+}
+
+// An export is of the store in use, wherever another one is open: a device whose storage moved on reads the storage of the
+// device that has it now, and one that the files still arrive in reads the device they come from. While that device is away
+// the export ends and writes nothing.
+func TestStorageExportLeavesAStoreThatIsNotInUseAlone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// what the device is in the middle of
+		during func(t *testing.T, device *Sidecar, ownId Id)
+	}{
+		{name: "after its storage moved on", during: func(*testing.T, *Sidecar, Id) {}},
+		{name: "while the files arrive", during: func(t *testing.T, device *Sidecar, ownId Id) {
+			if err := device.BeginStoreMoveDurably(); err != nil {
+				t.Fatal(err)
+			}
+			storageCurrentTestDesignate(device, ownId, "desk")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			net := newStorageJoinTestNet(t, "network of a store left open", "owner")
+			net.consentedMember("member")
+			holder := newStorageCurrentRemoteTestHolder(t, newStorageExportTestHolder(t, net, len(net.entries)))
+			device := newStorageExportTestDevice(t, net, net.owner, holder)
+			(&storageJoinTestDevice{t: t, device: net.owner, networkId: net.networkId, instance: device.instance, sidecar: device}).keepsItsKeys()
+			left := &storageExportTestStoreLeft{}
+			leg := &sidecarConnectLeg{}
+			if err := leg.addComponent(&storageComponent{sidecar: device, service: left}); err != nil {
+				t.Fatal(err)
+			}
+			device.leg = leg
+			c.during(t, device, net.owner.sidecarId)
+			export := func() (*StorageExportResult, int, error) {
+				root := t.TempDir()
+				folder, err := NewStorageDirFolder(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, exportErr := device.StorageExport(t.Context(), folder, nil)
+				entries, err := os.ReadDir(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result, len(entries), exportErr
+			}
+			result, _, err := export()
+			if err != nil || result.Manifest == nil || !holder.sawRoute(http.MethodGet, "/evs/v1/store/objects") {
+				t.Fatalf("the export of the store in use: %+v, %v", result, err)
+			}
+			holder.goAway()
+			if result, count, err := export(); !errors.Is(err, ErrStorageHolderOffline) || result != nil || count != 0 {
+				t.Errorf("an export while the store in use is away: %+v, %d written, %v", result, count, err)
+			}
+			if left.exports != 0 {
+				t.Errorf("the store that isn't in use was exported %d times", left.exports)
+			}
+		})
+	}
+}
+
 // §11.12's store row: the store another device holds is asked for whole by an Owner's consented device alone, for one
 // snapshot of it, and a member's device refuses itself before it asks; neither writes to the folder.
 func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {

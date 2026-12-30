@@ -46,6 +46,7 @@ func newIdentityTestSidecar(t *testing.T) (*Sidecar, *SidecarInstance, *sidecarI
 		t.Fatal(err)
 	}
 	sidecar := newSidecarBase(nil, cheapKeychainSettings())
+	sidecar.ctx = t.Context()
 	if !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
 		t.Fatal("no move to unenrolled")
 	}
@@ -205,6 +206,7 @@ func TestSignRefusesUnknownType(t *testing.T) {
 		{purpose: bridge.SignedPurposeAcl, signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE},
 		{purpose: "", signedType: bridge.SignedType_SIGNED_EVS_PUSH},
 		{purpose: "presence-act", signedType: bridge.SignedType_SIGNED_APPROVAL_DECISION},
+		{purpose: storageHolderPurpose, signedType: bridge.SignedType_SIGNED_INDEXER_SET},
 	}
 	for _, c := range cases {
 		signed, err := sidecar.Sign(c.purpose, c.signedType, []byte("synthetic"), nil)
@@ -352,10 +354,10 @@ func TestSetIdentityKeepsAnEqualIdentity(t *testing.T) {
 		switch field.Kind() {
 		case reflect.Array:
 			field.Index(0).SetUint(field.Index(0).Uint() + 1)
-		case reflect.Int64:
-			field.SetInt(field.Int() + 1)
 		case reflect.Bool:
 			field.SetBool(!field.Bool())
+		case reflect.Int64:
+			field.SetInt(field.Int() + 1)
 		case reflect.Slice:
 			field.SetBytes(append(bytes.Clone(field.Bytes()), 1))
 		default:

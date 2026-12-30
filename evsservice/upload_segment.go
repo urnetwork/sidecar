@@ -29,8 +29,9 @@
 // writes nothing to the metadata cluster. One that exists (412) is HEADed once: its LastModified is upload_ms, or
 // 409 SEGMENT_STALE past 23 h, so the client re-seals. In a repo that is arriving, whose mover sends each segment as
 // its source has it, that is the receipt at any age, so a move goes on after a pause of days whatever its mover kept.
-// So it is for an admin's upload while re-seeding is on: a device sends each segment of the history it kept, also where
-// another device brought it days before or the store is a copy that holds it.
+// So it is for an admin while the reseed gate is on: a device that brings its history back can't seal anew what its
+// statements name. The receipt says when the segment was stored, so a push takes it no longer than any other, and the
+// re-seed, which reads seg/ itself, judges an old one as reseed.go's 5h says.
 // The checksum is the store's to verify, and a body that is not the id it names writes nothing (400).
 
 package evsservice
@@ -44,6 +45,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -217,6 +219,14 @@ func (self *EvsEngine) uploadAdmits(request *EvsRequest, read *EvsRepoRead, mark
 	return false, false
 }
 
+// How long a segment may have stood at seg/ for an upload of it to be answered a receipt, or a re-seeded push to take it up.
+func (self *EvsEngine) segmentExistingMaxAge() time.Duration {
+	if deps := self.deps.Uploads; deps != nil && deps.Settings != nil {
+		return deps.Settings.ExistingMaxAge
+	}
+	return DefaultUploadReceiptSettings().ExistingMaxAge
+}
+
 // See the file header.
 func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	arriving, ok := self.uploadRepoState(request)
@@ -227,10 +237,6 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	if deps == nil || deps.Keys == nil || deps.Quota == nil || deps.Usage == nil {
 		request.Unavailable(nil)
 		return
-	}
-	settings := deps.Settings
-	if settings == nil {
-		settings = DefaultUploadReceiptSettings()
 	}
 	segmentId, ok := parseEvsSegmentId(request.Http.PathValue(evsSegmentPathValue))
 	if !ok {
@@ -273,8 +279,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	reseed := self.host.GatesOrClosed().Reseed() && !drop
 	// The recovery client uploads the owner's segments under its admin token before posting the kept history.
 	// Even a retry answered by admission must leave its transfer out of the caller's usage window.
-	returning := reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin) && facts.NetworkId == networkIdOf(request.Principal)
-	if returning {
+	if reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin) && facts.NetworkId == networkIdOf(request.Principal) {
 		excludeReseedTransfer(request.Writer)
 	}
 	switch {
@@ -406,9 +411,9 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			return
 		}
 		// orphan GC leaves a repo that arrives alone (gc_orphans.go's gates), so what its mover put here stays however
-		// long ago, and the mover cannot seal it anew: its statement names this id. Nor can a device that sends a history
-		// back, whose push names no receipt: the re-seed asks seg/ for the segment as it commits (reseed.go)
-		if !arriving && !returning && settings.ExistingMaxAge < request.Now().Sub(info.LastModified) {
+		// long ago, and the mover cannot seal it anew: its statement names this id. A device that re-seeds cannot either
+		reseeding := reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin)
+		if !arriving && !reseeding && self.segmentExistingMaxAge() < request.Now().Sub(info.LastModified) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
 			return
 		}

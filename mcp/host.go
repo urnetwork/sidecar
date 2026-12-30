@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What a tool reads of the network a call acts on, beyond McpNetwork's state, runs and spool (server.go): McpNetwork
 // as tools see it (MCP.md's seam table). Every tool call needs §8's local allow for the session's subject (owner

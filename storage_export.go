@@ -20,6 +20,10 @@
 //	streams   every object is copied a chunk of CopyByteCount at a time, the snapshot is read a page at a time, and the
 //	          list hashed as it is written (owner decision 814). The manifest's repos are held whole, within
 //	          ManifestMaxByteCount
+//	left out  an object that this store's disk doesn't give any more, its header or its bytes, ends no export: it is in neither
+//	          the folder nor the list, the manifest names it, and whoever exports hears what it was and of which repository
+//	          (storage_unreadable.go). One that an earlier run of the same export wrote whole stays in it. The log's own
+//	          objects are needed, and so end the export
 //	log       the snapshot's log is replayed whole before anything is written, as an import will replay it, and held
 //	          to the tip the manifest names: a log caught half written (an adoption's objects landing) has no export,
 //	          and the export run again takes a new snapshot
@@ -28,7 +32,8 @@
 //	limits    StorageExportSettings, which a holder's service carries in its tuning (StorageServiceTuning.Export), and
 //	          the hold's bound in the backend's settings (StorageBackendSettings.ExportHoldMaxCount)
 //
-// A device whose store another holds reads the same snapshot through the holder's store routes (storage_export_remote.go):
+// A device whose store another holds, one of its own from before a move being open or not, reads the same snapshot through
+// the holder's store routes (storage_export_remote.go):
 // an Owner's consented device alone. A hosted store, and an island another device holds, have no export here
 // (ErrStorageExportIncomplete). The log's replayed state is held whole, as the log's sequencer holds it
 // (storage-log-sequencer's TEAM-M2-22).
@@ -119,6 +124,10 @@ type StorageExportResult struct {
 	// The bytes this run wrote, and those the folder already held.
 	WrittenByteCount int64
 	KeptByteCount    int64
+	// What this store's disk didn't give, and isn't in the export; none for an export that has everything.
+	LeftOut []*StorageLeftOut
+	// the keys of LeftOut's objects, in order
+	leftOutKeys []string
 }
 
 // Writes args.Source to args.Folder: see the file header.
@@ -143,7 +152,8 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 		return nil, err
 	}
 	run := &storageExportRun{
-		ctx: ctx, args: args, settings: settings,
+		lacked: newStorageCopyUnreadKeys(nil),
+		ctx:    ctx, args: args, settings: settings,
 		directory: StorageExportDirectoryName(networkId, exportId),
 		progress:  StorageExportProgress{ExportId: exportId},
 		repos:     newStorageExportRepos(settings),
@@ -173,6 +183,8 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 		Repos:         run.repos.sorted(),
 		ObjectsSha256: objectsSha256,
 		ObjectCount:   objectCount,
+		LeftOutKeys:   run.leftOut[:min(len(run.leftOut), storageUnreadNamedMaxCount)],
+		LeftOutCount:  uint64(len(run.leftOut)),
 	}
 	body, err := MarshalStorageExportManifest(manifest)
 	if err != nil {
@@ -200,7 +212,8 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	run.report()
 	return &StorageExportResult{
 		Directory: run.directory, ExportId: exportId, Manifest: manifest,
-		WrittenByteCount: run.progress.WrittenByteCount, KeptByteCount: run.kept,
+		WrittenByteCount: run.progress.WrittenByteCount, KeptByteCount: run.kept, LeftOut: storageLeftOutOf(run.leftOut),
+		leftOutKeys: run.leftOut,
 	}, nil
 }
 
@@ -296,6 +309,9 @@ type storageExportRun struct {
 	kept      int64
 	repos     *storageExportRepos
 	chunk     []byte
+	// the keys of the objects that the source's disk didn't give, in order, and what goes with them
+	leftOut []string
+	lacked  *storageCopyUnreadKeys
 }
 
 // Tells the caller where the export stands.
@@ -318,7 +334,7 @@ func (self *storageExportRun) objects() ([]byte, uint64, error) {
 	for after, more := "", true; more; {
 		var objects []*StorageObject
 		var next string
-		objects, next, more, err = source.List(self.ctx, "", after, self.settings.PageCount)
+		objects, next, more, err = storageListWithUnreadable(self.ctx, source, "", after, self.settings.PageCount)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -326,10 +342,14 @@ func (self *storageExportRun) objects() ([]byte, uint64, error) {
 			if !EvsStoreObjectExportable(object.Key) {
 				continue
 			}
-			if err := list.Add(object); err != nil {
+			has, err := self.object(object)
+			if err != nil {
 				return nil, 0, err
 			}
-			if err := self.object(object); err != nil {
+			if !has {
+				continue
+			}
+			if err := list.Add(object); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -346,28 +366,80 @@ func (self *storageExportRun) objects() ([]byte, uint64, error) {
 }
 
 // One object of the snapshot into the folder, unless the folder has it already; and a repo/ or head/ object into the
-// manifest's repos.
-func (self *storageExportRun) object(object *StorageObject) error {
+// manifest's repos. Whether the export has it: false for one that was left out.
+func (self *storageExportRun) object(object *StorageObject) (bool, error) {
 	name, err := storageExportObjectName(self.directory, object.Key)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if object.Damaged || self.lacked.saysOfLacked(object.Key) {
+		// a store believes that a container holds what pidx/ says of it, so that goes with the container
+		return false, self.leaveOut(name, object, ErrStorageDamaged)
+	}
+	has, err := self.folderHas(name, object)
+	if err != nil {
+		return false, err
+	}
+	if !has {
+		unread, err := self.write(name, object)
+		if unread && storageObjectUnreadable(self.ctx, self.args.Source, object, err) {
+			return false, self.leaveOut(name, object, err)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	err = self.repos.note(self.ctx, self.args.Source, object)
+	if storageObjectUnreadable(self.ctx, self.args.Source, object, err) {
+		// the export has it whole, and it doesn't read again where it came from
+		err = self.repos.note(self.ctx, &storageExportFolderObject{StorageExportObjects: self.args.Source, folder: self.args.Folder, name: name}, object)
+	}
+	if err != nil {
+		return false, err
 	}
 	self.progress.ObjectCount += 1
 	self.progress.ByteCount += object.ByteCount
-	has, err := self.folderHas(name, object)
-	if err != nil {
-		return err
-	}
 	if has {
 		self.kept += object.ByteCount
-	} else if err := self.write(name, object); err != nil {
-		return err
-	}
-	if err := self.repos.note(self.ctx, self.args.Source, object); err != nil {
-		return err
 	}
 	self.report()
+	return true, nil
+}
+
+// Goes on without object, which the source's disk doesn't give: err, where nothing is made of a store without it. An earlier
+// run's file at its name is another object's, and goes.
+func (self *storageExportRun) leaveOut(name string, object *StorageObject, err error) error {
+	if storageObjectNeeded(self.args.Source.NetworkId(), object.Key) {
+		return fmt.Errorf("%w: the log: %w", ErrStorageExportInvalid, err)
+	}
+	if remover, ok := self.args.Folder.(StorageFolderRemover); ok {
+		if file, _, err := self.args.Folder.OpenFile(name); err == nil {
+			file.Close()
+			if err := remover.RemoveFile(name); err != nil {
+				return err
+			}
+		}
+	}
+	self.leftOut = append(self.leftOut, object.Key)
+	self.lacked.lack(object.Key)
+	self.report()
 	return nil
+}
+
+// One object as the export's folder has it.
+type storageExportFolderObject struct {
+	StorageExportObjects
+	folder StorageFolder
+	name   string
+}
+
+// The object's file, held to its bytes' digest.
+func (self *storageExportFolderObject) Open(ctx context.Context, object *StorageObject) (io.ReadCloser, error) {
+	file, _, err := self.folder.OpenFile(self.name)
+	if err != nil {
+		return nil, err
+	}
+	return &storageExportRemoteBody{body: file, object: object, hash: sha256.New()}, nil
 }
 
 // Whether the folder's file at name is object's, by size and SHA-256.
@@ -384,7 +456,9 @@ func (self *storageExportRun) folderHas(name string, object *StorageObject) (boo
 		return false, nil
 	}
 	hash := sha256.New()
-	if _, err := io.CopyBuffer(struct{ io.Writer }{Writer: hash}, struct{ io.Reader }{Reader: io.LimitReader(file, byteCount+1)}, self.chunk); err != nil {
+	if _, err := io.CopyBuffer(struct{ io.Writer }{Writer: hash}, struct{ io.Reader }{Reader: io.LimitReader(file, byteCount+1)}, self.chunk); errors.Is(err, ErrStorageDamaged) {
+		return false, nil
+	} else if err != nil {
 		return false, err
 	}
 	return bytes.Equal(hash.Sum(nil), object.Sha256), nil
@@ -405,30 +479,53 @@ func (self *storageExportWriter) Write(data []byte) (int, error) {
 	return count, err
 }
 
-// Copies object from the snapshot to name, whole or not at all.
-func (self *storageExportRun) write(name string, object *StorageObject) error {
+// A reader that keeps the error that ended it.
+type storageExportBodyReader struct {
+	body io.Reader
+	err  error
+}
+
+// Reads through.
+func (self *storageExportBodyReader) Read(p []byte) (int, error) {
+	count, err := self.body.Read(p)
+	if err != nil && err != io.EOF {
+		self.err = err
+	}
+	return count, err
+}
+
+// Copies object from the snapshot to name, whole or not at all. unread: it was the snapshot that didn't give it, and not the
+// folder that didn't take it.
+func (self *storageExportRun) write(name string, object *StorageObject) (unread bool, err error) {
 	body, err := self.args.Source.Open(self.ctx, object)
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer body.Close()
 	file, err := self.args.Folder.CreateFile(name)
+	if errors.Is(err, ErrStorageExportReadOnly) {
+		// the folder is the store's own objects (storage_copy_back.go), and this one was no object there
+		if _, readErr := io.Copy(io.Discard, body); readErr != nil {
+			return true, readErr
+		}
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer file.Abort()
-	count, err := io.CopyBuffer(&storageExportWriter{Writer: file, progressed: workProgressed(self.ctx)}, struct{ io.Reader }{Reader: body}, self.chunk)
+	reader := &storageExportBodyReader{body: body}
+	count, err := io.CopyBuffer(&storageExportWriter{Writer: file, progressed: workProgressed(self.ctx)}, reader, self.chunk)
 	if err != nil {
-		return err
+		return reader.err != nil, err
 	}
 	if count != object.ByteCount {
-		return fmt.Errorf("%w: %s cut short", ErrStorageDamaged, object.Key)
+		return true, fmt.Errorf("%w: %s cut short", ErrStorageDamaged, storageCopyFamily(object.Key))
 	}
 	if err := file.Commit(); err != nil {
-		return err
+		return false, err
 	}
 	self.progress.WrittenByteCount += count
-	return nil
+	return false, nil
 }
 
 // Ends a pass over the folder once it has gathered its names.
@@ -459,7 +556,8 @@ func (self *storageExportRun) removeStale() error {
 			}
 			if key, ok := storageExportObjectKey(self.directory, name); ok && EvsStoreObjectExportable(key) {
 				object, err := self.args.Source.Stat(self.ctx, key)
-				if err != nil {
+				var unreadable *storageUnreadableError
+				if err != nil && !errors.As(err, &unreadable) {
 					return err
 				}
 				if object != nil {
@@ -876,9 +974,17 @@ func (self *StorageExportSnapshot) Tip() *bridge.AuthPin {
 	return self.tip
 }
 
-// `ur storage export` and the storage screen's export (a plain act: it changes no store): the store this device holds,
-// or on an Owner's consented device the one another holds, into folder, its manifest signed by this device's identity
-// key. See the file header.
+// Whether another device holds the network's store in use. A store may be open here all the same, and is no export of the
+// network's then: the one this device held before a move, whose files are freed since the other device has them, or the one
+// that files still arrive in.
+func (self *Sidecar) storageHeldByAnother() bool {
+	identity, ref := self.currentIdentity(), self.CurrentStore().Ref()
+	return identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
+}
+
+// `ur storage export` and the storage screen's export (a plain act: it changes no store): the network's store in use, this
+// device's own or on an Owner's consented device the one another holds, into folder, its manifest signed by this device's
+// identity key. See the file header.
 func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 	if folder == nil {
 		return nil, errors.New("storage export: a folder is required")
@@ -892,11 +998,15 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	}
 	ctx, release := self.holdOpen(ctx)
 	defer release()
-	if storage := self.storageComponent(); storage != nil {
+	if storage := self.storageComponent(); storage != nil && !self.storageHeldByAnother() {
 		if service := storage.held(); service != nil {
-			return service.Export(ctx, &StorageHeldExportArgs{
+			result, err := service.Export(ctx, &StorageHeldExportArgs{
 				Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,
 			})
+			if err == nil {
+				self.nameStorageLeftOut(result.LeftOut)
+			}
+			return result, err
 		}
 	}
 	snapshot, err := self.remoteExportSnapshot(ctx)
@@ -904,7 +1014,11 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 		return nil, err
 	}
 	defer snapshot.Release()
-	return ExportStorage(ctx, &StorageExportArgs{
+	result, err := ExportStorage(ctx, &StorageExportArgs{
 		Source: snapshot, Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,
 	})
+	if err == nil {
+		self.nameStorageLeftOut(result.LeftOut)
+	}
+	return result, err
 }

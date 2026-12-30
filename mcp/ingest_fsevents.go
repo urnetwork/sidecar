@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.18's v1 filesystem capture (MCP-M6-03; R-MCP-4, D-MCP-5, D-MCP-15): file events narrow a run's scan intervals,
 // so attribution sees smaller windows, and each is recorded as a file_event entry, source observed (RECORD.md's row

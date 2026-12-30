@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An action's stored bytes, as a daemon writes them.
@@ -462,4 +463,30 @@ func TestRecordOrderInPushIsDeterministic(t *testing.T) {
 	if RecordInPushOrder(reversed) {
 		t.Error("a reversed push reads as in order")
 	}
+}
+
+// An approval of request on channel, with the evidence that channel carries.
+func testRecordDecisionBody(request *StoredApprovalRequest, channel protocol.ApprovalChannel) *protocol.ApprovalDecision {
+	requestSha256 := request.Sha256()
+	payloadSha256 := request.Action.PayloadSha256()
+	decision := &protocol.ApprovalDecision{
+		ApprovalId:         request.Request.GetApprovalId(),
+		RequestSha256:      requestSha256[:],
+		PayloadSha256:      payloadSha256[:],
+		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE),
+		Uses:               1,
+		NotAfterMillis:     request.Request.GetNotAfterMillis(),
+		ApproverMemberId:   bytes.Repeat([]byte{0x66}, 16),
+		Channel:            uint32(channel),
+		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
+		AuthPin:            &bridge.AuthPin{Version: 412, Chain: bytes.Repeat([]byte{0x12}, 32)},
+		Version:            1,
+	}
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+		decision.EvidenceSha256 = bytes.Repeat([]byte{0x13}, 32)
+	case ApprovalChannelUnlock:
+		decision.Version = approvalDecisionVersionUnlock
+	}
+	return decision
 }

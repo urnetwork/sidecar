@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Finding and masking chosen values in a harness's own text (DESIGN-COMPUTE §37.13's there row; D-SCRUB-8), in memory:
 // scrub_store_file.go reads and writes the files.

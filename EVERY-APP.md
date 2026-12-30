@@ -18,7 +18,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | start-pro | The same with Pro | A1 T68 | START-1 | SetUp SidecarShell |  |  | StartOnPro |
 | buy-pro | Choose Pro in the app and pay for it | A6 | PAY-6 | ProFeatures PlanChange CryptoInvoice TrialQuestion |  |  | BuysPro RenewsAndEndsPro |
 | words | See the 12 recovery words and write them down |  | START-1 START-5 | SetUp |  | recovery_code | StartOnPro MakesANewRecoveryCode |
-| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 HOME-12 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro AsksForTheAccountOnceAStart |
+| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 HOME-12 | SetUp SidecarShell DeviceClock |  |  | StartOnCommunity StartOnPro AsksForTheAccountOnceAStart |
 | unlock | Open the app again with the device's own unlock |  | HOME-12 SITE-11 | Waiting |  |  | UnlocksAfterAWhile UnlocksAtItsStart |
 | who-reads | Be told once, plainly, who can read what leaves the device, and agree or not | T86 T12 T22 S3 T59 | SAFE-2 | Disclosures RunPrivacy |  | disclosures | KeepsADisclosure ReadsWhoReadsAlong |
 
@@ -34,7 +34,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | words-back | Lose the only device, and come back with the 12 words alone |  | START-5 | SetUp Waiting |  |  | ComesBackWithTheWords |
 | words-new | Make a new recovery code |  | START-5 | SetUp |  | recovery_code | MakesANewCode MakesANewRecoveryCode |
 | keys-lost | Get going again on a device that lost its keys and is still signed in |  | START-5 | LostKeys |  |  | OpensLostKeysWithTheWords StartsNewAfterLostKeys |
-| export | Export the network's storage to a folder or disk | ST5 | HOME-6 | Storage StorageRestore |  | storage | RestoresFromAnExport |
+| export | Export the network's storage to a folder or disk | ST5 | HOME-6 HOME-13 | Storage StorageRestore SignedOutStorage |  | storage | RestoresFromAnExport |
 | takeout | Take everything out, as files that open without us, also after a plan has ended (decisions 1497, 1500 to 1502) | ST21 |  | Takeout |  | storage | TakesEverythingOut TakesEverythingOutAfterThePlanEnded |
 | restore | Bring an export back, also when it stopped halfway | ST16 | HOME-6 | StorageRestore |  | storage | RestoresFromAnExport RestoresWithAnotherAttemptOpen |
 | sign-out | Sign out, and in again; also on the only device and on one that holds the storage |  | START-7 | SignOut Kept KeptStorage TakeBack |  | account | SignsOutAndInAgain SignsTheOnlyDeviceOut SignsOutWithItsOwnStorage |
@@ -101,7 +101,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | search-engine | Choose who searches the web, Brave or Parallel, once a person has read and taken its terms (decisions 1484 and 1498) | T49 T12 | TOOL-1 | ModelSettings Compute SidecarCompute |  | models | ChoosesASearchEngine TakesTheTermsOfASearch SearchesNothingWhereTheChosenCompanysTierIsOff |
 | bot-secret | Give a value that no agent sees | T42 | HUMAN-1 | HumanInput SidecarHumanInput |  |  | GivesAValueNoAgentSees |
 | bot-redact | Take a secret out of all history, or keep it as it is | T38 T39 T40 | SCRUB-3 SCRUB-4 | Privacy SidecarPrivacy |  | privacy | RedactsAToken KeepsAToken RedactsWords |
-| secret-saved | Keep a value saved by its name for one destination, and erase it | T41 |  | Privacy SidecarPrivacy |  | privacy | SavesAValueByNameAndErasesIt |
+| secret-saved | Keep a value saved by its name for one destination, and erase it | T41 |  | Privacy SidecarPrivacy SecretSave |  | privacy | SavesAValueByNameAndErasesIt |
 | bot-review | See a result checked, and a review that didn't pass | T29 T69 T70 T71 | BOT-10 | Deliveries Reviewer AgentReviewer ProgramReviewer | 31 |  | HasADeliveryReviewed TriesAReviewedDeliveryAgain DecidesAHeldDelivery |
 | bot-memory | See, erase and switch off what the bot remembers | T30 | BOT-12 | Memory |  | memory | KeepsMemoryOff |
 | bot-attached | Run in a harness of one's own computer, answer what it asks (our code proved with a stand-in list; a released app offers it only after the live check) | T2 T19 T20 T21 T22 | BOT-5 BOT-6 | Harnesses AttachedRuns |  |  | AnswersItsOwnHarness SeesAnAgentOnAnotherComputer SendsATaskWithNoSessionOpen |
@@ -130,7 +130,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | plan-change | Change the compute plan from the next month on, and take that back | T63 T64 | PAY-6 | ComputePlans SidecarComputePlans |  |  | ChangesThePlanFromTheNextMonth TakesThePlansChangeBack |
 | paygo | Turn pay as you go on and off; the App Store's and Google Play's app can only turn it off, and leads nobody to a payment elsewhere (decision 1478) | T7 | PAY-1 | ComputePlans Compute |  | compute_balance | TurnsPayAsYouGoOnAndOff |
 | pay-sign-in | Sign in to the account before a payment on a network that keeps its files itself, and be told why; without it nothing is bought | T7 T64 | PAY-1 PAY-6 | ComputePlans |  |  | SignsInToTheAccountBeforeAPayment |
-| compute-limit | Set a spending limit, and say yes or no to more | T7 T3 | PAY-4 | Compute | 21 |  | RaisesASpendingLimit |
+| compute-limit | Set a spending limit, and say yes or no to more | T7 T3 | PAY-4 | Compute | 21 |  | RaisesASpendingLimit IsToldWhereItsBudgetIsSet |
 
 ## Work: files, Git, programs, computers
 
@@ -146,7 +146,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | git-serve | Mount a repository on one's server, where any git clones and pushes | T83 | STORE-1 |  |  |  | ServesARepositoryToAnyGit |
 | program-make | Keep a run as a program, run it, see it run, stop it | T13 T14 D4 T15 T17 | PROG-3 | Programs Program ProgramNotices |  |  | SchedulesAProgram TakesOverAProgram ReadsWhyAProgramDoesNotStart |
 | program-schedule | Run a program at its times | T18 | PROG-2 | ProgramSchedule StandingApprovals | 29 | lasting_approvals | SchedulesAProgram |
-| program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgram |
+| program-share | Share or export a program; the person's own computer answers the link, a Mac alone too (1423) | T15 T16 | PROG-1 | ProgramShare ProgramExport | 28 |  | SharesAProgramOnOwnStorage SharesAProgramOnCompute |
 | program-import | Take a program over from a file or link | T17 | PROG-1 | ProgramImport |  |  | TakesOverAProgram |
 | template | Install a template, see its checks and its report, take an update | T50 T51 T52 T53 | TMPL-1 TMPL-2 | Templates TemplateChecks TemplateReport TemplateReviewer TemplateDrafts TemplateUpdate |  |  | InstallsATemplate UpdatesATemplate LetsAModelDraft |
 | skill-open | Open and read the skills that come with the app | T54 T55 | IMP-1 | Skills SkillGet SkillFile |  |  | OpensASkill |
@@ -156,7 +156,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | cloud-own | Make a computer in one's own Google Cloud or AWS | CL1 CL2 CL3 CL4 CL5 CL6 CL7 CL8 CL9 CL10 | ENC-5 ENC-6 | CloudSetup CloudMachines CloudUnfinished CloudSignIn |  |  | OwnCloudAtGoogle OwnCloudAtAws |
 | service | Connect an account once (Google and others), and let an agent use it (our code proved with a made-up service; a released app connects none until a signed policy names one) |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce AnswersAnAgentWhoAsksForAService |
 | assistants | Let an assistant outside URnetwork into what one allows it, by one's yes, at a computer or a cloud computer; remove it, and turn it off (decision 1613) |  |  | Assistants | 35 | assistants | LetsAnAssistantIn TurnsAssistantsOff LetsAnAssistantInOnACloudComputer |
-| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALink LetsTheCheckApprove |
+| auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALinkOnOwnStorage TakesBackALinkOnCompute LetsTheCheckApprove |
 
 ## Network, Bridge and storage
 

@@ -455,7 +455,7 @@ func (self *harnessReturnHost) Foreground() bool {
 		}
 		return true
 	case 2, 3:
-		// the report's own looks: whether the app is back, and whether the agent may go on
+		// the report's own look, and its look for the agent, whose model may not run then
 		return true
 	}
 	return self.harnessTestHost.Foreground()

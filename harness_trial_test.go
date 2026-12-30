@@ -307,6 +307,27 @@ func TestHarnessTrialAsksABusyModelAgain(t *testing.T) {
 	}
 }
 
+// A selection that changed before the call was sent is built again once, as in a person's run, and a refusal that stays ends
+// the trial at its first call.
+func TestHarnessTrialBuildsAChangedSelectionAgain(t *testing.T) {
+	changed := &InferError{Code: InferErrorModelRefused, Reason: inferRefusedRuleSelectionChanged, Model: harnessTestModel, Message: "changed"}
+	for _, row := range []struct {
+		first *InferError
+		end   HarnessTrialEnd
+		made  int
+	}{
+		{first: changed, end: HarnessTrialDone, made: 2},
+		{first: &InferError{Code: InferErrorModelRefused, Reason: InferRefusedRulePolicy, Model: harnessTestModel, Message: "not covered"}, end: HarnessTrialModel, made: 1},
+	} {
+		models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}
+		models.script(&harnessScriptedCall{refuse: row.first}, harnessTextCall("Done."))
+		result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)
+		if made := models.made(); result.End != row.end || len(made) != row.made {
+			t.Fatalf("after %s: %d calls, %+v", row.first.Reason, len(made), result)
+		}
+	}
+}
+
 // The turns and the time end a trial as a failed task, with what it used.
 func TestHarnessTrialEnds(t *testing.T) {
 	models := &testTrialModels{harnessScriptedRouter: newHarnessScriptedRouter(t)}

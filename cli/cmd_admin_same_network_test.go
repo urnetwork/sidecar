@@ -270,19 +270,20 @@ func TestALoginIntoANetworkTakesNoOthersSignIn(t *testing.T) {
 	lost := urNetworkStatus{NetworkId: sidecar.NewId(), Name: "k7q2m9", SidecarId: &oldId, State: string(sidecar.SidecarStateUnenrolled), Reason: string(sidecar.SidecarReasonKeystoreLost)}
 	online := urNetworkStatus{NetworkId: sidecar.NewId(), Name: "m4x8p3", SidecarId: &oldId, State: string(sidecar.SidecarStateOnline)}
 	startsOver := []string{"start over " + lost.NetworkId.String(), "enroll " + lost.NetworkId.String()}
-	// a login without the 12 words then reads which code counts, to offer them (DESIGN.md 5.6, 10.8)
-	const offers = "recovery anchor "
+	// a login without the 12 words asks at its end whether the network has any, and offers them where it has none
+	offers := append(slices.Clone(startsOver), "recovery anchor "+lost.NetworkId.String())
+	onlineOffers := []string{"enroll " + online.Name, "recovery anchor " + online.Name}
 	for _, one := range []struct {
 		args    []string
 		network urNetworkStatus
 		answers []string
 		want    []string
 	}{
-		{[]string{"login"}, lost, []string{"y"}, append(slices.Clone(startsOver), offers+lost.NetworkId.String())},
-		{[]string{"login", "--device"}, lost, []string{"y"}, append(slices.Clone(startsOver), offers+lost.NetworkId.String())},
+		{[]string{"login"}, lost, []string{"y"}, offers},
+		{[]string{"login", "--device"}, lost, []string{"y"}, offers},
 		{[]string{"login", "--recover"}, lost, []string{"y", testUrRecoveryWords(t)}, append(slices.Clone(startsOver), "recover "+lost.NetworkId.String())},
-		{[]string{"login", "--network=" + online.Name}, online, nil, []string{"enroll " + online.Name, offers + online.Name}},
-		{[]string{"login", "--network=" + online.Name, "--device"}, online, nil, []string{"enroll " + online.Name, offers + online.Name}},
+		{[]string{"login", "--network=" + online.Name}, online, nil, onlineOffers},
+		{[]string{"login", "--network=" + online.Name, "--device"}, online, nil, onlineOffers},
 	} {
 		line := strings.Join(one.args, " ")
 		other := sidecar.NewId()

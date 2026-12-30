@@ -49,6 +49,22 @@ func (self *testMemberVaultWorld) takeUp(name string) *sidecar.Sidecar {
 	return running
 }
 
+// Makes a device's client the child of its app's sign-in, as every app's is, before its replica opens: in a network of
+// apps its Owner's app folds the log (MemberReplica.ConfirmedAclConfigRef), and a device that is no app's doesn't.
+func (self *testMemberVaultWorld) asApp(name string) {
+	self.t.Helper()
+	instance := self.instances[name].Instance()
+	records := instance.Networks()
+	if len(records) != 1 {
+		self.t.Fatalf("%s is of %d networks", name, len(records))
+	}
+	record := records[0]
+	record.Child, record.ParentClientId = true, sidecar.NewId()
+	if err := instance.RecordNetwork(record); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // Waits until running's vault is on a key newer than after; its number.
 func (self *testMemberVaultWorld) awaitGeneration(running *sidecar.Sidecar, vaultId sidecar.Id, after uint64) uint64 {
 	self.t.Helper()
@@ -94,7 +110,9 @@ func TestALonePhoneBackAfterAMonthOpensEverything(t *testing.T) {
 // no longer hold what the phone read last. The phone comes back while that device is off: it opens what it had, and once
 // the other device is on again it opens what was written meanwhile too.
 func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
-	world, laptop := newTestMemberVaultWorld(t)
+	world, laptop := newTestMemberVaultNetwork(t)
+	world.asApp("first")
+	world.open(laptop)
 	vaultId := world.awaitVault(laptop)
 	phone := world.join("phone", laptop, 0)
 	world.awaitVault(laptop, phone)
@@ -103,29 +121,17 @@ func TestAPhoneBackAfterAMonthOpensWhatTheLaptopWroteMeanwhile(t *testing.T) {
 	world.awaitChat(phone, before.RunId, "the delivery comes on Tuesday")
 	generation := world.awaitGeneration(laptop, vaultId, 0)
 
-	// the member's computer, where they save the network's config: ur daemon runs no config writer of its own, and only what
-	// a person saves there folds the log (§8.8)
-	computer := world.admit("computer", laptop, 0)
-	world.follow(computer)
-
 	readTo := phone.ConfigFollower().VerifiedState().Pin().GetVersion()
 	world.putAway("phone")
 	for day := 0; day < testVaultMonthDays; day += 5 {
 		// what goes on in the network, so that its log is folded: each base stands on the ones before it
 		world.admit(fmt.Sprintf("other %d", day), laptop, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
-		world.during("the network's log is folded", func() error {
-			_, err := computer.ConfigFollower().Client().ConfirmedWriter().PublishBase(world.ctx, true)
-			return err
-		})
 		world.passDays(5)
 	}
 	world.awaitGeneration(laptop, vaultId, generation)
 	if point := laptop.ConfigFollower().VerifiedState().RetentionPoint(); point <= readTo {
 		t.Fatalf("the log is kept from entry %d on, and the phone read to %d: this tests nothing", point, readTo)
 	}
-	// off from here on, so that the laptop alone has what the phone needs
-	world.instances["computer"].Close()
-	delete(world.instances, "computer")
 	meanwhile := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	refs := world.vaultRefCount(laptop, vaultId)
 	world.say(laptop, meanwhile, "0000000b", "", "it came on Thursday")

@@ -30,7 +30,9 @@ func (self *Sidecar) filePrefixRules(ctx context.Context, client *EvsClient, req
 	filer := NewAclPrefixRulesFiler(&AclPrefixRulesFilerArgs{
 		Sidecar: self,
 		Config:  config,
-		RepoKey: client.args.Gkm.CurrentRepoKey,
+		RepoKey: func(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+			return gkmRulesKey(ctx, client.args.Gkm, repoId)
+		},
 		Sets: func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error) {
 			return judge.setsOf(ctx, repoId, state)
 		},

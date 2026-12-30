@@ -359,9 +359,9 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 		moveIndex: index,
 	}
 	entry := &protocol.EvsIndexEntry{Names: &protocol.EvsNameTable{Names: []*protocol.EvsName{
-		{Token: token("x").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("x sealed for p2")},
-		{Token: token("y").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("y sealed for p1"), Epoch: 1},
-		{Token: token("z").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("z sealed for p2")},
+		{Token: token("x").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("x sealed for p2"), Generation: 3},
+		{Token: token("y").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("y sealed for p1"), Epoch: 1, Generation: 2},
+		{Token: token("z").Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: []byte("z sealed for p2"), Generation: 3},
 	}}, NamesThrough: 3}
 	translated, err := run.translated(directory, entry, 2, carryEvsIndexEntry)
 	if err != nil {
@@ -371,13 +371,14 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 	for _, row := range translated.GetNames().GetNames() {
 		rows[string(row.GetSealedName())] = row
 	}
-	if row := rows["x sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childX.Last().Bytes()) {
+	// the map's names are sealed under the epoch's own generation, and a row that it missed keeps the number that it has
+	if row := rows["x sealed for p3"]; row == nil || row.GetEpoch() != 0 || row.GetGeneration() != 0 || !bytes.Equal(row.GetToken(), childX.Last().Bytes()) {
 		t.Errorf("x %v", row)
 	}
-	if row := rows["y sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childY.Last().Bytes()) {
+	if row := rows["y sealed for p3"]; row == nil || row.GetEpoch() != 0 || row.GetGeneration() != 0 || !bytes.Equal(row.GetToken(), childY.Last().Bytes()) {
 		t.Errorf("y %v", row)
 	}
-	if row := rows["z sealed for p2"]; row == nil || row.GetEpoch() != 2 {
+	if row := rows["z sealed for p2"]; row == nil || row.GetEpoch() != 2 || row.GetGeneration() != 3 {
 		t.Errorf("z %v", row)
 	}
 	if run.result.MissedCount != 1 || entry.GetNames().GetNames()[0].GetEpoch() != 0 {

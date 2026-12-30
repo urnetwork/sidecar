@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/sidecar/sidecartest/caseexample"
 )
 
 // Reads every effect of one kind that landed, each by its key, one landed twice twice.
@@ -591,6 +593,8 @@ type caseSaying struct {
 // What every device of the person shows, held to what happened (check 6). Safe for concurrent use.
 type CaseScreens struct {
 	log *CaseLog
+	// hears what was shown and what is asked of it, in order
+	steps *caseexample.Recorder
 
 	stateLock sync.Mutex
 	devices   []string
@@ -601,8 +605,8 @@ type CaseScreens struct {
 	readers  map[string]map[string]func(ctx context.Context) (string, error)
 }
 
-func newCaseScreens(log *CaseLog) *CaseScreens {
-	return &CaseScreens{log: log, readers: map[string]map[string]func(ctx context.Context) (string, error){}}
+func newCaseScreens(log *CaseLog, steps *caseexample.Recorder) *CaseScreens {
+	return &CaseScreens{log: log, steps: steps, readers: map[string]map[string]func(ctx context.Context) (string, error){}}
 }
 
 func (self *CaseScreens) addDeviceWithLock(device string) {
@@ -638,6 +642,7 @@ func (self *CaseScreens) Showed(device string, what string, text string) {
 		self.showns = append(self.showns, &caseShown{device: device, what: what, text: text})
 	}()
 	self.log.Add(device, "showed "+what, fmt.Sprintf("%d bytes", len(text)), nil)
+	self.steps.Shown(device, what, text)
 }
 
 // device must say every part of parts in what it shows as what: in what it Showed, or in what Reads gives at the close.
@@ -649,6 +654,7 @@ func (self *CaseScreens) Says(device string, what string, parts ...string) {
 		self.sayings = append(self.sayings, &caseSaying{device: device, what: what, parts: parts})
 	}()
 	self.log.Add(device, "says "+what, fmt.Sprintf("%d parts", len(parts)), nil)
+	self.steps.Says(device, what, parts)
 }
 
 // device refused something: what it shows must name the cause and the next step.
@@ -709,6 +715,7 @@ func (self *CaseScreens) read(ctx context.Context) (*CaseReading, error) {
 				defer self.stateLock.Unlock()
 				self.showns = append(self.showns, &caseShown{device: device, what: what, text: text})
 			}()
+			self.steps.Shown(device, what, text)
 			// the close's own reading stands for what the device shows now
 			texts[device+"\x00"+what] = []string{text}
 		}

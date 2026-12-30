@@ -624,7 +624,7 @@ func (self *MailReceiver) followDecisions() {
 	}
 }
 
-// Stops following the decisions of approvals.
+// Stops following approval decisions.
 func (self *MailReceiver) unfollowDecisions() {
 	if self.forgetDecisions != nil {
 		self.forgetDecisions()
@@ -647,6 +647,16 @@ func (self *MailReceiver) decidedByPerson(pending *ApprovalPendingError) bool {
 		return true
 	}
 	return false
+}
+
+// Nobody is asked any longer for what a person has decided, while the listen that follows the decision is on its way.
+func (self *MailReceiver) forgetApproval() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.approvalId = nil
+	}()
+	self.tellChanged()
 }
 
 // The listen itself, asking the end this receiver keeps for its grant (mail_receiver_ask.go), and whether a person's no
@@ -730,7 +740,9 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 				waits = false
 			case <-self.decisionWake:
 				// each change wakes once, so a decision that lets nothing through is asked again at the interval
-				waits = !self.decidedByPerson(pending)
+				if waits = !self.decidedByPerson(pending); !waits {
+					self.forgetApproval()
+				}
 			}
 		}
 		// select takes either of two ready cases at random: a retry's timer taken as ctx ended reads as the end

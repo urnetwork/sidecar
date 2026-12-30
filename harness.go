@@ -68,9 +68,11 @@ type HarnessAgentRegistration struct {
 	AgentId      Id
 	RunId        Id
 	// The name asked for; empty to take the harness config's default or one from the task.
-	Name    string
-	Model   string
-	Profile HarnessProfile
+	Name string
+	// The task's words where no name was asked for (HarnessAgentSpec.FirstWords).
+	firstWords string
+	Model      string
+	Profile    HarnessProfile
 	// The launching agent, for a sub-agent.
 	Parent *Id
 	// Set by the Agents skill after it holds the signed registration.

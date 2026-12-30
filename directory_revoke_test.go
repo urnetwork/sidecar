@@ -140,6 +140,9 @@ func TestDirectoryRevokeHidesAtOnceAndWaitsForARunner(t *testing.T) {
 	if marker := testRepoItemShown(t, early, repoId); marker == nil || marker.Display != sidecar.DirectoryItemPrivate || marker.Announcement.GetWhat().GetTitle() != "" {
 		t.Fatalf("the marker before the request's push: %v", marker)
 	}
+	if version := world.cardFileVersion(sidecar.DirectoryRepoPath(repoId)); version != 2 {
+		t.Fatalf("the repo's file stands at version %d", version)
+	}
 	owner.flush(t)
 
 	// the request alone is an entry of the owner's stream: neither the item nor its marker is

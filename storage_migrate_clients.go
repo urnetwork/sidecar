@@ -231,7 +231,8 @@ func (self *Sidecar) openStorageMergeSource(ctx context.Context, ref StorageStor
 	if !inProcess {
 		return nil, fmt.Errorf("%w: a store is merged by the device that holds it open", ErrStorageStoreUnreachable)
 	}
-	peer := own.peer.clone()
+	_, caller := own.current()
+	peer := caller.clone()
 	peer.mover = true
 	return self.openStorageMigrationHandle(ctx, ref, false, NewStorageInProcessStoreHandle(handle.Ref(), own.service, peer), self.GkmHeldKey, nil, false)
 }

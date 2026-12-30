@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Copilot CLI's hook payloads, version 1, written from the design alone (§16.7's table, QD-1592) and the lane's reading
 // of its names (QD-1824, as QD-1784 and QD-1789 read Gemini CLI's and Antigravity's): ~/.copilot/hooks/ur.json, a file

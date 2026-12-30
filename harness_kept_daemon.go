@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's methods for what it keeps of sessions whose work isn't saved (harness_kept.go), for ur and the desktop
 // apps. All are the person's alone: a process under a harness is refused, since a folder's name and what is in it are of

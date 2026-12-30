@@ -3183,6 +3183,12 @@ func (self *RecordReader) erasureStands(logId Id, entry *RecordReadEntry) bool {
 	return recordErasureStands(self.authNow(), logId, entry)
 }
 
+// Whether an erasure entry erases what it names in this log, and is no entry that hides it alone: its writer's right was
+// judged, the entry stands, and its writer was not removed as compromised (record_hidden.go).
+func (self *RecordReader) erasureErases(logId Id, entry *RecordReadEntry) bool {
+	return entry.Right == RecordEntryRightJudged && self.erasureStands(logId, entry) && !self.erasureHides(entry)
+}
+
 // An erasure entry's named entries: erased here, and refused by an ingester (section 5.4's erased step). A merged
 // erasure entry, whose right its source's log judged (the file header's merge row), erases only the entries merged
 // from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log. One of a

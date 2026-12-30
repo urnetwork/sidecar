@@ -48,6 +48,12 @@ key_sources:
   - searchsigner/*/*.go
 
 roots:
+  BridgeShareStatement: "api admits a share's connections by it where a network's own devices hold its log (§8.10, §8.11; owner decision 1593)"
+  MemberAct: "api decodes it from the body of the request that it proves (§7.10)"
+  RoleFollow: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
+  RoleLeave: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
+  EvsMoveProofRequest: "evs decodes it on a source that is moving (POST .../move/proof)"
+  EvsMoveProofReply: "evs answers a move's proof with it"
   # protocol/envelope.proto
   Envelope: "peer RPC runs with edges too, and an edge's streams ride it (§6.6, §6.7)"
   Error: "an RPC's error from an edge, an Envelope's body (§6.5)"
@@ -271,13 +277,13 @@ sealed_messages:
   EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
   EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
   EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
-  EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
-  EnclaveStoreHead: "inside EnclaveStoreLookResult and EnclaveStoreReopen: how far a device has read one ref of a repository"
-  EnclaveStoreLook: "ENCLAVE_STORE_LOOK, peer to peer over a Required overlay session between the device that made B and the incarnation that reopens a store, or between two devices of the network, so only sizes and timing show (owner decision 1620)"
+  EnclaveStoreLook: "ENCLAVE_STORE_LOOK, peer to peer over a Required overlay session between a person's device and an enclave, or another device of the network, so only sizes and timing show (owner decision 1620)"
   EnclaveStoreLookResult: "ENCLAVE_STORE_LOOK_RESULT, as EnclaveStoreLook"
-  EnclaveStoreReopen: "the body of a Signed inside EnclaveStoreOpen, which only the incarnation that opens the disk verifies (owner decision 1620)"
+  EnclaveStoreHead: "carried by EnclaveStoreLookResult and EnclaveStoreReopen"
   EnclaveStoreOpen: "ENCLAVE_STORE_OPEN, as EnclaveStoreLook, from the device that made B alone"
   EnclaveStoreOpenResult: "ENCLAVE_STORE_OPEN_RESULT, as EnclaveStoreOpen"
+  EnclaveStoreReopen: "the Signed payload in EnclaveStoreOpen.signed_reopen, which goes nowhere else"
+  EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"
@@ -471,6 +477,7 @@ fields:
   EvsName.kind: evs-11
   EvsName.sealed_name: evs-11
   EvsName.epoch: evs-11
+  EvsName.generation: evs-11
   EvsLocator.kind: evs-11
   EvsLocator.id: evs-11
   EvsLocator.offset: evs-11

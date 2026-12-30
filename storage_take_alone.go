@@ -1,7 +1,9 @@
 //go:build !sidecar_http && !ios_extension
 
 // Two copies of one storage don't both take the lost holder's place, though two Owners press at the same moment, each on
-// another copy: it would leave the network two storages, each with a log that names its own device.
+// another copy: it would leave the network two storages, each with a log that names its own device. Our servers take one of them
+// before either yes goes to its copy's device (storage_take_ready.go). The devices look at each other all the same, since
+// who went first isn't known there where our servers' own data was brought back from an older day:
 //
 //	served   a device that lists the network's log, serves it and is named by it has taken it over already. The asking device
 //	         looks before its person signs, and the copy's device before its log takes anything
@@ -14,8 +16,8 @@
 //	         goes first however far each is. One with the larger id that is past this second question can't be there: it was past
 //	         the first one before this device's yes came, so the first question met it
 //
-// A device that answers neither the listing nor the question can't be heard of: of two copies that don't reach each other, each
-// with an Owner beside it, both take over, as nothing between them could say so.
+// A device that lists the log and doesn't answer may have taken it over: the copy waits until it does. One that answers neither
+// the listing nor the question can't be heard of, which is what our servers' order is for.
 
 package sidecar
 
@@ -27,17 +29,18 @@ import (
 )
 
 // The devices but sidecarId that list the log of inUse, serve it and are named by it, one after another until visit answers
-// false. The holder of inUse is none of them.
+// false, and those before it that list it and weren't read. The holder of inUse is none of them.
 func (self *Sidecar) visitStoresTakenOver(
 	ctx context.Context, networkId Id, sidecarId Id, inUse StorageStoreRef, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings,
 	visit func(holderId Id, verified *storageJoinVerified) bool,
-) error {
+) (unreadIds []Id, err error) {
 	readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 	defer cancel()
-	listing, err := self.storageJoinListed(readCtx, networkId, sidecarId)
-	if err != nil || listing == nil {
-		return err
+	listing, release, err := self.storageJoinListedApart(readCtx, networkId, sidecarId)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	for holderId, listed := range listing.entries {
 		if holderId == *inUse.HolderId || holderId == sidecarId || !bytes.Equal(listed.genesis[:], inUse.GenesisSha256) {
 			continue
@@ -51,35 +54,35 @@ func (self *Sidecar) visitStoresTakenOver(
 			if ctx.Err() == nil {
 				self.log.Infof("[storage]a device that serves the network's storage in a silent one's place was not read: %s", err)
 			}
+			unreadIds = append(unreadIds, holderId)
 			continue
 		}
 		if indexer, named := verified.state.StoreIndexer(); !named || indexer.SidecarId != holderId {
 			continue
 		}
 		if !visit(holderId, verified) {
-			return nil
+			return unreadIds, nil
 		}
 	}
-	return nil
+	return unreadIds, nil
 }
 
-// Whether another device than its holder serves the network's storage in use, inUse, by now.
-func (self *Sidecar) storageTakenOverBy(ctx context.Context, inUse StorageStoreRef) (bool, error) {
+// The device other than its holder that serves the network's storage in use, inUse, by now, nil for none, and those that may.
+func (self *Sidecar) storageTakenOverBy(ctx context.Context, inUse StorageStoreRef) (takenBy *Id, unreadIds []Id, err error) {
 	identity, networkId := self.currentIdentity(), self.enrolledNetworkId()
 	if identity == nil || networkId == nil {
-		return false, ErrSidecarNoIdentity
+		return nil, nil, ErrSidecarNoIdentity
 	}
 	settings, device := self.storageJoinSettings()
-	taken := false
-	err := self.visitStoresTakenOver(ctx, *networkId, identity.SidecarId, inUse, settings, device, func(Id, *storageJoinVerified) bool {
-		taken = true
+	unreadIds, err = self.visitStoresTakenOver(ctx, *networkId, identity.SidecarId, inUse, settings, device, func(holderId Id, _ *storageJoinVerified) bool {
+		takenBy = &holderId
 		return false
 	})
-	return taken, err
+	return takenBy, unreadIds, err
 }
 
 // Refuses take where another copy took the same log over, or is to do it before this one. again is the second question. Any
-// other error is no answer yet.
+// other error is no answer yet, as errStorageTakeNoAnswer is.
 func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTake, again bool) error {
 	inUse, network := self.storageCopiesOf()
 	identity := self.currentIdentity()
@@ -93,15 +96,11 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 		// this device went over to another one since
 		return errStorageTakenAlready
 	}
-	taken, err := self.storageTakenOverBy(ctx, inUse)
-	if err != nil {
+	if err := self.checkStorageListed(ctx, state, inUse); err != nil {
 		return err
 	}
-	if taken {
-		return errStorageTakenAlready
-	}
 	designated := self.storageTakeRivals(state, inUse)
-	group, firstLock, first := sync.WaitGroup{}, sync.Mutex{}, false
+	group, firstLock, first, taken := sync.WaitGroup{}, sync.Mutex{}, false, error(nil)
 	turns := make(chan struct{}, storageCopyAskCount)
 	for _, sidecarId := range slices.DeleteFunc(designated, func(sidecarId Id) bool { return sidecarId == identity.SidecarId }) {
 		group.Add(1)
@@ -110,10 +109,15 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 			turns <- struct{}{}
 			defer func() { <-turns }()
 			answer, err := self.askStorageCopy(ctx, sidecarId, &storageCopyAsk{Ask: storageCopyAskPart})
-			if err != nil || answer.TakeOverId == nil || !bytes.Equal(answer.GenesisSha256, take.Ask.GenesisSha256) {
+			if err != nil || !bytes.Equal(answer.GenesisSha256, take.Ask.GenesisSha256) {
 				return
 			}
-			if answer.TakeOverAlone && !again || answer.TakeOverId.Cmp(take.Ask.TakeOverId) < 0 {
+			if refusal := self.storageWhereRefusal(state, inUse, sidecarId, answer); refusal != nil {
+				firstLock.Lock()
+				defer firstLock.Unlock()
+				taken = refusal
+			}
+			if answer.TakeOverId != nil && (answer.TakeOverAlone && !again || answer.TakeOverId.Cmp(take.Ask.TakeOverId) < 0) {
 				firstLock.Lock()
 				defer firstLock.Unlock()
 				first = true
@@ -121,6 +125,9 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 		}()
 	}
 	group.Wait()
+	if taken != nil {
+		return taken
+	}
 	if first {
 		// that one may be refused too, so nobody is told that it took over
 		return errStorageTakeSecond

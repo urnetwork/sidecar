@@ -815,3 +815,83 @@ func TestAWriterBindsAMemberJoinedSinceTheFold(t *testing.T) {
 		t.Errorf("the base at %d holds the scope %+v, %t", pin.GetVersion(), scope, found)
 	}
 }
+
+// Whoever may push a head writes its folds too. One whose fold holds a record that isn't the log's gets no base, since every
+// reader would stop at it: the next writer puts the log's folds in their place, keeps what else was pushed, and its base lands.
+func TestAWriterNamesNoHeadWhoseFoldIsNotTheLogs(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	joined, err := world.admitMember("a member the fold misstates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := world.client()
+	world.caughtUp(client)
+	projection, err := world.reader().ReadConfigProjection(world.ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []sidecar.ConfigFoldRecord{}
+	for _, entryBytes := range projection.Entries {
+		entry, signed := &bridge.AuthEntry{}, &bridge.Signed{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(entry.GetBody(), signed); err != nil {
+			t.Fatal(err)
+		}
+		purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType(signed.GetType()))
+		id := bridge.SignedBytesSha256(purpose, bridge.SignedType(signed.GetType()), signed.GetBody())
+		records = append(records, sidecar.ConfigFoldRecord{Id: id[:], N: entry.GetN(), TimeMs: entry.GetTimeMs(), Kind: entry.GetKind(), Body: entry.GetBody()})
+	}
+	if uint64(len(records)) != joined.GetVersion() {
+		t.Fatalf("%d entries up to %d", len(records), joined.GetVersion())
+	}
+	records[len(records)-1].TimeMs += 1
+
+	store := world.heads.For(world.owner.sidecarId, world.owner.key)
+	head, version, _, err := store.CurrentConfigHead(world.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := []byte("{\"grants\": []}")
+	if head, err = head.WithFile(sidecar.ConfigHeadPolicyPath, policy); err != nil {
+		t.Fatal(err)
+	}
+	if head, err = head.WithFold(records, joined.GetVersion()); err != nil {
+		t.Fatal(err)
+	}
+	push, err := store.PrepareConfigHead(world.ctx, head, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CommitConfigHead(world.ctx, push); err != nil {
+		t.Fatal(err)
+	}
+
+	writer := world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	pin, err := writer.PublishBase(world.ctx, true)
+	if err != nil {
+		t.Fatalf("a base after a fold that isn't the log's: %v", err)
+	}
+	base := client.State().Base()
+	if fork := client.Fork(); fork != nil || base.GetVersion() != pin.GetVersion() || base.GetConfigVersion() != push.Version+1 || base.GetFoldedThrough() != joined.GetVersion() {
+		t.Fatalf("the base %v, the reader's stop %v", base, fork)
+	}
+	if head, _, _, err = store.CurrentConfigHead(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := head.File(sidecar.ConfigHeadPolicyPath); string(got) != string(policy) {
+		t.Errorf("the policy pushed with the fold is %q", got)
+	}
+	records[len(records)-1].TimeMs -= 1
+	held, err := head.RecordsIn(0, joined.GetVersion())
+	if err != nil || len(held) != len(records) {
+		t.Fatalf("%d records: %v", len(held), err)
+	}
+	for i, record := range held {
+		if record.GetN() != records[i].N || record.GetTimeMs() != records[i].TimeMs || !bytes.Equal(record.GetId(), records[i].Id) {
+			t.Errorf("record %d is %d at %d", i, record.GetN(), record.GetTimeMs())
+		}
+	}
+}

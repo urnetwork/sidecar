@@ -157,7 +157,7 @@ func TestDaemonStorageMigrateConfirmMethodsRefusedUnconfirmed(t *testing.T) {
 	sidecar := newTestStorageSidecar(t, instance, NewId())
 	methods := daemonStorageMigrateMethodsByName(newDispatchTestDaemon(t))
 	for name, params := range map[string]any{
-		DaemonMethodStorageImport:  &DaemonStorageFolderParams{Dir: t.TempDir()},
+		DaemonMethodStorageImport:  &DaemonStorageImportParams{GiveUp: true},
 		DaemonMethodStorageMigrate: &DaemonStorageMigrateParams{Migration: NewId().String()},
 		DaemonMethodStoragePause:   &DaemonStorageMigrationParams{Migration: NewId().String()},
 		DaemonMethodStorageResume:  &DaemonStorageMigrationParams{Migration: NewId().String()},

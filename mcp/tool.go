@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The tool framework (D-MCP-3, D-MCP-4, D-MCP-13, D-MCP-17, R-MCP-9, I-7, I-8, I-9, I-13, X1): AddTool registers one
 // tool on an McpCatalog under a constant spec, and the wrapper does everything a tool must not forget. Per call, in

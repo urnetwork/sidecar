@@ -2147,12 +2147,11 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	}
 	if self.privateReads(logId) == nil {
 		// an erasure that found no key of its entries, a copy of which was still on its way, made no ERASE: its entry alone
-		// names them, and every reader counts them erased by it. One that only hides them destroys nothing (record_hidden.go)
+		// names them, and every reader counts them erased by it. One that only hides them destroys nothing either
 		entries, _ := self.record.reader.EntriesOfKinds(logId, 0, RecordKindErasure)
 		for _, entry := range entries {
 			body := &protocol.ErasureBody{}
-			if _, merged := entry.SourceLogId(); merged || !self.record.reader.erasureStands(logId, entry) || self.record.reader.erasureHides(entry) ||
-				proto.Unmarshal(entry.Body, body) != nil {
+			if _, merged := entry.SourceLogId(); merged || !self.record.reader.erasureErases(logId, entry) || proto.Unmarshal(entry.Body, body) != nil {
 				continue
 			}
 			erasureId := recordIdOf(body.GetErasureId())
@@ -2648,10 +2647,6 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 		if err != nil {
 			return nil, err
 		}
-		padKey, err := indexNewPadKey(repoKey)
-		if err != nil {
-			return nil, err
-		}
 		identity := client.args.Identity()
 		if identity == nil {
 			return nil, ErrEvsNoConfig
@@ -2674,7 +2669,7 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 				}
 				return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 			},
-			refKey: refKey, padKey: padKey, events: args.Events, clock: client.clock, log: client.log,
+			refKey: refKey, padKey: client.indexSealPadKey(logId), events: args.Events, clock: client.clock, log: client.log,
 		})
 	}, nil
 }
@@ -2733,7 +2728,7 @@ type recordEraseIndexArgs struct {
 	complete func(ctx context.Context, erasureIds []Id) (map[Id]bool, error)
 	refKey   []byte
 	// Nil refuses a re-entry that would merge inside its push.
-	padKey *indexPadKey
+	padKey func(ctx context.Context) (*indexPadKey, error)
 	events func(erasure *SidecarErasure)
 	clock  Clock
 	log    Logger
@@ -2753,15 +2748,11 @@ func recordNewEraseIndex(args *recordEraseIndexArgs) (*recordEraseIndex, error) 
 	if args == nil || args.store == nil || args.eraseStore == nil || len(args.refKey) == 0 || !recordEraseIndexedKind(args.logKind) {
 		return nil, ErrRecordEraseIndexUnavailable
 	}
-	var padKey func(ctx context.Context) (*indexPadKey, error)
-	if args.padKey != nil {
-		padKey = func(ctx context.Context) (*indexPadKey, error) { return args.padKey, nil }
-	}
 	eraser, err := indexNewEraser(&indexEraserArgs{
 		store: args.store, eraseStore: &recordEraseNewestStore{indexEraseStore: args.eraseStore},
 		repoId: args.repoId, refId: args.refId, repoKind: args.logKind, companion: true, isAdmin: args.isAdmin,
 		format: args.format, settings: args.settings, eraser: args.eraser, complete: args.complete,
-		refKey: args.refKey, tables: indexLinkedTables(), mayMerge: func() bool { return true }, padKey: padKey,
+		refKey: args.refKey, tables: indexLinkedTables(), mayMerge: func() bool { return true }, padKey: args.padKey,
 		events: args.events, clock: args.clock, log: args.log,
 	})
 	if err != nil {

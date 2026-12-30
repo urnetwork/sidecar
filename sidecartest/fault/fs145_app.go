@@ -12,9 +12,8 @@
 //	refused     another measurement, a rewritten boot disk, another machine's report and old collateral, on the clouds
 //	            that can show each: the app says which check refused it, the VM is gone and its disk is kept
 //	store       the holder of the network's store: no delete before the store moved, or before the person said "delete the
-//	            store too". Its stop ends nothing in the network, whose log is on the stopped disk, and the store stays
-//	            there, closed (owner decision 1620); the stop after the move revokes its device, and no delete comes
-//	            before that
+//	            store too"; its stop ends nothing but its machine's run, so its device still has the store on the disk that
+//	            is kept; the stop after the move revokes its device, and no delete comes before that
 //	update      a newer image: fs145_app_update.go
 //
 // What the schedule leaves out: the store's designation and its move are the Owner's signed statements, posted as another
@@ -548,9 +547,8 @@ func fs145AppHolds(world *fs145World, subject *sidecartest.AdmissionDevice, reti
 	world.world.Settle()
 }
 
-// The person's stop of the machine: its VM stopped, its disk kept, and its device revoked. The one that holds the
-// network's store, holds, keeps its device and the store: the log that would take the revocation is on the stopped disk
-// (owner decision 1620).
+// The person's stop of the machine: its VM stopped with its disk kept, and its device revoked, or with holds, where it
+// has the network's store, still admitted and still the store's.
 func fs145AppStop(ctx context.Context, world *fs145World, name string, holds bool) error {
 	machine, stackId, err := fs145AppMachine(world, name)
 	if err != nil {
@@ -562,7 +560,7 @@ func fs145AppStop(ctx context.Context, world *fs145World, name string, holds boo
 	world.world.Settle()
 	row := world.world.Admission().State().SidecarRow(machine.SidecarId)
 	if row == nil || (row.GetRevokedAt() == 0) != holds {
-		return fmt.Errorf("%s's device after its stop, holding the store %t: %v", name, holds, row)
+		return fmt.Errorf("%s's device after its stop, the store's %t: %v", name, holds, row)
 	}
 	if holds {
 		if err := fsStorageStoreIndexer(world.world.Admission(), machine, 0); err != nil {
@@ -571,7 +569,7 @@ func fs145AppStop(ctx context.Context, world *fs145World, name string, holds boo
 	}
 	_, held, err := fsCloudStackOf(world.fsCloudWorld, world.world.Stacks().Record(stackId).Cloud, name)
 	if err != nil || held == nil || held.VmDeleted || held.DiskDeleted || held.State != sidecartest.FakeCloudStopped {
-		return fmt.Errorf("%s after its stop: %+v, %v", name, held, err)
+		return fmt.Errorf("%s after its stop, the store's %t: %+v, %v", name, holds, held, err)
 	}
 	return nil
 }

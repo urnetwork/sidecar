@@ -142,8 +142,7 @@ type SidecarSettings struct {
 	Budget *BudgetSettings
 	// §16.4's models key (models_settings.go).
 	ModelsKey *ModelsKeySettings
-	// Files that aren't plain text, for the editor and the agents' tools: filedoc.NewTools. Zero is none of them, so only
-	// plain text can be changed.
+	// Files that aren't plain text, for the editor and the agents' tools: filedoc.NewTools. Zero (nil) changes only plain text.
 	FileDocuments FileDocuments `settings:"zero"`
 	// §16's compute policy and its enforcement (acl_compute_settings.go).
 	ComputePolicy *ComputePolicySettings

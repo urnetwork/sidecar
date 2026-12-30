@@ -31,11 +31,10 @@
 //     USDC's transferWithAuthorization with FiatToken's checks, a finalized head the test moves, reorgs of the unsafe
 //     head, disagreements and lags between the sources; and the EVM primitives both fakes share, EIP-712's digest and
 //     secp256k1 signatures made and recovered with decred's library and Keccak-256.
-//   - release_keys.go, release.go and release_site.go, FakeReleaseSite: a release of `ur` as its two holders sign it
-//     (DESIGN §4.10, DESIGN-COMPUTE §45.7), under test key pairs drawn from one seed every lane shares
-//     (NewFakeReleasePair), whole or broken one way (NewFakeRelease, FakeReleaseBreaks); and the hosts that serve it,
-//     GitHub's releases of the sidecar repository and ur.io's scripts, which replay, expire, withhold, break and send
-//     without end.
+//   - release_keys.go, release.go and release_site.go, FakeReleaseSite: a release of `ur` as the release channel
+//     publishes it (DESIGN §4.10, DESIGN-COMPUTE §45.7), signed under test key pairs drawn from one seed every lane
+//     shares (NewFakeReleasePair), whole or broken one way (NewFakeRelease, FakeReleaseBreaks); and the hosts that serve
+//     it, GitHub's releases and ur.io's scripts, which replay, expire, withhold, break and send without end.
 //   - file_site.go, FakeFileSite: the hosts of fixed files those stand on, with a log of every request, faults that
 //     count the answers they changed, and a listener or CONNECT proxy for a real program.
 //   - fake_https.go: the loopback HTTPS server the network fakes share, named .example hosts under a test authority

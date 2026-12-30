@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A session of another maker's harness (Claude Code, Codex, any that calls this device) shared with the team. Nothing a
 // teammate asks for runs in it: such a harness runs with its person's own rights, tools and sign-in, and what it spends is
@@ -90,8 +90,11 @@ type sharedSessions struct {
 	noted map[Id]sharedSessionNote
 }
 
-// Registers the shared sessions as a component of every Sidecar.
+// Gives every Sidecar the keeper of its sessions of other harnesses that are shown to the team.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
 		return &sharedSessions{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)
@@ -105,7 +108,7 @@ func (self *Sidecar) sharedSessions() (*sharedSessions, error) {
 	return sidecarComputeComponent[sharedSessions](self, sharedSessionsName)
 }
 
-// The file of the agent's session, by what prefix says of it.
+// The store's file for an agent, under the given prefix.
 func sharedSessionFile(prefix string, agentId Id) string {
 	return prefix + hex.EncodeToString(agentId[:]) + ".json"
 }
@@ -130,7 +133,7 @@ func sharedSessionRead(store SidecarStore, name string, value any) (bool, error)
 	return true, nil
 }
 
-// Writes value as JSON to the file of name.
+// Writes a value as JSON into the sealed store.
 func sharedSessionWrite(store SidecarStore, name string, value any) error {
 	content, err := json.Marshal(value)
 	if err != nil {
@@ -158,7 +161,7 @@ func (self *sharedSessions) note(agentId Id) (*sharedSessionNote, error) {
 	return sharedSessionNoteIn(store, agentId)
 }
 
-// The note on the agent's session, nil for none. An error for one that isn't whole.
+// The note kept about an agent's shared session, nil where there is none, and an error where the file doesn't hold what it should.
 func sharedSessionNoteIn(store SidecarStore, agentId Id) (*sharedSessionNote, error) {
 	note := &sharedSessionNote{}
 	found, err := sharedSessionRead(store, sharedSessionFile(sharedSessionNotes, agentId), note)
@@ -246,7 +249,7 @@ func (self *sharedSessions) copies(fit func(copied *sharedSessionCopy) bool) ([]
 	return found, nil
 }
 
-// Removes the kept copy of the agent's session.
+// Removes the record of the copy that was made of an agent's session.
 func (self *sharedSessions) forgetCopy(agentId Id) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -257,7 +260,7 @@ func (self *sharedSessions) forgetCopy(agentId Id) error {
 	return store.Remove(sharedSessionFile(sharedSessionCopies, agentId))
 }
 
-// Keeps the copy, in place of an earlier one of the same agent.
+// Saves the record of a session's copy.
 func (self *sharedSessions) keepCopy(copied *sharedSessionCopy) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -354,7 +357,7 @@ func (self *Sidecar) sharedSessionStart(note *sharedSessionNote) (*sharedSession
 	return start, nil
 }
 
-// The folder of this computer that the session worked in, "" for one in a container or with none.
+// The folder whose files a copy of the session takes, or none where the session ran contained or names no absolute path.
 func sharedSessionFolder(note *sharedSessionNote, run *RunFile) string {
 	if note.Contained {
 		return ""

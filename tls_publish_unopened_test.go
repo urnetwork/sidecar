@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"testing"
@@ -73,65 +74,57 @@ func (self *tlsPublishUnopenedWorld) wantGrant(t *testing.T, ended bool) {
 	}
 }
 
-// How long the person said yes for: the usual time, a month and a name with no end.
-var testTlsPublishUnopenedEnds = []time.Duration{0, 30 * 24 * time.Hour, AclMaxExpiryNone}
-
-// The yes was to one port. The same publish goes on under it with nobody asked.
+// The yes was to one port. The same publish goes on under it with nobody asked, another port is asked for once it is
+// ended, and the person can end it though nothing is open. So it is for a month and for a name with no end.
 func TestTlsPublishThatDidNotOpenCoversItsOwnPortAlone(t *testing.T) {
-	for _, expires := range testTlsPublishUnopenedEnds {
-		name := expires.String()
-		world := newTlsPublishUnopenedWorld(t, expires)
-		result, err := world.publisher.publish(t.Context(), world.settings)
-		if err != nil || !bytes.Equal(result.GrantId, world.grantId) || world.approvals.filedCount() != 1 {
-			t.Fatalf("%s: %+v, %v, %d asked", name, result, err, world.approvals.filedCount())
+	for _, expires := range []time.Duration{0, 30 * 24 * time.Hour, AclMaxExpiryNone} {
+		t.Log(fmt.Sprintf("the same port, %s", expires))
+		{
+			world := newTlsPublishUnopenedWorld(t, expires)
+			result, err := world.publisher.publish(t.Context(), world.settings)
+			if err != nil || !bytes.Equal(result.GrantId, world.grantId) || world.approvals.filedCount() != 1 {
+				t.Fatalf("%+v, %v, %d asked", result, err, world.approvals.filedCount())
+			}
+			world.wantGrant(t, false)
+			if err := world.publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); err != nil {
+				t.Fatal(err)
+			}
+			world.wantGrant(t, true)
+			if err := world.publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); !errors.Is(err, ErrTlsPublishAbsent) {
+				t.Errorf("ended twice: %v", err)
+			}
 		}
-		world.wantGrant(t, false)
-		if err := world.publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); err != nil {
-			t.Fatal(name+":", err)
+		t.Log(fmt.Sprintf("another port, %s", expires))
+		{
+			world := newTlsPublishUnopenedWorld(t, expires)
+			world.advance(time.Minute)
+			settings := *world.settings
+			settings.Target = newTlsProbeTestTarget(t, "<html><head><title>Another</title></head></html>")
+			_, err := world.publisher.publish(t.Context(), &settings)
+			again := world.pendingRequest(err)
+			if again.ApprovalId() == world.request.ApprovalId() || again.Detail().LocalPort != uint32(netip.MustParseAddrPort(settings.Target).Port()) {
+				t.Fatalf("the request %s for port %d", again.ApprovalId(), again.Detail().LocalPort)
+			}
+			world.wantGrant(t, true)
+			if serves := world.backend.serves(); len(serves) != 0 {
+				t.Errorf("%d listens ran", len(serves))
+			}
 		}
-		world.wantGrant(t, true)
-		if err := world.publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); !errors.Is(err, ErrTlsPublishAbsent) {
-			t.Errorf("%s: ended twice: %v", name, err)
-		}
-	}
-}
-
-// Another port is asked for, once the grant of the first is ended.
-func TestTlsPublishThatDidNotOpenAsksForAnotherPort(t *testing.T) {
-	for _, expires := range testTlsPublishUnopenedEnds {
-		name := expires.String()
-		world := newTlsPublishUnopenedWorld(t, expires)
-		world.advance(time.Minute)
-		settings := *world.settings
-		settings.Target = newTlsProbeTestTarget(t, "<html><head><title>Another</title></head></html>")
-		_, err := world.publisher.publish(t.Context(), &settings)
-		again := world.pendingRequest(err)
-		if again.ApprovalId() == world.request.ApprovalId() || again.Detail().LocalPort != uint32(netip.MustParseAddrPort(settings.Target).Port()) {
-			t.Fatalf("%s: the request %s for port %d", name, again.ApprovalId(), again.Detail().LocalPort)
-		}
-		world.wantGrant(t, true)
-		if serves := world.backend.serves(); len(serves) != 0 {
-			t.Errorf("%s: %d listens ran", name, len(serves))
-		}
-	}
-}
-
-// The person ends it though nothing is open.
-func TestTlsPublishThatDidNotOpenEndsAsItIsStopped(t *testing.T) {
-	for _, expires := range testTlsPublishUnopenedEnds {
-		name := expires.String()
-		world := newTlsPublishUnopenedWorld(t, expires)
-		if err := world.publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); err != nil {
-			t.Fatalf("%s: the end of a name that isn't open: %v", name, err)
-		}
-		world.wantGrant(t, true)
-		if err := world.publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); !errors.Is(err, ErrTlsPublishAbsent) {
-			t.Errorf("%s: ended twice: %v", name, err)
-		}
-		world.advance(time.Minute)
-		_, err := world.publisher.publish(t.Context(), world.settings)
-		if again := world.pendingRequest(err); again.ApprovalId() == world.request.ApprovalId() {
-			t.Error(name + ": the ended yes counts again")
+		t.Log(fmt.Sprintf("stopped, %s", expires))
+		{
+			world := newTlsPublishUnopenedWorld(t, expires)
+			if err := world.publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); err != nil {
+				t.Fatalf("the end of a name that isn't open: %v", err)
+			}
+			world.wantGrant(t, true)
+			if err := world.publisher.unpublish(t.Context(), "blog", 0, SidecarActConfirmed); !errors.Is(err, ErrTlsPublishAbsent) {
+				t.Errorf("ended twice: %v", err)
+			}
+			world.advance(time.Minute)
+			_, err := world.publisher.publish(t.Context(), world.settings)
+			if again := world.pendingRequest(err); again.ApprovalId() == world.request.ApprovalId() {
+				t.Error("the ended yes counts again")
+			}
 		}
 	}
 }

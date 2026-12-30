@@ -301,3 +301,11 @@ func DefaultSupportSettings() *SupportSettings {
 			"error", "error_description", "error_uri", "code_challenge_method", "v", "version", "page"},
 	}
 }
+
+// How long a change of the person's switches or grants may take: in a browser the person's key is asked for within it.
+func (self *SupportSettings) personWriteTimeout() time.Duration {
+	if harnessSavesInBrowser {
+		return self.PersonKeyTimeout + harnessSaveWait
+	}
+	return self.PersonKeyTimeout
+}

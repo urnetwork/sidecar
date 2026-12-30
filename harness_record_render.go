@@ -268,7 +268,7 @@ func harnessRequestTakesTools(request *InferRequest) bool {
 }
 
 // SessionRequestSha256Of of request, whose messages are system's and those messageOf gives for the context's nodes, nil
-// for none, and whose tools are system's, where it takes them.
+// for none, and whose tools are system's, none where the request may use none.
 func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystemRender, nodeCount int,
 	messageOf func(i int) (*InferMessage, error)) ([sha256.Size]byte, error) {
 	none := [sha256.Size]byte{}

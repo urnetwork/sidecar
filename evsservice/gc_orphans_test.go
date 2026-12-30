@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -870,5 +871,47 @@ func TestOrphanGcDeletesNothingOnABusyOrUnmeasuredSegmentCluster(t *testing.T) {
 	fixture.unmeasured = false
 	if result := fixture.runPass(); result.Orphans.DeletedCount != 1 || fixture.stands(fixture.segmentCluster(), key) {
 		t.Fatalf("a quiet cluster: %+v", result.Orphans)
+	}
+}
+
+// What came in raw, all of pidx/ hours before the segments, is judged by no date and by no entry that lacks: neither while it
+// comes in nor after. What lands since is judged as ever, and an entry that came in raw keeps a segment that was brought back.
+func TestNightlyPassJudgesNothingThatCameInRaw(t *testing.T) {
+	fixture := newNightlyFixture(t)
+	segmentIdOf := func(label string) [32]byte { return sha256.Sum256([]byte("segment " + label)) }
+	fixture.putPidx("raw", 1, segmentIdOf("named"), segmentIdOf("brought back"))
+	fixture.clock.Advance(2 * time.Hour)
+	named, _, _ := fixture.putSegment("named")
+	unnamed, _, _ := fixture.putSegment("whose entry was left out")
+	parcelCluster, parcel := fixture.putUnnamed("raw parcel", false)
+	seg := fixture.segmentCluster()
+
+	fixture.host.Blobs.SetRawUntil(time.UnixMilli(math.MaxInt64))
+	end := fixture.clock.Now()
+	fixture.pastTheHorizon()
+	result := fixture.runPass()
+	if result.Orphans.CandidateCount != 0 || result.Orphans.DeletedCount != 0 || result.UnnamedDeletedCount != 0 {
+		t.Fatalf("while it comes in: %+v", result)
+	}
+
+	fixture.host.Blobs.SetRawUntil(end)
+	broughtBack, _, _ := fixture.putSegment("brought back")
+	orphan, _, _ := fixture.putSegment("orphan")
+	laterCluster, laterParcel := fixture.putUnnamed("later parcel", false)
+	fixture.pastTheHorizon()
+	result = fixture.runPass()
+	if result.Orphans.CandidateCount != 2 || result.Orphans.DeletedCount != 1 || result.UnnamedDeletedCount != 1 {
+		t.Fatalf("after it: %+v", result)
+	}
+	if fixture.stands(seg, orphan) || fixture.stands(laterCluster, laterParcel) {
+		t.Error("what landed since and nothing names stands")
+	}
+	for _, key := range []string{named, unnamed, broughtBack} {
+		if !fixture.stands(seg, key) {
+			t.Errorf("%s went", key)
+		}
+	}
+	if !fixture.stands(parcelCluster, parcel) {
+		t.Error("a parcel that came in raw went")
 	}
 }

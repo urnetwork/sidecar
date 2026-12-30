@@ -34,6 +34,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -325,13 +326,47 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 	}
 	rotation.RewrapPending = true
 	if !rotation.Pending && !proposal {
-		if recovery := self.recoveryArgs(); recovery != nil {
-			if completion, ok := recovery.Groups.(interface {
-				CompleteRecoveryBinding(context.Context, []byte) error
-			}); ok {
-				rotation.RewrapPending = completion.CompleteRecoveryBinding(ctx, rotation.KeySha256) != nil
-			}
-		}
+		self.completeRecoveryWraps(ctx, rotation)
 	}
 	return rotation, runErr
+}
+
+// One try of the wraps to a binding that counts: rotation's RewrapPending is false once all of them stand. It answers
+// whether anything here makes them.
+func (self *Sidecar) completeRecoveryWraps(ctx context.Context, rotation *RecoveryRotation) bool {
+	recovery := self.recoveryArgs()
+	if recovery == nil {
+		return false
+	}
+	completion, ok := recovery.Groups.(interface {
+		CompleteRecoveryBinding(context.Context, []byte) error
+	})
+	if ok {
+		rotation.RewrapPending = completion.CompleteRecoveryBinding(ctx, rotation.KeySha256) != nil
+	}
+	return ok
+}
+
+const (
+	// How long a host that made a code waits for its wraps before it says that they are pending, which a call's own time
+	// has room for.
+	recoveryWrapsMaxWait = 15 * time.Second
+	recoveryWrapsAgain   = time.Second
+)
+
+// Waits for the wraps to the code that rotation bound, for at most recoveryWrapsMaxWait: until they stand the code counts
+// and opens nothing, so whoever loses this device in that time has no way back. RewrapPending says whether they do, and the
+// group client goes on with them on its own (followRecoveryBinding). Nothing to wait for where the binding itself is
+// pending, or waits for an approval.
+func (self *Sidecar) AwaitRecoveryWraps(ctx context.Context, rotation *RecoveryRotation) {
+	if rotation == nil || rotation.Pending || len(rotation.ProposalId) != 0 {
+		return
+	}
+	for waited := time.Duration(0); rotation.RewrapPending && waited < recoveryWrapsMaxWait && self.completeRecoveryWraps(ctx, rotation) && rotation.RewrapPending; waited += recoveryWrapsAgain {
+		select {
+		case <-ctx.Done():
+			return
+		case <-self.clock.After(recoveryWrapsAgain):
+		}
+	}
 }

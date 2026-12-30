@@ -533,6 +533,12 @@ func fakeApiRefuse(writer http.ResponseWriter, status int, code string, text str
 	fakeApiWriteJson(writer, status, body)
 }
 
+// Serves a route that this api has no stand-in for, as a test answers it: pattern as http.ServeMux takes one. Before the
+// first request to it.
+func (self *FakeApi) Handle(pattern string, handler http.HandlerFunc) {
+	self.mux.HandleFunc(pattern, self.counted(pattern, handler))
+}
+
 // Writes value as the JSON body of a status.
 func fakeApiWriteJson(writer http.ResponseWriter, status int, value any) {
 	writer.Header().Set("Content-Type", "application/json")

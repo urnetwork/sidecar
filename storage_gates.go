@@ -13,7 +13,8 @@
 //	           source's history through evs's and gkm's re-seed mode, for repos placed arriving under its id
 //	           (§11.13.1's copy row; §11.12's Migration), and nothing else turns it on, since a holder's site loss is
 //	           recovered by the same migration from an export, its OS backup or devices' copies (D-EVS-81). A store that
-//	           opens while one stands has it on before its first job runs (StorageServiceArgs.ResumeMigrations)
+//	           opens while one stands has it on before its first job runs (StorageServiceArgs.ResumeMigrations). While
+//	           devices bring what a copy or an export lacked, the store is raw with no end too (storage_backend_raw.go)
 //	the rest   no switch on but those the settings name; the first cluster for new repos, the local backend's one
 //	           metadata cluster; nothing drained; sockets' control rate and the edge network unset; no file cluster
 //	           entry, since the local backend's settle and HDD figures are its own (storage-backend)

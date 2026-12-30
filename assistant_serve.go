@@ -1,7 +1,8 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A Sidecar's own server of outside assistants (assistant_server.go), which the daemon starts with the MCP server's tools:
-// `ur daemon` on Linux, Windows and a Mac, and the same daemon inside a desktop app.
+// `ur daemon` on Linux, Windows and a Mac, and the same daemon inside a desktop app. A Mac's app has no daemon and starts it
+// over its own Sidecar (mcp's outside_own.go).
 
 package sidecar
 
@@ -22,6 +23,60 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 		return nil, err
 	}
 	return self.serveAssistants(ctx, assistants, tools, nil)
+}
+
+// Serves outside assistants with tools for whom this Sidecar is signed in as: now, and again after a sign-in, since what
+// hosts it runs before the first one, and a sign-out ends whom it was for. The answer ends it. The one start of a daemon
+// and of a Mac's app. A server that does not start leaves the Sidecar otherwise as it was, and the app says that this
+// computer can't serve now.
+func (self *Sidecar) FollowAssistants(ctx context.Context, tools AssistantTools) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	changed := make(chan struct{}, 1)
+	unwatch := self.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+	})
+	served, end := (*SidecarIdentity)(nil), func() {}
+	follow := func() {
+		identity := self.Identity()
+		if identity == nil && served == nil || identity != nil && served != nil && identity.NetworkId == served.NetworkId && identity.SidecarId == served.SidecarId {
+			return
+		}
+		end()
+		served, end = nil, func() {}
+		if identity == nil {
+			return
+		}
+		remove, err := self.ServeAssistants(ctx, tools)
+		if err != nil {
+			self.log.Warningf("[assistants]the server does not start: %s", err)
+			return
+		}
+		served, end = identity, remove
+	}
+	follow()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { end() }()
+		for {
+			select {
+			case <-changed:
+				follow()
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return func() {
+		unwatch()
+		cancel()
+		<-done
+	}
 }
 
 // ServeAssistants in a person's cloud computer, whose switch their other devices turn (assistant_cloud.go).
@@ -97,8 +152,12 @@ func (self *Sidecar) serveAssistants(ctx context.Context, assistants *Assistants
 	here := assistantsHere(server)
 	assistants.here.Store(&here)
 	server.start()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventAssistants})
 	if cloud == nil {
-		return remove, nil
+		return func() {
+			assistants.here.CompareAndSwap(&here, nil)
+			remove()
+		}, nil
 	}
 	cloud.server = here
 	followCtx, cancel := context.WithCancel(server.ctx)

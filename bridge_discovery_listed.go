@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Listed entries' Bonjour names (§17.7.1's listed row, D-BRIDGE-27; DESIGN-COMPUTE.md §26.8, D-LSTN-11, Q-LSTN-12;
 // owner decisions 770 and 778), the ground DESIGN-COMPUTE.md's listeners build on at M13a: each socket and map entry

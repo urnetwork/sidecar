@@ -36,8 +36,10 @@ const (
 // parameter of GET /evs/v1/store/objects and /evs/v1/store/object/<key>, EvsStoreSnapshotNew to take one and then its id,
 // and the reply headers that name it and when it was taken, in ms since the epoch.
 const (
-	EvsStoreSnapshotParameter  = "snapshot"
-	EvsStoreSnapshotNew        = "new"
+	EvsStoreSnapshotParameter = "snapshot"
+	EvsStoreSnapshotNew       = "new"
+	// ?snapshot=<id>&check=<key>: the object's own line, once the holder has read it whole; damaged where its disk doesn't give it
+	EvsStoreCheckParameter     = "check"
 	EvsStoreSnapshotHeader     = "Evs-Store-Snapshot"
 	EvsStoreSnapshotTimeHeader = "Evs-Store-Snapshot-Time"
 )
@@ -896,9 +898,10 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 // segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
 // at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
 // 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
-// takes (§11.10's gap row); a smaller queue; and 5 MiB of the texts its reads showed, one file of the largest that is kept
-// among them, since what a phone keeps in memory may not grow with what it reads. The phone legs' DefaultEvsSettings
-// applies it; exported so a host keeps no second copy of a number.
+// takes (§11.10's gap row); a smaller queue; and in memory 2 MiB of the files it read and 5 MiB of their texts, one of the
+// largest that is kept among them (a search reads a 3 MiB log again and again), which with all else a phone's storage keeps
+// stay under 8 MiB (owner decision 1148). The phone legs' DefaultEvsSettings applies it; exported so a host keeps no second
+// copy of a number.
 func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.DiffMaxByteCount = 1024 * 1024
 	settings.UploadConcurrency = 2

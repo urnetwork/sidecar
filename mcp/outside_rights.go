@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What an assistant outside URnetwork may do with each tool (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597): the
 // areas the person's yes has to hold for it, or why no such assistant gets it. A tool without a line here is refused, so a

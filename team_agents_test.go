@@ -99,7 +99,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 		{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client},
 	}})
 	world.gate = installTestGrantGate(t, world.testBridgeFileWorld)
-	// the lookups that a follower's host registers with its gate (approval_host.go): with none, no yes is spent
+	// what the follower registers beside its gate on every host of it (registerHostedLookups)
 	t.Cleanup(NewAclGrantFiler(sidecar, world.engine).registerRequested())
 	world.gate.inbox.args.SignCancel = func(approvalId Id) ([]byte, error) {
 		body, err := proto.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
@@ -286,8 +286,7 @@ func TestTeamAgentAnsweredNo(t *testing.T) {
 		t.Errorf("an answered request was taken back: %v", err)
 	}
 
-	// who asks again does so later, as an app and ur do: the access asked for ends some hours after the press, so it is
-	// another act than the denied one
+	// the next press is a later one, and the access it asks for ends later: a request of its own
 	world.clock.advance(time.Second)
 	first := world.asked(t, TeamAgentLevelLook)
 	second := world.asked(t, TeamAgentLevelPrompt)
@@ -630,7 +629,7 @@ func TestAgentRequestWithoutItsNameIsOnlyRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a person's device files it, for no run and no agent
+	// a person's own ask, as every one for another person's agent is
 	request := world.putEdited(world.requesterId, stored, func(request *protocol.ApprovalRequest) { request.RunId = nil })
 	if item := world.item(request.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("it can be answered %q", item.Decisions)

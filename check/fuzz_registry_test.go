@@ -616,6 +616,9 @@ type goTestEvent struct {
 	Package string
 	Test    string
 	Output  string
+	// What the go command says while it builds is under ImportPath, and a package that didn't build names that path.
+	ImportPath  string
+	FailedBuild string
 }
 
 // Runs targets of the packages under moduleDirectory as test.sh's go test does, under tags, and counts the
@@ -640,7 +643,14 @@ func runFuzzSeeds(moduleDirectory string, packagePatterns []string, targets []st
 	runErr := command.Run()
 	run := &fuzzSeedRun{seeds: map[string]int{}}
 	failedPackages := map[string]bool{}
+	failedBuilds := map[string]string{}
 	output := map[string]*strings.Builder{}
+	write := func(path string, text string) {
+		if output[path] == nil {
+			output[path] = &strings.Builder{}
+		}
+		output[path].WriteString(text)
+	}
 	scanner := bufio.NewScanner(&stdout)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
 	for scanner.Scan() {
@@ -655,16 +665,16 @@ func runFuzzSeeds(moduleDirectory string, packagePatterns []string, targets []st
 		target, seed, isSeed := strings.Cut(event.Test, "/")
 		switch {
 		case event.Action == "output" && event.Test == "":
-			if output[event.Package] == nil {
-				output[event.Package] = &strings.Builder{}
-			}
-			output[event.Package].WriteString(event.Output)
+			write(event.Package, event.Output)
+		case event.Action == "build-output":
+			write(event.ImportPath, event.Output)
 		case event.Action == "run" && isSeed:
 			run.seeds[fuzzTargetKey(event.Package, target)] += 1
 		case event.Action == "fail" && isSeed:
 			run.failures = append(run.failures, findingf("%s: seed %s/%s failed under tags %q", event.Package, target, seed, tags))
 		case event.Action == "fail" && event.Test == "":
 			failedPackages[event.Package] = true
+			failedBuilds[event.Package] = event.FailedBuild
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -674,6 +684,9 @@ func runFuzzSeeds(moduleDirectory string, packagePatterns []string, targets []st
 		text := ""
 		if builder := output[packagePath]; builder != nil {
 			text = lastLinesOf(builder.String(), 6)
+		}
+		if builder := output[failedBuilds[packagePath]]; builder != nil {
+			text += "\n" + lastLinesOf(builder.String(), 12)
 		}
 		run.failures = append(run.failures, findingf("%s failed under tags %q: %s", packagePath, tags, text))
 	}

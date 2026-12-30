@@ -171,12 +171,11 @@ func evsGitWriteBundleHeader(out io.Writer, refs map[string]EvsGitOid) error {
 
 // What the refs reach, each object once, a tree's and a blob's name hash from the first tree that names it.
 func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *evsGitObjectWriter) ([]*gitPackInput, error) {
-	seen := map[EvsGitOid]bool{}
+	met := map[EvsGitOid]*gitPackInput{}
 	inputs := []*gitPackInput{}
-	// the commits, trees and tags still to read
-	waiting := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] })
+	waiting := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return met[oid] != nil })
 	add := func(oid EvsGitOid, nameHash uint32) error {
-		if seen[oid] {
+		if met[oid] != nil {
 			return nil
 		}
 		place, ok := files.places[oid]
@@ -186,8 +185,8 @@ func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *
 		if place.packType != evsGitPackBlob {
 			waiting.push(oid)
 		}
-		seen[oid] = true
-		inputs = append(inputs, &gitPackInput{oid: oid, packType: place.packType, size: place.size, nameHash: nameHash})
+		met[oid] = &gitPackInput{oid: oid, packType: place.packType, size: place.size, nameHash: nameHash}
+		inputs = append(inputs, met[oid])
 		return nil
 	}
 	for _, oid := range files.refs {
@@ -199,12 +198,12 @@ func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		oid := waiting.takeLast()
-		_, content, err := writer.ReadGitObject(ctx, oid)
+		input := met[waiting.takeLast()]
+		_, content, err := writer.ReadGitObject(ctx, input.oid)
 		if err != nil {
 			return nil, err
 		}
-		switch files.places[oid].packType {
+		switch input.packType {
 		case evsGitPackCommit:
 			treeOid, parentOids, err := EvsGitCommitGraph(content)
 			if err != nil {

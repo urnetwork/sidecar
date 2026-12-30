@@ -172,7 +172,13 @@ func Fs87RemovalAndRetention(net *Net) *Schedule {
 				return err
 			}
 			world.clock.Advance(10 * time.Second)
-			return member.record.Flush(ctx)
+			if err := member.record.Flush(ctx); err != nil {
+				return err
+			}
+			if readable, err := world.readableNaming(ctx, world.repoId); err != nil || readable == 0 {
+				return fmt.Errorf("%d entries name P before its revoke: %v", readable, err)
+			}
+			return nil
 		}),
 		dirStep(state, "daemonA", func(ctx context.Context, world *dirWorld) error {
 			if err := world.approver.client.Sync(ctx); err != nil {

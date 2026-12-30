@@ -28,6 +28,10 @@ type evsTestFollowDevice struct {
 	holder *storageCurrentRemoteTestHolder
 }
 
+// The first version of notes/kept.md in newEvsTestDropDevice's world: its creation is the ref's second push, and a file
+// created there starts one past the push before it (§11.7's versions row), so it never had a version 1.
+const evsTestFollowKeptVersion = 2
+
 // The dropped world of newEvsTestDropDevice read by a device that caches: evs says nothing of the drop yet, and every
 // version of both paths is read, so each is cached.
 func newEvsTestFollowDevice(t *testing.T, now bool) *evsTestFollowDevice {
@@ -41,8 +45,7 @@ func newEvsTestFollowDevice(t *testing.T, now bool) *evsTestFollowDevice {
 	for version := uint64(1); version <= 5; version += 1 {
 		device.read(t, "notes/plan.md", version)
 	}
-	// the second push made it, on the ref's version 1, which numbers its first version 2
-	device.read(t, "notes/kept.md", 2)
+	device.read(t, "notes/kept.md", evsTestFollowKeptVersion)
 	device.read(t, "notes/kept.md", 0)
 	device.read(t, "notes/plan.md", 0)
 	device.ended(t)
@@ -427,7 +430,7 @@ func TestFollowedDropLeavesSharedAndQueuedFiles(t *testing.T) {
 		if err := cache.pinWithLock(repoId, []string{queued}, EvsCachePinQueued); err != nil {
 			t.Fatal(err)
 		}
-		other, _, err := cache.versionWithLock(repoId, refId, "notes/kept.md", 2)
+		other, _, err := cache.versionWithLock(repoId, refId, "notes/kept.md", evsTestFollowKeptVersion)
 		if err != nil || other == nil {
 			t.Fatalf("another path's version: %v", err)
 		}

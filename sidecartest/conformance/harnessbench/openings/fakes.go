@@ -322,7 +322,9 @@ var toolFakes = map[string]*toolFake{
 		// the open sessions of the person's connected harnesses, whose device and project are another's words
 		return fakeObject{"models": fakeList{
 			fakeObject{"model": "harness/codex/remote-large", "efforts": fakeList{"low", "high"}, "harness": "codex", "device": call.fence("laptop"),
-				"label": call.fence("plum"), "state": "open"}}}
+				"label": call.fence("plum"), "state": "open"},
+			fakeObject{"model": "harness/claude/remote-small", "harness": "claude", "device": call.fence("office"), "label": call.fence("gate"),
+				"state": "busy"}}}
 	}},
 	"harness_run": fakeWaits("attached session", "outcome", fakeObject{"on": "session", "tainted": false}),
 	"harness_run_steer": {source: "attached session", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {

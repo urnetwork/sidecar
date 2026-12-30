@@ -76,7 +76,7 @@ func (self *Sidecar) SetGivenFolderAccess(access GivenFolderAccess) (remove func
 	}
 }
 
-// The phone's own access to the given folders, nil for none, and their settings.
+// What reaches the folders the person gave, and the limits on it, as the app set them.
 func (self *Sidecar) givenFolderAccess() (GivenFolderAccess, *GivenFolderSettings) {
 	self.givenFolders.stateLock.Lock()
 	defer self.givenFolders.stateLock.Unlock()
@@ -393,7 +393,7 @@ const (
 	givenFolderStandNew
 )
 
-// Whether the file is as it was when the person was asked, as the change leaves it, or neither.
+// Whether a file in a given folder is still as it was when the person was asked, is already as asked, or has changed otherwise.
 func (self *givenFolderUse) stand(ctx context.Context, change *GivenFolderChange) (givenFolderStand, error) {
 	_, hash, err := self.hash(ctx, change.Path)
 	switch {

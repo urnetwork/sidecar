@@ -137,7 +137,7 @@ type GoToolchain struct {
 	doneByteCount int64
 }
 
-// Registers the Go toolchain's download as a component of every Sidecar.
+// Gives every Sidecar the download of the Go compiler this release names, which is unavailable without api or a state directory.
 func init() {
 	registerComputeComponent(goToolchainComponentName, func(sidecar *Sidecar) (*GoToolchain, error) {
 		state, err := sidecar.inferStateDirectory()
@@ -160,7 +160,7 @@ func (self *Sidecar) GoToolchain() (*GoToolchain, error) {
 	return sidecarComputeComponent[GoToolchain](self, goToolchainComponentName)
 }
 
-// The toolchain that pin names, downloaded into the arguments' directory. An error for an app that names none.
+// The download of one pinned compiler into a directory, refused where the pin or the directory won't do.
 func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolchain, error) {
 	if pin == nil {
 		return nil, fmt.Errorf("%w: this app names none", ErrGoToolchainUnavailable)
@@ -176,14 +176,14 @@ func newGoToolchain(pin *GoToolchainPin, args *InferModelDownloadArgs) (*GoToolc
 	return self, nil
 }
 
-// The pinned file as the download of models reads it.
+// The pinned compiler as the model download describes a file.
 func (self *GoToolchain) modelFile() *InferManifestModelFile {
 	return &InferManifestModelFile{
 		InferManifestFile: InferManifestFile{Sha256: self.pin.Sha256, ByteCount: self.pin.ByteCount}, IndexSha256: self.pin.IndexSha256,
 	}
 }
 
-// How far the download of the pinned file is.
+// The downloaded compiler's file, checked against the pin.
 func (self *GoToolchain) file() (*InferModelFile, error) {
 	return self.download.File(self.modelFile())
 }
@@ -198,11 +198,13 @@ func (self *GoToolchain) PackPath() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.readWithLock()
-	file, err := self.file()
-	if !self.isWhole || err != nil {
+	if !self.isWhole {
 		return ""
 	}
-	// named by the download, as every whole file of its is
+	file, err := self.file()
+	if err != nil {
+		return ""
+	}
 	return file.Path()
 }
 

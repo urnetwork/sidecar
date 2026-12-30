@@ -27,7 +27,11 @@ var (
 // Package storageengines calls it: a program with no engines carries none of it.
 func LinkStorageService() {
 	storageLocalKeeperOf = newStorageLocalKeeper
-	linkStoragePages()
+	// ur.io's program that keeps a browser's store has no Sidecar, and these steps would bring the whole core into it. Of
+	// ur.io's programs only the whole one has both (sidecar_page_whole_leg.go)
+	if !sidecarEnrolledPageLeg || sidecarPageWholeLeg {
+		linkStoragePages()
+	}
 }
 
 // See the file header.
@@ -102,8 +106,12 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 			serviceArgs.HandoffTo, serviceArgs.HandoffHolds = giver.HandoffTo, true
 		}
 		serviceArgs.ResumeMigrations = func(ctx context.Context, service *StorageService) error {
-			service.setTakeOver(args.TakeOverId)
-			return nil
+			if args.TakeOverId == (Id{}) {
+				// a mark that a taking over left is given its end by the keeper's first look (keepStorageTakeOpen), which can
+				// try again: here its reading would hold the store's opening up
+				return nil
+			}
+			return service.setTakeOver(ctx, args.TakeOverId)
 		}
 	}
 	service, err := OpenStorageService(serviceArgs)
@@ -271,8 +279,8 @@ func (self *StorageImportOffer) Export() *StorageAloneExport {
 		return nil
 	}
 	return &StorageAloneExport{
-		ExportId: exportId, NetworkId: self.Reader.NetworkId(), MemberIds: self.Reader.state.MemberIds(),
-		ByteCount: self.Reader.ByteCount(), Summary: summary,
+		ExportId: exportId, NetworkId: self.Reader.NetworkId(), GenesisSha256: self.Reader.state.GenesisSha256(),
+		MemberIds: self.Reader.state.MemberIds(), ByteCount: self.Reader.ByteCount(), Summary: summary,
 	}
 }
 

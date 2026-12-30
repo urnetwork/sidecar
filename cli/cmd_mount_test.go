@@ -484,7 +484,7 @@ func TestUrMountAddSetsUpGitLfs(t *testing.T) {
 	for key, want := range map[string]string{
 		"lfs.standalonetransferagent": sidecar.EvsLfsAgentName,
 		"lfs.customtransfer.ur.path":  program,
-		"lfs.customtransfer.ur.args":  "lfs-agent --repo=" + device.world.networks[0].NetworkId().String() + "/id:" + device.repoId.String(),
+		"lfs.customtransfer.ur.args":  "lfs-agent --repo=" + device.running.Identity().NetworkId.String() + "/id:" + device.repoId.String(),
 	} {
 		if got := strings.TrimSpace(device.git.must(directory, "config", "--local", "--get", key)); got != want {
 			t.Errorf("%s: %q, not %q", key, got, want)

@@ -7,7 +7,8 @@
 // move the two are different stores.
 //
 //	own      no other device and no other person stands in that log. An old device that a start over keeps here is no
-//	         other: nobody else has its keys, and a sign-out takes them too
+//	         other: nobody else has its keys, and a sign-out takes them too. And whoever stands there, once this device
+//	         was removed from the network: it serves nobody any more, and held back it could never come in again
 //	shared   another does, however long it has been offline
 //	unknown  the stores here can't be listed, or one is open that isn't listed, the store doesn't open, as on a host with
 //	         no engines, its log doesn't read, a move's second store stands beside it, or a move out of the store this
@@ -147,6 +148,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 			unknown.Moving = true
 			return unknown, nil
 		}
+		self.countAsRemoved(one)
 		held = one
 		names = slices.DeleteFunc(names, func(name string) bool { return name == brought })
 	}
@@ -175,6 +177,8 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		}
 		if 0 < i && one.State != SidecarLogoutStorageNone {
 			one.OlderCount = 1
+		} else {
+			self.countAsRemoved(one)
 		}
 		held = held.with(one)
 	}
@@ -184,6 +188,18 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		return unknown, nil
 	}
 	return held, nil
+}
+
+// Says of one, this device's own storage, that nobody else uses it once this device was removed from the network, whoever its
+// log names: by its own log, or by our servers' word alone.
+func (self *storageComponent) countAsRemoved(one *SidecarLogoutStorage) {
+	switch {
+	case one.State == SidecarLogoutStorageNone:
+	case self.sidecar.lifecycleState() == SidecarStateRevoked:
+		one.State, one.Removed = SidecarLogoutStorageOwn, true
+	case self.sidecar.refusedAsRevoked():
+		one.State, one.Removed, one.RemovedByServers = SidecarLogoutStorageOwn, true, true
+	}
 }
 
 // The directory of the store that this device holds where it is at none of placeIds: a move, or the taking over of a full

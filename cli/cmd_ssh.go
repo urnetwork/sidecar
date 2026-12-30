@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -183,7 +184,12 @@ func (self *urSshTerminal) open(ctx context.Context, name, user, command string)
 	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
 		return sidecar.ErrSshCommandRefused
 	}
-	result, err = self.remote.request(ctx, "ssh_open", &sidecar.HarnessRemoteKeyConfirmation{Reference: r.Reference, Confirmed: true})
+	confirmation := &sidecar.HarnessRemoteKeyConfirmation{Reference: r.Reference, Confirmed: true}
+	if user == "root" {
+		result, err = self.openRoot(ctx, confirmation)
+	} else {
+		result, err = self.remote.request(ctx, "ssh_open", confirmation)
+	}
 	if err != nil {
 		return err
 	}
@@ -192,6 +198,66 @@ func (self *urSshTerminal) open(ctx context.Context, name, user, command string)
 	}
 	self.remote.handle = result.View
 	return nil
+}
+
+// Opens the reviewed login as root. ur daemon asks for this computer's unlock first, or for the person's key where it has
+// none, whatever was typed here: another program could have answered for them.
+func (self *urSshTerminal) openRoot(ctx context.Context, confirmation *sidecar.HarnessRemoteKeyConfirmation) (*sidecar.HarnessRemoteReply, error) {
+	if _, err := io.WriteString(self.tty, "Now unlock this computer, or touch your approval key.\n"); err != nil {
+		return nil, err
+	}
+	if daemon, ok := self.remote.client.(interface{ DaemonPid() int }); ok {
+		defer urHarnessUnlockOnTerminal(ctx, daemon.DaemonPid())()
+	}
+	reply, err := self.remote.requestUnbound(ctx, self.remote.handle, "ssh_open", confirmation)
+	return reply, urSshRootError(err, runtime.GOOS)
+}
+
+// Why there was no login as root, by the unlock's reason, where urUnlockReasonWords speaks of a login on a site.
+var urSshRootWords = map[sidecar.PersonUnlockReason]string{
+	sidecar.PersonUnlockUnsupported: "ur can't ask for this computer's unlock here",
+	sidecar.PersonUnlockChanged:     "the cloud computer or its settings changed while you were asked: try again",
+	sidecar.PersonUnlockOtherAsked:  "another program asked for your unlock at the same moment, so ur took neither",
+	sidecar.PersonUnlockNeverAsks:   "this computer is set to allow it without asking you",
+	sidecar.PersonUnlockKeyLocked:   "your key takes no more tries: unlock it first",
+	sidecar.PersonUnlockKeysLost:    "a network has lost its keys on this computer: open it again or start it new first",
+}
+
+// err, with words for a login as root that ur daemon refused, and what the person can do where this computer has
+// nothing to ask them with.
+func urSshRootError(err error, goos string) error {
+	refused := (*sidecar.DaemonRpcError)(nil)
+	if !errors.As(err, &refused) {
+		return err
+	}
+	refusal, ok := sidecar.HarnessLinkRefusalIn(refused.Message)
+	if !ok {
+		return err
+	}
+	unlock, _ := strings.CutPrefix(refusal.Reason, sidecar.HarnessLinkUnlockPrefix)
+	reason := sidecar.PersonUnlockReason(unlock)
+	words := urSshRootWords[reason]
+	if words == "" {
+		words = urUnlockReasonWords[reason]
+	}
+	if words == "" {
+		words = "this computer was not unlocked"
+	}
+	ways := &strings.Builder{}
+	for _, way := range reason.Ways(false) {
+		if way == sidecar.PersonUnlockWayBrowser {
+			// no other device answers for a login from this one
+			continue
+		}
+		if line := urUnlockWayWords(way, goos); line != "" {
+			ways.WriteString("\n  - " + line)
+		}
+	}
+	if ways.Len() == 0 {
+		return fmt.Errorf("no login as root: %s: %w", words, sidecar.ErrSshCommandRefused)
+	}
+	return fmt.Errorf("no login as root: %s, and each one needs your yes (%w). What you can do:%s\n  - log in without --user root: that asks for no unlock",
+		words, sidecar.ErrSshCommandRefused, ways)
 }
 
 // Return the status of this exact accepted command. A lost stream

@@ -289,7 +289,7 @@ func TestHumanInputDeviceCannotSignDirectly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := humanInputAuthorization(world.sidecar.Identity().NetworkId, world.memberId, transcript)
+	body := humanInputAuthorization(humanInputVersion, world.sidecar.Identity().NetworkId, world.memberId, transcript)
 	if _, err := world.sidecar.Sign(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body, nil); !errors.Is(err, ErrSidecarSignRefused) {
 		t.Fatal("signed a private authorization without presence")
 	}

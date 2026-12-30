@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The run rules' half in the root (§16.6's taint row, §16.7; plan-MCP-taint-new-session): what the daemon's run binder
 // (mcp/hook_bind.go) reads of the run files, and the taint a control-mode caller's ancestry carries to them. A read of

@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sdk_mobile_bind
+//go:build darwin && (!ios || macos) && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The peer check on macOS (§5.8): LOCAL_PEERCRED's uid must be the daemon's own, the socket sitting in a 0700
 // directory besides. Same-user agents may call it (owner decision 47); no other uid may.

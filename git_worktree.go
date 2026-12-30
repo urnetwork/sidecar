@@ -1176,3 +1176,20 @@ func gitWriteHabits(fileSystem GitFileSystem, habits *GitWorktreeHabits) error {
 	}
 	return gitWriteFileAtomic(fileSystem, gitUrDirectory, gitHabitsName, content, 0o644, false)
 }
+
+// The marker a worktree carries once a fetch into it met an untrusted push.
+const gitUntrustedName = ".git/ur/untrusted"
+
+// Whether a fetch into the worktree met an untrusted push.
+func gitWorktreeUntrusted(fileSystem GitFileSystem) bool {
+	_, err := fileSystem.Lstat(gitUntrustedName)
+	return err == nil
+}
+
+// Marks the worktree as holding what an untrusted push brought.
+func gitMarkUntrusted(fileSystem GitFileSystem) error {
+	if err := fileSystem.MkdirAll(gitUrDirectory, 0o755); err != nil {
+		return err
+	}
+	return gitWriteFileAtomic(fileSystem, gitUrDirectory, gitUntrustedName, []byte("untrusted\n"), 0o644, true)
+}

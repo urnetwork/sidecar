@@ -87,13 +87,17 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	}
 	deadline := start.Add(timeout)
 	// One open: toward a sidecar §6.4's Hello first, then StreamOpen and its answer. Answers too the serial of the Hello
-	// it went under, the one that proved this side's own session (D-PROTO-28), zero toward an edge.
+	// it went under, the one that proved this side's own session (D-PROTO-28), zero toward an edge and for one whose proof
+	// had ended by the time the open looked. verified: a Hello had verified, so what failed was the open.
+	verified := false
 	openOnce := func() (*SubprotocolStream, uint64, error) {
 		var helloSerial uint64
+		verified = false
 		if !edge {
 			if err := self.ensurePeerVerifiedWithin(ctx, peerId, deadline); err != nil {
 				return nil, helloSerial, openFailure(err)
 			}
+			verified = true
 			helloSerial = self.standingHelloSerial(peerId)
 			if refusal := self.restrictedOpenRefusal(peerId, request.Restricted); refusal != nil {
 				return nil, helloSerial, refusal
@@ -179,12 +183,12 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	case edge:
 	case errors.As(err, &rejectErr) && !rejectErr.Local && rejectErr.Code == protocol.StreamRejectCode_SR_INVALID,
 		// the proof of this side's own session ended between its Hello and the open, as a frame at a new epoch ends
-		// it (stream_session.go): the same once more under a fresh Hello
-		0 < helloSerial && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
+		// it (stream_session.go), at once after the Hello too: the same once more under a fresh Hello
+		verified && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
 		if request.Restricted && rejectErr != nil && 0 < helloSerial {
 			self.forgetPeerHello(peerId, helloSerial)
 		}
-		if self.standingHelloSerial(peerId) != helloSerial {
+		if helloSerial == 0 || self.standingHelloSerial(peerId) != helloSerial {
 			stream, _, err = openOnce()
 		}
 	}

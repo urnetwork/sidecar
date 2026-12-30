@@ -74,6 +74,9 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	if err := self.admissionRefusal(authority, &sidecarApprovalRecord{Kind: SidecarApprovalAdmission, SidecarId: &target, MemberId: &memberId}); err != nil {
 		return nil, nil, err
 	}
+	if err := self.anothersDeviceRefusal(target, memberId); err != nil {
+		return nil, nil, err
+	}
 	if self.StorageMode() == StorageModeIsland {
 		return nil, nil, ErrDeviceAdmissionIsland
 	}
@@ -104,6 +107,9 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 		case !configRowPaired(admitted.Row):
 			return nil, nil, ErrDeviceAdmissionStands
 		}
+	}
+	if err := self.ownDeviceRefusal(ctx, target, memberId); err != nil {
+		return nil, nil, err
 	}
 	anchor, err := self.LogAnchor()
 	if err != nil {

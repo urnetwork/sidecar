@@ -55,15 +55,6 @@ type SearchHitRef struct {
 	inexact bool
 }
 
-// What hit's id opens. Whoever names a hit's ref makes it here: an answer's proof compares it whole with the one the
-// session's cursor keeps (searchMcpDelivery), so a field only one of the two had would leave every answer unproven.
-func searchHitRefOf(hit *SearchHit) SearchHitRef {
-	return SearchHitRef{
-		RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
-		trust: hit.Trust, inexact: hit.inexact,
-	}
-}
-
 // The engine's cursors.
 type searchCursorTable struct {
 	settings *SidecarSearchSettings
@@ -239,6 +230,15 @@ func (self *searchCursorTable) hitId(session Id, hit *SearchHit) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:searchCursorTagByteCount])
 }
 
+// What the hit's id opens, as a cursor keeps it and a proof of the hit asks for it again. Whoever names a hit's ref makes
+// it here: the proof compares the two whole (searchMcpDelivery), so a field only one had would leave every answer unproven.
+func (self *SearchHit) opened() SearchHitRef {
+	return SearchHitRef{
+		RepoId: self.Repo, RefId: self.Ref, RefName: self.refName, Path: self.Path, Version: self.Version, DocKey: self.DocKey, DocKind: self.DocKind,
+		trust: self.Trust, inexact: self.inexact,
+	}
+}
+
 // Notes the hits a call of session gave on its cursor token, whole, so their ids open while the cursor lives: at most
 // maxCount a cursor, the oldest forgotten first. A token the session cannot hold, or a cursor gone, notes nothing.
 func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchHit, maxCount int) {
@@ -260,10 +260,11 @@ func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchH
 		cursor.hits = map[string]*SearchHitRef{}
 	}
 	for index, hitId := range hitIds {
+		hit := &hits[index]
 		if _, held := cursor.hits[hitId]; !held {
 			cursor.hitOrder = append(cursor.hitOrder, hitId)
 		}
-		ref := searchHitRefOf(&hits[index])
+		ref := hit.opened()
 		cursor.hits[hitId] = &ref
 	}
 	for maxCount < len(cursor.hitOrder) {

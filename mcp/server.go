@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's MCP server (§16.4, D-MCP-2): Serve is the daemon's mcp mode, one go-sdk ServerSession per relay
 // connection over IOTransport on the session's stream. go-sdk copies ServerOptions at NewServer, so a session cannot

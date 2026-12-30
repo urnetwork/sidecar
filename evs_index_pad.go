@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -33,6 +34,18 @@ func indexNewPadKey(repoKey *EvsRepoKey) (*indexPadKey, error) {
 		return nil, err
 	}
 	return &indexPadKey{generation: repoKey.Generation(), key: key}, nil
+}
+
+// The pad key that an eraser's new shards of the repo take, asked as it writes them: a generation that no device removed so
+// far holds, or the wait for one. Asked only then, since an erasure that writes no shard needs none.
+func (self *EvsClient) indexSealPadKey(repoId Id) func(ctx context.Context) (*indexPadKey, error) {
+	return func(ctx context.Context) (*indexPadKey, error) {
+		repoKey, err := self.args.Gkm.EnsureWritable(ctx, repoId)
+		if err != nil {
+			return nil, err
+		}
+		return indexNewPadKey(repoKey)
+	}
 }
 
 // Padmé's step at length: 2^(E - S), with E = ⌊log2 L⌋ and S = ⌊log2 E⌋ + 1, the granularity EvsPadme rounds to

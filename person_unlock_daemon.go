@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The computer's own unlock on ur daemon (person_unlock.go; §15.8, D-CORE-13; owner decision 1102): what cli/ sets for the
 // system, and the one desk that every method of the daemon asks at.
@@ -9,6 +9,9 @@ import "context"
 
 // A request's bound stands still while a person is asked (QD-518).
 func init() {
+	if !daemonBuild {
+		return
+	}
 	personUnlockWait = daemonPersonWait
 }
 
@@ -35,6 +38,14 @@ func (self *Daemon) sharedUnlockDesk() *PersonUnlockDesk {
 		self.unlockDesk.keepAsked = self.keepUnlockAsked
 	}
 	return self.unlockDesk
+}
+
+// The daemon's one desk, nil for a computer that has no unlock.
+func (self *Daemon) UnlockDesk() *PersonUnlockDesk {
+	if self.PersonUnlock() == nil {
+		return nil
+	}
+	return self.sharedUnlockDesk()
 }
 
 // Asks the person at this computer to unlock for prompt: nil once they did, a *PersonUnlockRefusal otherwise. ctx ends

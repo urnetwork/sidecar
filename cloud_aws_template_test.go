@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 // Source checks for T67's direct CloudFormation stack. The fixed parts come from
 // DESIGN-COMPUTE §11.3 and §11.7, STORAGE-814 T67, and DESIGN §5.8, D-SOCK-20 and §18.5.

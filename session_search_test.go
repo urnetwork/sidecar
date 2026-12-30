@@ -145,6 +145,38 @@ func TestSessionSearchNamesUnheldRunsWithoutReadingStreams(t *testing.T) {
 	}
 }
 
+// A person who searches finds a session that this device never opened, on a device that has read nothing yet. The text is
+// read once, and a text past what a search may hold stays named as not searched.
+func TestSessionSearchForAPersonReadsTheTextItLacks(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	first, _ := testSessionContinueSource(t, world, strings.Repeat("velvet otter ", 1500), "I will remember.")
+	world.world.clock.Advance(time.Second)
+	second, _ := testSessionContinueSource(t, world, "Does it rain?", "It stays dry.")
+	phone := world.world.device(true)
+	streams := &testSessionSearchStreams{RecordStreams: phone.tap.RecordStreams}
+	phone.tap.RecordStreams = streams
+
+	storage := testSessionSearchStorage(t, phone.cold(), nil)
+	for query, run := range map[string]*testSessionRecorder{"velvet otter": first, "stays dry": second} {
+		result, err := sidecar.SessionSearchForPersonForTest(t.Context(), storage, &sidecar.SessionSearchFilter{Query: query})
+		if err != nil || result.Incomplete != nil || len(result.Runs) != 1 || result.Runs[0].RunId != run.run.RunId {
+			t.Fatalf("%q found %+v, incomplete %+v, %v", query, result, result.Incomplete, err)
+		}
+	}
+	before := streams.reads.Load()
+	if _, err := sidecar.SessionSearchForPersonForTest(t.Context(), storage, &sidecar.SessionSearchFilter{Query: "otter"}); err != nil || streams.reads.Load() != before {
+		t.Fatalf("a search of held text read the streams %d times: %v", streams.reads.Load()-before, err)
+	}
+
+	small := sidecar.DefaultSessionSettings()
+	small.SearchTimeout = time.Minute
+	small.SearchBodyByteCount = 16 * 1024
+	result, err := sidecar.SessionSearchForPersonForTest(t.Context(), testSessionSearchStorage(t, phone.cold(), small), &sidecar.SessionSearchFilter{Query: "otter"})
+	if err != nil || len(result.Runs) != 0 || result.Incomplete == nil || !slices.Contains(slices.Concat(result.Incomplete.NotSearched, result.Incomplete.PartiallySearched), first.run.RunId) {
+		t.Fatalf("a text past the bound: %+v, incomplete %+v, %v", result, result.Incomplete, err)
+	}
+}
+
 // Each scan budget returns an explicit partial outcome.
 func TestSessionSearchRunTimeAndByteBoundsReportStoppedEarly(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)

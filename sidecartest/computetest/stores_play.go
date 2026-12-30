@@ -133,6 +133,8 @@ type fakePlaySubscription struct {
 	test                bool
 	// in Play's billing retry, the last renewal unbilled
 	retrying bool
+	// over since another subscription took its place
+	replaced bool
 	// the plan that takes productId's place at the renewal, "" for none
 	nextProductId  string
 	nextBasePlanId string
@@ -699,7 +701,7 @@ func (self *FakePlay) replaceWithLock(token string, purchase *FakePlayPurchase) 
 		return nil, nil, err
 	}
 	old.state = "SUBSCRIPTION_STATE_EXPIRED"
-	old.autoRenew = false
+	old.autoRenew, old.replaced = false, true
 	if err := self.pushWithLock("subscriptionNotification", FakePlaySubscriptionExpired, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionExpired, "purchaseToken": old.token, "subscriptionId": old.productId},
 	}); err != nil {
@@ -801,6 +803,9 @@ func (self *FakePlay) serveSubscriptionGet(writer http.ResponseWriter, request *
 	}
 	if subscription.test {
 		answer["testPurchase"] = map[string]any{}
+	}
+	if subscription.replaced {
+		answer["canceledStateContext"] = map[string]any{"replacementCancellation": map[string]any{}}
 	}
 	body, _ := json.Marshal(answer)
 	writeFakeStoreJson(writer, http.StatusOK, body)

@@ -144,6 +144,7 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 // newTestCloudEnclaveWorld's over admit.
 func newTestCloudEnclaveWorldOn(t *testing.T, role protocol.EnclaveRole, admit *testEnclaveAdmitWorld) *testCloudEnclaveWorld {
 	t.Helper()
+	testStandInsOnly(t)
 	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
 	world := &testCloudEnclaveWorld{
@@ -501,16 +502,16 @@ func TestCloudEnclaveStandsWhenItsCheckIsEnded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a cloud's evidence is read against what the provider's own client fetches (QD-1536)
-	records := world.provider.args.Collateral
-	world.provider.args.Collateral = ended
+	collateral := world.release.collateral.(*testCloudEnclaveCollateral)
+	records := collateral.AttestCollateralClient
+	collateral.AttestCollateralClient = ended
 	if verified, err := world.provider.Verify(ctx, world.args(vm)); verified != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("an ended check answered %v", err)
 	}
 	if _, deletes := vm.counts(); deletes != 0 {
 		t.Fatalf("an ended check deleted the VM %d times", deletes)
 	}
-	world.provider.args.Collateral = records
+	collateral.AttestCollateralClient = records
 	if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
 		t.Fatalf("the check made again answered %v", err)
 	}
@@ -564,7 +565,7 @@ func TestCloudEnclaveStandsWhileItsCheckGetsNoAnswer(t *testing.T) {
 			append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...),
 		}}
 		world.identityErrs = test.identityErrs
-		collateral := &testFailingCollateral{cloudAttestCollateralGetter: world.provider.args.Collateral, errs: test.collateralErrs}
+		collateral := &testFailingCollateral{cloudAttestCollateralGetter: world.release.collateral, errs: test.collateralErrs}
 		world.provider.args.Collateral = collateral
 		started := world.clock.Now()
 		verified, err := world.provider.Verify(t.Context(), world.args(vm))

@@ -13,9 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -318,8 +316,7 @@ func (self *TestInstance) stop() error {
 	}()
 	var errs []error
 	for _, each := range running {
-		closeCtx, closeCancel := self.net.clientCloseContext()
-		if err := self.net.CloseSidecar(closeCtx, each); err != nil {
+		if err := self.net.closeSidecar(each); err != nil {
 			network := "no network"
 			if networkId := each.NetworkId(); networkId != nil {
 				network = fmt.Sprintf("network %s", *networkId)
@@ -331,7 +328,6 @@ func (self *TestInstance) stop() error {
 				self.running = append(self.running, each)
 			}()
 		}
-		closeCancel()
 	}
 	if instance != nil {
 		instance.Close()
@@ -340,23 +336,6 @@ func (self *TestInstance) stop() error {
 		cancel()
 	}
 	return errors.Join(errs...)
-}
-
-// CloseAndWait of running, whose clock is the Net's, for a test in whose middle a Sidecar stops. The stop first sends what
-// the record and its index files still owe, for RecordIndexSettings.FlushTimeout at most (RECORD.md 5.3), and that may
-// wait for a key or a store which only the clock brings. The Net's clock stands still, so it would hold the stop for good:
-// once the flush had its FlushTimeout by the computer's clock, the Net's goes to the flush's end too. A stop that ends
-// sooner, or that waits for anything else, moves no clock.
-func (self *Net) CloseSidecar(ctx context.Context, running *sidecar.Sidecar) error {
-	flushTimeout := sidecar.DefaultRecordIndexSettings().FlushTimeout
-	flushEnd := self.clock.Now().Add(flushTimeout)
-	stopTimer := time.AfterFunc(Scaled(flushTimeout), func() {
-		if slices.ContainsFunc(self.clock.PendingTimers(), flushEnd.Equal) {
-			self.clock.AdvanceTo(flushEnd)
-		}
-	})
-	defer stopTimer.Stop()
-	return running.CloseAndWait(ctx)
 }
 
 // Ends every Sidecar and the instance, and reports a Sidecar that did not end in time (Net.closeFailed): a test closes

@@ -75,7 +75,7 @@ func newStorageMigrateKeysCarryTo(t *testing.T, destApi func(carry *storageMigra
 	source := newGkmFenceWorld(t)
 	mover, reformer := source.flows[source.b], source.flows[source.a]
 	carry := &storageMigrateKeysCarry{source: source, mover: mover, reformer: reformer, migrationId: sidecar.NewId(),
-		genesis: [sha256.Size]byte(source.log.GenesisSha256())}
+		genesis: sha256.Sum256([]byte("source carry genesis"))}
 	destGenesis := sha256.Sum256([]byte("destination carry genesis"))
 	sourceView := source.state()
 	mover.client.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: sourceView, genesis: carry.genesis})
@@ -137,20 +137,20 @@ func newStorageMigrateKeysCarryTo(t *testing.T, destApi func(carry *storageMigra
 	return carry
 }
 
-// What a device of the source keeps of the log it left, to which it holds who carried its keys over (owner decision
-// 1259), as Sidecar.GkmSourceAuth answers it.
-func (self *storageMigrateKeysCarry) sourceAuth(genesisSha256 []byte) sidecar.GkmAuthView {
-	if !bytes.Equal(genesisSha256, self.genesis[:]) {
-		return nil
-	}
-	return self.source.log.Tip()
-}
-
 // The destination's log at its next entry, as the mover's client reads it.
 func (self *storageMigrateKeysCarry) destinationView() *migrateKeysAuthView {
 	view := &migrateKeysAuthView{GkmAuthView: self.destination.state(), genesis: self.destGenesis}
 	self.destClient.AuthAdvanced(view)
 	return view
+}
+
+// The newest state a device verified of the source's log, which the signer of a carried ladder is held to; nil for another
+// log's Genesis.
+func (self *storageMigrateKeysCarry) sourceAuth(genesisSha256 []byte) sidecar.GkmAuthView {
+	if !bytes.Equal(genesisSha256, self.genesis[:]) {
+		return nil
+	}
+	return &migrateKeysAuthView{GkmAuthView: self.source.state(), genesis: self.genesis}
 }
 
 // The destination's forms of the repo, oldest first, each held to the one before it.
@@ -238,7 +238,8 @@ func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
 	alarms := []*sidecar.GkmAlarm{}
 	member, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
 		SidecarId: carry.reformer.id, Api: carry.destStore.api(carry.reformer.label, carry.reformer.id), Sign: carry.reformer.signer.Sign,
-		Secrets: carry.reformer.secrets, Clock: source.clock, SourceAuth: carry.sourceAuth, Alarm: func(alarm *sidecar.GkmAlarm) { alarms = append(alarms, alarm) },
+		Secrets: carry.reformer.secrets, Clock: source.clock, Alarm: func(alarm *sidecar.GkmAlarm) { alarms = append(alarms, alarm) },
+		SourceAuth: carry.sourceAuth,
 	})
 	if err != nil {
 		t.Fatal(err)

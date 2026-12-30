@@ -37,12 +37,12 @@ const (
 	takeoutMailByteCount = 1 << 30
 )
 
-// The person's own mail.
+// The mail's part of a takeout.
 type takeoutMailSection struct {
 	sidecar *Sidecar
 }
 
-// See takeoutSection.
+// Says that this section is the mail.
 func (self *takeoutMailSection) partKind() TakeoutPartKind {
 	return TakeoutPartMail
 }
@@ -69,7 +69,7 @@ func (self *Sidecar) takeoutMail(ctx context.Context) (mail *MailClient, present
 	return mail, true, false, err
 }
 
-// See takeoutSection.
+// Visits every message that the person's mailbox shows, the tables beside them and the drafts.
 func (self *takeoutMailSection) walk(ctx context.Context, walk takeoutWalk) error {
 	mail, present, elsewhere, err := self.sidecar.takeoutMail(ctx)
 	if err != nil || !present {
@@ -152,7 +152,7 @@ func takeoutMailFolder(view *MailView, listed MailFolder, entry *MailViewEntry) 
 	return MailFolderInbox
 }
 
-// The folder's name in a copy.
+// The name of a mail folder in the copy, Inbox for any other.
 func takeoutMailFolderName(folder MailFolder) string {
 	switch folder {
 	case MailFolderTrash:
@@ -200,7 +200,7 @@ func takeoutPlainName(text string) string {
 	}, text)
 }
 
-// The message as the copy takes it, with a key that puts the newest first and the trash last.
+// One message as a thing in the copy, keyed so that the newest come first and trash after everything else.
 func takeoutMailItem(view *MailView, folder MailFolder, entry *MailViewEntry) *takeoutItem {
 	at, id := entry.Entry.GetTime(), entry.Entry.GetId()
 	below := "0"

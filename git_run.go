@@ -1158,6 +1158,21 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 		out.fail(128, errors.New("ur git pushes one branch at a time"))
 		return nil
 	}
+	if pushArgs.Branch == gitHostHead {
+		// the branch that is checked out, which goes to its own name where no other is given, as git does
+		head, err := repository.refs.Head()
+		if err != nil {
+			return err
+		}
+		name, found := strings.CutPrefix(head.Symbolic, GitBranchPrefix)
+		if !found {
+			return ErrGitPushDetached
+		}
+		pushArgs.Branch = name
+		if pushArgs.RemoteBranch == gitHostHead {
+			pushArgs.RemoteBranch = name
+		}
+	}
 	if len(names) == 1 && !pushArgs.SetUpstream && !strings.Contains(names[0], ":") {
 		// a tag: refs/tags/<name> named outright, or a name only a tag holds
 		tag, outright := strings.CutPrefix(names[0], GitTagPrefix)

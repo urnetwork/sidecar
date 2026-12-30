@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,9 +36,16 @@ func TestTheFirstDevicesCodeCountsWithoutAHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// deriving its keys erases a code, so the hash comes from a copy
-	copied := *code
-	keys, err := copied.Keys()
+	// a code gives its keys once, so the hash comes from the same words typed again
+	words, err := code.Words()
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed, err := sidecar.ParseRecoveryCode(strings.Join(words, " "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := typed.Keys()
 	if err != nil {
 		t.Fatal(err)
 	}

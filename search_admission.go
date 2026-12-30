@@ -76,7 +76,7 @@ func (self *searchEngineStream) admitsHit(hit *searchRankedHit) (bool, error) {
 	// the ref it has once it is returned, but for its trust, which is judged only then
 	found := searchHitOf(hit)
 	found.refName = self.refNames[[2]Id{hit.repoId, hit.refId}]
-	ref := searchHitRefOf(&found)
+	ref := found.opened()
 	if self.admission.hit(self.callCtx, &ref) {
 		return true, nil
 	}

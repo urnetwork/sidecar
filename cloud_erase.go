@@ -44,9 +44,9 @@ func (self *CloudWizard) Erase(ctx context.Context, args *CloudDeleteArgs) (*Clo
 // Deletes resources, read's or a claimed stack's, by both halves, from the one that the record says is next. It answers
 // read as it then is: a mark that couldn't be written stops the delete before the half that can't be looked at again.
 func (self *CloudWizard) eraseStack(ctx context.Context, read *CloudStackRead, adapter CloudAdapter, resources *CloudStackResources) (*CloudErased, *CloudStackRead, error) {
-	isPaid := read.Record == nil || !read.Record.isErasedOfPaid()
-	if replaced := read.Record.replacedVm(); isPaid && replaced != nil {
-		// both VMs of an image update, before the disk that one of them has
+	costs := read.Record == nil || !read.Record.isErasedOfPaid()
+	if replaced := read.Record.replacedVm(); costs && replaced != nil {
+		// both VMs of an image update, before the disk that one of them has, however the cloud deletes the rest
 		if err := deleteCloudVm(ctx, adapter, replaced); err != nil {
 			return nil, read, err
 		}
@@ -59,7 +59,7 @@ func (self *CloudWizard) eraseStack(ctx context.Context, read *CloudStackRead, a
 	if record := read.Record; record != nil {
 		devices = record.Devices
 	}
-	if isPaid {
+	if costs {
 		if err := eraser.ErasePaid(ctx, resources); err != nil {
 			return nil, read, err
 		}

@@ -180,10 +180,13 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 	}
 
 	// a release that lists the image's registers admits it, labeled A1 as the policy's line is, only by those very
-	// registers: RTMR0 to 3, each as the policy gives it, since nothing of one start is measured into them there
-	world.profile.PayloadRootSha256 = strings.Repeat("7", 64)
+	// registers; no release of ours carries them yet. An own cloud's enclave binds B in its report data, so its RTMR3 is
+	// the image's own, as a release lists it, and no event of the boot's
+	bootstrapBound := args.BootstrapSha256
 	replayed := world.profile.Replayed
-	world.profile.Rtmr3, world.profile.Replayed, args.BootstrapSha256 = hex.EncodeToString(world.body.rtmrs[3][:]), nil, nil
+	args.BootstrapSha256 = nil
+	world.profile.Rtmr3, world.profile.Replayed = hex.EncodeToString(world.body.rtmrs[3][:]), nil
+	world.profile.PayloadRootSha256 = strings.Repeat("7", 64)
 	for _, listed := range []struct {
 		label    string
 		rtmr2    string
@@ -205,6 +208,7 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 		}
 	}
 	args.Release, args.ReleaseKeys = release.files, release.keys
+	args.BootstrapSha256 = bootstrapBound
 	world.profile.Rtmr3, world.profile.Replayed = "", replayed
 
 	// the quote's own refusals come first: another bootstrap in RTMR3

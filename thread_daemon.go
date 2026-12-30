@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The review, preview and confirmed actions are private to a network's person. An attached process
 // receives only the narrower thread tools and can never confirm a choice through the daemon.

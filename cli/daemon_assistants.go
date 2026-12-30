@@ -4,7 +4,6 @@
 package cli
 
 import (
-	"context"
 	"net/http"
 	"sync/atomic"
 
@@ -37,15 +36,4 @@ func (self *urAssistantTools) EndAssistant(approvalId sidecar.Id) {
 	if tools := self.tools.Load(); tools != nil {
 		tools.EndAssistant(approvalId)
 	}
-}
-
-// Starts running's server of assistants; the answer ends it. One that does not start leaves the network otherwise as it
-// was, and the app says that this computer can't serve now.
-func startUrAssistants(ctx context.Context, running *sidecar.Sidecar, tools sidecar.AssistantTools, log sidecar.Logger) func() {
-	remove, err := running.ServeAssistants(ctx, tools)
-	if err != nil {
-		log.Warningf("[ur]starting the server of outside assistants: %s", err)
-		return func() {}
-	}
-	return remove
 }

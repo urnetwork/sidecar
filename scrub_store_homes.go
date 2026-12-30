@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // What the stores of one computer's networks share (DESIGN-COMPUTE §37.13's there row; D-SCRUB-8). A daemon hosts a
 // Sidecar for each network, each with its own redaction list and its own answers, over the same harnesses' homes:

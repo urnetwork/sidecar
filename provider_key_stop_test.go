@@ -147,8 +147,8 @@ func TestProviderKeyChildren(t *testing.T) {
 	}
 }
 
-// Changing to a key's model shows its own price to write the context, or that nobody knows it, and never happens for a
-// price.
+// Changing to a key's model shows what its provider asks to write the context, or that nobody knows it, and never happens
+// for a price.
 func TestProviderKeyNeverForItsPrice(t *testing.T) {
 	router := newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)
 	world := newHarnessTestWorld(t, router, nil, nil)

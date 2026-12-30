@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // An optional, per-connection agreement for the EVS read envelope. With no
 // agreed extension identifier the daemon installs no negotiation middleware.

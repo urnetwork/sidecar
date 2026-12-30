@@ -60,14 +60,14 @@ func (self *Daemon) GitListen() (addresses []string, fixed bool) {
 	return self.GitHttp().listenAddresses(), false
 }
 
-// The addresses that git's HTTP front listens on, a copy.
+// The addresses that git's HTTP front is set to listen on.
 func (self *DaemonGitHttp) listenAddresses() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.listen)
 }
 
-// Has git's HTTP front listen on addresses from now on. One that ran on others ends and starts again.
+// Changes where git's HTTP front listens, ending the listener that stands if the addresses differ.
 func (self *DaemonGitHttp) setListen(addresses []string) error {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
@@ -91,14 +91,14 @@ func (self *DaemonGitHttp) setListen(addresses []string) error {
 	return nil
 }
 
-// The addresses that git's SSH front listens on, a copy.
+// The addresses that git's SSH front is set to listen on.
 func (self *DaemonGitSsh) listenAddresses() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.listen)
 }
 
-// Has git's SSH front listen on addresses from now on. One that ran on others ends and starts again.
+// Changes where git's SSH front listens, ending the listener that stands if the addresses differ.
 func (self *DaemonGitSsh) setListen(addresses []string) error {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()

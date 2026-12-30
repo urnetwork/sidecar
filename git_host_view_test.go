@@ -44,8 +44,6 @@ func TestGitHostViewJoins(t *testing.T) {
 	if view := phone.view(t); !view.CanChange || view.Off != nil || view.Person != nil || len(view.Keys) != 0 || len(view.Hosts) != 1 || !view.Hosts[0].Known || view.Hosts[0].KeysPage == "" {
 		t.Errorf("before anything is set up: %+v", view)
 	}
-	// the laptop joins as they are made, so it has no copy of either
-	world.unseen(laptop.id)
 	work, home := phone.makeKey(t, "work"), phone.makeKey(t, "home")
 	if err := phone.setup.SetPerson(ctx, true, &GitPerson{Name: "Ada", Email: "ada@mail.example"}); err != nil {
 		t.Fatal(err)
@@ -63,7 +61,7 @@ func TestGitHostViewJoins(t *testing.T) {
 	if view.Person == nil || *view.Person != (GitPerson{Name: "Ada", Email: "ada@mail.example"}) || view.UnreadCount != 0 {
 		t.Errorf("%+v", view)
 	}
-	if len(view.Keys) != 2 || view.Keys[0].Here || view.Keys[0].KeyId != work.KeyId || view.Keys[0].Name != "work" || view.Keys[0].Type != ssh.KeyAlgoED25519 ||
+	if len(view.Keys) != 2 || !view.Keys[0].Here || view.Keys[0].KeyId != work.KeyId || view.Keys[0].Name != "work" || view.Keys[0].Type != ssh.KeyAlgoED25519 ||
 		!strings.HasPrefix(view.Keys[0].Fingerprint, "SHA256:") || !strings.HasPrefix(view.Keys[0].Public, "ssh-ed25519 ") ||
 		!slices.Equal(view.Keys[0].Repositories, []string{"code.example/acme/app"}) ||
 		!slices.Equal(view.Keys[1].Repositories, []string{"git.own.example:2222/srv/tools"}) {

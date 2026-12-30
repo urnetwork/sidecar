@@ -435,6 +435,27 @@ func (self *GkmGroupClient) adoptedForm(repoId Id) (*gkmVerifiedForm, error) {
 	}, nil
 }
 
+// The moved form this device follows the repo by, where its records of the repo are of state's log already. Nil for none.
+func (self *GkmGroupClient) followedMove(state GkmAuthView, repoId Id) (*gkmVerifiedForm, error) {
+	kept, err := self.adoptedForm(repoId)
+	if err != nil || kept == nil || kept.moved == nil {
+		return nil, err
+	}
+	named, err := self.recordsLog(repoId)
+	if err != nil || named == nil || !bytes.Equal(named, gkmStateLog(state)) {
+		return nil, err
+	}
+	return kept, nil
+}
+
+// Whether form is the same device's next one of the move that self made, as it signs one where the source's key turned
+// meanwhile (§10.5's merge row). It takes no records out of another log, which self did, so this log alone judges it, as it
+// judges any re-form.
+func (self *gkmVerifiedForm) goesOnIn(form *gkmVerifiedForm) bool {
+	return self != nil && form.moved != nil && self.signerId == form.signerId &&
+		self.moved.MigrationId == form.moved.MigrationId && self.moved.SourceGenesis == form.moved.SourceGenesis
+}
+
 // The re-form's GroupForm naming groupId, for a device that meets a re-formed group it never adopted, a joiner or a
 // first wrap's reader: read from gkm, verified, its signer held to §10.6's rule, and kept. Nil for a group no
 // re-form made.
@@ -690,7 +711,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 		if pins, err := client.repoPins(self.repoId); err == nil {
 			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
 			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
-			signed, err := client.newestServiceForm(ctx, self.repoId)
+			signed, err := client.placedServiceForm(ctx, self.repoId, Id{})
 			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
@@ -1312,6 +1333,11 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 		return false, fmt.Errorf("%w: %s", ErrGkmReformRefused, detail)
 	}
 
+	followed, err := client.followedMove(state, self.repoId)
+	if err != nil {
+		return false, err
+	}
+
 	// the forms from this device's group to the newest, each verified and its signer held to §10.6's rule
 	var newest *gkmVerifiedForm
 	// the forms that carry another log's ladder, the nearest to this device's group last, and each one's state there,
@@ -1343,7 +1369,7 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 		if newest == nil {
 			newest = form
 		}
-		if form.moved != nil {
+		if form.moved != nil && !followed.goesOnIn(form) {
 			source, err := client.checkCarrier(self.repoId, form)
 			if errors.Is(err, ErrGkmNotWriter) || errors.Is(err, ErrGkmNoRepo) {
 				return refuse(GkmRefusalSigner, form.generation, form.signerId, gkmCarrierRefusal)

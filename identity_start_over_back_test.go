@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -570,6 +571,57 @@ func TestTakingAStartOverBackLeavesNoMachineBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.requireBack(t)
+}
+
+// A network that was started over has given its runs' keys up until its new device is there, so whoever asks for a person's
+// own act meanwhile is told from an agent by the programs above it, as while a keychain is locked.
+func TestTheRunsOfANetworkThatStartsOverDoNotRead(t *testing.T) {
+	world := newStartedOverTestWorld(t, false)
+	if !world.sidecar.RunsUnreadable(ErrSidecarStoreFailed) {
+		t.Error("a person at a computer that starts over is an agent")
+	}
+	if world.sidecar.RunsUnreadable(ErrProcessUnknown) {
+		t.Error("a caller whose process doesn't read is a person")
+	}
+	world.login(t)
+	if world.sidecar.RunsUnreadable(ErrSidecarStoreFailed) {
+		t.Error("a run file that doesn't open in an open keychain leaves the caller to the names")
+	}
+}
+
+// The new device waits to be let in, so it has no key to verify the network's log with. It reads that log to its end, and
+// what the log names is what counts: the old device comes back while nobody let the new one in, and not once it was revoked.
+func TestTakingAStartOverBackWhileTheNewDeviceWaits(t *testing.T) {
+	world := newStartedOverTestWorld(t, true)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	net := newTestConfigNet(t)
+	old := net.device("the old device", net.ownerMemberId)
+	old.sidecarId = world.oldSidecarId
+	net.admitDevice(net.owner, old, 0)
+	projection := newTestConfigProjection(net)
+	client := newTestJoiningClient(t, net, projection, newTestConfigClientStore(), &identityTestClock{current: time.UnixMilli(net.timeMs)})
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
+	if err := world.sidecar.ReadNetworkLog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.TakeBackRefusal(); err != nil {
+		t.Errorf("a page of a device that waits: %v", err)
+	}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(old, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverUnchecked)
+	world.requireStillReplaced(t, newSidecarId)
+	projection.publish(net)
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverRevoked)
+	world.requireStillReplaced(t, newSidecarId)
+
+	added := net.device("the new device", net.ownerMemberId)
+	added.sidecarId = newSidecarId
+	net.admitDevice(net.owner, added, 0)
+	projection.publish(net)
+	requireError(t, world.takeBack(t, world.code()), ErrSidecarStartOverAdmitted)
+	world.requireStillReplaced(t, newSidecarId)
 }
 
 // An authority of a later build that says whose log it reads, and nothing of the machines in it.

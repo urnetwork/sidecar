@@ -265,17 +265,16 @@ func testUnlockDecision(t *testing.T, spend *testSpendWorld, request *StoredAppr
 // start joins no request without it, and a decision by the unlock is kept for the marked request alone.
 func TestTheLedgerKeepsWhoStartedWhatLasts(t *testing.T) {
 	world := newTestApprovalWorld(t)
-	// a port let in, as in the list of starts, until a day after this world's now: the list's own end is over by then
-	expose := proto.Clone(testBuildableActions()["bridge_expose"]).(*protocol.CanonicalAction)
-	expose.TargetSidecarId, expose.ExpiresMillis = world.spend.laptop.Bytes(), world.clock.Now().Add(24*time.Hour).UnixMilli()
-	stored := buildTestAction(t, expose)
-	// as the bridge registers one for the ports it lets in
-	world.lookups[SidecarActionExpose] = world.effect.lookup
+	port := proto.Clone(testStarts(t, world.spend.laptop)[4].action.Action).(*protocol.CanonicalAction)
+	// an end that lies ahead in this world
+	port.ExpiresMillis = world.clock.Now().Add(24 * time.Hour).UnixMilli()
+	stored := buildTestAction(t, port)
 	own := func() *SidecarAction {
 		action := world.action(stored)
 		action.RunId, action.AgentId = nil, nil
 		return action
 	}
+	world.lookups[SidecarActionExpose] = world.effect.lookup
 	person := WithPersonStart(t.Context(), SidecarActionExpose)
 	// asked by nobody that can be told, by a run, and under a mark for another kind
 	unknown := world.pendingRequest(world.gate.Authorize(t.Context(), own(), nil))

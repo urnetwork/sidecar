@@ -96,8 +96,8 @@ func (self *indexEvsStore) retainedFileWrites(ctx context.Context, head *EvsVeri
 			switch protocol.EvsEntryKind(entry.GetKind()) {
 			case protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY:
 				parent := names[path]
-				rows, err := EvsOpenNameTable(entry.GetNames(), epoch, func(source uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
-					manifest, err := keys.manifest(ctx, source)
+				rows, err := EvsOpenNameTable(entry.GetNames(), epoch, statement.Statement.Push.GetGeneration(), func(source uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+					manifest, err := keys.manifest(ctx, generation)
 					if err != nil {
 						return nil, nil, EvsToken{}, err
 					}
@@ -109,7 +109,9 @@ func (self *indexEvsStore) retainedFileWrites(ctx context.Context, head *EvsVeri
 					return manifest, sourceKey, sourcePath.Last(), err
 				})
 				if err != nil {
-					self.repo.client.alarm(self.repo.repoId, head.RefId, SidecarEvsAlarmTamper, path, nil)
+					if evsNameTampered(err) {
+						self.repo.client.alarm(self.repo.repoId, head.RefId, SidecarEvsAlarmTamper, path, nil)
+					}
 					return nil, err
 				}
 				for _, row := range rows {

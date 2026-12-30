@@ -108,7 +108,6 @@ func TestHarnessRemoteDaemonSaysReconnecting(t *testing.T) {
 	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, func() []DaemonNetwork {
 		return []DaemonNetwork{{Sidecar: core, NetworkId: network}}
 	})
-	// the person gave this computer's unlock for links to the host
 	person, record := &testLinkPerson{}, &testLinkRecord{}
 	remote.askLink, remote.linkRecord = func() harnessLinkAsk { return person.ask }, record.writer
 	done := make(chan struct{})

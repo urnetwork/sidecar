@@ -238,6 +238,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.enclave-root">
+    <description>Log in as root to a cloud computer of yours</description>
+    <message>ur was asked to log in as root to your cloud computer $(computer) in the network $(network), and $(act). Root can change everything there. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.auth-key">
     <description>Make a key that lets devices into your network</description>
     <message>ur was asked to make a key that lets $(devices) into the network $(network) without asking anybody. Whoever has the key can bring a device in. Unlock only if you asked for this just now.</message>
@@ -371,6 +381,26 @@
   <action id="network.ur.unlock.browser-pair">
     <description>Let a web browser ask for saved logins</description>
     <message>URnetwork was asked to let $(browser) ask for logins, addresses and passkeys from Burner in the network $(network). It shows the number $(code). Each one still takes an unlock. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.private-value">
+    <description>Give one private value to an agent's one call</description>
+    <message>ur was asked to give the private value $(value) to $(destination), for one use, $(asker). Unlock only if you have read this request in the app or with "ur secrets answer".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.private-value-outside">
+    <description>Give one private value to an agent that read content from outside</description>
+    <message>ur was asked to give the private value $(value) to $(destination), for one use, $(asker). The agent had read content from outside. Unlock only if you have read this request in the app or with "ur secrets answer".</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

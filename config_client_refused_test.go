@@ -153,10 +153,17 @@ func TestARefusedBaseIsRefusedAgainAfterEveryRestart(t *testing.T) {
 		if fork := client.Fork(); fork != nil {
 			t.Errorf("full tail %t: with another entry there the stop is %v", fullTail, fork)
 		}
-		if document := world.store.document(t); document.RefusedBase != nil || (0 < len(document.Rows)) != keeps.rows ||
-			!fullTail && rowsCount < len(document.Rows) {
+		document := world.store.document(t)
+		if document.RefusedBase != nil || (0 < len(document.Rows)) != keeps.rows || !fullTail && rowsCount < len(document.Rows) {
 			t.Errorf("full tail %t, rows that fit %t: after the stop the store holds the refusal %v and %d rows, before it %d",
 				fullTail, keeps.rows, document.RefusedBase, len(document.Rows), rowsCount)
+		}
+		keptByteCount := 0
+		for _, rows := range document.Rows {
+			keptByteCount += len(rows)
+		}
+		if limit := settings().RetainedEntryByteCount; !fullTail && limit < keptByteCount {
+			t.Errorf("a phone keeps %d bytes of rows, past %d", keptByteCount, limit)
 		}
 	}
 }

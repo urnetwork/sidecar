@@ -246,7 +246,7 @@ func TestStorageRetiredClientsWritesAreAnsweredFirst(t *testing.T) {
 	}
 	for _, role := range []string{evsScopeWrite, evsScopeAdmin, evsScopeDeposit, evsScopeRead} {
 		transport := &storageRetireTestTransport{entered: make(chan struct{}), released: make(chan struct{})}
-		client := &EvsClient{http: newHttp(transport), pins: NewEvsPinStore(newEvsTestStore(t), DefaultEvsSettings())}
+		client := &EvsClient{http: newHttp(transport), pins: &EvsPinStore{}}
 		sidecar := newTestSidecar(t)
 		call := &evsCall{route: "a push", method: http.MethodPost, path: "/", repoId: NewId(), role: role}
 		answered := make(chan error, 1)

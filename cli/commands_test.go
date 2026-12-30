@@ -1050,6 +1050,8 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 	shared := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageShared, FolderCount: 1, Others: []sidecar.SidecarLogoutOther{
 		{SidecarId: awayId, Name: "old laptop", Mine: true}, {MemberId: personId},
 	}}
+	removed := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true}
+	refused := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true, RemovedByServers: true, Others: shared.Others}
 	unread := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}
 	moving := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}
 	hosted := newTestUrHosted(t)
@@ -1072,6 +1074,11 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 		{name: "json", storage: own, args: []string{"--json"}, lines: []string{"y", "y"}, failed: true, says: []string{`"logged_out":false`, `"state":"own"`, "--delete-storage"}},
 		{name: "the other flag", storage: own, args: []string{"--keep-unreadable-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--delete-storage"}},
 		{name: "json, the flag", storage: own, args: []string{"--json", "--delete-storage"}, out: true, says: []string{`"logged_out":true`}},
+		{name: "removed", storage: removed, lines: []string{"n"}, says: []string{"was removed from your network", "3 MiB", "saved only here", "ur storage export", "nothing changed"}},
+		{name: "removed, as our servers alone say", storage: refused, lines: []string{"n"}, says: []string{
+			"URnetwork says that this device was removed", "Its own records don't say so", "3 MiB", "what they saved only here", "old laptop", awayId.String(), personId.String(),
+			"ur storage export", "nothing changed",
+		}},
 		{name: "shared", storage: shared, lines: []string{"y", "y"}, failed: true, says: []string{"old laptop", awayId.String(), personId.String(), "ur storage move"}},
 		{name: "shared, the flag", storage: shared, args: []string{"--delete-storage"}, failed: true, says: []string{"old laptop"}},
 		{name: "shared, the other flag", storage: shared, args: []string{"--keep-unreadable-storage"}, failed: true, says: []string{"old laptop"}},

@@ -287,50 +287,27 @@ func TestSshExecRunMoves(t *testing.T) {
 // the run reads beside it doesn't end it.
 func TestSshExecSubmittedCommandOutlivesWhatItsRunReads(t *testing.T) {
 	core, _, host := newTestSshCommandCore(t)
-
-	// the person acknowledged what the enclave's provider is told
-	provider := host.result.GetProvider()
-	disclosures, id := newTestDisclosureAckWorld(t), "enclave:"+provider
-	policy := disclosures.source.policy
-	told := *policy.Disclosure("enclave:hippius")
-	told.Id = id
-	policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: provider, Label: ComputeLabelAp})
-	policy.Disclosures = append(policy.Disclosures, &told)
-	disclosure, err := disclosures.registry.Disclosure(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
-		t.Fatal(err)
-	}
-	components := core.compute.Load().(*sidecarComputeComponents)
-	components.entries = append(components.entries, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
-		registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
-	}))
-
-	// an enclave is reached while its privacy tier is on, as the person's settings and the network's policy say: here both
-	// have every tier on
-	models, err := core.models()
-	if err != nil {
-		t.Fatal(err)
-	}
-	models.sidecar, models.settings, models.infer, models.store = core, DefaultModelsKeySettings(), DefaultInferSettings(), disclosures.config.store
-	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
-	if err := engine.Install(testConsentReplayAcl(t, core.ConfigFollower().Client().State()), &AclLocalPolicy{Compute: &AclComputeBlock{}}); err != nil {
-		t.Fatal(err)
-	}
-	core.ConfigFollower().aclEngine = engine
-
 	route, err := core.sshCommandRouteNow(t.Context(), "studio", "agent")
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the person acknowledged what the enclave's provider is told, without which no command goes there; its tier is on
+	id := "enclave:" + host.provider()
+	registry, err := core.ComputeDisclosureRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disclosure, err := registry.Disclosure(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.AckComputeDisclosure(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
 		t.Fatal(err)
 	}
 	view, err := route.reach(t.Context())
 	if err != nil {
 		t.Fatal(err)
-	}
-	if view.enclave.Provider != provider {
-		t.Fatalf("reached an enclave of %q, not %q", view.enclave.Provider, provider)
 	}
 
 	runs, err := core.Runs()

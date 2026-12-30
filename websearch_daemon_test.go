@@ -426,3 +426,27 @@ func TestWebSearchAncestorRunsOn(t *testing.T) {
 		t.Fatalf("an unread pid: %v", err)
 	}
 }
+
+// The tools of a person's first talk are chosen before the device ever worked remotely, so with no ticket held: the search
+// is among them where the policy that came with the app has its line. A policy without the line offers none.
+func TestWebSearchIsOfferedBeforeTheFirstTicket(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, "{\"version\":1}")
+	device := &webSearchSidecarPolicy{sidecar: world.core, settings: DefaultWebSearchSettings()}
+	if device.Offered() {
+		t.Fatal("offered by a policy with no search line")
+	}
+	line, err := WebSearchPolicyLineJson(testWebSearchLine(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := testAttestFirstChanges()
+	changes.Search, changes.Disclosures = line, append(changes.Disclosures, testAttestSearchDisclosures(t)...)
+	testPlanRegisteredOffer(t, world, changes)
+	gate, err := world.core.ComputePolicyGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gate.Ticket() != nil || !device.Offered() {
+		t.Fatalf("with a ticket %t, offered %t", gate.Ticket() != nil, device.Offered())
+	}
+}

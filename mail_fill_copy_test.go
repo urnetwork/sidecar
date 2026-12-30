@@ -219,7 +219,6 @@ func TestMailFillCopyLeavesOutAnAddressThatCameToAnotherNetwork(t *testing.T) {
 // An address made ahead takes mail, is in no list, and is one site's once the extension gave it out.
 func TestMailBurnerSpareFromItsMakingToItsSite(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
-	world.gate.asksOnceUnstanding = true
 	ctx := t.Context()
 	made, err := world.client.KeepSpareBurners(ctx, 1, 3, MailConfigActionArgs{})
 	if err != nil || made != 2 {
@@ -431,7 +430,6 @@ func TestMailFillSaveKeepsWhatASiteKnows(t *testing.T) {
 func TestMailFillCopyThroughThePairedReceiver(t *testing.T) {
 	for _, consented := range []bool{true, false} {
 		pair, receiver := newMailRemoteAppsTestPair(t, consented)
-		pair.paired.gate.asksOnceUnstanding = true
 		device := pair.paired.client
 		ctx := context.Background()
 		if _, err := receiver.client.PutVaultEntry(ctx, testMailVaultEntry("shop@acme.root.example", "synthetic password")); err != nil {

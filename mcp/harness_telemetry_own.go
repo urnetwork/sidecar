@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A person's or a company's own telemetry of Claude Code stays (§16.18's harness OpenTelemetry; QD-822): Claude Code has
 // one logs exporter, so ur's settings in its place would end theirs. Where its settings, or the environment it is

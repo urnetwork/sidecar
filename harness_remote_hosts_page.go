@@ -6,7 +6,7 @@ package sidecar
 import "context"
 
 // A page attachment has no native scheduler or polling lifetime.
-func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, session *HarnessRemoteSession) func() {
+func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, permit *harnessLinkPermit, session *HarnessRemoteSession) func() {
 	return func() {}
 }
 

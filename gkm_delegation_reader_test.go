@@ -35,14 +35,12 @@ func TestADelegationsAgentReadsByItsReaderKey(t *testing.T) {
 		ReaderXwingPublicKey: delegationKey.PublicKey().Bytes(),
 	}}
 	world.atomRepos[tag] = []sidecar.Id{world.repoId}
+	// the two agents hold nothing yet
+	world.holdAll()
 	covered, keyless := world.admit("covered", tag), world.admit("keyless", tag)
 	covered.row.DelegationId, keyless.row.DelegationId = delegationId[:], delegationId[:]
 	world.grant(false, covered, keyless)
 	world.stateFor()
-	// the devices that read the repo before the agents came hold generation 1, and the agents have no delivery of it
-	for _, device := range []*gkmWorldDevice{world.a, world.b, world.c, world.p, world.x} {
-		world.hold(device, world.gen1)
-	}
 	agent, without := world.flow(covered), world.flow(keyless)
 	agent.delegationPrivateKey = delegationKey
 	a := world.flows[world.a]

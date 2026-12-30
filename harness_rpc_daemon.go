@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's harness-rpc mode (DESIGN-COMPUTE §7.10, §15.1's `ur harness rpc`; HARN-M14-02): `ur harness rpc` relays
 // its stdio to the daemon after a hello of {mode: harness-rpc, version, cwd, pid, network?, rpc_mode, rpc_harness,

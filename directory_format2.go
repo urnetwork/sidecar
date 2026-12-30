@@ -114,8 +114,8 @@ func (self *DirectoryClient) Format2() bool {
 	return directoryRepoFormat2 <= self.store.State().Format
 }
 
-// The record writer every directory writer appends through: announce drafts go to the card or the repo file once this
-// daemon carries files, everything else to next.
+// The record writer every directory writer appends through: announce drafts go to the card or the repo file, everything
+// else to next.
 type directoryCarrierWriter struct {
 	client *DirectoryClient
 	next   RecordWriter

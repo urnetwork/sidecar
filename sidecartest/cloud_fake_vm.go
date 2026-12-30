@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // A cloud VM as `ur daemon --cloud-boot` meets it at its first start (D-CORE-26, FS-143): its cloud's metadata service
 // holding the wizard's invite, GCE's metadata server or EC2's instance metadata service, its serial port and the

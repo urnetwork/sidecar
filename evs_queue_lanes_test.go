@@ -123,57 +123,60 @@ func TestEvsQueueHoldsBackOnlyTheRepoThatCannotGetOn(t *testing.T) {
 		"its write gate is closed": refused(protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED),
 		"it is asked to wait":      refused(protocol.EvsRefusalCode_EVS_REFUSAL_WAIT),
 	} {
-		writer := newEvsQueueTestWriter(t)
-		gkm := &evsQueueTestRepoGkm{GkmClient: queuedDepositGkm(t, writer)}
-		writer.test.client.args.Gkm = gkm
-		seen := captureQueuedRecordPosts(t, writer)
-		held, _ := writer.other(t, "held repo")
-		writer.commit(t, "free/seed.txt", []byte("seed"))
-		held.commit(t, "held/seed.txt", []byte("seed"))
+		t.Log(name)
+		{
+			writer := newEvsQueueTestWriter(t)
+			gkm := &evsQueueTestRepoGkm{GkmClient: queuedDepositGkm(t, writer)}
+			writer.test.client.args.Gkm = gkm
+			seen := captureQueuedRecordPosts(t, writer)
+			held, _ := writer.other(t, "held repo")
+			writer.commit(t, "free/seed.txt", []byte("seed"))
+			held.commit(t, "held/seed.txt", []byte("seed"))
 
-		writer.holder.goAway()
-		firstId := held.queue(t, "held/a.txt", []byte("written while away"), 1, nil)
-		nextId := held.queue(t, "held/a.txt", []byte("written on it"), 2, func(args *EvsWriteArgs) { args.IfQueued = &firstId })
-		freeId := writer.queue(t, "free/a.txt", []byte("another repo's"), 3, nil)
-		body := []byte("a message")
-		message, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
-		if err != nil || message.Queued == nil || message.Queued.Count != 4 {
-			t.Fatalf("%s: the message while away: %+v, %v", name, message, err)
-		}
-		writer.holder.comeBack()
-		end := begin(held, gkm)
-		rounds := func() {
-			for round := range writer.test.client.settings.QueueFailureCount + 2 {
-				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
-					t.Fatalf("%s: round %d says nothing of the held repo", name, round)
+			writer.holder.goAway()
+			firstId := held.queue(t, "held/a.txt", []byte("written while away"), 1, nil)
+			nextId := held.queue(t, "held/a.txt", []byte("written on it"), 2, func(args *EvsWriteArgs) { args.IfQueued = &firstId })
+			freeId := writer.queue(t, "free/a.txt", []byte("another repo's"), 3, nil)
+			body := []byte("a message")
+			message, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+			if err != nil || message.Queued == nil || message.Queued.Count != 4 {
+				t.Fatalf("the message while away: %+v, %v", message, err)
+			}
+			writer.holder.comeBack()
+			end := begin(held, gkm)
+			rounds := func() {
+				for round := range writer.test.client.settings.QueueFailureCount + 2 {
+					if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+						t.Fatalf("round %d says nothing of the held repo", round)
+					}
 				}
 			}
-		}
-		rounds()
-		writer.requireCommittedOnceInOrder(t, freeId)
-		writer.requireCommitted(t, message.Queued.QueueId)
-		if len(seen.requests) != 1 {
-			t.Fatalf("%s: the message went out %d times", name, len(seen.requests))
-		}
-		status, err := writer.test.client.QueueStatus()
-		if err != nil || status.Count != 2 || status.Waits != EvsQueueWaitsNone || status.Kept != 0 {
-			t.Fatalf("%s: the status meanwhile: %+v, %v", name, status, err)
-		}
-		writer.commit(t, "free/b.txt", []byte("written meanwhile, with nothing to wait for"))
-		lastId := held.queue(t, "held/b.txt", []byte("behind its own repo's"), 3, nil)
+			rounds()
+			writer.requireCommittedOnceInOrder(t, freeId)
+			writer.requireCommitted(t, message.Queued.QueueId)
+			if len(seen.requests) != 1 {
+				t.Fatalf("the message went out %d times", len(seen.requests))
+			}
+			status, err := writer.test.client.QueueStatus()
+			if err != nil || status.Count != 2 || status.Waits != EvsQueueWaitsNone || status.Kept != 0 {
+				t.Fatalf("the status meanwhile: %+v, %v", status, err)
+			}
+			writer.commit(t, "free/b.txt", []byte("written meanwhile, with nothing to wait for"))
+			lastId := held.queue(t, "held/b.txt", []byte("behind its own repo's"), 3, nil)
 
-		writer.restart(t)
-		held.follow(writer)
-		rounds()
-		writer.commit(t, "free/c.txt", []byte("after the restart"))
-		end()
-		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
-			t.Fatal(name+":", err)
-		}
-		held.requireCommittedOnceInOrder(t, firstId, nextId, lastId)
-		held.requireRead(t, "held/a.txt", []byte("written on it"))
-		if len(seen.requests) != 1 {
-			t.Fatalf("%s: the message went out %d times", name, len(seen.requests))
+			writer.restart(t)
+			held.follow(writer)
+			rounds()
+			writer.commit(t, "free/c.txt", []byte("after the restart"))
+			end()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			held.requireCommittedOnceInOrder(t, firstId, nextId, lastId)
+			held.requireRead(t, "held/a.txt", []byte("written on it"))
+			if len(seen.requests) != 1 {
+				t.Fatalf("the message went out %d times", len(seen.requests))
+			}
 		}
 	}
 }
@@ -183,28 +186,30 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 		protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED,
 		protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL,
 	} {
-		name := code.String()
-		writer := newEvsQueueTestWriter(t)
-		further, requests := writer.other(t, "further repo")
-		writer.holder.goAway()
-		firstId := writer.queue(t, "a.txt", []byte("first"), 1, nil)
-		furtherId := further.queue(t, "b.txt", []byte("further"), 2, nil)
-		writer.holder.comeBack()
-		status, _ := EvsRefusalStatus(code)
-		writer.refusePushes(status, code, code < protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, nil)
-		stopped, held := writer.test.client.writeQueue().deliverRound(t.Context(), true)
-		if stopped == nil || held != nil || requests() != 0 {
-			t.Fatalf("%s: the round: stopped by %v, held by %v, %d requests for the further repo", name, stopped, held, requests())
+		t.Log(code.String())
+		{
+			writer := newEvsQueueTestWriter(t)
+			further, requests := writer.other(t, "further repo")
+			writer.holder.goAway()
+			firstId := writer.queue(t, "a.txt", []byte("first"), 1, nil)
+			furtherId := further.queue(t, "b.txt", []byte("further"), 2, nil)
+			writer.holder.comeBack()
+			status, _ := EvsRefusalStatus(code)
+			writer.refusePushes(status, code, code < protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, nil)
+			stopped, held := writer.test.client.writeQueue().deliverRound(t.Context(), true)
+			if stopped == nil || held != nil || requests() != 0 {
+				t.Fatalf("the round: stopped by %v, held by %v, %d requests for the further repo", stopped, held, requests())
+			}
+			if _, holds := writer.test.client.writeQueue().nextHeld(); holds {
+				t.Fatal("a repo is held for the whole store's cause")
+			}
+			writer.takePushes()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommittedOnceInOrder(t, firstId)
+			further.requireCommittedOnceInOrder(t, furtherId)
 		}
-		if _, holds := writer.test.client.writeQueue().nextHeld(); holds {
-			t.Fatal(name + ": a repo is held for the whole store's cause")
-		}
-		writer.takePushes()
-		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
-			t.Fatal(name+":", err)
-		}
-		writer.requireCommittedOnceInOrder(t, firstId)
-		further.requireCommittedOnceInOrder(t, furtherId)
 	}
 }
 
@@ -212,39 +217,42 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 // none where it is asked for a longer wait than that.
 func TestEvsQueueAsksARepoThatWaitsOnlyAFewTimes(t *testing.T) {
 	for name, retryAfterMs := range map[string]uint32{"no time named": 0, "a minute": 60 * 1000} {
-		writer := newEvsQueueTestWriter(t)
-		held, _ := writer.other(t, "held repo")
-		held.commit(t, "seed.txt", []byte("seed"))
-		writer.holder.goAway()
-		heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
-		freeId := writer.queue(t, "a.txt", []byte("free"), 2, nil)
-		writer.holder.comeBack()
-		code := protocol.EvsRefusalCode_EVS_REFUSAL_WAIT
-		status, _ := EvsRefusalStatus(code)
-		held.refusePushes(status, code, false, nil)
-		held.server.stateLock.Lock()
-		for _, refusal := range held.server.pushRefusals {
-			refusal.reply.RetryAfterMs = retryAfterMs
+		t.Log(name)
+		{
+			writer := newEvsQueueTestWriter(t)
+			held, _ := writer.other(t, "held repo")
+			held.commit(t, "seed.txt", []byte("seed"))
+			writer.holder.goAway()
+			heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
+			freeId := writer.queue(t, "a.txt", []byte("free"), 2, nil)
+			writer.holder.comeBack()
+			code := protocol.EvsRefusalCode_EVS_REFUSAL_WAIT
+			status, _ := EvsRefusalStatus(code)
+			held.refusePushes(status, code, false, nil)
+			held.server.stateLock.Lock()
+			for _, refusal := range held.server.pushRefusals {
+				refusal.reply.RetryAfterMs = retryAfterMs
+			}
+			held.server.stateLock.Unlock()
+			settings := writer.test.client.settings
+			tries, pushes := 1+settings.ReadRetryCount, writer.holder.pushCount()
+			if retryAfterMs != 0 {
+				tries = 1
+			}
+			stopped, heldBy := writer.test.client.writeQueue().deliverRound(t.Context(), true)
+			if stopped != nil || !IsEvsRefusal(heldBy, code) {
+				t.Fatalf("the round: stopped by %v, held by %v", stopped, heldBy)
+			}
+			writer.requireCommittedOnceInOrder(t, freeId)
+			if pushed := writer.holder.pushCount() - pushes; pushed != tries+1 {
+				t.Fatalf("%d pushes in the round, want %d of the repo that waits and one of the other", pushed, tries)
+			}
+			held.takePushes()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			held.requireCommittedOnceInOrder(t, heldId)
 		}
-		held.server.stateLock.Unlock()
-		settings := writer.test.client.settings
-		tries, pushes := 1+settings.ReadRetryCount, writer.holder.pushCount()
-		if retryAfterMs != 0 {
-			tries = 1
-		}
-		stopped, heldBy := writer.test.client.writeQueue().deliverRound(t.Context(), true)
-		if stopped != nil || !IsEvsRefusal(heldBy, code) {
-			t.Fatalf("%s: the round: stopped by %v, held by %v", name, stopped, heldBy)
-		}
-		writer.requireCommittedOnceInOrder(t, freeId)
-		if pushed := writer.holder.pushCount() - pushes; pushed != tries+1 {
-			t.Fatalf("%s: %d pushes in the round, want %d of the repo that waits and one of the other", name, pushed, tries)
-		}
-		held.takePushes()
-		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
-			t.Fatal(name+":", err)
-		}
-		held.requireCommittedOnceInOrder(t, heldId)
 	}
 }
 

@@ -133,8 +133,11 @@ const (
 	ApprovalNoteCalendarLinkUnread  = "calendar_link_unread"
 	ApprovalNoteCalendarLinkGone    = "calendar_link_gone"
 	ApprovalNoteCalendarLinkChanged = "calendar_link_changed"
-	// What helps where this device takes no yes to an outside repository (ApprovalPage.Instead).
-	ApprovalNoteInsteadGitList = "instead_git_list"
+	// What helps where this device takes no yes (ApprovalPage.Instead): to an outside repository; to a change of the file
+	// that tells agents what to do; to a higher budget.
+	ApprovalNoteInsteadGitList   = "instead_git_list"
+	ApprovalNoteInsteadRulesFile = "instead_rules_file"
+	ApprovalNoteInsteadBudget    = "instead_budget"
 )
 
 // The ids of why the automatic check left a request to the person (approval_auto_card.go): that it did, then a sentence for

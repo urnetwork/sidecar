@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -227,6 +228,12 @@ func harnessListModel(ctx context.Context, list *RemoteHarnessList, targets map[
 		cards[card.SidecarId] = append(cards[card.SidecarId], read)
 	}
 	infer := DefaultInferSettings()
+	if slices.Contains(list.NotBuilt, "devices") {
+		appendBlock("Your member's other devices are not listed on this computer.")
+	}
+	if len(list.Harnesses) == 0 {
+		appendBlock("No remote Harnesses are listed.")
+	}
 rows:
 	for _, row := range list.Harnesses {
 		target := targets[row.Id]
@@ -287,9 +294,6 @@ rows:
 		}
 	}
 	result.Text = strings.TrimSuffix(text.String(), "\n")
-	if len(list.Harnesses) == 0 {
-		result.Text = "No remote Harnesses are listed."
-	}
 	return result, nil
 }
 

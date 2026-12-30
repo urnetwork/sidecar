@@ -35,18 +35,21 @@ func TestComputeSpendableNowKeepsNoFromUnknown(t *testing.T) {
 		{label: "no broker answers", services: map[string]*testSpendableService{"inference": {err: nowhere}, "enclaves": {err: nowhere}}, want: ComputeSpendableNo},
 		{label: "no broker for one, another unread", services: map[string]*testSpendableService{"inference": {err: nowhere}, "enclaves": {err: unread}}, want: ComputeSpendableUnknown},
 	} {
-		testComputeSalesRegistry(t)
-		for name, service := range test.services {
-			RegisterComputeSpendableService(name, service)
-		}
-		if got := ComputeSpendableNow(env, ctx, networkId); got != test.want {
-			t.Errorf("%s: %d, want %d", test.label, got, test.want)
-		}
-		if open := ComputeSalesOpen(env, ctx, networkId); open != (test.want == ComputeSpendableYes) {
-			t.Errorf("%s: sales open %t", test.label, open)
-		}
-		if got := ComputeSpendableNow(env, ctx, operator.Id{}); got != ComputeSpendableUnknown {
-			t.Errorf("%s: no network: %d", test.label, got)
+		t.Log(test.label)
+		{
+			testComputeSalesRegistry(t)
+			for name, service := range test.services {
+				RegisterComputeSpendableService(name, service)
+			}
+			if got := ComputeSpendableNow(env, ctx, networkId); got != test.want {
+				t.Errorf("%d, want %d", got, test.want)
+			}
+			if open := ComputeSalesOpen(env, ctx, networkId); open != (test.want == ComputeSpendableYes) {
+				t.Errorf("sales open %t", open)
+			}
+			if got := ComputeSpendableNow(env, ctx, operator.Id{}); got != ComputeSpendableUnknown {
+				t.Errorf("no network: %d", got)
+			}
 		}
 	}
 }

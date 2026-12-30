@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"math"
 	"math/bits"
 	"slices"
@@ -270,8 +271,8 @@ func (self *templateRoomProvider) templateOwnFile(ctx context.Context, row *brid
 	return settings.Enclave, nil
 }
 
-// The gateway's model for a task: the one the person picked for it, else their default, else the picker's first. With
-// model it is that one, which must still be allowed and on sale.
+// The gateway's model for a task: the one the person picked for it, else their default, else the first of the picker's that
+// fits (programGatewayChoices). With model it is that one, which must still be allowed and on sale.
 func (self *templateRoomProvider) templateModel(ctx context.Context, task string, model string) (string, error) {
 	settings, err := self.device.InferModelsSettings(ctx)
 	if err != nil || settings == nil {
@@ -293,33 +294,11 @@ func (self *templateRoomProvider) templateModel(ctx context.Context, task string
 	if listing.Picker, err = BuildInferPicker(listing, table, PickerTask(task), false, settings.Picks[task]); err != nil {
 		return "", err
 	}
-	if model == "" {
-		model = templatePickedModel(settings, listing.Picker, task)
-	}
-	if model == "" {
+	name, err := programImportGatewayModel(settings, listing, task, model)
+	if errors.Is(err, ErrProgramImportUnavailable) {
 		return "", ErrProgramTemplateUnavailable
 	}
-	return programImportGatewayModel(settings, listing, model)
-}
-
-// One worker alone: a pair or a whole harness can't run a template.
-func templatePickedModel(settings *InferModelsSettings, picker *InferPicker, task string) string {
-	if choice := settings.Picks[task]; choice != "" {
-		pair, ok := ParsePickerCombination(choice)
-		if !ok || pair.Role != "" || pair.Mentor != "" {
-			return ""
-		}
-		return pair.Worker
-	}
-	if settings.Default != "" || picker == nil {
-		return settings.Default
-	}
-	for _, choice := range picker.Recommendations {
-		if row := picker.Entry(choice); row != nil && row.Worker != nil && row.Mentor == nil && row.Role == "" && !row.WholeTask && row.Disabled == "" {
-			return row.Worker.Name
-		}
-	}
-	return ""
+	return name, err
 }
 
 // The release's own paths, whose text a review shows beside what it writes.

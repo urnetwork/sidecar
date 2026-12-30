@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's apply journal and restart row (D-MCP-8, RV4, FI-8): each apply keeps an append-only sealed log in its point,
 // apply/<preview_id hex>, file class restore, every record fsynced before the step it names is taken (§5.9's

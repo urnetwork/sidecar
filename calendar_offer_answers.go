@@ -47,7 +47,7 @@ type CalendarOfferAnswer struct {
 	AtMillis int64  `json:"at"`
 }
 
-// The answers as their file holds them.
+// The vault file that holds the person's answers to proposed events.
 type calendarOfferAnswerFile struct {
 	Answers []*CalendarOfferAnswer `json:"answers"`
 }
@@ -67,7 +67,7 @@ func CalendarOfferProtectedPath(name string) bool {
 // The person's answers in their vault.
 func (self *Sidecar) CalendarOfferAnswers() *CalendarOfferAnswers {
 	store := &goAppVault{sidecar: self, maxByteCount: calendarOfferFileByteCount}
-	return &CalendarOfferAnswers{store: store, now: self.clock.Now, watch: func(ctx context.Context, changed func()) func() {
+	return &CalendarOfferAnswers{store: store, now: clockOrReal(self.clock).Now, watch: func(ctx context.Context, changed func()) func() {
 		repo, err := store.repo()
 		if err != nil {
 			return func() {}
@@ -132,7 +132,7 @@ func (self *CalendarOfferAnswers) Watch(ctx context.Context, changed func()) fun
 	return self.watch(ctx, changed)
 }
 
-// err as the page of proposed events says it: with no Go apps here, there are no proposals either.
+// Says that the calendar app being unavailable means that proposed events are unavailable.
 func calendarOfferError(err error) error {
 	if errors.Is(err, ErrGoAppUnavailable) {
 		return ErrCalendarOfferUnavailable

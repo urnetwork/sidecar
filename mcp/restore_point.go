@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's restore points (R-MCP-4, D-MCP-8, D-MCP-15, RV1): local and exact, one per run, under
 // <state>/net/<network_id>/restore/<run_id>/ in file class restore, within Ingest.RestorePointByteCount. A point

@@ -195,7 +195,7 @@ type AclRepoVersioningRequest struct {
 }
 
 // Files RepoVersioning statements for one Sidecar (ACL-M10-01's filer): a person's confirmation alone, rules sealed to
-// the generation AclRepoVersioningKeyRepo names, whose key repoKey answers (the GkmClient's CurrentRepoKey). A nil
+// the generation AclRepoVersioningKeyRepo names, whose key repoKey answers (gkmStatementKey's). A nil
 // repoKey files locks and refuses rules, which are never signed in the clear.
 type AclRepoVersioningFiler struct {
 	sidecar *Sidecar

@@ -141,7 +141,7 @@ func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
-			// a share with its history reads the program again as it is written, under the form its review took
+			// a share with its history reads that history anew as it is written, under the scope its review was read under
 			ctx = withDaemonMemberTeamScope(ctx)
 			component, err := shares(ctx, call, params.Network)
 			if err != nil {

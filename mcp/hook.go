@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's hooks (R-MCP-2, R-MCP-4, D-MCP-5, D-MCP-16, I-9): `ur hook <harness>` passes a harness's hook payload to the
 // daemon (hello mode hook, method hook.event), and the daemon reads it through that harness's HookAdapter as one

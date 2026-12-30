@@ -24,6 +24,9 @@
 //	         less an hour, each by one GET; a listed entry that is gone (a pack replaced its parcel) lists its ref
 //	         again and reads what was not read, once; over PidxReadCount entries nothing of the repo is deleted
 //	         that night, alarmed
+//	raw      a segment or a map that came in raw (sidecar.BlobsRawUntil) is no candidate: an export brought back and a
+//	         full copy land in key order, so pidx/ before seg/, each dated by the copying, and what named it may have
+//	         been left out. Every entry that came so is read, however old
 //	maps     a path map above its ref's current epoch goes the same way once H has passed its oldest part's bound,
 //	         each part by a DELETE naming its LastModified; one at or below the head's epoch is §11.6's to judge
 //
@@ -170,6 +173,8 @@ type OrphanGcRepo struct {
 	// pidx/<repo>/ and pmap/<repo>/ on the metadata cluster.
 	PidxEntries  []*sidecar.BlobInfo
 	PathMapParts []*sidecar.BlobInfo
+	// The date up to which the store's objects came in raw (sidecar.BlobsRawUntil), which a run or a count reads itself.
+	rawUntil time.Time
 	// Filled by a run with the key of each segment it deleted, which its pass then leaves out of the count. nil
 	// keeps none.
 	DeletedKeys map[string]bool
@@ -319,10 +324,11 @@ func (self *OrphanGc) repoWhy(ctx context.Context, repo *OrphanGcRepo) string {
 	return "repo/ state"
 }
 
-// Whether an object's bound is one this run judges: passed by the horizon, within the window.
-func (self *OrphanGc) due(lastModified time.Time, horizon time.Time) bool {
+// Whether an object's bound is one this run judges: passed by the horizon, within the window, and not of an object that came
+// in raw, whose date is the copying's and whose pidx/ entry may have been left out.
+func (self *OrphanGc) due(lastModified time.Time, repo *OrphanGcRepo) bool {
 	bound := lastModified.Add(self.settings.AdoptionBound)
-	return !bound.After(horizon) && !bound.Before(horizon.Add(-self.settings.Window))
+	return lastModified.After(repo.rawUntil) && !bound.After(repo.Horizon) && !bound.Before(repo.Horizon.Add(-self.settings.Window))
 }
 
 // One repo's run. A nil error with Skipped set means a gate or a doubt kept everything; an error is a read that
@@ -395,10 +401,14 @@ func (self *OrphanGc) judge(ctx context.Context, repo *OrphanGcRepo) (*OrphanGcR
 		return result, segmentCluster, nil, nil
 	}
 
+	if repo.rawUntil, err = sidecar.BlobsRawUntil(ctx, self.host.Blobs); err != nil {
+		return result, segmentCluster, nil, err
+	}
+
 	// step 3, oldest first
 	candidates := []*sidecar.BlobInfo{}
 	for _, segment := range repo.Segments {
-		if self.due(segment.LastModified, repo.Horizon) {
+		if self.due(segment.LastModified, repo) {
 			candidates = append(candidates, segment)
 		}
 	}
@@ -480,11 +490,15 @@ func (self *OrphanGc) listAll(ctx context.Context, cluster sidecar.BlobCluster, 
 	}
 }
 
-// Step 4: the ids every pidx/ entry written since the oldest candidate, less IndexMargin, lists as introduced. A
-// why that is not empty means nothing of the repo may be deleted in this run.
+// Step 4: the ids every pidx/ entry written since the oldest candidate, less IndexMargin, lists as introduced, and every
+// entry that came in raw, whose date says nothing: a segment it names may have been brought back since. A why that is not
+// empty means nothing of the repo may be deleted in this run.
 func (self *OrphanGc) introduced(ctx context.Context, repo *OrphanGcRepo, oldest time.Time, result *OrphanGcResult) (map[string]bool, string, error) {
 	repoKey := barrierRepoKey(repo.RepoId)
 	since := oldest.Add(-self.settings.IndexMargin)
+	tooOld := func(entry *sidecar.BlobInfo) bool {
+		return entry.LastModified.Before(since) && entry.LastModified.After(repo.rawUntil)
+	}
 	introduced := map[string]bool{}
 	readKeys := map[string]bool{}
 	read := func(key string) (found bool, err error) {
@@ -520,7 +534,7 @@ func (self *OrphanGc) introduced(ctx context.Context, repo *OrphanGcRepo, oldest
 	// refs whose listed entry was gone, to list again, once
 	goneRefPrefixes := []string{}
 	for _, entry := range repo.PidxEntries {
-		if entry.LastModified.Before(since) {
+		if tooOld(entry) {
 			continue
 		}
 		found, err := read(entry.Key)
@@ -549,7 +563,7 @@ func (self *OrphanGc) introduced(ctx context.Context, repo *OrphanGcRepo, oldest
 			}
 			for _, object := range objects {
 				startAfter = object.Key
-				if readKeys[object.Key] || object.LastModified.Before(since) {
+				if readKeys[object.Key] || tooOld(object) {
 					continue
 				}
 				found, err := read(object.Key)
@@ -796,7 +810,7 @@ func orphanPathMaps(repoId sidecar.Id, parts []*sidecar.BlobInfo) []*orphanPathM
 // head is read from the cluster after the horizon; a held key leaves the map for a later night.
 func (self *OrphanGc) deleteMaps(ctx context.Context, repo *OrphanGcRepo, result *OrphanGcResult) error {
 	for _, pathMap := range orphanPathMaps(repo.RepoId, repo.PathMapParts) {
-		if !self.due(pathMap.oldest, repo.Horizon) {
+		if !self.due(pathMap.oldest, repo) {
 			continue
 		}
 		head, err := self.heads.ReadCluster(ctx, repo.MetadataCluster, repo.RepoId, pathMap.refId)
@@ -877,7 +891,7 @@ func (self *OrphanGc) deleteRetiredMigrationMaps(ctx context.Context, repo *Orph
 		return nil
 	}
 	for _, part := range parts {
-		if !strings.HasPrefix(part.Key, keyPrefix) || cutoff.Before(part.LastModified) {
+		if !strings.HasPrefix(part.Key, keyPrefix) || cutoff.Before(part.LastModified) || !part.LastModified.After(repo.rawUntil) {
 			continue
 		}
 		grant, err := self.acquire(ctx, repo, recheck)

@@ -173,10 +173,10 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		if landed {
 			generation = 2
 		}
-		// its deliveries are staged before the claim (§10.5's Rotate)
+		// a rotation stages its deliveries before the claim
 		staged := world.store.callCount("UploadWraps")
 		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation || staged != 1 {
-			t.Fatalf("expected a cached rotation whose deliveries were staged once, landed %t: %d uploads", landed, staged)
+			t.Fatalf("expected a cached rotation with its deliveries staged once, landed %t: %d uploads", landed, staged)
 		}
 
 		// Use the same draft in the fake keychain after the client reads a bit-3 row.
@@ -186,13 +186,10 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		if _, err := rotator.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 			t.Fatalf("resumed rotation by an enclave, landed %t: %v", landed, err)
 		}
-		if world.store.callCount("ClaimGeneration") != claims || world.store.callCount("UploadWraps") != staged {
-			t.Fatalf("a cached rotation or its deliveries were submitted, landed %t", landed)
-		}
-		// the entry that gave the device bit 3 overtook the draft that never landed, which nobody may claim any more: it is
-		// dropped, and none is signed in its place. One that landed stays as it was
-		if rotator.client.TestHasRotateDraft(world.repoId) != landed {
-			t.Fatalf("the cached rotation after the refusal, landed %t: kept %t", landed, !landed)
+		// one that landed stays as it is; the new row's entry overtook the other, which goes and is not made again
+		if world.store.callCount("ClaimGeneration") != claims || world.store.callCount("UploadWraps") != staged ||
+			world.store.newestGeneration(world.groupId) != generation || rotator.client.TestHasRotateDraft(world.repoId) != landed {
+			t.Fatalf("a cached rotation was submitted or its draft is not as it should be, landed %t: a draft %t", landed, rotator.client.TestHasRotateDraft(world.repoId))
 		}
 		if _, _, found, err := rotator.client.TestHeldGeneration(world.repoId, 2); found || err != nil {
 			t.Fatalf("cached rotation adoption, landed %t: held %t, %v", landed, found, err)

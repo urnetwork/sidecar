@@ -24,8 +24,9 @@ func TestDaemonTeamAgentsAreForAPersonAlone(t *testing.T) {
 		sidecar.DaemonMethodTeamAgentAsk: true, sidecar.DaemonMethodTeamAgentCancel: true, sidecar.DaemonMethodTeamAgentShow: true, sidecar.DaemonMethodTeamAgentEnd: true,
 		sidecar.DaemonMethodTeamAgentTask: true, sidecar.DaemonMethodTeamAgentStop: true, sidecar.DaemonMethodTeamAgentAnswer: true,
 	}
+	networkId := world.network.NetworkId()
 	methods := sidecar.DaemonTeamAgentsMethods(func() []sidecar.DaemonNetwork {
-		return []sidecar.DaemonNetwork{{NetworkId: world.network.NetworkId(), Sidecar: world.running}}
+		return []sidecar.DaemonNetwork{{NetworkId: networkId, Sidecar: world.running}}
 	})
 	if len(methods) != len(reads)+len(acts) {
 		t.Fatalf("%d methods, not %d", len(methods), len(reads)+len(acts))
@@ -35,8 +36,7 @@ func TestDaemonTeamAgentsAreForAPersonAlone(t *testing.T) {
 			t.Errorf("%s: confirm %t, network %t", method.Name, method.Confirm, method.Network)
 		}
 		call := func(hello *sidecar.DaemonHello, confirmed bool, params string) error {
-			_, err := method.Handler(t.Context(), &sidecar.DaemonCall{Hello: hello, NetworkId: world.network.NetworkId(), Sidecar: world.running,
-				Params: json.RawMessage(params), Confirmed: confirmed})
+			_, err := method.Handler(t.Context(), &sidecar.DaemonCall{Hello: hello, NetworkId: networkId, Sidecar: world.running, Params: json.RawMessage(params), Confirmed: confirmed})
 			return err
 		}
 		person := &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: int64(os.Getpid())}

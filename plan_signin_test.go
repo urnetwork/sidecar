@@ -102,6 +102,8 @@ type testSigninWorld struct {
 	deviceA  *sidecar.PlanDeviceForTest
 	signin   *sidecar.PlanSignin
 	end      *sidecar.PlanEnd
+	// the policy's plans line
+	line []byte
 }
 
 // Build the fixture line from the synthetic device-code definition plus a browser plan.
@@ -145,7 +147,7 @@ func newTestSigninWorld(t *testing.T) *testSigninWorld {
 	settings := sidecar.DefaultPlanSettings()
 	device := base.device(nil)
 	signin, end := device.TestSignin(settings, clock, false)
-	return &testSigninWorld{testPlanFixture: base, browser: browser, route: route, clock: clock, settings: settings, deviceA: device, signin: signin, end: end}
+	return &testSigninWorld{testPlanFixture: base, browser: browser, route: route, clock: clock, settings: settings, deviceA: device, signin: signin, end: end, line: line}
 }
 
 // The person's browser confirmation.
@@ -315,6 +317,36 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	}
 	fixture.world.Disclosures().Acknowledge("plan:chatgpt", 1)
 	fixture.begin(fixture.signin)
+}
+
+// A device that never worked remotely fetches a newer policy while the person signs in. One that defines the plan as before
+// changes nothing for them, and the login names it. Another definition ends the sign-in before the code is sent.
+func TestPlanSigninGoesOnUnderANewerPolicyThatKeptThePlan(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.begin(fixture.signin)
+	redirect := fixture.authorize(flow, nil)
+	if err := fixture.definitions.Set(fixture.line, testPlanPolicyVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	result, err := flow.Complete(t.Context(), redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version := result.Entry.Connection.Service.PolicyVersion; version != testPlanPolicyVersion+1 {
+		t.Errorf("the login names policy %d", version)
+	}
+
+	fixture = newTestSigninWorld(t)
+	flow = fixture.begin(fixture.signin)
+	redirect = fixture.authorize(flow, nil)
+	sent := len(fixture.browser.Requests())
+	changed := bytes.Replace(fixture.line, []byte(`"context_window":8192`), []byte(`"context_window":4096`), 1)
+	if err := fixture.definitions.Set(changed, testPlanPolicyVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := flow.Complete(t.Context(), redirect); !errors.Is(err, sidecar.ErrPlanOff) || len(fixture.browser.Requests()) != sent {
+		t.Fatalf("another definition of the plan: %v", err)
+	}
 }
 
 // A policy change after authorization stops the exchange on every device.
@@ -804,8 +836,8 @@ func TestPlanNoSecondAccountAtALimit(t *testing.T) {
 // One question on the browser plan: how it was refused, nil for an answer.
 func testPlanAsk(t *testing.T, router *sidecar.PlanRouterForTest) *sidecar.InferError {
 	t.Helper()
-	stream, err := router.Infer(t.Context(), sidecar.PlanOwnWorkForTest(&sidecar.InferRequest{Model: "chatgpt-plain-off",
-		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}}))
+	stream, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: "chatgpt-plain-off",
+		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}})
 	var refused *sidecar.InferError
 	if errors.As(err, &refused) {
 		return refused

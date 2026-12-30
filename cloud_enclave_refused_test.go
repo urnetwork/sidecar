@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An enclave world whose VM's evidence is refused.
@@ -66,6 +67,21 @@ func (self *testCloudNoStoreHolder) cloudStoreHolder() (Id, bool, error) {
 	return Id{}, false, nil
 }
 
+// See cloudWizardNetwork.
+func (self *testCloudNoStoreHolder) cloudKeepsStore(sidecarId Id) (bool, error) {
+	return false, nil
+}
+
+// See cloudWizardNetwork. An enclave that was refused was never named as the network's indexer.
+func (self *testCloudNoStoreHolder) cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error {
+	return nil
+}
+
+// See cloudWizardNetwork.
+func (self *testCloudNoStoreHolder) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	return nil
+}
+
 // The refused start takes away the VM and the disk it made, and says that nothing is left. A rerun is refused at once,
 // with nothing asked of the cloud, and the person's delete still takes the stack away.
 func TestCloudEnclaveRefusedTakesTheDiskItMade(t *testing.T) {
@@ -80,7 +96,7 @@ func TestCloudEnclaveRefusedTakesTheDiskItMade(t *testing.T) {
 	}
 	stackId := status.StackId
 	consoles := world.adapter.count("console")
-	if again := world.refused(t, &stackId); again != words {
+	if again := world.refused(t, &stackId); again != testCloudRefusedKept(t, words) {
 		t.Errorf("a rerun: %q, then %q", words, again)
 	}
 	if world.adapter.count("console") != consoles || world.adapter.count("delete_vm") != 1 || world.adapter.count("delete_disk") != 1 {
@@ -168,6 +184,17 @@ func TestCloudEnclaveRefusedKeepsAnyOtherDisk(t *testing.T) {
 	}
 }
 
+// The words of a create whose evidence was refused, as the stack keeps them: the create alone names the check, which the
+// record doesn't hold.
+func testCloudRefusedKept(t *testing.T, words string) string {
+	t.Helper()
+	const check = " by the check " + AttestTeeCheckBinding
+	if strings.Count(words, check) != 1 {
+		t.Errorf("the refused create doesn't name its check: %q", words)
+	}
+	return strings.Replace(words, check, "", 1)
+}
+
 // What the person is told is stack's data disk, and its VM where isVmLeft.
 func requireTestCloudLeft(t *testing.T, name string, words string, stack *testCloudStack, status *CloudStackStatus, isVmLeft bool) {
 	t.Helper()
@@ -180,7 +207,7 @@ func requireTestCloudLeft(t *testing.T, name string, words string, stack *testCl
 		t.Errorf("%s: cloud.status says %+v is left, not %+v", name, status.Left, want)
 	}
 	// kept with the stack, so a device that didn't run the create says it too
-	if status.Code != CloudCodeEvidence || !strings.Contains(words, status.Message) || status.Message == "" {
+	if kept := testCloudRefusedKept(t, words); status.Code != CloudCodeEvidence || !strings.Contains(kept, status.Message) || status.Message == "" {
 		t.Errorf("%s: cloud.status says %s %q, the create %q", name, status.Code, status.Message, words)
 	}
 	for _, part := range []string{"Google Cloud", want.Region, want.Disk, want.Vm} {

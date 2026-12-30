@@ -9,7 +9,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
@@ -159,16 +158,16 @@ func (self *deviceUnlockWorld) waits(t *testing.T, approvalId Id) bool {
 
 func TestNobodyIsLetInWithoutTheComputersUnlock(t *testing.T) {
 	world := newDeviceUnlockWorld(t)
-	// a safety number names the log that this device follows, by its Genesis
-	if err := world.sidecar.TrustFirstUse(bytes.Repeat([]byte{7}, sha256.Size)); err != nil {
-		t.Fatal(err)
-	}
 	approvalId := world.waiting(t)
 	for _, reason := range []PersonUnlockReason{PersonUnlockDeclined, PersonUnlockFailed, PersonUnlockEnded} {
 		world.answer(reason)
 		if signed, code := world.decide(t, approvalId, SidecarDecisionApprove); signed || code != DaemonRecoveryUnlockPrefix+string(reason) || !world.waits(t, approvalId) {
 			t.Errorf("%s: signed %t, refused with %q, waits %t", reason, signed, code, world.waits(t, approvalId))
 		}
+	}
+	// the number is of the network's log, which this device followed
+	if err := persistSidecarAnchor(world.sidecar.currentCoreSecrets(), &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32), Source: SidecarAnchorFirstUse}); err != nil {
+		t.Fatal(err)
 	}
 	number := ""
 	items, err := world.sidecar.PendingApprovals()

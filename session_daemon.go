@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's context-history methods (DESIGN-COMPUTE §24.6, §24.7; CTXH-M11-05), by their wire: what `ur harness
 // continue` and `ur harness export` call, and a desktop app in remote mode with them (SidecarHarness.Continue and

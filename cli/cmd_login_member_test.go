@@ -5,6 +5,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +179,32 @@ func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
 		if !strings.Contains(said, "set up for another person") || !strings.Contains(said, "ur logout") ||
 			strings.Contains(said, "a key for one use is used up now") != saysKey || strings.Contains(said, "ur-authkey-") {
 			t.Errorf("ur %s said %q", command, said)
+		}
+	}
+}
+
+// A device that was removed, by its own log's word or our servers', is told how it comes in again, and any other refusal isn't
+// taken for that.
+func TestARemovedDeviceIsToldToSignOutFirst(t *testing.T) {
+	refusal := func(code string) error {
+		return fmt.Errorf("enroll: %w", &sidecar.SidecarApiError{Status: http.StatusUnauthorized, Code: code})
+	}
+	for _, c := range []struct {
+		err     error
+		removed bool
+	}{
+		{err: fmt.Errorf("enroll: %w", sidecar.ErrSidecarRevoked), removed: true},
+		{err: refusal(sidecar.SidecarApiCodeSidecarRevoked), removed: true},
+		{err: refusal(sidecar.SidecarApiCodeGenerationConflict)},
+		{err: context.DeadlineExceeded},
+	} {
+		if removed := urDeviceRemoved(c.err); removed != c.removed {
+			t.Errorf("%v counts as removed: %t", c.err, removed)
+		}
+	}
+	for _, want := range []string{"ur logout", "ur storage export"} {
+		if !strings.Contains(errUrDeviceRemoved.Error(), want) {
+			t.Errorf("the words don't name %s: %q", want, errUrDeviceRemoved)
 		}
 	}
 }

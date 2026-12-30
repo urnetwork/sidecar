@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"unicode/utf8"
 )
@@ -96,7 +97,10 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	if json.Unmarshal(args, &fields) != nil {
 		return nil, ErrHarnessQuestionInvalid
 	}
-	if fields["withdraw"] != nil || fields["why"] != nil {
+	if fields["withdraw"] == nil && fields["why"] != nil {
+		return nil, fmt.Errorf("%w: why goes with withdraw alone; say in a question why it matters", ErrHarnessQuestionInvalid)
+	}
+	if fields["withdraw"] != nil {
 		var withdraw struct {
 			Id  Id     `json:"withdraw"`
 			Why string `json:"why"`

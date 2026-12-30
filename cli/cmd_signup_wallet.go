@@ -132,10 +132,12 @@ func urAgentWalletKey(files *osKeyStoreDirectory, store sidecar.SidecarKeyStore)
 		return nil, nil, false, err
 	}
 	wallet = &urAgentWallet{Blockchain: urAgentBlockchain, WalletAddress: urAgentAddress(key)}
-	if store == nil {
+	item := urAgentWalletItemPrefix + wallet.WalletAddress
+	// ur's own key file is no key store: the key is then in wallet.json, which opens the network on another computer too
+	if filer, ok := store.(osKeyStoreFiler); store == nil || ok && filer.keepsInFile(item) {
 		wallet.SecretKey = base64.StdEncoding.EncodeToString(key)
 	} else {
-		wallet.KeyStoreItem = urAgentWalletItemPrefix + wallet.WalletAddress
+		wallet.KeyStoreItem = item
 		if status := store.PutSecret(wallet.KeyStoreItem, key); status != sidecar.SidecarKeyStoreOk {
 			return nil, nil, false, fmt.Errorf("the agent's wallet key was not stored, and nothing was signed up: %s", urKeyStoreRefusal(status))
 		}
@@ -147,7 +149,7 @@ func urAgentWalletKey(files *osKeyStoreDirectory, store sidecar.SidecarKeyStore)
 	if err != nil {
 		// neither half stays, so the next run makes a new wallet
 		files.remove(urAgentWalletName)
-		if store != nil {
+		if wallet.KeyStoreItem != "" {
 			store.DeleteSecret(wallet.KeyStoreItem)
 		}
 		return nil, nil, false, fmt.Errorf("the agent's wallet was not stored, and nothing was signed up: %w", err)

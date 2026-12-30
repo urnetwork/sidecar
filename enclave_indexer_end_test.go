@@ -274,13 +274,16 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(otherId, true))
 		}},
 	} {
-		net := newTestMailEnclaveNet(t)
-		net.turnEnclaveMailOn()
-		if each.before != nil {
-			each.before(net)
-		}
-		if err := designate(net, net.letIn("this one", enclaveId), each.number); !errors.Is(err, each.want) {
-			t.Fatalf("%s: got %v, want %v", name, err, each.want)
+		t.Log(name)
+		{
+			net := newTestMailEnclaveNet(t)
+			net.turnEnclaveMailOn()
+			if each.before != nil {
+				each.before(net)
+			}
+			if err := designate(net, net.letIn("this one", enclaveId), each.number); !errors.Is(err, each.want) {
+				t.Fatalf("got %v, want %v", err, each.want)
+			}
 		}
 	}
 }

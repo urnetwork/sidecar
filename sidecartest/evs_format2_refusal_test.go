@@ -602,7 +602,8 @@ func (self *format2World) writerToken() string {
 }
 
 // A format-1 device of signer: a client whose settings hold it to format 1 (EvsSettings.MaxFormat), as a build of before
-// format 2 is (EVS2-M10-30). With writerOfFormat2 the writer's is as built.
+// format 2 is (EVS2-M10-30). With writerOfFormat2 the writer's is as built. A client with no format-2 reader is the iPhone
+// extension's alone, whose tests are core's (evsTestFormat1Readers).
 func (self *format2World) device(signer *FakeGkmSigner) *format2Device {
 	self.t.Helper()
 	device := &format2Device{world: self, signer: signer}

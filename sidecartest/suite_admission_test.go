@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // T2's tier: a fake first cluster, and a FakeApi on the row's clock over it.
@@ -302,6 +303,55 @@ func TestEveryAdmissionRowRunsOnT2(t *testing.T) {
 	for i, row := range rows {
 		if row.Name != tested[i] {
 			t.Errorf("row %d is %q, its test runs %q", i, row.Name, tested[i])
+		}
+	}
+}
+
+// A schedule that fails never closes its network. The Net's end puts the process's own acl compile back, or every
+// network a later test makes would compile to no rule at all; a network that was closed puts it back once.
+func TestAdmissionCompileEndsWithItsNet(t *testing.T) {
+	compiles := map[string]int{}
+	compileAs := func(name string) sidecar.ConfigAclCompiler {
+		return func(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*protocol.AclRows, error) {
+			compiles[name]++
+			return admissionAclCompile(head, rows)
+		}
+	}
+	// what compiles now, by the count its one compile adds to
+	compiling := func() string {
+		clear(compiles)
+		// the head holds nothing, so a compile may refuse it after it was asked
+		_, _ = sidecar.CompileProjectionRows(&sidecar.ConfigHead{}, &sidecar.ConfigCompileRows{})
+		for name := range compiles {
+			return name
+		}
+		return ""
+	}
+	defer sidecar.RegisterConfigAclCompiler(compileAs("the process's"))()
+
+	for _, closed := range []bool{false, true} {
+		net := NewNet(t.Context(), nil)
+		var last *AdmissionNet
+		for _, name := range []string{"the first network's", "the second network's"} {
+			tier, err := net.AdmissionTier()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tier.AclCompile = compileAs(name)
+			last = NewAdmissionNet(t, tier)
+			if now := compiling(); now != name {
+				t.Fatalf("%q compiles while %s network stands", now, name)
+			}
+		}
+		if closed {
+			last.Close()
+			if now := compiling(); now != "the first network's" {
+				t.Fatalf("%q compiles once the second network is closed", now)
+			}
+		}
+		net.Close()
+		if now := compiling(); now != "the process's" {
+			t.Fatalf("closed %t: %q compiles once the Net has ended", closed, now)
 		}
 	}
 }

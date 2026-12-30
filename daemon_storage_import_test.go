@@ -2,7 +2,7 @@
 
 package sidecar
 
-// The daemon's storage import: how long it runs, and what it holds up meanwhile.
+// What an import holds up while it runs, and what the daemon does with one.
 
 import (
 	"context"
@@ -26,83 +26,51 @@ func (self *testStorageOpenFolder) OpenFile(name string) (io.ReadCloser, int64, 
 	return self.StorageFolder.OpenFile(name)
 }
 
-// A daemon that hosts a new phone's Sidecar, whose storage.import reads a lost store's export through opening, which is
-// told whether the copy began and of the call's context. done ends the caller's session.
-func dispatchTestStorageImport(t *testing.T, loss *storageRestoreTestLoss, phone *storageRestoreTestPhone, clock Clock, done <-chan struct{},
-	opening func(ctx context.Context, copying bool)) *daemonRpcResponse {
+// storage.import, confirmed and with params, from a daemon that hosts a new phone's Sidecar.
+func dispatchTestStorageImport(t *testing.T, phone *storageRestoreTestPhone, params string) *daemonRpcResponse {
 	t.Helper()
 	daemon := newDaemonOn(t.Context(), &DaemonSettings{
-		Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings, Ingest: cheapKeychainSettings().Ingest,
-		Version: "synthetic-version", Clock: clock,
+		Instance: "default", StateDirectory: t.TempDir(), Local: DefaultSidecarSettings().LocalSettings,
+		Ingest: cheapKeychainSettings().Ingest, Version: "synthetic-version", Clock: newTokenTestClock(),
 	}, nopCloser{}, nil)
-	var callCtx context.Context
-	daemonStorageJobsOf(daemon).newFolder = func(dir string) (StorageFolder, error) {
-		return &testStorageOpenFolder{StorageFolder: loss.folder, opening: func(name string) {
-			opening(callCtx, phone.sidecar.StorageStatus().Restored != "")
-		}}, nil
-	}
 	method := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageImport]
 	handler := method.Handler
 	// the Sidecar is the test's own, which this daemon finds by no network
 	method.Network = false
 	method.Handler = func(ctx context.Context, call *DaemonCall) (any, error) {
-		callCtx = ctx
 		call.Sidecar = phone.sidecar
 		return handler(ctx, call)
 	}
 	if err := daemon.RegisterMethod(method); err != nil {
 		t.Fatal(err)
 	}
-	line := `{"jsonrpc":"2.0","id":1,"method":"storage.import","ur_confirmed":true,"params":{"dir":"/synthetic/export"}}`
-	// the test's own process, which stands for the person's ur
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: done}
+	line := `{"jsonrpc":"2.0","id":1,"method":"storage.import","ur_confirmed":true,"params":` + params + `}`
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}}
 	return daemon.dispatch([]byte(line), session, daemon.runBounded)
 }
 
-// An import whose check and whose copy each outlast the request bound many times over brings the store back; one whose
-// caller goes part way stops there, and the next goes on.
-func TestDaemonStorageImportRunsAsLongAsItsExport(t *testing.T) {
+// The daemon takes no export into use beside the storage of this device, where nobody would ask about the device that has the
+// newer storage by now. storage.import only gives up what an import brought back.
+func TestTheDaemonOnlyGivesAnImportUp(t *testing.T) {
 	loss := newStorageRestoreTestLoss(t)
 	phone := newStorageRestoreTestPhone(t, loss)
-
-	clock := newTokenTestClock()
-	checkCount, copyCount := 0, 0
-	response := dispatchTestStorageImport(t, loss, phone, clock, nil, func(ctx context.Context, copying bool) {
-		if copying {
-			copyCount += 1
-		} else {
-			checkCount += 1
-		}
-		clock.Advance(2 * DefaultSidecarSettings().LocalSettings.RequestTimeout)
-	})
-	if response.Error != nil {
-		t.Fatalf("after %d files checked and %d copied: %+v", checkCount, copyCount, response.Error)
+	if response := dispatchTestStorageImport(t, phone, `{"dir":"/synthetic/export"}`); response.Error == nil {
+		t.Fatalf("a folder: %+v", response)
 	}
-	reply := &DaemonStorageImportReply{}
-	if err := json.Unmarshal(response.Result, reply); err != nil || reply.Refusal != nil || reply.Restored != StorageRestoredWords {
-		t.Fatalf("the import answered %s, %v", response.Result, err)
-	}
-	if checkCount == 0 || copyCount == 0 {
-		t.Fatalf("%d files opened in the check and %d in the copy", checkCount, copyCount)
-	}
-	phone.expectRestored("imported", StorageRestoredWords)
-	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); err != nil {
+	phone.expectRestored("a folder was named", "")
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
 		t.Fatal(err)
 	}
-
-	done := make(chan struct{})
-	left := false
-	response = dispatchTestStorageImport(t, loss, phone, newTokenTestClock(), done, func(ctx context.Context, copying bool) {
-		if copying && !left {
-			left = true
-			close(done)
-			<-ctx.Done()
-		}
-	})
-	if !left || response.Error == nil {
-		t.Fatalf("an import whose caller left while it copied: %t, %+v", left, response)
+	phone.expectRestored("imported", StorageRestoredWords)
+	response := dispatchTestStorageImport(t, phone, `{"give_up":true}`)
+	if response.Error != nil {
+		t.Fatalf("the giving up: %+v", response.Error)
 	}
-	phone.expectRestored("its caller gone", StorageRestoredUnfinished)
+	reply := &DaemonStorageImportReply{}
+	if err := json.Unmarshal(response.Result, reply); err != nil || reply.Refusal != nil {
+		t.Fatalf("the giving up answered %s, %v", response.Result, err)
+	}
+	phone.expectRestored("given up", "")
 }
 
 // The copy holds nothing else of the device up for as long as it runs: a look at which store opens goes on beside it,

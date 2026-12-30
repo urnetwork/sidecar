@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // The storage's moves that the person chooses (storage_home.go) over the daemon's socket: home from our servers to this
 // computer, and to another device of theirs. Such a move is one of storage.migrations' rows with its direction, and
@@ -68,7 +68,7 @@ type DaemonStorageLookHomeReply struct {
 	DeletedRepoIds []Id `json:"deleted_repo_ids,omitempty"`
 }
 
-// The daemon's methods for moving the storage home, into a device or into an enclave.
+// The daemon's methods for the moves only a person chooses, such as looking at and starting a move home.
 func (self *daemonStorageJobs) homeMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		{

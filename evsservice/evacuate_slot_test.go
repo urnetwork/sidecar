@@ -248,19 +248,22 @@ func TestEvacuationKeepsEveryDeadRecordsSlotWithoutTheProofOrTheBrakeOpen(t *tes
 		"the build hasn't passed": func(fixture *evacuateFixture) { fixture.host.Blobs.SetSettlePassed("meta-1", false) },
 		"the brake is closed":     func(fixture *evacuateFixture) { fixture.format2 = &testFormat2Gate{purge: sidecar.Format2Observe} },
 	} {
-		fixture := newSlotEvacuateFixture(t)
-		rows := fixture.putSlotRows(t)
-		closed(fixture)
-		fixture.requireEvacuated(func(result *EvacuationResult) bool {
-			return result.DeadCount == len(rows) && result.SlotKeptCount == len(rows) && result.SlotDeletedCount == 0 && result.SlotAbsentCount == 0
-		})
-		for _, row := range rows {
-			if _, origin, _, found := fixture.slotObject(row.slotId); row.planted && !row.late && (!found || origin != row.origin) {
-				t.Fatalf("%s: %s: found %t under %+v", name, row.label, found, origin)
+		t.Log(name)
+		{
+			fixture := newSlotEvacuateFixture(t)
+			rows := fixture.putSlotRows(t)
+			closed(fixture)
+			fixture.requireEvacuated(func(result *EvacuationResult) bool {
+				return result.DeadCount == len(rows) && result.SlotKeptCount == len(rows) && result.SlotDeletedCount == 0 && result.SlotAbsentCount == 0
+			})
+			for _, row := range rows {
+				if _, origin, _, found := fixture.slotObject(row.slotId); row.planted && !row.late && (!found || origin != row.origin) {
+					t.Fatalf("%s: found %t under %+v", row.label, found, origin)
+				}
 			}
-		}
-		if slices.Contains(fixture.steps, BarrierEvacuateSlotHeadBefore) {
-			t.Fatal(name + ": a slot was HEADed")
+			if slices.Contains(fixture.steps, BarrierEvacuateSlotHeadBefore) {
+				t.Fatal("a slot was HEADed")
+			}
 		}
 	}
 }
@@ -278,27 +281,30 @@ func TestEvacuationKeepsASlotOnceTheBrakeClosesInTheRun(t *testing.T) {
 			fixture.host.Blobs.SetSettlePassed("meta-1", false)
 		},
 	} {
-		fixture := newSlotEvacuateFixture(t)
-		gate := &testFormat2Gate{purge: sidecar.Format2On}
-		fixture.format2 = gate
-		fixture.commit("committed")
-		slotId, _, body := checkTestSlot(t, "braked")
-		plan := fixture.plan()
-		fixture.createWithSlot(plan, checkTestPath("braked"), slotId, body)
-		_, own := fixture.bodyAndOrigin(plan)
-		fixture.putBatch(1, fixture.unposted(plan))
-		fixture.plantSlot(slotId, body, own)
-		fixture.age()
-		result, err := fixture.evacuatorWith(func(step string, _ string) error {
-			if step == BarrierEvacuateSlotDeleteBefore {
-				closeIn(fixture, gate)
+		t.Log(name)
+		{
+			fixture := newSlotEvacuateFixture(t)
+			gate := &testFormat2Gate{purge: sidecar.Format2On}
+			fixture.format2 = gate
+			fixture.commit("committed")
+			slotId, _, body := checkTestSlot(t, "braked")
+			plan := fixture.plan()
+			fixture.createWithSlot(plan, checkTestPath("braked"), slotId, body)
+			_, own := fixture.bodyAndOrigin(plan)
+			fixture.putBatch(1, fixture.unposted(plan))
+			fixture.plantSlot(slotId, body, own)
+			fixture.age()
+			result, err := fixture.evacuatorWith(func(step string, _ string) error {
+				if step == BarrierEvacuateSlotDeleteBefore {
+					closeIn(fixture, gate)
+				}
+				return nil
+			}).Run(fixture.ctx, "meta-1")
+			if err != nil || result.SlotKeptCount != 1 || result.SlotDeletedCount != 0 || result.HasBatches {
+				t.Fatalf("result %+v %v", result, err)
 			}
-			return nil
-		}).Run(fixture.ctx, "meta-1")
-		if err != nil || result.SlotKeptCount != 1 || result.SlotDeletedCount != 0 || result.HasBatches {
-			t.Fatalf("%s: result %+v %v", name, result, err)
+			fixture.requireSlotOrigin(slotId, body, own)
 		}
-		fixture.requireSlotOrigin(slotId, body, own)
 	}
 }
 

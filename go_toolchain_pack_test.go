@@ -64,7 +64,7 @@ func newGoToolchainTestApi(t *testing.T, byteCount int) (*goToolchainTestApi, *G
 		t.Fatal(err)
 	}
 	return &goToolchainTestApi{index: index, content: content, chunkCounts: map[int]int{}},
-		&GoToolchainPin{Id: "toolchain", GoVersion: "go1.0", ByteCount: index.ByteCount(), Sha256: index.FileSha256(), IndexSha256: index.IndexSha256()}
+		&GoToolchainPin{Id: "toolchain", GoVersion: ReleaseGoToolchainPin().GoVersion, ByteCount: index.ByteCount(), Sha256: index.FileSha256(), IndexSha256: index.IndexSha256()}
 }
 
 func openGoToolchainForTest(t *testing.T, api *goToolchainTestApi, pin *GoToolchainPin, directory string) *GoToolchain {
@@ -154,7 +154,7 @@ func TestGoToolchainTakesNoOtherFile(t *testing.T) {
 func TestReleaseGoToolchainPinIsThisSource(t *testing.T) {
 	pin := ReleaseGoToolchainPin()
 	if pin == nil {
-		t.Fatal("the app names no compiler")
+		t.Fatal("no pin")
 	}
 	sums, err := os.ReadFile(filepath.Join("cmd", "gotoolchain", "toolchain.sum"))
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -303,7 +304,6 @@ func TestDaemonListingOpensNoLink(t *testing.T) {
 	}
 	name := list.Harnesses[0].Id
 	for _, params := range []*HarnessRemoteParams{
-		{Operation: "list", Body: json.RawMessage(`{"live":true}`)},
 		{Operation: "manage", Harness: name},
 		{Operation: "attach", Harness: name, Body: json.RawMessage(`{"session":"` + NewId().String() + `"}`)},
 		{Operation: "join", Harness: name, Body: json.RawMessage(`{"session":"` + NewId().String() + `"}`)},
@@ -316,14 +316,22 @@ func TestDaemonListingOpensNoLink(t *testing.T) {
 			requireTestLinkRefusal(t, err, HarnessLinkUnlockUnsupported)
 		}
 	}
+	// a live list asks the member's own enclaves for their agents, and leaves a device's row as it is listed
+	live := &HarnessRemoteReply{}
+	if err := client.Call(t.Context(), HarnessDaemonMethodRemote, &HarnessRemoteParams{Network: world.net.networkId.String(),
+		Operation: "list", Body: json.RawMessage(`{"live":true}`)}, true, live); err != nil || live.List == nil || len(live.List.Harnesses) != 1 {
+		t.Errorf("a live list: %+v, %v", live.List, err)
+	} else if row := live.List.Harnesses[0]; row.Id != name || row.Live || slices.ContainsFunc(row.Agents, func(agent HarnessManageAgent) bool { return agent.Summary != nil }) {
+		t.Errorf("a live list says of the device: %+v", row)
+	}
 	if _, err := world.read(t, client, HarnessDeviceList, &HarnessDeviceRequest{Selector: world.desktop.sidecarId.String(), Live: true}); err == nil {
 		t.Error("a live row was not refused")
 	}
-	// nobody is asked about a device that is away
+	// a device that did not answer the last probe may have come back since: it is dialed too, so the unlock comes first
 	world.answers = false
 	err = client.Call(t.Context(), HarnessDaemonMethodRemote,
 		&HarnessRemoteParams{Network: world.net.networkId.String(), Operation: "manage", Harness: name}, true, nil)
-	requireTestDaemonRefusal(t, err, ErrHarnessRpcRefused)
+	requireTestLinkRefusal(t, err, HarnessLinkUnlockUnsupported)
 	if world.opened != 0 {
 		t.Errorf("%d links were opened", world.opened)
 	}

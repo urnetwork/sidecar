@@ -21,10 +21,11 @@ type storageJoinProjectionReader func(context.Context, uint64) (*ConfigProjectio
 // Verify into a private log. A refused page, canceled read or wrong final pin
 // discards the entire candidate, including any pages already applied. gives says of the verified state whether the
 // listed holder serves the store until this device, which the log names, takes it over; nil for a reader that takes none.
+// The answer knows of each of pins whether the log has it, however long ago (storageJoinVerified.holds).
 func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, networkId Id, entry *SocketListenerInfo, store SidecarStore,
-	read storageJoinProjectionReader, gives func(state *ConfigState, holderId Id) bool, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
+	read storageJoinProjectionReader, gives func(state *ConfigState, holderId Id) bool, device *SidecarStorageDeviceSettings, pins []*bridge.AuthPin) (*storageJoinVerified, error) {
 	verifier := &storageJoinVerifier{
-		settings: settings, networkId: networkId, entry: entry, gives: gives, spoolStore: store, spoolLimit: device.JoinReadPageByteCount,
+		settings: settings, networkId: networkId, entry: entry, gives: gives, spoolStore: store, spoolLimit: device.JoinReadPageByteCount, pins: pins,
 	}
 	defer func() { verifier.prefix.abort() }()
 	for pageIndex := 0; pageIndex < device.JoinReadPageCount; pageIndex++ {
@@ -55,11 +56,14 @@ type storageJoinVerifier struct {
 	gives      func(state *ConfigState, holderId Id) bool
 	spoolStore SidecarStore
 	spoolLimit int64
+	pins       []*bridge.AuthPin
 
 	log     *ConfigLog
 	after   uint64
 	started bool
 	prefix  *storageJoinRetainedPrefix
+	// those of pins that the log had as it was read past them
+	passed []*bridge.AuthPin
 }
 
 // Advances the private log and returns the verified candidate only on the final page.
@@ -104,6 +108,11 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 			}
 			if _, err := self.log.applyEntry(entry.AuthEntry, nil, source); err != nil {
 				return nil, storageJoinRefused("the store's log did not verify")
+			}
+			for _, pin := range self.pins {
+				if pin.GetVersion() == n && equalConfigAdoptionPin(pin, self.log.State().Pin()) {
+					self.passed = append(self.passed, pin)
+				}
 			}
 		} else {
 			if self.prefix == nil {
@@ -158,7 +167,7 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 	if len(self.entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(self.entry.SidecarId, self.entry.IdentityPublicKey) {
 		return nil, storageJoinRefused("the store's log admits its holder under another identity key")
 	}
-	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state, log: self.log}, nil
+	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state, log: self.log, passed: self.passed}, nil
 }
 
 // Checks the first page's signed Genesis against the listing and any later copy against the same digest.

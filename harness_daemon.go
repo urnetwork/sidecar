@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's Harness methods (DESIGN-COMPUTE §7.11, DESIGN §5.8's remote mode, R-HARN-1, R-HARN-2): `ur harness` is a
 // view of the daemon's Harness, so a run it starts stays open after its terminal closes and `/close` closes it, and a
@@ -94,6 +94,8 @@ type HarnessAgentParams struct {
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
 	Name string `json:"name,omitempty"`
+	// What the person says first to a new agent with no Name, whose name is made from it (HarnessAgentSpec.FirstWords).
+	FirstWords string `json:"first_words,omitempty"`
 	// The folder the person runs the command in, whose open threads a new agent of theirs starts with (§36.14).
 	Folder                  string `json:"folder,omitempty"`
 	Model                   string `json:"model,omitempty"`
@@ -161,6 +163,8 @@ type HarnessPromptReply struct {
 type HarnessEventsParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
+	// With no Agent: the run of the one that is meant, which its reader knows alone, as after a program was started.
+	Run string `json:"run,omitempty"`
 	// The seq of the last event taken; 0 for none yet.
 	After uint64 `json:"after,omitempty"`
 	// How long to wait for an event past After where none is there yet, in milliseconds, at most DaemonViewWait.
@@ -169,6 +173,23 @@ type HarnessEventsParams struct {
 	// Opens a thread: the reply's thread says where it starts, with no events yet. A daemon older than this refuses the
 	// member, as it does any it does not know, and still answers an ordinary read.
 	Thread bool `json:"thread,omitempty"`
+}
+
+// The agent that params names, by its id or by its run.
+func (self *Harness) eventsAgent(params *HarnessEventsParams) (Id, error) {
+	if params.Agent == "" && params.Run != "" {
+		if runId, err := ParseId(params.Run); err == nil {
+			if agentId, ok := self.AgentOfRun(runId); ok {
+				return agentId, nil
+			}
+		}
+		return Id{}, fmt.Errorf("%w: none is at the run %q", ErrHarnessAgentUnknown, params.Run)
+	}
+	agentId, err := ParseId(params.Agent)
+	if err != nil {
+		return Id{}, fmt.Errorf("%w: %q", ErrHarnessAgentUnknown, params.Agent)
+	}
+	return agentId, nil
 }
 
 // harness.events' reply.
@@ -260,6 +281,7 @@ type harnessDaemonSource struct {
 	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
 	askLink      func() harnessLinkAsk
+	askRoot      sshRootAsk
 	linkRecord   func(*Sidecar) (RecordWriter, error)
 	lostNetwork  func(context.Context, *DaemonCall) *Id
 	harness      func(call *DaemonCall) (*Harness, error)
@@ -275,7 +297,8 @@ func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
 
 // Use this daemon's own presence provider after the person's explicit
 // device-key confirmation. No provider means no presence evidence.
-// Its own unlock stands before a link to another device.
+// Its own unlock stands before a link to another device and before a login
+// as root in an enclave.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
 	return harnessDaemonMethods(self.harnessSource())
 }
@@ -285,6 +308,7 @@ func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt
 	source.askLink = self.deviceLinkAsk
+	source.askRoot = self.askRootLogin
 	source.lostNetwork = programDaemonLostNetwork(self)
 	return source
 }
@@ -371,28 +395,6 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 		return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, id)
 	}
 	return agent, nil
-}
-
-// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
-// the one that began last.
-func (self *Harness) agentNamed(name string) HarnessAgent {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	var named *harnessAgent
-	atWork := false
-	for _, agent := range self.agents {
-		if agent.name != name || agent.isClosed() {
-			continue
-		}
-		running := agent.Running()
-		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
-			named, atWork = agent, running
-		}
-	}
-	if named == nil {
-		return nil
-	}
-	return named
 }
 
 // The reply naming agent.
@@ -517,6 +519,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
 	remote.askLink = source.askLink
+	remote.askRoot = source.askRoot
 	remote.lostNetwork = source.lostNetwork
 	if source.linkRecord != nil {
 		remote.linkRecord = source.linkRecord
@@ -601,6 +604,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
+			// A new agent's name, repo and instructions are written to the network first, which takes as long as the
+			// network does. Cut off in between, the person would be told that nothing opened.
+			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &HarnessAgentParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
@@ -632,7 +638,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, err
 					}
 				case params.Name != "":
-					agent = harness.agentNamed(params.Name)
+					if agent, err = harness.namedOpenAgent(ctx, params.Name); err != nil {
+						return nil, err
+					}
 				}
 				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" ||
 					0 < len(params.GitRepositories) || 0 < len(params.Tools) || params.Instructions != "" {
@@ -673,7 +681,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, FirstWords: params.FirstWords, Model: model, Profile: HarnessProfileLocal,
 					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
 					GitHostRepositories: params.GitRepositories}
 				if params.Folder != "" && person(ctx, call) {
@@ -764,9 +772,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				agentId, err := ParseId(params.Agent)
+				agentId, err := harness.eventsAgent(params)
 				if err != nil {
-					return nil, fmt.Errorf("%w: %q", ErrHarnessAgentUnknown, params.Agent)
+					return nil, err
 				}
 				view := harness.viewLog()
 				personView := person(ctx, call)

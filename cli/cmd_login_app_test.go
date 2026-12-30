@@ -34,7 +34,7 @@ func (self *testUrAppTarget) loginApp(ctx context.Context, params *urLoginAppPar
 	return &urLoginAppReply{State: testUrNext(&self.states)}, nil
 }
 
-// The network that a login names, which its sign-in must be for.
+// The network a login names is looked up before the sign-in, which must be for it. No other is asked for here.
 func (self *testUrAppTarget) adminNetwork(hello *sidecar.DaemonHello, network string) (*urAdminNetworkReply, error) {
 	return &urAdminNetworkReply{NetworkId: &self.networkId, Name: network}, nil
 }

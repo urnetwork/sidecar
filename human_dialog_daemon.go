@@ -4,9 +4,10 @@
 // network's Sidecar that wait for the person, which ur harness shows in Needs you and answers in a takeover.
 //
 //	broker    HumanInputFor, what a daemon's host answers its Sidecar with: a broker whose dialog is this queue and
-//	          whose presence check is the daemon's authenticator, asked afresh for each answer. A daemon with no
-//	          authenticator, or one holding no key this device registered, asks nobody, and its calls are refused as on
-//	          any device with no presence check (humanInputRefusal)
+//	          whose presence check is the daemon's authenticator, asked afresh for each answer. Where the person has no
+//	          presence key on this device, the computer's own unlock confirms one value for one call (human_unlock.go). A
+//	          daemon with neither, or whose authenticator lost the key this device registered, asks nobody, and its
+//	          calls are refused as on any device with no presence check (humanInputRefusal)
 //	pending   human.pending {after, wait_ms}: the requests as their dialog shows them, oldest first, at once where they
 //	          moved past after and else at the next change or once the wait passes
 //	submit    human.submit {shown, values, uses}, confirmed: the answer to exactly the request shown. It returns once
@@ -75,6 +76,8 @@ type DaemonHumanInputsArgs struct {
 	// The host's platform authenticator now, nil for none (Daemon.PresenceProvider). Read again at each request, since
 	// a daemon sets it after it starts.
 	Provider func() PresenceProvider
+	// The daemon's one desk for the computer's own unlock now, nil for a computer that has none (Daemon.UnlockDesk).
+	Unlock func() *PersonUnlockDesk
 	// Nil is real time.
 	Clock Clock
 	// Nil is DefaultDaemonHumanInputsSettings().
@@ -89,6 +92,7 @@ type DaemonHumanInputHost interface {
 // One Sidecar's queue and the broker that asks through it (see the file's comment).
 type DaemonHumanInputs struct {
 	provider func() PresenceProvider
+	unlock   func() *PersonUnlockDesk
 	clock    Clock
 	settings DaemonHumanInputsSettings
 	// names this queue in its cursors, so one of a daemon that ended reads as a change
@@ -125,6 +129,8 @@ type daemonHumanAttempt struct {
 	cancel  context.CancelFunc
 	answer  *HumanInputAnswer
 	outcome string
+	// why the person did not unlock the computer, where that ended it; before done closes
+	refused PersonUnlockReason
 	// Closed once outcome is set.
 	done chan struct{}
 }
@@ -139,8 +145,12 @@ func NewDaemonHumanInputs(args *DaemonHumanInputsArgs) *DaemonHumanInputs {
 	if provider == nil {
 		provider = func() PresenceProvider { return nil }
 	}
+	unlock := args.Unlock
+	if unlock == nil {
+		unlock = func() *PersonUnlockDesk { return nil }
+	}
 	return &DaemonHumanInputs{
-		provider: provider, clock: clockOrReal(args.Clock), settings: *settings, queueId: NewId(), changed: make(chan struct{}),
+		provider: provider, unlock: unlock, clock: clockOrReal(args.Clock), settings: *settings, queueId: NewId(), changed: make(chan struct{}),
 	}
 }
 
@@ -151,7 +161,8 @@ func sameHumanInputDevice(a *SidecarIdentity, b *SidecarIdentity) bool {
 }
 
 // See HumanInputProvider. One broker lasts as long as the device's enrollment does: a new enrollment erases what the
-// last one's runs kept and starts with nothing. Nil where no authenticator is set or the vault does not open yet.
+// last one's runs kept and starts with nothing. Nil where neither an authenticator nor an unlock is set, or the vault does
+// not open yet.
 func (self *DaemonHumanInputs) HumanInputFor(owner *Sidecar) *HumanInput {
 	if self == nil || owner == nil {
 		return nil
@@ -174,7 +185,7 @@ func (self *DaemonHumanInputs) HumanInputFor(owner *Sidecar) *HumanInput {
 	if broker != nil {
 		return broker
 	}
-	if identity == nil || self.provider() == nil {
+	if identity == nil || self.provider() == nil && self.unlock() == nil {
 		return nil
 	}
 	// opening the vault may read the disk, so it is outside the lock
@@ -302,16 +313,20 @@ func newDaemonHumanDevice(inputs *DaemonHumanInputs, owner *Sidecar) *daemonHuma
 }
 
 // See HumanInputReadiness. The authenticator must hold a key this device registered, beside the log's own check: a key
-// it lost, or another computer's authenticator, answers nothing here.
+// it lost, or another computer's authenticator, answers nothing here. Where the log holds none, the computer's unlock
+// answers.
 func (self *daemonHumanDevice) HumanInputReady() bool {
-	provider := self.inputs.provider()
-	if provider == nil {
-		return false
+	if provider := self.inputs.provider(); provider != nil {
+		if _, err := self.owner.heldPresenceKey(provider); err == nil {
+			return (&humanInputDevice{owner: self.owner}).HumanInputReady()
+		}
 	}
-	if _, err := self.owner.heldPresenceKey(provider); err != nil {
-		return false
-	}
-	return (&humanInputDevice{owner: self.owner}).HumanInputReady()
+	return (&humanInputDevice{owner: self.owner, unlock: self.unlock(nil)}).unlockReady()
+}
+
+// The computer's unlock, which tells refused why the person did not unlock.
+func (self *daemonHumanDevice) unlock(refused func(reason PersonUnlockReason)) humanInputUnlock {
+	return &humanInputDeskUnlock{owner: self.owner, desk: self.inputs.unlock, refused: refused}
 }
 
 // Lists the request once the device's own standing is checked, and verifies each answer's presence. Only Cancel, the
@@ -322,7 +337,13 @@ func (self *daemonHumanDevice) Prompt(ctx context.Context, request *HumanInputRe
 	for {
 		var attempt *daemonHumanAttempt
 		device := &humanInputDevice{owner: self.owner}
+		device.unlock = &daemonHumanUnlock{humanInputUnlock: self.unlock(func(reason PersonUnlockReason) { attempt.refused = reason }),
+			attempt: func() *daemonHumanAttempt { return attempt }}
 		device.dialog = func(ctx context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+			if shown.NoPresence {
+				// more values than one unlock confirms: the call is refused at once, as where nothing confirms
+				return nil, ErrHumanInputNotHere
+			}
 			if prompt == nil {
 				prompt = self.inputs.open(ctx, shown)
 			}
@@ -356,6 +377,17 @@ func (self *daemonHumanDevice) Prompt(ctx context.Context, request *HumanInputRe
 		}
 		return nil, err
 	}
+}
+
+// The computer's unlock for the answer under way: a caller that leaves takes the prompt with its answer.
+type daemonHumanUnlock struct {
+	humanInputUnlock
+	attempt func() *daemonHumanAttempt
+}
+
+// See humanInputUnlock.
+func (self *daemonHumanUnlock) ask(ctx context.Context, request *HumanInputRequest) error {
+	return self.humanInputUnlock.ask(self.attempt().ctx, request)
 }
 
 // Remembers which device issued proof until it is verified or ctx ends.
@@ -405,6 +437,8 @@ type DaemonHumanRequest struct {
 	Resembles string            `json:"resembles,omitempty"`
 	// An answer waits on the person's presence.
 	Answering bool `json:"answering,omitempty"`
+	// HumanInputRequest's Once.
+	Once bool `json:"once,omitempty"`
 }
 
 // The request with its names in place, as a dialog draws and submits it.
@@ -413,6 +447,7 @@ func (self *DaemonHumanRequest) Shown() *HumanInputRequest {
 	shown.Fields = slices.Clone(self.Request.Fields)
 	shown.AgentName, shown.DeviceName, shown.SavedNames = self.AgentName, self.DeviceName, slices.Clone(self.SavedNames)
 	shown.SavedFor, shown.Resembles = maps.Clone(self.SavedFor), self.Resembles
+	shown.Once = self.Once
 	return &shown
 }
 
@@ -438,6 +473,8 @@ func (self *DaemonHumanSubmitParams) daemonSecret() {}
 // How the submit ended, one of HumanInputSubmitted and the ones beside it.
 type DaemonHumanSubmitted struct {
 	Outcome string `json:"outcome"`
+	// Why the person did not unlock this computer, for one that is unverified and whose unlock confirms.
+	Refused PersonUnlockReason `json:"refused,omitempty"`
 }
 
 // human.decline's params.
@@ -467,6 +504,7 @@ func (self *DaemonHumanInputs) read() (*DaemonHumanPending, chan struct{}) {
 		view := &DaemonHumanRequest{
 			Request: prompt.request, AgentName: prompt.request.AgentName, DeviceName: prompt.request.DeviceName,
 			SavedNames: prompt.request.SavedNames, SavedFor: prompt.request.SavedFor, Resembles: prompt.request.Resembles, Answering: prompt.attempt != nil,
+			Once: prompt.request.Once,
 		}
 		encoded, err := json.Marshal(view)
 		if err != nil || 0 < reply.MoreCount || 0 < len(reply.Requests) && self.settings.ReplyByteCount < byteCount+len(encoded) {
@@ -505,7 +543,7 @@ func (self *DaemonHumanInputs) pending(ctx context.Context, sessionDone <-chan s
 
 // Hands the person's answer to the call that shows exactly shown, and waits for their presence. The answer's buffers are
 // copies, erased with it.
-func (self *DaemonHumanInputs) submit(ctx context.Context, sessionDone <-chan struct{}, shown *HumanInputRequest, values [][]byte, uses []string) (string, error) {
+func (self *DaemonHumanInputs) submit(ctx context.Context, sessionDone <-chan struct{}, shown *HumanInputRequest, values [][]byte, uses []string) (*DaemonHumanSubmitted, error) {
 	answer := &HumanInputAnswer{Uses: slices.Clone(uses)}
 	for _, value := range values {
 		answer.Values = append(answer.Values, bytes.Clone(value))
@@ -538,7 +576,10 @@ func (self *DaemonHumanInputs) submit(ctx context.Context, sessionDone <-chan st
 	}()
 	if attempt == nil {
 		answer.clear()
-		return outcome, err
+		if err != nil {
+			return nil, err
+		}
+		return &DaemonHumanSubmitted{Outcome: outcome}, nil
 	}
 	resume := daemonPersonWait(ctx)
 	defer resume()
@@ -546,12 +587,16 @@ func (self *DaemonHumanInputs) submit(ctx context.Context, sessionDone <-chan st
 	case <-attempt.done:
 	case <-sessionDone:
 		attempt.cancel()
-		return "", errDaemonEventsSessionEnded
+		return nil, errDaemonEventsSessionEnded
 	case <-ctx.Done():
 		attempt.cancel()
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	}
-	return attempt.outcome, nil
+	reply := &DaemonHumanSubmitted{Outcome: attempt.outcome}
+	if reply.Outcome == HumanInputUnverified {
+		reply.Refused = attempt.refused
+	}
+	return reply, nil
 }
 
 // The request of requestId while it waits for the person.
@@ -637,11 +682,7 @@ func DaemonHumanInputMethods(underHarness func(context.Context, *DaemonCall) boo
 				if err != nil {
 					return nil, err
 				}
-				outcome, err := inputs.submit(ctx, call.SessionDone, &params.Shown, params.Values, params.Uses)
-				if err != nil {
-					return nil, err
-				}
-				return &DaemonHumanSubmitted{Outcome: outcome}, nil
+				return inputs.submit(ctx, call.SessionDone, &params.Shown, params.Values, params.Uses)
 			},
 		},
 		{

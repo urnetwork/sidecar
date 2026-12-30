@@ -42,9 +42,10 @@ type enclavePredecessorHost interface {
 }
 
 // A source that knows the newest incarnation the broker holds of an enclave, 0 for none. It settles what a start that
-// was cut off left behind (EnclaveLauncher.nextIncarnation).
+// was cut off left behind (EnclaveLauncher.nextIncarnation). Its method is exported so that a source of another package
+// can know it too.
 type enclaveIncarnationHost interface {
-	latestIncarnation(context.Context, Id) (uint64, error)
+	LatestIncarnation(context.Context, Id) (uint64, error)
 }
 
 // A source that only adds to another one, which it answers.

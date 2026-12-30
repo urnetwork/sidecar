@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -41,4 +42,17 @@ func programShareListeningOf(listed *SocketListeners) map[Id]bool {
 		}
 	}
 	return listening
+}
+
+// Whether our servers refused at the last try to let this device serve host (ProgramShareServer.hostRefused, which no phone and no page has). Always false
+// on a device that serves no shares.
+func (self *Sidecar) programShareHostRefused(host string) bool {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(leg.componentList(), func(component SidecarComponent) bool {
+		server, ok := component.(interface{ hostRefused(host string) bool })
+		return ok && server.hostRefused(host)
+	})
 }

@@ -14,7 +14,7 @@ const SharedSessionHarnessOther = "other"
 // The other makers' harnesses as people know them, by the name that each gives itself.
 var sharedSessionHarnessNames = map[string]string{
 	"agy": "Antigravity", "claude": "Claude Code", "codex": "Codex", "copilot": "Copilot CLI", "cursor": "Cursor", "gemini": "Gemini CLI",
-	"grok": "Grok Build", "hermes": "Hermes", "opencode": "OpenCode", "qwen": "Qwen Code",
+	"grok": "Grok Build (formerly Cursor)", "hermes": "Hermes", "opencode": "OpenCode", "qwen": "Qwen Code",
 }
 
 // Another maker's harness as people know it: one that isn't known here keeps the name it gave itself, and "" is for one

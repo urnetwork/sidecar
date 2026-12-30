@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -270,13 +271,13 @@ func (self *testCloudStoreKeeper) cloudKeepsStore(sidecarId Id) (bool, error) {
 
 // A policy that no longer pins the image on the VM's boot disk starts it no more, and an enclave whose policy pins a
 // newer image beside its own starts again on its own, whose measurements the VM will show. Nor does an SEV-SNP machine of
-// Google's start for a device with no signed release to check it by.
+// Google's start where the signed release doesn't measure it, or for a device with no signed release to check it by.
 func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	first := world.finished(t, CloudKindAgentsEnclave)
 	own := world.verify.profile
 	newer := *own
-	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.4.1", strings.Repeat("ab", 32)
+	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.9.9", strings.Repeat("ab", 32)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer, own}
 	bootstrap, _, err := world.provider.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: CloudGcp, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, EnclaveId: *first.EnclaveId, Incarnation: 2, Current: first.Bootstrap,
@@ -290,18 +291,16 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	// this device could not check what the image shows on Google's SEV-SNP machines
 	unpin := testPinShielded(world.verify.provider, own)
 	world.onMachine(t, first.StackId, "n2d-standard-2")
-	release := world.provider.args.Release
-	world.provider.args.Release = nil
+	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
+		!strings.Contains(err.Error(), "could not check the enclave's image") {
+		t.Fatalf("an SEV-SNP machine that the release doesn't measure started: %v", err)
+	}
+	readAgain := testReadNoRelease(world.provider)
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
 	}
-	// and with one, whose release lists no measurement for that machine
-	world.provider.args.Release = release
-	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
-		!strings.Contains(err.Error(), "against its signed release") {
-		t.Fatalf("an SEV-SNP machine started that the release lists nothing for: %v", err)
-	}
+	readAgain()
 	unpin()
 	world.onMachine(t, first.StackId, first.MachineType)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer}
@@ -518,7 +517,8 @@ func TestCloudEnclaveStopEndsTheIncarnation(t *testing.T) {
 }
 
 // The person gives the store up with the enclave that holds it: "delete the store too" ends its incarnation, which nothing
-// else of theirs could, and then deletes its VM. Without those words nothing is revoked or deleted.
+// else of theirs could, and once that is on the network's log deletes its VM. Without those words nothing is revoked or
+// deleted.
 func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	first := world.finished(t, CloudKindIndexerEnclave)
@@ -537,10 +537,82 @@ func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
 	if len(world.posted(t)) != posted || world.adapter.count("delete") != 0 {
 		t.Fatal("a refused delete revoked or deleted the enclave")
 	}
+	// the network's log has to show the revocation before anything of the enclave's goes
+	if err := wizard.Delete(t.Context(), first.StackId, true); CloudErrorCode(err) != CloudCodeConflict || len(world.adapter.stacks) != 1 {
+		t.Fatalf("the delete whose revocation the log doesn't show yet: %v, %d stacks", err, len(world.adapter.stacks))
+	}
+	world.logRevocation(t, posted, *first.SidecarId)
 	if err := wizard.Delete(t.Context(), first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
 		t.Fatalf("the delete with the store: %v, %d stacks", err, len(world.adapter.stacks))
 	}
-	world.logRevocation(t, posted, *first.SidecarId)
+}
+
+// The network whose log this device doesn't get to read, or takes the designation's end no more, as the test says.
+type testCloudClosedLog struct {
+	*testCloudStoreKeeper
+	isUnread  bool
+	isPending bool
+}
+
+// Ends with the wait where the log's word never comes.
+func (self *testCloudClosedLog) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	if self.isUnread {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return self.testCloudStoreKeeper.cloudAwaitEnded(ctx, ended)
+}
+
+// The end signed and not taken, where the test says so.
+func (self *testCloudClosedLog) cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error {
+	if self.isPending {
+		return ErrSidecarActPending
+	}
+	return self.testCloudStoreKeeper.cloudEndIndexer(ctx, record)
+}
+
+// The network's log on the enclave's own disk closes with its device: one press still ends the wait and what the person
+// pays for. Where the disk has nothing of the storage alone, the log is elsewhere: nothing goes before it has both ends,
+// and the next press goes on.
+func TestCloudEnclaveDeleteEndsThoughItsLogClosed(t *testing.T) {
+	moveWaits := enclaveStoreMoveWaits
+	t.Cleanup(func() { enclaveStoreMoveWaits = moveWaits })
+	for _, c := range []struct {
+		name string
+		log  testCloudClosedLog
+		// the storage goes with the machine
+		loses bool
+	}{
+		{name: "unread, with the storage", log: testCloudClosedLog{isUnread: true}, loses: true},
+		{name: "unread, without the storage", log: testCloudClosedLog{isUnread: true}},
+		{name: "pending, with the storage", log: testCloudClosedLog{isPending: true}, loses: true},
+		{name: "pending, without the storage", log: testCloudClosedLog{isPending: true}},
+	} {
+		enclaveStoreMoveWaits = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) { return !c.loses, nil }
+		world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+		first := world.finished(t, CloudKindIndexerEnclave)
+		posted := len(world.posted(t))
+		wizard, log := world.currentWizard(), c.log
+		wizard.settings.EndReadTimeout = 20 * time.Millisecond
+		log.testCloudStoreKeeper = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+		wizard.network = &log
+		args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: first.StackId}, DeleteStore: c.loses}
+		erased, err := wizard.Erase(t.Context(), args)
+		if c.loses {
+			if err != nil || !erased.IndexerStands || len(world.adapter.stacks) != 0 {
+				t.Errorf("%s: %+v, %v, %d stacks", c.name, erased, err, len(world.adapter.stacks))
+			}
+			continue
+		}
+		if refused := CloudErrorCode(err) == CloudCodeConflict || c.log.isPending && errors.Is(err, ErrSidecarActPending); !refused || len(world.adapter.stacks) != 1 {
+			t.Fatalf("%s: %v, %d stacks", c.name, err, len(world.adapter.stacks))
+		}
+		world.logRevocation(t, posted, *first.SidecarId)
+		log.isUnread, log.isPending = false, false
+		if erased, err = wizard.Erase(t.Context(), args); err != nil || erased.IndexerStands || len(world.adapter.stacks) != 0 {
+			t.Errorf("%s, pressed again: %+v, %v, %d stacks", c.name, erased, err, len(world.adapter.stacks))
+		}
+	}
 }
 
 // A restart cut off after its admission left an incarnation admitted that the record no longer names. The delete finds it

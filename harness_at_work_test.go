@@ -28,15 +28,9 @@ func (self *harnessTestModelHost) setOwnModelsRun(run bool) {
 // While the app works on after its person left it, a session on a model of the phone's own pauses where the OS gives that model
 // nothing, and another one goes on. A paused one is not at work and hasn't ended.
 func TestHarnessSessionsAtWorkAfterThePersonLeft(t *testing.T) {
-	// a model of the phone's own beside another provider's
-	manifest := testInferManifest()
-	manifest.Models[0].Measured, manifest.Models[0].HarnessStrength = true, HarnessStrengthStrong
-	router := newHarnessScriptedRouter(t)
-	catalog, err := testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false)).Join(router.catalog.Entries())
-	if err != nil {
-		t.Fatal(err)
-	}
-	router.catalog = catalog
+	local := testInferRemoteEntry(computeLocalProvider, "test", ComputeLabelLocal, InferEffortOff)
+	local.Kind, local.Remote, local.Local = InferCatalogKindLocal, nil, &InferLocalModel{}
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), local)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	host := &harnessTestModelHost{harnessTestHost: harnessTestHost{directory: t.TempDir(), mobile: true, foreground: true}}
 	world.harness.SetHost(host)
@@ -57,7 +51,12 @@ func TestHarnessSessionsAtWorkAfterThePersonLeft(t *testing.T) {
 	}
 	await("before the first", HarnessSessionsAtWork{})
 
-	own := world.agent(t, &HarnessAgentSpec{Name: "own", Model: "local-gemma-4-e2b-off"}).(*harnessAgent)
+	own := world.agent(t, &HarnessAgentSpec{Name: "own"}).(*harnessAgent)
+	func() {
+		own.stateLock.Lock()
+		defer own.stateLock.Unlock()
+		own.model = "local-test-off"
+	}()
 	log := harnessCollect(t, own)
 	if err := own.Prompt(t.Context(), "work", nil); err != nil {
 		t.Fatal(err)

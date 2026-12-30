@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Where each attached harness keeps its own copies of a session, and how it writes them (DESIGN-COMPUTE §37.13's stores
 // row; research_notes/Redaction and human-only input/findings.md, section 4.3):

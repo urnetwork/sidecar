@@ -27,11 +27,6 @@ func (self *urCli) liveHarnessConsole() *urHarnessConsole {
 	return self.fileConsole(newUrHarnessConsoleLocal(owner, self.runHarnessConsole))
 }
 
-// The private inputs of one network, which this platform's console answers.
-func newUrHumanInputs(daemon *sidecar.Daemon, clock sidecar.Clock) *sidecar.DaemonHumanInputs {
-	return sidecar.NewDaemonHumanInputs(&sidecar.DaemonHumanInputsArgs{Provider: daemon.PresenceProvider, Clock: clock})
-}
-
 // Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
 type urHarnessConsolePoll struct {
 	after uint64

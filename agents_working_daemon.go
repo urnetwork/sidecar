@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // agents.working: whether an agent is at work on any of the member's devices, and whether one waits for the person
 // (agents_working.go), which an app over this daemon asks once a second while it shows Bot's icon. One watch a network answers from memory: it starts at the first

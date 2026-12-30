@@ -517,7 +517,7 @@ func TestAPhoneWithoutNotificationsIsWokenByNothing(t *testing.T) {
 // Approvals without mail, and mail without approvals: each lease goes by its own word.
 func TestAPhoneIsWokenOnlyForWhatItsPersonWants(t *testing.T) {
 	world := newEvsPhoneWorld(t)
-	// this world has no team's directory, whose requests for access have leases of their own (sidecar_wake_requests_test.go)
+	// this world has no directory, which the requests for access are read in
 	world.sidecar.settings.Directory.AccessRequests = false
 	world.holdAll(t)
 	open := world.repo.leaseField("")

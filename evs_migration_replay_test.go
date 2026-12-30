@@ -24,6 +24,7 @@ import (
 func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	world := newEvsTestWorld(t)
 	for version := 1; version <= 5; version++ {
+		// the third version's content lies in a segment
 		world.push(&evsTestChange{path: "a.txt", content: []byte(fmt.Sprint(version)), segment: version == 3, introduced: version == 3})
 	}
 	store := newEvsTestStore(t)

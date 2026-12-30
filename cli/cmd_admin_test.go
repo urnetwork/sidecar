@@ -399,13 +399,11 @@ func TestAdminMemberActsWithoutASignatureDoNothing(t *testing.T) {
 	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}, actErr: errors.New("the person said no")}
 	daemon := startTestControlDaemon(t, target, nil)
 	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
-	// as ur prints every refusal of the daemon's
-	refused := "nothing changed: " + (&sidecar.DaemonRpcError{Code: sidecar.DaemonRpcFailed, Message: target.actErr.Error()}).Error()
 	for _, verb := range []string{"remove", "suspend", "restore"} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 		code := cli.main(t.Context(), []string{"ur", "admin", "members", verb, sidecar.NewId().String()})
-		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), refused) {
+		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "nothing changed: daemon rpc -32002: the person said no") {
 			t.Errorf("%s: exit %d, %d runs, signs %v: %s", verb, code, len(*runs), target.signs, stderr)
 		}
 	}

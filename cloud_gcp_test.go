@@ -115,6 +115,7 @@ func newTestCloudGcpWorld(t *testing.T) *testCloudGcpWorld {
 // default.
 func newTestCloudGcpWorldOf(t *testing.T, serialPageByteCount int, serialKeepByteCount int) *testCloudGcpWorld {
 	t.Helper()
+	sidecar.StandInsOnlyForTest(t)
 	clock := sidecartest.NewFakeClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
 		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId,

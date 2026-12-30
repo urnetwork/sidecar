@@ -451,7 +451,7 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 				return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 			}
 			if isSidecarRevokedRefusal(err) {
-				if revoked, verifyErr := self.VerifyRevocationClaim(ctx); verifyErr == nil && revoked {
+				if revoked, verifyErr := self.checkRevokedAnswer(ctx, binding.SidecarId); verifyErr == nil && revoked {
 					err = ErrSidecarRevoked
 				}
 			}

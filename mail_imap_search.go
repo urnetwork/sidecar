@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // IMAP SEARCH on the search engine (RFC 9051 §6.4.4; §15.7's IMAP row, §16.10; R-MAIL-17, I-19; MAIL-M10-03), which
 // replaces MAIL-M8-07's scan of i/ for a command's BODY and TEXT terms.

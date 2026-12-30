@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's dry run (R-MCP-4, D-MCP-8, D-MCP-15, RV1, RV3): Plan reads one run's restore point and the worktree now and
 // answers the restorable paths, and every other changed path with its reason, plus a preview_id binding what an apply

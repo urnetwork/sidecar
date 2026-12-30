@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The Chat Completions front (DESIGN-COMPUTE §8.3, §8.4, §8.5's Chat Completions column; R-GW-1, D-GW-1; GW-M12-04):
 // POST /v1/chat/completions for OpenCode, Goose, Aider, Zed, Continue, Cline, Roo and pi, streaming and not, on the
@@ -51,6 +51,9 @@ const (
 
 // Registers the front's route and its session renderer.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	gatewayFrontRoutes = append(gatewayFrontRoutes, &gatewayFrontRoute{
 		pattern: GatewayRouteChatCompletions,
 		serve: func(fronts *GatewayFronts, writer http.ResponseWriter, request *http.Request, caller *GatewayCaller) {

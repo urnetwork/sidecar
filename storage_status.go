@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -167,8 +168,19 @@ type SidecarStorageState struct {
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
-	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
+	// Why this device goes on with a storage of its own beside its network's, or apart from where that goes on, one of
+	// StorageApart's, "" where it doesn't.
 	Apart string
+	// With StorageApartSomeLeft: the names of the repositories that didn't all come in, one a line, an empty one for a
+	// repository without a name here, and how many more there are. A string, since states are compared.
+	ApartRepos     string
+	ApartMoreCount int64
+	// The device that our servers have as the one with the network's storage, where they refused by it and this device's log
+	// doesn't name it, the zero id for none: its own name, "" for one without, and since when it is in the network, 0 where that
+	// isn't known. If it is lost too the person says so (StorageCopiesActHolderLost), and what was refused goes again.
+	OtherHolderId      Id
+	OtherHolderName    string
+	OtherHolderSinceMs int64
 	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
@@ -198,14 +210,40 @@ type SidecarStorageState struct {
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
-// what is saved here isn't there. Nothing is lost by either, and the device works as before.
+// what is saved here isn't there. Nothing is lost by any of them, and the device works as before, but for one that is signed
+// out.
 const (
 	// What this device holds can't move to the network's storage yet.
 	StorageApartKeeps = "keeps_own"
 	// It holds nothing, or that isn't known, and can't join the network's storage yet: a person would have to compare a
 	// number first, which no page offers (Sidecar.ConfirmStoreJoin).
 	StorageApartOutside = "outside"
+	// It has the network's storage, and it is out of the network. It can't hear whether a full copy took its place, and what was
+	// saved only here isn't there if one did: it stays on this device, which can export it.
+	StorageApartSignedOut = "signed_out"
+	// The network's storage goes on at another device, with a log that ends before what this one read of it. This one stays with
+	// what it has, and goes over only as a new device: once it is signed out and in again.
+	StorageApartFurther = "further"
+	// It uses the network's storage, and some of what was saved only here couldn't be brought into that. It stays on this device,
+	// and ApartRepos names the repositories.
+	StorageApartSomeLeft = "some_left"
 )
+
+// The most repositories that ApartRepos names.
+const storageNotBroughtNamed = 8
+
+// Has the state say that some of what was saved only here couldn't be brought into the network's storage: of the repositories
+// with these names, each once, "" for one without a name here. Nothing for none, and where Apart says something else already.
+func (self *SidecarStorageState) tellNotBrought(repoNames []string) {
+	if len(repoNames) == 0 || self.Apart != "" {
+		return
+	}
+	named := []string{}
+	for _, name := range repoNames[:min(len(repoNames), storageNotBroughtNamed)] {
+		named = append(named, strings.Join(strings.Fields(name), " "))
+	}
+	self.Apart, self.ApartRepos, self.ApartMoreCount = StorageApartSomeLeft, strings.Join(named, "\n"), int64(len(repoNames)-len(named))
+}
 
 // What the store an export brought back waits for, on every leg.
 const (

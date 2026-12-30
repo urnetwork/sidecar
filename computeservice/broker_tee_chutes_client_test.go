@@ -267,7 +267,6 @@ func TestComputeChutesProviderRelaysARefusalsStatus(t *testing.T) {
 			routes.awaitHandled()
 			answer, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
 			routes.awaitHandled()
-			// the path reads the status either way, and only the broker's word that nothing ran sets them apart
 			refused := http.StatusTooManyRequests
 			if status == http.StatusInternalServerError {
 				refused = 0

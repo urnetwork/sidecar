@@ -48,30 +48,17 @@ func newTestRepoAccess(t *testing.T) *testRepoAccess {
 	}
 	test.sidecar, test.authority, test.deltaApi, _ = newTestMemberRemoveSidecar(t, net)
 	t.Cleanup(test.sidecar.InstallAuthority(&testRepoAccessAuthority{testMemberRemoveAuthority: test.authority}))
-	testDeviceIs(t, test.sidecar, net.owner.sidecarId)
+	// the device is the owner's: its own record says so too, since a signature names the record's id
+	test.sidecar.identity.SidecarId = net.owner.sidecarId
+	record, err := loadSidecarIdentity(test.sidecar.coreSecrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.identity.SidecarId = net.owner.sidecarId
+	if err := test.sidecar.coreSecrets.Put(sidecarIdentityRecordName, record.encode()); err != nil {
+		t.Fatal(err)
+	}
 	return test
-}
-
-// The test's device is sidecarId from now on, in its keychain too, which names the signer of what it signs.
-func testDeviceIs(t *testing.T, sidecar *Sidecar, sidecarId Id) {
-	t.Helper()
-	secrets := sidecar.currentCoreSecrets()
-	record, err := loadSidecarIdentity(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields := testBindingFields()
-	fields.SidecarId = sidecarId
-	binding, err := NewSidecarIdentityBinding(fields, record.keys.identitySeed, record.keys.clientKeySeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persistSidecarIdentity(secrets, record.keys, binding); err != nil {
-		t.Fatal(err)
-	}
-	if err := sidecar.adoptIdentity(secrets); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // The owner takes the writer's access back, as the log has it from then on.

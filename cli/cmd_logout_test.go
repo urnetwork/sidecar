@@ -233,6 +233,7 @@ func TestLogoutReviewNamesEachInboxForAnApp(t *testing.T) {
 // What the terminal tells and asks for each review, and which review the device then signs out by.
 func TestLogoutAsksAboutWhatOnlyThisDeviceHolds(t *testing.T) {
 	home, notes, vault, inbox := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	running := newTestUrHosted(t)(home)
 	nothing := &sidecar.SidecarLogoutReview{ReviewSha256: "nothing"}
 	waiting := &sidecar.SidecarLogoutReview{ReviewSha256: "waiting", Queued: 2}
 	only := &sidecar.SidecarLogoutReview{
@@ -249,8 +250,6 @@ func TestLogoutAsksAboutWhatOnlyThisDeviceHolds(t *testing.T) {
 		"lose the only copy of the 2 repo(s) for good? [y/N] ",
 	}
 	const signOut = "sign this device out, remove its client and delete its keys for the network? [y/N] "
-	// each case's daemon hosts it, and asks it whether an agent calls
-	hosted := newTestUrHosted(t)(home)
 	for _, row := range []struct {
 		name    string
 		reviews []*sidecar.SidecarLogoutReview
@@ -286,7 +285,7 @@ func TestLogoutAsksAboutWhatOnlyThisDeviceHolds(t *testing.T) {
 	} {
 		target := &testUrLogoutTarget{reviews: row.reviews, names: names, failure: row.failure}
 		daemon := startTestControlDaemon(t, target, nil)
-		if err := daemon.daemon.AddSidecar(home, hosted); err != nil {
+		if err := daemon.daemon.AddSidecar(home, running); err != nil {
 			t.Fatal(err)
 		}
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)

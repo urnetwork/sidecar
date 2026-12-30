@@ -111,7 +111,7 @@ func (self *storageMigrationRun) homeFreed(ctx context.Context) error {
 	return nil
 }
 
-// Fetches the repo into this device's mirror, on from what a run that was cut off left there.
+// Copies one repo into its mirror on this device before the source is asked to stop anything, saving how far it got.
 func (self *storageMigrationRun) homeFetchRepo(ctx context.Context, repo *SidecarMigrationRepo, row *SidecarMigrationHomeRepo) error {
 	mirror, err := self.mirror(repo.RepoId)
 	if err != nil {
@@ -245,7 +245,7 @@ func (self *storageMigrationRun) homeEnded(ctx context.Context, err error) (bool
 	return self.migration.homeEnded(err, self.save)
 }
 
-// Whether err is one that a move home answers for. It fails the move, or puts it off, and save keeps that.
+// What a chosen move does with an error that ends a run: whether it was dealt with here, and what saving it came to.
 func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, error) {
 	home := self.Home
 	switch {

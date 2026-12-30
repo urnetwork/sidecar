@@ -83,8 +83,8 @@ type testProviderKeyCallWorld struct {
 	*testInferCheckWorld
 	online   *testProviderKeyNet
 	seals    *testDeviceSealWorld
+	member   Id
 	desktop  *testProviderKeyDevice
-	laptop   *testProviderKeyDevice
 	entry    *ProviderKeyEntry
 	work     *ProviderKeyEntry
 	path     *providerKeyPath
@@ -129,9 +129,7 @@ func newTestProviderKeyCallWorld(t *testing.T, answers ...http.HandlerFunc) *tes
 		list(writer, request)
 	})
 	world.online.serve("models.acme-hosting.example.com", answer)
-	world.seals, _, world.desktop, world.laptop = newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: world.online})
-	// the laptop joins while the desktop writes the keys: it holds no copy until it asks
-	world.seals.unseen(world.laptop.id)
+	world.seals, world.member, world.desktop, _ = newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: world.online})
 	typed := testProviderKeySave(testProviderKeyCanary)
 	typed.Choices = &ProviderKeyChoices{LimitNanoUsd: 20_000_000_000, Models: []*ProviderKeyModel{
 		testProviderKeyModel("claude-opus-5-5", testProviderKeyTwoPrices()), testProviderKeyModel("claude-haiku-5-5", nil),
@@ -295,7 +293,8 @@ func TestProviderKeyCallRefused(t *testing.T) {
 			}
 		}, code: InferErrorKeyRefused},
 		"no copy on this device yet": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
-			world.path.keys = func() (*ProviderKeyStore, error) { return world.laptop.keys, nil }
+			tablet := testProviderKeyAnotherDevice(t, world.seals, world.member)
+			world.path.keys = func() (*ProviderKeyStore, error) { return tablet.keys, nil }
 		}, code: InferErrorKeyRefused, reason: InferKeyRefusedReasonWaiting},
 		"the spending doesn't read": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.path.spending = func() (*providerKeySpending, error) { return nil, ErrProviderKeyMeterUnreadable }

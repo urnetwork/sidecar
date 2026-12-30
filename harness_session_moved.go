@@ -255,8 +255,13 @@ func (self *Harness) followLost(runId Id) {
 	self.noteFollowed(runId, 1)
 	self.beside(func(ctx context.Context) {
 		defer self.noteFollowed(runId, -1)
+		unread := 0
 		for {
 			wait := self.settings.SessionClaimAskAgainAfter
+			if 0 < unread {
+				// less and less often: a run whose nodes never read back costs a read of them each time
+				wait = min(wait<<min(unread-1, 10), max(wait, harnessReopenAgainMax))
+			}
 			if self.sessionClaims != nil {
 				if left := self.sessionClaims.waitsLeft(runId); 0 < left {
 					// asked again as the claim lapses at the latest, by what this device last saw of it
@@ -268,8 +273,15 @@ func (self *Harness) followLost(runId Id) {
 				return
 			case <-ClockAfterAt(self.clock, self.clock.Now().Add(wait)):
 			}
-			if self.reopenLost(ctx, runId) {
+			err := self.reopenLost(ctx, runId)
+			if !harnessReopensLater(err) {
 				return
+			}
+			if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) {
+				// nothing of the run was read
+				unread = 0
+			} else {
+				unread += 1
 			}
 		}
 	})
@@ -311,25 +323,102 @@ func (self *Harness) beside(work func(ctx context.Context)) {
 	self.followers.Go(func() { work(self.followCtx) })
 }
 
-// Whether there is nothing more to follow.
-func (self *Harness) reopenLost(ctx context.Context, runId Id) bool {
+// The longest wait until a run whose nodes didn't read back is read again.
+const harnessReopenAgainMax = 10 * time.Minute
+
+// Whether err leaves a run to be reopened later: its claim is held or can't be asked for, its parent's run is itself reopened later, or
+// its nodes, or the model that it runs on, can't be read now, as by a device that starts before its network is there. A store that refuses
+// to give the nodes has answered, so that run waits for the next start.
+func harnessReopensLater(err error) bool {
+	if err == nil || errors.Is(err, errHarnessRunPartGone) || errors.Is(err, ErrHarnessClosed) {
+		return false
+	}
+	if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) || StoreUnanswered(err) || evsReadOvertaken(err) {
+		return true
+	}
+	_, isRefused := EvsErrorOf(err)
+	return errors.Is(err, ErrHarnessReopenUnread) && !isRefused
+}
+
+// Whether err is a claim that another device or a store that is away holds up, which no number of tries ends.
+func harnessClaimWaits(err error) bool {
+	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable)
+}
+
+// Nil once there is nothing more to follow.
+func (self *Harness) reopenLost(ctx context.Context, runId Id) error {
 	runs, err := self.openRuns.List()
 	if err != nil {
-		return false
+		return fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
 	i := slices.IndexFunc(runs, func(run *harnessOpenRun) bool { return run.RunId == runId })
 	if i < 0 {
-		return true
+		return nil
 	}
 	agent, err := self.reopenOnce(ctx, runs[i])
+	if agent != nil {
+		self.takeUntaken(ctx, agent)
+	}
+	return err
+}
+
+// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
+// the one that began last.
+func (self *Harness) agentNamed(name string) HarnessAgent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var named *harnessAgent
+	atWork := false
+	for _, agent := range self.agents {
+		if agent.name != name || agent.isClosed() {
+			continue
+		}
+		running := agent.Running()
+		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
+			named, atWork = agent, running
+		}
+	}
+	if named == nil {
+		return nil
+	}
+	return named
+}
+
+// The agent of that name whose run is open on this device: this Harness has it, or its start hasn't come to it yet. Without this a
+// person who returns to their session right after a start would get a new one of its name that knows nothing of it. An error where the
+// run can't be reopened now, nil where there is none of the name.
+func (self *Harness) namedOpenAgent(ctx context.Context, name string) (HarnessAgent, error) {
+	if agent := self.agentNamed(name); agent != nil || self.openRuns == nil || self.runReader == nil {
+		return agent, nil
+	}
+	if harnessLegHosted() {
+		select {
+		case <-self.hostSet:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	runs, err := self.openRuns.List()
 	if err != nil {
-		// held still, no answer that says who has it or what the run recorded, or its parent waits for one
-		return !harnessReopensLater(err)
+		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
+	}
+	var named *harnessOpenRun
+	for _, run := range runs {
+		if run.Name == name && run.Parent == nil && (named == nil || named.RunId.Less(run.RunId)) {
+			named = run
+		}
+	}
+	if named == nil {
+		return nil, nil
+	}
+	agent, err := self.reopenOnce(ctx, named)
+	if err != nil && !errors.Is(err, errHarnessRunPartGone) {
+		return nil, err
 	}
 	if agent != nil {
 		self.takeUntaken(ctx, agent)
 	}
-	return true
+	return self.agentNamed(name), nil
 }
 
 // The run's agent, reopened unless it is open. Nil too for a run whose session went on elsewhere, which ends here, and for one that is over.

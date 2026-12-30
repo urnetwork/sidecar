@@ -1557,12 +1557,14 @@ func TestEvsClosedClientIsLetGo(t *testing.T) {
 	args := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client.args
 	dropped := func() weak.Pointer[EvsClient] {
 		own := *args
-		// asked as the client is made, too, when nobody holds it yet
-		owner := struct {
-			client   *EvsClient
-			capBytes int64
-		}{capBytes: DefaultEvsSettings().CacheByteCount}
-		own.CacheCap = func() (int64, error) { return owner.capBytes, nil }
+		owner := struct{ client *EvsClient }{}
+		own.CacheCap = func() (int64, error) {
+			if owner.client == nil {
+				// it is asked while the client is made too
+				return own.Settings.CacheByteCount, nil
+			}
+			return owner.client.settings.CacheByteCount, nil
+		}
 		client, err := NewEvsClient(&own)
 		if err != nil {
 			t.Fatal(err)

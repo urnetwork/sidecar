@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Confirmed native daemon operations for the three terminal device
 // selectors. An older daemon cannot interpret these as local starts.
@@ -90,7 +90,7 @@ func (self *harnessDaemonRemote) deviceReadMethod(source *harnessDaemonSource) *
 			if len(params.Body) != 0 || params.Harness != "" || params.View != "" {
 				return nil, ErrHarnessRpcRefused
 			}
-			list, err := call.Sidecar.remoteHarnessSnapshot(ctx, harnessDaemonScope(call.Sidecar), "", false, false)
+			list, err := call.Sidecar.remoteHarnessSnapshot(ctx, harnessDaemonScope(call.Sidecar), "", false)
 			if err == nil && current() {
 				self.listed(list)
 				return list, nil
@@ -226,7 +226,7 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, capture memberT
 		if request.Live && !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrHarnessRpcRefused
 		}
-		list, err := self.remoteHarnessSnapshot(ctx, capture, name, request.Live, false)
+		list, err := self.remoteHarnessSnapshot(ctx, capture, name, request.Live)
 		if err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Name != target.Name ||
 			list.Harnesses[0].Id != name || list.Harnesses[0].Kind != "device" || !current() || request.Live && !self.deviceManagementAllowed(ctx, capture, target) {
 			return nil, ErrRemoteHarnessUnavailable

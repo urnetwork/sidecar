@@ -114,7 +114,7 @@ func (self *Sidecar) takeFirstRecoveryCode() (done func(signed bool), ok bool) {
 // When a code was made, kept since the log's own entry may be dropped here one day: by the hash that names the code.
 const sidecarRecoveryCodeMadeName = "recovery_code_made"
 
-// The recovery code that this device made, by the digest of its key, and when.
+// The record that this computer made the first recovery code: the hash of its key and when.
 type sidecarRecoveryCodeMade struct {
 	KeySha256 string `json:"key_sha256"`
 	TimeMs    int64  `json:"time_ms"`

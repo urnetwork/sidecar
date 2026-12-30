@@ -71,7 +71,7 @@ func testRecordRefusedAre(t *testing.T, when string, record *sidecar.SidecarReco
 func TestRecordIngestKeepsWhatItRefused(t *testing.T) {
 	world := newTestRecordWorld(t)
 	ingester, depositor := world.device(true), world.device(false)
-	// an admin of the vault, whose erasure entry counts
+	// an admin of the vault, whose erasures alone count
 	laptop, _ := world.eraserDevice()
 	record := ingester.open()
 	world.depositRefused(depositor, "first")

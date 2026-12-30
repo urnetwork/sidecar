@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // McpGuard: §16.6's "refused from MCP" table as one data-driven function (D-MCP-17, R-MCP-9, I-7, I-8). A tool says
 // what a call would touch as McpTargets, before its handler runs, and the guard refuses the call at the first target

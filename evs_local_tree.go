@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The local tier's object reader (DESIGN-DETAILS 8.2.5): the one place it reads an object, through one long-lived
 // `git cat-file --batch` over a mount's bare repository. Each answer's kind and size are read and its bytes hashed

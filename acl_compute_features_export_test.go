@@ -44,6 +44,9 @@ func WithoutAuthFeatureForTest(feature AuthFeature, run func()) {
 	run()
 }
 
+// The features that a first head turns on, of those a release implements.
+const AuthFeaturesFirstHeadForTest = authFeaturesFirstHead
+
 // Runs run as a release from before every feature.
 func WithoutAuthFeaturesForTest(run func()) {
 	saved := authFeatureRegistrations

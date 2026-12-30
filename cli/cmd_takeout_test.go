@@ -69,8 +69,9 @@ func (self *testUrTakeout) methods() []*sidecar.DaemonMethod {
 	none := func(params *sidecar.DaemonTakeoutStartParams, reply *sidecar.DaemonTakeoutReply) {}
 	return []*sidecar.DaemonMethod{
 		method(sidecar.DaemonMethodTakeoutStatus, false, func(params *sidecar.DaemonTakeoutStartParams, reply *sidecar.DaemonTakeoutReply) {
-			looked := 1 < len(self.calls) && self.calls[len(self.calls)-2].method == sidecar.DaemonMethodTakeoutStatus
-			if self.standing.State == sidecar.TakeoutRunning && looked {
+			// one that runs is done at the second look in a row
+			again := 1 < len(self.calls) && self.calls[len(self.calls)-2].method == sidecar.DaemonMethodTakeoutStatus
+			if self.standing.State == sidecar.TakeoutRunning && again {
 				self.standing.State = sidecar.TakeoutDone
 				self.standing.Finished = &sidecar.TakeoutFinished{Path: self.standing.Copy.PlaceName + "/ur-takeout-home-2026-12-27", ByteCount: 6 << 20, FileCount: 12, UnreadCount: 2}
 				self.standing.Copy = nil
@@ -330,7 +331,7 @@ func TestUrTakeoutGoesOn(t *testing.T) {
 	// neither needs a terminal
 	takeout = stopped()
 	if code, out, stderr, _ := takeout.ur(t, nil, "--status"); code != urExitOk || !strings.Contains(out, "isn't finished: 1 MiB of 6 MiB") ||
-		!strings.Contains(out, "can't be reached") || !strings.Contains(out, "ur takeout "+urDoctorQuote(dir)+" goes on") {
+		!strings.Contains(out, "can't be reached") || !strings.Contains(out, "ur takeout "+urDoctorQuote(dir)+" goes on with it") {
 		t.Errorf("status: exit %d, %q, %q", code, out, stderr)
 	}
 	takeout = running()

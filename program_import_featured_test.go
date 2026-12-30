@@ -26,15 +26,20 @@ func testFeaturedReview() featuredReview {
 			}}, Sites: []string{}, RepoBinding: "ask", ReadOn: "2026-12-10", Stars: 3, Installs: 3000,
 		},
 		First: "2025-01-01", IdentityVerified: true, Quiet: true, NoAccount: true, ReviewedDiff: true,
-		ReviewedInstructions: true, ReviewedScripts: true, ScannedSkills: true, ScannedMcp: true, PermissionSha256: strings.Repeat("a", 64),
+		ReviewedInstructions: true, ReviewedScripts: true, ScannedSkills: strings.Repeat("e", 64), ScannedMcp: strings.Repeat("e", 64),
 	}
 }
 
-// No entry ships while the real permissions are withheld.
+// Every entry the release ships passes every gate; an empty list is valid.
 func TestProgramFeaturedRelease(t *testing.T) {
 	entries, err := readFeaturedRelease(programFeaturedRelease)
-	if err != nil || len(entries) != 0 || len(featuredIdentities) != 20 {
-		t.Fatalf("unexpected release entries under the permission hold %v", err)
+	if err != nil || len(featuredIdentities) != 20 {
+		t.Fatalf("the release's list %v", err)
+	}
+	for _, entry := range entries {
+		if failed := entry.failedGates(); len(failed) != 0 {
+			t.Fatalf("%s fails %v", entry.Pin.Name, failed)
+		}
 	}
 	fixture := testFeaturedReview()
 	data, err := programCanonicalJson([]featuredReview{fixture})
@@ -71,7 +76,11 @@ func TestProgramFeaturedGates(t *testing.T) {
 		t.Fatal("missing official vendor ratio exception")
 	}
 	for i, alter := range []func(*featuredReview){
-		func(r *featuredReview) { r.PermissionSha256 = "" },
+		func(r *featuredReview) { r.PermissionSha256 = "not a digest" },
+		func(r *featuredReview) { r.Pin.Folders[0].Licence = "none" },
+		func(r *featuredReview) {
+			r.Pin.Folders[0].Licence, r.PermissionSha256 = "none", strings.Repeat("a", 64)
+		},
 		func(r *featuredReview) { r.IdentityVerified = false },
 		func(r *featuredReview) { r.Pin.Repo += "-improved" },
 		func(r *featuredReview) { r.Pin.Commit = "main" },
@@ -84,8 +93,8 @@ func TestProgramFeaturedGates(t *testing.T) {
 		func(r *featuredReview) { r.ReviewedDiff = false },
 		func(r *featuredReview) { r.ReviewedInstructions = false },
 		func(r *featuredReview) { r.ReviewedScripts = false },
-		func(r *featuredReview) { r.ScannedSkills = false },
-		func(r *featuredReview) { r.ScannedMcp = false },
+		func(r *featuredReview) { r.ScannedSkills = "" },
+		func(r *featuredReview) { r.ScannedMcp = "true" },
 		func(r *featuredReview) { r.Pin.Folders[0].Licence = "CC-BY-NC-4.0" },
 		func(r *featuredReview) { r.Pin.Folders[0].Licence = "MPL-2.0" },
 		func(r *featuredReview) { r.Pin.Folders[0].Attribution = "" },

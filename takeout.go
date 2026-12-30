@@ -118,7 +118,7 @@ type TakeoutError struct {
 	Err error
 }
 
-// The problem, and what caused it where that is known.
+// Names what went wrong with a takeout, with the cause where there is one.
 func (self *TakeoutError) Error() string {
 	if self.Err != nil {
 		return "takeout: " + string(self.Problem) + ": " + self.Err.Error()
@@ -126,7 +126,7 @@ func (self *TakeoutError) Error() string {
 	return "takeout: " + string(self.Problem)
 }
 
-// The cause.
+// The cause underneath, for errors.Is.
 func (self *TakeoutError) Unwrap() error {
 	return self.Err
 }

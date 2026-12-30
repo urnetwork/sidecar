@@ -85,7 +85,7 @@ func TestProgramEditorProposalOutlastsTheRequestTimeout(t *testing.T) {
 	timeout := daemon.settings.Local.RequestTimeout
 	for _, method := range NewDaemonProgramExportMethods(&DaemonProgramExportArgs{Export: func(context.Context, *DaemonCall, string) (*ProgramExport, error) {
 		return world.controller, nil
-	}}) {
+	}, HarnessAncestor: func(context.Context, *DaemonCall) bool { return false }}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}

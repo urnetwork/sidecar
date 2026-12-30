@@ -45,7 +45,7 @@ type storageBackOver struct {
 	second StorageFolder
 }
 
-// See StorageFolder. The first folder's file stands before the second's.
+// Opens a file from the first set of files, and from the second where the first doesn't have it.
 func (self *storageBackOver) OpenFile(name string) (io.ReadCloser, int64, error) {
 	file, byteCount, err := self.first.OpenFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -54,7 +54,7 @@ func (self *storageBackOver) OpenFile(name string) (io.ReadCloser, int64, error)
 	return file, byteCount, err
 }
 
-// See StorageFolder. A name that both have is visited once, as the first has it.
+// Visits the files of both sets under a prefix, the first set's where both have a name.
 func (self *storageBackOver) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	seen := map[string]bool{}
 	if err := self.first.ListFiles(prefix, func(name string, byteCount int64) error {
@@ -78,12 +78,12 @@ type storageBackUnder struct {
 	directory string
 }
 
-// See StorageFolder, below the directory.
+// Opens a file inside the folder.
 func (self *storageBackUnder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	return self.folder.OpenFile(self.directory + "/" + name)
 }
 
-// See StorageFolder, below the directory and with names from there.
+// Visits the files under a prefix inside the folder, named from the folder on.
 func (self *storageBackUnder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	inside := self.directory
 	if prefix != "" {
@@ -243,7 +243,7 @@ type storageBackReader struct {
 	reader io.Reader
 }
 
-// Reads until the context ends.
+// Reads on only while the context stands.
 func (self *storageBackReader) Read(p []byte) (int, error) {
 	if err := self.ctx.Err(); err != nil {
 		return 0, err
@@ -294,7 +294,7 @@ func (self *storageBackFolderTree) paths() map[string]string {
 	return paths
 }
 
-// Visits the takeout's files in the order of their paths.
+// Visits the takeout's files of one folder in path order, with each one's size and git id.
 func (self *storageBackFolderTree) walk(ctx context.Context, visit func(file *storageBackFile) error) error {
 	paths := self.paths()
 	filePaths := []string{}
@@ -320,7 +320,7 @@ func (self *storageBackFolderTree) walk(ctx context.Context, visit func(file *st
 	return nil
 }
 
-// The file's content from the takeout, in store. Nobody can say where it came from, so it is tainted.
+// One file's content from the takeout, marked as tainted since it came from outside.
 func (self *storageBackFolderTree) open(ctx context.Context, file *storageBackFile, store SidecarStore) (*Blob, storageBackMarks, error) {
 	name, ok := self.paths()[file.path]
 	if !ok {

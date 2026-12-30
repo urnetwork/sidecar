@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The files of another harness's session, for the copy that goes on with it (session_shared.go): those that git tracks in
 // the session's folder, as they are there now. git isn't run and its folder isn't written to: the names come from its
@@ -87,7 +87,7 @@ func openSharedFiles(folder string) (*sharedFiles, error) {
 	return files, nil
 }
 
-// Closes the folder, where one is open.
+// Closes the session's folder, where it was opened.
 func (self *sharedFiles) close() {
 	if self.root != nil {
 		self.root.Close()
@@ -142,7 +142,7 @@ func sharedReadFile(name string, byteCount int64) ([]byte, error) {
 	return sharedReadOpen(file, byteCount)
 }
 
-// The whole file, where it is a regular one of at most byteCount bytes.
+// Reads a regular file of at most the given size, and refuses anything else.
 func sharedReadOpen(file *os.File, byteCount int64) ([]byte, error) {
 	info, err := file.Stat()
 	if err != nil {

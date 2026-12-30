@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The control and hook modes' newline-delimited JSON-RPC 2.0 (§5.8): one request a line, one response a line, every
 // method an area registers as a DaemonMethod, so no area edits this file. The mode selects a protocol, never a

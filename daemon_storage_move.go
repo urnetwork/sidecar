@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // A move to a Team's hosted storage over the daemon's socket (owner decision 1322). It is one of storage.migrations'
 // rows, of the reason upgrade, and storage.migrate, storage.pause and storage.resume take it by its id; the runner is

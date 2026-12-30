@@ -585,8 +585,15 @@ func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*
 				return events
 			}
 		case <-time.After(testScaled(60 * time.Second)):
-			t.Fatalf("no %s, and nothing else any more, after %d events: %v; calls that failed: %q", eventType, len(events), harnessEventTypesOf(events),
-				harnessFailedCallsOf(events))
+			// what a tool answered most often says why the run went on otherwise
+			answered := ""
+			for _, event := range events {
+				if event.Type == HarnessEventToolExecutionEnd {
+					answered = fmt.Sprintf(", the last tool's end %.600s", event.Field("result"))
+				}
+			}
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v; calls that failed: %q%s", eventType, len(events), harnessEventTypesOf(events),
+				harnessFailedCallsOf(events), answered)
 			return nil
 		}
 	}
@@ -908,6 +915,10 @@ func TestHarnessPromptWaitsForASettledRunToLeave(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 	if !agent.Running() {
 		t.Fatal("the run left before its record did")
+	}
+	// nothing says later that it is idle, so the list of agents doesn't call it running now
+	if states := world.harness.AgentStates(t.Context()); len(states) != 1 || states[0].Running {
+		t.Fatalf("after agent_settled the agents are %+v", states)
 	}
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()

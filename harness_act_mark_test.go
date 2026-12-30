@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -39,6 +40,8 @@ type testActTool struct {
 	after func()
 	// called when the act's outcome is known, before the call has its result
 	answered func()
+	// what the call answers in place of its result, nil for the result
+	fails error
 }
 
 func (self *testActTool) Name() string        { return "send_mail" }
@@ -62,10 +65,13 @@ func (self *testActTool) Outward(ctx context.Context, call *HarnessCall, args []
 
 func (self *testActTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	self.stateLock.Lock()
-	answered := self.answered
+	answered, fails := self.answered, self.fails
 	self.stateLock.Unlock()
 	if answered != nil {
 		answered()
+	}
+	if fails != nil {
+		return nil, fails
 	}
 	return &HarnessToolResult{Text: testActResult, Trust: HarnessToolTrusted}, nil
 }
@@ -87,12 +93,45 @@ func (self *testActTool) setAfter(after func()) {
 	self.after = after
 }
 
+func (self *testActTool) setFails(fails error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fails = fails
+}
+
+// The ledger's store, which takes no more from a process that is gone.
+type testActStore struct {
+	SidecarStore
+	isGone atomic.Bool
+}
+
+func (self *testActStore) Log(name string) (SidecarStoreLog, error) {
+	log, err := OpenSidecarStoreLog(self.SidecarStore, name)
+	if err != nil {
+		return nil, err
+	}
+	return &testActLog{SidecarStoreLog: log, store: self}, nil
+}
+
+type testActLog struct {
+	SidecarStoreLog
+	store *testActStore
+}
+
+func (self *testActLog) Append(record []byte) error {
+	if self.store.isGone.Load() {
+		return errTestActGone
+	}
+	return self.SidecarStoreLog.Append(record)
+}
+
 // A device with one agent whose tool sends mail, under a standing grant that covers all of it.
 type testActWorld struct {
 	*harnessTestWorld
 	t        *testing.T
 	approval *testApprovalWorld
 	tool     *testActTool
+	store    *testActStore
 	registry HarnessOpenRuns
 	tools    map[string]*HarnessToolSpec
 	keeper   HarnessAgent
@@ -106,7 +145,9 @@ func newTestActWorld(t *testing.T, changes ...func(world *testActWorld, args *Ha
 	approval := newTestApprovalWorld(t)
 	approval.grants.covers = true
 	tool := &testActTool{approval: approval}
-	self := &testActWorld{t: t, approval: approval, tool: tool, registry: newHarnessTestOpenRuns(),
+	store := &testActStore{SidecarStore: approval.ledger.store}
+	approval.ledger.store = store
+	self := &testActWorld{t: t, approval: approval, tool: tool, store: store, registry: newHarnessTestOpenRuns(),
 		tools: map[string]*HarnessToolSpec{tool.Name(): harnessTestSpec(tool, false, HarnessProfileLocal)}}
 	args := &HarnessArgs{OpenRuns: self.registry, Gate: approval.gate, Approvals: &harnessGateApprovals{gate: approval.gate}}
 	for _, change := range changes {
@@ -256,10 +297,37 @@ func (self *testActWorld) dieAfterAct() {
 	})
 }
 
+// The process ends a moment earlier than in dieAfterAct: the ledger doesn't have the act's outcome either.
+func (self *testActWorld) dieBeforeOutcome() {
+	self.dieAfterAct()
+	dieAfterAct := self.tool.after
+	self.tool.setAfter(func() {
+		self.store.isGone.Store(true)
+		dieAfterAct()
+	})
+}
+
+// What the record tells the agent of how its calls that waited ended.
+func (self *testActWorld) endings() []string {
+	self.t.Helper()
+	nodes, err := (&harnessTestRunReader{journal: self.journal}).Nodes(self.t.Context(), self.runId())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	endings := []string{}
+	for _, node := range nodes {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser && strings.Contains(message.Text(), "[sidecar] Your call ") {
+			endings = append(endings, message.Text())
+		}
+	}
+	return endings
+}
+
 // The app starts again over the same record and ledger: what the first process held in memory is gone.
 func (self *testActWorld) restart() {
 	self.t.Helper()
 	self.tool.setAfter(nil)
+	self.store.isGone.Store(false)
 	func() {
 		self.journal.stateLock.Lock()
 		defer self.journal.stateLock.Unlock()
@@ -579,24 +647,233 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 				testAwaitParkedWorkers(t, world.keeper)
 				close(again.release)
 				world.idle()
-				world.wantSent(1, "a retry under the act's own approval")
+				world.wantSent(1, "a second call for the act before the agent heard of it")
 			} else {
 				world.restart()
-				world.approval.grants.covers = true
 			}
+			// a call that was still waiting tries again under its own approval, which says how the act ended, and the agent hears that
 			testAwaitParkedWorkers(t, world.keeper)
 			world.idle()
-			world.wantSent(1, "the result is in the record")
+			world.wantSent(1, "a retry under the act's own approval")
+			if told := world.told(); !strings.Contains(told, testActResult) {
+				t.Fatalf("the agent does not hear how the act ended: %s", told)
+			}
+			world.approval.grants.covers = true
 
 			// known to be done, the same act is a second one of its own
 			world.ask(testActTo)
-			world.wantSent(2, "the same act again")
+			world.wantSent(2, "the result was in the record")
 			world.ask("bob@example.test")
 			world.wantSent(3, "another act")
 			if count := len(world.requests()); count != 1 {
 				t.Fatalf("%d requests in all, want 1", count)
 			}
 		}()
+	}
+}
+
+// The process ends after an approved mail, and the next one can't take its call up, since the tool is gone there. The agent hears that
+// nothing is known of it, which is no result: once the tool is back the mail doesn't go out a second time under a standing grant.
+func TestHarnessLostParkedCallLeavesItsActOpen(t *testing.T) {
+	world := newTestActWorld(t)
+	world.approval.grants.covers = false
+	world.ask(testActTo)
+	requests := world.requests()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests for the first act, want 1", len(requests))
+	}
+	world.dieBeforeOutcome()
+	world.approve(requests[0])
+	evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
+	testAwaitParkedWorkers(t, world.keeper)
+	world.idle()
+
+	tools := world.tools
+	world.tools = map[string]*HarnessToolSpec{}
+	world.restart()
+	testAwaitParkedWorkers(t, world.keeper)
+	world.idle()
+	if told := world.told(); !strings.Contains(told, harnessParkedLostText(true)) {
+		t.Fatalf("the agent does not hear that nothing is known of its call: %s", told)
+	}
+
+	world.tools = tools
+	world.approval.grants.covers = true
+	world.clock.Advance(1)
+	world.restart()
+	world.ask(testActTo)
+	world.wantSent(1, "nobody has decided about a second one")
+}
+
+// The process ends after an approved mail, and the next one can't get the call's result either. The agent never hears that the call
+// didn't run: it hears how the mail ended where the ledger has that, and else that nothing is known, and no second mail goes out under a
+// standing grant.
+func TestHarnessParkedActIsNotSaidToBeUndone(t *testing.T) {
+	later := func(world *testActWorld) {
+		world.clock.Advance(25 * time.Hour)
+		world.approval.clock.advance(25 * time.Hour)
+	}
+	// the mail server is away: it neither takes the mail again nor says that it has it
+	var had map[string][]byte
+	away := func(world *testActWorld) {
+		effect := world.approval.effect
+		effect.setAnswer(errors.New("connection reset by peer"))
+		effect.stateLock.Lock()
+		defer effect.stateLock.Unlock()
+		had, effect.keyRefs = effect.keyRefs, map[string][]byte{}
+	}
+	for _, c := range []struct {
+		name string
+		// the ledger has the mail's outcome
+		isKnown bool
+		// the tool is gone in the next process
+		isLost bool
+		// between the two processes
+		next func(world *testActWorld)
+		// what the call answers of an uncertain mail, nil for a tool that says nothing of it
+		fails error
+		told  string
+	}{
+		{name: "the call's day is over", next: later, told: harnessParkedMayBeDoneText},
+		{name: "the retry doesn't know either", next: away, fails: errors.New("nobody knows whether the mail went out"),
+			told: harnessParkedMayBeDoneText + harnessParkedCauseWords},
+		{name: "the retry doesn't know either, and its tool doesn't say so", next: away, told: testActResult},
+		{name: "the ledger has the outcome, and the call's day is over", isKnown: true, next: later, told: harnessParkedDoneText},
+		{name: "the ledger has the outcome, and the tool is gone", isKnown: true, isLost: true, told: harnessParkedDoneText},
+	} {
+		func() {
+			t.Log(c.name)
+			world := newTestActWorld(t)
+			world.approval.grants.covers = false
+			world.ask(testActTo)
+			requests := world.requests()
+			if len(requests) != 1 {
+				t.Fatalf("%d requests for the first act, want 1", len(requests))
+			}
+			if c.isKnown {
+				world.dieAfterAct()
+			} else {
+				world.dieBeforeOutcome()
+			}
+			world.approve(requests[0])
+			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
+			testAwaitParkedWorkers(t, world.keeper)
+			world.idle()
+			if endings := world.endings(); len(endings) != 0 {
+				t.Fatalf("a process that is gone told the agent %q", endings)
+			}
+
+			if c.next != nil {
+				c.next(world)
+			}
+			tools := world.tools
+			if c.isLost {
+				world.tools = map[string]*HarnessToolSpec{}
+			}
+			world.tool.setFails(c.fails)
+			world.restart()
+			testAwaitParkedWorkers(t, world.keeper)
+			world.idle()
+			endings := world.endings()
+			if len(endings) != 1 || !strings.Contains(endings[0], c.told) || c.fails != nil && !strings.Contains(endings[0], c.fails.Error()) {
+				t.Fatalf("the agent hears %q, want one that says %q", endings, c.told)
+			}
+			for _, words := range []string{"did not run", "refused", "expired"} {
+				if strings.Contains(endings[0], words) {
+					t.Fatalf("the agent hears that its call %s: %s", words, endings[0])
+				}
+			}
+			world.wantSent(1, "after the restart")
+			wantClosed := func(when string) {
+				t.Helper()
+				if open := world.keeper.(*harnessAgent).run.openActs.atClose(); len(open) != 0 {
+					t.Fatalf("%s: %d acts are open, though the agent heard how the mail ended", when, len(open))
+				}
+			}
+			if c.isKnown {
+				wantClosed("after the restart")
+			}
+
+			world.tools = tools
+			world.tool.setFails(nil)
+			if had != nil {
+				func() {
+					effect := world.approval.effect
+					effect.stateLock.Lock()
+					defer effect.stateLock.Unlock()
+					had, effect.keyRefs, effect.answer = nil, had, nil
+				}()
+			}
+			world.approval.grants.covers = true
+			world.clock.Advance(1)
+			world.restart()
+			testAwaitParkedWorkers(t, world.keeper)
+			world.idle()
+			if count := len(world.endings()); count != 1 {
+				t.Fatalf("the agent hears %d times how its call ended, want once", count)
+			}
+			if c.isKnown {
+				wantClosed("after another restart")
+			} else {
+				world.ask(testActTo)
+			}
+			world.wantSent(1, "nobody has decided about a second one")
+		}()
+	}
+}
+
+// What is known of a call that waits, by the act that it began.
+func TestHarnessParkedEffect(t *testing.T) {
+	world := newTestActWorld(t)
+	world.approval.grants.covers = false
+	world.ask(testActTo)
+	requests := world.requests()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests for the first act, want 1", len(requests))
+	}
+	waitingId := requests[0].ApprovalId()
+	openActs := &world.keeper.(*harnessAgent).run.openActs
+	for _, c := range []struct {
+		name string
+		// the request that the call waits on
+		approvalId Id
+		act        *harnessOpenAct
+		// the act began in this process, and its effect has answered
+		isHere, isAnswered bool
+		want               harnessParkedEffect
+	}{
+		{name: "nothing began", approvalId: waitingId, want: harnessParkedNotDone},
+		{name: "a standing grant's act of the last process", approvalId: waitingId, act: &harnessOpenAct{}, want: harnessParkedMayBeDone},
+		{name: "a standing grant's act that runs", act: &harnessOpenAct{}, isHere: true, want: harnessParkedMayBeDone},
+		{name: "a standing grant's act that was done", act: &harnessOpenAct{}, isHere: true, isAnswered: true, want: harnessParkedDone},
+		{name: "a standing grant's act that was done, and another request", approvalId: waitingId, act: &harnessOpenAct{}, isHere: true, isAnswered: true,
+			want: harnessParkedPartDone},
+		{name: "an act whose use was never reserved", approvalId: waitingId, act: &harnessOpenAct{approvalId: waitingId}, want: harnessParkedNotDone},
+		{name: "an act whose approval doesn't read", approvalId: waitingId, act: &harnessOpenAct{approvalId: NewId()}, want: harnessParkedMayBeDone},
+	} {
+		if c.act != nil {
+			c.act.id, c.act.call, c.act.evidence = NewId(), "call-9", testActNoResult
+			if c.isHere {
+				openActs.begin(c.act)
+			} else {
+				openActs.stateLock.Lock()
+				openActs.acts = append(openActs.acts, c.act)
+				openActs.stateLock.Unlock()
+			}
+			if c.isAnswered {
+				openActs.ended(c.act, true)
+			}
+		}
+		entry := &harnessParkedCall{agent: world.keeper.(*harnessAgent), view: HarnessParkedCall{ApprovalId: c.approvalId},
+			toolCall: &HarnessPiToolCall{Id: "call-9"}}
+		if effect := world.harness.parked.effectOf(entry); effect != c.want {
+			t.Errorf("%s: %d, want %d", c.name, effect, c.want)
+		}
+		if c.act != nil {
+			openActs.stateLock.Lock()
+			openActs.settleWithLock(c.act.id)
+			openActs.stateLock.Unlock()
+		}
 	}
 }
 
@@ -653,7 +930,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			// the first act after a device was revoked is what finds that out
 			world.ask("dan@example.test")
 			world.awaitSent(world.keeper, 4, asked)
-			// Dan's mail has its result by now, and Bob's and Carol's may still be on the way into the record
+			// Dan's mail has its result by now, and the other two may still be on the way into the record
 			world.awaitResults(world.keeper)
 			world.clock.Advance(1)
 			world.restart()

@@ -576,7 +576,7 @@ func TestUrModelsAttachedOnly(t *testing.T) {
 	if urGatewayCatalogEntry(listing, row.Name) != nil || len(urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})) != 0 {
 		t.Fatal("gateway adopted a session")
 	}
-	picker := &sidecar.InferPickerRow{Worker: row, Id: "attached+opaque", Disabled: "TEE only is on"}
+	picker := &sidecar.InferPickerRow{Worker: row, Id: "attached+opaque", Disabled: "Not private is off"}
 	shown := urPickerRowLine(picker)
 	if !strings.Contains(shown, printed) || !strings.Contains(shown, picker.Disabled) || strings.Contains(shown, picker.Id) {
 		t.Fatalf("picker lost session details or exposed a pick: %s", shown)

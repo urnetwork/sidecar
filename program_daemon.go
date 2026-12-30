@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's program methods (DESIGN-COMPUTE §29.6, §15.3; PROG-M13-04), which ur program and a remote-mode app's
 // Programs() call, registered by ur daemon through urDaemonMethodExtensions. Each runs from a local control session

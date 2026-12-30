@@ -221,9 +221,9 @@ func TestEvsLfsPruneHostPassesOverADayAhead(t *testing.T) {
 	}
 }
 
-// Nothing is removed while the device gives a reason not to: the reason stands in the status and the log, the day stays
-// open, and it is tried again after a wait that doubles to its bound. A repo with no git-lfs store, and one this device
-// may not write, show nothing.
+// Nothing is removed while the device gives a reason not to: the reason
+// stands in the status and the log, the day stays open, and it is tried again after a wait that doubles to its bound.
+// A repo with no git-lfs store, and one this device may not write, show nothing.
 func TestEvsLfsPruneHostRefusals(t *testing.T) {
 	const day = 24 * time.Hour
 	test := newEvsTestPruneHost(t)
@@ -253,11 +253,8 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 		test.clock().advance(wait)
 		wait = min(2*wait, 4*time.Hour)
 	}
-	// eight waits, from the shortest to the bound
-	for _, refusal := range []error{
-		ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock,
-		ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock,
-	} {
+	for _, refusal := range []error{ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock,
+		ErrEvsLfsPruneClock, ErrEvsLfsPruneClock} {
 		test.refusal = refusal
 		refused(refusal)
 	}

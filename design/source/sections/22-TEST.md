@@ -2972,9 +2972,9 @@ FS-105 §10,2  copied keychains (§2.10's row) on a fake clock, the auth and Hea
 FS-106 §10,7  key upkeep under r (§7.9's read_only row, §10.6's scopes) on a fake clock for    I-4,FI-2    T2+T3  M2-out;
               35 days: a read_only fixture device (the page Worker at M4) and a reader-only                       page
               member device, each holding only r scopes, upload ReaderKeys every 6 days, which                    Worker at
-              gkm takes and rotators seal to; the read_only one's wraps and claims are refused;                   M4-out
-              the reader-only one's LATE deliveries land and its claims are refused; a parked
-              device's ReaderKey waits for its lift
+              gkm takes and rotators seal to; the read_only one's wraps and claims are                            M4-out
+              refused; the reader-only one's LATE deliveries land and its claims are refused;
+              a parked device's ReaderKey waits for its lift
 FS-107 §11    full entries (11.14's dependency, merges and reads rows; owner decision 584),    FI-18,22    T2+T3  M10-out
               every cache discarded before each search, the purge and evacuation run between:
               D created and edited twice in one unsealed head (each full entry replacing the

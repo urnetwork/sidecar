@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // §8.9's run handle (D-GW-7, R-GW-6, D-MCP-16, owner decision 448, I-9; GW-M12-02): a gateway call binds to its run by
 // its token, before the router sees it, never by its time, since the binding sets the marks the router enforces (§6.4,

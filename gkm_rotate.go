@@ -233,6 +233,10 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 		if err != nil {
 			return nil, err
 		}
+		if enclave {
+			// before a delivery of it goes out: the draft is of a time when this row was no enclave's
+			return nil, fmt.Errorf("%w: an agents' enclave cannot submit a rotation", ErrGkmNotWriter)
+		}
 		if err := self.stageDeliveries(ctx, state, pins.groupId, draft.key, targets); err != nil {
 			if !errors.Is(err, errGkmStagedRefused) {
 				return nil, err
@@ -245,9 +249,6 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 				return nil, err
 			}
 			continue
-		}
-		if enclave {
-			return nil, fmt.Errorf("%w: an agents' enclave cannot submit a rotation", ErrGkmNotWriter)
 		}
 		key, winner, err := self.claim(ctx, pins.groupId, draft)
 		if err != nil {

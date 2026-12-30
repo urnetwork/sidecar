@@ -708,11 +708,12 @@ func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStac
 
 // The device creates name's enclave of kind on cloud, signed in first, while it reads a release with fault: the create is
 // refused CLOUD_EVIDENCE before the person is asked, with no invite, no call that makes anything and no line in the
-// support log, since there was no evidence. Then the device's daemon starts again and the person deletes the record. A
-// release that verified is kept, and its bytes cannot change under their version, so a daemon that read this one would
-// ask for no other: the restart has the next create read its own.
+// support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made, on a
+// daemon that has just started and that is started again after it: a release that verified is kept, whatever images it
+// names, and its bytes cannot change under their version.
 func fs145Unmade(world *fs145World, cloud string, kind string, name string, fault computetest.FakeCloudReleaseFault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
+		world.world.DropWizard()
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
@@ -730,12 +731,11 @@ func fs145Unmade(world *fs145World, cloud string, kind string, name string, faul
 		world.tee.release.SetFault(fault)
 		result, createErr := fs145Create(ctx, world, cloud, kind, name)
 		world.tee.release.SetFault("")
-		world.world.DropWizard()
 		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
 			return fmt.Errorf("%s's create under %s: %+v, %v", name, fault, result, createErr)
 		}
 		if len(world.tee.release.Reads()) == reads {
-			return fmt.Errorf("%s was refused under %s with no release read", name, fault)
+			return fmt.Errorf("%s was refused under %s with no release read: %w", name, fault, createErr)
 		}
 		if made() != before || len(world.world.Invites()) != invites || len(world.world.EnclaveOutcomes()) != outcomes {
 			return fmt.Errorf("%s was begun under %s", name, fault)
@@ -754,6 +754,7 @@ func fs145Unmade(world *fs145World, cloud string, kind string, name string, faul
 		if err := fs145Delete(ctx, world, stackId, false); err != nil {
 			return fmt.Errorf("cloud.delete of %s: %w", name, err)
 		}
+		world.world.DropWizard()
 		return nil
 	})
 }

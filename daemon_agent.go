@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Agents (§5.5, §5.8, CORE-M3-05; owner decisions 4, 47): an agent is an attribution label on this sidecar's client,
 // asserted by its caller (source agent_asserted), any number of them, free. It holds no credential, no group key and no

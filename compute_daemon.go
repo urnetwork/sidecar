@@ -233,7 +233,7 @@ func daemonComputeCheckoutValid(body []byte) bool {
 	return ok && daemonComputeHas(period, "tier", "state", "market", "start_ms", "end_ms")
 }
 
-// Whether fields has each of names, with whatever value.
+// Whether every one of the named fields was sent with the call.
 func daemonComputeHas(fields map[string]json.RawMessage, names ...string) bool {
 	return !slices.ContainsFunc(names, func(name string) bool { return fields[name] == nil })
 }

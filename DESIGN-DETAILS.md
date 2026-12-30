@@ -4525,9 +4525,12 @@ rebind   ur keychain recovery-rotate: re-wrap each group's current generation to
 #### 6.2.5 Key access
 
 ```text
-CurrentRepoKey(repo)  the newest generation held and judged: EvsRepoKey{RK_g, C_g, cause, auth, time};
-                      ErrGkmUnavailable with none; a stale newest is still answered (reads never wait on a
-                      rotation), and §11.7 reads its cause for the checkpoint rule
+CurrentRepoKey(repo)  the newest generation held and judged, never a poisoned one: EvsRepoKey{RK_g, C_g, cause,
+                      auth, time}; ErrGkmUnavailable with none; a stale newest is still answered (reads never wait
+                      on a rotation), and §11.7 reads its cause for the checkpoint rule. A device removed since
+                      holds a stale one too, so it says what this device reads and nothing is sealed with it: every
+                      seal takes EnsureWritable's or, for a statement's body, EnsureSealable's, and waits with them.
+                      What others sealed to a poisoned one is read by its number, with RepoKey
 RepoKey(repo, g)      from the keychain, or the ladder walked down from the newest held through the Signed
                       GenRotates (GET gen?since= for any missing; each verified at its pin where my log
                       reaches, by C_g chain always); a key that is not there is refused, never defaulted
@@ -4540,6 +4543,8 @@ EnsureSealable(config) EnsureWritable for a statement's sealed body: 1 require a
                       writes no config head, since every member's device files statements and may rotate this group. A tagged
                       device or an agents' enclave rotates nothing here: it seals to the newest generation that
                       covers, and waits (ErrGkmWait) for a member's device where none does
+EnsureRulesSealable(repo) EnsureWritable for a repo's folder rules, also on a config writer's device that only reads the
+                      repo: that one rotates nothing and waits (ErrGkmWait) for a writer's
 DropKey(repo)         §10.5's depositor rule: the newest GenRotate gkm serves (GET repos/<id>/drop-key?since=),
                       verified; covers(g, n, now) at my state; now < drop_not_after_ms ≤ time_ms +
                       DropKeyLifetime + 10 min; g not below my pin, which then rises; else ErrGkmWait, and a
@@ -5034,6 +5039,9 @@ page(cursor, budget):
           kept only if it is its document's current entry (the version table), not erased, inside since
           and until, and after W; pushed into a heap of K; the pass ends at a file whose time_max_ms is
           older than the heap's K-th member
+      an all shard is one step of the budget: where PageCpu leaves no room for a step as long as the page's
+      longest, K ends at the last candidate newer than that shard's time_max_ms, which is the time where the
+      order goes on (status PARTIAL); a page's first step always runs
       too broad: the engine's verdict of §16.10, a partition with more than TooBroadCandidateCount
       candidates, is taken by one count of the partition: for each repo's buckets at page 0, and for its
       all at the first page whose pass reads an all shard; the cursor keeps the verdict
@@ -5055,7 +5063,7 @@ page(cursor, budget):
   the cursor keeps W', the counts and this reply
 ```
 
-`checked_through_ms` therefore claims one thing: every candidate of the cursor's text-served repos whose time is above it has been examined, and is in a page already sent exactly when it matched. Ties at that time are not claimed. A hit verified but held back for size is not claimed, because W' stops before it (7.1's D). After the candidates, the tail: the hits of repos served from the index, confirmed then possible, ranked as a phone ranks them (§11.14's rank row), then near hits, when a term has fewer than 3 exact hits or `fuzzy` is set. The tail claims no span. TOO_BROAD ends the cursor's work on the page that finds it: the reply holds what display fields confirm, the counts, complete true, and it moves no span; the spans of earlier pages stand.
+`checked_through_ms` therefore claims one thing: every candidate of the cursor's text-served repos whose time is above it has been examined, and is in a page already sent exactly when it matched. Ties at that time are not claimed. A hit verified but held back for size is not claimed, because W' stops before it (7.1's D). After the candidates, the tail: the hits of repos served from the index, confirmed then possible, ranked as a phone ranks them (§11.14's rank row), then near hits, when a term has fewer than 3 exact hits or `fuzzy` is set. All's shards are read before all is ranked, each a step of the page's budget as above: a page without room for the next one ends, with no hit where it has none, and the next page goes on there, so no page's cost grows with how far down the search is. The tail claims no span. TOO_BROAD ends the cursor's work on the page that finds it: the reply holds what display fields confirm, the counts, complete true, and it moves no span; the spans of earlier pages stand.
 
 **Resuming.** A request whose `until_ms` is below its search's real upper bound is how a reopened or failed-over leg resumes: the new cursor's candidates are those at or below it, so it starts at the first candidate the old one had not accounted for, ties included. `since_ms` and `until_ms` are inclusive bounds on a row's time, 0 for none.
 
@@ -7142,7 +7150,7 @@ enum EvsRefusalCode {
 }
 ```
 
-`EvsPush`, `EvsPathMap`, `EvsPathMove`, `EvsSourcePath`, `EvsName` and `EvsHead` keep their fields. `EvsHead.index_epoch` (24) and `EvsHeadSummary.index_epoch` (15) are the search index's, not a path epoch: a head carries one only once an erasure's CUT committed. Format-1 code reads past both (question evs1-m2-39-head-index-epoch, option 1; QD-640): the summary's is on `testdata/evs/reserved_numbers.yml`'s ignored list and the head's on its kept list, since a format-1 write carries it forward and evs's head rule keeps it from falling. Nothing in this section reads it: a PATH_EPOCH push names no index epoch and its commit leaves the head's as it was, a map and the copy move `.ur-index/` entries like any others, and a format-1 device goes on reading a ref's format-1 files after a CUT. What this section adds to these messages is rules, for `protocol/EVS-FORMAT.md`:
+`EvsPush`, `EvsPathMap`, `EvsPathMove`, `EvsSourcePath` and `EvsHead` keep their fields; `EvsName` gains `generation` (5), the generation that seals a name a push added before its generation had an epoch (owner decision 1657; §11.7's name row). `EvsHead.index_epoch` (24) and `EvsHeadSummary.index_epoch` (15) are the search index's, not a path epoch: a head carries one only once an erasure's CUT committed. Format-1 code reads past both (question evs1-m2-39-head-index-epoch, option 1; QD-640): the summary's is on `testdata/evs/reserved_numbers.yml`'s ignored list and the head's on its kept list, since a format-1 write carries it forward and evs's head rule keeps it from falling. Nothing in this section reads it: a PATH_EPOCH push names no index epoch and its commit leaves the head's as it was, a map and the copy move `.ur-index/` entries like any others, and a format-1 device goes on reading a ref's format-1 files after a CUT. What this section adds to these messages is rules, for `protocol/EVS-FORMAT.md`:
 
 ```text
 map       one move per path live at the source head S, the root included (9.2.8), ascending by new_token_path's
@@ -7508,10 +7516,12 @@ A device is *eligible* for a ref when it writes the repo, the ref is shared or o
 
 ```text
 tick(ref), on a new generation from gkm, a verified head, a PATH_EPOCH hint, and a timer:
-   E = the head's epoch state; g* = the newest generation held
+   E = the head's epoch state; g = the newest generation held; g* = EnsureWritable's generation, asked once a map is
+       to be built, before each part and before the push. A map seals names, so with no answer (a removal that has
+       no generation yet) the tick waits and sends nothing
    r = the newest REMOVE generation held above E.cur, or the head's due_generation; none: delete any job; idle
    not eligible: only 9.2.8's alarm
-   g* below r (the head records a due this device holds no key for yet): wait for gkm's delivery
+   g or g* below r (the head records a due this device holds no key for yet): wait for gkm's delivery
    a job on disk: resume it at its state
    batched, and E lists two sources: wait, building nothing                      (§11.6's commit row)
    E lists three sources: wait
@@ -7539,10 +7549,10 @@ commit:    replay to the head b; abandon unless b's current epoch is the job's s
    409 MAP_PARTS (recorded)         upload the parts again from part/; a second one abandons
    412 EPOCH_SOURCES_FULL           wait for a head listing fewer sources, the job kept
    412 PATH_EPOCH                   an epoch at or above p_new stands: done
-   412 GATE_CLOSED                  EnsureWritable, then the same map under the newer generation's pin
+   412 GATE_CLOSED                  a later attempt, whose EnsureWritable gives the newer generation
 abandon:   delete the job and its parts, and tick again. Also when the head's current epoch reaches p_new, when the
-           oldest part passes MapMaxAge, when gkm delivers a REMOVE generation above p_new before the commit, and
-           when the device stops being eligible
+           oldest part passes MapMaxAge, when g* is any generation but p_new before the commit (never the same map
+           under a newer pin: a device removed meanwhile opens its names), and when the device stops being eligible
 ```
 
 A restart resumes from the job record: the parts on disk are the bytes the map's hash names, so an interrupted upload continues where it stopped and never needs a nonce drawn twice (H). Uncommitted parts on evs are section 2.2.5's to delete.

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A Community Git edit keeps its objects and signed attempts in the mount. Its position among the other
 // pushes to this holder is durable in the shared queue. The apply lock protects the link between them.

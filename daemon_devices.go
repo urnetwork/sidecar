@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's control methods for §5.6's revocation of a member's own devices (CORE-M3-04; D-CORE-20, D-CORE-13,
 // I-4, FS-98, FS-124): what `ur devices`, `ur devices revoke` and `ur approve <proposal_id>` send, and what a

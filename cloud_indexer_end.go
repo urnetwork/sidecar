@@ -11,6 +11,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Ends the network's designation of record's enclave, nil where none stands. CLOUD_REVOKE_FIRST while a device of the
@@ -33,6 +35,11 @@ func (self *Sidecar) cloudEndIndexer(ctx context.Context, record *CloudStackReco
 		return err
 	}
 	return self.retireEnclaveIndexer(ctx, enclaveId)
+}
+
+// See cloudWizardNetwork.
+func (self *Sidecar) cloudAwaitEnded(ctx context.Context, ended []*bridge.AuthPin) error {
+	return self.awaitConfigEntry(ctx, ended)
 }
 
 // ctx with what asks for the person's key where a statement of act needs one, by the page's own way where it has one.

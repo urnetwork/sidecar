@@ -56,7 +56,7 @@ type gitHostSaving struct {
 	repositories []string
 }
 
-// The lines that the key's sheet shows for this save.
+// The lines a person reads on their presence key about this change to git hosts and keys.
 func (self *gitHostSaving) facts() []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) {
 		facts.part(self.Word, map[string]string{

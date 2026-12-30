@@ -68,9 +68,9 @@ func (self *gkmWaitingBudget) AcquireP2(ctx context.Context, clusterId string, w
 	return self.WriteBudget.AcquireP2(ctx, clusterId, work)
 }
 
-// A reconciler over a slow-listing hold store and a waiting budget, with one sidecar's published ReaderKey past its
-// not_after by gkm-4's whole retention. The budget's first turn comes past the bound, so the turn's recheck reads hold/
-// again; slow sets that read to answer past the bound too, missing a hold acknowledged while it was out.
+// A reconciler over a slow-listing hold store and a waiting budget, with one sidecar's published ReaderKey past its retention. The
+// budget's first turn comes past the bound, so the turn's recheck reads hold/ again; slow sets that read to answer past
+// the bound too, missing a hold acknowledged while it was out.
 func runGkmSweepAtABudgetTurnPastTheBound(t *testing.T, slow bool) (stands bool, lists int) {
 	world := newGkmReaderKeyWorld(t)
 	fixture := world.fixture
@@ -81,8 +81,7 @@ func runGkmSweepAtABudgetTurnPastTheBound(t *testing.T, slow bool) (stands bool,
 	host := fixture.host.ServiceHost()
 	budget := &gkmWaitingBudget{WriteBudget: host.Budget}
 	host.Budget = budget
-	settings := DefaultGkmReconcilerSettings()
-	reconciler, err := NewGkmReconciler(fixture.ctx, host, settings, &GkmReconcilerDeps{
+	reconciler, err := NewGkmReconciler(fixture.ctx, host, DefaultGkmReconcilerSettings(), &GkmReconcilerDeps{
 		State: state, Holds: sidecar.NewHoldSet(holdBlobs, fixture.clock, nil),
 	})
 	if err != nil {
@@ -93,7 +92,7 @@ func runGkmSweepAtABudgetTurnPastTheBound(t *testing.T, slow bool) (stands bool,
 		t.Fatalf("publishing the ReaderKey: %d", status)
 	}
 	key := GkmReaderKeyKey(world.device.sidecarId)
-	fixture.clock.Advance(sidecar.GkmReaderKeyLifetime + settings.ReaderKeyRetention + time.Hour)
+	fixture.clock.Advance(sidecar.GkmReaderKeyLifetime + DefaultGkmReconcilerSettings().ReaderKeyRetention + time.Hour)
 
 	bound := sidecar.DefaultHoldSetSettings().RereadInterval
 	waited := false

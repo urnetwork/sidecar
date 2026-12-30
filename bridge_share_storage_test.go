@@ -23,8 +23,8 @@ const testBridgeShareStorageName = "attic"
 // The world's log on a device of its own, another one than the world's: reached or offline.
 type testBridgeShareStorage struct {
 	testBridgeFileConfig
-	sidecar *Sidecar
 	holder  *storageCurrentRemoteTestHolder
+	sidecar *Sidecar
 	offline bool
 }
 
@@ -35,10 +35,9 @@ func (self *testBridgeShareStorage) CatchUp(ctx context.Context) error {
 	return nil
 }
 
-// The storage's device goes offline or comes back, which the world's device finds at its next redial: one goes at once
-// here, since the world's clock fires none.
-func (self *testBridgeShareStorage) goes(offline bool) {
-	self.net.t.Helper()
+// The device goes offline, or is back and answers, as the config's own look finds it by the same link.
+func (self *testBridgeShareStorage) goes(t *testing.T, offline bool) {
+	t.Helper()
 	self.offline = offline
 	self.holder.stateLock.Lock()
 	self.holder.away = offline
@@ -47,8 +46,8 @@ func (self *testBridgeShareStorage) goes(offline bool) {
 	if offline {
 		return
 	}
-	if err := self.sidecar.RetryStoreHolder(context.Background()); err != nil {
-		self.net.t.Fatalf("the redial of the storage's device: %v", err)
+	if err := self.sidecar.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -80,7 +79,7 @@ func (self *testBridgeShareWorld) ownStorage() *testBridgeShareStorage {
 	if ref, err := self.sidecar.CompleteStoreJoin(holder.genesis); err != nil || ref.Mode != StorageModeNetwork {
 		self.t.Fatalf("the storage at home: %+v, %v", ref, err)
 	}
-	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, sidecar: self.sidecar, holder: holder}
+	storage := &testBridgeShareStorage{testBridgeFileConfig: testBridgeFileConfig{net: self.net}, holder: holder, sidecar: self.sidecar}
 	self.filer.args.Config = storage
 	return storage
 }
@@ -104,82 +103,85 @@ func TestAShareGoesBetweenNetworksWhereverTheirStorageIs(t *testing.T) {
 	for name, own := range map[string][2]bool{
 		"both with URnetwork": {}, "the giver at home": {true, false}, "the taker at home": {false, true}, "both at home": {true, true},
 	} {
-		sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
-		accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
-		sharing.other, accepting.other = accepting.net.networkId, sharing.net.networkId
-		routes := newTestBridgeShareServer(Id{})
-		sharing.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: sharing.net.networkId}
-		accepting.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: accepting.net.networkId}
-		for at, world := range []*testBridgeShareWorld{sharing, accepting} {
-			if own[at] {
-				world.ownStorage()
+		t.Log(name)
+		{
+			sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
+			accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
+			sharing.other, accepting.other = accepting.net.networkId, sharing.net.networkId
+			routes := newTestBridgeShareServer(Id{})
+			sharing.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: sharing.net.networkId}
+			accepting.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: accepting.net.networkId}
+			for at, world := range []*testBridgeShareWorld{sharing, accepting} {
+				if own[at] {
+					world.ownStorage()
+				}
 			}
-		}
-		sharing.withSharesRule()
-		accepting.withSharingNetworkReach()
-		invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
-			{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
-		}})
-		if err != nil {
-			t.Fatalf("%s: the invite: %v", name, err)
-		}
-		if accepted, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), invite.Code); err != nil || accepted.Status != BridgeShareAcceptStatusActive {
-			t.Fatalf("%s: the accept: %+v, %v", name, accepted, err)
-		}
-		if _, err := accepting.filer.shareRenewable(ctx, invite.ShareId); !errors.Is(err, ErrBridgeShareNotRenewable) {
-			t.Errorf("%s: a share nobody turned on is renewed: %v", name, err)
-		}
-		preview, err := sharing.filer.PreviewShare(ctx, sharing.confirmed(), invite.ShareId)
-		if err != nil {
-			t.Fatal(name+":", err)
-		}
-		if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 24*time.Hour); err != nil {
-			t.Fatalf("%s: the activation: %v", name, err)
-		}
-		sharing.install()
-		endsMs := sharing.clock.Now().Add(24 * time.Hour).UnixMilli()
-		accepting.install()
-		for _, world := range []*testBridgeShareWorld{sharing, accepting} {
-			if err := world.filer.stateShares(ctx, false); err != nil {
-				t.Fatalf("%s: what a side says: %v", name, err)
+			sharing.withSharesRule()
+			accepting.withSharingNetworkReach()
+			invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+				{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+			}})
+			if err != nil {
+				t.Fatalf("the invite: %v", err)
 			}
-		}
+			if accepted, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), invite.Code); err != nil || accepted.Status != BridgeShareAcceptStatusActive {
+				t.Fatalf("the accept: %+v, %v", accepted, err)
+			}
+			if _, err := accepting.filer.shareRenewable(ctx, invite.ShareId); !errors.Is(err, ErrBridgeShareNotRenewable) {
+				t.Errorf("a share nobody turned on is renewed: %v", err)
+			}
+			preview, err := sharing.filer.PreviewShare(ctx, sharing.confirmed(), invite.ShareId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 24*time.Hour); err != nil {
+				t.Fatalf("the activation: %v", err)
+			}
+			sharing.install()
+			endsMs := sharing.clock.Now().Add(24 * time.Hour).UnixMilli()
+			accepting.install()
+			for _, world := range []*testBridgeShareWorld{sharing, accepting} {
+				if err := world.filer.stateShares(ctx, false); err != nil {
+					t.Fatalf("what a side says: %v", err)
+				}
+			}
 
-		said := testBridgeShareStated(routes.statement(invite.ShareId, given))
-		if until := said[sharing.hostId]; len(said) != 1 || until == 0 || endsMs < until {
-			t.Fatalf("%s: the sharing network says %v, its host's end is %d", name, said, endsMs)
-		}
-		if said := testBridgeShareStated(routes.statement(invite.ShareId, taken)); said[accepting.hostId] == 0 {
-			t.Fatalf("%s: the accepting network says %v", name, said)
-		}
-		if until, err := accepting.filer.shareRenewable(ctx, invite.ShareId); err != nil || until != said[sharing.hostId] {
-			t.Errorf("%s: the share is renewed until %d: %v", name, until, err)
-		}
-		if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateOn {
-			t.Errorf("%s: the accepting network's list: %+v", name, share)
-		}
-		listing, err := sharing.filer.args.Share.Api.ListBridgeShares(ctx)
-		if err != nil || len(listing.Shares) != 1 || listing.Shares[0].TakenStatement != nil {
-			t.Errorf("%s: the sharing network is told which of the other's devices use the share: %+v, %v", name, listing, err)
-		}
-		for _, world := range []*testBridgeShareWorld{sharing, accepting} {
-			if list, err := world.filer.ListShares(ctx); err != nil || list.Blocked != "" {
-				t.Errorf("%s: a side's list: %+v, %v", name, list, err)
+			said := testBridgeShareStated(routes.statement(invite.ShareId, given))
+			if until := said[sharing.hostId]; len(said) != 1 || until == 0 || endsMs < until {
+				t.Fatalf("the sharing network says %v, its host's end is %d", said, endsMs)
 			}
-		}
-		// a pass that finds nothing new files nothing
-		before := slices.Clone(routes.given[invite.ShareId])
-		if err := sharing.filer.stateShares(ctx, true); err != nil || !slices.Equal(before, routes.given[invite.ShareId]) {
-			t.Errorf("%s: a pass over the same log says something else: %v", name, err)
-		}
+			if said := testBridgeShareStated(routes.statement(invite.ShareId, taken)); said[accepting.hostId] == 0 {
+				t.Fatalf("the accepting network says %v", said)
+			}
+			if until, err := accepting.filer.shareRenewable(ctx, invite.ShareId); err != nil || until != said[sharing.hostId] {
+				t.Errorf("the share is renewed until %d: %v", until, err)
+			}
+			if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateOn {
+				t.Errorf("the accepting network's list: %+v", share)
+			}
+			listing, err := sharing.filer.args.Share.Api.ListBridgeShares(ctx)
+			if err != nil || len(listing.Shares) != 1 || listing.Shares[0].TakenStatement != nil {
+				t.Errorf("the sharing network is told which of the other's devices use the share: %+v, %v", listing, err)
+			}
+			for _, world := range []*testBridgeShareWorld{sharing, accepting} {
+				if list, err := world.filer.ListShares(ctx); err != nil || list.Blocked != "" {
+					t.Errorf("a side's list: %+v, %v", list, err)
+				}
+			}
+			// a pass that finds nothing new files nothing
+			before := slices.Clone(routes.given[invite.ShareId])
+			if err := sharing.filer.stateShares(ctx, true); err != nil || !slices.Equal(before, routes.given[invite.ShareId]) {
+				t.Errorf("a pass over the same log says something else: %v", err)
+			}
 
-		ended, err := sharing.filer.EndShare(ctx, sharing.confirmed(), invite.ShareId)
-		sharing.install()
-		if err != nil || ended.Waiting || sharing.letsIn() || routes.row(invite.ShareId) != nil {
-			t.Errorf("%s: the end: %+v, %v", name, ended, err)
-		}
-		if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateEnded || share.Reason != BridgeShareReasonEndedThere {
-			t.Errorf("%s: the accepting network's list after the end: %+v", name, share)
+			ended, err := sharing.filer.EndShare(ctx, sharing.confirmed(), invite.ShareId)
+			sharing.install()
+			if err != nil || ended.Waiting || sharing.letsIn() || routes.row(invite.ShareId) != nil {
+				t.Errorf("the end: %+v, %v", ended, err)
+			}
+			if share := accepting.listed(accepting.filer, invite.ShareId); share == nil || share.State != BridgeShareStateEnded || share.Reason != BridgeShareReasonEndedThere {
+				t.Errorf("the accepting network's list after the end: %+v", share)
+			}
 		}
 	}
 }
@@ -201,7 +203,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 		}
 		code, _, _ := world.invited(testBridgeShareTargets(32))
 
-		storage.goes(true)
+		storage.goes(t, true)
 		refused := func(what string, err error) {
 			t.Helper()
 			if !errors.Is(err, ErrBridgeFileRefused) || BridgeShareRefusalReason(err) != BridgeShareRefusedStorageAway {
@@ -245,7 +247,7 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 			t.Errorf("given %t: a pass while the storage is offline: %t, %v", given, waiting, err)
 		}
 
-		storage.goes(false)
+		storage.goes(t, false)
 		if waiting, err := again.finishShareEnds(ctx); err != nil || waiting {
 			t.Fatalf("given %t: the pass once the storage is back: %t, %v", given, waiting, err)
 		}

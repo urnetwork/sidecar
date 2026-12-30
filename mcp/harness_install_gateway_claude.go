@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Claude Code's separate gateway settings (DESIGN-COMPUTE §8.8, §21.7 and QD-1525).
 // The install and the launcher agree on one user-level file. The settings in

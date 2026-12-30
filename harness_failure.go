@@ -99,8 +99,12 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		case InferQuotaReasonBudget:
 			// a raise lifts the agent's budget alone, so it is no answer where the device's, a member's or the network's ran out
 			agents := failure.Budget == "" || failure.Budget == ComputeBudgetNameAgent || failure.Budget == ComputeBudgetNameRun
-			if self.harness.budgetRaiser != nil && agents && self.budgetCapHeld(ctx, failure) {
+			switch {
+			case self.harness.budgetRaiser == nil || !agents || !self.budgetCapHeld(ctx, failure):
+			case computeHostTakesBudgetRaises(self.harness.budgetRaiser):
 				options = append(options, HarnessFailureRaiseBudget)
+			default:
+				message += " " + harnessFailureBudgetInRules
 			}
 		}
 	}
@@ -184,6 +188,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 }
+
+// What the question says in HarnessFailureRaiseBudget's place where the server raises no budget.
+const harnessFailureBudgetInRules = "The agent's budget is in the compute block of your network's rules: change it there with ur acl push on a computer, then retry."
 
 // What a person who chose HarnessFailureLocal is told where the catalog recommends no local model for this device.
 const harnessFailureNoLocal = "This device can run no local model now."

@@ -193,6 +193,8 @@ type StorageAloneOffer interface {
 type StorageAloneExport struct {
 	ExportId  Id
 	NetworkId Id
+	// The network's log is known by it (ConfigState.GenesisSha256).
+	GenesisSha256 []byte
 	// The members of its log.
 	MemberIds []Id
 	ByteCount int64

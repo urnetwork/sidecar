@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Grok Build's TUI runs the hooks of its own ~/.grok/hooks/ur.json and beside them those it loads from Claude Code's and
 // Cursor's files (DESIGN-COMPUTE §38.6), so one event of its session would reach the daemon up to three times, once as

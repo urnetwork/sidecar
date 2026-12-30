@@ -69,8 +69,8 @@ var testSocketApiFields = map[reflect.Type]map[string]testSocketApiField{
 		"ticket_keys":     {nowhere: "the service's own public keys (§9.8), which are no caller's"},
 		"urnetwork_edge":  {nowhere: "the platform network's id from config/<env>/sidecar.yml, which is no caller's"},
 		"streams_stopped": {nowhere: "§20.7's spent mark for the caller's network, read for this answer"},
-		"quota_refusals":  {nowhere: "the limit of the caller's own plan that denied an entry, a refusal made for this answer"},
 		"error":           {nowhere: "a refusal made for this answer"},
+		"quota_refusals":  {nowhere: "the plan's limit that denied an entry of the caller's own set, made for this answer"},
 		// metadata v81's version note: sock-1's lease keeps it, and no caller shows it the service
 		"lease_ticket_keys": {
 			nowhere: "each lease's ticket_key, random bytes the service drew for the caller's own listen and answers to it alone (D-SOCK-23)",

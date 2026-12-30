@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // web_search over MCP (DESIGN-COMPUTE §15.2, §21.6, §21.7, §24.9, Q-SRCH-7, R-SRCH-1, R-SRCH-5, R-SRCH-6, R-SRCH-8,
 // R-SRCH-9, D-SRCH-1, D-SRCH-8, I-9, D-MCP-23; SRCH-M13-11): the only web search external harnesses get, since the

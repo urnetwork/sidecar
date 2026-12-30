@@ -31,7 +31,7 @@ const (
 	enclaveStoreMoveOutSpare = 24 * time.Hour
 )
 
-// Links the answer for how long an enclave can open the storage on its disk.
+// Sets how the end of an enclave's right to open the storage is worked out: from its admission in the log and its stack's record.
 func init() {
 	EnclaveStoreEndOf = func(ctx context.Context, sidecar *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {
 		state, err := sidecar.verifiedConfigState()
@@ -78,8 +78,7 @@ func (self *CloudWizard) storeEnd(row *bridge.SidecarRow, record *CloudStackReco
 	return end
 }
 
-// When the enclave of row can no longer open the storage: at its admission's end, or at its image's where that is
-// sooner.
+// Until when a rented computer can open the storage: the earlier of its admission's end and its image's.
 func (self *CloudWizard) storeRealEnd(row *bridge.SidecarRow, record *CloudStackRecord) *EnclaveStoreEnd {
 	end := &EnclaveStoreEnd{AtMs: row.GetNotAfter(), Renews: cloudRenewsEnclaves(record.Cloud)}
 	if self.args.Enclaves == nil {

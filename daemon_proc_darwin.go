@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sdk_mobile_bind
+//go:build darwin && (!ios || macos) && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The process table on macOS (daemon_proc.go): kern.proc.pid's kinfo_proc, its p_comm, e_ppid, e_pgid and p_starttime,
 // so a start time is Unix milliseconds, and getsid for the session. The peer's pid is LOCAL_PEERPID's.

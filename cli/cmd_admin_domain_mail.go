@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -103,7 +104,7 @@ func runUrAdminDomainMail(ctx context.Context, cli *urCli, options docopt.Opts) 
 		Records  []*sidecar.MailRecord `json:"records"`
 	}{}
 	groups := []string{"delegate", "mx"}
-	if err := person.send(ctx, http.MethodPost, "/network/dns/connect", map[string]any{"domain": domain, "groups": groups}, change); err != nil {
+	if err := askUrDomainMail(ctx, cli, person, map[string]any{"domain": domain, "groups": groups}, change); err != nil {
 		return err
 	}
 	if change.Domain != domain || change.ApplyUrl == "" && len(change.Records) == 0 {
@@ -129,6 +130,35 @@ func runUrAdminDomainMail(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	cli.printf("Then, to look whether they arrived: ur mail records --check\n")
 	return nil
+}
+
+// How long ur waits until URnetwork has looked who takes the domain's mail now, which it does first for a new domain.
+const (
+	urDomainMailWait     = 3 * time.Minute
+	urDomainMailInterval = 5 * time.Second
+)
+
+// Asks for the records of request into change, and again while the server still looks at the domain.
+func askUrDomainMail(ctx context.Context, cli *urCli, person *urPersonSignIn, request map[string]any, change any) error {
+	for end, told := time.Now().Add(urDomainMailWait), false; ; {
+		err := person.send(ctx, http.MethodPost, "/network/dns/connect", request, change)
+		refusal := &urPersonApiError{}
+		if !errors.As(err, &refusal) || refusal.status != http.StatusConflict {
+			return err
+		}
+		if !time.Now().Before(end) {
+			return errors.New("URnetwork hasn't looked at the domain's records yet. Run this again in a few minutes")
+		}
+		if !told {
+			told = true
+			cli.printf("Looking who takes the mail of %s now. This can take a minute or two.\n", request["domain"])
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(urDomainMailInterval):
+		}
+	}
 }
 
 // Asks for the person's yes to the mail host, and allows it. False where they said no.

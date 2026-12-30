@@ -126,7 +126,8 @@ func unlockUrStorage(ctx context.Context, cli *urCli, act *urCloudAct, stackId s
 	if err := act.signedIn(ctx, press); err != nil {
 		return err
 	}
-	said, opened, signedIn := false, false, false
+	copies := newUrStorageCopies(cli, act.network)
+	said, opened, signedIn, asked := false, false, false, 0
 	for until := time.Now().Add(urStorageUnlockWaitTimeout); time.Now().Before(until); {
 		status, err := readUrStorageEnclave(ctx, cli, act.network)
 		if err != nil {
@@ -140,6 +141,19 @@ func unlockUrStorage(ctx context.Context, cli *urCli, act *urCloudAct, stackId s
 			}
 		case status.Locked && status.Pending == sidecar.CloudPendingUnlock && !opened:
 			opened = true
+			if err := press(); err != nil {
+				return err
+			}
+		case status.Code == sidecar.CloudCodeOtherHolder && (status.Locked || status.Silent) && asked < urStorageOtherHolderAsks:
+			asked, opened = asked+1, false
+			lost, err := copies.askOtherHolder(ctx)
+			if err != nil {
+				return err
+			}
+			if !lost {
+				cli.printf("nothing changed\n")
+				return nil
+			}
 			if err := press(); err != nil {
 				return err
 			}

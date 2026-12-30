@@ -499,7 +499,7 @@ func TestAnIslandsEmptyVaultIsNoMergeAndNoLoss(t *testing.T) {
 		device.pass()
 		device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{&EvsComponent{client: world.sourceClient}}}
 		engine := world.engine()
-		// an engine that brings an island's content over: without one the device stays with its own (storage_join_keep.go)
+		// an engine that brings an island's content over: without one the device stays (storage_join_keep_test.go)
 		engine.args.MergeAccess = func(context.Context, StorageStoreRef, StorageStoreRef, bool) (*StorageMigrationMergeAccess, error) {
 			return nil, ErrStorageStoreUnreachable
 		}

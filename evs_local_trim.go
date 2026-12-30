@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The trim (DESIGN-COMPUTE 52.10, D-JJ-7, JJ-13): a mount holds what this device pushed twice, in its bare repository
 // and as the whole sealed segments the cache keeps of its writes (evs_mirror_cache.go). A segment leaves the cache once

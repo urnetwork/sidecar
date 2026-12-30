@@ -513,7 +513,7 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 // It stands here since the page's build has no queue.
 type evsQueueRoundKey struct{}
 
-// Whether ctx belongs to a round of the write queue.
+// Whether this call is part of a round of the write queue.
 func inEvsQueueRound(ctx context.Context) bool {
 	round, _ := ctx.Value(evsQueueRoundKey{}).(bool)
 	return round

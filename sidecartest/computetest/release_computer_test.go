@@ -19,7 +19,7 @@ import (
 
 // install.sh as the site serves it, cut to what it does once its checks have passed: the server repository's tests run the
 // real one. It reads the same addresses and leaves the same files.
-const testInstallScript = "#!/bin/sh\nlatest=" + computetest.FakeReleaseStatementUrl + "\nartifacts=" + computetest.FakeReleaseArtifactUrl + `
+const testInstallScript = "#!/bin/sh\nlatest=" + computetest.FakeReleaseLatestUrl + "\nartifacts=" + computetest.FakeReleaseArtifactUrl + `
 set -eu
 version=$(curl -fsSL $latest | sed -n 's/^  "version": "\(.*\)",$/\1/p')
 work=$(mktemp -d)
@@ -89,7 +89,7 @@ var testPackageOwners = map[computetest.FakeInstallMethod]string{
 
 // Every way ur comes to a computer leaves a ur that runs, and an install of a later release replaces it.
 func TestFakeReleaseComputerInstallsEveryWay(t *testing.T) {
-	const first, second = "0.4.2-1", "0.4.3-1"
+	const first, second = "2026.4.2-1", "2026.4.3-1"
 	site, release := newComputerSite(t, "127.0.0.1", first)
 	computers := map[computetest.FakeInstallMethod]*computetest.FakeReleaseComputer{}
 	check := func(method computetest.FakeInstallMethod, version string) {
@@ -155,7 +155,7 @@ func TestFakeReleaseComputerInstallsEveryWay(t *testing.T) {
 }
 
 func TestFakeReleaseComputerNamesWhatRanAsRoot(t *testing.T) {
-	site, release := newComputerSite(t, "127.0.0.1", "0.4.2-1")
+	site, release := newComputerSite(t, "127.0.0.1", "2026.4.2-1")
 	on, err := computetest.NewFakeReleaseComputer(&computetest.FakeReleaseComputerArgs{Site: site, Address: "127.0.0.1", Method: computetest.FakeInstallByDpkg, Computer: &computer.Args{Directory: t.TempDir()}})
 	if errors.Is(err, computer.ErrUnsupported) {
 		t.Skipf("not run: %v", err)
@@ -170,7 +170,7 @@ func TestFakeReleaseComputerNamesWhatRanAsRoot(t *testing.T) {
 	if _, err := on.Install(t.Context(), release); err != nil {
 		t.Fatal(err)
 	}
-	step := fmt.Sprintf("dpkg -i ./ur_0.4.2-1_%s.deb", runtime.GOARCH)
+	step := fmt.Sprintf("dpkg -i ./ur_2026.4.2-1_%s.deb", runtime.GOARCH)
 	if err := on.CheckRoot(step); err != nil {
 		t.Fatal(err)
 	}

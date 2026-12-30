@@ -84,8 +84,18 @@ func gkmTokenRefused(err error) bool {
 	return errors.Is(err, errGkmNoServiceToken) && sidecarServiceTokenRefusalOf(err).final
 }
 
-// The newest generation of the repo this device holds a key of, or ErrGkmKeyMissing.
+// The newest generation of the repo this device holds a key of, one that it refused among them, or ErrGkmKeyMissing.
 func (self *GkmGroupClient) newestOpenedGeneration(repoId Id) (*gkmHeldGeneration, error) {
+	return self.newestGenerationOf(repoId, func(held *gkmHeldGeneration) bool { return held.key != nil })
+}
+
+// The newest generation of the repo this device holds a key of and didn't refuse, or ErrGkmKeyMissing.
+func (self *GkmGroupClient) newestStandingGeneration(repoId Id) (*gkmHeldGeneration, error) {
+	return self.newestGenerationOf(repoId, func(held *gkmHeldGeneration) bool { return held.key != nil && !held.poisoned })
+}
+
+// The newest held generation of the repo that counts, or ErrGkmKeyMissing.
+func (self *GkmGroupClient) newestGenerationOf(repoId Id, counts func(held *gkmHeldGeneration) bool) (*gkmHeldGeneration, error) {
 	names, err := self.args.Secrets.List(gkmRepoRecordName(repoId, "gen/"))
 	if err != nil {
 		return nil, err
@@ -101,7 +111,7 @@ func (self *GkmGroupClient) newestOpenedGeneration(repoId Id) (*gkmHeldGeneratio
 		if err != nil {
 			return nil, err
 		}
-		if held.key != nil {
+		if counts(held) {
 			return held, nil
 		}
 	}
@@ -243,7 +253,7 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	if state.Repo(self.repoId) == nil {
 		return fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
-	signedForm, err := client.newestServiceForm(ctx, self.repoId)
+	signedForm, err := client.placedServiceForm(ctx, self.repoId, Id{})
 	if IsGkmStatus(err, http.StatusNotFound) {
 		// a reader hears of a RepoCreate ahead of its creator's PUT, and gkm keeps the 404 it read then for some seconds
 		// (§11.8), so this says that nothing is there yet, or not to this gkm. It is not errGkmGroupUnformed, which says

@@ -869,6 +869,7 @@ func TestDropIsAppliedAfterASyncThatFailedPastIt(t *testing.T) {
 			branch = world.otherRef(name)
 		}
 	}
+	// its segment is the push's own, as any push's is: one that no push introduced would be missing for good
 	branch.omitVersion = branch.push(&evsTestChange{path: "notes/branch.md", content: evsTestDropContent("on the branch"), segment: true, introduced: true})
 	for _, id := range device.listedOnly {
 		device.deletes(id)

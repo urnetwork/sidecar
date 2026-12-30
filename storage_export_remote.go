@@ -14,6 +14,8 @@
 //	object    streamed, its length and SHA-256 held to the list's by the end of its body
 //	lost      a snapshot the holder ended or could not keep answers 404: ErrStorageExportHoldLost, and the export run
 //	          again takes a new one and writes only what the folder lacks
+//	damaged   an object whose header the holder's disk doesn't give is in its page by its key alone, and whether one reads there
+//	          at all is asked by its key (storage_unreadable.go)
 //	away      a holder that does not answer is *EvsHolderOfflineError, as every call to its store is
 
 package sidecar
@@ -149,11 +151,11 @@ func (self *storageExportRemote) page(ctx context.Context, after string, takes b
 	page := &storageExportRemotePage{after: after, through: reply.GetAfter(), last: reply.GetAfter() == ""}
 	previous := after
 	for _, listed := range reply.GetObjects() {
-		if listed.GetKey() <= previous || len(listed.GetSha256()) != sha256.Size || (!page.last && page.through < listed.GetKey()) || int64(listed.GetByteCount()) < 0 {
+		if listed.GetKey() <= previous || !listed.GetDamaged() && len(listed.GetSha256()) != sha256.Size || (!page.last && page.through < listed.GetKey()) || int64(listed.GetByteCount()) < 0 {
 			return nil, fmt.Errorf("%w: %s: a page out of order", ErrEvsReplyInvalid, storageExportObjectsRoute)
 		}
 		previous = listed.GetKey()
-		page.objects = append(page.objects, &StorageObject{Key: listed.GetKey(), ByteCount: int64(listed.GetByteCount()), Sha256: bytes.Clone(listed.GetSha256()), EntryState: listed.GetEntryState()})
+		page.objects = append(page.objects, &StorageObject{Key: listed.GetKey(), ByteCount: int64(listed.GetByteCount()), Sha256: bytes.Clone(listed.GetSha256()), EntryState: listed.GetEntryState(), Damaged: listed.GetDamaged()})
 	}
 	if !page.last && page.through <= after {
 		return nil, fmt.Errorf("%w: %s: a listing that does not advance", ErrEvsReplyInvalid, storageExportObjectsRoute)
@@ -200,6 +202,8 @@ func (self *storageExportRemote) List(ctx context.Context, keyPrefix string, aft
 			return objects, object.Key, false, nil
 		case len(objects) == limit:
 			return objects, objects[limit-1].Key, true, nil
+		case object.Damaged:
+			return objects, object.Key, true, &storageUnreadableError{key: object.Key, err: ErrStorageDamaged}
 		default:
 			objects = append(objects, object)
 		}
@@ -246,11 +250,35 @@ func (self *storageExportRemote) Stat(ctx context.Context, key string) (*Storage
 		}
 	}
 	for _, object := range found.objects {
+		if object.Key == key && object.Damaged {
+			return nil, &storageUnreadableError{key: key, err: ErrStorageDamaged}
+		}
 		if object.Key == key {
 			return object, nil
 		}
 	}
 	return nil, nil
+}
+
+// See storageObjectChecker: the holder reads it whole before it answers.
+func (self *storageExportRemote) Reads(ctx context.Context, key string) (bool, error) {
+	query := url.Values{EvsStoreSnapshotParameter: {hex.EncodeToString(self.snapshotId[:])}, EvsStoreCheckParameter: {key}}
+	response, err := self.objects.send(ctx, &evsCall{
+		route: storageExportObjectsRoute, method: http.MethodGet, path: "/evs/v1/store/objects?" + query.Encode(), role: evsScopeRead, retry: true,
+	})
+	if err != nil {
+		return false, storageExportRemoteErr(err, false)
+	}
+	defer response.Body.Close()
+	body, err := readEvsResponseBody(response.Body, storageExportObjectsRoute, self.http.settings.ReplyMaxByteCount)
+	if err != nil {
+		return false, err
+	}
+	reply := &protocol.EvsStoreObjectsReply{}
+	if err := proto.Unmarshal(body, reply); err != nil || len(reply.GetObjects()) != 1 || reply.GetObjects()[0].GetKey() != key {
+		return false, fmt.Errorf("%w: %s: another answer than about one object", ErrEvsReplyInvalid, storageExportObjectsRoute)
+	}
+	return !reply.GetObjects()[0].GetDamaged(), nil
 }
 
 // See StorageExportObjects.

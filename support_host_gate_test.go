@@ -88,9 +88,8 @@ func TestSupportMessageWaitsAtTheApprovalGate(t *testing.T) {
 	if sent := testSupportOutboxMessage(world.outbox(), wanted); sent != nil && sent.State == "awaiting_approval" {
 		t.Fatalf("the approved message still waits: %+v", sent)
 	}
-	// a message its person refused waits for nothing any more
 	if held := testSupportOutboxMessage(world.outbox(), unwanted); held != nil {
-		t.Fatalf("the refused message: %+v", held)
+		t.Fatalf("the refused message still waits: %+v", held)
 	}
 	if status := approvals.status(approved.ApprovalId()); status != ApprovalStatusSpent {
 		t.Fatalf("the approval is %s", status)

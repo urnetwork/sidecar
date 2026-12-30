@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The compute tools over MCP (DESIGN-COMPUTE §15.2, §7.5, §9.10, §9.13, D-BAL-7, Q-BAL-11; BAL-M12-20), answered by
 // the session's network's compute client through the root's ComputeTools, which call api with the Sidecar's own

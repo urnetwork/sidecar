@@ -39,7 +39,6 @@ func newTestRefuseWorld(t *testing.T) *testRefuseWorld {
 	person.authority.sidecars[hostId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: hostId.Bytes(), MemberId: person.memberId.Bytes()}, MemberId: person.memberId}
 	person.authority.consents[[2]Id{hostId, person.memberId}] = true
 	person.authority.stateLock.Unlock()
-	// its cancels are signed under the id it has here
 	world.spend.keys[hostId] = world.spend.keys[world.spend.laptop]
 	world.spend.laptop = hostId
 	world.clock.at = person.sidecar.clock.Now()

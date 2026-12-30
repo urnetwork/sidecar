@@ -18,17 +18,23 @@ func TestRequesterTakesAnUnlockWhereItsRuleAsksAnAdmin(t *testing.T) {
 		name        string
 		count       int
 		named       func(world *testSpendWorld) []Id
+		evidence    []protocol.ApprovalChannel
 		otherBefore bool
 		runs        bool
 	}{
 		{name: "the admin alone", count: 1, named: func(world *testSpendWorld) []Id { return []Id{world.member} }, runs: true},
 		{name: "after another approver", count: 1, named: func(world *testSpendWorld) []Id { return []Id{world.member, world.other} }, otherBefore: true, runs: true},
 		{name: "an admin the rule doesn't name", count: 1, named: func(world *testSpendWorld) []Id { return []Id{world.other} }},
+		{name: "a list that leaves an unlock out", count: 1, named: func(world *testSpendWorld) []Id { return []Id{world.member} },
+			evidence: []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE}},
 		{name: "one of two", count: 2, named: func(world *testSpendWorld) []Id { return []Id{world.member, world.other} }},
 	} {
 		world := newTestApprovalWorld(t)
 		rule := world.states.rule
 		rule.count, rule.named, rule.adminNeeded, rule.admins = test.count, test.named(world.spend), true, []Id{world.spend.member}
+		if test.evidence != nil {
+			rule.evidence = test.evidence
+		}
 		world.states.approvers = []Id{world.spend.member, world.spend.other}
 		log := &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}
 		world.args.Approvals = log

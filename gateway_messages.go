@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The Messages front (DESIGN-COMPUTE §8.3's Claude Code row, §8.4, §8.5's Messages column; R-GW-1, R-GW-2, D-GW-1,
 // D-GW-4, D-GW-5; GW-M13-01): POST /v1/messages for Claude Code, ?beta=true accepted, streaming and not, on the shared
@@ -132,6 +132,9 @@ const (
 
 // Registers the front's route and its session renderer.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	gatewayFrontRoutes = append(gatewayFrontRoutes, &gatewayFrontRoute{
 		pattern: GatewayRouteMessages,
 		serve: func(fronts *GatewayFronts, writer http.ResponseWriter, request *http.Request, caller *GatewayCaller) {

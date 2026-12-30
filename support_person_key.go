@@ -165,7 +165,7 @@ func (self *SupportClient) ChangePersonKey(change *SupportPersonChange) (*Suppor
 	defer self.markState()
 	var written *SupportPersonKey
 	if source := self.currentSources().Person; source != nil {
-		ctx, cancel := context.WithTimeout(self.ctx, self.settings.PersonKeyTimeout)
+		ctx, cancel := context.WithTimeout(self.ctx, self.settings.personWriteTimeout())
 		defer cancel()
 		var err error
 		if written, err = source.SetSupportPerson(ctx, change); err != nil {

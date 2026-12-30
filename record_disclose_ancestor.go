@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Whether a control-mode caller runs under a harness, for the acts RECORD.md gives to a person alone: a disclosure,
 // an opening and an export that needs a confirmation (sections 9 and 11's who rows). A caller is under a harness
@@ -75,16 +75,17 @@ func (self *Sidecar) HarnessAncestor(ctx context.Context, pid int) bool {
 // HarnessAncestor for a network beside the one a call names.
 func (self *Sidecar) harnessAncestorBeside(ctx context.Context, pid int) bool {
 	under, err := self.readHarnessAncestor(ctx, pid)
-	if self.lostKeys(err) || self.RunsUnreadable(err) {
+	if self.RunsUnreadable(err) {
 		return agentAboveOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
 	}
 	return under || err != nil
 }
 
 // Whether err, from this network's run files, says that they cannot be told either way: its keychain is locked, lost or
-// does not open, or it has none yet. A run file that does not open in an open keychain is none of these.
+// does not open, or it has none yet, as one that was started over. A run file that does not open in an open keychain is
+// none of these.
 func (self *Sidecar) RunsUnreadable(err error) bool {
-	return errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarKeystoreLost) ||
+	return self.lostKeys(err) || errors.Is(err, ErrSidecarStoreLocked) ||
 		errors.Is(err, ErrSidecarStoreFailed) && self.Status().State == SidecarStateLocked
 }
 

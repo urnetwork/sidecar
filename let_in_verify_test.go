@@ -53,14 +53,14 @@ func TestADeviceHandsInWhomTheLogSaysItLetIn(t *testing.T) {
 		t.Fatalf("the first device: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
 	admission, err := net.letInDevice(net.owner).VerifyAdmission(statements[0].Signed, statements[0].Proposal, now)
-	if err != nil || admission.SidecarId != laptop.sidecarId || admission.MemberId != member || admission.Browser || !bytes.Equal(admission.IdentityPublicKey, laptop.publicKey()) {
+	if err != nil || admission.SidecarId != laptop.sidecarId || admission.MemberId != member || admission.Browser || !admission.Invited || !bytes.Equal(admission.IdentityPublicKey, laptop.publicKey()) {
 		t.Fatalf("whom the first device let in: %+v %v", admission, err)
 	}
 	stands, began, statements = net.handsIn(laptop)
 	if !stands || began || len(statements) != 1 {
 		t.Fatalf("the laptop: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
-	if admission, err := net.letInDevice(laptop).VerifyAdmission(statements[0].Signed, nil, now); err != nil || admission.SidecarId != browser.sidecarId || !admission.Browser {
+	if admission, err := net.letInDevice(laptop).VerifyAdmission(statements[0].Signed, nil, now); err != nil || admission.SidecarId != browser.sidecarId || admission.At == 0 || !admission.Browser || admission.Invited || admission.Limited || admission.Enclave {
 		t.Errorf("the browser: %+v %v", admission, err)
 	}
 	if stands, began, statements := net.handsIn(browser); !stands || began || len(statements) != 0 {
@@ -328,5 +328,41 @@ func TestALetInDeviceConfirmsWithItsOwnKey(t *testing.T) {
 		if err := act(at, device, first, testKeyOriginAssertion()); isBrowser && !errors.Is(err, ErrMemberActPresence) {
 			t.Errorf("a passkey that ran out: %v", err)
 		}
+	}
+}
+
+// A device hands in its own person's agents' enclave too, with its end, and neither another's nor the network's indexer
+// enclave (QD-1984).
+func TestADeviceHandsInItsPersonsEnclave(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	runner, indexer := net.incarnation("a runner"), net.incarnation("an indexer")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(runner, net.member, testConfigId("their enclave")))
+	statements := func() [][]byte {
+		_, _, handed := net.handsIn(net.sponsorDevice)
+		signed := [][]byte{}
+		for _, statement := range handed {
+			signed = append(signed, statement.Signed)
+		}
+		return signed
+	}()
+	if len(statements) != 1 {
+		t.Fatalf("%d statements", len(statements))
+	}
+	row, now := net.log.State().SidecarRow(runner.sidecarId), time.UnixMilli(net.timeMs)
+	device := net.letInDevice(net.sponsorDevice)
+	admission, err := device.VerifyAdmission(statements[0], nil, now)
+	if err != nil || !admission.Enclave || admission.SidecarId != runner.sidecarId || admission.MemberId != net.member ||
+		admission.NotAfter.UnixMilli() != row.GetNotAfter() || !bytes.Equal(admission.IdentityPublicKey, runner.publicKey()) {
+		t.Fatalf("the enclave: %+v, %v", admission, err)
+	}
+	if _, err := device.VerifyAdmission(statements[0], nil, time.UnixMilli(row.GetNotAfter())); !errors.Is(err, ErrLetInInvalid) {
+		t.Errorf("an enclave at its end: %v", err)
+	}
+	if _, err := net.letInDevice(net.owner).VerifyAdmission(statements[0], nil, now); !errors.Is(err, ErrLetInInvalid) {
+		t.Errorf("the enclave by another device's word: %v", err)
+	}
+	other := net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(indexer, testConfigId("their indexer")))
+	if _, err := net.letInDevice(net.owner).VerifyAdmission(other, nil, now); !errors.Is(err, ErrLetInInvalid) {
+		t.Errorf("the network's indexer enclave: %v", err)
 	}
 }

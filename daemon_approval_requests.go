@@ -107,6 +107,8 @@ type DaemonRequestItem struct {
 	Uses    uint32 `json:"uses,omitempty"`
 	Text    string `json:"text,omitempty"`
 	Refused string `json:"refused,omitempty"`
+	// what the person can do themselves in place of a yes (ApprovalPage.Instead); empty for most
+	Instead string `json:"instead,omitempty"`
 	// device, presence or unlock, empty where this device signs none
 	Channel string `json:"channel,omitempty"`
 	// On channel unlock, what approvals.unlock takes back, and the code that its prompt shows too
@@ -310,6 +312,9 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						if instead := item.Render.instead(); instead != nil {
+							replyItem.Instead = instead.Text
+						}
 						replyItem.TeamAgent = item.TeamAgent
 					}
 					if item.Calendar != nil {

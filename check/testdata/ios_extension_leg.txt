@@ -76,6 +76,7 @@ approval_channels.go
 approval_compute_kinds.go
 approval_compute_program.go
 approval_compute_support.go
+approval_save_facts_none.go
 assistant_host.go
 blob.go
 bridge_address_derive.go
@@ -329,7 +330,6 @@ gkm_yield.go
 harness_mark.go
 id.go
 identity_act.go
-identity_act_facts_none.go
 identity_act_stale.go
 identity_act_standing.go
 identity_act_stop.go
@@ -526,6 +526,7 @@ scrub_sidecar_off.go
 scrub_store_settings.go
 scrub_store_view.go
 scrub_stores_none.go
+scrub_stores_type_none.go
 secret_repo_unfinished.go
 service_tls.go
 service_tls_connect.go

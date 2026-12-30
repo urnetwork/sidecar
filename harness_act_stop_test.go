@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 )
@@ -54,16 +53,18 @@ func (self *testActWorld) refuseResults() {
 	})
 }
 
-// What the record of the agent's run holds as the result of the call, empty for none.
+// What the record of the agent's run holds last as the result of the call, empty for none.
 func (self *testActWorld) resultOf(agent HarnessAgent, callId string) string {
 	self.t.Helper()
 	nodes, _ := (&harnessTestRunReader{journal: self.journal}).Nodes(self.t.Context(), agent.Run().Id())
-	for _, node := range slices.Backward(nodes) {
+	// a restart may have given an earlier call of the same id a result of its own (harness_reopen_calls.go)
+	result := ""
+	for _, node := range nodes {
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == callId {
-			return message.Text()
+			result = message.Text()
 		}
 	}
-	return ""
+	return result
 }
 
 // A turn is stopped after a mail went out, while another call of the same answer runs, or in the moment before the mail's result is

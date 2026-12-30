@@ -88,12 +88,30 @@ func (self *memberSupportAutoSource) SupportAutoSelf() (Id, error) {
 	return identity.SidecarId, nil
 }
 
-// Changes the grants config holds by the person's confirmed act, change called again where another write landed first.
+// Changes the grants config holds by the person's confirmed act, change called again where another write landed first. In a
+// browser a grant that wasn't held takes the person's key, and ending one takes none.
 func changeSupportAutoGrants(ctx context.Context, config *MemberHarnessConfig, change func(grants []*SupportAutoGrant) []*SupportAutoGrant) error {
-	_, err := config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	var given []*SupportAutoGrant
+	saving := &harnessSaving{save: HarnessSaveSupport, needed: func(*MemberHarnessConfigRead) bool { return len(given) != 0 }}
+	_, err := config.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		// a value that does not read holds no grant, and the person's change writes over it
-		grants, _ := supportAutoGrantsOf(read)
-		edit, err := supportAutoEdit(change(grants))
+		held, _ := supportAutoGrantsOf(read)
+		grants := change(held)
+		given = slices.DeleteFunc(slices.Clone(grants), func(grant *SupportAutoGrant) bool {
+			return slices.ContainsFunc(held, grant.same)
+		})
+		content, err := json.Marshal(given)
+		if err != nil {
+			return nil, err
+		}
+		if len(given) != 0 && len(saving.content) != 0 && !bytes.Equal(saving.content, content) {
+			// not what the person was asked about
+			return nil, fmt.Errorf("%w: the grant changed while it was saved", ErrHarnessConfigRefused)
+		}
+		if len(given) != 0 {
+			saving.content, saving.facts = content, supportAutoFacts(given)
+		}
+		edit, err := supportAutoEdit(grants)
 		if err != nil {
 			return nil, err
 		}
@@ -103,6 +121,25 @@ func changeSupportAutoGrants(ctx context.Context, config *MemberHarnessConfig, c
 		return fmt.Errorf("%w: %w", ErrSupportAutoUnavailable, err)
 	}
 	return err
+}
+
+// Whether other gives the same reports for the same time.
+func (self *SupportAutoGrant) same(other *SupportAutoGrant) bool {
+	return self != nil && other != nil && self.Agent == other.Agent && self.GrantedSeconds == other.GrantedSeconds && self.ExpiresSeconds == other.ExpiresSeconds &&
+		(self.AgentId == nil) == (other.AgentId == nil) && (self.AgentId == nil || *self.AgentId == *other.AgentId)
+}
+
+// Whose failures go to support by themselves with each of grants, and until when.
+func supportAutoFacts(grants []*SupportAutoGrant) []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		for _, grant := range grants {
+			facts.part(HarnessSaveWordSupportReports, "failure reports go to support by themselves")
+			if grant.AgentId != nil {
+				facts.agent(grant.Agent)
+			}
+			facts.until(1000 * grant.ExpiresSeconds)
+		}
+	})
 }
 
 // The grants read holds, none where it holds no support_auto. A value of another shape is an error, which lets nothing

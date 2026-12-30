@@ -63,7 +63,7 @@ func TestSshCommandRouteWaitsForABusyScope(t *testing.T) {
 // dial reaches the host.
 func newTestSshCommandCore(t *testing.T) (*Sidecar, *testSshDevices, *sshEnclaveInstance) {
 	t.Helper()
-	link, devices, _, host := newTestHarnessContinueLink(t)
+	link, devices, _, host, _ := newTestHarnessContinueLink(t)
 	core, team := link.owner, devices.net
 	var registrations []*sidecarComputeRegistration
 	for _, registration := range sidecarComputeRegistrations {

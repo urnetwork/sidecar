@@ -66,8 +66,8 @@ func (self *testSpendNet) closesCancel(request *StoredApprovalRequest, device te
 
 // A denial or a cancel closes a request where a device admitted to approve for its member signed it: one revoked since and
 // one of a member who left count, a read_only or an ephemeral device of the same member does not, whose answers no
-// requester takes. A harness's denial is the requesting sidecar's own, whether or not its member is asked, and so is the
-// cancel by which a sidecar that approves nothing takes back what it asked.
+// requester takes. A harness's denial is the requesting sidecar's own, whether or not its member is asked. A sidecar that
+// may approve nothing takes back what it asked for itself, and denies it no more than it does another's.
 func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 	net := newTestSpendNet(t)
 	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE

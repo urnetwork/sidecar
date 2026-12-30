@@ -130,7 +130,7 @@ func (self *Sidecar) askStoreTakenBack(ctx context.Context, settings *SidecarSto
 			self.log.Infof("[storage]the island a silent holder's store became did not answer: %s%s", err, why)
 			continue
 		}
-		if state, err := self.verifiedConfigState(); err != nil || !verified.state.OnChain(state.Pin()) || !storeLeftDevice(verified.state, identity.SidecarId) {
+		if state, err := self.verifiedConfigState(); err != nil || !verified.holds(state.Pin()) || !storeLeftDevice(verified.state, identity.SidecarId) {
 			continue
 		}
 		join := self.storageJoin()

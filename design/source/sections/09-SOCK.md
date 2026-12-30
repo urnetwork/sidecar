@@ -108,8 +108,10 @@ type SocketRegistration struct {
                                                  // out of the JSON (QD-1714)
     Claim      []byte      `json:"claim"`       // §6 Signed by the identity key, purpose socket-registration, over
                                                  // (network_id, name or token path, listen_id, protocol, app_mode,
-                                                 // store_genesis); Find returns it with tickets for the dialer's
-                                                 // check, and the listeners list with each listener (9.6)
+                                                 // store_genesis, and program_share for a program page's host, whose
+                                                 // host it is, for at most an hour: DESIGN-COMPUTE 29.11); Find
+                                                 // returns it with tickets for the dialer's check, and the listeners
+                                                 // list with each listener (9.6)
     CertifiedNames []string          `json:"certified_names"` // tls/: the custom hosts and aliases mapped to this
                                                  // name for which the listener has an unexpired certificate
                                                  // installed; outside the signed claim, since they only route

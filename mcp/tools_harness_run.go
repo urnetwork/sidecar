@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The run tools over MCP (DESIGN-COMPUTE §15.2's harness_models, harness_run, harness_run_wait, harness_run_steer and
 // harness_run_stop; DESIGN-MCP.md §51.11; CO-155, CO-160; D-AG-16, D-AG-17, D-AG-24; HARN-M11-19): one set of five
@@ -649,7 +649,7 @@ var mcpHarnessModelRules = map[string]string{
 	string(sidecar.ComputeModelRuleProvider):        "your network doesn't allow its provider",
 	string(sidecar.ComputeModelRuleProviderStopped): "your network stopped using its provider",
 	string(sidecar.ComputeModelRuleProviderPaused):  "its provider is paused for your network",
-	string(sidecar.ComputeModelRuleTier):            "its privacy tier is off, for your person or in your network",
+	string(sidecar.ComputeModelRuleTier):            "its privacy tier is off for your person or your network",
 	string(sidecar.ComputeModelRuleAllow):           "your person's allowed models don't include it",
 	sidecar.InferRefusedRulePolicy:                  "no signed policy this device holds lets it run now",
 	sidecar.InferRefusedRuleSource:                  "this device can't check it now",

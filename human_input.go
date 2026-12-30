@@ -84,18 +84,24 @@ type HumanInputRequest struct {
 	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
 	// For the dialog alone and unsigned, as AgentName is.
 	Unverified bool `json:"-"`
+	// This computer holds no presence key of the person's, and its own unlock confirms the answer (human_unlock.go): the
+	// value is for this one call, so the dialog offers neither use that lasts. Set by the device alone, and unsigned: the
+	// uses, which the person's proof covers, say the same.
+	Once bool `json:"-"`
 }
 
 // Whether the dialog may offer "Save to my vault" for a field: never for a code or a saved reference, nor for a value
-// whose name is already saved, here or for another destination, where the saved one stays as it is (§37.18).
+// whose name is already saved, here or for another destination, where the saved one stays as it is (§37.18). Nor where the
+// answer is for this one call.
 func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
-	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
+	return !self.Once && !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
 }
 
 // Whether the dialog may offer "Use for this run" for a field: never for a code or a saved reference, nor in a run that
-// read outside content, whose every such call is the person's own to approve (§37.18, §37.20).
+// read outside content, whose every such call is the person's own to approve (§37.18, §37.20). Nor where the answer is
+// for this one call.
 func (self *HumanInputRequest) CanUseForRun(field HumanInputField) bool {
-	return !field.Saved && field.Kind != "code" && !self.Tainted
+	return !self.Once && !field.Saved && field.Kind != "code" && !self.Tainted
 }
 
 // The host transfers ownership of each buffer on return. Neither the
@@ -105,6 +111,8 @@ type HumanInputAnswer struct {
 	Values   [][]byte `json:"-"`
 	Uses     []string `json:"-"`
 	Proof    []byte   `json:"-"`
+	// The computer's own unlock confirmed it, for the one call that asked: nothing of it is held for the run or saved.
+	once bool
 }
 
 // Binds the device approval to one call, deadline, run and reuse choices.
@@ -578,8 +586,8 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		request.Destination.Warning = strings.TrimSpace(request.Destination.Warning + " This host is not " + request.Resembles + ", which it resembles. Check it carefully.")
 	}
 	afresh, err := self.askAfresh(ctx, &request, fields)
-	// a name saved again after its erasure is another value, and asks again. Where the vault refuses this device, the run
-	// keeps no copy of what it may use no more
+	// a name saved again after its erasure is another value, and asks again. A device that may use no saved value any more
+	// keeps none either, though it is refused here
 	self.dropEnded(request.RunId)
 	if err != nil {
 		return nil, err
@@ -677,7 +685,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err != nil || self.settings.Host.Verify(wait, request.DeviceId, approved, answer.Proof) != nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
+	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer); err != nil {
 		return nil, err
 	}
 	// The person may have erased one of the saved values while the dialog
@@ -732,11 +740,15 @@ func (self *HumanInput) count(ctx context.Context, request *HumanInputRequest, c
 // call's own field behind each asked one, and bound the destination its
 // values are saved, opened and held for. A saved reference
 // always opens on the device after presence and never accepts agent bytes.
-func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, bound HumanDestination, standIns []HumanInputField, values *humanValues, uses []string, answers [][]byte) error {
+func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, bound HumanDestination, standIns []HumanInputField, values *humanValues, uses []string, answer *HumanInputAnswer) error {
+	answers := answer.Values
 	entries := map[HumanInputField]Id{}
 	for i, field := range request.Fields {
 		use := uses[i]
 		if (use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") || (field.Saved && (len(answers[i]) != 0 || use != "")) || (use == HumanInputSave && !request.CanSave(field)) {
+			return ErrHumanInputField
+		}
+		if answer.once && use != "" {
 			return ErrHumanInputField
 		}
 		if (field.Saved || use == HumanInputSave) && self.settings.Vault == nil {
@@ -777,8 +789,8 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		return ErrHumanInputDeclined
 	}
 	for i, field := range request.Fields {
-		if uses[i] != HumanInputUseRun && !field.Saved || request.Tainted {
-			// a run that read outside content is asked each time, so nothing is held for it
+		if uses[i] != HumanInputUseRun && !field.Saved || request.Tainted || answer.once {
+			// a run that read outside content is asked each time, so nothing is held for it, nor from an answer for one call
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: bound}

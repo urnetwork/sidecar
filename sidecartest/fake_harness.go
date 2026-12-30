@@ -109,20 +109,20 @@ func (self *FakeProcessTable) SpawnPid(pid int, parentPid int, name string) *sid
 	return &copied
 }
 
-// The process that runs at pid, under parentPid, with the start that the system gives of it: a program that the test
-// started itself and that calls over a real socket (sidecar.DaemonPeerStands). For a table around the test's own process
-// (NewFakeProcessTableOfThisProcess), whose every other process is older. An error where the system tells no start of it.
-func (self *FakeProcessTable) SpawnStarted(pid int, parentPid int, name string) (*sidecar.ProcessInfo, error) {
-	started, err := sidecar.SystemProcessTable().Process(pid)
+// A process that runs on this machine, under parentPid and by name, with the start the system gives it: a daemon reads
+// the caller of its socket from the system, and takes no other process for it. The table is one around the test's own
+// process, whose spawns all started before what the test starts. An error where the system tells no start of it.
+func (self *FakeProcessTable) AdoptPid(pid int, parentPid int, name string) (*sidecar.ProcessInfo, error) {
+	system, err := sidecar.SystemProcessTable().Process(pid)
 	if err != nil {
 		return nil, err
 	}
-	if !started.Identity.Known() {
+	if !system.Identity.Known() {
 		return nil, sidecar.ErrProcessUnknown
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	process := &sidecar.ProcessInfo{Identity: started.Identity, ParentPid: parentPid, Name: name}
+	process := &sidecar.ProcessInfo{Identity: system.Identity, ParentPid: parentPid, Name: name}
 	self.pidProcesses[pid] = process
 	copied := *process
 	return &copied, nil

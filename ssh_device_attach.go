@@ -74,12 +74,41 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 	return &sshDeviceIdentity{
 		core: self, network: identity.NetworkId, device: identity.SidecarId,
 		registry: registry, signer: signer, settings: self.settings.Ssh,
-		active: func() bool {
-			current, err := keys.activeIdentity()
-			return err == nil && current.NetworkId == identity.NetworkId && current.SidecarId == identity.SidecarId &&
-				current.Generation == identity.Generation && self.authority() == authority
-		},
+		active: self.sshIdentityActive(keys, authority, identity),
 	}, nil
+}
+
+// This device as it reads a room's host key: its enrollment alone, with no signer and no key registry, since nothing
+// signs in on that connection. The grant of such a read is the room's own admission (enclaveBrokerSource.RoomHostKey).
+func (self *Sidecar) sshHostKeyIdentity() (*sshDeviceIdentity, error) {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority == nil || authority.client == nil || self.settings == nil || self.settings.Ssh == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	keys, err := self.SshDeviceKeys()
+	if err != nil {
+		return nil, err
+	}
+	identity, err := keys.activeIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if authority.client.NetworkId() != identity.NetworkId {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	return &sshDeviceIdentity{
+		core: self, network: identity.NetworkId, device: identity.SidecarId, settings: self.settings.Ssh,
+		active: self.sshIdentityActive(keys, authority, identity),
+	}, nil
+}
+
+// Whether keys' device is still identity under authority.
+func (self *Sidecar) sshIdentityActive(keys *SshKeys, authority *ConfigAuthority, identity *SidecarIdentity) func() bool {
+	return func() bool {
+		current, err := keys.activeIdentity()
+		return err == nil && current.NetworkId == identity.NetworkId && current.SidecarId == identity.SidecarId &&
+			current.Generation == identity.Generation && self.authority() == authority
+	}
 }
 
 // Wait for a configuration this device was told of before its own key is
@@ -271,14 +300,14 @@ type sshDeviceLink struct {
 	idle     time.Duration
 	read     atomic.Uint64
 	written  atomic.Uint64
-	// Guards stopCheck, which stops the armed recheck, nil before the first.
-	checkLock sync.Mutex
-	stopCheck func() bool
 	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
 	// digest, nil at the host, and the place of the last text sent or taken.
 	signText func(exchange []byte) (*bridge.Signed, error)
 	textLock sync.Mutex
 	textSeq  uint64
+	// ends the wait for the link's next check (recheck)
+	recheckLock sync.Mutex
+	stopRecheck func() bool
 }
 
 // Keep the carried origin private from the consumer.
@@ -357,28 +386,32 @@ func (self *sshDeviceLink) sent(n int) {
 // but a link nobody uses passes none, and it would stay open after a rule was removed or a device suspended. A link that
 // closes leaves no check armed.
 func (self *sshDeviceLink) recheck(clock Clock, interval time.Duration, allowed func() bool) {
-	self.checkLock.Lock()
-	defer self.checkLock.Unlock()
-	if self.closed.Load() {
-		return
-	}
-	self.stopCheck = clock.AfterFunc(interval, func() {
-		switch {
-		case self.closed.Load():
-		case !allowed():
-			self.Close()
-		default:
-			self.recheck(clock, interval, allowed)
+	var next func()
+	next = func() {
+		self.recheckLock.Lock()
+		defer self.recheckLock.Unlock()
+		if self.closed.Load() {
+			return
 		}
-	})
+		self.stopRecheck = clock.AfterFunc(interval, func() {
+			switch {
+			case self.closed.Load():
+			case !allowed():
+				self.Close()
+			default:
+				next()
+			}
+		})
+	}
+	next()
 }
 
-// Stops the recheck that is armed.
+// Ends the wait for the next check, which would else hold a closed link until its interval is over.
 func (self *sshDeviceLink) endRecheck() {
-	self.checkLock.Lock()
-	defer self.checkLock.Unlock()
-	if self.stopCheck != nil {
-		self.stopCheck()
+	self.recheckLock.Lock()
+	defer self.recheckLock.Unlock()
+	if self.stopRecheck != nil {
+		self.stopRecheck()
 	}
 }
 
@@ -386,9 +419,9 @@ func (self *sshDeviceLink) endRecheck() {
 func (self *sshDeviceLink) Close() error {
 	self.once.Do(func() {
 		self.closed.Store(true)
-		self.endRecheck()
 		self.stop()
 		self.conn.Close()
+		self.endRecheck()
 	})
 	return nil
 }

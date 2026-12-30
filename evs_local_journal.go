@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The journal (DESIGN-DETAILS 8.2.8; D-EVS-28): one sealed file per ref with open work, local/<repo>/journal/<ref_id>,
 // rewritten whole under the ref's apply lock L_r. It records intent, never truth: what the daemon meant to do with a

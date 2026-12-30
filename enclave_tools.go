@@ -44,7 +44,7 @@ func (self *Sidecar) EnclaveTools(ctx context.Context, run, agent Id, live func(
 	// a keychain write or another check that holds what the capture reads is no answer about the person
 	settled, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
 	defer end()
-	scope, err := self.captureSettledEnclaveMemberTeamScope(settled, place.memberId)
+	scope, err := self.captureEnclaveCommandScope(settled, place.memberId)
 	if err != nil || scope == nil || scope.owner.identity.SidecarId != place.sidecarId {
 		return nil, ErrSidecarGateDenied
 	}

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // The TLS a mail app on another computer gets of the daemon's IMAP and submission (D-MAIL-11, D-TRUST-8, D-TRUST-14,
 // owner decisions 130, 821), and what the person is told of the apps that fall short of it.

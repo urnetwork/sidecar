@@ -7,12 +7,12 @@ package sidecar
 
 import "context"
 
-// Reads one page of a run of the member's history.
+// Reads one page of a run of the member's history, as their screens show it (session_page_shown.go).
 func (self *Sidecar) SessionPage(ctx context.Context, args *SessionPageArgs) (*SessionPage, error) {
 	return sidecarSessionPage(ctx, self, nil, args)
 }
 
-// Reads a range of one large part of a run's node.
+// Reads a range of one large part of a run's node, likewise.
 func (self *Sidecar) SessionPart(ctx context.Context, args *SessionPartArgs) (*SessionPartRange, error) {
 	return sidecarSessionPart(ctx, self, nil, args)
 }

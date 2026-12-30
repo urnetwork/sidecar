@@ -401,7 +401,7 @@ func TestGateM10NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 }
 
 // M10's items say what the exit shows: the rules item first, naming the unknown list's rows at M10; the written, FI,
-// store clock and TLC items with their commands; the observe item asserting deletes stay off by default in the engine,
+// store clock and TLC items with their commands; the observe item asserting deletes run only where the modes say on in the engine,
 // the host and the checked-in config, with nothing it waits on; what the world owes reading open with the world named;
 // exactly the four items no test shows yet reading missing; every §22.7 row and scenario part at M10 with its
 // registered tests; and no item an audit (R-TEST-6).

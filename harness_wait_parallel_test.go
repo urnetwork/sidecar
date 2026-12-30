@@ -428,7 +428,8 @@ func TestHarnessParallelParkedChangedFile(t *testing.T) {
 	network := newHarnessTestNetwork()
 	approvals := newHarnessTestApprovals()
 	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
-	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals})
+	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals,
+		Settings: testWholeHeadSettings()})
 	gate.gate.runs = world.runs
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	path := network.ingest.AgentConfigPaths[0]
@@ -1085,7 +1086,8 @@ func TestHarnessDeadlineWithdrawsOnlyReplacement(t *testing.T) {
 	network := newHarnessTestNetwork()
 	approvals := newHarnessTestApprovals()
 	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
-	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals})
+	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals,
+		Settings: testWholeHeadSettings()})
 	gate.gate.runs = world.runs
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	path := network.ingest.AgentConfigPaths[0]
@@ -1418,4 +1420,11 @@ func TestHarnessForegroundReviewBinding(t *testing.T) {
 	if revived, retry, end := agent.reviewToolBatch(t.Context(), message, calls, nil, paused); retry || revived != nil || end == nil || end.stopReason != HarnessStopCheckFailed {
 		t.Fatal("replacement reviewer inherited admission")
 	}
+}
+
+// Declares a run's tools in one system message, however many bytes agent_launch makes them.
+func testWholeHeadSettings() *HarnessSettings {
+	settings := DefaultHarnessSettings()
+	settings.SystemToolByteCount = 0
+	return settings
 }

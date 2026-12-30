@@ -126,8 +126,9 @@ func TestHarnessGuestBudgetTakesWork(t *testing.T) {
 	}
 }
 
-// A text from an agent that works for a guest makes a helper that it has already work for them too, on the same limit, also
-// after the person has taken its launcher back. For a guest no other helper is launched, here or on another device.
+// For a guest no helper is launched, here or on another device. One that the person had launched stays the person's and spends
+// nothing of the guest's limit, until an agent that works for the guest tells it something: from then on it works for them too,
+// on the same limit, also after the person has taken its launcher back.
 func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	settings := DefaultHarnessSettings()
@@ -135,7 +136,16 @@ func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 	settings.PushChildAnswers = false
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
-	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
+	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
+	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "own", Model: harnessTestModel, Instructions: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := launched.(*harnessAgent)
+	if err := own.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	launched, err = world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +153,11 @@ func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 	limit := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
 	guest := testGuestOrigin(limit)
 	parent.takeWork(guest, true)
-	if _, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "another", Model: harnessTestModel, Instructions: "go"}); !errors.Is(err, ErrHarnessGuestTool) {
+	if _, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "theirs", Model: harnessTestModel, Instructions: "go"}); !errors.Is(err, ErrHarnessGuestTool) {
 		t.Errorf("a launch for a guest: %v", err)
+	}
+	if room := testGuestRoom(world.runBudgets, guest); room != limit {
+		t.Errorf("the person's helper left the guest %d", room)
 	}
 	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
 	told := HarnessRunOrigin(parent.run.Id(), parent.id, false).workOf(parent)
@@ -158,8 +171,8 @@ func TestHarnessGuestBudgetFollowsHelpers(t *testing.T) {
 		t.Errorf("a launch on another device: %v", err)
 	}
 	parent.takeWork(HarnessPersonOrigin(), true)
-	if len(parent.currentWork().guests) != 0 || len(child.currentWork().guests) != 1 {
-		t.Error("the person's prompt to the launcher changed whom its helper works for")
+	if len(parent.currentWork().guests) != 0 || len(child.currentWork().guests) != 1 || len(own.currentWork().guests) != 0 {
+		t.Error("the person's prompt to the launcher changed whom its helpers work for")
 	}
 	if _, err := world.harness.launchRemote(t.Context(), parent, RemoteHarnessTarget{}, nil); errors.Is(err, errHarnessGuestElsewhere) {
 		t.Error("the person's own launch on another device is refused for a guest")

@@ -594,6 +594,7 @@ func TestStoreDesignationEndsEveryOtherOne(t *testing.T) {
 
 	// the holder suspended as another is named does not hold the store again once the suspension ends
 	log := newStoreDesignationLogTest(t)
+	// with no holder that stands, a device names another one only where what the devices saved is brought over
 	log.bringsFiles(t)
 	net := log.net
 	suspendId := aclTestSuspendId("the holder")

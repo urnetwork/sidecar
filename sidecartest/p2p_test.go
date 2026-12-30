@@ -133,8 +133,8 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 }
 
 // D-PROTO-8 stays the control with P2P on: a ControlId push over a P2P link, what a P2P peer forging ControlId
-// delivers, is dropped before the sidecar's push sees it: since connect's main (QD-1462), in connect's receive loop
-// as a forged source, each resend of it and every other frame ControlId sends over the link with it.
+// delivers, is dropped before the sidecar's push sees it: in connect, as the link is read, for a source other than the
+// link's peer, each resend of it and every other frame ControlId sends over the link with it.
 func TestP2pForgedControlIdStaysDroppedWithP2pOn(t *testing.T) {
 	net := newTestNet(t)
 	sidecars, _, err := net.AddSubprotocolSidecarsWith(testP2pSettings, "laptop")

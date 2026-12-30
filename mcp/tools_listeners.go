@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // listeners_list over MCP (DESIGN-COMPUTE §15.2, §26.9; R-LSTN-8, D-LSTN-8, IC-7, IC-16; Q-LSTN-7; LSTN-M13-15): the
 // network's lists as an external harness's model may read them, answered by the session's network's listeners component

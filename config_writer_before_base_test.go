@@ -7,6 +7,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -351,5 +352,71 @@ func TestAHeldPendingBaseIsTriedAtEachLook(t *testing.T) {
 	}
 	if base := client.State().Base(); base.GetConfigVersion() != version+1 {
 		t.Errorf("the pending head's base: %v", base)
+	}
+}
+
+// Refuses the first bases with an answer of api's.
+type testLimitedPublisher struct {
+	sidecar.ConfigBasePublisher
+	refusals []error
+	tries    atomic.Int64
+}
+
+func (self *testLimitedPublisher) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	if try := int(self.tries.Add(1)); try <= len(self.refusals) {
+		return nil, self.refusals[try-1]
+	}
+	return self.ConfigBasePublisher.PublishConfigBase(ctx, base)
+}
+
+// A person changes a second thing within the minute in which api takes one base of a network. The save waits as long as
+// api says and lands, with its edit made once and its head pushed once. A refusal for the day is answered at once.
+func TestASaveWaitsForTheNetworksNextBase(t *testing.T) {
+	const wait = 40 * time.Second
+	limited := func(wait time.Duration) error {
+		return &sidecar.SidecarApiError{Route: "POST /network/config/projection", Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfterMs: uint32(wait / time.Millisecond)}
+	}
+	for _, given := range []struct {
+		name  string
+		wait  time.Duration
+		lands bool
+	}{{"a minute's", wait, true}, {"the day's", 20 * time.Hour, false}} {
+		world := newTestWriterWorld(t)
+		world.started()
+		client := world.client()
+		world.caughtUp(client)
+		ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+		clock := sidecartest.NewFakeClock(world.clock.Now())
+		publisher := &testLimitedPublisher{ConfigBasePublisher: world.publisher(), refusals: []error{limited(given.wait)}}
+		writer, _ := world.heldWriter(client, publisher, clock, time.Hour, func(own bool) error { return nil })
+		headBefore, edits := world.heads.Version(), 0
+		done := make(chan error, 1)
+		go func() {
+			_, err := writer.SaveHead(ctx, testTipMovedEdit(&edits))
+			done <- err
+		}()
+		if given.lands {
+			if err := testAwaitWait(ctx, clock, clock.Now().Add(given.wait)); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(given.wait)
+		}
+		select {
+		case err := <-done:
+			limit := (*sidecar.SidecarApiError)(nil)
+			if given.lands && err != nil || !given.lands && !errors.As(err, &limit) {
+				t.Errorf("%s limit: the save answers %v", given.name, err)
+			}
+		case <-ctx.Done():
+			t.Errorf("%s limit: the save waits on", given.name)
+		}
+		tries := int64(1)
+		if given.lands {
+			tries = 2
+		}
+		if edits != 1 || world.heads.Version() != headBefore+1 || publisher.tries.Load() != tries {
+			t.Errorf("%s limit: %d edits, the head %d past the one before, %d bases", given.name, edits, world.heads.Version()-headBefore, publisher.tries.Load())
+		}
+		cancel()
 	}
 }

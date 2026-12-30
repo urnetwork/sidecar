@@ -1,4 +1,4 @@
-//go:build linux && !android && !sdk_mobile_bind
+//go:build linux && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The peer check on Linux (§5.8): SO_PEERCRED's uid must be the daemon's own. Same-user agents may call it (owner
 // decision 47); no other uid may.

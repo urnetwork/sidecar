@@ -26,7 +26,7 @@ type ProgramTemplateEvalWorkerForTest = templateEvalWorker
 // What an arm puts before the agent, and what the worker read back of it.
 type ProgramTemplateEvalPlacementForTest = templateEvalPlacement
 
-// What a template's eval reaches, for the test worlds outside this package.
+// What an evaluation of a template reached in a scripted world, under a name that tests outside this package can use.
 type ProgramTemplateEvalReachForTest = templateEvalReach
 
 // One rule's evaluation, as its preview states it before a run.

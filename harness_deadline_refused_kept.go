@@ -266,7 +266,7 @@ func (self *harnessAgent) replayRefusal(calls map[string]*HarnessPiToolCall, mes
 			if !ok {
 				continue
 			}
-			for _, words := range []string{harnessParkedRefusedWords, harnessParkedFileRefusedWords, harnessParkedJudgedRefusedWords} {
+			for _, words := range []string{harnessParkedRefusedWords, harnessParkedFileRefusedWords, harnessParkedJudgedRefusedWords, harnessParkedDoneFailedWords} {
 				if _, answer, refused := strings.Cut(ended, "): "+words); refused {
 					self.replayWrite(call, answer, true)
 				}

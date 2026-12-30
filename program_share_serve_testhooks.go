@@ -203,7 +203,7 @@ func (self *ProgramShareTestHost) Mode() (protocol.ProgramsShareMode, error) {
 }
 
 // See programSharePublisher: a front of its own, as the system publish makes one, on a listener Dial reaches.
-func (self *ProgramShareTestHost) Publish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
+func (self *ProgramShareTestHost) Publish(ctx context.Context, host string, origin *ProgramShareHostOrigin, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
 	if !held(self.args.Front.Clock.Now()) {
 		return nil, ErrSocketDenied
 	}

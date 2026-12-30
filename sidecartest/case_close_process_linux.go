@@ -55,7 +55,12 @@ func caseProcesses() (map[int]*caseProcess, error) {
 		if line, err := os.ReadFile(filepath.Join(directory, "cmdline")); err == nil && 0 < len(line) {
 			command = strings.TrimSpace(string(bytes.ReplaceAll(line, []byte{0}, []byte{' '})))
 		}
-		processes = append(processes, &caseProcess{pid: pid, parentPid: parentPid, zombie: fields[0] == "Z", command: command})
+		process := &caseProcess{pid: pid, parentPid: parentPid, zombie: fields[0] == "Z", command: command}
+		// starttime, field 22 of all
+		if 19 < len(fields) {
+			process.start = fields[19]
+		}
+		processes = append(processes, process)
 	}
 	return caseProcessesByPid(processes), nil
 }

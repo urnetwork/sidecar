@@ -174,6 +174,9 @@ const (
 	HarnessSaveWordShareUsed         = "share_used"
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
+	HarnessSaveWordSupportAgents     = "support_agents_on"
+	HarnessSaveWordSupportLogs       = "support_logs_on"
+	HarnessSaveWordSupportReports    = "support_reports_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
 	HarnessSaveWordVersionsDeleted   = "versions_deleted"
 	HarnessSaveWordDeletionStopped   = "deletion_stopped"
@@ -1328,8 +1331,6 @@ func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *Stor
 	}
 	kind := SidecarActionKind(request.Action.Action.GetKind())
 	facts := (&harnessSaveFacts{}).kind(kind)
-	// the kind is the whole request's, and the page's lines keep the numbers of their own things
-	facts.entry, facts.lines[0].Entry = 0, 0
 	if render, _, err := self.render(ctx, request); err != nil || render == nil {
 		facts.unread(ApprovalLineDetails)
 	} else {

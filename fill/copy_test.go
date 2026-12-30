@@ -408,3 +408,25 @@ func TestIdentitiesNameNobody(t *testing.T) {
 		}
 	}
 }
+
+// Nothing waits any more once the app has the last item, also of somebody who leaves then.
+func TestAnEmptyStoreHoldsNothingBack(t *testing.T) {
+	fillKey, appKey := newTestKey(t), newTestKey(t)
+	store := NewStore(filepath.Join(t.TempDir(), "fill"), bytes.Repeat([]byte{9}, StampKeyByteCount))
+	file, err := SealCopy(testCopy(), &Keys{Fill: fillKey.point(), App: appKey.point()}, DefaultCopySettings())
+	for _, step := range []func() error{
+		func() error { return err },
+		func() error { return store.SetOwner("first") },
+		func() error { return store.WriteCopy(file) },
+		func() error { return store.Save(&Saved{Id: Id{1}, Made: 1, Address: "a@b.example"}) },
+		func() error { return store.DropSaved(Id{1}) },
+		func() error { return store.SetOwner("") },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.HasSaved() {
+		t.Fatal("an empty folder waits for the app")
+	}
+}

@@ -308,7 +308,9 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 }
 
 // The ask a terminal can answer for err, nil for none: only a caller no harness runs, and only the person's own
-// disclosure (never a network scope's), personal data no confirmation covered, and terms this person may accept.
+// disclosure (never a network scope's), personal data no confirmation covered, and terms nobody accepted for the network.
+// The terminal finds out who may accept them: a device of a network that keeps its own storage says no for everybody, where
+// its person may with their own sign-in.
 func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs) *DaemonWebSearchAsk {
 	if underHarness {
 		return nil
@@ -323,9 +325,6 @@ func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs
 	}
 	var terms *WebSearchTermsError
 	if errors.As(err, &terms) {
-		if !terms.Terms.MayAccept {
-			return nil
-		}
 		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskTerms, TermsVersion: terms.Terms.WebSearchClause.Version}
 	}
 	if errors.Is(err, ErrWebSearchQueryPersonal) && !args.PersonalConfirmed {

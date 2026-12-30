@@ -1,4 +1,4 @@
-//go:build (linux || darwin) && !ios_extension && !sidecar_http && !ios && !android && !sdk_mobile_bind
+//go:build (linux || darwin) && !ios_extension && !sidecar_http && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // What a store's file says of itself on Linux and macOS (scrub_store_file.go).
 

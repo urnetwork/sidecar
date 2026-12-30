@@ -11,3 +11,8 @@ SocketRegistrationClaim.listen_id: {number: 4, type: bytes, row: sock-1, sees: "
 SocketRegistrationClaim.protocol: {number: 5, type: string, row: sock-1, sees: "protocol"}
 SocketRegistrationClaim.app_mode: {number: 6, type: string, row: sock-1, sees: "application mode (http or raw"}
 SocketRegistrationClaim.store_genesis: {number: 7, type: bytes, row: sock-1, sees: "carrying the SHA-256 of its store's Signed Genesis under its signed claim"}
+SocketRegistrationClaim.program_share: {number: 8, type: SocketProgramShareClaim, row: sock-1, sees: "per host of a person's program page, under the signed claim"}
+SocketProgramShareClaim.member_id: {number: 1, type: bytes, row: sock-1, sees: "the member it belongs to"}
+SocketProgramShareClaim.store_genesis: {number: 2, type: bytes, row: sock-1, sees: "the SHA-256 of the Genesis of the island it was made on"}
+SocketProgramShareClaim.issue_time_millis: {number: 3, type: uint64, row: sock-1, sees: "from when and until when the device says so"}
+SocketProgramShareClaim.expire_time_millis: {number: 4, type: uint64, row: sock-1, sees: "from when and until when the device says so"}

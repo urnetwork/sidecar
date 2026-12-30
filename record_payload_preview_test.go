@@ -115,7 +115,8 @@ func TestRecordPayloadPreviewPlan(t *testing.T) {
 		!slices.Equal(plan.Missing, []Id{missing, missing}) {
 		t.Fatalf("lost caller order or multiplicity, error %v", err)
 	}
-	want := RecordErasePlanItem{EntryId: note, Kind: RecordKindNote, CopyCount: 1, TimeMillis: w.clock.at.UnixMilli(), WriterSidecarId: w.streams.writer}
+	want := RecordErasePlanItem{EntryId: note, Kind: RecordKindNote, CopyCount: 1, TimeMillis: w.clock.at.UnixMilli(),
+		WriterSidecarId: recordIdOf(g.rows[5].entry.Header.Header.GetWriterSidecarId())}
 	if *plan.Items[0] != want || *plan.Items[1] != want {
 		t.Fatal("missing signed capture time, copy facts or writer")
 	}

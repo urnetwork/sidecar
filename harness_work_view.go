@@ -64,7 +64,7 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 			Model:           HarnessAgentModel(agent),
 			Strength:        HarnessAgentStrength(agent),
 			Run:             agent.Run().Id().String(),
-			Running:         agent.Running(),
+			Running:         harnessAgentAtPrompt(agent),
 			CutOff:          HarnessAgentCutOff(agent),
 			Tainted:         agent.Run().Tainted(),
 			ContextTokens:   tokens,
@@ -73,6 +73,14 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 		})
 	}
 	return states
+}
+
+// HarnessAgentState's Running of agent.
+func harnessAgentAtPrompt(agent HarnessAgent) bool {
+	if opened, ok := agent.(*harnessAgent); ok {
+		return opened.atPrompt()
+	}
+	return agent.Running()
 }
 
 // HarnessAgentState's Session and SessionElsewhere of agent.

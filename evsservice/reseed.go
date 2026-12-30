@@ -30,7 +30,9 @@
 //	           it (read.go), which is how a reader's AcceptReseed gets it. Its 200 says what of the ref is lost
 //	end        {end: ref_id, version, chain}: the device has sent all it holds of the ref, and signs nothing. Its 200
 //	           says what of the ref up to that head came back without its content and nothing in the ref's history
-//	           explains (reseed_absent.go): 409 BASE_STALE where the head is another by now. It writes nothing
+//	           explains (reseed_absent.go): 409 BASE_STALE where the head is another by now, and 404 NOT_FOUND where
+//	           evs has nothing of the ref, by which a device learns how far a repo came that lists nothing. It writes
+//	           nothing
 //
 // What the reseed mode skips of a push's checks, each of which a site loss makes impossible: 5b's time window and
 // TIME_STALE; 5b's binding of the statement to the token, since an admin's device re-seeds other signers' pushes; 5c's
@@ -50,6 +52,12 @@
 // What it adds (§11.13.1's epochs row): while the ref's head here lists a path epoch's sources, a version that changes
 // a path and doesn't name it in the older epoch, and any PATH_EPOCH, is answered 429 WAIT until this store's own copy of the
 // epoch has ended, and so is one that reuses a path of another ref whose copy is to come (checkReseedCopied).
+//
+// A new segment that has stood at seg/ longer than an upload's receipt would be given for (ExistingMaxAge, 23 h), an
+// earlier try's for one, is answered 409 SEGMENT_STALE, which records nothing: orphan GC judges it by its date, and
+// could take it before evacuation indexes the push that takes it up now. It is gone some days later, and the device
+// that sends the push again uploads it afresh. In a store of a device's own nothing is refused so: while its reseed gate
+// is on all it holds is raw (sidecar.BlobsRawUntil), which no job judges by its date. Nor in a repo that arrives.
 //
 // A statement whose auth pin lies before what evs's state retains is taken unjudged, as a reader takes one (QD-1178,
 // QD-1182; evs_verify.go's VerifyStatement): bases land with every confirmed ACL save and each fold, and a new site's
@@ -163,6 +171,8 @@ type reseedAttempt struct {
 	// no entry.
 	segments     map[[32]byte]int64
 	segmentsRead bool
+	// those of them that orphan GC could take before the push is indexed: see the file header
+	staleSegments map[[32]byte]bool
 	// a format-2 push's: which new segments kind-5 and kind-1 locators name, and which held ones are its kind-5
 	// uploads (reseed_format2.go); nil until read, and for a format-1 push
 	format2 *reseedFormat2Segments
@@ -862,7 +872,9 @@ func (self *pushAttempt) readReseedSegments() *EvsCheckRefusal {
 	if reseed.segmentsRead {
 		return nil
 	}
-	segments := map[[32]byte]int64{}
+	segments, staleSegments := map[[32]byte]int64{}, map[[32]byte]bool{}
+	// read once, for the first segment that is old
+	var rawUntil *time.Time
 	var segmentCluster sidecar.BlobCluster
 	for _, object := range self.payload.NewObjects {
 		// a format-2 push's staged items come back as ordinary uploads (reseed_format2.go)
@@ -885,9 +897,22 @@ func (self *pushAttempt) readReseedSegments() *EvsCheckRefusal {
 			return newEvsCheckRefusal(EvsCheckReasonUnchecked, "a segment's HEAD that did not answer")
 		default:
 			segments[segmentId] = info.ByteCount
+			if reseed.arrival != nil || self.engine.clock.Now().Sub(info.LastModified) <= self.engine.segmentExistingMaxAge() {
+				continue
+			}
+			if rawUntil == nil {
+				until, err := sidecar.BlobsRawUntil(self.ctx, self.engine.host.Blobs)
+				if err != nil {
+					return newEvsCheckRefusal(EvsCheckReasonUnchecked, "until when the store is raw did not read")
+				}
+				rawUntil = &until
+			}
+			if info.LastModified.After(*rawUntil) {
+				staleSegments[segmentId] = true
+			}
 		}
 	}
-	reseed.segments = segments
+	reseed.segments, reseed.staleSegments = segments, staleSegments
 	reseed.segmentsRead = true
 	return self.readReseedFormat2Segments(self.engine.blobs.SegmentCluster)
 }
@@ -1003,6 +1028,8 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 				return newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a new segment seg/ does not hold")
 			case uint64(size) != object.PaddedSize:
 				return newEvsCheckRefusal(EvsCheckReasonReceiptInvalid, "a new segment unlike the object seg/ holds")
+			case self.reseed.staleSegments[segmentId]:
+				return newEvsCheckRefusal(EvsCheckReasonSegmentStale, "a new segment that orphan GC may take before the push is indexed")
 			}
 			newSegments[segmentId] = true
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
@@ -1123,8 +1150,9 @@ func (self *pushAttempt) checkReseedCited(view *PushView, tokenPath sidecar.EvsT
 }
 
 // A slot call: see the file header. 200 with an empty EvsPushReply once the slot stands without any key an ERASE evs
-// holds covers, or holds no key and is not stored; 409 SLOT_UNKNOWN while no re-seeded version names it, and 409
-// SLOT_STALE when the cluster already holds another object at its id, which is left as it is.
+// holds covers, or holds no key and is not stored; 409 SLOT_UNKNOWN while no re-seeded version names it, 409 DROPPED
+// when only what a DROP took of the version names it (reseed_dropped.go), and 409 SLOT_STALE when the cluster already
+// holds another object at its id, which is left as it is.
 func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsReseedRequest) {
 	invalid := func(detail string) {
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, detail).Reply(sidecar.Id{}))
@@ -1160,6 +1188,10 @@ func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsRe
 	refId := sidecar.Id(push.GetRefId())
 	request.NoteRefIds(refId)
 	named, err := self.reseededVersionNames(request.Ctx, request.Cluster, request.RepoId, refId, statement, slotId)
+	if errors.Is(err, errReseedSlotDropped) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED)
+		return
+	}
 	if err != nil {
 		request.Unavailable(nil)
 		return
@@ -1255,7 +1287,8 @@ func (self *EvsEngine) serveReseedSlot(request *EvsRequest, body *protocol.EvsRe
 }
 
 // Whether statement's push stands committed in refId's history as a re-seeded version whose payload names slotId: a
-// slot its new-objects list introduces or one of its entry versions names. A re-seeded version is a one-part push's
+// slot its new-objects list introduces or one of its entry versions names, errReseedSlotDropped where a DROP that ran here
+// took each of those. A re-seeded version is a one-part push's
 // EVS_BATCH_RESEED record, or a seal whose parts are EVS_BATCH_RESEED records (QD-818): the record's type is the mark.
 // A push the push route committed, one-part or sealed, names nothing for a re-seed.
 func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, statement *sidecar.EvsStatement, slotId sidecar.Id) (bool, error) {
@@ -1303,11 +1336,14 @@ func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar
 	default:
 		return false, nil
 	}
-	for _, object := range payload.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT && bytes.Equal(object.Id, slotId.Bytes()) {
-			return true, nil
-		}
+	introduced := slices.ContainsFunc(payload.NewObjects, func(object *sidecar.EvsNewObject) bool {
+		return object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT && bytes.Equal(object.Id, slotId.Bytes())
+	})
+	isDropped, err := self.droppedEntries(ctx, cluster, repoId, refId)
+	if err != nil {
+		return false, err
 	}
+	dropped := false
 	for _, change := range payload.Changes {
 		if !change.WritesEntry() {
 			continue
@@ -1316,13 +1352,23 @@ func (self *EvsEngine) reseededVersionNames(ctx context.Context, cluster sidecar
 		if err != nil {
 			return false, err
 		}
-		for _, named := range entry.GetSlotIds() {
-			if bytes.Equal(named, slotId.Bytes()) {
+		names := slices.ContainsFunc(entry.GetSlotIds(), func(named []byte) bool { return bytes.Equal(named, slotId.Bytes()) })
+		// what stands in for an entry version that is gone names nothing, and the push that brought a slot names it
+		if !names && !(introduced && change.Elided) {
+			continue
+		}
+		if !isDropped(change.Change.GetEntrySha256()) {
+			if names {
 				return true, nil
 			}
+			continue
 		}
+		dropped = true
 	}
-	return false, nil
+	if dropped {
+		return false, errReseedSlotDropped
+	}
+	return introduced, nil
 }
 
 // The joined payload of a committed seal that seals a re-seeded push in parts (QD-818): every part it names an
@@ -1449,6 +1495,11 @@ func (self *EvsEngine) serveReseedEnd(request *EvsRequest, end *protocol.EvsRese
 		return
 	}
 	request.NoteRefIds(refId)
+	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
+	if err == nil && (head.Absent() || head.Version() == 0) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return
+	}
 	losses, ok := self.readReseedEnd(request, refId, end.GetVersion(), [sha256.Size]byte(end.GetChain()))
 	if !ok {
 		return

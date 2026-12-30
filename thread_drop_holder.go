@@ -264,6 +264,21 @@ func threadDropRemoveFile(root *os.Root, name string, digest [sha256.Size]byte) 
 	return root.Remove(name)
 }
 
+// Removes an ignored file whose content no review read, while it is the one the last check found, a moment ago. The time
+// of its last change says nothing here: it moves as another name of the same file goes, and build tools give files two.
+func threadDropRemoveUnread(root *os.Root, stat threadDropStat) error {
+	name := filepath.FromSlash(stat.Path)
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != stat.Size || info.ModTime().UnixNano() != stat.Changed {
+		return ErrThreadReviewChanged
+	}
+	id, _, known := threadDropChangeOf(info, func() (io.ReadCloser, error) { return threadOpen(root, name) })
+	if !known || id != stat.FileId {
+		return ErrThreadReviewChanged
+	}
+	return root.Remove(name)
+}
+
 // Take the worktree lock and remove only the reviewed entries and their own metadata.
 func (self *threadDropSnapshot) removeWorktree() error {
 	registration, err := self.registration()
@@ -300,6 +315,10 @@ func (self *threadDropSnapshot) removeWorktree() error {
 		}
 		if stat.Mode.IsDir() {
 			if err := tree.Remove(filepath.FromSlash(stat.Path)); err != nil {
+				return err
+			}
+		} else if stat.FileId != 0 {
+			if err := threadDropRemoveUnread(tree, stat); err != nil {
 				return err
 			}
 		} else if err := threadDropRemoveFile(tree, stat.Path, stat.Digest); err != nil {

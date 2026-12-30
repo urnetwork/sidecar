@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // One session of this device's Harness on the daemon's harness-rpc link (DESIGN-COMPUTE §7.10, §15.1's
 // `ur harness rpc [--session <id> | --new]`): Pi's RPC for the person at this device's terminal.

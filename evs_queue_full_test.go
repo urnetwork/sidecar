@@ -339,8 +339,8 @@ func TestEvsQueueTakesOnlyTheHoldersWordForFull(t *testing.T) {
 	requireEvsQueueTestStatus(t, "a change got through", device, 1, false)
 }
 
-// The delivery loop asks a full holder again by itself, after the interval any waiting change has and then after twice as
-// long each time: with room again the change lands and nothing says full.
+// The delivery loop asks a full holder again by itself, first at the interval any waiting change has, then twice as long
+// each time and never past the longest pause: with room again the change lands and nothing says full.
 func TestEvsQueueAsksAFullHolderAgainAtItsInterval(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client

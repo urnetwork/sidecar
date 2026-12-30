@@ -135,7 +135,7 @@ func TestUrImportSkillsConsole(t *testing.T) {
 	if code := cli.main(ctx, []string{"ur", "import", "--network=net"}); code != urExitOk || !tty.closed || !strings.Contains(tty.raw.String(), "Featured skills") {
 		t.Fatal("bare picker", code, tty.closed, tty.raw.String())
 	}
-	view := &urHarnessView{cli: cli, agent: &sidecar.HarnessAgentReply{Agent: "agent"}, network: "net", person: true}
+	view := &urHarnessView{cli: cli, network: "net", person: true, agent: &sidecar.HarnessAgentReply{}}
 	screen := &urHarnessLiveScreen{view: view}
 	if err := screen.submit(ctx, "/skills"); err != nil {
 		t.Fatal(err)

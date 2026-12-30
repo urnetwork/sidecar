@@ -194,7 +194,6 @@ func (self *testReopenWorld) call(signerId Id, key testConfigDevice, reopen *pro
 		Body: body, SignerId: signerId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN),
 		Signature: key.signingKey().Sign(enclaveStoreReopenPurpose, bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN, body),
 	}
-	// as a device signs it, or the enclave, whose log holds the key's hash alone, checks no yes at all
 	if SignedCarriesSignerKey(bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN) {
 		signed.PublicKey = key.publicKey()
 	}

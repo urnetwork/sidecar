@@ -122,17 +122,16 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		team := newAclTeamWorld(t, c.document)
 		amirSecond, amirStray := team.world.device("amir second", team.amir), team.world.device("amir stray", team.amir)
 		amirAgent := team.world.agent("amir's agent", team.amir, "sidecar")
-		// a person's first device was invited by the Owner's, and lets in their second one: a device is theirs by their own
-		// consent alone (DESIGN 8.5). Nobody of amir's let the stray one in
+		// each device is one its person let in: the first by an invitation, the second by the first
 		for _, row := range team.world.sidecars {
 			switch Id(row.SidecarId) {
+			case team.danaSecond:
+				row.AdmissionSigners = [][]byte{team.danaFirst.Bytes()}
 			case team.amirDevice:
 				row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
 				row.AdmissionSigners = [][]byte{team.ownerDevice.Bytes()}
 			case amirSecond:
 				row.AdmissionSigners = [][]byte{team.amirDevice.Bytes()}
-			case team.danaSecond:
-				row.AdmissionSigners = [][]byte{team.danaFirst.Bytes()}
 			}
 		}
 		input := team.world.input()

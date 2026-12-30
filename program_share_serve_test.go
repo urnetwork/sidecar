@@ -38,6 +38,8 @@ type testProgramShareSource struct {
 	frozen    map[[sha256.Size]byte][]byte
 	mode      protocol.ProgramsShareMode
 	modeErr   error
+	// whose vault it is, for the statement of a host
+	memberId  Id
 	sharesErr error
 	// how many times the shares were read
 	reads int
@@ -54,7 +56,7 @@ func (self *testProgramShareSource) Shares(ctx context.Context) (*ProgramCommuni
 	if self.sharesErr != nil {
 		return nil, self.sharesErr
 	}
-	return &ProgramCommunityShares{Shares: slices.Clone(self.shares)}, nil
+	return &ProgramCommunityShares{MemberId: self.memberId, Shares: slices.Clone(self.shares)}, nil
 }
 
 // See programShareSource: the bytes held under the body's SHA-256, checked as ProgramStore.ShareFrozen checks them.
@@ -181,10 +183,23 @@ type testProgramSharePublisher struct {
 	publishes map[string]*TlsSystemPublish
 	// each registration by host, the newest
 	hostRegistrations map[string]*testTlsListenRegistration
+	// what each host's registration says that it was made from, the newest
+	origins map[string]*ProgramShareHostOrigin
+	// what the sockets service answers every registration with, nil to take it
+	refusal error
 }
 
 // See programSharePublisher.
-func (self *testProgramSharePublisher) Publish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
+func (self *testProgramSharePublisher) Publish(ctx context.Context, host string, origin *ProgramShareHostOrigin, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
+	refusal := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.origins[host] = origin
+		return self.refusal
+	}()
+	if refusal != nil {
+		return nil, refusal
+	}
 	parts := *self.parts
 	parts.Policy = policy
 	parts.Register = func(ctx context.Context, address string, settings *SocketListenSettings) (tlsListenRegistration, error) {
@@ -267,6 +282,7 @@ func newTestProgramShareWorldOf(t *testing.T, source *testProgramShareSource, me
 	world.publisher = &testProgramSharePublisher{
 		t: t, component: component, parts: parts, registrations: registrations, clock: fixture.clock,
 		publishes: map[string]*TlsSystemPublish{}, hostRegistrations: map[string]*testTlsListenRegistration{},
+		origins: map[string]*ProgramShareHostOrigin{},
 	}
 	world.server, err = newProgramShareServer(t.Context(), &programShareServerArgs{
 		Source: world.source, Publisher: world.publisher, Clock: fixture.clock, Log: NewNoopLogger(),
@@ -700,6 +716,46 @@ func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
 	}
 	if shares.made(); !asked() {
 		t.Error("a share the device made asked for no pass")
+	}
+}
+
+// Each host registers with what it was made from, as its share's record says, and one that the sockets service refuses is
+// known as refused until a later try is taken (QD-1984).
+func TestProgramShareServeStatesTheHostsOrigin(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	genesis := sha256.Sum256([]byte("synthetic island"))
+	islandHost, err := ProgramCommunityShareHost(world.memberId, StorageStoreRef{Mode: StorageModeIsland, GenesisSha256: genesis[:]}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := testProgramShareServeArchive(t, "")
+	world.source.add(world.host, archive, "", false, 1)
+	world.source.add(islandHost, archive, "", false, 2)
+	func() {
+		world.source.stateLock.Lock()
+		defer world.source.stateLock.Unlock()
+		world.source.memberId = world.memberId
+		world.source.shares[1].Body.StoreGenesis = genesis[:]
+	}()
+	setRefusal := func(refusal error) {
+		world.publisher.stateLock.Lock()
+		defer world.publisher.stateLock.Unlock()
+		world.publisher.refusal = refusal
+	}
+	setRefusal(&SocketCodeError{Err: ErrSocketDenied})
+	world.server.pass(t.Context())
+	if len(world.publisher.origins) != 2 || !world.server.hostRefused(world.host) || !world.server.hostRefused(islandHost) {
+		t.Fatalf("a refused host is not known as one: %v", world.publisher.origins)
+	}
+	for host, storeGenesis := range map[string][]byte{world.host: nil, islandHost: genesis[:]} {
+		if origin := world.publisher.origins[host]; origin.MemberId != world.memberId || !bytes.Equal(origin.StoreGenesis, storeGenesis) || !origin.made(host) {
+			t.Errorf("%s registers from %+v", host, origin)
+		}
+	}
+	setRefusal(&SocketCodeError{Err: ErrSocketUnavailable})
+	world.server.pass(t.Context())
+	if world.server.hostRefused(world.host) {
+		t.Error("a service that did not answer is read as a refusal")
 	}
 }
 

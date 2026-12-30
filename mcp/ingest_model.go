@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.18's model calls (MCP-M6-03; R-MCP-4, D-MCP-5; RECORD.md section 12's call row and section 13's sources row): a
 // model_call entry, source hook, in the author's vault, per call a harness reports, each harness's calls from one place

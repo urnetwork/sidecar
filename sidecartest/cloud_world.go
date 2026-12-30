@@ -179,8 +179,8 @@ type CloudWorld struct {
 
 	wizardLock sync.Mutex
 	wizard     *sidecar.CloudWizard
-	// what a test gives each wizard of the daemon's before its first call (PrepareWizards); nil for nothing
-	prepareWizard func(wizard *sidecar.CloudWizard) error
+	// what changes each wizard of the daemon's before its first use, nil for nothing
+	eachWizard func(wizard *sidecar.CloudWizard) error
 
 	stateLock   sync.Mutex
 	sequence    uint64
@@ -354,8 +354,8 @@ func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
 	if err != nil {
 		return nil, err
 	}
-	if self.prepareWizard != nil {
-		if err := self.prepareWizard(wizard); err != nil {
+	if self.eachWizard != nil {
+		if err := self.eachWizard(wizard); err != nil {
 			return nil, err
 		}
 	}
@@ -363,20 +363,19 @@ func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
 	return wizard, nil
 }
 
-// Has prepare give the daemon's wizard, and each one a restart makes after it, what the world's device can't: a device
-// that starts again has it as before.
-func (self *CloudWorld) PrepareWizards(prepare func(wizard *sidecar.CloudWizard) error) error {
+// Has change made to the daemon's wizard, and to each one that a restart makes in its place (DropWizard).
+func (self *CloudWorld) ChangeEachWizard(change func(wizard *sidecar.CloudWizard) error) error {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()
-	self.prepareWizard = prepare
+	self.eachWizard = change
 	if self.wizard == nil {
 		return nil
 	}
-	return prepare(self.wizard)
+	return change(self.wizard)
 }
 
-// A daemon restart loses in-memory progress, any enclave's pass, filing and sealed settings, and the release of the
-// enclaves' image that the wizard's provider read. The stack records and the device's kept credentials survive.
+// A daemon restart loses in-memory progress, any enclave's pass, filing and sealed settings and the release it read. The
+// stack records and the device's kept credentials survive.
 func (self *CloudWorld) DropWizard() {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()

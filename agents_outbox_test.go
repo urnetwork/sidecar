@@ -403,31 +403,11 @@ func TestOutboxWaitsForAStoreThatDropsNothing(t *testing.T) {
 	}
 }
 
-// A Sidecar of an enrolled device whose compute components are the agents client and its upkeep (agents_upkeep.go), which
-// runs the client's outbox and its cards' retirement until ctx ends.
-func newTestUpkeptAgents(t *testing.T, ctx context.Context) (*Sidecar, *AgentsClient) {
-	t.Helper()
-	core := testComputeSidecar()
-	core.ctx = ctx
-	core.compute.Store(newSidecarComputeComponents(core, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations),
-		func(registration *sidecarComputeRegistration) bool {
-			return registration.name != agentsComponentName && registration.name != agentsUpkeepComponentName
-		})))
-	client, err := core.AgentsClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the run loop reads the identity once the components stand, and a pass of it is what the upkeep waits for
-	core.setIdentity(nil, &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(), Generation: 1})
-	core.passes.Set(sidecarPass{wakeCount: 1})
-	return core, client
-}
-
 // A Sidecar runs its agents' outbox for its lifetime, and has it flush once its network's authority is installed.
 func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
 	defer cancel()
-	_, running := newTestUpkeptAgents(t, ctx)
+	_, running := newTestAgentsUpkept(t, ctx)
 	for range 3 {
 		// the second wake has room only once the outbox's loop took the first
 		select {
@@ -438,7 +418,7 @@ func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
 	}
 	ended, end := context.WithCancel(context.Background())
 	end()
-	core, client := newTestUpkeptAgents(t, ended)
+	core, client := newTestAgentsUpkept(t, ended)
 	defer core.InstallAuthority(newTestActAuthority())()
 	select {
 	case <-client.outboxWake:

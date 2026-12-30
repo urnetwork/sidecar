@@ -96,7 +96,7 @@ type testGkmIntake struct {
 	stateLock   sync.Mutex
 	wakes       []*sidecar.GkmHintWake
 	resyncCount int
-	// at the wake of a pending hint about no group, the passes the intake had finished before the one running it
+	// at the wake of the pending hint that names no group, the passes the intake had finished before the one running it
 	lastPasses chan int
 }
 
@@ -116,11 +116,10 @@ func newTestGkmIntake(t *testing.T, subscribe sidecar.GkmSubscribeFunction) *tes
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, record)
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *sidecar.GkmHintWake) {
 		record(ctx, wake)
-		if wake.GroupId != nil {
-			return
+		if wake.GroupId == nil {
+			passCount, _ := hints.Passes()
+			self.lastPasses <- passCount
 		}
-		passCount, _ := hints.Passes()
-		self.lastPasses <- passCount
 	})
 	hints.AddResync(func(ctx context.Context) {
 		self.stateLock.Lock()
@@ -140,9 +139,9 @@ func (self *testGkmIntake) take(t *testing.T, hints []*protocol.PushHint) (wakes
 	return self.settle(t, testPublisherTimeout)
 }
 
-// Waits until the pass that took the wake of the pending hint about no group, which a test sends last, has
-// finished, so every wake and any resync the notices before it asked for has run, and answers them.
-// timeout, real time, only fails a test that would otherwise hang.
+// Waits until the pass that took the pending hint of no group, which a test sends last, has finished, so every
+// wake and any resync the notices before it asked for has run, and answers them. timeout, real time,
+// only fails a test that would otherwise hang.
 func (self *testGkmIntake) settle(t *testing.T, timeout time.Duration) (wakes []*sidecar.GkmHintWake, resyncCount int) {
 	t.Helper()
 	var lastPassCount int
@@ -168,12 +167,11 @@ func (self *testGkmIntake) settle(t *testing.T, timeout time.Duration) (wakes []
 	return slices.Clone(self.wakes), self.resyncCount
 }
 
-// Two late asks reaching one holder at once, for two groups, with a pending wake for one of them and one
-// about no group behind them, as gkm's reconciler sends for a repo that has no form yet, all on its
-// per-client gkm topic in one batch: each is distinct, so each goes with its bytes and the holder's intake
-// wakes each ask's delivery by its group and recipient, asking no resync. Keeping only the topic's last
-// body, the publisher sent the first three bare, which the intake took as lost hints, waking neither
-// delivery.
+// Two late asks reaching one holder at once, for two groups, with a pending wake for one of them and the
+// holder's pending hint of no group behind them, all on its per-client gkm topic in one batch: each is distinct,
+// so each goes with its bytes and the holder's intake wakes each ask's delivery by its group and
+// recipient, asking no resync. Keeping only the topic's last body, the publisher sent the first three
+// bare, which the intake took as lost hints, waking neither delivery.
 func TestPublisherKeepsDistinctGkmWorkHintsOfOneBatch(t *testing.T) {
 	env := newTestPublisherEnv(t, nil)
 	env.startIdle(nil)

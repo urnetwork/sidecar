@@ -18,7 +18,7 @@ import (
 	"slices"
 )
 
-// Links whether an enclave can hold the storage at all, and whether one gives it up now.
+// Says for the storage's moves that an enclave can give the storage up where it can reopen one, and who may take it from there.
 func init() {
 	enclaveStoreMoves = func() bool { return ReopenEnclaveStore != nil }
 	enclaveStoreLeaves = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
@@ -40,8 +40,7 @@ func storageHolderNow(state *ConfigState, holderId Id) Id {
 	return starts[len(starts)-1]
 }
 
-// The device that has holderId's store now, by the log as this device verified it. holderId itself where that can't be
-// read.
+// The device or enclave that holds the storage now in place of this one, or the same id where the state says nothing else.
 func (self *Sidecar) storageHolderNow(holderId Id) Id {
 	if state, err := self.verifiedConfigState(); err == nil && holderId != (Id{}) {
 		return storageHolderNow(state, holderId)
@@ -77,6 +76,16 @@ func (self *Sidecar) enclaveGives(ctx context.Context, tagId Id) (bool, error) {
 	if inUse, initialized := self.storageJoinInUse(); initialized && inUse.Mode == StorageModeNetwork && from(inUse) {
 		// named, the storage goes with the machine, which is asked about on its own
 		return !self.logNamesStore(storageMigrateHolder(inUse)), nil
+	}
+	if _, initialized, isModeUnknown := self.storageJoinTracked(); !initialized || isModeUnknown {
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(record.EnclavesHeld, tagId) {
+			// it had the storage, and the device that may still be fetching it from there isn't known yet
+			return false, ErrStorageStoreUnreachable
+		}
 	}
 	migrations := []*SidecarMigration{}
 	if engine := self.StorageMigrations(); engine != nil {

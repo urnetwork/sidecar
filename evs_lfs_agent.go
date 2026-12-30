@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The git-lfs transfer agent (§11.11's agent, touch and smudge rows; D-EVS-41, FI-9, FS-73, X19; EVS2-M10-25):
 // git-lfs's standalone custom transfer protocol (git-lfs's docs/custom-transfers.md), which `ur lfs-agent` speaks on

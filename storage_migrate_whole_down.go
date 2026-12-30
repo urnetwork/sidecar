@@ -414,6 +414,12 @@ func (self *storageWholeDown) giveBack(ctx context.Context, migrationId Id, conf
 	if err := storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
 		return err
 	}
+	if !storageRefHosted(self.source) {
+		// our servers may have this device as the one with the storage by now, which the source goes on having
+		if err := self.sidecar.keepStorageHolder(ctx, storageMigrateHolder(self.source), storageMigrateHolder(self.destination)); err != nil {
+			return err
+		}
+	}
 	return self.sidecar.abandonStoreMove()
 }
 

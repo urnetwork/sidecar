@@ -252,6 +252,24 @@ func TestHarnessDaemonEventsNameTheRunsModel(t *testing.T) {
 	}
 }
 
+// Who started a program knows its run alone: the events of the agent that is at it, and a refusal once none is.
+func TestHarnessDaemonEventsOfARun(t *testing.T) {
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{})
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	reply := &HarnessEventsReply{}
+	if err := person.call(method, &HarnessEventsParams{Run: agent.Run().Id().String(), Thread: true}, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Thread == nil || reply.Thread.AgentId != agent.Id() || reply.Thread.RunId != agent.Run().Id() {
+		t.Fatalf("the thread of the run is %+v", reply.Thread)
+	}
+	if err := person.call(method, &HarnessEventsParams{Run: NewId().String(), Thread: true}, &HarnessEventsReply{}); !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Fatalf("a run that no agent is at: %v", err)
+	}
+}
+
 // A person opening a quiet plan recovers its snapshot and then polls past the
 // empty gap. The next event still follows that cursor.
 func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {

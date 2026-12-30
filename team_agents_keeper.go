@@ -105,7 +105,7 @@ type teamAgentLink struct {
 	idle    func() bool
 }
 
-// Registers the keeper as a component of every Sidecar, woken by the log and by the approval gate.
+// Gives every Sidecar the keeper of the team's sessions, and has it told of new log entries and approvals.
 func init() {
 	registerComputeComponent(teamAgentsName, newTeamAgents, (*teamAgents).end)
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
@@ -116,7 +116,7 @@ func init() {
 	approvalGateListeners = append(approvalGateListeners, (*Sidecar).tellTeamAgents)
 }
 
-// The keeper, which runs once the Sidecar has an identity.
+// A keeper that starts its loop once the sidecar has an identity.
 func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
 	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[teamAgentLinkKey]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
 		store: func() (SidecarStore, error) { return sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName) }}
@@ -131,7 +131,7 @@ func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
 	return keeper, nil
 }
 
-// The Sidecar's keeper.
+// The Sidecar's keeper of team sessions.
 func (self *Sidecar) teamAgents() (*teamAgents, error) {
 	return sidecarComputeComponent[teamAgents](self, teamAgentsName)
 }
@@ -143,7 +143,7 @@ func (self *Sidecar) tellTeamAgents() {
 	}
 }
 
-// Wakes the keeper, where it isn't woken already.
+// Wakes the keeper's loop without waiting for it.
 func (self *teamAgents) tell() {
 	select {
 	case self.wake <- struct{}{}:
@@ -173,7 +173,7 @@ func (self *teamAgents) end() {
 	self.workers.Wait()
 }
 
-// Makes a pass at each wake and as each wait ends, while the Sidecar may work.
+// Makes a pass whenever it is woken or something is due, while work isn't paused.
 func (self *teamAgents) run() {
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
@@ -370,7 +370,7 @@ func (self *teamAgents) drop(key teamAgentLinkKey, link *teamAgentLink) {
 	link.endWithLock()
 }
 
-// Closes the link to a teammate's device, where one is open.
+// Closes the link to a teammate's session and stops its idle timer. The caller holds the lock.
 func (self *teamAgentLink) endWithLock() {
 	if self.idle != nil {
 		self.idle()
@@ -401,7 +401,7 @@ type teamAgentTask struct {
 
 const teamAgentUsedVersion = 1
 
-// The file of what this device keeps of a teammate's session.
+// The file that keeps what this device used of one teammate's agent.
 func teamAgentUsedName(ref TeamAgentRef) string {
 	return hex.EncodeToString(ref.DeviceId[:]) + "-" + hex.EncodeToString(ref.AgentId[:]) + ".json"
 }
@@ -413,7 +413,8 @@ func (self *teamAgents) used(ref TeamAgentRef) (*teamAgentUsed, error) {
 	return self.usedWithLock(ref)
 }
 
-// What this device keeps of a teammate's session, empty for one that has no file yet.
+// What this device keeps of its use of a teammate's agent, such as the tasks given, empty where nothing was saved. The caller
+// holds the lock.
 func (self *teamAgents) usedWithLock(ref TeamAgentRef) (*teamAgentUsed, error) {
 	used := &teamAgentUsed{Version: teamAgentUsedVersion, Ref: ref, Tasks: map[string]teamAgentTask{}}
 	store, err := self.store()
@@ -552,12 +553,12 @@ func teamAgentGrantWaits(inbox *ApprovalInbox, request *StoredApprovalRequest, h
 	return held || teamAgentGrantLands(inbox, status, request.Action.Action.GetExpiresMillis(), now), nil
 }
 
-// How long the next try waits after count of them: twice as long each time, up to a bound.
+// How long to wait after a number of failed tries, doubling each time up to a limit.
 func teamAgentTryWaitOf(count int) time.Duration {
 	return min(teamAgentTryWait<<min(count-1, 10), teamAgentTryWaitMax)
 }
 
-// How often the approval's request was presented, nil for one that wasn't yet.
+// How the tries for an approval stand, or nil.
 func (self *teamAgents) tryOf(approvalId Id) *teamAgentTry {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

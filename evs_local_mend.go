@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A journal beside a bare repository that was made again (standWithSlot). The commits it names, their pins and the
 // local ref went with the old one, and the replays bring back only what evs holds. Its mark, EvsJournalRef.Remade,

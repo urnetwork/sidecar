@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -147,7 +148,8 @@ type RemoteHarnessTarget struct {
 	EnclaveId   Id
 	Incarnation uint64
 	// Opened by a person's permission for one control connection (harnessLinkPermit): the link serves that connection's
-	// views alone, and neither the files of its session nor a place for an agent's child is there for any other caller.
+	// views alone, and the files of another device's session are there for no other caller. This computer's own agents may
+	// place steps of their plans where the person has a session open by it, while the permission lasts (attachRemoteHost).
 	personOnly bool
 }
 
@@ -172,9 +174,9 @@ type remoteHarnessComponent struct {
 	askTurn chan struct{}
 }
 
-// Why no link to another device was opened, as an id a page has words for: a RemoteHarnessDeniedBy id where a setting of
-// the network keeps the member's devices apart, or HarnessLinkUnlockPrefix with the reason a computer's unlock was not
-// given.
+// Why no link to another device was opened, or no login as root in an enclave, as an id a page has words for: a
+// RemoteHarnessDeniedBy id where a setting of the network keeps the member's devices apart, or HarnessLinkUnlockPrefix
+// with the reason a computer's unlock was not given.
 type HarnessLinkRefusal struct {
 	Reason string
 }
@@ -182,8 +184,9 @@ type HarnessLinkRefusal struct {
 // Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
 const HarnessLinkUnlockPrefix = "unlock_"
 
-// The reasons of an unlock that a link itself finds: this computer has none to ask with, what the person was asked for
-// changed while they were asked, and a network on this computer has lost its keys, for which a listing is refused too.
+// The reasons of an unlock that a link itself finds, or a login as root in an enclave: this computer has none to ask
+// with, what the person was asked for changed while they were asked, and a network on this computer has lost its keys,
+// for which a listing is refused too.
 const (
 	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
 	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
@@ -373,12 +376,10 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 }
 
 // Internal calls, an agent's tools among them, use the current signed
-// enrollment of an app's member replica. ur daemon has none: they have the
-// member's agents' enclaves alone there, and only the person's control session
-// lists the devices too (harness_remote_daemon.go). A lock that other work
-// holds for a moment says nothing of the list, and is waited for.
+// enrollment (internalHarnessScope). A lock that other work holds for a moment
+// says nothing of the list, and is waited for.
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	ctx, capture := self.remoteHarnessListScope(ctx)
+	capture, selected := self.internalHarnessScope(selected)
 	for {
 		list, targets, host, err := self.remoteHarnessListFor(ctx, capture, selected, Id{})
 		var busy *memberTeamScopeBusy
@@ -386,6 +387,20 @@ func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*R
 			return list, targets, host, err
 		}
 	}
+}
+
+// Selects the member's own agents' enclaves: no device is read, named or probed.
+const remoteHarnessEnclavesAlone = "enclaves"
+
+// The scope an internal call, which is no control session of the person's, reads the member's harnesses over, and what
+// it selects. An app has its member replica's, for all of them. A computer that runs ur has none: such a call finds the
+// member's own agents' enclaves there and works in them as an app's does (owner decision 1682), and a device by its name
+// is refused, since nobody unlocked the computer for it. All of them are then the enclaves alone.
+func (self *Sidecar) internalHarnessScope(selected string) (memberTeamScopeCapture, string) {
+	if self.registeredMemberReplica() != nil || strings.HasPrefix(selected, "device:") {
+		return self.CaptureMemberTeamScope, selected
+	}
+	return self.captureEnclaveCommandScope, cmp.Or(selected, remoteHarnessEnclavesAlone)
 }
 
 // The list for the member an app's account names, or for whoever is enrolled
@@ -477,8 +492,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
 	var rows []*RemoteHarnessView
-	enclavesOnly, _ := ctx.Value(remoteHarnessEnclavesOnly{}).(bool)
-	if !enclavesOnly {
+	if selected != remoteHarnessEnclavesAlone {
 		if rows, err = self.remoteHarnessViews(ctx, capture, member); err != nil {
 			return nil, nil, nil, err
 		}
@@ -489,12 +503,12 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	}
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}, member: member}
-	if enclavesOnly {
-		list.NotBuilt = append(list.NotBuilt, "devices")
-	}
 	if acl, err := state.Acl(); err == nil {
 		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
+	}
+	if selected == remoteHarnessEnclavesAlone {
+		list.NotBuilt = append(list.NotBuilt, "devices")
 	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
@@ -569,7 +583,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
 	} else {
 		for _, row := range list.Harnesses {
-			if selected != "" && selected != row.Id {
+			if selected != "" && selected != remoteHarnessEnclavesAlone && selected != row.Id {
 				continue
 			}
 			target := targets[row.Id]
@@ -703,42 +717,19 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
-// The member's scope for one request of this device's person for their agents'
-// enclave. The device's own work may hold what the capture reads for a moment,
-// as following a new repo does. That says nothing of the host that was asked
-// for, so it is waited out, but not for ever.
-func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+// The member's scope for one request of this device's person, as capture gives
+// it within Ssh.ScopeBusyTimeout. The device's own work may hold what the
+// capture reads for a moment, as following a new repo does. That says nothing
+// of the host that was asked for, so it is waited out, but not for ever.
+func (self *Sidecar) memberScopeWithin(ctx context.Context, capture memberTeamScopeCapture, memberId Id) (*MemberTeamScope, error) {
 	settings := DefaultSshSettings()
 	if held := self.settings; held != nil && held.Ssh != nil {
 		settings = held.Ssh
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.captureSettledEnclaveMemberTeamScope(ctx, memberId)
+	return capture(ctx, memberId)
 }
-
-// The form of the member's scope behind the harness named name: the one an
-// agents' enclave is reached under, else the one of an app's member replica.
-// ur daemon has none, and opens another device by its person's permission alone
-// (harness_device_link.go).
-func (self *Sidecar) remoteHarnessScope(name string) memberTeamScopeCapture {
-	if strings.HasPrefix(name, "enclave:") {
-		return self.captureEnclaveMemberTeamScope
-	}
-	return self.CaptureMemberTeamScope
-}
-
-// The form of the member's scope behind a list for no one target, and ctx for that list: without a member replica it has
-// the member's agents' enclaves alone.
-func (self *Sidecar) remoteHarnessListScope(ctx context.Context) (context.Context, memberTeamScopeCapture) {
-	if self.MemberReplica() != nil {
-		return ctx, self.CaptureMemberTeamScope
-	}
-	return context.WithValue(ctx, remoteHarnessEnclavesOnly{}, true), self.captureEnclaveMemberTeamScope
-}
-
-// The mark of a ctx whose list names no other device of the member's.
-type remoteHarnessEnclavesOnly struct{}
 
 // Serialize checks on one live target. Its scope uses a nonblocking
 // snapshot. Concurrent watcher and request checks must not invalidate

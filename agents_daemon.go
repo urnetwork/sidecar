@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // ur daemon's agents methods (DESIGN-COMPUTE §15.1's ur agents rows, §15.3's Agents() in remote mode, §20.7's person in
 // a thread, §20.8; SKILL-M11-08): what ur agents ls, send, broadcast, inbox, reply and revoke call, and a remote-mode app's

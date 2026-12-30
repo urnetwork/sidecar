@@ -100,12 +100,6 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDirectoryCommandMethods)
 }
 
-// Whether ur's stdout is a terminal, where prose prints after the taint; a test replaces it.
-var urDirectoryStdoutIsTerminal = func(cli *urCli) bool {
-	file, ok := cli.stdout.(*os.File)
-	return ok && isTerminal(file)
-}
-
 // What a method of this file acts on: the call's Sidecar's directory, or the refusal of a network without one.
 func urDirectoryClientOf(call *sidecar.DaemonCall) (*sidecar.DirectoryClient, error) {
 	if call.Sidecar == nil {
@@ -795,7 +789,7 @@ func printUrDirectoryItem(cli *urCli, item *sidecar.DaemonDirectoryListItem, pro
 
 // ls: stubs on a non-terminal; on a terminal the daemon taints this ur's ancestor runs before answering prose.
 func runUrDirectoryLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params, err := urDirectoryLsParams(options, urDirectoryStdoutIsTerminal(cli))
+	params, err := urDirectoryLsParams(options, cli.stdoutIsTerminal())
 	if err != nil {
 		return err
 	}
@@ -834,7 +828,7 @@ func runUrDirectoryShow(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	params, err := urDirectoryLsParams(docopt.Opts{"--network": urDirectoryNetwork(options)}, urDirectoryStdoutIsTerminal(cli))
+	params, err := urDirectoryLsParams(docopt.Opts{"--network": urDirectoryNetwork(options)}, cli.stdoutIsTerminal())
 	if err != nil {
 		return err
 	}
@@ -1143,7 +1137,7 @@ func urDirectoryRequestsParamsOf(options docopt.Opts, terminal bool) (*urDirecto
 
 // requests: this device's own and the ones it decides, prose on a terminal only.
 func runUrDirectoryRequests(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params, err := urDirectoryRequestsParamsOf(options, urDirectoryStdoutIsTerminal(cli))
+	params, err := urDirectoryRequestsParamsOf(options, cli.stdoutIsTerminal())
 	if err != nil {
 		return err
 	}

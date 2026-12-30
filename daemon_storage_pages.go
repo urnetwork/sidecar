@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's handlers of daemon_storage_pages_wire.go's methods. What a page says is read, and what a person does on one is a
 // Confirm method's: Confirm lets only a confirmed control call here, and the act checks it again (D-CORE-13). An agent's shell
@@ -44,7 +44,7 @@ func daemonStorageCopiesParams(call *DaemonCall) (*DaemonStorageCopiesActParams,
 	if err := decodeDaemonStorageParams(call, params); err != nil {
 		return nil, err
 	}
-	known := []string{StorageCopiesActAdd, StorageCopiesActRemove, StorageCopiesActTakeOver, StorageCopiesActDelete}
+	known := []string{StorageCopiesActAdd, StorageCopiesActRemove, StorageCopiesActTakeOver, StorageCopiesActDelete, StorageCopiesActHolderLost}
 	if params.SidecarId == nil || !slices.Contains(known, params.Act) {
 		return nil, errDaemonStorageParams
 	}
@@ -189,5 +189,5 @@ func (self *Sidecar) storagePagesOpen() bool {
 		return true
 	}
 	record, err := self.storageCopiesRecord()
-	return err == nil && record.Drive != nil && record.Drive.Stage != storageDriveDone && record.Drive.Stage != storageDriveWaits
+	return err == nil && record.Drive != nil && !record.Drive.through() && record.Drive.Stage != storageDriveWaits
 }

@@ -119,7 +119,7 @@ func (self *migrateEpochWorld) requireMoved(when string, migration *sidecar.Side
 // Versions that name their older paths wait for no copy, and one that runs only after the move changes nothing.
 func TestStorageMigrateWaitsForThePathEpochsCopy(t *testing.T) {
 	world := newMigrateEpochWorld(t, true)
-	migration, err := world.engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err := world.engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	for _, when := range []string{"the first run", "the second run"} {
 		if !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT) || migration == nil || migration.State != sidecar.SidecarMigrationPaused {
 			t.Fatalf("%s: %+v, %v", when, migration, err)
@@ -137,7 +137,7 @@ func TestStorageMigrateWaitsForThePathEpochsCopy(t *testing.T) {
 	world.requireMoved("after the copy", migration, err)
 
 	named := newMigrateEpochWorld(t, false)
-	migration, err = named.engine.Start(named.ctx, named.migrationId, named.holderId, sidecar.SidecarActConfirmed)
+	migration, err = named.engine.Start(named.ctx, named.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	named.requireMoved("with its older paths named", migration, err)
 	if result := named.copyAtDestination(0); !result.SourcesDropped {
 		t.Fatalf("the copy after the move: %+v", result)
@@ -167,7 +167,7 @@ func TestStorageMigrateTakesAPushMadeWhileTheDestinationCopies(t *testing.T) {
 		}
 		return recorder.Result(), nil
 	}
-	migration, err := world.engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err := world.engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	if waits != 2 {
 		t.Errorf("%d waits: %v", waits, err)
 	}

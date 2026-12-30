@@ -486,19 +486,19 @@ func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 // of what each device listens on and the settings stay behind it; a repo that stayed in it is named, with the command that
 // goes on with it: ur storage join, where the join is what left it, since ur storage migrate knows only moves that wait.
 func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
-	networkId, sidecarId, holderId, repoId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	sidecarId, holderId, repoId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	migration := func(state sidecar.SidecarMigrationState, source *sidecar.Id, step sidecar.SidecarMigrationStep) *sidecar.DaemonStorageMigration {
 		return &sidecar.DaemonStorageMigration{MigrationId: sidecar.NewId(), State: string(state), Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: source},
 			Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Step: string(step)}}}
 	}
-	// each case's daemon hosts it, and asks it whether an agent calls
-	hosted := newTestUrHosted(t)(networkId)
 	skipped := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepSkipped)
 	freed := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
 	came := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
 	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_CONFIG} {
 		came.Repos = append(came.Repos, &sidecar.DaemonStorageMigrationRepo{RepoId: sidecar.NewId(), Kind: kind.String(), Step: string(sidecar.SidecarMigrationStepSkipped)})
 	}
+	// each case's daemon hosts its network, and asks it whether an agent calls
+	hosted := newTestUrHosted(t)
 	for _, c := range []struct {
 		name   string
 		listed []*sidecar.DaemonStorageMigration
@@ -520,7 +520,7 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		{name: "skipped, then moved", listed: []*sidecar.DaemonStorageMigration{skipped, freed}, lines: []string{"y"}, purged: true},
 		{name: "the holder's own", listed: []*sidecar.DaemonStorageMigration{migration(sidecar.SidecarMigrationPending, &holderId, "")}, lines: []string{"y"}, purged: true},
 	} {
-		runner := &testUnitRunner{}
+		networkId, runner := sidecar.NewId(), &testUnitRunner{}
 		target := &testStoreUrDaemonTarget{
 			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
 			networks:                  []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId, State: "running"}},
@@ -530,7 +530,7 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 			lists:  [][]*sidecar.DaemonStorageMigration{c.listed},
 			join:   c.join,
 		})
-		if err := daemon.daemon.AddSidecar(networkId, hosted); err != nil {
+		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 			t.Fatal(err)
 		}
 		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
@@ -588,9 +588,7 @@ func (self *testReviewedStoreUrDaemonTarget) logout(ctx context.Context, network
 // --purge names what each sign-out loses beside the stores before it asks, signs out by that review, and stops where the
 // review fails.
 func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
-	networkId, notes := sidecar.NewId(), sidecar.NewId()
-	// each case's daemon hosts it, and asks it whether an agent calls
-	hosted := newTestUrHosted(t)(networkId)
+	notes, hosted := sidecar.NewId(), newTestUrHosted(t)
 	review := &sidecar.SidecarLogoutReview{
 		OnlyCopies: []sidecar.SidecarLogoutRepo{{RepoId: notes, Kind: protocol.RepoKind_REPO_KIND_GENERAL}}, Queued: 2, ReviewSha256: "as shown",
 	}
@@ -605,7 +603,7 @@ func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
 		{name: "a no", answer: "n"},
 		{name: "a review that fails", failure: errors.New("the migrations cannot be read"), told: "the migrations cannot be read"},
 	} {
-		runner := &testUnitRunner{}
+		networkId, runner := sidecar.NewId(), &testUnitRunner{}
 		target := &testReviewedStoreUrDaemonTarget{
 			testStoreUrDaemonTarget: testStoreUrDaemonTarget{
 				testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
@@ -623,7 +621,7 @@ func TestUrUninstallDaemonPurgeReviewsEachSignOut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := daemon.AddSidecar(networkId, hosted); err != nil {
+			if err := daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 				t.Fatal(err)
 			}
 		})

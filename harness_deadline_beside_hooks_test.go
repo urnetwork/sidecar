@@ -86,13 +86,6 @@ func testLaterItemsPlan(t *testing.T, done bool, items ...testLaterItem) [3]stri
 	return [3]string{"plan-" + state, AgentToolWorkPlan, string(plan)}
 }
 
-// Declares a run's tools in one system message, however many bytes agent_launch makes them.
-func testWholeHeadSettings() *HarnessSettings {
-	settings := DefaultHarnessSettings()
-	settings.SystemToolByteCount = 0
-	return settings
-}
-
 // A run whose first pass fixes the login, and the scripts of its items' children.
 func newTestLaterItemsRun(t *testing.T, items ...testLaterItem) (*testGateRun, *testLaterItemsRouter) {
 	t.Helper()

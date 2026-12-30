@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 package sidecar
 
@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -123,8 +124,10 @@ func TestCloudAwsConsoleOutputBounded(t *testing.T) {
 }
 
 func TestCloudAwsQueryRefusals(t *testing.T) {
-	status := http.StatusForbidden
+	testStandInsOnly(t)
+	status, sent := http.StatusForbidden, atomic.Int32{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		sent.Add(1)
 		writer.WriteHeader(status)
 		io.WriteString(writer, `<?xml version="1.0" encoding="UTF-8"?><Response><Errors><Error><Code>UnauthorizedOperation</Code>`+
 			`<Message>You are not authorized to perform this operation.</Message></Error></Errors>`+
@@ -152,6 +155,7 @@ func TestCloudAwsQueryRefusals(t *testing.T) {
 	}
 
 	// refused before anything is sent
+	before := sent.Load()
 	expired := cloudAwsTestCredentials()
 	expired.expiration = cloudAwsTestSuiteTime
 	if err := query(expired, "i-0123456789abcdef0"); !errors.Is(err, errCloudAwsSign) {
@@ -162,9 +166,14 @@ func TestCloudAwsQueryRefusals(t *testing.T) {
 			t.Errorf("instance %q: %v", instanceId, err)
 		}
 	}
-	if _, err := cloudAwsQuery(context.Background(), server.Client(), settings, cloudAwsTestCredentials(), "sts",
-		"us-east-2", "GetCallerIdentity", nil, cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
-		t.Errorf("a service the adapter does not call: %v", err)
+	for _, call := range [][2]string{{"s3", "ListBuckets"}, {"sts", "GetCallerIdentity"}, {cloudAwsServiceIam, "ListUsers"}, {cloudAwsServiceRolesAnywhere, "ListProfiles"}} {
+		if _, err := cloudAwsQuery(context.Background(), server.Client(), settings, cloudAwsTestCredentials(), call[0],
+			"us-east-2", call[1], nil, cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
+			t.Errorf("%s, which the adapter does not call: %v", strings.Join(call[:], " "), err)
+		}
+	}
+	if after := sent.Load(); after != before {
+		t.Errorf("%d refused calls were sent", after-before)
 	}
 }
 
@@ -182,6 +191,7 @@ func (self cloudAwsTestNoTransport) RoundTrip(request *http.Request) (*http.Resp
 // them, and no network.
 func newCloudAwsTestAdapter(t *testing.T, now *time.Time, change func(settings *CloudSettings)) (*cloudAwsAdapter, error) {
 	t.Helper()
+	testStandInsOnly(t)
 	settings := DefaultCloudSettings()
 	settings.Aws.TemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
 	if change != nil {
@@ -385,5 +395,17 @@ func TestCloudAwsVmStates(t *testing.T) {
 		if got := cloudAwsVmState(state); got != want {
 			t.Errorf("%q: %q, want %q", state, got, want)
 		}
+	}
+}
+
+// The AWS wizard's requests follow no redirect, as http_redirect_test.go says of the others.
+func TestCloudAwsWizardFollowsNoRedirect(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	aws, err := newCloudAwsTestAdapter(t, &now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aws.client.CheckRedirect == nil || aws.client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Error("the AWS wizard follows a redirect")
 	}
 }

@@ -412,6 +412,9 @@ func FsKeysScheduleMailboxRenewal(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !world.OpensMailboxDeposit(a, 2, second) || !world.OpensMailboxDeposit(a, 1, first) {
 		t.Errorf("a does not open the deposits")
 	}
+	if world.WrapRecipients(2)[b.SidecarId()] {
+		t.Errorf("generation 2 was wrapped to b's lapsed ReaderKey")
+	}
 	world.BackOnline(b)
 	if key, err := b.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("b's newest generation once back: %v", err)
@@ -473,6 +476,9 @@ func FsKeysScheduleMailboxReadersOffline(t FsKeysT, newWorld FsKeysNewWorld) {
 	deposit := world.MailboxDeposit(receiver, 2)
 	if !world.OpensMailboxDeposit(a, 2, deposit) {
 		t.Errorf("a does not open the deposit after the renewal")
+	}
+	if world.WrapRecipients(2)[b.SidecarId()] {
+		t.Errorf("generation 2 was wrapped to b's lapsed ReaderKey")
 	}
 	world.BackOnline(b)
 	if !world.OpensMailboxDeposit(b, 2, deposit) {

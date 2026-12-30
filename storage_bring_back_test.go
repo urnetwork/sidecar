@@ -142,6 +142,10 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	self.t.Helper()
 	self.own.createRepo("own notes")
 	self.ownIsland(self.own)
+	// it recorded its log's genesis when it joined, by which it tells its own export from another log's
+	if err := self.sidecar.TrustFirstUse(storageJoinTestGenesis(self.own)); err != nil {
+		self.t.Fatal(err)
+	}
 	service := self.component.Service()
 	if service == nil {
 		self.t.Fatal("the phone's island is not open")
@@ -158,12 +162,10 @@ func (self *storageBackTestPhone) ownExport() *storageRestoreTestLoss {
 	if err := service.ConfigSequencer().WriteRun(self.t.Context(), self.networkId, run); err != nil {
 		self.t.Fatal(err)
 	}
-	// what the device kept of this log as it enrolled, by which it knows the export for its own
-	if err := self.sidecar.TrustFirstUse(storageJoinTestGenesis(self.own)); err != nil {
-		self.t.Fatal(err)
-	}
 	own := &storageRestoreTestLoss{net: self.own}
 	own.export = own.exportOf(self.t, service, self.t.TempDir())
+	// the store learned its log with the run, and its follower stands on that log again
+	self.ownIsland(self.own)
 	return own
 }
 

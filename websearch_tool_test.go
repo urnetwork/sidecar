@@ -458,8 +458,8 @@ func TestWebSearchToolLimits(t *testing.T) {
 	}
 }
 
-// With no search line, or no ticket, the tool is offered to no agent: a tool set leaves it out whether the agent named
-// it or took the profile's whole set; and a call that comes anyway answers search_off, nothing searched.
+// With no search line the tool is offered to no agent: a tool set leaves it out whether the agent named it or took the
+// profile's whole set; and a call that comes anyway answers search_off, nothing searched.
 func TestWebSearchToolAbsentWithoutSearchLine(t *testing.T) {
 	world := newTestWebSearchToolWorld(t)
 	world.policy.offered = false

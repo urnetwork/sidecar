@@ -138,7 +138,7 @@ type ComputePriceList struct {
 	// The most a web search costs whichever engine answers it, in nano-USD; 0 where the catalog version lists no search.
 	SearchNanoUsd int64 `json:"search_nano_usd"`
 	// Each engine's price of a search, the default engine first; empty with SearchNanoUsd 0.
-	Searches []*ComputePriceListSearch `json:"searches,omitempty"`
+	Searches []*ComputePriceListSearch `json:"searches"`
 	// The least private pill of the search engines (DESIGN-COMPUTE §59), each one's own in Searches; and the page's words and companies for the public answer beside
 	// the list; empty and nil where the signed policy has no page.
 	SearchTier   sidecar.ModelTier                `json:"search_tier,omitempty"`
@@ -330,6 +330,7 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		return nil, err
 	}
 	list := &ComputePriceList{LocalModel: local,
+		Searches:          []*ComputePriceListSearch{},
 		CatalogVersion:    args.Catalog.GetVersion(),
 		PublishedTimeMs:   args.Catalog.GetPublishedMs(),
 		MarkupNumerator:   ledger.MarkupNumerator,

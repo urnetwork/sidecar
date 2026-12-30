@@ -664,6 +664,8 @@ type StorageMigrationEngineArgs struct {
 	GitPath    string
 	// The merges' limits, nil for DefaultStorageMergeSettings (storage_migrate_merge.go's incomplete row).
 	MergeSettings *StorageMergeSettings
+	// What a short wait for a step under way is timed on; nil is real time.
+	Waits Clock
 }
 
 // The migration engine. See the file header.
@@ -2059,6 +2061,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			}
 			copyStarted = began
 		}
+		if repo.Error == StorageRepoDamagedWords {
+			repo.Error = ""
+		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
 		if errors.Is(err, errStorageMigrateReviewWait) {
@@ -2071,6 +2076,10 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			var reopened *storageMigrateReopenError
 			if errors.As(err, &clash) || errors.As(err, &reopened) || ctx.Err() != nil {
 				return err
+			}
+			if errors.Is(err, ErrStorageDamaged) {
+				// the repo's row says which one it is: the move's error has its id alone, since a log may show that
+				repo.Error = StorageRepoDamagedWords
 			}
 			err = fmt.Errorf("repo %s, toward %s: %w", repo.RepoId, next, err)
 			if roomErr := self.homeRoom(err); roomErr != nil {

@@ -24,7 +24,7 @@ func (self *testCloudEnclaveDaemonWorld) releaseImage() *ComputePolicyProfile {
 	own := self.verify.profile
 	newer := *own
 	copy(self.verify.tdx.body.rtmrs[3][:], bytes.Repeat([]byte{0x47}, len(self.verify.tdx.body.rtmrs[3])))
-	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.4.1", strings.Repeat("ab", 32)
+	newer.Id, newer.GuestVersion, newer.PayloadRootSha256 = own.Id+"-newer", "2027.9.9", strings.Repeat("ab", 32)
 	newer.Rtmr3 = hex.EncodeToString(self.verify.tdx.body.rtmrs[3][:])
 	self.verify.provider.Profiles = []*ComputePolicyProfile{&newer, own}
 	return &newer
@@ -176,16 +176,14 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	wizard.args.Adapters[CloudGcp] = world.adapter
 	unpin := testPinShielded(world.verify.provider, newest)
 	world.onMachine(t, stackId, "n2d-standard-2")
-	release := world.provider.args.Release
-	world.provider.args.Release = nil
+	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "could not check the enclave's image") {
+		t.Fatalf("an SEV-SNP machine that the release doesn't measure was updated: %v", err)
+	}
+	readAgain := testReadNoRelease(world.provider)
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
 	}
-	// and with one, whose release lists no measurement for that machine
-	world.provider.args.Release = release
-	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "against its signed release") {
-		t.Fatalf("an SEV-SNP machine was updated that the release lists nothing for: %v", err)
-	}
+	readAgain()
 	unpin()
 	world.onMachine(t, stackId, first.MachineType)
 	world.runsAs(t, first, 2)

@@ -421,7 +421,8 @@ type EvsWritePlan struct {
 	LimitedUse bool
 	// The agent the push is made for (EvsPlanArgs.AgentId), nil for none.
 	AgentId *Id
-	// The changes' token paths, in the head's current epoch, and manifest_p of that epoch, which seals a delta's rows.
+	// The changes' token paths, in the head's current epoch, and manifest_g of the push's generation, which seals a delta's
+	// rows: never the epoch's, which a device removed since the epoch began holds.
 	pathKey *EvsPathKey
 	nameKey *EvsManifestKey
 	// every epoch's keys, as the read reached them
@@ -874,7 +875,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 				if plan.pathKey, err = result.keys.path(ctx, plan.PathEpoch); err != nil {
 					return err
 				}
-				if plan.nameKey, err = result.keys.manifest(ctx, plan.PathEpoch); err != nil {
+				if plan.nameKey, err = result.keys.manifest(ctx, plan.Generation); err != nil {
 					return err
 				}
 			} else if !evsSamePathEpoch(head.GetPathEpoch(), plan.Head.GetPathEpoch()) {
@@ -1748,11 +1749,7 @@ func (self *EvsWritePlan) tokenizeIn(ctx context.Context, epoch uint64) error {
 	if err != nil {
 		return err
 	}
-	nameKey, err := self.keys.manifest(ctx, epoch)
-	if err != nil {
-		return err
-	}
-	self.PathEpoch, self.pathKey, self.nameKey = epoch, pathKey, nameKey
+	self.PathEpoch, self.pathKey = epoch, pathKey
 	for _, planned := range self.Paths {
 		if planned.TokenPath, err = self.tokenPathIn(ctx, planned.names, epoch); err != nil {
 			return err
@@ -2096,7 +2093,7 @@ func (self *EvsRepo) planGitUpdateOnce(ctx context.Context, args *EvsGitPlanArgs
 			if plan.pathKey, err = result.keys.path(ctx, plan.PathEpoch); err != nil {
 				return err
 			}
-			if plan.nameKey, err = result.keys.manifest(ctx, plan.PathEpoch); err != nil {
+			if plan.nameKey, err = result.keys.manifest(ctx, plan.Generation); err != nil {
 				return err
 			}
 		} else if result.head.Version != plan.BaseVersion {

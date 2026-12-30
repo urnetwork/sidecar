@@ -55,11 +55,13 @@ type attachedCard struct {
 	SwitchTo     string          `json:"switch_to,omitempty"`
 	// What the run request or the run waits on that nobody here can end: the session's own next turn, its device's
 	// return, or the person at that device.
-	Waits       string `json:"waits,omitempty"`
-	opening     *AgentMessageRead
-	hostId      Id
-	relayed     bool
-	started     bool
+	Waits   string `json:"waits,omitempty"`
+	opening *AgentMessageRead
+	hostId  Id
+	relayed bool
+	started bool
+	// queued for a harness that can start another session
+	canStart    bool
 	withdrawing bool
 	stopId      AgentMessageId
 	receipt     AgentMessageId
@@ -239,7 +241,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			if card.started {
 				return nil, errAttachedStale
 			}
-			card.Position, card.Project = run.Place, run.Label
+			card.Position, card.Project, card.canStart = run.Place, run.Label, run.CanStart
 			card.Reason, card.ReasonId = run.Reason, ""
 			if card.Reason == "" {
 				card.Reason, card.ReasonId = "starts when that session next finishes a turn", attachedReasonSessionTurn
@@ -316,8 +318,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			return nil, errAttachedStale
 		}
 	}
-	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() &&
-		card.Reason != harnessQueuedNoStart {
+	// a harness that can't start another session leaves the run nothing to switch to
+	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() && card.canStart {
 		card.SwitchTo = "new_session"
 		if msg.Run.WhenBusy == "new_session" {
 			card.SwitchTo = "queue"

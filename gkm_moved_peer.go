@@ -237,26 +237,21 @@ type gkmPinnedFormReader interface {
 	Group(ctx context.Context, repoId Id, groupId Id) (*protocol.GkmGroupReply, error)
 }
 
-// readServiceForm for a caller to whom a repo that gkm has no placement of is one with no group: nil for both.
+// Reads a single current or pinned form. Only old in-memory adapters which lack that method
+// may use Forms. A failed lookup, an empty success or a mismatched identity never falls back.
+//
+// Nil with no error where gkm answers 404, as for a repo without a group. placedServiceForm passes that answer on.
 func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
-	signed, err := self.readServiceForm(ctx, repoId, groupId)
+	signed, err := self.placedServiceForm(ctx, repoId, groupId)
 	if IsGkmStatus(err, http.StatusNotFound) {
 		return nil, nil
 	}
 	return signed, err
 }
 
-// The repo's newest form for a caller that tells a repo with no group, nil, from one that gkm has no placement of, its
-// 404. gkm keeps that answer for some seconds after the creator's PUT placed the repo (§11.8's resolve row), so nobody
-// may take it to say that nothing was ever sealed to the repo.
-func (self *GkmGroupClient) newestServiceForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
-	return self.readServiceForm(ctx, repoId, Id{})
-}
-
-// Reads a single current or pinned form. Only old in-memory adapters which lack that method
-// may use Forms. A failed lookup, an empty success or a mismatched identity never falls back. The ordinary read of the
-// newest form passes gkm's 404 on; any other read's is a form that isn't there, nil.
-func (self *GkmGroupClient) readServiceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
+// serviceForm for a caller that tells a repo gkm has not placed, or not yet, whose 404 it gets, from one placed with no
+// form, which is nil with no error.
+func (self *GkmGroupClient) placedServiceForm(ctx context.Context, repoId Id, groupId Id) (*bridge.Signed, error) {
 	var signed *bridge.Signed
 	var err error
 	latest, readsLatest := self.args.Api.(gkmLatestGroupFormReader)
@@ -289,9 +284,6 @@ func (self *GkmGroupClient) readServiceForm(ctx context.Context, repoId Id, grou
 		} else {
 			signed = forms.GetForms()[len(forms.GetForms())-1]
 		}
-	}
-	if IsGkmStatus(err, http.StatusNotFound) {
-		return nil, nil
 	}
 	if err != nil {
 		return nil, err

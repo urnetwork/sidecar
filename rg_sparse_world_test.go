@@ -162,20 +162,31 @@ func TestDaemonRgSparseRefusals(t *testing.T) {
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"docs/a.md", "../outside", ".git/config"}, Fetch: true}); err != nil {
 		t.Fatalf("paths the clone did not leave out: %v", err)
 	}
-	// a size is answered from the promise, and only of what the clone left out
-	sized, err := answer(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go", "docs/a.md", "src/none.go"}, Sizes: true})
-	if err != nil {
-		t.Fatalf("the sizes: %v", err)
+	// a size is answered from the promise in the device's store, and only of what the clone left out
+	oid := gitWorldBlobOid(t, writer, dir, "b\n")
+	sizes := func() {
+		t.Helper()
+		sized, err := answer(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go", "docs/a.md", "src/none.go"}, Sizes: true})
+		if err != nil {
+			t.Fatalf("the sizes: %v", err)
+		}
+		if sizes := sized.(*sidecar.DaemonRgSparseResult).Sizes; len(sizes) != 1 || sizes["src/b.go"] != uint64(len("b\n")) {
+			t.Fatalf("the sizes: %v", sizes)
+		}
 	}
-	if sizes := sized.(*sidecar.DaemonRgSparseResult).Sizes; len(sizes) != 1 || sizes["src/b.go"] != uint64(len("b\n")) {
-		t.Fatalf("the sizes: %v", sizes)
-	}
-	if oid := gitWorldBlobOid(t, writer, dir, "b\n"); gitWorldHolds(repository.Objects(), oid) {
+	if sizes(); gitWorldHolds(repository.Objects(), oid) {
 		t.Fatal("a file nobody asked for was fetched")
 	}
 	// only now, since a full clone brings every file into the store that both worktrees borrow
 	_, _, whole, _ := gitWorldClone(t, world, bundled, "main", "")
 	if err := ask(&sidecar.DaemonRgSparseParams{Dir: whole, Paths: []string{"src/b.go"}, Fetch: true}); err == nil {
 		t.Error("a full clone was taken")
+	}
+	// and as that store holds the file by now, of which the worktree gets its own by a fetch alone
+	if sizes(); repository.Objects().Local(oid) {
+		t.Fatal("a file nobody asked for came into the worktree")
+	}
+	if err := ask(&sidecar.DaemonRgSparseParams{Dir: worktree, Paths: []string{"src/b.go"}, Fetch: true}); err != nil || !repository.Objects().Local(oid) {
+		t.Fatalf("a file that was asked for: %v", err)
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's translation (DESIGN-COMPUTE §8.5; R-GW-3, D-GW-1, D-GW-2; GW-M12-03): every front maps its API onto one
 // InferRequest (§6.4), so the gateway is a second front on the router, never a second router. A request passes two
@@ -697,6 +697,9 @@ type gatewayResponsesRenderer struct{}
 
 // Registers the Responses front's session renderer.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	RegisterSessionRenderer(gatewayResponsesRenderer{})
 }
 

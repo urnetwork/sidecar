@@ -1,4 +1,4 @@
-//go:build !(linux && arm64)
+//go:build !(linux && (arm64 || amd64))
 
 package computer
 
@@ -9,7 +9,7 @@ import (
 )
 
 func supported() error {
-	return fmt.Errorf("%w: it takes Linux on arm64, and this is %s on %s", ErrUnsupported, runtime.GOOS, runtime.GOARCH)
+	return fmt.Errorf("%w: it takes Linux on arm64 or amd64, and this is %s on %s", ErrUnsupported, runtime.GOOS, runtime.GOARCH)
 }
 
 func reserve(*os.File, int64) error {

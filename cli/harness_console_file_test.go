@@ -64,7 +64,7 @@ func TestUrOpenConsoleChoices(t *testing.T) {
 
 // A literal typed slash command requests a card. It never goes to the model.
 func TestUrOpenConsoleSlash(t *testing.T) {
-	screen := &urHarnessLiveScreen{view: &urHarnessView{agent: &sidecar.HarnessAgentReply{Agent: "agent"}}}
+	screen := &urHarnessLiveScreen{view: &urHarnessView{person: true, agent: &sidecar.HarnessAgentReply{}}}
 	if err := screen.submit(t.Context(), "/open notes from Tuesday"); err != nil || screen.fileCommand != "notes from Tuesday" {
 		t.Fatal("wrong open selection")
 	}

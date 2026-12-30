@@ -324,6 +324,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 		link.drain()
 		return
 	}
+	defer body.close()
 	// From here the owner says only that it is there. Its end ends the operation.
 	go func() {
 		defer cancel()
@@ -335,11 +336,8 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 			reply.close()
 		}
 	}()
-	result, err := func() (any, error) {
-		// what the call brought is gone before its answer, so whoever has the answer finds nothing of it here
-		defer body.close()
-		return self.operate(ctx, call, body.file, reply)
-	}()
+	result, err := self.operate(ctx, call, body.file, reply)
+	body.close()
 	if err == nil && !authorized(ctx) {
 		err = ErrProgramImportChanged
 	}
@@ -347,9 +345,15 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func(ctx context.
 		fail(err)
 		return
 	}
-	if link.sendBody(reply.body) == nil {
-		link.sendJson(programImportFrameAnswer, result)
+	if link.sendBody(reply.body) != nil {
+		return
 	}
+	// nothing of the call stays on the disk once the owner has the answer
+	if reply.close != nil {
+		reply.close()
+		reply.close = nil
+	}
+	link.sendJson(programImportFrameAnswer, result)
 }
 
 // The bytes an operation answers with beside its result.
@@ -363,11 +367,15 @@ type programImportRoomBody struct {
 	file *os.File
 }
 
-// Closes the file and removes it.
+// Closes the file and removes it, once.
 func (self *programImportRoomBody) close() {
+	if self.file == nil {
+		return
+	}
 	name := self.file.Name()
 	self.file.Close()
 	os.Remove(name)
+	self.file = nil
 }
 
 // Reads a call's body whole before the operation starts.

@@ -229,6 +229,9 @@ type EvsStoreManifest struct {
 	Repos         []*EvsStoreManifestRepo `protobuf:"bytes,7,rep,name=repos,proto3" json:"repos,omitempty"`                                      // every repo, by repo_id ascending
 	ObjectsSha256 []byte                  `protobuf:"bytes,8,opt,name=objects_sha256,json=objectsSha256,proto3" json:"objects_sha256,omitempty"` // SHA-256 of the export's object list, which the importer streams and hashes
 	ObjectCount   uint64                  `protobuf:"varint,9,opt,name=object_count,json=objectCount,proto3" json:"object_count,omitempty"`      // the list's lines, one an object
+	LeftOutKeys   []string                `protobuf:"bytes,10,rep,name=left_out_keys,json=leftOutKeys,proto3" json:"left_out_keys,omitempty"`    // the keys of the objects that the store's disk didn't give, by key ascending: they
+	// are in neither the folder nor the list. At most 2,000
+	LeftOutCount  uint64 `protobuf:"varint,11,opt,name=left_out_count,json=leftOutCount,proto3" json:"left_out_count,omitempty"` // how many they were; 0 for an export that has everything
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -322,6 +325,20 @@ func (x *EvsStoreManifest) GetObjectsSha256() []byte {
 func (x *EvsStoreManifest) GetObjectCount() uint64 {
 	if x != nil {
 		return x.ObjectCount
+	}
+	return 0
+}
+
+func (x *EvsStoreManifest) GetLeftOutKeys() []string {
+	if x != nil {
+		return x.LeftOutKeys
+	}
+	return nil
+}
+
+func (x *EvsStoreManifest) GetLeftOutCount() uint64 {
+	if x != nil {
+		return x.LeftOutCount
 	}
 	return 0
 }
@@ -725,7 +742,7 @@ var File_protocol_storage_proto protoreflect.FileDescriptor
 
 const file_protocol_storage_proto_rawDesc = "" +
 	"\n" +
-	"\x16protocol/storage.proto\x12\x11urnetwork.sidecar\x1a\x12protocol/acl.proto\x1a\x1aprotocol/bridge/auth.proto\"\xdd\x02\n" +
+	"\x16protocol/storage.proto\x12\x11urnetwork.sidecar\x1a\x12protocol/acl.proto\x1a\x1aprotocol/bridge/auth.proto\"\xa7\x03\n" +
 	"\x10EvsStoreManifest\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\rR\x06format\x12\x1d\n" +
 	"\n" +
@@ -736,7 +753,10 @@ const file_protocol_storage_proto_rawDesc = "" +
 	"\x03tip\x18\x06 \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\x03tip\x12=\n" +
 	"\x05repos\x18\a \x03(\v2'.urnetwork.sidecar.EvsStoreManifestRepoR\x05repos\x12%\n" +
 	"\x0eobjects_sha256\x18\b \x01(\fR\robjectsSha256\x12!\n" +
-	"\fobject_count\x18\t \x01(\x04R\vobjectCount\"\x9c\x01\n" +
+	"\fobject_count\x18\t \x01(\x04R\vobjectCount\x12\"\n" +
+	"\rleft_out_keys\x18\n" +
+	" \x03(\tR\vleftOutKeys\x12$\n" +
+	"\x0eleft_out_count\x18\v \x01(\x04R\fleftOutCount\"\x9c\x01\n" +
 	"\x14EvsStoreManifestRepo\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.urnetwork.sidecar.RepoKindR\x04kind\x12:\n" +

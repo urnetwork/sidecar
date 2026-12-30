@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's two methods for the one list of what the person approved that lasts (standing_approvals_list.go), for ur
 // and the desktop apps. Both are the person's alone: a process under a harness is refused, since the list says what the

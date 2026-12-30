@@ -89,6 +89,9 @@ type ProgramFeaturedScan struct {
 	Commit     string `json:"commit"`
 	TreeSha256 string `json:"tree_sha256"`
 	Security   bool   `json:"security"`
+	// The reader who judged the findings of the release's own scanner, and their digest (ProgramFeaturedScanResult).
+	By             string `json:"by,omitempty"`
+	FindingsSha256 string `json:"findings_sha256,omitempty"`
 }
 
 // A person's read of the difference between the last release's pin and this one.
@@ -151,6 +154,8 @@ type ProgramFeaturedBuild struct {
 	// featured.json's bytes.
 	Json    []byte
 	Refused []ProgramFeaturedRefusal
+	// What the scanner found in what each candidate turns on, for its reader.
+	Scans []*ProgramFeaturedScanResult
 }
 
 // What a gate asks, for a candidate whose review is missing it.
@@ -226,6 +231,7 @@ func BuildProgramFeaturedRelease(ctx context.Context, args *ProgramFeaturedBuild
 		return nil, fmt.Errorf("%w: a device would refuse it", ErrProgramFeaturedBuild)
 	}
 	build.Json = data
+	build.Scans = builder.scans
 	return build, nil
 }
 
@@ -237,6 +243,8 @@ type programFeaturedBuilder struct {
 	now      time.Time
 	// the last release's pins, by name
 	last map[string]*ProgramFeaturedSkill
+	// the scanner's reports, in the candidates' order
+	scans []*ProgramFeaturedScanResult
 }
 
 // What the report says of candidate at one gate.
@@ -257,7 +265,7 @@ func (self *programFeaturedBuilder) review(ctx context.Context, candidate *Progr
 		IdentityVerified: candidate.Owner.valid(self.now), OfficialVendor: candidate.OfficialVendor,
 		PermissionSha256: candidate.PermissionSha256, NoAccount: len(candidate.Accounts) == 0, Quiet: true,
 		// what is wrong with these is refused below, with its reason
-		ReviewedDiff: true, ReviewedInstructions: true, ReviewedScripts: true, ScannedSkills: true, ScannedMcp: true,
+		ReviewedDiff: true, ReviewedInstructions: true, ReviewedScripts: true,
 	}
 	pin := &entry.Pin
 	pin.Folders = slices.Clone(pin.Folders)
@@ -293,12 +301,15 @@ func (self *programFeaturedBuilder) review(ctx context.Context, candidate *Progr
 	} else {
 		self.reviewTree(candidate, pin, tree, last, refuse)
 	}
+	// what can't be scanned is already refused for why, or is unknown
+	unscanned := tree == nil || !self.reviewScans(candidate, entry, tree, refuse)
 	refusals := []ProgramFeaturedRefusal{}
 	failed := entry.failedGates()
 	for _, gate := range programFeaturedGates {
 		reason, ok := reasons[gate]
-		if !ok && slices.Contains(failed, gate) && !(tree == nil && (gate == ProgramFeaturedGateLicence || gate == ProgramFeaturedGateContent || gate == ProgramFeaturedGateValues)) {
-			// without a tree these three are unknown, not failed
+		if !ok && slices.Contains(failed, gate) && !(tree == nil && (gate == ProgramFeaturedGateLicence || gate == ProgramFeaturedGateContent || gate == ProgramFeaturedGateValues)) &&
+			!(unscanned && gate == ProgramFeaturedGatePinned) {
+			// without a tree these are unknown, not failed
 			reason, ok = programFeaturedGateReasons[gate], true
 		}
 		if ok {
@@ -329,7 +340,7 @@ func (self *programFeaturedBuilder) tree(ctx context.Context, pin *ProgramFeatur
 	return tree, nil
 }
 
-// The gates a tree answers: pinned and its scans, licence, no account and content. It fills in what the entry says of the
+// The gates a tree answers: pinned, licence, no account and content. It fills in what the entry says of the
 // tree.
 func (self *programFeaturedBuilder) reviewTree(candidate *ProgramFeaturedCandidate, pin *ProgramFeaturedSkill, tree importTree, last *ProgramFeaturedSkill, refuse func(gate string, format string, values ...any)) {
 	digest, err := tree.digest()
@@ -338,21 +349,6 @@ func (self *programFeaturedBuilder) reviewTree(candidate *ProgramFeaturedCandida
 		return
 	}
 	pin.TreeSha256 = digest.String()
-	pending := map[string]bool{"skills": true, "mcp": true}
-	for _, scan := range candidate.Scans {
-		day, err := time.Parse(time.DateOnly, scan.Date)
-		if !pending[scan.Scanner] || scan.Version == "" || err != nil || day.After(self.now) || scan.Commit != pin.Commit || scan.TreeSha256 != pin.TreeSha256 {
-			refuse(ProgramFeaturedGatePinned, "a scan isn't one of the release's scanners on the pinned commit")
-			continue
-		}
-		delete(pending, scan.Scanner)
-		if scan.Security {
-			refuse(ProgramFeaturedGatePinned, "the %s scanner reports a security problem at the pinned commit", scan.Scanner)
-		}
-	}
-	for _, scanner := range slices.Sorted(maps.Keys(pending)) {
-		refuse(ProgramFeaturedGatePinned, "the %s scanner didn't run on the pinned commit", scanner)
-	}
 	for i := range pin.Folders {
 		folder := &pin.Folders[i]
 		folder.Tree, folder.Sha256, folder.Licence, folder.Notice = "", "", tree.licence(folder.Path), ""
@@ -379,6 +375,44 @@ func (self *programFeaturedBuilder) reviewTree(candidate *ProgramFeaturedCandida
 		}
 	}
 	self.reviewItems(candidate, pin, tree, refuse)
+}
+
+// The scanner's part of the pinned gate. Each of the release's two scans needs a named reader's judgment of exactly what
+// the scanner found here. False where there is nothing whole to scan: a folder the tree lacks, or a pack that doesn't read.
+func (self *programFeaturedBuilder) reviewScans(candidate *ProgramFeaturedCandidate, entry *featuredReview, tree importTree, refuse func(gate string, format string, values ...any)) bool {
+	pin := &entry.Pin
+	result, err := tree.featuredScan(pin)
+	if err != nil {
+		return false
+	}
+	whole := !slices.ContainsFunc(pin.Folders, func(folder ProgramFeaturedFolder) bool { return folder.Tree == "" })
+	found, err := result.Sha256()
+	if err != nil {
+		return false
+	}
+	self.scans = append(self.scans, result)
+	pending := map[string]*string{"skills": &entry.ScannedSkills, "mcp": &entry.ScannedMcp}
+	for _, scan := range candidate.Scans {
+		day, err := time.Parse(time.DateOnly, scan.Date)
+		scanned := pending[scan.Scanner]
+		if scanned == nil || scan.Version == "" || err != nil || day.After(self.now) || scan.Commit != pin.Commit || scan.TreeSha256 != pin.TreeSha256 {
+			refuse(ProgramFeaturedGatePinned, "a scan isn't one of the release's scanners on the pinned commit")
+			continue
+		}
+		delete(pending, scan.Scanner)
+		switch {
+		case scan.Security:
+			refuse(ProgramFeaturedGatePinned, "the %s scanner reports a security problem at the pinned commit", scan.Scanner)
+		case whole && (!featuredPlain(scan.By) || scan.FindingsSha256 != found):
+			refuse(ProgramFeaturedGatePinned, "no reader's judgment of what the %s scan found is on record", scan.Scanner)
+		default:
+			*scanned = scan.FindingsSha256
+		}
+	}
+	for _, scanner := range slices.Sorted(maps.Keys(pending)) {
+		refuse(ProgramFeaturedGatePinned, "the %s scanner didn't run on the pinned commit", scanner)
+	}
+	return whole
 }
 
 // The content gate and the sign-in half of no account: each item is one the pack has and a person read, and nothing among

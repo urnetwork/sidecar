@@ -178,35 +178,38 @@ func TestAssistantCloudTurnsOff(t *testing.T) {
 			return "", nil
 		}},
 	} {
-		world := newTestAssistantCloud(t)
-		world.turnOn()
-		world.sayYes()
-		_, tokens, approvalId := world.computer.let("files")
-		if refused, err := test.off(world); refused != test.refused || err != nil {
-			t.Fatalf("%s: %q %v", name, refused, err)
-		}
-		for range 2 {
-			if world.computer.call(tokens.AccessToken) == 200 || !slices.Contains(world.computer.ended, approvalId) || world.computer.closed != 1 {
-				t.Fatal(name + ": an assistant is still let in")
+		t.Log(name)
+		{
+			world := newTestAssistantCloud(t)
+			world.turnOn()
+			world.sayYes()
+			_, tokens, approvalId := world.computer.let("files")
+			if refused, err := test.off(world); refused != test.refused || err != nil {
+				t.Fatalf("%q %v", refused, err)
 			}
-			if status := world.cloud.status(); status.On || status.Asked {
-				t.Fatalf("%s: it stands as %+v", name, status)
+			for range 2 {
+				if world.computer.call(tokens.AccessToken) == 200 || !slices.Contains(world.computer.ended, approvalId) || world.computer.closed != 1 {
+					t.Fatal("an assistant is still let in")
+				}
+				if status := world.cloud.status(); status.On || status.Asked {
+					t.Fatalf("it stands as %+v", status)
+				}
+				// the log can be written again
+				world.set(func() { world.revokeErr = nil })
+				world.cloud.follow(t.Context())
 			}
-			// the log can be written again
-			world.set(func() { world.revokeErr = nil })
-			world.cloud.follow(t.Context())
-		}
-		if world.grantId != nil {
-			t.Error(name + ": the yes still stands in the log")
-		}
-		// on again it is another yes, and lets nobody in who was in before
-		world.set(func() { world.nextId = []byte("second") })
-		if refused, err := world.cloud.turnOn(t.Context()); refused != "" || err != nil {
-			t.Fatalf("%s: %q %v", name, refused, err)
-		}
-		world.sayYes()
-		if world.computer.call(tokens.AccessToken) == 200 {
-			t.Error(name + ": on again, the old assistant is in")
+			if world.grantId != nil {
+				t.Error("the yes still stands in the log")
+			}
+			// on again it is another yes, and lets nobody in who was in before
+			world.set(func() { world.nextId = []byte("second") })
+			if refused, err := world.cloud.turnOn(t.Context()); refused != "" || err != nil {
+				t.Fatalf("%q %v", refused, err)
+			}
+			world.sayYes()
+			if world.computer.call(tokens.AccessToken) == 200 {
+				t.Error("on again, the old assistant is in")
+			}
 		}
 	}
 

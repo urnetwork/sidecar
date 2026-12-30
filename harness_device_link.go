@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // A person's links to their other devices from an app or a terminal attached to ur daemon (DESIGN-COMPUTE §7.10; decided
 // 2026-12-23). Any program of the same user may send a confirmed call, and a link lets it read and control agent sessions
@@ -15,6 +15,9 @@
 //	              member's device is away, only its link tells
 //	no unlock     no link, with a reason a page has words for. There is no weaker way in its place
 //	the record    a link that opens is written into this device's record, as it is at the other end
+//	its agents    while a session of it is open, the agents of this computer's own Harness may place steps of their plans
+//	              on the device (owner, 2026-12-28; attachRemoteHost). No method of the daemon places one, and no helper
+//	              of a connected harness, of another device's agent or for a guest gets a place there
 
 package sidecar
 
@@ -50,6 +53,8 @@ type harnessDeviceLinks struct {
 
 	stateLock      sync.Mutex
 	deviceIdPermit map[Id]*harnessDevicePermit
+	// for the member's own agents' enclaves, nil before the first link to one (harness_enclave_link.go)
+	enclaves *harnessLinkPermit
 }
 
 // The permission for one device.
@@ -87,16 +92,23 @@ func harnessDaemonLinkRecord(core *Sidecar) (RecordWriter, error) {
 	return record.Writer(), nil
 }
 
-// The person's permission for links to the device of name, asked for unless it stands. See the file header. Nil with no
-// error for a name that is no device's: an agents' enclave needs none (remoteHarnessScope).
+// The person's permission for links to the device of name, asked for unless it stands. See the file header. Their own
+// agents' enclaves need no asking, by a name or by the id that a session names its holder with. Nil with no error for any
+// other name: that target opens over the member replica alone, as an app's own does.
 func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harnessLinkPermit, error) {
 	device, ok := strings.CutPrefix(name, "device:")
 	if !ok {
+		if strings.HasPrefix(name, harnessOwnEnclaves) {
+			return self.enclavePermit(ctx)
+		}
 		return nil, nil
 	}
 	deviceId, valid := harnessWatchId(device)
 	if !valid {
 		return nil, ErrHarnessRpcRefused
+	}
+	if self.core.isOwnAgentsEnclave(deviceId) {
+		return self.enclavePermit(ctx)
 	}
 	select {
 	case self.turn <- struct{}{}:

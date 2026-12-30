@@ -155,7 +155,7 @@ func newPreApproval(args *PreApprovalArgs) (*PreApproval, error) {
 	return approval, nil
 }
 
-// Fills the key's bundle with new seeds, and makes the keys that they stand for.
+// Makes the key's secret seeds and what is derived from them, on this device, so that they never reach api.
 func (self *PreApproval) fill() error {
 	for _, seed := range [][]byte{self.bundle.DelegationSigningSeed, self.bundle.DelegationReaderSeed} {
 		if _, err := rand.Read(seed); err != nil {

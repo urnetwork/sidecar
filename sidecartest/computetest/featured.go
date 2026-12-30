@@ -53,8 +53,8 @@ type FakeFeaturedReview struct {
 	ReviewedDiff         bool                         `json:"reviewed_diff"`
 	ReviewedInstructions bool                         `json:"reviewed_instructions"`
 	ReviewedScripts      bool                         `json:"reviewed_scripts"`
-	ScannedSkills        bool                         `json:"scanned_skills"`
-	ScannedMcp           bool                         `json:"scanned_mcp"`
+	ScannedSkills        string                       `json:"scanned_skills"`
+	ScannedMcp           string                       `json:"scanned_mcp"`
 	PermissionSha256     string                       `json:"permission_sha256"`
 }
 
@@ -78,7 +78,7 @@ type FakeFeaturedSkill struct {
 
 // What NewFakeFeaturedRelease makes.
 type FakeFeaturedArgs struct {
-	// The release that signs the list, 0.4.2-1. Required.
+	// The release that signs the list, 2026.4.2-1. Required.
 	Release string
 	// When the readings were taken; zero takes the shared default clock's start.
 	ReadOn time.Time
@@ -290,8 +290,21 @@ func newFakeFeaturedReview(release string, readOn time.Time, skill *FakeFeatured
 			Commands: maps.Clone(shown.commands), Folders: folders, Harness: skill.Pack.Harness, Hosts: append([]string{}, slices.Sorted(maps.Keys(hosts))...),
 			Setup: setup, Sites: []string{}, RepoBinding: shown.repoBinding, On: on, Env: maps.Clone(shown.env), ReadOn: day(0), Stars: 400, Installs: 12000},
 		First: day(400), IdentityVerified: true, Quiet: true, NoAccount: true, ReviewedDiff: true, ReviewedInstructions: true,
-		ReviewedScripts: true, ScannedSkills: true, ScannedMcp: true, PermissionSha256: strings.Repeat("5e", 32),
+		ReviewedScripts: true, PermissionSha256: strings.Repeat("5e", 32),
 	}
+	_, base, _ := strings.Cut(review.Pin.Repo, "/")
+	archive, err := files.TarGz(base + "-" + commit)
+	if err != nil {
+		return nil, err
+	}
+	found, err := sidecar.ScanProgramFeatured(review.Pin, archive)
+	if err != nil {
+		return nil, err
+	}
+	if review.ScannedSkills, err = found.Sha256(); err != nil {
+		return nil, err
+	}
+	review.ScannedMcp = review.ScannedSkills
 	if skill.Change != nil {
 		skill.Change(review)
 	}
@@ -299,7 +312,7 @@ func newFakeFeaturedReview(release string, readOn time.Time, skill *FakeFeatured
 }
 
 // The review of one fixture as a release's builder takes it, complete: a person's read of every file its folders hold,
-// both scanners' reports at the pin, its owner confirmed, and its maintainer's word. A test takes away or alters what a
+// both scanners' reports at the pin, judged, its owner confirmed, and its maintainer's word. A test takes away or alters what a
 // gate should miss. Its digests, licences and kinds are left for the builder to read from the tree.
 func NewFakeFeaturedCandidate(readOn time.Time, skill *FakeFeaturedSkill, scanners *FakeSkillScanners) (*sidecar.ProgramFeaturedCandidate, error) {
 	review, err := newFakeFeaturedReview("candidate", readOn, skill)
@@ -317,7 +330,8 @@ func NewFakeFeaturedCandidate(readOn time.Time, skill *FakeFeaturedSkill, scanne
 		if err != nil {
 			return nil, err
 		}
-		candidate.Scans = append(candidate.Scans, sidecar.ProgramFeaturedScan(scan))
+		candidate.Scans = append(candidate.Scans, sidecar.ProgramFeaturedScan{Scanner: scan.Scanner, Version: scan.Version, Date: scan.Date,
+			Commit: scan.Commit, TreeSha256: scan.TreeSha256, Security: scan.Security, By: person.By, FindingsSha256: review.ScannedSkills})
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		if slices.ContainsFunc(pin.Folders, func(folder sidecar.ProgramFeaturedFolder) bool {

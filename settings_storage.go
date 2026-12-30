@@ -62,6 +62,10 @@ type SidecarStorageSettings struct {
 	// The clock a held store's log takes its entries' times and ends its recovery windows by, nil, the only value a
 	// release has, for the device's own: a test's (SetLogClockForTest).
 	logClock Clock
+
+	// How this device keeps and takes over full copies, a *StorageCopiesSettings, which not every build has. nil, the only
+	// value a release has, for the defaults: a test's (SetStorageCopiesForTest).
+	copies any
 }
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held
@@ -221,6 +225,9 @@ type SidecarStorageDeviceSettings struct {
 	// 1 s: the first wait before api is asked again where the network's storage went elsewhere than its answer says,
 	// doubled each time up to LimitsRefreshInterval, which ends the asking (followStorageLimits).
 	LimitsFollowInterval time.Duration
+	// 15 s: how old the component's last ask may be while a page shows the storage, whose hosted size is in that answer; an
+	// older one is asked again (StorageViewed).
+	LimitsViewedInterval time.Duration
 	// 24 h: how old an answer of GET /sidecar/limits may be and still say that the network is billed outside the EEA and
 	// the UK. An older one says nothing, so the rule for the EEA and the UK holds (billedOutsideEuAndUk).
 	LimitsBilledMaxAge time.Duration
@@ -312,6 +319,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
 			LimitsFollowInterval:  1 * time.Second,
+			LimitsViewedInterval:  15 * time.Second,
 			LimitsBilledMaxAge:    24 * time.Hour,
 			OpenRetryInterval:     1 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,

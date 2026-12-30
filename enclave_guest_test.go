@@ -124,6 +124,7 @@ type testEnclaveGuestDevice struct {
 }
 
 func newTestEnclaveGuestDevice(t *testing.T, bootstrapBytes []byte) *testEnclaveGuestDevice {
+	testStandInsOnly(t)
 	formats := DefaultEnclaveFormatSettings()
 	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, formats)
 	if err != nil {

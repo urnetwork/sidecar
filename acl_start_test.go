@@ -103,6 +103,7 @@ func TestAclStartDocumentSavesOnCommunity(t *testing.T) {
 	here, full := aclTestRuleForms(t, start), aclTestRuleForms(t, paid)
 	missing := slices.DeleteFunc(slices.Clone(full), func(form string) bool { return slices.Contains(here, form) })
 	added := slices.DeleteFunc(slices.Clone(here), func(form string) bool { return slices.Contains(full, form) })
+	// its own first rule in place of the other plans', and neither other networks' asks nor a public name with no end
 	if len(missing) != 3 || len(added) != 1 {
 		t.Errorf("Community's differs by %d rules left out and %d of its own", len(missing), len(added))
 	}

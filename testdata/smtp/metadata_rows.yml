@@ -11,8 +11,7 @@ SmtpProof.reply_count: {number: 11, type: uint32, row: smtp-2, sees: "each with 
 SmtpProof.header_record_count: {number: 12, type: uint32, row: smtp-2, sees: "the header block's record count"}
 SmtpProof.carry: {number: 13, type: bytes, row: smtp-2, sees: "the scan-state commitments the sidecar publishes"}
 
-# What the edge answers where a plan's limit holds a mail back (841dde594b), which the sender then reads.
-SmtpPreambleResult.limit_key: {number: 11, type: string, row: smtp-2, pending: "owner decision 1496: smtp-2 gains the plan's limit that a held or refused mail met: its key, the most of it, what is used, and whether a bigger plan has more"}
-SmtpPreambleResult.limit: {number: 12, type: uint64, row: smtp-2, pending: "owner decision 1496: smtp-2 gains the plan's limit that a held or refused mail met: its key, the most of it, what is used, and whether a bigger plan has more"}
-SmtpPreambleResult.used: {number: 13, type: uint64, row: smtp-2, pending: "owner decision 1496: smtp-2 gains the plan's limit that a held or refused mail met: its key, the most of it, what is used, and whether a bigger plan has more"}
-SmtpPreambleResult.upgrade: {number: 14, type: bool, row: smtp-2, pending: "owner decision 1496: smtp-2 gains the plan's limit that a held or refused mail met: its key, the most of it, what is used, and whether a bigger plan has more"}
+SmtpPreambleResult.limit_key: {number: 11, type: string, row: smtp-2, pending: "a plan's limit that holds a message: smtp-2 shows the preamble's result, and its words do not name the limit, its use and whether a bigger plan has more yet (owner decision 1496)"}
+SmtpPreambleResult.limit: {number: 12, type: uint64, row: smtp-2, pending: "a plan's limit that holds a message: smtp-2 shows the preamble's result, and its words do not name the limit, its use and whether a bigger plan has more yet (owner decision 1496)"}
+SmtpPreambleResult.used: {number: 13, type: uint64, row: smtp-2, pending: "a plan's limit that holds a message: smtp-2 shows the preamble's result, and its words do not name the limit, its use and whether a bigger plan has more yet (owner decision 1496)"}
+SmtpPreambleResult.upgrade: {number: 14, type: bool, row: smtp-2, pending: "a plan's limit that holds a message: smtp-2 shows the preamble's result, and its words do not name the limit, its use and whether a bigger plan has more yet (owner decision 1496)"}

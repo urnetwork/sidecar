@@ -234,13 +234,15 @@ func TestARecoveryCodeOpensNoVaultItIsNotFor(t *testing.T) {
 // A copy of an older key opens what was sealed up to it, and the act says that the newest is missing.
 func TestARecoveryCodesOlderCopyOpensWhatItCan(t *testing.T) {
 	world := newGkmVaultCodeWorld(t)
-	// the phone's ReaderKey is not at gkm as the key turns, so generation 3 is delivered to every reader but the phone
-	delete(world.store.readerKeys, world.phone.id)
 	if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range world.store.recoveryWrapPaths(world.groupId, 3) {
 		delete(world.store.pathRecoveryWraps, path)
+	}
+	// nor does a delivery of it reach the phone
+	for _, path := range world.store.wrapPaths(world.groupId, 3) {
+		delete(world.store.pathWraps, path)
 	}
 	if err := world.phone.client.OpenVaultByRecovery(world.ctx, world.binding, world.repoId); !errors.Is(err, sidecar.ErrSidecarVaultCodeNoKey) {
 		t.Fatalf("the older copy: %v", err)

@@ -23,7 +23,8 @@ type evsReseedOrderPath struct {
 	pathSha256 [sha256.Size]byte
 }
 
-// Whether the mirror holds a ref that is in git mode. One whose first statement it lacks sends nothing.
+// Whether the mirror holds a ref that is in git mode. One whose first statement it lacks sends nothing, or only what lies
+// past the head that the store has of it.
 func (self *evsReseedRun) holdsGitRef(refId Id) bool {
 	isGit, err := self.isGitRef(refId)
 	return err == nil && isGit
@@ -50,14 +51,13 @@ func (self *evsReseedRun) reseedGitRefs(ctx context.Context, refs []*EvsReseedRe
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			statement, content, err := self.orderPush(ref.refId, version)
+			named, err := self.orderLinks(ref.refId, version)
+			if stored := self.stored[ref.refId]; err != nil && stored != nil && version <= stored.Version {
+				// passed over, as the store has it
+				continue
+			}
 			if err != nil {
 				// the walk stops there too, and says why
-				break
-			}
-			named, err := evsReplayOrderLinks(version, statement, content.Payload)
-			content.Close()
-			if err != nil {
 				break
 			}
 			links = append(links, named...)
@@ -68,7 +68,25 @@ func (self *evsReseedRun) reseedGitRefs(ctx context.Context, refs []*EvsReseedRe
 	}
 	self.order = order
 	defer func() { self.order = nil }()
-	return order.run(ctx)
+	if err := order.run(ctx); err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Stopped == nil {
+			ref.Stopped = self.reseedEnd(ref)
+		}
+	}
+	return nil
+}
+
+// What a ref's version names of others.
+func (self *evsReseedRun) orderLinks(refId Id, version uint64) ([]evsReplayOrderLink, error) {
+	statement, content, err := self.orderPush(refId, version)
+	if err != nil {
+		return nil, err
+	}
+	defer content.Close()
+	return evsReplayOrderLinks(version, statement, content.Payload)
 }
 
 // See evsReplayOrderWalk. A push that no longer reads waits for nothing: its ref stops there and says why.

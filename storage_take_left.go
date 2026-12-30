@@ -9,8 +9,9 @@
 //	lost     a silent device counts as given up by the person's yes, which removes it. An enclave that is only locked is
 //	         silent too, and has everything: it counts once its cloud said that machine and disk are deleted, or the person
 //	         said that it is gone, on the device that says yes (noteEnclaveGone), or once nothing starts it again
-//	first    our servers end the lost one's sign-in, and have said so, before any device is told: it could serve nobody
-//	         then, and nobody could follow it. So there are never two stores that people write to
+//	first    this device's log was seen to go on, and then our servers end the lost one's sign-in, and have said so, before any
+//	         device is told: it could serve nobody then, and nobody could follow it. So there are never two stores that
+//	         people write to
 //	log      this device's log was stopped for the lost one. It takes what the devices read since, and goes on. Where it is
 //	         refused it is stopped for the lost one as before
 //	folders  what the move had closed opens again, by the hand of the program that has the disk: whoever administers a
@@ -43,7 +44,7 @@ const (
 
 var (
 	errStorageHolderLocked   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the enclave that has the storage may only be locked or off: unlock it, or delete it on this device, or say here that it's gone"}
-	errStorageHolderSignedIn = &StorageRefusalError{Code: StorageRefusalRefused, Message: "our servers haven't ended the lost device's sign-in, so nothing changed: check that this device is online, and try again. If the device is another person's, they have to remove it first"}
+	errStorageHolderSignedIn = &StorageRefusalError{Code: StorageRefusalRefused, Message: "our servers didn't end the lost device's sign-in, so nothing changed. If the device is another person's, they have to remove it first"}
 )
 
 // Who this device's log was stopped for, and by which move.
@@ -283,38 +284,8 @@ func (self *Sidecar) noteEnclaveGone(tagId Id) error {
 	})
 }
 
-// The sign-ins of the lost holder that no removal in state ended: its own, or each start's of its enclave. One whose
-// admission is over counts too, since our servers don't go by that.
-func storageHolderSignIns(state *ConfigState, holderId Id) []Id {
-	admission, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holderId))
-	return slices.DeleteFunc(state.SidecarIds(), func(sidecarId Id) bool {
-		row := state.SidecarRow(sidecarId)
-		if row == nil || row.GetRevokedAt() != 0 {
-			return true
-		}
-		if sidecarId == holderId {
-			return false
-		}
-		start, isStart := ConfigRowEnclaveAdmission(row)
-		return !enclave || !isStart || start.EnclaveTagId != admission.EnclaveTagId
-	})
-}
-
-// Has our servers end the lost holder's sign-in before its storage goes on elsewhere. Any refusal leaves all as it was.
-func (self *Sidecar) endStorageHolder(ctx context.Context, state *ConfigState, holderId Id, check SidecarPresenceCheck) error {
-	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), storageHolderSignIns(state, holderId))
-	if errors.Is(err, errEnclaveClientStands) {
-		self.log.Infof("[storage]the lost holder of the storage was not signed out: %s", err)
-		return errStorageHolderSignedIn
-	}
-	return err
-}
-
 // Checks a yes to this device's own left store, and answers what its taking over needs.
 func (self *Sidecar) checkStorageLeft(ctx context.Context, ask *storageTakeAsk) (*storageTakeLeft, error) {
-	if !ask.HolderEnded {
-		return nil, errStorageHolderSignedIn
-	}
 	answer, left, err := self.readStorageLeft(ctx)
 	switch {
 	case err != nil:
@@ -345,8 +316,7 @@ func (self *Sidecar) extendStorageLeft(ctx context.Context, take *storageTake) e
 	return self.extendStorageLeftLog(ctx, sequencer, networkId, identity, take)
 }
 
-// Has this device's own log go on from where it stopped for the move, once nobody else can have the storage. A refusal
-// stops it again.
+// Takes the network's log and storage back onto the device that had them, where the place they were moving to was lost.
 func (self *Sidecar) extendStorageLeftLog(ctx context.Context, sequencer *ConfigSequencer, networkId Id, identity *SidecarIdentity, take *storageTake) error {
 	refuse := func(refusal error) error {
 		return errors.Join(sequencer.stopAgain(ctx, networkId, take.Left), refusal)
@@ -358,24 +328,11 @@ func (self *Sidecar) extendStorageLeftLog(ctx context.Context, sequencer *Config
 		}
 		return err
 	}
-	run, err := self.storageTakeRun(ctx, sequencer, networkId, take)
-	if err != nil {
-		switch {
-		case storageTakeLogRefused(err):
-			return refuse(errStorageTakeForked)
-		case errors.As(err, &refusal):
-			return refuse(refusal)
-		}
+	run, err := self.checkedStorageTakeRun(ctx, sequencer, networkId, take)
+	if errors.As(err, &refusal) {
+		return refuse(refusal)
+	} else if err != nil {
 		return err
-	}
-	state := (*ConfigState)(nil)
-	if run != nil {
-		state = run.State()
-	} else if state, err = sequencer.State(ctx, networkId); err != nil {
-		return err
-	}
-	if !storageTakeReaches(state, networkId, take.Ask.Statements) {
-		return refuse(errStorageTakeShort)
 	}
 	// before the log goes on: that move would stop it again, or free what is about to open
 	if err := self.endStoragePushes(ctx); err != nil {
@@ -399,7 +356,8 @@ func (self *Sidecar) extendStorageLeftLog(ctx context.Context, sequencer *Config
 			return err
 		}
 	}
-	if state, err = sequencer.State(ctx, networkId); err != nil {
+	state, err := sequencer.State(ctx, networkId)
+	if err != nil {
 		return err
 	}
 	if indexer, named := state.StoreIndexer(); !named || indexer.SidecarId != identity.SidecarId || !storageJoinAdmits(state, identity, self.clock.Now()) {
@@ -477,7 +435,9 @@ func (self *Sidecar) placeStorageLeft(ctx context.Context, take *storageTake) er
 	}
 	// before the first of them opens, in the store that is open and for one that opens after a kill (storageTakeOverAt): a job
 	// would delete what a drop here lists, whose cancel is still to come
-	service.setTakeOver(take.Ask.TakeOverId)
+	if err := service.setTakeOver(ctx, take.Ask.TakeOverId); err != nil {
+		return err
+	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		// an app's own store stays one by the person's yes alone
 		record.StoreTakenAgain, record.StoreHere = true, record.StoreHere || self.storageComponent().appHost

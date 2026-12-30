@@ -26,19 +26,19 @@ import (
 // The most files whose versions one request asks for.
 const takeoutVersionCount = 64
 
-// The person's storage folders.
+// The files' part of a takeout, with how many old versions it came across in each storage folder.
 type takeoutFilesSection struct {
 	sidecar *Sidecar
 	// how many old versions each ref has, by its repo, its id and its version: counting reads its whole history
 	oldCounts map[string]int64
 }
 
-// See takeoutSection.
+// Says that this section is the files.
 func (self *takeoutFilesSection) partKind() TakeoutPartKind {
 	return TakeoutPartFiles
 }
 
-// See takeoutSection.
+// Visits every file of the person's storage folders, and notes the folders that this copy leaves out and why.
 func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) error {
 	list, err := self.sidecar.takeoutRepos(ctx)
 	if err != nil {
@@ -208,7 +208,7 @@ func (self *takeoutRefFiles) directory(ctx context.Context, path string) error {
 	return nil
 }
 
-// The file at path as the copy takes it, at version.
+// One version of a file as a thing in the copy, under a name every system can hold.
 func (self *takeoutRefFiles) item(path string, version *takeoutVersion) *takeoutItem {
 	original := self.folder + "/" + path
 	item := &takeoutItem{
@@ -299,7 +299,7 @@ var takeoutPackedEndings = map[string]bool{
 	"rar": true, "tgz": true, "webm": true, "webp": true, "woff2": true, "xlsx": true, "xz": true, "zip": true, "zst": true,
 }
 
-// Whether a file with this ending is packed already, so that packing it again gains nothing.
+// Whether a file's ending says that it is compressed already, so that an archive doesn't compress it again.
 func takeoutPacked(path string) bool {
 	at := strings.LastIndexByte(path, '.')
 	return 0 <= at && takeoutPackedEndings[strings.ToLower(path[at+1:])]

@@ -162,8 +162,7 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 		t.Errorf("a delivery to an older key 30 days after one to a newer key")
 	}
 
-	// an hour short of the 407 days that are 400 past the ReaderKey's not_after, then at them
-	fixture.clock.Advance(369*24*time.Hour - time.Hour)
+	fixture.clock.Advance(start.Add((7+400)*24*time.Hour - time.Hour).Sub(fixture.clock.Now()))
 	world.sweep()
 	if !stands("meta-1", readerKeyKey) {
 		t.Errorf("a ReaderKey went before 400 days past its not_after")
@@ -587,4 +586,54 @@ func TestGkmShredGroupRefusesMalformedRecoveryInASelectedGroup(t *testing.T) {
 	if !errors.Is(err, errGkmStoreFault) || !world.groupObjectStands(1) || fixture.object("meta-1", key) == nil {
 		t.Fatalf("invalid recovery key in a selected group did not stop cleanup: %v", err)
 	}
+}
+
+// Deliveries and recovery wraps that came in raw, dated by the copying in the order of their keys, with a generation left out:
+// none goes by its date, nor as a lost claim's. What is delivered since goes as ever, and takes the older keys' with it.
+func TestGkmSweepJudgesNothingThatCameInRawByItsDate(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	recipient := testId("sc-recipient")
+	world.state.sidecarNetworks[recipient] = world.networkId
+	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
+	c8 := gkmTestC8(world.key1)
+	const leftOut, lost = "00000000000000ff", "00000000000000ee"
+	raw := []string{
+		// whichever of the two is the one in use, its key sorts by chance
+		world.wrapKey(1, c8, recipient, 1), world.wrapKey(1, c8, recipient, 2),
+		// gen/2 was left out
+		world.wrapKey(2, leftOut, recipient, 1), GkmRecoveryWrapKey(world.memberId, world.groupId, 2, leftOut, "00000000000000b1"),
+	}
+	for _, key := range raw {
+		fixture.clock.Advance(time.Hour)
+		body := []byte("a delivery")
+		if key == raw[3] {
+			body = gkmTestRecoveryCiphertext(1)
+		}
+		fixture.put("meta-2", key, body)
+	}
+	fixture.host.Blobs.SetRawUntil(fixture.clock.Now())
+	stands := func(when string, keys []string, want bool) {
+		t.Helper()
+		for _, key := range keys {
+			if stands := fixture.object("meta-2", key) != nil; stands != want {
+				t.Errorf("%s: %s stands %t", when, key, stands)
+			}
+		}
+	}
+	fixture.clock.Advance(40 * 24 * time.Hour)
+	world.sweep()
+	stands("40 days on", raw, true)
+
+	newest, staged := world.wrapKey(1, c8, recipient, 3), world.wrapKey(2, lost, recipient, 1)
+	fixture.put("meta-2", newest, []byte("a delivery to a newer key"))
+	fixture.put("meta-2", staged, []byte("a delivery"))
+	fixture.clock.Advance(25 * time.Hour)
+	world.sweep()
+	stands("a day after a newer delivery", append(slices.Clone(raw), newest), true)
+	stands("a day after a lost claim", []string{staged}, false)
+	fixture.clock.Advance(30 * 24 * time.Hour)
+	world.sweep()
+	stands("30 days after a newer delivery", raw[:2], false)
+	stands("30 days after a newer delivery", append(slices.Clone(raw[2:]), newest), true)
 }

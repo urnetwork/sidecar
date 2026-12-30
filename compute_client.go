@@ -1067,13 +1067,14 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	}
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
 	outcome := action.Outcome
-	if outcome != nil && !outcome.State.final() && errors.Is(outcome.Err, ErrApprovalExpired) {
-		// its time is over, and the broker did not say that it took the raise: it took none, or can't be reached now, and a
-		// later ask that names the approval may still hear that it did. A use with no answer must not stand in the way of a
-		// new ask, so that one goes to the person, for the same amount and not for more where the raise stands already
-		return nil, outcome.Err
-	}
 	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
+		if outcome != nil && errors.Is(outcome.Err, ErrApprovalExpired) {
+			// past its time to be tried again, and the broker did not say that it took the raise: it took none, or can't be
+			// reached now, and a later ask that names the approval may still hear that it did. A use with no answer must not
+			// stand in the way of a new ask, so that one goes to the person, for the same amount and not for more where the
+			// raise stands already
+			return nil, outcome.Err
+		}
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
 	}
 	if outcome.State == ApprovalOutcomeNotDone {

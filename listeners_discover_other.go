@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !(linux && !android) && !(darwin && !ios) && !windows
+//go:build !ios_extension && !sidecar_http && !(linux && !android) && !(darwin && (!ios || macos)) && !windows
 
 // No discoverer (DESIGN-COMPUTE §26.5's last row, §26.4's devices, R-LSTN-9): iOS and Android show an app no other
 // app's sockets, the browser lists nothing, and every leg but desktop Linux, macOS and Windows has no table to read, so

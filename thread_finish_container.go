@@ -34,21 +34,72 @@ var (
 // Resolves the origin a container names, for work holder holds: the live client of this member's device.
 type threadContainerAccess func(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error)
 
-// One branch of a container, as a Finish reads and publishes it.
-type threadContainerBranch struct {
-	files  *threadContainerFiles
-	access threadContainerAccess
-	// What the last read found: the origin, and the digest and paths of what is uncommitted, with its tree.
+// A branch whose holder is asked for it, as no ref of EVS says how it stands: an enclave's, or one in the folder of an agent
+// of this device (thread_agent_folder.go).
+type threadHeldBranch interface {
+	// Reads the branch where it is and the default branch from EVS, and merges the two in memory.
+	read(ctx context.Context, v *ThreadVersion, settings *ThreadSettings) (*threadMemberMerge, error)
+	// What the sheet says of the step beside what every Finish does.
+	describe(step *ThreadFinishStep)
+	// Whether step commits exactly what the last read found uncommitted.
+	commits(step ThreadFinishStep) bool
+	// Where the last read found that the repository comes from.
+	origin() string
+	// What is done where the branch is, right before the merge is published.
+	publish(ctx context.Context, v *ThreadVersion, merge *threadMemberMerge) error
+	// What is done there once the thread is finished.
+	settle(ctx context.Context, v *ThreadVersion, settings *ThreadSettings)
+}
+
+// What the last read of such a branch found: the origin, and the digest and paths of what is uncommitted, with its tree.
+type threadBranchFound struct {
 	remote    string
 	inventory string
 	commit    []string
 	working   EvsGitOid
 }
 
+// See threadHeldBranch.
+func (self *threadBranchFound) origin() string {
+	return self.remote
+}
+
+// See threadHeldBranch.
+func (self *threadBranchFound) commits(step ThreadFinishStep) bool {
+	if len(self.commit) == 0 {
+		return step.Content == "" && len(step.Commit) == 0
+	}
+	return step.Content == self.inventory && slices.Equal(step.Commit, self.commit)
+}
+
+// Whether t is work on a branch that a merge can take.
+func threadBranchMergeable(t *Thread) error {
+	switch t.What {
+	case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch, ThreadWhatUncommitted:
+	default:
+		return errThreadContainerBranch
+	}
+	if t.Source.RunId == nil {
+		return ErrThreadNoSession
+	}
+	if t.Where.Branch == "" || t.Where.Branch == string(EvsMainRefName) || t.Where.Oid == nil ||
+		t.What == ThreadWhatUncommitted && t.Where.Worktree != t.Where.Repository {
+		return errThreadContainerBranch
+	}
+	return nil
+}
+
+// One branch of a container, as a Finish reads and publishes it.
+type threadContainerBranch struct {
+	threadBranchFound
+	files  *threadContainerFiles
+	access threadContainerAccess
+}
+
 // A runner for one approved item.
 func newThreadContainerFinish(files *threadContainerFiles, settings *ThreadSettings, access threadContainerAccess) *threadMemberFinish {
 	container := &threadContainerBranch{files: files, access: access}
-	return &threadMemberFinish{settings: settings, container: container, access: func(ctx context.Context, v *ThreadVersion) (*GitEvsArgs, Id, error) {
+	return &threadMemberFinish{settings: settings, held: container, access: func(ctx context.Context, v *ThreadVersion) (*GitEvsArgs, Id, error) {
 		return access(ctx, threadHolder(v), container.remote)
 	}}
 }
@@ -56,17 +107,8 @@ func newThreadContainerFinish(files *threadContainerFiles, settings *ThreadSetti
 // Reads the branch from its container and the default branch from EVS, and merges the two in memory.
 func (self *threadContainerBranch) read(ctx context.Context, v *ThreadVersion, settings *ThreadSettings) (*threadMemberMerge, error) {
 	t := v.Thread
-	uncommitted := t.What == ThreadWhatUncommitted
-	switch t.What {
-	case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch, ThreadWhatUncommitted:
-	default:
-		return nil, errThreadContainerBranch
-	}
-	if t.Source.RunId == nil {
-		return nil, ErrThreadNoSession
-	}
-	if t.Where.Branch == "" || t.Where.Branch == string(EvsMainRefName) || t.Where.Oid == nil || uncommitted && t.Where.Worktree != t.Where.Repository {
-		return nil, errThreadContainerBranch
+	if err := threadBranchMergeable(t); err != nil {
+		return nil, err
 	}
 	worked, err := self.files.work(ctx, threadContainerRead, t, nil)
 	if err != nil {
@@ -84,7 +126,15 @@ func (self *threadContainerBranch) read(ctx context.Context, v *ThreadVersion, s
 	if err != nil || args == nil || args.Evs == nil || client == (Id{}) {
 		return nil, errThreadContainerRemote
 	}
+	self.remote, self.inventory = worked.Remote, threadContainerDigest(worked.Snapshot)
+	return self.merge(ctx, t, settings, snapshot, args, address, client)
+}
+
+// Merges the branch of snapshot, t's work as its holder has it, into the default branch in memory. What the pushes read
+// for it are is the caller's to say: the merge is marked untrusted.
+func (self *threadBranchFound) merge(ctx context.Context, t *Thread, settings *ThreadSettings, snapshot *threadDropSnapshot, args *GitEvsArgs, address *GitRemoteUrl, client Id) (*threadMemberMerge, error) {
 	merge := &threadMemberMerge{git: newThreadMergeRepository(nil, settings.ArchiveByteCount), vault: args.Evs.Repo(address.RepoId), client: client, untrusted: true}
+	var err error
 	merge.target, merge.overlay, err = merge.replay(ctx, args, string(EvsMainRefName))
 	if err != nil {
 		return nil, err
@@ -94,12 +144,12 @@ func (self *threadContainerBranch) read(ctx context.Context, v *ThreadVersion, s
 			return nil, errors.Join(err, ErrThreadReviewChanged)
 		}
 	}
-	// the branch as the container has it: its ref in EVS is read once the enclave pushed it
+	// the branch as its holder has it: an enclave's ref in EVS is read once it pushed it
 	tip := *t.Where.Oid
 	merge.branch = &EvsGitReplayState{Name: []byte(t.Where.Branch), Tip: &tip}
-	self.remote, self.inventory, self.commit, self.working = worked.Remote, threadContainerDigest(worked.Snapshot), nil, EvsGitOid{}
+	self.commit, self.working = nil, EvsGitOid{}
 	inspected := tip
-	if uncommitted {
+	if t.What == ThreadWhatUncommitted {
 		var archived bool
 		if inspected, archived = snapshot.Refs["refs/archive/working"]; !archived {
 			return nil, errThreadContainerAnswer
@@ -129,15 +179,20 @@ func (self *threadContainerBranch) read(ctx context.Context, v *ThreadVersion, s
 	return merge, err
 }
 
-// What the sheet says of the step beside what every Finish does.
-func (self *threadContainerBranch) describe(step *ThreadFinishStep) {
+// Says what is committed on the branch first, and where the merge goes.
+func (self *threadBranchFound) describe(step *ThreadFinishStep) {
 	step.Destination = self.remote
-	step.Where = "the agents' container of " + strings.TrimSpace(HarnessSanitizeLine(self.files.name))
-	step.Checks = []string{"Hold both tips to their commit ids and parse each changed file supported by the local Harness. No test is run",
-		"Take the merge only from the branch that enclave pushes under its own grants, where it is exactly this one"}
 	if len(self.commit) != 0 {
 		step.Commit, step.Content = slices.Clone(self.commit), self.inventory
 	}
+}
+
+// See threadHeldBranch.
+func (self *threadContainerBranch) describe(step *ThreadFinishStep) {
+	self.threadBranchFound.describe(step)
+	step.Where = "the agents' container of " + strings.TrimSpace(HarnessSanitizeLine(self.files.name))
+	step.Checks = []string{"Hold both tips to their commit ids and parse each changed file supported by the local Harness. No test is run",
+		"Take the merge only from the branch that enclave pushes under its own grants, where it is exactly this one"}
 }
 
 // Has the enclave commit what the person saw and push the branch, and reads the branch back from EVS. It must be

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The folders an install through the edits record makes for its skills (DESIGN-COMPUTE 38.14, D-SKILL-16): the record
 // keeps the proof of each one ur itself made, and the uninstall takes it away once nothing is left in it.

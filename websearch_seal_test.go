@@ -116,11 +116,11 @@ func TestWebSearchSealRefusesMovedAad(t *testing.T) {
 	}
 	otherAsset, _ := sidecar.WebSearchAddressOf(testSyntheticBytes("another contract", 20))
 	moved := []*sidecar.WebSearchSealBinding{
-		{Engine: sidecar.WebSearchEngineParallel, Amount: binding.Amount, Asset: binding.Asset, Network: binding.Network},
 		{Engine: binding.Engine, Amount: binding.Amount + 1, Asset: binding.Asset, Network: binding.Network},
 		{Engine: binding.Engine, Amount: 15000, Asset: binding.Asset, Network: binding.Network},
 		{Engine: binding.Engine, Amount: binding.Amount, Asset: otherAsset, Network: binding.Network},
 		{Engine: binding.Engine, Amount: binding.Amount, Asset: binding.Asset, Network: "eip155:1"},
+		{Engine: sidecar.WebSearchEngineParallel, Amount: binding.Amount, Asset: binding.Asset, Network: binding.Network},
 	}
 	for i, planted := range moved {
 		if _, _, err := sidecar.WebSearchOpenPayee(signerKey, sealed, planted, settings); !errors.Is(err, sidecar.ErrWebSearchSealInvalid) {

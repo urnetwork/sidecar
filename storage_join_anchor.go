@@ -226,11 +226,11 @@ func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStore
 	ctx, cancel := context.WithTimeout(follower.ctx, device.JoinReadTimeout)
 	defer cancel()
 	entry := &SocketListenerInfo{SidecarId: legacy.HolderId, StoreGenesis: legacy.GenesisSha256}
-	verified, err := sidecar.storageJoinRead(ctx, *networkId, entry, settings, device)
+	verified, err := sidecar.storageJoinRead(ctx, *networkId, entry, settings, device, enrollment.Head)
 	if err != nil {
 		return nil, err
 	}
-	if enrollment.Head != nil && !verified.state.OnChain(enrollment.Head) {
+	if enrollment.Head != nil && !verified.holds(enrollment.Head) {
 		return nil, ErrSidecarAnchorMismatch
 	}
 	tracker := sidecar.storeTracker()

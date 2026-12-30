@@ -104,6 +104,8 @@ type programShareServed struct {
 
 // One host as the server holds it after a pass: what its policy answers and its page serves.
 type programShareHostView struct {
+	// What the host was made from, as its shares' records say.
+	origin *ProgramShareHostOrigin
 	routes []AclTlsRoute
 	// By id.
 	shares map[string]*programShareServed
@@ -123,8 +125,9 @@ type programShareSource interface {
 
 // How the server publishes one host: the Sidecar's tls component, or a test's.
 type programSharePublisher interface {
-	// Serves handler as host's system publish under policy, registered while held, until the closer is closed.
-	Publish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error)
+	// Serves handler as host's system publish under policy, registered on this device's word of origin while held, until the
+	// closer is closed.
+	Publish(ctx context.Context, host string, origin *ProgramShareHostOrigin, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error)
 	// The policy over this device's verified config, which each host's policy asks for membership, keys and consent.
 	ConfigPolicy() TlsFrontPolicy
 	// The sharing network's name as the page shows it: its alias where it has one, else its label; "" for none yet.
@@ -162,8 +165,10 @@ type ProgramShareServer struct {
 	views map[string]*programShareHostView
 	// Each host's registration, by host.
 	publishes map[string]io.Closer
-	started   bool
-	closed    bool
+	// The hosts whose registration the sockets service refused at the last try.
+	refused map[string]bool
+	started bool
+	closed  bool
 }
 
 // A server that serves nothing until its first pass: start runs its passes, a test calls pass itself.
@@ -199,6 +204,7 @@ func newProgramShareServer(ctx context.Context, args *programShareServerArgs) (*
 		done:      make(chan struct{}),
 		views:     map[string]*programShareHostView{},
 		publishes: map[string]io.Closer{},
+		refused:   map[string]bool{},
 	}, nil
 }
 
@@ -286,6 +292,14 @@ func (self *ProgramShareServer) Hosts() []string {
 	return hosts
 }
 
+// Whether the sockets service refused host's registration at the last try: it did not take this device's word for whose
+// host it is (program_share_claim.go), or the network's standing does not let it.
+func (self *ProgramShareServer) hostRefused(host string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refused[host]
+}
+
 // One pass: reads the shares, installs what each host serves, withdraws each host left with none and registers each
 // new one, and each whose registration ended. A host whose registration fails is tried again at the next pass.
 func (self *ProgramShareServer) pass(ctx context.Context) {
@@ -326,14 +340,16 @@ func (self *ProgramShareServer) pass(ctx context.Context) {
 	for _, publish := range withdrawn {
 		publish.Close()
 	}
+	refused := map[string]bool{}
 	for _, host := range added {
 		policy := &programShareHostPolicy{server: self, host: host, config: self.publisher.ConfigPolicy()}
 		handler := &programShareHandler{server: self, host: host}
 		held := func(now time.Time) bool {
 			return self.view(host) != nil
 		}
-		publish, err := self.publisher.Publish(self.ctx, host, handler, policy, held)
+		publish, err := self.publisher.Publish(self.ctx, host, views[host].origin, handler, policy, held)
 		if err != nil {
+			refused[host] = errors.Is(err, ErrSocketDenied)
 			if self.log.V(1).Enabled() {
 				// the host is a member's, and so never logged
 				self.log.Infof("[programs]a share host did not register; the next pass tries again: %T", err)
@@ -353,6 +369,9 @@ func (self *ProgramShareServer) pass(ctx context.Context) {
 			publish.Close()
 		}
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refused = refused
 }
 
 // What each host serves now; none where the policy, the vault or programs.share does not read, or under off, so every
@@ -381,6 +400,7 @@ func (self *ProgramShareServer) read(ctx context.Context) map[string]*programSha
 	}
 	for host, served := range byHost {
 		views[host] = programShareHostViewOf(served, self.settings)
+		views[host].origin = &ProgramShareHostOrigin{MemberId: shares.MemberId, StoreGenesis: served[0].body.GetStoreGenesis()}
 	}
 	return views
 }
@@ -934,11 +954,11 @@ func (self *programShareSidecarSource) Shares(ctx context.Context) (*ProgramComm
 	if err != nil {
 		return nil, err
 	}
-	ref := self.sidecar.headCheckStoreRef()
+	current.MemberId = scope.memberId
 	// Filter the fresh projection only. Never rewrite or revoke a link
-	// because an issuer cannot attest to its current host binding.
+	// whose host this member's devices cannot prove.
 	current.Shares = slices.DeleteFunc(current.Shares, func(share *ProgramCommunityShare) bool {
-		return share == nil || !programShareHostProved(ref, scope.memberId, share.Body.GetHost())
+		return share == nil || !programShareHostProved(scope.memberId, share.Body.GetHost(), share.Body.GetStoreGenesis())
 	})
 	return current, nil
 }
@@ -963,8 +983,8 @@ type programShareSidecarPublisher struct {
 }
 
 // See programSharePublisher.
-func (self *programShareSidecarPublisher) Publish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
-	return self.sidecar.serveProgramSharePublish(ctx, host, handler, policy, held)
+func (self *programShareSidecarPublisher) Publish(ctx context.Context, host string, origin *ProgramShareHostOrigin, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
+	return self.sidecar.serveProgramSharePublish(ctx, host, origin, handler, policy, held)
 }
 
 // See programSharePublisher.

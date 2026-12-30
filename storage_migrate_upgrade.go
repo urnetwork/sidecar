@@ -46,7 +46,8 @@ func (self *Sidecar) proposeTierMove(ctx context.Context, engine *StorageMigrati
 		return nil, nil
 	}
 	current := self.currentStoreRef()
-	if storageRefHosted(current) {
+	if storageRefHosted(current) || storageRefHosted(inUse) && self.storageLogAwaited() {
+		// the plan keeps the storage with the hosted store, which this device still uses, though its log is not back yet
 		return nil, engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse)
 	}
 	if err := engine.withdrawUpgrades(inUse); err != nil {

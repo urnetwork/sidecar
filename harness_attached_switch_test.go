@@ -32,7 +32,7 @@ func TestAttachedWithdrawalReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply(&AgentAttachedRun{Op: "queued", Device: "laptop", Label: "project", Place: 1}, queued)
+	reply(&AgentAttachedRun{Op: "queued", Device: "laptop", Label: "project", Place: 1, CanStart: true}, queued)
 	card, err := reader.current(ctx, sent.Message.Thread.String())
 	if err != nil || card.SwitchTo != "new_session" {
 		t.Fatal("no queue switch", err)

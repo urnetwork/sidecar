@@ -3,14 +3,14 @@
 // computetest.FakeReleaseSite (INTEGRATION.md §10.8 item 16; owner decision 1149): the hosts `ur update`, install.sh and
 // uninstall.sh read, on one FakeFileSite (file_site.go), which logs every request and holds the faults:
 //
-//	github.com      the sidecar repository's releases: every file a release publishes at download/v<version>/<name>, and
-//	                the newest one's at latest/download/<name> too, each a redirect on the way to the object host, as
-//	                GitHub answers
-//	object host     the files themselves
-//	ur.io           the install and uninstall scripts, and the key it publishes, which neither ur nor install.sh reads
+//	github.com   the sidecar repository's releases: every file of a release by its tag, and those of the release marked
+//	             Latest at releases/latest/download/<name> too, each a redirect on the way to the object host, as GitHub
+//	             answers
+//	object host  the files themselves
+//	ur.io        the install and uninstall scripts and the published key
 //
 // A test makes releases (release.go), promotes them in the order it wants and replays an older one: every release
-// promoted stays at its own address, and only which one is Latest moves. What a host might do wrong is a fault:
+// promoted stays at its own tag, and what is marked Latest alone moves. What a host might do wrong is a fault:
 //
 //	replay          Replay(older)                       expire       NewFakeRelease with an Expires that has passed
 //	withhold        Fault(name, FakeFileWithheld)       break        Fault(name, FakeFileBroken), or a FakeReleaseBreak
@@ -24,12 +24,10 @@
 package computetest
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,24 +38,20 @@ import (
 
 const (
 	// The addresses a release build reads, cmd_update.go's and install.sh's own (identifiers).
-	FakeReleaseBaseUrl      = "https://github.com/urnetwork/sidecar/releases"
-	FakeReleaseLatestUrl    = FakeReleaseBaseUrl + "/latest/download"
-	FakeReleaseStatementUrl = FakeReleaseLatestUrl + "/" + FakeReleaseStatementName
-	FakeReleaseArtifactUrl  = FakeReleaseBaseUrl + "/download"
-	FakeReleaseScriptUrl    = "https://ur.io/app"
+	FakeReleaseUrl = "https://github.com/urnetwork/sidecar/releases"
+	// The newest release's statement. Every other file of that release is beside it.
+	FakeReleaseLatestUrl   = FakeReleaseUrl + "/latest/download/ur-release.json"
+	FakeReleaseArtifactUrl = FakeReleaseUrl + "/download"
+	FakeReleaseScriptUrl   = "https://ur.io/app"
 	// Where the stand-in GitHub sends a download, in place of GitHub's object store.
 	FakeReleaseObjectUrl = "https://release-assets.example/ur"
-
-	// A release's statement, and its signature that install.sh reads, by their files' names (identifiers).
-	FakeReleaseStatementName        = "ur-release.json"
-	FakeReleaseInstallSignatureName = "SHA256SUMS.sshsig"
 )
 
 var (
 	// A request that says who made it.
 	ErrFakeReleaseNamesSomeone = errors.New("computetest: a request about a release names someone or something")
-	// install.sh's text is not the form its pin is written into.
-	ErrFakeReleaseScript = errors.New("computetest: install.sh pins no one release key to change")
+	// install.sh's text holds no one line that pins the release key.
+	ErrFakeReleaseScript = errors.New("computetest: install.sh has no release key's pin to replace")
 )
 
 // See the file header.
@@ -67,17 +61,17 @@ type FakeReleaseSite struct {
 	releaseLock sync.Mutex
 	// the releases promoted, by version
 	releases map[string]*FakeRelease
-	// the one GitHub calls Latest
+	// the one marked Latest
 	latest *FakeRelease
 }
 
-// Starts the hosts with no release published: the newest one's statement answers 404.
+// Starts the hosts with nothing promoted: the newest release's statement answers 404.
 func NewFakeReleaseSite(args *FakeFileSiteArgs) (*FakeReleaseSite, error) {
 	site, err := NewFakeFileSite(args)
 	if err != nil {
 		return nil, err
 	}
-	for _, prefix := range []string{FakeReleaseScriptUrl + "/", FakeReleaseBaseUrl + "/", FakeReleaseObjectUrl + "/"} {
+	for _, prefix := range []string{FakeReleaseScriptUrl + "/", FakeReleaseUrl + "/", FakeReleaseObjectUrl + "/"} {
 		if err := site.Absent(prefix); err != nil {
 			site.Close()
 			return nil, err
@@ -86,14 +80,14 @@ func NewFakeReleaseSite(args *FakeFileSiteArgs) (*FakeReleaseSite, error) {
 	return &FakeReleaseSite{FakeFileSite: site, releases: map[string]*FakeRelease{}}, nil
 }
 
-// Publishes release under its own tag and makes it the Latest, as factury/release does.
+// Puts release at its own tag and marks it Latest, as the release channel does.
 func (self *FakeReleaseSite) Promote(release *FakeRelease) error {
 	if release == nil {
 		return fmt.Errorf("%w: no release", ErrFakeReleaseArgs)
 	}
 	files := fakeReleaseSiteFiles(release)
-	// a release of this version promoted before may have had one that this one lacks
-	for _, name := range []string{releasesig.SigName, FakeReleaseInstallSignatureName} {
+	// what one made for the tag before held and this one does not is not published any more
+	for _, name := range []string{releasesig.SigName, releasesig.SigsName, FakeReleaseSshsigName} {
 		if files[name] == nil {
 			self.Remove(FakeReleaseArtifactUrl + "/v" + release.Version + "/" + name)
 			self.Remove(FakeReleaseObjectUrl + "/v" + release.Version + "/" + name)
@@ -121,8 +115,9 @@ func (self *FakeReleaseSite) Promote(release *FakeRelease) error {
 	return self.point(release)
 }
 
-// Makes release the Latest, whose files alone are the ones at latest/download.
+// Marks release Latest: its files alone are the ones at releases/latest/download.
 func (self *FakeReleaseSite) point(release *FakeRelease) error {
+	const latestUrl = FakeReleaseUrl + "/latest/download/"
 	files := fakeReleaseSiteFiles(release)
 	self.releaseLock.Lock()
 	previous := self.latest
@@ -131,12 +126,12 @@ func (self *FakeReleaseSite) point(release *FakeRelease) error {
 	if previous != nil {
 		for name := range fakeReleaseSiteFiles(previous) {
 			if files[name] == nil {
-				self.Remove(FakeReleaseLatestUrl + "/" + name)
+				self.Remove(latestUrl + name)
 			}
 		}
 	}
 	for name := range files {
-		if err := self.Redirect(FakeReleaseLatestUrl+"/"+name, FakeReleaseArtifactUrl+"/v"+release.Version+"/"+name); err != nil {
+		if err := self.Redirect(latestUrl+name, FakeReleaseArtifactUrl+"/v"+release.Version+"/"+name); err != nil {
 			return err
 		}
 	}
@@ -150,8 +145,8 @@ func fakeReleaseSiteFiles(release *FakeRelease) map[string][]byte {
 	return files
 }
 
-// Makes version the Latest again, everything about it still signed: the replay that whoever controls the repository, and
-// no key, can do.
+// Marks version Latest again, everything about it still signed: the replay an attacker with GitHub's place, and no key,
+// can do.
 func (self *FakeReleaseSite) Replay(version string) error {
 	self.releaseLock.Lock()
 	release := self.releases[version]
@@ -162,21 +157,17 @@ func (self *FakeReleaseSite) Replay(version string) error {
 	return self.point(release)
 }
 
-// The release GitHub calls Latest now, nil before the first.
+// The release marked Latest now, nil before the first.
 func (self *FakeReleaseSite) Latest() *FakeRelease {
 	self.releaseLock.Lock()
 	defer self.releaseLock.Unlock()
 	return self.latest
 }
 
-// Publishes pair's Ed25519 key as ur.io shows the release key, release-key.pub. Neither ur nor install.sh reads it, so a
-// test puts an attacker's here and nothing changes.
+// Publishes pair's public key as ur.io shows it, release-key.pub. ur and install.sh never read it, so a test puts an
+// attacker's here and nothing changes.
 func (self *FakeReleaseSite) PublishKey(pair *FakeReleasePair) error {
-	line, err := pair.InstallKeyLine()
-	if err != nil {
-		return err
-	}
-	return self.PutBytes(FakeReleaseScriptUrl+"/release-key.pub", []byte(line+" "+FakeInstallNamespace+"\n"))
+	return self.PutBytes(FakeReleaseScriptUrl+"/release-key.pub", []byte(pair.PublicLine()+"\n"))
 }
 
 // Serves a script at https://ur.io/app/<name> as text.
@@ -184,54 +175,25 @@ func (self *FakeReleaseSite) PutScript(name string, content []byte) error {
 	return self.Put(FakeReleaseScriptUrl+"/"+name, &FakeFile{Body: content, ContentType: "text/plain; charset=utf-8"})
 }
 
-// The one line of install.sh that pins the release key, empty before there was one.
+// install.sh's pin of the release key.
 var fakeInstallPinPattern = regexp.MustCompile(`(?m)^    release_signer='[^'\n]*'$`)
 
-// install.sh with pair's key as its pin, and nothing else changed: the script a visitor would be served were pair the
-// release keys.
+// install.sh with pair's key in the place of the one it pins, and nothing else changed.
 func FakeInstallScript(script []byte, pair *FakeReleasePair) ([]byte, error) {
-	pins := fakeInstallPinPattern.FindAll(script, -1)
-	if len(pins) != 1 {
-		return nil, fmt.Errorf("%w: it has %d", ErrFakeReleaseScript, len(pins))
+	if len(fakeInstallPinPattern.FindAllIndex(script, -1)) != 1 {
+		return nil, fmt.Errorf("%w: %s", ErrFakeReleaseScript, fakeInstallPinPattern)
 	}
-	line, err := pair.InstallSignerLine()
-	if err != nil {
-		return nil, err
-	}
-	return bytes.Replace(script, pins[0], []byte("    release_signer='"+line+"'"), 1), nil
+	return fakeInstallPinPattern.ReplaceAllLiteral(script, []byte("    release_signer='"+pair.SignerLine()+"'")), nil
 }
 
-// The address the bytes of one of the Latest release's files are served at, by its name alone, on the object host. Before
-// the first release it is where the statement is asked for.
+// The address the bytes of one of the Latest release's files are served at, by its name alone: ur-release.json,
+// SHA256SUMS, a signature file or an artifact, each on the object host.
 func (self *FakeReleaseSite) Address(name string) string {
-	latest := self.Latest()
-	if latest == nil {
-		return FakeReleaseStatementUrl
+	version := ""
+	if latest := self.Latest(); latest != nil {
+		version = latest.Version
 	}
-	return FakeReleaseObjectUrl + "/v" + latest.Version + "/" + name
-}
-
-// How many of the requests since the first index of them asked which release is the Latest, as one check does once.
-func (self *FakeReleaseSite) StatementsAsked(index int) int {
-	count := 0
-	for _, request := range self.RequestsSince(index) {
-		if request.Address() == FakeReleaseStatementUrl {
-			count += 1
-		}
-	}
-	return count
-}
-
-// The names of the files that the requests since the first index of them read or found absent, in order, with no request
-// that a redirect alone answered.
-func (self *FakeReleaseSite) FilesRead(index int) []string {
-	names := []string{}
-	for _, request := range self.RequestsSince(index) {
-		if request.Status != http.StatusFound {
-			names = append(names, path.Base(request.Path))
-		}
-	}
-	return names
+	return FakeReleaseObjectUrl + "/v" + version + "/" + name
 }
 
 // Adds a fault of kind on the file Address names, on every request; one with a count, a place, a padding or other bytes
@@ -266,7 +228,7 @@ func (self *FakeReleaseSite) CheckAnonymous(index int, names ...string) error {
 				problem("the header %s", header)
 			}
 			for _, value := range values {
-				if header == "Referer" && !strings.HasPrefix(value, FakeReleaseBaseUrl+"/") {
+				if header == "Referer" && !strings.HasPrefix(value, FakeReleaseUrl+"/") {
 					problem("Referer %q", value)
 				}
 				for _, name := range names {

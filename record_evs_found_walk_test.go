@@ -115,8 +115,8 @@ func recordEvsWalkVersions(t *testing.T, streams sidecar.RecordStreams, repoId s
 
 // One read after a discovery asks for no statement a second time, whatever version it reads after; a read with no
 // discovery before it, one whose head moved since, one past the bound, and one the config log moved before, which may
-// have revoked a writer, walk the stream for themselves, on from the reader's own last read where that holds the version
-// they read after (record_evs_walk.go); and each gives the same versions.
+// have revoked a writer, ask for the statements themselves, past those that an earlier read walked; and each gives the
+// same versions.
 func TestRecordEvsStreamsReadTakesItsDiscoverysWalk(t *testing.T) {
 	world := newRecordEvsWorld(t)
 	repoId, err := world.NewRepo(t.Context())
@@ -198,15 +198,17 @@ func TestRecordEvsStreamsReadTakesItsDiscoverysWalk(t *testing.T) {
 	}
 	push()
 	discover(streams)
-	first := open(defaults)
-	discover(first)
+	fresh := open(defaults)
+	discover(fresh)
 	if err := world.Grant(repoId, sidecar.NewId(), sidecartest.RecordStreamsScope{Read: true}); err != nil {
 		t.Fatal(err)
 	}
-	if judged := read("a read after the config log moved", streams, 8, 1); strings.Count(judged, "\n") != 1 {
+	// it asks anew for the one push past those it read before, which it goes on from (record_evs_walk.go)
+	judged := read("a read after the config log moved", streams, 8, 1)
+	if strings.Count(judged, "\n") != 1 {
 		t.Errorf("a read after the config log moved gave\n%s", judged)
 	}
-	if judged := read("a first read after the config log moved", first, 0, 9); strings.Count(judged, "\n") != 9 {
-		t.Errorf("a first read after the config log moved gave\n%s", judged)
+	if all := read("a first read after the config log moved", fresh, 0, 9); !strings.HasPrefix(all, whole) || !strings.HasSuffix(all, judged) || strings.Count(all, "\n") != 9 {
+		t.Errorf("a first read after the config log moved gave\n%s", all)
 	}
 }

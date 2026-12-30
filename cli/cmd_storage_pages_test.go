@@ -19,6 +19,8 @@ type testUrStoragePages struct {
 	pages     []any
 	reads     bool
 	acts      []json.RawMessage
+	// one for each act in turn, then nil for the others
+	refusals []*sidecar.DaemonStorageRefusal
 }
 
 func (self *testUrStoragePages) start(t *testing.T, page string, act string, more ...*sidecar.DaemonMethod) *testUrDaemon {
@@ -46,7 +48,11 @@ func (self *testUrStoragePages) start(t *testing.T, page string, act string, mor
 			if !self.reads {
 				next()
 			}
-			return &sidecar.DaemonStoragePageReply{}, nil
+			reply := &sidecar.DaemonStoragePageReply{}
+			if 0 < len(self.refusals) {
+				reply.Refusal, self.refusals = self.refusals[0], self.refusals[1:]
+			}
+			return reply, nil
 		}},
 	}, more...)
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -87,7 +93,9 @@ func TestUrStorageImportBringsWhatThePersonChose(t *testing.T) {
 	}
 	stayed := parts(true)
 	stayed[1].Stayed = sidecar.StorageStaysRules
-	choose := &sidecar.StorageBringBackPage{Stage: sidecar.StorageBringBackChoose, MadeAtMs: 1_800_000_000_000, Parts: parts(false), FreeByteCount: -1}
+	choose := &sidecar.StorageBringBackPage{Stage: sidecar.StorageBringBackChoose, MadeAtMs: 1_800_000_000_000, Parts: parts(false), FreeByteCount: -1, LeftOutCount: 1, LeftOut: []*sidecar.StorageLeftOut{
+		{Kind: sidecar.StorageLeftOutContent, Count: 1},
+	}}
 	pages := &testUrStoragePages{pages: []any{
 		&sidecar.StorageBringBackPage{Stage: sidecar.StorageBringBackPick},
 		&sidecar.StorageBringBackPage{Stage: sidecar.StorageBringBackWords},
@@ -117,6 +125,7 @@ func TestUrStorageImportBringsWhatThePersonChose(t *testing.T) {
 		"these words don't open it", "   1  notes  3 files differ, 1.2 KiB, comes in as notes (export)", "   2  old  deleted for good since then",
 		"   -  logins, secrets and sessions  already in your storage", "   3  mail  not in your storage",
 		"old stays out. Your network's rules don't allow it.", "the rest is back",
+		"The storage's disk didn't give 1 part of the storage when the export was made, so it doesn't have them:\n  contents of files, of several repositories or none: 1\n",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("%q is missing in %q", want, stdout.String())
@@ -262,6 +271,10 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 		page(func(page *sidecar.StorageCopies) {}, row(func(row *sidecar.StorageCopy) {}), &sidecar.StorageCopy{SidecarId: otherId, Name: "tablet", CanAdd: true}),
 		page(func(page *sidecar.StorageCopies) { page.OldSignOut = sidecar.DeviceSignOutEnds }, row(func(row *sidecar.StorageCopy) {
 			row.MissingKnown, row.MissingCount, row.MissingNames, row.MissingMark = true, 3, []string{"taxes", "photos"}, "what was shown"
+			row.State, row.HolderUnreadCount = sidecar.StorageCopyPartial, 5
+			row.HolderUnread = []*sidecar.StorageLeftOut{
+				{Kind: sidecar.StorageLeftOutHistory, RepoId: &otherId, Name: "taxes", Count: 2}, {Kind: sidecar.StorageLeftOutContent, Count: 1},
+			}
 		})),
 		page(func(page *sidecar.StorageCopies) {
 			page.TakeOver, page.TakeOverId = sidecar.StorageTakeOverRunning, &copyId
@@ -284,8 +297,9 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 	output := stdout.String()
 	for _, want := range []string{
 		"desk keeps your network's storage from now on, and nas loses its access to your network.\nIt's also signed out of URnetwork. Its VPN ", "The copy is from ",
-		"nas still has access to your network.\nIt's also signed out of URnetwork, unless you've set up Sidecar there again. ", "What was saved only on nas after that is gone.",
-		"3 repositories aren't in this copy. If you use the copy, they're gone:", "  taxes\n  photos\n  1 more without a name here\n", "nas is removed",
+		"nas still has access to your network.\nIt's also signed out of URnetwork, unless you've set up Sidecar there again. ", "What was saved only on nas after that isn't in it and stays on that device.",
+		"the disk of nas doesn't give 5 parts of the storage any more, so this copy may not have them:\n  history of taxes: 2\n  contents of files, of several repositories or none: 1\n  2 more\n",
+		"3 repositories aren't whole in this copy. What is missing stays on nas:", "  taxes\n  photos\n  1 more without a name here\n", "nas is removed",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("%q is missing in %q", want, output)
@@ -294,7 +308,7 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 	if shown := tty.written.String(); !strings.Contains(shown, "Use the copy on desk?") || !strings.Contains(shown, "Remove nas from your network") {
 		t.Errorf("the terminal: %q", shown)
 	}
-	for _, word := range []string{"safe", "complete", "backed up"} {
+	for _, word := range []string{"safe", "complete", "backed up", "gone"} {
 		if strings.Contains(output, word) {
 			t.Errorf("a copy is called %s: %q", word, output)
 		}

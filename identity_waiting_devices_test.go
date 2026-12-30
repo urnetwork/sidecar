@@ -102,6 +102,96 @@ func TestALaterDeviceNamingAnInviteIsItsMembersToLetIn(t *testing.T) {
 	}
 }
 
+// A device that nothing names as another person's is still not let in as this person's own unless api lists it as one that
+// they set up: a colleague's second device while each member lets in their own, which api names to nobody else. No list is
+// a refusal too, and a device that the log has under this person already needs none.
+func TestADeviceNobodySaysIsOnesOwnIsNotLetInAsOnesOwn(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		notOwn       bool
+		waitingError int
+		paired       bool
+		allowed      bool
+	}{
+		{name: "their own", allowed: true},
+		{name: "a colleague's second device", notOwn: true},
+		{name: "no answer", waitingError: http.StatusServiceUnavailable},
+		{name: "their own, paired already", notOwn: true, paired: true, allowed: true},
+	} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		running, target := world.sidecar, world.api.target
+		running.waitingDevices.set(nil)
+		world.api.notOwn, world.api.waitingError = c.notOwn, c.waitingError
+		if c.paired {
+			world.stand(func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+		}
+		refused := func(err error) bool {
+			if c.waitingError != 0 {
+				return err != nil
+			}
+			return errors.Is(err, ErrSidecarAdmissionMember)
+		}
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); c.allowed && err != nil || !c.allowed && !refused(err) {
+			t.Errorf("%s: previewed: %v", c.name, err)
+		}
+		if _, err := running.OpenDeviceAdmission(t.Context(), target, world.memberId); c.allowed && err != nil || !c.allowed && !refused(err) {
+			t.Errorf("%s: opened: %v", c.name, err)
+		}
+		if items := world.pending(t); !c.allowed && len(items) != 0 {
+			t.Errorf("%s: %+v waits to be approved", c.name, items[0])
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+			t.Errorf("%s: %d statements were signed", c.name, len(posts))
+		}
+	}
+}
+
+// Somebody else's device is never let in as this person's own, whoever asks for it and by which way: one that api names under
+// another member, one that a verified invitation brought, and one that either named only after its question was opened.
+func TestAnothersDeviceIsNeverLetInAsOnesOwn(t *testing.T) {
+	for _, invited := range []bool{false, true} {
+		world, otherId := newTestDeviceAdmission(t), NewId()
+		world.consentSelf()
+		running, target := world.sidecar, world.api.target
+		itemId, err := running.OpenAdmission(&SidecarAdmissionRequest{SidecarId: target, MemberId: world.memberId, IdentityPublicKey: world.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if invited {
+			err = running.editAlarmRecord(func(record *sidecarAlarmRecord) bool {
+				record.Items = append(record.Items, &sidecarApprovalRecord{ItemId: NewId(), Kind: SidecarApprovalAdmission, SidecarId: &target, MemberId: &otherId,
+					IdentityPublicKey: bytes.Clone(world.key), Join: &sidecarMemberJoinProof{InviteId: NewId()}})
+				return true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			running.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: NewId(), MemberId: world.memberId}, {SidecarId: target, MemberId: otherId}})
+		}
+		if _, err := running.OpenDeviceAdmission(t.Context(), target, world.memberId); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: opened as one's own: %v", invited, err)
+		}
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: previewed as one's own: %v", invited, err)
+		}
+		if err := running.DecideApproval(t.Context(), itemId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarAdmissionMember) {
+			t.Errorf("invited %v: an older question approved: %v", invited, err)
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+			t.Fatalf("invited %v: %d statements were signed", invited, len(posts))
+		}
+		if invited {
+			continue
+		}
+		running.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: target, MemberId: world.memberId}})
+		if _, err := running.PreviewDeviceAdmission(t.Context(), target); err != nil {
+			t.Errorf("one's own device: %v", err)
+		}
+	}
+}
+
 // A device paired for reach alone is asked about once the network's log names it to take the store over, so a phone, which
 // has no terminal, can let in the server it named. One the log does not name is asked about nowhere.
 func TestThePairedDeviceNamedToTakeTheStoreIsAskedAbout(t *testing.T) {

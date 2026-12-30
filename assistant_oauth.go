@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // How an outside assistant signs in at a person's own computer (DESIGN-MCP.md §51.30; owner decisions 1596 and 1597): OAuth
 // 2.1 as MCP's authorization has it, with this computer as the resource and as the one that gives the sign-in. Our servers
@@ -78,7 +78,7 @@ type assistantForm struct {
 	EndMs     int64  `json:"e"`
 }
 
-// How far one assistant's request to be let in is.
+// Where an assistant's request to sign in stands until the person answers it.
 type assistantAskState string
 
 const (
@@ -186,14 +186,14 @@ func (self *AssistantServer) strangers(serve func(w http.ResponseWriter, r *http
 	}
 }
 
-// Whether one more caller that no sign-in names may be answered in this minute.
+// Whether one more request from an unknown caller is within this minute's allowance, counting it if so.
 func (self *AssistantServer) takeStrange() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.strange.take(self.args.Clock.Now(), self.args.Settings.StrangeMinuteCount)
 }
 
-// Writes value as the JSON answer with status.
+// Writes a value as a JSON answer with the given status.
 func assistantJson(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

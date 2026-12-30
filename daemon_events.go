@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's events (§18.5, §5.8; QD-821, question sdk-m8-02-remote-events): one bounded ring a daemon of the core's
 // SidecarEvents, from every Sidecar its host attaches, and the control method events that long-polls it, so a

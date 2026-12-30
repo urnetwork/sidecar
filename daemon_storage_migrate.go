@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's migration, export and import methods (§5.8's storage.*; D-CORE-22; STORAGE-814 T23; owner decision
 // 816), what `ur storage migrate|export|import` sends and what a remote-mode app's Storage().Migrations(), Export and
@@ -12,10 +12,9 @@
 //	                    dir as a job and answers at once with the job. A repeat call while it runs answers its
 //	                    progress; the first call after it ended answers how it ended, once; any later call starts a
 //	                    new job, which resumes a killed export's directory (storage_export.go's resume)
-//	storage.import      Confirm: {dir}. Checks the network's export in dir whole, writing nothing, then restores the
-//	                    store of another log it holds beside this device's own, and answers what it holds and what
-//	                    the store waits for; or {give_up}, which deletes that store again. It runs as long as the
-//	                    export is large, until its caller goes (DaemonMethod's Long); a repeat call goes on from there
+//	storage.import      Confirm: {give_up}. Deletes the store of another log that an import brought back beside the one in
+//	                    use, until its repos move. It runs until a copy under way has stopped (DaemonMethod's Long). An
+//	                    export comes in by storage.restore.* into empty storage, and by storage.back.* into the one in use
 //	storage.migrate     Confirm: {migration, destination} starts a pending migration into destination (a holder's
 //	                    sidecar_id, or hosted), which may be left out where the migration offers one store; a repeat
 //	                    call resumes one a pause or a kill stopped, and approves a review the inventory asked for.
@@ -92,19 +91,17 @@ type DaemonStorageMigrationsParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// storage.export's and storage.import's params.
+// storage.export's params.
 type DaemonStorageFolderParams struct {
 	Network string `json:"network,omitempty"`
 	// An absolute directory of this host's.
 	Dir string `json:"dir"`
 }
 
-// storage.import's params: the folder the export is in, or the giving up of the store an earlier import brought back.
+// storage.import's params: the giving up of the store an import brought back, and nothing else.
 type DaemonStorageImportParams struct {
 	Network string `json:"network,omitempty"`
-	// An absolute directory of this host's; "" with GiveUp.
-	Dir    string `json:"dir,omitempty"`
-	GiveUp bool   `json:"give_up,omitempty"`
+	GiveUp  bool   `json:"give_up,omitempty"`
 }
 
 // storage.migrate's params: a migration and its destination, or a clash and its answer.
@@ -323,6 +320,8 @@ type DaemonStorageExportJob struct {
 	ByteCount        int64 `json:"byte_count"`
 	WrittenByteCount int64 `json:"written_byte_count"`
 	KeptByteCount    int64 `json:"kept_byte_count,omitempty"`
+	// Done: what the storage's disk didn't give any more, and isn't in the export.
+	LeftOut []*StorageLeftOut `json:"left_out,omitempty"`
 	// A failed job's refusal, or its error's text.
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 	Error   string                `json:"error,omitempty"`
@@ -334,24 +333,9 @@ type DaemonStorageExportReply struct {
 	Refusal *DaemonStorageRefusal   `json:"refusal,omitempty"`
 }
 
-// What a checked export holds, as storage.import answers it.
-type DaemonStorageImportCheck struct {
-	// The export's directory in the folder, "" where the folder is the export's own directory.
-	Directory   string `json:"directory"`
-	NetworkId   Id     `json:"network_id"`
-	ExportId    *Id    `json:"export_id,omitempty"`
-	TimeMs      int64  `json:"time_ms"`
-	RepoCount   int    `json:"repo_count"`
-	ObjectCount uint64 `json:"object_count"`
-}
-
-// storage.import's reply: the check, or its refusal, as of what cannot be brought back here. A refusal of the check
-// itself carries no check.
+// storage.import's reply.
 type DaemonStorageImportReply struct {
-	Import *DaemonStorageImportCheck `json:"import,omitempty"`
-	// What the store it brought back waits for (SidecarStorageState.Restored): the 12 words.
-	Restored string                `json:"restored,omitempty"`
-	Refusal  *DaemonStorageRefusal `json:"refusal,omitempty"`
+	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
 // The storage jobs a daemon runs: each network's export and restore, and each migration's act. Safe for concurrent use.
@@ -583,21 +567,17 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodStorageImport,
 			Network: true,
 			Confirm: true,
-			// every object is read before the first is restored, and a check cut short starts over at the next import
+			// a copy under way stops first, and all that it wrote is deleted
 			Long: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonStorageImportParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				if params.GiveUp {
-					return jobs.giveUpImport(ctx, call.Sidecar, daemonStorageOrigin(call))
+				if !params.GiveUp {
+					return nil, errDaemonStorageParams
 				}
-				dir, err := daemonStorageDir(params.Dir)
-				if err != nil {
-					return nil, err
-				}
-				return jobs.checkImport(ctx, call.Sidecar, dir, daemonStorageOrigin(call))
+				return jobs.giveUpImport(ctx, call.Sidecar, daemonStorageOrigin(call))
 			},
 		},
 		{
@@ -830,6 +810,7 @@ func (self *daemonStorageJobs) startExport(running *Sidecar, networkId Id, dir s
 		job.wire.ExportId = &exportId
 		job.wire.Directory = result.Directory
 		job.wire.WrittenByteCount, job.wire.KeptByteCount = result.WrittenByteCount, result.KeptByteCount
+		job.wire.LeftOut = result.LeftOut
 	}()
 	return self.exportReply(networkId)
 }
@@ -857,60 +838,7 @@ func (self *daemonStorageJobs) exportReply(networkId Id) *DaemonStorageExportRep
 	return &DaemonStorageExportReply{Export: &wire}
 }
 
-// storage.import: the export in dir checked whole, writing nothing; then, on a device that keeps an island of its own or
-// uses the network's store, the store of another log it holds restored beside that one (storage_restore.go). An export of
-// the store in use goes to the page "Bring files back" (storage_bring_back.go), picked there.
-func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar, dir string, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
-	if origin != SidecarActConfirmed {
-		return nil, ErrSidecarActRefused
-	}
-	folder, err := self.newFolder(dir)
-	if err != nil {
-		return &DaemonStorageImportReply{Refusal: &DaemonStorageRefusal{Code: StorageRefusalFolder, Message: err.Error()}}, nil
-	}
-	offer, err := running.StorageImport(ctx, folder, origin)
-	if err != nil {
-		if refusal := daemonStorageActRefusal(err); refusal != nil {
-			return &DaemonStorageImportReply{Refusal: refusal}, nil
-		}
-		return nil, err
-	}
-	defer offer.Reader.Close()
-	manifest := offer.Reader.Manifest()
-	check := &DaemonStorageImportCheck{
-		Directory:   offer.Reader.Directory(),
-		NetworkId:   offer.Reader.NetworkId(),
-		TimeMs:      manifest.GetTimeMs(),
-		RepoCount:   len(manifest.GetRepos()),
-		ObjectCount: manifest.GetObjectCount(),
-	}
-	if offer.Reader.IsItsFolder() {
-		check.Directory = ""
-	}
-	if exportId, err := IdFromBytes(manifest.GetExportId()); err == nil {
-		check.ExportId = &exportId
-	}
-	if !offer.AnotherLog {
-		// what of it is missing here is chosen on its page, whose check reads the folder itself
-		err := running.ActOnStorageBringBack(ctx, &StorageBringBackAct{Act: StorageBringBackActCheck, Folder: folder}, origin)
-		if err != nil {
-			if refusal := daemonStorageActRefusal(err); refusal != nil {
-				return &DaemonStorageImportReply{Import: check, Refusal: refusal}, nil
-			}
-			return nil, err
-		}
-		return &DaemonStorageImportReply{Import: check}, nil
-	}
-	if err := running.StorageRestoreExport(ctx, offer, origin); err != nil {
-		if refusal := daemonStorageActRefusal(err); refusal != nil {
-			return &DaemonStorageImportReply{Import: check, Refusal: refusal}, nil
-		}
-		return nil, err
-	}
-	return &DaemonStorageImportReply{Import: check, Restored: running.StorageStatus().Restored}, nil
-}
-
-// storage.import with give_up: the store an earlier import brought back is deleted, its export untouched.
+// storage.import: the store an earlier import brought back is deleted, its export untouched.
 func (self *daemonStorageJobs) giveUpImport(ctx context.Context, running *Sidecar, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused

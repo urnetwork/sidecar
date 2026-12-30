@@ -107,7 +107,7 @@ func TestUrHarnessListRefusesHook(t *testing.T) {
 }
 
 // ur harness ls answers nothing of the person's other devices to a process of an agent that ur knows, on whichever of
-// its networks the agent runs.
+// its networks the agent runs, and nothing of the agents in the person's own enclaves.
 func TestUrHarnessListRefusedToAnAgentsTool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
 	defer cancel()
@@ -133,13 +133,18 @@ func TestUrHarnessListRefusedToAnAgentsTool(t *testing.T) {
 			}
 		}
 	})
-	list := func() (int, string) {
+	list := func(flags ...string) (int, string) {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		return cli.main(ctx, []string{"ur", "harness", "ls", "--network=" + listed.NetworkId().String()}), stderr.String()
+		return cli.main(ctx, append([]string{"ur", "harness", "ls", "--network=" + listed.NetworkId().String()}, flags...)), stderr.String()
 	}
 	// this world's devices follow no signed configuration, so a person is refused for that and not for who asks
 	if code, said := list(); code == urExitOk || strings.Contains(said, sidecar.ErrHarnessPersonOnly.Error()) {
 		t.Fatalf("a person's call: exit %d, %s", code, said)
+	}
+	enclave := []string{"--enclave=build1", "--live"}
+	code, person := list(enclave...)
+	if code == urExitOk || strings.Contains(person, sidecar.ErrRemoteHarnessUnavailable.Error()) {
+		t.Fatalf("a person's call for an enclave: exit %d, %s", code, person)
 	}
 
 	process, err := sidecar.SystemProcessTable().Process(os.Getpid())
@@ -156,5 +161,10 @@ func TestUrHarnessListRefusedToAnAgentsTool(t *testing.T) {
 	}
 	if code, said := list(); code == urExitOk || !strings.Contains(said, sidecar.ErrHarnessPersonOnly.Error()) {
 		t.Errorf("an agent's tool: exit %d, %s", code, said)
+	}
+	for _, flags := range [][]string{enclave, {"--live"}} {
+		if code, said := list(flags...); code == urExitOk || !strings.Contains(said, sidecar.ErrRemoteHarnessUnavailable.Error()) {
+			t.Errorf("an agent's tool with %v: exit %d, %s", flags, code, said)
+		}
 	}
 }

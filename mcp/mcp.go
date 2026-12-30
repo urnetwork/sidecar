@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Package mcp is §16's MCP server inside `ur daemon` (R-MCP-1, R-MCP-3, D-MCP-1, D-MCP-2): one go-sdk ServerSession
 // per `ur mcp` relay connection, over IOTransport on the daemon's local socket, so every harness on the host shares one

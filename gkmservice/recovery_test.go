@@ -63,6 +63,10 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	if code != http.StatusOK || results[0].GetStatus() != http.StatusCreated || results[1].GetStatus() != http.StatusForbidden {
 		t.Fatalf("staging a recovery wrap and a malformed one: %d", code)
 	}
+	unbound := &protocol.GkmRecoveryWrapItem{MemberId: world.memberId.Bytes(), BindingPrefix: newBinding, Ciphertext: gkmTestRecoveryCiphertext(3)}
+	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(key2), unbound); code != http.StatusOK || results[0].GetStatus() != http.StatusConflict {
+		t.Fatalf("staging to a binding the member does not hold: %d", code)
+	}
 	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(lostKey), item); code != http.StatusOK || results[0].GetStatus() != http.StatusCreated {
 		t.Fatalf("staging a lost claim's recovery wrap: %d", code)
 	}
@@ -76,6 +80,8 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	if code, results := world.postRecoveryWraps(world.adminToken, 2, gkmTestC8(key2), item); code != http.StatusOK || results[0].GetStatus() != http.StatusConflict {
 		t.Errorf("a staged recovery wrap once gen/2 exists: %d", code)
 	}
+	// the member rebinds
+	coverage.Current, coverage.Retired = bytes.Repeat([]byte{0xb2}, 32), [][]byte{bytes.Repeat([]byte{0xb1}, 32)}
 
 	device := fixture.newSidecar("sc-device", memberDeviceFacts(world.memberId))
 	fixture.auth.grant(device.sidecarId, world.repoId, sidecar.AclEvsRead)
@@ -93,8 +99,6 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 		t.Errorf("recovery:<member_id> for another member: %d", code)
 	}
 
-	// the member rebinds its recovery key
-	coverage.Current, coverage.Retired = bytes.Repeat([]byte{0xb2}, 32), [][]byte{coverage.Current}
 	rewrap := &protocol.GkmRecoveryWrap{
 		GroupId:          world.groupId.Bytes(),
 		Generation:       2,

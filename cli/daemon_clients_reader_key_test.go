@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -33,17 +32,10 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	}
 	// the device makes its owner's vault by itself once it stands, which moves the log under the repo's own calls
 	awaitTestUrOwnVault(t, ctx, net, engines, running)
-	// the clock goes on while the repo is made: its first key rides out what gkm and api's exchange haven't read yet, by
-	// waits that a clock standing still never ends
-	making, made := context.WithCancel(ctx)
-	followed := make(chan struct{})
-	go func() {
-		defer close(followed)
-		net.Clock().FollowRealTime(making, 10*time.Millisecond)
-	}()
+	// gkm may not have read the repo's creation yet, and is asked again after a wait
+	stopTime := passTestTime(ctx, net)
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
-	made()
-	<-followed
+	stopTime()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,17 +68,18 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	release := make(chan struct{})
 	released := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(released)
-	engine := net.Process("gkm").(interface{ Handler() http.Handler }).Handler()
 	path := "/gkm/reader-key/" + sidecar.EvsKeyId(running.Identity().SidecarId)
-	engines.Api().ServeService("gkm", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if holds.Load() && request.Method == http.MethodGet && request.URL.Path == path {
-			select {
-			case <-release:
-			case <-request.Context().Done():
+	engines.WrapGkm(func(engine http.Handler) http.Handler {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if holds.Load() && request.Method == http.MethodGet && request.URL.Path == path {
+				select {
+				case <-release:
+				case <-request.Context().Done():
+				}
 			}
-		}
-		engine.ServeHTTP(writer, request)
-	}))
+			engine.ServeHTTP(writer, request)
+		})
+	})
 	holds.Store(true)
 	reformer, ok := gkm.(interface {
 		ReformGroup(ctx context.Context, args *sidecar.GkmReformArgs) (sidecar.Id, error)

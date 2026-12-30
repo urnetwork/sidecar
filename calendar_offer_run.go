@@ -41,7 +41,7 @@ func (self *Sidecar) CalendarRunOffers(ctx context.Context, runId Id) ([]*Calend
 	return calendarOffersOfView(view, uidAnswers), nil
 }
 
-// The events that the run proposed, in its order, each once, with the person's answer where there is one.
+// The events that one session proposed, each once, read from its valid record items with the person's answers beside them.
 func calendarOffersOfView(view *SessionRunView, uidAnswers map[string]*CalendarOfferAnswer) []*CalendarRunOffer {
 	offers, seen := []*CalendarRunOffer{}, map[string]bool{}
 	for _, node := range view.Nodes {

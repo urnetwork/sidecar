@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 )
 
 // ErrCloudIndexerSerial means a cloud VM's serial identity is missing or does
@@ -18,6 +19,8 @@ var (
 	// ErrCloudIndexerAdmissionDecided means the local approval no longer awaits a decision.
 	// It is not proof that the signed admission reached the verified config.
 	ErrCloudIndexerAdmissionDecided = errors.New("the cloud indexer's admission already has a local decision")
+	// api gave no answer for the VM's identity, which says nothing of the VM: the next look asks again.
+	errCloudIdentityUnread = errors.New("the cloud indexer's identity could not be read now")
 )
 
 // Prepares a same-member approval for the native wizard's plain VM (D-CORE-26).
@@ -47,6 +50,9 @@ func (self *Sidecar) OpenCloudIndexerAdmission(ctx context.Context, serialId Id,
 
 	record, err := self.sidecarApi.GetIdentity(ctx, serialId, 0)
 	if err != nil {
+		if bundleReadUnanswered(err) {
+			return Id{}, fmt.Errorf("%w: %w", errCloudIdentityUnread, err)
+		}
 		return Id{}, err
 	}
 	if record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {

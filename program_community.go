@@ -7,7 +7,8 @@
 //	host     a share's host label is programs-<h>, <h> the first ProgramSettings.HostHashCharCount characters of the
 //	         lowercase, unpadded RFC 4648 base32 of a SHA-256 (QD-1514): over the member_id's 16 bytes on hosted and on
 //	         a network store, over those bytes followed by the island's Genesis's SHA-256 on an island, so two islands'
-//	         devices never answer for each other's shares. It is made once, when a share is made (PROG-M13-15); a share
+//	         devices never answer for each other's shares, and there IslandHostHashCharCount characters
+//	         (program_share_claim.go says why). It is made once, when a share is made (PROG-M13-15); a share
 //	         keeps the host its record names for its life, through every migration, so nothing here derives a host
 //	         for a share that has one
 //	readers  the devices that may run the member's schedules and serve their shares: the member's devices running
@@ -110,8 +111,9 @@ func ProgramCommunityShareHost(memberId Id, ref StorageStoreRef, settings *Progr
 	if memberId == (Id{}) {
 		return "", fmt.Errorf("%w: no member", ErrProgramActionInvalid)
 	}
-	hashed := memberId.Bytes()
+	hashed, charCount := memberId.Bytes(), settings.HostHashCharCount
 	if ref.Mode == StorageModeIsland {
+		charCount = settings.IslandHostHashCharCount
 		if len(ref.GenesisSha256) != sha256.Size {
 			return "", ErrProgramCommunityGenesisUnread
 		}
@@ -119,10 +121,10 @@ func ProgramCommunityShareHost(memberId Id, ref StorageStoreRef, settings *Progr
 	}
 	digest := sha256.Sum256(hashed)
 	encoded := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:]))
-	if settings.HostHashCharCount <= 0 || len(encoded) < settings.HostHashCharCount {
-		return "", fmt.Errorf("%w: a host hash of %d characters", ErrProgramActionInvalid, settings.HostHashCharCount)
+	if charCount <= 0 || len(encoded) < charCount {
+		return "", fmt.Errorf("%w: a host hash of %d characters", ErrProgramActionInvalid, charCount)
 	}
-	return programCommunityHostPrefix + encoded[:settings.HostHashCharCount], nil
+	return programCommunityHostPrefix + encoded[:charCount], nil
 }
 
 // The devices that may run the member's schedules and serve their shares in the current store (see the file's
@@ -216,8 +218,8 @@ const (
 	// No device serves it: on an island with no `ur daemon` device and no enclave, such as a phone's, until a store
 	// indexer gathers it; elsewhere until one of the member's daemons or enclaves reads the store.
 	ProgramCommunityServingNone ProgramCommunityServingWarning = "none"
-	// The share stays in the vault. The edge cannot verify this member's
-	// binding to the original link yet (QD-1984).
+	// The share stays in the vault. Its host is no host of this member's, or
+	// our servers did not take this device's word for it (QD-1984).
 	ProgramCommunityServingProofRequired ProgramCommunityServingWarning = "host_verification_required"
 )
 
@@ -344,6 +346,8 @@ type ProgramCommunityShare struct {
 
 // What a serving device reads of the vault's active shares (PROG-M13-16's server).
 type ProgramCommunityShares struct {
+	// Whose they are, for the statement of a host (program_share_claim.go).
+	MemberId Id
 	// Each active share once, by share id.
 	Shares []*ProgramCommunityShare
 	// The store's holder was away and these are what this device last verified of the vault.

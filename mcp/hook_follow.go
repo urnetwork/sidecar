@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // What of a hook event waits for its answer (DESIGN-COMPUTE §53.2; §53.10's Q-MANY-5, decided (b)). The
 // answer always waits for the event's taint and for the holds of the paths it names, both durable. Its entry in the
@@ -13,10 +13,10 @@
 // that voids harness evidence waits too, so no decision is taken on evidence it should have voided. A tool's end waits
 // where the harness does not name its calls before they run: nothing would keep its next tool from the scan's files.
 //
-// The run's next PreToolUse, and every capture, waits for the captures before it. So a scan after a tool sees the files
-// as that tool left them, as it did when the hook itself waited. `ur hook` waits only so long: where it lets the tool
-// begin first, the run counts a hook_failure gap, and the scans of the captures still to come read what they find as
-// foreign (HookOvertaken).
+// The run's next PreToolUse, its run_restore, and every capture, waits for the captures before it. So a scan after a
+// tool sees the files as that tool left them, as it did when the hook itself waited. `ur hook` waits only so long:
+// where it lets the tool begin first, the run counts a hook_failure gap, and the scans of the captures still to come
+// read what they find as foreign (HookOvertaken).
 //
 // A capture that fails after its answer, on a full disk say, or whose network has locked meanwhile, is never only
 // logged: its entry is spooled, or the run counts a gap, held in memory while the run's file cannot take it
@@ -165,7 +165,7 @@ func (self *hookFollowers) wait(ctx context.Context, key restorePointKey) error 
 	return waitFollower(ctx, done)
 }
 
-// Returns once every hook of the run that was answered so far is captured, or with ctx's error.
+// Returns once the captures so far of a run that follow their hooks' answers are done, or with ctx's error.
 func (self *McpServer) awaitCaptures(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error {
 	return self.hooks.followers.wait(ctx, restorePointKey{networkId: networkId, runId: runId})
 }

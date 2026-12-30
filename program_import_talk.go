@@ -43,9 +43,11 @@ func importRequestFields(body json.RawMessage, control bool) bool {
 
 // One current process and writer, pinned before any SSH call.
 type programImportAttachment struct {
-	core    *Sidecar
-	source  *RemoteHarnessHost
-	target  RemoteHarnessTarget
+	core   *Sidecar
+	source *RemoteHarnessHost
+	target RemoteHarnessTarget
+	// what its links are opened by, nil for an app's own over its member replica
+	permit  *harnessLinkPermit
 	binding programImportBinding
 	request ProgramImportTalk
 	session Id
@@ -184,8 +186,15 @@ func (self *ProgramSettings) importTalk(ctx context.Context, request ProgramImpo
 	return item, state, nil
 }
 
-// The person cannot select the target by a guessed enclave name.
-func (self *Sidecar) importTalkTarget(ctx context.Context, request ProgramImportTalk) (*programImportAttachment, error) {
+// The person cannot select the target by a guessed enclave name. By permit, nil for an app's own over its member replica.
+func (self *Sidecar) importTalkTarget(ctx context.Context, permit *harnessLinkPermit, request ProgramImportTalk) (*programImportAttachment, error) {
+	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
+	if permit != nil {
+		if !permit.ownEnclaves || !permit.current() {
+			return nil, ErrHarnessRpcRefused
+		}
+		capture = permit.capture
+	}
 	state, model, err := self.importTalkState(ctx, request)
 	if err != nil {
 		return nil, err
@@ -200,7 +209,7 @@ func (self *Sidecar) importTalkTarget(ctx context.Context, request ProgramImport
 		return nil, err
 	}
 	name := "enclave:" + row.Name
-	list, targets, source, err := self.remoteHarnessListFor(ctx, self.remoteHarnessScope(name), name, b.MemberId)
+	list, targets, source, err := self.remoteHarnessListFor(ctx, capture, name, b.MemberId)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +217,8 @@ func (self *Sidecar) importTalkTarget(ctx context.Context, request ProgramImport
 	if !ok || source == nil || source.Manage == nil || source.Open == nil || !target.currentScope() || !importTalkWriter(target, b, row) {
 		return nil, ErrHarnessRpcRefused
 	}
-	proof := &programImportAttachment{core: self, target: target, source: source, request: request, binding: b, session: state.session, model: model}
+	target.personOnly = permit != nil
+	proof := &programImportAttachment{core: self, target: target, source: source, permit: permit, request: request, binding: b, session: state.session, model: model}
 	if !proof.observed(list) || proof.current(ctx) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -260,10 +270,18 @@ func (self *programImportAttachment) standing(ctx context.Context) error {
 
 // Opens the management link, or session's own, after one look.
 func (self *programImportAttachment) open(ctx context.Context, session Id) (*HarnessRemoteSession, error) {
-	if self.current(ctx) != nil {
+	if self.current(ctx) != nil || self.permit != nil && !self.permit.current() {
 		return nil, ErrHarnessRpcRefused
 	}
-	return self.core.openRemoteHarnessChecked(ctx, self.source, self.target, session, self.standing)
+	opened, err := self.core.openRemoteHarnessChecked(ctx, self.source, self.target, session, self.standing)
+	if err != nil || self.permit == nil {
+		return opened, err
+	}
+	if err := self.permit.opened(opened); err != nil {
+		opened.Close()
+		return nil, err
+	}
+	return opened, nil
 }
 
 // Why the lease ended, nil while it holds.

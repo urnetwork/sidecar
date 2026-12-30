@@ -730,6 +730,109 @@ func checkThreadDropStashAndWorkingChanges(t *testing.T, kind ThreadWhat) {
 	}
 }
 
+// The build files a worktree ignores may be gigabytes, so a Drop tells each by which file it is and by its last change,
+// without its content: one that nobody may read goes, two names of one file go, and a write of the same size with its
+// time put back still takes the person's yes back.
+func TestThreadDropLeavesIgnoredFilesUnread(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestWrite(t, repo, ".gitignore", "*.cache\n")
+	threadTestWrite(t, repo, "file", "initial\n")
+	threadTestGit(t, repo, "add", ".")
+	threadTestGit(t, repo, "commit", "-q", "-m", "Initial")
+	threadTestGit(t, repo, "worktree", "add", "-qb", "work", linked)
+	threadTestWrite(t, linked, "extra", "untracked\n")
+	threadTestWrite(t, linked, "closed.cache", "closed\n")
+	threadTestWrite(t, linked, "first.cache", "1234\n")
+	if err := os.Chmod(filepath.Join(linked, "closed.cache"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(linked, "first.cache"), filepath.Join(linked, "second.cache")); err != nil {
+		t.Fatal(err)
+	}
+	h, store, _ := threadDropFixture(t, root)
+	found := func() *Thread {
+		t.Helper()
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+		if err != nil || scan.Unverified != nil {
+			t.Fatalf("scan %v %v", err, scan)
+		}
+		row := threadTestFindings(scan)["worktree:feature"]
+		if row == nil {
+			t.Fatal("linked tree missing")
+		}
+		return row
+	}
+	row := found()
+	row.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	v := threadActionFixture(t, store, row)
+	choice := &ThreadChoice{Id: threadReviewId(v.Thread.Id), Verb: ThreadDrop}
+	review := func() *ThreadPreview {
+		t.Helper()
+		p, err := h.PreviewThread(ctx, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes := map[string]int64{}
+		for _, file := range p.Loss.Files {
+			if file.State == threadDropIgnoredState {
+				sizes[file.Name] = file.Size
+			}
+		}
+		if len(sizes) != 3 || sizes["closed.cache"] != 7 || sizes["first.cache"] != 5 || sizes["second.cache"] != 5 {
+			t.Fatalf("the review names the ignored files %v", sizes)
+		}
+		return p
+	}
+	before := review()
+
+	name := filepath.Join(linked, "first.cache")
+	stood, err := os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, was, _ := threadDropChangeOf(stood, nil)
+	// a disk counts its times in ticks, so the write is made again until it is in a later one
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		threadTestWrite(t, linked, "first.cache", "4321\n")
+		if err := os.Chtimes(name, stood.ModTime(), stood.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		stands, err := os.Lstat(name)
+		if err != nil || stands.Size() != stood.Size() || !stands.ModTime().Equal(stood.ModTime()) {
+			t.Fatalf("the write shows: %v, %v", stands, err)
+		}
+		if _, is, known := threadDropChangeOf(stands, nil); known && is != was {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("this disk doesn't say when a file last changed")
+		}
+	}
+	if err := h.ApplyThread(ctx, choice, before.Digest, SidecarActConfirmed); err == nil {
+		t.Fatal("an ignored file written since the review went on that review's yes")
+	}
+	if content, err := os.ReadFile(name); err != nil || string(content) != "4321\n" {
+		t.Fatalf("the refused Drop left %q, %v", content, err)
+	}
+
+	current := found()
+	if _, err := store.Change(ctx, v.Thread.Id, RecordSourceObserved, func(t *Thread) error { t.Where = current.Where; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, review().Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(linked); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the worktree stands: %v", err)
+	}
+}
+
 // A worktree a person committed in holds the message git kept of that commit. Drop takes it into the archive, and
 // Restore puts it back beside the rest.
 func TestThreadDropOfAWorktreeSomeoneCommittedIn(t *testing.T) {

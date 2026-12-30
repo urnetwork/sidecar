@@ -20,17 +20,17 @@ import (
 // The keys of the member's settings file that a copy has.
 var takeoutSettingKeys = []string{"models", "approvals", "claims", "record"}
 
-// What the person's agents remember, and the person's own settings.
+// The notes and settings' part of a takeout.
 type takeoutSettingsSection struct {
 	sidecar *Sidecar
 }
 
-// See takeoutSection.
+// Says that this section is the notes and settings.
 func (self *takeoutSettingsSection) partKind() TakeoutPartKind {
 	return TakeoutPartSettings
 }
 
-// See takeoutSection.
+// Gathers the agents' notes, instructions, settings and calendar links and visits them as files, noting what couldn't be read.
 func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	texts := []*takeoutText{}
 	// each one that can't be read costs itself alone. order is what the keys of its files begin with

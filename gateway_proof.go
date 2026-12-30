@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Is the listener the daemon? (DESIGN-COMPUTE §8.4, D-GW-3, GW-M12-01.) Harnesses do not authenticate the gateway, so
 // a token goes only to a port the daemon is shown to hold:

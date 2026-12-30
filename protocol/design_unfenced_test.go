@@ -515,7 +515,7 @@ message EvsMigrateRequest {
 // 11.13.1's older row: an import's Signed EvsReseed over the whole repo and the refs it covers.
 message EvsImported { bytes statement = 1; bytes refs = 2; }
 message EvsObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
-message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; }
+message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; bool damaged = 5; }
 message EvsMoveRequest { bytes migration_id = 1; EvsRepoState to = 2; EvsStoreMode moved_to = 3; }
 message EvsStoreObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
 message EvsLeaseRequest { bytes ref_id = 1; uint64 base_version = 2; uint32 ms = 3; }
@@ -619,7 +619,11 @@ message EvsDropPreviewPath { bool list_match = 1; uint32 count = 2; repeated uin
 // store_genesis the tuple's last (owner decision 816's answer 23; storage-plan-wire-numbers, QD-1580).
 message SocketRegistrationClaim {
   bytes network_id = 1; string name = 2; bytes name_token = 3; bytes listen_id = 4; string protocol = 5;
-  string app_mode = 6; bytes store_genesis = 7;
+  string app_mode = 6; bytes store_genesis = 7; SocketProgramShareClaim program_share = 8;
+}
+// DESIGN-COMPUTE §29.11's evidence for a program page's host (QD-1984).
+message SocketProgramShareClaim {
+  bytes member_id = 1; bytes store_genesis = 2; uint64 issue_time_millis = 3; uint64 expire_time_millis = 4;
 }
 
 // sidecar/protocol/core.proto
@@ -1237,6 +1241,7 @@ message ProgramShareBody {
   int64 created_millis = 11;
   int64 revoked_millis = 12;
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
+  bytes store_genesis = 14;
 }
 
 // sidecar/protocol/acl.proto

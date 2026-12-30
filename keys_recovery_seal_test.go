@@ -15,6 +15,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -788,5 +789,57 @@ func TestBindRecoveryChecksTheGenesisSig(t *testing.T) {
 	rotation, err = world.sidecar.BindRecovery(ctx, &RecoveryBinding{SigningPublicKey: next.SigningPublicKey(), XwingPublicKey: next.XwingPublicKey(), GenesisSig: nextSig}, false, SidecarActConfirmed, nil)
 	if !errors.Is(err, ErrSidecarActPending) || rotation == nil || !rotation.Pending || !bytes.Equal(rotation.PreviousKeySha256, keys.KeySha256()) {
 		t.Fatalf("a lost answer: %+v, %v", rotation, err)
+	}
+}
+
+// Makes the wraps to a new code after so many tries that find them waiting.
+type testRecoveryWraps struct {
+	SidecarRecoveryGroups
+	waits, tries int
+}
+
+func (self *testRecoveryWraps) CompleteRecoveryBinding(ctx context.Context, expected []byte) error {
+	if self.tries++; self.tries <= self.waits {
+		return ErrGkmWait
+	}
+	return nil
+}
+
+// A clock whose waits are over at once.
+type testNoWaitClock struct{ Clock }
+
+func (self testNoWaitClock) After(timeout time.Duration) <-chan time.Time {
+	over := make(chan time.Time, 1)
+	over <- time.Time{}
+	return over
+}
+
+func TestWhoeverMakesACodeHearsWhetherItOpens(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		rotation *RecoveryRotation
+		waits    int
+		tries    int
+		pending  bool
+	}{
+		{name: "they stand already", rotation: &RecoveryRotation{}},
+		{name: "they stand after a while", rotation: &RecoveryRotation{RewrapPending: true}, waits: 3, tries: 4},
+		{name: "they don't come", rotation: &RecoveryRotation{RewrapPending: true}, waits: 100, tries: 15, pending: true},
+		{name: "the binding waits for its approval", rotation: &RecoveryRotation{RewrapPending: true, ProposalId: []byte{1}}, pending: true},
+		{name: "the binding's post is still going", rotation: &RecoveryRotation{RewrapPending: true, Pending: true}, pending: true},
+	} {
+		groups := &testRecoveryWraps{waits: c.waits}
+		host := &Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{Clock: RealClock{}}}
+		uninstall := host.InstallRecovery(&SidecarRecoveryArgs{Groups: groups, Heads: struct{ SidecarRecoveryHeads }{}})
+		host.AwaitRecoveryWraps(t.Context(), c.rotation)
+		if c.rotation.RewrapPending != c.pending || groups.tries != c.tries {
+			t.Errorf("%s: pending %t after %d tries", c.name, c.rotation.RewrapPending, groups.tries)
+		}
+		uninstall()
+	}
+	alone := &RecoveryRotation{RewrapPending: true}
+	(&Sidecar{settings: testDefaultSettings(), clock: testNoWaitClock{Clock: RealClock{}}}).AwaitRecoveryWraps(t.Context(), alone)
+	if !alone.RewrapPending {
+		t.Error("nothing makes the wraps, and they stand")
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // A network's start over ur daemon (START-1; owner decision 1148; identity_network_start.go), so a desktop app starts its
 // network as a phone does. Base 1 takes a client of the account's own, which only the app's sign-in can make, and the

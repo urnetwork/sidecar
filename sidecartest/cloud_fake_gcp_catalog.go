@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The rows of FakeGcp's Billing Catalog (FakeGcp.SetCatalogPages; DESIGN-COMPUTE §11.7, QD-2195): Compute Engine's SKUs
 // in the form Google publishes them, for a test that needs a Google Cloud machine's price. The names are the ones the

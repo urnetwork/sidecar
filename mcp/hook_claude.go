@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Claude Code's hook payloads (§16.7's table; https://code.claude.com/docs/en/hooks, read 2026-11-03 and 2026-11-05):
 // one JSON object on stdin with session_id, transcript_path, cwd, hook_event_name and permission_mode, then the event's

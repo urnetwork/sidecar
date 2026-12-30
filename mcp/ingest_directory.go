@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's Run announcement row (MCP-M6-02; R-MCP-6, R-MCP-15, D-MCP-27, D-CORE-18, I-20): the ingest's RunLifecycle
 // wired to the team directory's runs (RECORD-M6-16's DirectoryRuns). This is the one call site: a run's start, with

@@ -162,7 +162,7 @@ func TestCloudWorldDaemonWizardLifetime(t *testing.T) {
 
 	// what a test gives the daemon's wizard, the one that stands has and each restarted one too
 	prepared := []*sidecar.CloudWizard{}
-	if err := world.PrepareWizards(func(wizard *sidecar.CloudWizard) error {
+	if err := world.ChangeEachWizard(func(wizard *sidecar.CloudWizard) error {
 		prepared = append(prepared, wizard)
 		return nil
 	}); err != nil {

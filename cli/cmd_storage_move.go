@@ -172,7 +172,7 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 	case migration.State == string(sidecar.SidecarMigrationFailed) && elsewhere:
 		lines = append(lines, fmt.Sprintf("The move stopped on %s. Open URnetwork there to go on.", device))
 	case migration.State == string(sidecar.SidecarMigrationFailed):
-		lines = append(lines, "The move stopped: "+urLastingName(migration.Error), urStorageMoveStaysWords+" ur storage migrate tries again.")
+		lines = append(lines, "The move stopped: "+urLastingName(urStorageMoveReason(migration)), urStorageMoveStaysWords+" ur storage migrate tries again.")
 	default:
 		lines = append(lines, urStorageProgressLine(migration))
 		switch {
@@ -667,4 +667,20 @@ func urStorageStatusMoveLines(ctx context.Context, cli *urCli, network string) [
 		}
 	}
 	return lines
+}
+
+// Why migration stopped, with the names of its repositories in the place of their ids: the core's words have those, since they
+// go to a log too.
+func urStorageMoveReason(migration *sidecar.DaemonStorageMigration) string {
+	reason := migration.Error
+	for _, repo := range migration.Repos {
+		if repo.Name == "" {
+			continue
+		}
+		if repo.Error == sidecar.StorageRepoDamagedWords {
+			return fmt.Sprintf("%q: %s", repo.Name, repo.Error)
+		}
+		reason = strings.ReplaceAll(reason, repo.RepoId.String(), fmt.Sprintf("%q", repo.Name))
+	}
+	return reason
 }

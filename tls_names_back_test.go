@@ -211,7 +211,8 @@ func TestTlsNamesSayWhatTheyWaitFor(t *testing.T) {
 			off:  func(world *tlsNamesTestWorld) { world.gate.serveErr = errors.New("no listener") },
 			mend: func(world *tlsNamesTestWorld) { world.gate.serveErr = nil }},
 	} {
-		func() {
+		t.Log(name)
+		{
 			world := newTlsNamesTestWorld(t)
 			given := world.openForGood(t, TlsPublishAudienceMembers)
 			asked := len(world.gate.authorized)
@@ -242,7 +243,7 @@ func TestTlsNamesSayWhatTheyWaitFor(t *testing.T) {
 			if back.Url != given.Url || back.Waits != "" || back.Limit != nil || world.served() != 2 || world.names.waits() || len(world.gate.authorized) != asked {
 				t.Fatalf("%s: %+v, %d served, %d asked", name, back, world.served(), len(world.gate.authorized)-asked)
 			}
-		}()
+		}
 	}
 }
 

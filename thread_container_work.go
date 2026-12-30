@@ -367,13 +367,29 @@ func (self *Harness) threadContainerWork(ctx context.Context, work *threadContai
 // Reads the thread's repository again and files how it stands, for the person's next look at it. An agent can be at work
 // there, so of what nobody filed yet only that thread's own branch is.
 func (self *Harness) lookThreadContainer(ctx context.Context, container threadContainerWorker, thread *Thread, settings *ThreadSettings) (*threadContainerWorked, error) {
+	return &threadContainerWorked{}, self.lookThreadWork(ctx, thread, func(store *ThreadStore, versions []*ThreadVersion, device Id) (*ThreadScanResult, error) {
+		tips, all := threadContainerTips(versions, device)
+		scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli(), threadScanWords(store, nil))
+		if err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(scans, func(scan *ThreadScanResult) bool { return scan.Repository == thread.Where.Repository })
+		if at < 0 || scans[at].Unverified != nil {
+			return nil, errThreadContainerScan
+		}
+		return scans[at], nil
+	})
+}
+
+// Files how the thread's repository stands by what scan finds there: see lookThreadContainer.
+func (self *Harness) lookThreadWork(ctx context.Context, thread *Thread, scan func(store *ThreadStore, versions []*ThreadVersion, device Id) (*ThreadScanResult, error)) error {
 	store, err := self.threadDecisionStore()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	versions, err := self.threads.store.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	device := threadDeviceOf(self.threads.store)
 	before, filed := map[Id]Id{}, map[string]bool{}
@@ -383,27 +399,22 @@ func (self *Harness) lookThreadContainer(ctx context.Context, container threadCo
 			filed[version.Thread.Key()] = true
 		}
 	}
-	tips, all := threadContainerTips(versions, device)
-	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli(), threadScanWords(store, nil))
+	found, err := scan(store, versions, device)
 	if err != nil {
-		return nil, err
-	}
-	at := slices.IndexFunc(scans, func(scan *ThreadScanResult) bool { return scan.Repository == thread.Where.Repository })
-	if at < 0 || scans[at].Unverified != nil {
-		return nil, errThreadContainerScan
+		return err
 	}
 	if _, err := ThreadReconcile(ctx, &ThreadReconcileArgs{
 		// the run that left the thread's work left this too, and its taint marks the words a container's scan gave
-		Store: self.threads.store, Scan: scans[at], Source: thread.Source, Before: before,
+		Store: self.threads.store, Scan: found, Source: thread.Source, Before: before,
 		Found: func(string) bool { return true },
 		FileIf: func(finding *Thread) bool {
 			return filed[finding.Key()] || finding.Where.Branch != "" && finding.Where.Branch == thread.Where.Branch
 		},
 	}); err != nil {
-		return nil, err
+		return err
 	}
 	// the device that asked reads the vault next
-	return &threadContainerWorked{}, store.log.flush(ctx)
+	return store.log.flush(ctx)
 }
 
 // One command of the container's Git, whose refusal the person reads.

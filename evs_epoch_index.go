@@ -242,10 +242,6 @@ func (self *evsListedNameIndex) createdAfterWalk(ctx context.Context, version ui
 		if err != nil {
 			return nil, err
 		}
-		manifest, err := keys.manifest(ctx, epoch)
-		if err != nil {
-			return nil, err
-		}
 		byTokens := map[string][][]byte{}
 		for _, names := range directories {
 			tokenPath, err := keys.tokenPathIn(ctx, names, epoch)
@@ -271,7 +267,7 @@ func (self *evsListedNameIndex) createdAfterWalk(ctx context.Context, version ui
 				if err != nil {
 					return nil, err
 				}
-				name, err := EvsNameOpen(manifest, pathKey, change.TokenPath.Last(), child, row.GetSealedName())
+				name, err := keys.openRow(ctx, row, epoch, statement.Statement.Push.GetGeneration(), pathKey, change.TokenPath.Last(), child)
 				if err != nil {
 					return nil, err
 				}

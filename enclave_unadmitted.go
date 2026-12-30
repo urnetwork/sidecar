@@ -148,7 +148,7 @@ func (self *EnclaveLauncher) nextIncarnation(ctx context.Context, file *EnclaveS
 	if !ok {
 		return last.Incarnation + 1, nil
 	}
-	latest, err := host.latestIncarnation(ctx, file.EnclaveId)
+	latest, err := host.LatestIncarnation(ctx, file.EnclaveId)
 	if err != nil {
 		return 0, err
 	}

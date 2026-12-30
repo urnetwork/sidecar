@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The replayed name index of a mounted branch (DESIGN-DETAILS 8.2.10, 9.2.7; EVS1-M2-47's seam): what section 9's
 // mapper builds a git-mode ref's PATH_EPOCH map from, read from the bare repository the sync engine keeps.

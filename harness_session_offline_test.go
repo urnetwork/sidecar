@@ -480,9 +480,9 @@ func TestSessionStepGivenUp(t *testing.T) {
 	}
 }
 
-// In a Community network the store is a device. Away is away; what it answers is an answer. A lease that isn't the person's own goes on
-// too while that device is away, by QD-2094: its term stands still, and its claim counts as it was last known. The person's own goes on
-// without that proof, and takes its claim again once the device is back.
+// In a Community network the store is a device. Away is away; what it answers is an answer. The person's own session goes on
+// without its claim's proof. Any other keeps its claim, which no other device can take while the store's device is away, and
+// its step asks nothing of the store.
 func TestSessionOfflineCommunityHolder(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	runId, otherId := NewId(), NewId()
@@ -504,7 +504,7 @@ func TestSessionOfflineCommunityHolder(t *testing.T) {
 	defer other.release()
 	writer.holder.goAway()
 	if err := other.work(t.Context()); err != nil || !other.verify(t.Context()) || !other.live() {
-		t.Fatal("a lease that isn't the person's own ended with its store's holder away", err)
+		t.Fatal("a lease that isn't the person's own waited for the store, or ended with its holder away", err)
 	}
 	if err := own.work(t.Context()); err != nil || !own.open() || own.live() {
 		t.Fatal("the person's own session stopped", err)

@@ -36,6 +36,7 @@ func TestAShareReviewIsMadeAgainWhileTheRulesMove(t *testing.T) {
 		"they move, then no such":       {moved: 1, then: ErrProgramNotFound, want: ErrProgramNotFound, reads: 2},
 		"the person left while it read": {moved: 100, ended: true, want: errProgramExportUnavailable, reads: 1},
 	} {
+		t.Log(name)
 		func() {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

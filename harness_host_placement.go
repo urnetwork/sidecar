@@ -357,8 +357,10 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource = "CPU"
 	case busy >= sample.target(settings):
 		// No quick call of the first pass waits behind a long job. Beside
-		// other programs' load alone it waits as all work does.
-		fit.over = work.ownQueue() && longJob && quickCount < settings.QuickCount
+		// other programs' load alone it waits as all work does. A look at a
+		// file or a small change of one that the person waits on takes no
+		// core worth the wait, however long other programs keep them.
+		fit.over = work.waiting && work.short && work.bounded || work.ownQueue() && longJob && quickCount < settings.QuickCount
 		if !fit.over {
 			fit.resource = "CPU"
 		}

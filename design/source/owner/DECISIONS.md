@@ -9412,3 +9412,31 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1633. **What becomes of the storage in an enclave that nothing brings to a newer image?**
     - Answer: It has to be moved out by a last day, or it is lost for good. The person is asked about that day by itself before the storage moves in, and each of their devices says it from 30 days ahead. On Google Cloud a running enclave goes over to a newer image with the person's yes, so it has no such day.
     - Written down from commits d386e7f112, 93a00bee02 and 5ac0714683 of 2026-12-27, which name this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1654. **When is a lost device that held the storage signed out, and by what, as a full copy goes on in its place?**
+    - Answer: Only once the copy could go on. The copy's device makes every check first and says that it is ready. Then our servers end the lost one's sign-in and name the device that goes on in one step, or do neither. While another standing device of the network has the storage nothing is removed, so two copies that can't reach each other never both go on.
+    - Written down from commit 0953c52a3f of 2026-12-28, which names this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1655. **What becomes of what was saved only on a lost device, once a full copy went on in its place?**
+    - Answer: It stays on that device, and nothing says that it is gone. A device that comes back finds itself signed out, reads that what was saved only there is still on it, and can export it.
+    - Written down from commits 0953c52a3f and ddfe4f8e8b of 2026-12-28, which name this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1656. **What do a full copy and an export do with what the holder's disk doesn't give any more?**
+    - Answer: They go on without it, by its name, and each later pass asks again. Neither is ever said to be whole then: it says how much is missing and of which repositories. Without the network's log a pass ends.
+    - Written down from commits 0953c52a3f and 87895217a2 of 2026-12-28, which name this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1657. **Can a removed device read the names of files that are added before the names are tokenized anew?**
+    - Answer: No. A push seals each name that it adds under its own generation, which a removed device never gets. Until the next path epoch that device can still test such a name, and not read it.
+    - Written down from commit 8966e19aa5 of 2026-12-28, which names this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1660. **May ur.io take a role from somebody who left the group it follows, without the passkey?**
+    - Answer: “Yes, remove it by itself (Recommended)”: while an Owner or Admin has ur.io open, it takes the role as the apps and `ur` do. It only takes, never gives. Every other change of a Team on ur.io still asks for the passkey (owner decision 1316).
+    - Statement: the owner's own answer, 2026-12-28.
+
+1661. **Do our servers know which device has a network's own storage?**
+    - Answer: Yes, that and nothing of what it stores. An Owner's device tells them of every change of the holder, a move and an enclave's start included, so that a copy that was off meanwhile doesn't go on in the place of a device from before.
+    - Written down from commit 0953c52a3f of 2026-12-28, which names this decision. The question and the answer in their own words aren't on file, nor whose they were.
+
+1683. **Can a device that only our servers call removed be signed out, with the storage it keeps?**
+    - Answer: Yes, after its person's yes. Our servers' answer to its sign-in (`sidecar_revoked`) opens the question and deletes nothing. The question says that this is their word and that the device's own records don't have it, names who else uses the storage, and offers the export. An error or no answer doesn't count as that word.
+    - Written down from commit 623b3b6d67 of 2026-12-28, which names this decision. The question and the answer in their own words aren't on file, nor whose they were.

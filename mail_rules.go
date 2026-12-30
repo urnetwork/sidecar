@@ -36,7 +36,7 @@ func (self *MailClient) rulesStatus() *MailRulesStatus {
 	return mailRulesStatusOf(config.AdminMemberIds(), memberId)
 }
 
-// The status for memberId: whether they are an admin of the network, and who the admins are.
+// Says whether this member can change the policy that gives nobody a mail address, and which admins can.
 func mailRulesStatusOf(adminMemberIds []Id, memberId Id) *MailRulesStatus {
 	return &MailRulesStatus{Admin: slices.Contains(adminMemberIds, memberId), AdminMemberIds: adminMemberIds}
 }

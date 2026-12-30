@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // harness_run's way to another of the person's devices (DESIGN-MCP.md §51.11; D-AG-24): the target every daemon's server
 // has from its start. It names the device to this one's Harness, which starts the run there with all its checks

@@ -563,37 +563,39 @@ func TestReseedMarksWhatADropTook(t *testing.T) {
 
 // The same of small files, whose entries come as zeros, in a one-part push's record as in the seal's of one in parts.
 func TestReseedMarksTheEntriesADropTook(t *testing.T) {
-	world := newDropIndexClientWorld(t)
-	preview := world.historyAndPreview()
-	entries := world.entriesOf(3)
-	world.dropAndWriteOn(preview)
-	next, result := world.checkReseeded(world.mirrored(), entries, 3, "gamma")
-	refId := result.Refs[0].RefId
-	dropPushId := next.dropPushId(refId, 5)
-	for version := uint64(1); version <= 3; version += 1 {
-		absent, _ := next.absentAt(refId, version)
-		if len(absent.GetSegments()) != 0 || len(absent.GetElidedDrops()) != 1 || !bytes.Equal(absent.GetElidedDrops()[0], dropPushId) {
-			t.Errorf("version %d says it lacks %v", version, absent)
+	t.Log("in one part")
+	{
+		world := newDropIndexClientWorld(t)
+		preview := world.historyAndPreview()
+		entries := world.entriesOf(3)
+		world.dropAndWriteOn(preview)
+		next, result := world.checkReseeded(world.mirrored(), entries, 3, "gamma")
+		refId := result.Refs[0].RefId
+		dropPushId := next.dropPushId(refId, 5)
+		for version := uint64(1); version <= 3; version += 1 {
+			absent, _ := next.absentAt(refId, version)
+			if len(absent.GetSegments()) != 0 || len(absent.GetElidedDrops()) != 1 || !bytes.Equal(absent.GetElidedDrops()[0], dropPushId) {
+				t.Errorf("version %d says it lacks %v", version, absent)
+			}
+		}
+		if result.LostCount() != 0 || len(next.lostRefIds()) != 0 {
+			t.Errorf("%d versions lost, %d refs named", result.LostCount(), len(next.lostRefIds()))
 		}
 	}
-	if result.LostCount() != 0 || len(next.lostRefIds()) != 0 {
-		t.Errorf("%d versions lost, %d refs named", result.LostCount(), len(next.lostRefIds()))
-	}
-}
-
-// The same of a push in parts.
-func TestReseedMarksTheEntriesADropTookOfAPushInParts(t *testing.T) {
-	world := newDropIndexClientWorld(t)
-	_, preview := world.partsAndPreview()
-	world.dropAndWriteOn(preview)
-	next, result := world.checkReseeded(world.mirrored(), nil, 2, "beta")
-	refId := result.Refs[0].RefId
-	absent, _ := next.absentAt(refId, 1)
-	if len(absent.GetElidedDrops()) != 1 || !bytes.Equal(absent.GetElidedDrops()[0], next.dropPushId(refId, 3)) {
-		t.Errorf("the push in parts says it lacks %v", absent)
-	}
-	if result.LostCount() != 0 {
-		t.Errorf("%d versions lost", result.LostCount())
+	t.Log("in parts")
+	{
+		world := newDropIndexClientWorld(t)
+		_, preview := world.partsAndPreview()
+		world.dropAndWriteOn(preview)
+		next, result := world.checkReseeded(world.mirrored(), nil, 2, "beta")
+		refId := result.Refs[0].RefId
+		absent, _ := next.absentAt(refId, 1)
+		if len(absent.GetElidedDrops()) != 1 || !bytes.Equal(absent.GetElidedDrops()[0], next.dropPushId(refId, 3)) {
+			t.Errorf("the push in parts says it lacks %v", absent)
+		}
+		if result.LostCount() != 0 {
+			t.Errorf("%d versions lost", result.LostCount())
+		}
 	}
 }
 

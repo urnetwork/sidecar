@@ -37,6 +37,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -212,6 +214,18 @@ func (self *storageWholeAcross) stopRun(ctx context.Context, migrationId Id, con
 		return errors.Join(errStorageMigrateRetryPending, ErrConfigAdoptDisagrees)
 	}
 	return nil
+}
+
+// Has our servers write this device as the one with the storage, and then its holder stop the log at the end of run, which names
+// this device and was read from the holder (storage_holder_tell.go).
+func (self *storageWholeAcross) askRelease(ctx context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error) {
+	tell := &storageHolderTell{HolderId: storageMigrateHolder(self.destination)}
+	if err := self.sidecar.passStorageHolder(ctx, tell, storageMigrateHolder(self.source)); errors.Is(err, errStorageHolderUntold) {
+		return nil, err
+	} else if err != nil {
+		return nil, errors.Join(errStorageWholeNotReleased, err)
+	}
+	return self.storageWholeDown.askRelease(ctx, run)
 }
 
 // Records the move of the network store into this device, which its verified log names the store indexer while its

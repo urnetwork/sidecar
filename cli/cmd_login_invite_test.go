@@ -227,6 +227,25 @@ func TestLoginWithAnInviteSaysWhyItIsNotIn(t *testing.T) {
 	}
 }
 
+// An invite is taken as the apps send it, in a page's address, and by itself.
+func TestLoginTakesTheLinkThatTheAppsSend(t *testing.T) {
+	invite := newTestUrInviteLink(t)
+	for _, sent := range []string{invite, "https://app.example/c#" + strings.Replace(invite, "#", "%23", 1), " https://app.example/c#" + strings.Replace(invite, "#", "%23", 1) + "\n"} {
+		taken, err := newUrLoginInvite(sent)
+		if err != nil {
+			t.Fatalf("a whole link is refused: %v", err)
+		}
+		if alone, err := newUrLoginInvite(invite); err != nil || taken.invite.Bearer() != alone.invite.Bearer() || taken.invite.Fragment() == nil {
+			t.Errorf("another invite is taken from the page's address: %v", err)
+		}
+	}
+	for _, half := range []string{"https://app.example/c", "https://app.example/c#", "http://app.example/c#" + invite, "https://app.example/c#x" + invite} {
+		if _, err := newUrLoginInvite(half); err == nil {
+			t.Errorf("%q is taken for an invite", half[:min(len(half), 24)])
+		}
+	}
+}
+
 // A link that is not whole signs nobody in, and is not repeated.
 func TestLoginRefusesHalfALink(t *testing.T) {
 	bearer := newTestUrInviteBearer(t)

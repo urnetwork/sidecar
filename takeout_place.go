@@ -51,7 +51,7 @@ type takeoutDirFolder struct {
 	info os.FileInfo
 }
 
-// See StorageFolder. Refused once the place is another one.
+// Creates a file in the chosen directory, only while it is still the same directory.
 func (self *takeoutDirFolder) CreateFile(name string) (StorageFolderWriter, error) {
 	if err := self.check(); err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func (self *takeoutDirFolder) RemoveFile(name string) error {
 	return self.StorageFolder.(StorageFolderRemover).RemoveFile(name)
 }
 
-// Refuses once the path is another directory than the one that was picked.
+// Fails where the chosen directory is gone or another one stands at its path, such as after a drive was swapped.
 func (self *takeoutDirFolder) check() error {
 	if info, err := os.Stat(self.path); err != nil || !os.SameFile(info, self.info) {
 		return fmt.Errorf("%w: %s", errTakeoutPlaceGone, self.path)
@@ -85,14 +85,14 @@ type takeoutDirWriter struct {
 	folder *takeoutDirFolder
 }
 
-// Gives the file the time of what it is a copy of, where the folder can.
+// Sets the file's time where the folder can.
 func (self *takeoutDirWriter) SetTime(modified time.Time) {
 	if timed, ok := self.StorageFolderWriter.(takeoutTimedWriter); ok {
 		timed.SetTime(modified)
 	}
 }
 
-// Publishes the file, unless the place is another one by now.
+// Keeps the file only if the directory is still the one that was chosen.
 func (self *takeoutDirWriter) Commit() error {
 	if err := self.folder.check(); err != nil {
 		return err

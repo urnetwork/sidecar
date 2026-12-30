@@ -26,8 +26,7 @@ func TestDaemonSaysWhereADeviceStands(t *testing.T) {
 	}
 	mine := DaemonRecoveryScope{ExpectedMemberId: world.sidecar.Enrollment().MemberId}
 
-	// a statement that lands has the log followed to its entry (Sidecar.noteLanded)
-	tip := &ConfigClient{position: NewMonitorValue[uint64](0)}
+	tip := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue(uint64(0))}
 	world.sidecar.configFollower.Store(&SidecarConfigFollower{client: tip, state: NewMonitorValue(SidecarConfigFollowerCatchingUp)})
 	reply, err := ask(&DaemonNetworkWaitingParams{DaemonRecoveryScope: mine})
 	if err != nil || reply.State != string(SidecarWaitUnknown) || reply.SidecarId != "" || reply.SafetyNumber != "" {

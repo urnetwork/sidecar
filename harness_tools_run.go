@@ -56,7 +56,7 @@ type harnessCallResult struct {
 	details     json.RawMessage
 	keep        bool
 	isError     bool
-	// no result yet: the call runs on as a job, or waits for a person (harness_act_mark.go)
+	// no result: the call runs on as a job, waits for a person, or was cut off by a restart (harness_act_mark.go)
 	isReceipt bool
 	// the other calls whose results it holds, a job tool's
 	resultOf   []string

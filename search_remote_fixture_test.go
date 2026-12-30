@@ -141,7 +141,7 @@ func (self *testSearchRemoteView) candidates(all bool) []*searchRemoteCandidate 
 
 // The order's first k after watermark and the one after, reading the all partition only once the buckets leave room, as
 // the engine's corpus reads its shards by their times.
-func (self *testSearchRemoteView) CandidatesAfter(ctx context.Context, watermark searchWatermark, k int) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error) {
+func (self *testSearchRemoteView) CandidatesAfter(ctx context.Context, watermark searchWatermark, k int, meter *SidecarRemotePage) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error) {
 	self.corpus.passes += 1
 	first := !self.firstPass
 	self.firstPass = true
@@ -233,7 +233,7 @@ func (self *testSearchRemoteView) Verify(ctx context.Context, candidate *searchR
 	return nil, false, nil
 }
 
-func (self *testSearchRemoteView) Tail(ctx context.Context, k int) ([]*protocol.SearchHit, bool, error) {
+func (self *testSearchRemoteView) Tail(ctx context.Context, k int, meter *SidecarRemotePage) ([]*protocol.SearchHit, bool, error) {
 	tail := []*protocol.SearchHit{}
 	for _, viewRef := range self.refs {
 		if viewRef.ref.row.served == protocol.SearchServed_SERVED_INDEX {

@@ -873,7 +873,7 @@ func TestTunNamesTheRefusalOfANetworksFollower(t *testing.T) {
 		!strings.Contains(shown, "config:   refused: ") || !strings.Contains(shown, "another genesis") {
 		t.Fatalf("ur status printed:\n%s", shown)
 	} else if strings.Count(shown, "witness:") != 1 || !strings.Contains(shown, "witness:  none yet: no other device has shown that it holds the same log") {
-		// a daemon compares a log on hosted storage too (§6.4)
+		// the log that stands is compared, and no other device of this member has seen it. The refused one is not
 		t.Errorf("ur status says of the comparison with other devices:\n%s", shown)
 	}
 

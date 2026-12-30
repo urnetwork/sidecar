@@ -20,7 +20,7 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 			continue
 		}
 		if !fields.Type().Field(i).IsExported() {
-			// the core's own word between its parts, which no app reads from a state either
+			// the device's own, which counts Queued and Left by it before either is read
 			continue
 		}
 		filled += 1

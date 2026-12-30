@@ -1066,6 +1066,8 @@ func TestADirectoryAtItsBoundFromRealSealedNamesFoldsWhole(t *testing.T) {
 	}
 	// a child removed and another added in one delta: still whole, folded and not
 	replacement := sealedRow("child-new.txt")
+	// sealed under a later generation than the epoch's, whose number a fold keeps
+	replacement.Generation = 7
 	pushDelta(2, 3, []*protocol.EvsName{replacement}, [][]byte{halves[0][0].GetToken()})
 	if listing := world.listing(directory); len(listing.Names) != 3584 {
 		t.Fatalf("with the window's delta: %d names", len(listing.Names))
@@ -1079,9 +1081,21 @@ func TestADirectoryAtItsBoundFromRealSealedNamesFoldsWhole(t *testing.T) {
 		if bytes.Equal(name.GetToken(), halves[0][0].GetToken()) {
 			t.Error("a removed child still listed")
 		}
+		if added := bytes.Equal(name.GetToken(), replacement.GetToken()); (name.GetGeneration() == 7) != added {
+			t.Errorf("a folded row of generation %d, the added one %t", name.GetGeneration(), added)
+		}
 	}
-	// carried into a new epoch, each row tagged: its bound and idx/'s bound hold
-	carried := carryEvsIndexEntry(world.entryOf(directory).Entry, 1)
+	// carried into a new epoch, each row tagged and each of a late generation: its bound and idx/'s bound hold
+	source := proto.Clone(world.entryOf(directory).Entry).(*protocol.EvsIndexEntry)
+	for _, row := range source.GetNames().GetNames() {
+		row.Generation = 1 << 27
+	}
+	carried := carryEvsIndexEntry(source, 1)
+	for _, row := range carried.GetNames().GetNames() {
+		if row.GetGeneration() != 1<<27 {
+			t.Fatalf("a carried row of generation %d", row.GetGeneration())
+		}
+	}
 	carriedBytes, err := proto.Marshal(carried)
 	if err != nil {
 		t.Fatal(err)

@@ -456,6 +456,25 @@ func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, addr
 	return args, client, nil
 }
 
+// The origin that a clone in the folder of an agent of this device names, by the rules the agent's own Git is held to here.
+func (self *harnessThreads) folderAccess(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, Id, error) {
+	host, ok := self.store.(*harnessSidecarThreads)
+	if !ok || self.harness.network == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	place, _, err := host.archivePlace()
+	if err != nil {
+		return nil, Id{}, err
+	}
+	identity := self.harness.network.Identity()
+	if identity == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	return self.memberRemote(ctx, place, remote, func(listed string) bool {
+		return threadContainerOriginListed(remote, listed, identity.NetworkId)
+	})
+}
+
 // Whether the enclave holder may read and write the general repository repoId at now, by the rules EVS itself holds it to:
 // what its sponsor is granted there, inside its own admission (DESIGN-COMPUTE §11.4). The record's view of the rules
 // (NewRecordAuthView) answers for logs alone and gives nobody a right to such a repository.

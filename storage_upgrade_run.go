@@ -207,6 +207,9 @@ func (self *storageUpgradeRun) moveLog(ctx context.Context) error {
 	}
 	for range storageUpgradeTipAttemptCount {
 		moved, err := self.stepLog(ctx)
+		if moved {
+			self.mover.sidecar.storageLogCameBack(ctx)
+		}
 		if moved || err != nil {
 			return err
 		}

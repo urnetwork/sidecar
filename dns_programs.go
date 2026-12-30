@@ -16,11 +16,13 @@ func ProgramShareLabelReserved(label string) bool {
 	return strings.HasPrefix(label, programCommunityHostPrefix)
 }
 
-// Accept exactly the lowercase unpadded base32 fragment used for a
-// member's published host. This grammar also applies to scoped hosts.
+// Accept exactly the lowercase unpadded base32 fragments used for a
+// member's published host, the shorter one of the member alone and the
+// longer one of an island. This grammar also applies to scoped hosts.
 func IsProgramShareLabel(label string) bool {
 	hash, ok := strings.CutPrefix(label, programCommunityHostPrefix)
-	if !ok || len(hash) != DefaultProgramActionSettings().HostHashCharCount {
+	settings := DefaultProgramActionSettings()
+	if !ok || len(hash) != settings.HostHashCharCount && len(hash) != settings.IslandHostHashCharCount {
 		return false
 	}
 	for _, c := range hash {

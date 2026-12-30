@@ -72,6 +72,8 @@ type EnrolledDirectInferTest struct {
 	attest      *ComputeAttest
 	shares      *inferCacheShareBook
 	programs    *inferProgramUsageBook
+	// ReviewPlansForTest gave the router its plans' stand-in issuers.
+	plansReviewed bool
 }
 
 // Builds a router for the given device without changing its shared components.

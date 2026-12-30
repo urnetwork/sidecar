@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The two attached-session tools of §16.5. No caller-selected run, folder or authority, and no Finish
 // or Drop. A placeholder session has no recorded folder and cannot see an unrelated run's threads.

@@ -26,6 +26,10 @@ type testDeviceLookup struct {
 	record   *sidecarIdentityReply
 	// what the lookup by client says of the tag, nil for an api that leaves it out
 	tagged *bool
+	// whether the list of what waits for the caller's own person leaves the device out, as one of another person's, or the
+	// status that refuses the list
+	notOwn       bool
+	waitingError int
 }
 
 // Answers the two lookups from the device's record, and the rest as the delta route does.
@@ -36,6 +40,13 @@ func (self *testDeviceLookup) RoundTrip(request *http.Request) (*http.Response, 
 	case request.Method == http.MethodGet && request.URL.Path == "/sidecar/identity" && request.URL.Query().Get("client_id") == self.clientId.String():
 		return testApiAnswer(http.StatusOK, &islandPairingIdentityReply{SidecarId: self.record.SidecarId, Tagged: self.tagged,
 			IdentityPublicKey: self.record.IdentityPublicKey, IdentityAlg: self.record.IdentityAlg, Status: self.record.Status})
+	}
+	if request.Method == http.MethodGet && request.URL.Path == "/sidecar/waiting" {
+		devices := []*SidecarWaitingDevice{{SidecarId: NewId()}}
+		if !self.notOwn {
+			devices = append(devices, &SidecarWaitingDevice{SidecarId: self.target})
+		}
+		return testApiAnswer(max(self.waitingError, http.StatusOK), &sidecarWaitingReply{Devices: devices})
 	}
 	return self.delta.RoundTrip(request)
 }
@@ -83,8 +94,8 @@ func newTestDeviceAdmission(t *testing.T) *testDeviceAdmission {
 
 // The target's row in the verified state.
 func (self *testDeviceAdmission) stand(edit func(row *bridge.SidecarRow)) {
-	row := &bridge.SidecarRow{SidecarId: self.api.target.Bytes(), MemberId: self.memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(self.key),
-		IdentityAlg: configIdentityAlgDouble, AdmittedAt: 3, LiveSince: 3}
+	row := &bridge.SidecarRow{SidecarId: self.api.target.Bytes(), MemberId: self.memberId.Bytes(), AdmittedAt: 3, LiveSince: 3,
+		IdentityAlg: configIdentityAlgDouble, IdentityKeySha256: testSigningKeyHash(self.key)}
 	edit(row)
 	self.authority.stateLock.Lock()
 	defer self.authority.stateLock.Unlock()

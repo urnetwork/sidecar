@@ -230,8 +230,7 @@ func TestStorageEventsCoalesceTheQueueCount(t *testing.T) {
 	}
 }
 
-// "Storage full on" names the device whose own store is full: this one, where a Community network keeps its storage. The
-// status has its name while there is room too (DESIGN.md §5.4's Holder: "island: this device's").
+// The storage is on a device with a name, full or not: this one, where a Community network keeps its storage.
 func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
 	net := newTestBridgeCompileNet(t)
 	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{

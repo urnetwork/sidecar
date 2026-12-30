@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -228,7 +229,7 @@ func TestEnclaveDaemonRunsInTheRoom(t *testing.T) {
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- daemon.Run(t.Context()) }()
-	for end := time.Now().Add(time.Minute); daemon.Readiness() != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); daemon.Readiness() != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}); runtime.Gosched() {
 		select {
 		case err := <-ended:
 			t.Fatalf("the daemon ended: %v", err)

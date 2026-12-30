@@ -38,7 +38,8 @@ func NewComputePersonClient(networkId Id, settings *ComputeClientSettings, send 
 	return &ComputePersonClient{networkId: networkId, settings: settings, send: send}
 }
 
-// Sends one request with the person's own sign-in, and reads its answer into result.
+// One request of a purchase under the person's own sign-in: it sends the body as JSON and reads the answer into result, an error
+// naming what the server refused.
 func (self *ComputePersonClient) call(ctx context.Context, method string, path string, body any, result any) error {
 	route := method + " " + path
 	var content []byte
@@ -53,7 +54,7 @@ func (self *ComputePersonClient) call(ctx context.Context, method string, path s
 		return err
 	}
 	if status/100 != 2 {
-		return newSidecarApiError(route, &http.Response{StatusCode: status}, answer, RealClock{}.Now)
+		return newSidecarApiError(route, &http.Response{StatusCode: status}, answer, clockOrReal(self.settings.clock).Now)
 	}
 	if json.Unmarshal(answer, result) != nil {
 		return computeReplyError(route, "not its json")
@@ -143,7 +144,7 @@ func (self *ComputeTiers) CreditsRefusal() error {
 	return computeTiersRefusal(ComputeRefusalSalesClosed)
 }
 
-// The refusal that api answered with code to a question for the plans.
+// The error of a tier list that the server answered but refused, under the server's code.
 func computeTiersRefusal(code string) error {
 	return &SidecarApiError{Route: "GET /compute/tiers", Status: http.StatusOK, Code: code}
 }

@@ -111,7 +111,7 @@ func TestPlanRequestThatNeverLeftShowsNoConnection(t *testing.T) {
 	dialer := &ModelEgressDialer{settings: DefaultPlanSettings(), clock: clockOrReal(nil), route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
 		return window, "", nil
 	}}
-	transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressAuto, version: 7}
+	transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressAuto, definition: source.definitions.Get(PlanIdGrok)}
 	ctx, connections := CountConnectionsForTest(t.Context())
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://issuer.device.example/token", nil)
 	if err != nil {

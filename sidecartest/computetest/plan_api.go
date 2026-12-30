@@ -26,7 +26,8 @@ type FakePlanModel struct {
 	Id            string `json:"id"`
 	Visible       bool   `json:"visible"`
 	ContextWindow int64  `json:"context_window"`
-	// The reasoning efforts it lists, its default first; none where empty.
+	// The reasoning efforts it lists, its default first. The browser plan's list names none, so a model of its has those of
+	// the signed definition, and only one with an empty list that isn't nil is listed as taking none.
 	Efforts []string `json:"efforts,omitempty"`
 }
 
@@ -265,13 +266,17 @@ func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
 		return
 	}
 	if self.issuer.kind == FakePlanChatGpt {
-		listed := []map[string]string{}
+		listed := []map[string]any{}
 		for _, model := range models {
 			visibility := "list"
 			if !model.Visible {
 				visibility = "hide"
 			}
-			listed = append(listed, map[string]string{"slug": model.Id, "display_name": model.Id, "visibility": visibility})
+			row := map[string]any{"slug": model.Id, "display_name": model.Id, "visibility": visibility}
+			if model.Efforts != nil && len(model.Efforts) == 0 {
+				row["efforts"] = model.Efforts
+			}
+			listed = append(listed, row)
 		}
 		fakeOauthWriteJson(w, http.StatusOK, map[string]any{"models": listed})
 		return

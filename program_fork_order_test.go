@@ -38,7 +38,7 @@ func TestProgramReadersHoldOnAForkInEveryOrder(t *testing.T) {
 		{name: "a later entry on another pinned one", entries: []testChainEntry{one, two, three, four, after}, forks: true},
 	} {
 		for _, order := range testChainOrders(c.entries) {
-			reader := &RecordReader{logs: map[Id]*recordReadLog{}}
+			reader := &RecordReader{logs: map[Id]*recordReadLog{}, auth: func() RecordAuthView { return nil }}
 			store := &ProgramStore{record: &SidecarRecord{reader: reader}}
 			log := reader.readLog(vault)
 			log.complete = true

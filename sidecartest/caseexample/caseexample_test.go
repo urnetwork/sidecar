@@ -1,0 +1,234 @@
+package caseexample
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The example that the tests hold a run to, written into a folder of examples.
+func writeTestExample(t *testing.T, change func(example *Example)) (string, *Example) {
+	t.Helper()
+	example := &Example{
+		Case: "START-1", Test: "TestE2eUserStart1", Folder: "start/first-computer", Title: "Add your first computer", Gives: "Your computer is on your network.",
+		Needs: []string{"A computer"}, Undo: "Remove it on the page Devices.",
+		Steps: []*ExampleStep{
+			{Do: "Sign in.", Types: []string{"ur login --name <your-network>"}},
+			{Do: "Look.", Types: []string{"ur status"}, Shows: []*ExampleShow{{Device: "phone", What: "devices"}}},
+		},
+		Script: true,
+	}
+	if change != nil {
+		change(example)
+	}
+	examples := t.TempDir()
+	encoded, err := json.Marshal(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(examples, CasesFolder), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(examples, CasesFolder, example.Case+".json"), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return examples, example
+}
+
+// What a case's close hears of the person who does what the example says, with name as the network's.
+func recordTestRun(name string, also ...string) *Record {
+	const home = "/tmp/ur-case-1/home"
+	recorder := NewRecorder()
+	login := recorder.Typed(home, []string{"ur", "login", "--name", name})
+	recorder.Printed(home, login, "\x1b[1mSigned in\x1b[0m to "+name+" at 2026-12-28 19:31:02\r\nKeys are in "+home+"/.ur\r\n")
+	recorder.Typed(home, []string{"ur", "hook", "claude"})
+	status := recorder.Typed(home, []string{"ur", "status"})
+	recorder.Printed(home, status, "on\n")
+	for _, command := range also {
+		recorder.Typed(home, strings.Fields(command))
+	}
+	recorder.Shown("phone", "devices", "laptop, 100.86.55.129, 01a2be10-63e0-8cab-8f36-0f85cc271452")
+	recorder.Says("phone", "devices", []string{"laptop"})
+	record := recorder.Record()
+	record.Case, record.Test, record.Passed = "START-1", "TestE2eUserStart1", true
+	return record
+}
+
+func TestRecordHasWhatWasTypedPrintedAndShownInOrder(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "records")
+	record := recordTestRun("dana791cdce212e9")
+	if err := record.Write(directory); err != nil {
+		t.Fatal(err)
+	}
+	records, err := ReadRecords(directory)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("read %d records: %v", len(records), err)
+	}
+	kinds := []StepKind{}
+	for _, step := range records[0].Steps {
+		kinds = append(kinds, step.Kind)
+	}
+	if want := []StepKind{StepTyped, StepPrinted, StepTyped, StepTyped, StepPrinted, StepShown, StepSays}; !slices.Equal(kinds, want) {
+		t.Errorf("the record has %v, want %v", kinds, want)
+	}
+	if printed := records[0].Steps[1]; printed.Of != 1 || strings.Contains(printed.Text, "/tmp/") {
+		t.Errorf("the first command printed %+v", printed)
+	}
+	if left, err := os.ReadDir(directory); err != nil || len(left) != 1 {
+		t.Errorf("the directory holds %d files: %v", len(left), err)
+	}
+}
+
+func TestRecordCutsWhatIsPastItsBounds(t *testing.T) {
+	recorder := NewRecorder()
+	recorder.Shown("phone", "a long page", strings.Repeat("é", recordTextByteCount))
+	step := recorder.Record().Steps[0]
+	if len(step.Text) != recordTextByteCount || step.CutByteCount != recordTextByteCount || !strings.HasSuffix(step.Text, "é") {
+		t.Errorf("kept %d bytes and cut %d", len(step.Text), step.CutByteCount)
+	}
+	for range 2 * recordRecordByteCount / recordTextByteCount {
+		recorder.Shown("phone", "a long page", strings.Repeat("a", recordTextByteCount))
+	}
+	if record := recorder.Record(); record.CutStepCount == 0 || len(record.Steps)+record.CutStepCount != 1+2*recordRecordByteCount/recordTextByteCount {
+		t.Errorf("kept %d steps and cut %d", len(record.Steps), record.CutStepCount)
+	}
+}
+
+// Two runs of one case come to the same example, whatever their ids, addresses, times and names were.
+func TestRunIsTheSameInEveryRun(t *testing.T) {
+	_, example := writeTestExample(t, nil)
+	first, missing := example.RunOf(recordTestRun("dana791cdce212e9"))
+	if 0 < len(missing) {
+		t.Fatal(missing)
+	}
+	second, _ := example.RunOf(recordTestRun("dana0a1b2c3d4e5f"))
+	firstJson, _ := json.Marshal(first)
+	secondJson, _ := json.Marshal(second)
+	if string(firstJson) != string(secondJson) {
+		t.Errorf("one run is %s\nand another %s", firstJson, secondJson)
+	}
+	if printed := first.Steps[0].Commands[0].Printed; printed != "Signed in to <your-network> at <time>\nKeys are in ~/.ur" {
+		t.Errorf("the example shows %q", printed)
+	}
+	if want := []string{"ur login --name <your-network>", "ur status"}; !slices.Equal(first.Commands, want) {
+		t.Errorf("the case types %q, want %q", first.Commands, want)
+	}
+}
+
+func TestWordsAreSteady(t *testing.T) {
+	example := &Example{Placeholders: []*Placeholder{{Pattern: `\bacme\b`, Is: "<your-team>"}, {Pattern: `ur://[^/ ]+/([^ ]+)`, Is: "<your-repo>"}}}
+	for text, want := range map[string]string{
+		"id 01a2be10-63e0-8cab-8f36-0f85cc271452":            "id <id>",
+		"short 01a2be10 of acme":                             "short <short-id> of <your-team>",
+		"saved /tmp/ur-1/home/notes/report.txt.":             "saved <folder>/report.txt.",
+		"mail sam@home1.example":                             "mail <name>@<your-domain>",
+		"https://api.store-five.example:10443/x":             "https://<your-domain>/x",
+		"at 2026-12-28T19:31:02Z, due 2026-12-29 and 07:30":  "at <time>, due <date> and <time>",
+		"100.86.55.129/32 and fd00:1:2::7":                   "<address>/32 and <address>",
+		"Enter code ABCD-1234":                               "Enter code <code>",
+		"clone ur://acme/notes notes":                        "clone ur://<your-team>/<your-repo> notes",
+		"dana:share/abcdefghijklmnopqrstuvwxyz#AZaz09_-x ok": "<share-link> ok",
+		"share rm abcdefghijklmnopqrstuvwxy7":                "share rm <token>",
+		"commit " + strings.Repeat("abcdefghijklm", 4):       "commit <your-text>",
+		"12345 23456 34567 45678\n56789 67890 78901 89012":   "<safety-number>",
+		"downloading 10%\rdownloading 100%\r\ndone":          "downloading 100%\ndone",
+		// words that a rule must leave alone
+		"3 of 12 files, 40 MB, version 2026.12.22, ur.io/app": "3 of 12 files, 40 MB, version 2026.12.22, ur.io/app",
+		"Claude Code: a decade of code":                       "Claude Code: a decade of code",
+	} {
+		if words := example.Words(text); words != want {
+			t.Errorf("%q becomes %q, want %q", text, words, want)
+		}
+	}
+}
+
+// Each kind of secret, planted, is refused, and the words of a real example aren't.
+func TestRefusesWhatNoExampleMayHold(t *testing.T) {
+	words := strings.Fields("abandon ability able about above absent absorb abstract absurd abuse access accident")
+	for name, text := range map[string]string{
+		"a sign-in token":            "Bearer eyJhbGciOiJIUzI1NiJ9.e30.x",
+		"a private key":              "-----BEGIN EC PRIVATE KEY-----",
+		"an api key":                 "key ur_sk_0123456789abcdefgh",
+		"a password in an address":   "https://dana:hunter2@ur.io/",
+		"a folder of the test's":     "kept in /mnt/data/run",
+		"a host of the test's own":   "sent to mx.internal",
+		"an address":                 "from 10.1.2.3",
+		"an id":                      "of 01a2be10-63e0-8cab-8f36-0f85cc271452",
+		"text of the test's own":     "the canary text",
+		"a key or a token":           "TOKEN MZXW6YTBOI2GK3TBNVSXG43BM5SQ",
+		"the test's machine":         "on Builder-Seven",
+		"a recovery code":            "write down 1. abandon 2. ability 3. able 4. about 5. above 6. absent",
+		"a recovery code: \"abandon": strings.Join(words, " "),
+	} {
+		findings := refused(text, []string{"builder-seven"}, words)
+		if !slices.ContainsFunc(findings, func(finding string) bool { return strings.HasPrefix(finding, name) }) {
+			t.Errorf("%q passes for %s: %q", text, name, findings)
+		}
+	}
+	if findings := refused("Signed in to <your-network> at <time>. About 3 GB are able to go. See https://ur.io/docs.", []string{"builder-seven"}, words); 0 < len(findings) {
+		t.Errorf("an example's own words are refused: %q", findings)
+	}
+}
+
+func TestCheckHoldsACaseToItsExample(t *testing.T) {
+	examples, example := writeTestExample(t, nil)
+	run, _ := example.RunOf(recordTestRun("dana791cdce212e9"))
+	encoded, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runPath(examples, "START-1"), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(record *Record, want ...string) {
+		t.Helper()
+		differences, err := Check(examples, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(differences) != len(want) {
+			t.Fatalf("differs in %q, want %q", differences, want)
+		}
+		for index, difference := range differences {
+			if !strings.Contains(difference, want[index]) {
+				t.Errorf("differs in %q, want %q", difference, want[index])
+			}
+		}
+	}
+	check(recordTestRun("dana0a1b2c3d4e5f"))
+	check(recordTestRun("dana0a1b2c3d4e5f", "ur devices"), `types "ur devices"`)
+	other := recordTestRun("dana0a1b2c3d4e5f")
+	other.Steps[3].Text = "ur state"
+	other.Steps[5].What = "computers"
+	check(other, `step 2: the case doesn't type "ur status"`, `step 2: phone never shows "devices"`, `types "ur state"`, `no longer types "ur status"`)
+	// another test of the case, and a case with no example, are held to nothing
+	other.Test = "TestE2eUserStart1Offline"
+	check(other)
+	other.Case = "START-2"
+	check(other)
+	if _, err := Check(t.TempDir(), other); err == nil {
+		t.Error("a folder that holds no examples passes")
+	}
+}
+
+func TestExampleSaysAllThatIsWrongWithIt(t *testing.T) {
+	examples, _ := writeTestExample(t, func(example *Example) {
+		example.Folder, example.Gives, example.Needs, example.Broke = "Start", "", nil, "The laptop dies"
+	})
+	_, err := ReadExample(examples, "START-1")
+	for _, want := range []string{"folder:", "gives:", "needs:", "script:"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("no word of %s in %v", want, err)
+		}
+	}
+	path := filepath.Join(examples, CasesFolder, "START-1.json")
+	if err := os.WriteFile(path, []byte(`{"case":"START-1","tittle":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadExample(examples, "START-1"); err == nil || !strings.Contains(err.Error(), "tittle") {
+		t.Errorf("a misspelt field passes: %v", err)
+	}
+}

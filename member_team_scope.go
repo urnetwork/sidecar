@@ -5,20 +5,26 @@
 // refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
 // by the name captureDaemonMemberTeamScope, and so does a person's control session that lists the member's other devices
 // (harness_remote_daemon.go), searches the member's sessions (session_search_member_daemon.go), or exports or shares a
-// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go). What reaches the member's own
-// agents' enclaves takes it too, by the name captureEnclaveMemberTeamScope: ur harness, ur ssh and ur bash go to an
-// enclave through the daemon, and so do the tools of the agents it hosts (DESIGN-COMPUTE §7.9, §7.10, §20.7, §37.16).
-// Nothing else does: opening an agent on another device, a device's management, an agent's own listing of the other
-// devices and a program's export by any other call stay refused without a replica. A capture pins this device's
-// committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
-// binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
-// refuses unless the expected member is the signed, consented member this device's admission names, an admission with no
-// deadline and no revocation (a Team member device's). Current checks every pin again
+// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go), and so does harness_run's
+// start on another device (harness_subagent_remote.go; DESIGN-MCP 51.11), which the person approves with its device,
+// model, limit and whole text, and so does all that an app does in the member's own enclaves, by the same callers and with
+// the checks, the approvals and the limits it has there (captureEnclaveCommandScope; owner decision 1682): a person's login,
+// the map of a port and an agent's enclave tools (1664), a run that goes on in one (1671; harness_remote_continue.go), the
+// sessions there that a person's control session opens (1681; harness_enclave_link.go), a program or a template that the
+// person runs there (program_enclave_entry.go), the agents there that ur harness ls and an agent's own listing ask for, an
+// agent that an agent here starts there (internalHarnessScope), and the person's decision about a thread that one holds
+// (thread_owner_link.go). Nothing else does: opening an agent on another device by any other call, a device's management,
+// an agent's own listing of devices and a program's export by any other call stay refused without a replica. A capture
+// pins this device's committed enrollment (its network row, the opened keychain and the hash of its signed identity
+// record, whose inner binding it verifies again), the standing config client with its log and state, and the installed
+// ConfigAuthority, and refuses unless the expected member is the signed, consented member this device's admission
+// names, an admission with no deadline and no revocation (a Team member device's). Current checks every pin again
 // without waiting on a busy owner: a lock it cannot take at once, a later head, a fork, a new authority, a closed
 // replica, follower or client, an ended generation, a locked instance or a changed identity record each answer false,
 // and the caller publishes nothing. SettledCurrent is that check for work a person may already have approved, which a
 // lock held for a moment must not refuse: it waits such a lock out, under its ctx, and checks every pin again. In the
-// daemon's own form the running generation stands in the replica's place, with the config component that follows for it.
+// daemon's own form the running generation stands in the replica's place, with the config component that follows for
+// it.
 //
 // The other wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
 // (keys_keychain.go's persistLock), so a write in flight on the same keychain delays the capture rather than refusing
@@ -121,16 +127,10 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 
 // CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, its listing of the member's other
 // devices, its search of the member's sessions and its program.export and program.share methods, which check the person's
-// own control session first: where no replica is registered, the verified config is the
-// daemon's own follower's.
+// own control session first, and for captureEnclaveCommandScope: where no replica is registered, the verified config is
+// the daemon's own follower's.
 func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
-}
-
-// CaptureMemberTeamScope for what reaches the member's own agents' enclaves. An enclave is named by its signed admission
-// and its settings in the member's vault, which are read under this scope, so an app and ur daemon take it alike.
-func (self *Sidecar) captureEnclaveMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
-	return self.captureDaemonMemberTeamScope(ctx, expectedMemberId)
 }
 
 // The expected member's scope over the follower that followerOf names for the active owner, refused where it names none.
@@ -264,9 +264,20 @@ func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
 	return err == nil && acl.ConsentedFor(sidecarId, memberId)
 }
 
-// captureEnclaveMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
-func (self *Sidecar) captureSettledEnclaveMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
-	return self.settleMemberTeamScope(ctx, self.captureEnclaveMemberTeamScope, expectedMemberId)
+// The scope that a command in the member's own enclave stands on, and with it all else that an app does there, for a
+// computer that runs ur as for an app (owner decisions 1664, 1671, 1681 and 1682; DESIGN-COMPUTE 7.10), once every lock it
+// reads that other work holds has been let go. Who asks is the caller's to check: the person's control session, a confirmed
+// map, a live run of an agent, or the person's yes to the continuation. What is opened over it is the caller's too: an
+// enclave of the member's own alone, never a device. An enclave's own sidecar, which carries a tag, commands no enclave.
+func (self *Sidecar) captureEnclaveCommandScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	scope, err := self.settleMemberTeamScope(ctx, self.captureDaemonMemberTeamScope, expectedMemberId)
+	if err != nil {
+		return nil, err
+	}
+	if memberId, untagged := configRowMember(scope.state.SidecarRow(scope.owner.identity.SidecarId)); !untagged || memberId != expectedMemberId {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	return scope, nil
 }
 
 // The mark of a ctx whose caller is a daemon method that checked the person's control session.
@@ -278,10 +289,10 @@ func withDaemonMemberTeamScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, daemonMemberTeamScopeKey{}, true)
 }
 
-// ctx with the form of the member's scope that asked's caller may take, for work which asked's call has done under a
-// context of its own, as an agent's turns are.
-func withMemberTeamScopeOf(ctx context.Context, asked context.Context) context.Context {
-	if checked, _ := asked.Value(daemonMemberTeamScopeKey{}).(bool); checked {
+// ctx with the form of the member's scope that caller has, for a check of caller's own that is asked again in the course of
+// what it started under a context of another's: a run's, which ends with its Harness.
+func withMemberTeamScopeOf(ctx context.Context, caller context.Context) context.Context {
+	if checked, _ := caller.Value(daemonMemberTeamScopeKey{}).(bool); checked {
 		return withDaemonMemberTeamScope(ctx)
 	}
 	return ctx

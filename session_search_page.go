@@ -2,7 +2,10 @@
 
 package sidecar
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 // The enrolled page has no file-name authority. Even a held link in a
 // matching turn cannot contribute a name to a query or its answer.
@@ -35,4 +38,9 @@ func encodeMemberSessionSearch(result *SessionSearchResult) ([]byte, error) {
 		Runs       []entry `json:"runs"`
 		Incomplete bool    `json:"incomplete"`
 	}{Runs: entries, Incomplete: result.Incomplete != nil})
+}
+
+// Searches held text alone (QD-2118): the page reads the text of a session only when the person opens it.
+func (self *SessionStorage) searchForPerson(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, sessionSearchWitness, error) {
+	return self.search(ctx, filter, scope)
 }

@@ -138,12 +138,16 @@ func TestDaemonFollowsAJoinedStoreAndADeviceThatLeaves(t *testing.T) {
 	hosting := &urDaemonNetwork{
 		daemon: world.daemon(running).daemon, bridges: world.bridges, further: running,
 		stop: func(running *sidecar.Sidecar) {
-			if err := world.net.CloseSidecar(world.ctx, running); err != nil {
+			if err := running.CloseAndWait(world.ctx); err != nil {
 				t.Error(err)
 			}
 		},
 	}
-	if err := hosting.stopHosting(networkId); err != nil {
+	// what its record still tries to send as it closes has a limit on the network's clock
+	stopTime := passTestTime(world.ctx, world.net)
+	err = hosting.stopHosting(networkId)
+	stopTime()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(world.heldBridges()) != 0 {

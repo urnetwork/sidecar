@@ -130,17 +130,16 @@ func TestMigrateTakesFormat2History(t *testing.T) {
 	fixture.engine.deps.Format2Rules = nil
 	fixture.arriving()
 	admin := fixture.token(fixture.adminId, "admin")
-	upload := func(segment []byte, pushId sidecar.Id) {
+	upload := func(segmentId [32]byte, pushId sidecar.Id) {
 		t.Helper()
-		segmentId := sha256.Sum256(segment)
 		path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(pushId)
-		if uploaded := fixture.requestOn(fixture.engine, http.MethodPut, path, admin, segment); uploaded.Code != http.StatusOK {
+		if uploaded := fixture.requestOn(fixture.engine, http.MethodPut, path, admin, history.segments[segmentId]); uploaded.Code != http.StatusOK {
 			t.Fatalf("a versionless version's content: %d", uploaded.Code)
 		}
 	}
 	for index, segmentId := range [][32]byte{firstId, secondId} {
 		body := &protocol.EvsReseedRequest{Statement: history.statements[index], Payload: reseedFormat2Payload(t, history.records[index])}
-		upload(history.segments[segmentId], pushIdOf(history.statements[index]))
+		upload(segmentId, pushIdOf(history.statements[index]))
 		fixture.requireCommitted(fixture.migrate(body), uint64(index+1))
 	}
 	fixture.awaitStepEights()
@@ -152,10 +151,10 @@ func TestMigrateTakesFormat2History(t *testing.T) {
 	next := fixture.plan()
 	next.PushId = testId("a push after the move")
 	newId, receipt := history.upload(fixture.pushFixture, next, checkTestPath("new"), 0, 3, "new")
-	upload(history.segments[newId], next.PushId)
-	body := fixture.bodyFormat2(next)
-	body.Receipts = append(body.Receipts, receipt)
-	fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), body), 3)
+	upload(newId, next.PushId)
+	pushed := fixture.bodyFormat2(next)
+	pushed.Receipts = []*protocol.EvsUploadReceipt{receipt}
+	fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), pushed), 3)
 }
 
 // A mover that comes back days later with nothing of its first try sends every segment again as its source has it, and evs

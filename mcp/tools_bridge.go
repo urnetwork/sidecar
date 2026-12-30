@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's bridge tools (MCP-M4-01; §17.9, §17.11, R-MCP-9, D-MCP-11, D-MCP-12, D-MCP-17, I-7, I-8, I-9, AD2):
 // bridge_list at R, bridge_forward and bridge_expose at O, and bridge_close at W, each acting through the daemon's

@@ -13,7 +13,17 @@
 //	         end (migrate/copy-commit) is what makes the pass count. Only then is it applied, from this disk alone. A kill
 //	         before the end leaves the copy as it was, one after it is applied at the next open
 //	erased   what the holder has no more goes from the copy in the same pass
+//	unread   what the holder's disk doesn't give any more, an object's header or its bytes, ends no pass (storage_unreadable.go).
+//	         The copy keeps what it has at that key, the record names it, and every later pass asks for it again. A ref whose
+//	         head is such an object keeps its earlier head in the copy, so nothing goes from its repo then: that head needs it.
+//	         Nothing goes either from the repo of such an object that the copy lacks: the holder puts records together
+//	         (hp/, pack/) and deletes what it put together, which the copy may be the last to have. pb/ is of several repos, so
+//	         none of it goes while a container is out, and what pidx/ says of that container stays away with it, since a
+//	         store believes that a container holds what pidx/ says. slot/ goes at all times, since a person may have erased it
 //	ahead    but a pass that would take away a repo that stands, or pushes of one, changes nothing (storage_copy_ahead.go)
+//	raw      a copy is marked raw from before its first object (MarkRaw, storage_backend_raw.go), and the mark has its end once it
+//	         took the holder's place and the devices brought what it lacked: no nightly job of that store judges what the
+//	         passes and the devices brought by its date
 //	record   migrate/copy-state: the log's Genesis and tip, when the snapshot was taken, the objects' count, bytes and the
 //	         digest of their list, and the repos it holds. No name and no key of a person's
 //	check    every object is read again and held to its SHA-256. One that doesn't read is named in the record, its repo isn't
@@ -92,8 +102,18 @@ type storageCopyState struct {
 	// when everything was last read again, and the keys that didn't read then
 	CheckedMs int64    `json:"checked_ms,omitempty"`
 	Damaged   []string `json:"damaged,omitempty"`
+	// what the holder's disk didn't give at the last pass, at most storageUnreadNamedMaxCount of UnreadCount
+	Unread      []*storageCopyUnread `json:"unread,omitempty"`
+	UnreadCount int64                `json:"unread_count,omitempty"`
 	// the last pass found that the holder doesn't have all of this, and left it as it is
 	Ahead bool `json:"ahead,omitempty"`
+}
+
+// An object that the holder's disk didn't give.
+type storageCopyUnread struct {
+	Key string `json:"k"`
+	// the copy has what stood there when it last read
+	Kept bool `json:"h,omitempty"`
 }
 
 // What the end of a pass's journal says (migrate/copy-commit).
@@ -112,8 +132,9 @@ type storageCopyEntry struct {
 	ByteCount  int64  `json:"n,omitempty"`
 	Sha256     []byte `json:"s,omitempty"`
 	EntryState string `json:"e,omitempty"`
-	// what the copy holds at Key didn't read at the last check. Its header may still say what it was meant to be
-	Damaged bool `json:"d,omitempty"`
+	// What the copy has at the key didn't read at the last check. Its header still says what it was, so only its bytes tell
+	// whether it is mended.
+	Mends bool `json:"m,omitempty"`
 }
 
 // How far a pass is.
@@ -148,12 +169,12 @@ func openStorageCopy(ctx context.Context, storageFs StorageFs, directory string,
 	return copy, nil
 }
 
-// Closes the store under the copy.
+// Closes the copy's store.
 func (self *storageCopy) Close() error {
 	return self.backend.Close()
 }
 
-// Runs a test's barrier of this name, where there is one.
+// Stops at a named barrier where a test set one.
 func (self *storageCopy) at(barrier string) error {
 	if self.barrier == nil {
 		return nil
@@ -173,7 +194,7 @@ func (self *storageCopy) recover(ctx context.Context) error {
 	return self.dropJournal(ctx)
 }
 
-// The copy's commit record, nil for none.
+// The copy's record of where its journal ends, nil before the first, and an error where it is damaged.
 func (self *storageCopy) readCommit(ctx context.Context) (*storageCopyCommit, error) {
 	content, err := self.backend.ReadControl(ctx, storageCopyCommitName)
 	if errors.Is(err, ErrBlobNotFound) {
@@ -189,7 +210,7 @@ func (self *storageCopy) readCommit(ctx context.Context) (*storageCopyCommit, er
 	return commit, nil
 }
 
-// Whether the state is of this version and whole.
+// Whether a copy's saved state is of this format and names the network, its tip and its list.
 func (self *storageCopyState) valid() bool {
 	return self.Version == storageCopyVersion && len(self.GenesisSha256) == sha256.Size && self.Tip != nil && len(self.ListSha256) == sha256.Size
 }
@@ -210,7 +231,7 @@ func (self *storageCopy) state(ctx context.Context) (*storageCopyState, error) {
 	return state, nil
 }
 
-// Replaces the copy's state.
+// Saves the copy's state.
 func (self *storageCopy) writeState(ctx context.Context, state *storageCopyState) error {
 	content, err := json.Marshal(state)
 	if err != nil {
@@ -233,16 +254,28 @@ func (self *storageCopy) repoIds(ctx context.Context) ([]Id, error) {
 	if err != nil {
 		return nil, err
 	}
-	damaged := map[Id]bool{}
+	damaged, unread := map[Id]bool{}, newStorageCopyUnreadKeys(state)
+	if unread.all {
+		// more than the record names: no repo is known to be whole
+		return []Id{}, nil
+	}
 	for _, key := range state.Damaged {
 		if repoId, ok := storageCopyKeyRepo(key); ok {
 			damaged[repoId] = true
 		}
 	}
+	for key := range unread.keys {
+		repoId, ok := storageCopyKeyRepo(key)
+		if storageCopyFamily(key) != "repo" && !(ok && slices.Contains(repoIds, repoId)) {
+			// keys, or a batch, of a repo that its name doesn't tell
+			return []Id{}, nil
+		}
+		damaged[repoId] = true
+	}
 	return slices.DeleteFunc(repoIds, func(repoId Id) bool { return damaged[repoId] }), nil
 }
 
-// The repos that content lists, by their ids one after another.
+// Reads the list of a copy's repo ids, which must be whole ids.
 func parseStorageCopyRepos(content []byte) ([]Id, error) {
 	if len(content)%len(Id{}) != 0 {
 		return nil, fmt.Errorf("%w: a copy's repos", ErrStorageDamaged)
@@ -286,7 +319,7 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 			return nil, self.noteAhead(ctx, last, fmt.Errorf("%w: %w: the holder's log is behind its copy's", ErrStorageExportInvalid, ErrStorageCopyAhead))
 		}
 	}
-	total, err := self.missing(ctx, source, last, stands)
+	total, unread, err := self.missing(ctx, source, last, stands)
 	if err != nil {
 		return nil, self.noteAhead(ctx, last, err)
 	}
@@ -297,9 +330,35 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 	if space.FreeByteCount < total+self.settings.FreeMinByteCount {
 		return nil, fmt.Errorf("%w: a copy needs %d bytes", ErrStorageCopyRoom, total)
 	}
+	for {
+		state, again, err := self.passWith(ctx, source, last, unread, func(done int64) {
+			if progress != nil {
+				progress(storageCopyProgress{DoneByteCount: done, ByteCount: total})
+			}
+		})
+		if err != nil || !again {
+			return state, err
+		}
+		// Bytes that don't read are met only as they are asked for. What was put together in them was noted as gone before that,
+		// so nothing of this counts, and with what is known now the pass is made once more. A third time keeps everything
+		unread.all = unread.again
+		unread.again = true
+		if err := self.dropJournal(ctx); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// One go of a pass that leaves out what unread names, and adds to it what else doesn't read. again: something went that has to
+// stay for it, and nothing was committed.
+func (self *storageCopy) passWith(ctx context.Context, source StorageExportSource, last *storageCopyState, unread *storageCopyUnreadKeys, progress func(doneByteCount int64)) (_ *storageCopyState, again bool, err error) {
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	// a copy is raw for as long as it is one, and until the devices brought what it lacks once it took the holder's place
+	if err := self.backend.MarkRaw(ctx, true); err != nil {
+		return nil, false, err
 	}
 	journal := &storageCopyJournal{copy: self, ctx: ctx, hash: sha256.New()}
 	state := &storageCopyState{
@@ -307,13 +366,8 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 		Tip: newStorageStatePin(source.Tip()), TakenMs: source.Time().UnixMilli(),
 	}
 	list, repos, done := sha256.New(), []byte{}, int64(0)
-	err = self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
-		if object == nil {
-			if last == nil {
-				return cluster.Delete(ctx, held.Key)
-			}
-			return journal.add(&storageCopyEntry{Key: held.Key, Gone: true}, nil)
-		}
+	// counts an object that the copy has from this pass on
+	has := func(object *StorageObject) error {
 		line, err := StorageExportListLine(object)
 		if err != nil {
 			return err
@@ -324,60 +378,159 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, s
 		if repoId, isRepo := parseStorageExportKeyId(strings.TrimPrefix(object.Key, EvsRepoObjectKeyPrefix)); isRepo && strings.HasPrefix(object.Key, EvsRepoObjectKeyPrefix) {
 			repos = append(repos, repoId.Bytes()...)
 		}
-		if storageCopySame(object, held) {
-			return nil
+		return nil
+	}
+	// leaves what the copy has at a key as it is
+	keep := func(held *StorageObject) (bool, error) {
+		switch {
+		case held == nil:
+			return false, nil
+		case held.Sha256 == nil:
+			state.Damaged = append(state.Damaged, held.Key)
+			return false, nil
 		}
-		body, err := source.Open(ctx, object)
+		return true, has(held)
+	}
+	// goes on without an object that the holder's disk doesn't give
+	leave := func(object *StorageObject, held *StorageObject) error {
+		if storageObjectNeeded(source.NetworkId(), object.Key) {
+			return fmt.Errorf("%w: %w: the holder's log", ErrStorageExportInvalid, ErrStorageDamaged)
+		}
+		kept, err := keep(held)
 		if err != nil {
 			return err
 		}
-		defer body.Close()
-		if last == nil || held == nil && self.settings.DirectMinByteCount <= object.ByteCount {
-			err = self.put(ctx, cluster, object, body)
-		} else {
-			err = journal.add(&storageCopyEntry{
+		if state.UnreadCount += 1; len(state.Unread) < storageUnreadNamedMaxCount {
+			state.Unread = append(state.Unread, &storageCopyUnread{Key: object.Key, Kept: kept})
+		}
+		if !kept {
+			unread.lack(object.Key)
+		}
+		return nil
+	}
+	gone, left := &storageCopyGone{repoIds: map[Id]bool{}}, []string{}
+	err = self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
+		if object == nil {
+			if unread.keeps(held.Key) {
+				_, err := keep(held)
+				return err
+			}
+			gone.add(held.Key)
+			if last == nil {
+				// of a first pass that didn't get to its end, and gone since
+				left = append(left, held.Key)
+				return nil
+			}
+			return journal.add(&storageCopyEntry{Key: held.Key, Gone: true}, nil)
+		}
+		if object.Damaged || unread.keys[object.Key] {
+			return leave(object, held)
+		}
+		if held == nil && unread.saysOfLacked(object.Key) {
+			return nil
+		}
+		if storageCopySame(object, held) {
+			return has(object)
+		}
+		isUnread, err := self.take(ctx, source, object, held, func(body io.Reader) error {
+			if last == nil || held == nil && self.settings.DirectMinByteCount <= object.ByteCount {
+				return self.put(ctx, cluster, object, body)
+			}
+			return journal.add(&storageCopyEntry{
 				Key: object.Key, ByteCount: object.ByteCount, Sha256: object.Sha256, EntryState: object.EntryState,
-				Damaged: held != nil && slices.Contains(last.Damaged, held.Key),
+				Mends: held != nil && held.Sha256 == nil,
 			}, body)
+		}, last != nil)
+		if isUnread {
+			return leave(object, held)
 		}
 		if err != nil {
+			return err
+		}
+		if err := has(object); err != nil {
 			return err
 		}
 		done += object.ByteCount
-		if progress != nil {
-			progress(storageCopyProgress{DoneByteCount: done, ByteCount: total})
-		}
+		progress(done)
 		return self.at("object")
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if unread.needs(gone) {
+		return nil, true, nil
+	}
+	for _, key := range left {
+		if err := cluster.Delete(ctx, key); err != nil {
+			return nil, false, err
+		}
 	}
 	pageCount, sum, err := journal.end()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	state.ListSha256, state.DoneMs = list.Sum(nil), self.clock.Now().UnixMilli()
 	if last != nil {
 		state.CheckedMs = last.CheckedMs
 	}
 	if err := self.at("journal"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	commit := &storageCopyCommit{PageCount: pageCount, Sha256: sum, State: state, RepoIds: repos}
 	content, err := json.Marshal(commit)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := self.backend.WriteControl(ctx, storageCopyCommitName, content); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := self.at("commit"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := self.apply(ctx, commit); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return state, nil
+	return state, false, nil
+}
+
+// Reads object from source into put. unread: source's disk doesn't give it, and put has nothing of it. Where put can't take back
+// what it was given, as a journal can't, isKept has the bytes read whole before put gets the first one.
+func (self *storageCopy) take(ctx context.Context, source StorageExportObjects, object *StorageObject, held *StorageObject, put func(body io.Reader) error, isKept bool) (unread bool, err error) {
+	// what reads of the object to the end of it
+	read := func(to func(body io.Reader) error) (bool, error) {
+		body, err := source.Open(ctx, object)
+		if err != nil {
+			return storageObjectUnreadable(ctx, source, object, err), err
+		}
+		defer body.Close()
+		reader := &storageExportBodyReader{body: body}
+		if err := to(reader); err != nil {
+			return reader.err != nil && storageObjectUnreadable(ctx, source, object, reader.err), err
+		}
+		return false, nil
+	}
+	if !isKept || held == nil && self.settings.DirectMinByteCount <= object.ByteCount {
+		return read(put)
+	}
+	if object.ByteCount <= self.settings.ReplaceMaxByteCount {
+		var content []byte
+		if unread, err := read(func(body io.Reader) (err error) {
+			content, err = io.ReadAll(io.LimitReader(body, object.ByteCount+1))
+			return err
+		}); err != nil {
+			return unread, err
+		}
+		return false, put(bytes.NewReader(content))
+	}
+	// too long to hold: it is read twice, and nothing of the first time stays
+	if unread, err := read(func(body io.Reader) error {
+		_, err := io.Copy(io.Discard, body)
+		return err
+	}); err != nil {
+		return unread, err
+	}
+	_, err = read(put)
+	return false, err
 }
 
 // err, with the copy's record saying so where the holder doesn't have what the copy has. The next pass that ends takes it back.
@@ -397,15 +550,114 @@ func storageCopySame(object *StorageObject, held *StorageObject) bool {
 	return held != nil && held.ByteCount == object.ByteCount && bytes.Equal(held.Sha256, object.Sha256) && held.EntryState == object.EntryState
 }
 
-// The bytes of what the copy lacks of source. ErrStorageCopyAhead where source lacks something of a copy that got to its end
-// before (storage_copy_ahead.go).
-func (self *storageCopy) missing(ctx context.Context, source StorageExportObjects, last *storageCopyState, stands func(repoId Id) bool) (int64, error) {
-	ahead, err := self.aheadVisit(ctx, source, stands)
+// What the holder's disk doesn't give and a pass is made without (the file header's unread row).
+type storageCopyUnreadKeys struct {
+	// what isn't asked for in this pass
+	keys map[string]bool
+	// the repos of which nothing goes
+	repoIds map[Id]bool
+	// the containers among the keys, by their ids as keys spell them
+	containers map[string]bool
+	// nothing goes
+	all bool
+	// the pass is made for the second time
+	again bool
+}
+
+// What the copy lacked after the pass that last recorded, nil for none.
+func newStorageCopyUnreadKeys(last *storageCopyState) *storageCopyUnreadKeys {
+	unread := &storageCopyUnreadKeys{keys: map[string]bool{}, repoIds: map[Id]bool{}, containers: map[string]bool{}}
+	if last == nil {
+		return unread
+	}
+	for _, each := range last.Unread {
+		if !each.Kept {
+			unread.lack(each.Key)
+		}
+	}
+	unread.all = int64(len(last.Unread)) < last.UnreadCount
+	return unread
+}
+
+// Adds an object that doesn't read at the holder and that the copy lacks.
+func (self *storageCopyUnreadKeys) lack(key string) {
+	self.keys[key] = true
+	if repoId, ok := storageCopyKeyRepo(key); ok {
+		self.repoIds[repoId] = true
+	}
+	if family := storageCopyFamily(key); family == "hp" || family == "pack" {
+		self.containers[key[strings.LastIndex(key, "/")+1:]] = true
+	}
+}
+
+// Whether what the copy has at key stays though the holder has it no more.
+func (self *storageCopyUnreadKeys) keeps(key string) bool {
+	switch storageCopyFamily(key) {
+	case "slot":
+		return false
+	case "pb":
+		return self.all || 0 < len(self.containers)
+	}
+	repoId, ok := storageCopyKeyRepo(key)
+	return self.all || ok && self.repoIds[repoId]
+}
+
+// Whether key is what pidx/ says of a container that the copy lacks: pidx/<repo>/<ref>/<first version>-<container>.
+func (self *storageCopyUnreadKeys) saysOfLacked(key string) bool {
+	return strings.HasPrefix(key, storageCopyPidxKeyPrefix) && self.containers[key[strings.LastIndex(key, "-")+1:]]
+}
+
+// Whether something of gone has to stay.
+func (self *storageCopyUnreadKeys) needs(gone *storageCopyGone) bool {
+	if gone.batches && (self.all || 0 < len(self.containers)) {
+		return true
+	}
+	for repoId := range gone.repoIds {
+		if self.all || self.repoIds[repoId] {
+			return true
+		}
+	}
+	return false
+}
+
+// Whose objects the holder has no more, slot/ aside.
+type storageCopyGone struct {
+	repoIds map[Id]bool
+	batches bool
+}
+
+// Adds the object at key.
+func (self *storageCopyGone) add(key string) {
+	switch storageCopyFamily(key) {
+	case "slot":
+	case "pb":
+		self.batches = true
+	default:
+		if repoId, ok := storageCopyKeyRepo(key); ok {
+			self.repoIds[repoId] = true
+		}
+	}
+}
+
+// The bytes of what the copy lacks of source, and what is known not to read there before anything is asked for: the headers,
+// and the heads. ErrStorageCopyAhead where source lacks something of a copy that got to its end before (storage_copy_ahead.go).
+func (self *storageCopy) missing(ctx context.Context, source StorageExportObjects, last *storageCopyState, stands func(repoId Id) bool) (int64, *storageCopyUnreadKeys, error) {
+	unread := newStorageCopyUnreadKeys(nil)
+	noteUnread := func(object *StorageObject, held *StorageObject) error {
+		if held == nil || held.Sha256 == nil || strings.HasPrefix(object.Key, storageExportHeadKeyPrefix) {
+			unread.lack(object.Key)
+		}
+		return nil
+	}
+	ahead, err := self.aheadVisit(ctx, source, stands, noteUnread)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	total := int64(0)
 	err = self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
+		if object != nil && object.Damaged {
+			return noteUnread(object, held)
+		}
 		if last != nil {
 			if err := ahead(object, held); err != nil {
 				return err
@@ -416,14 +668,15 @@ func (self *storageCopy) missing(ctx context.Context, source StorageExportObject
 		}
 		return nil
 	})
-	return total, err
+	return total, unread, err
 }
 
 // Walks source and the copy together in key order: visit gets the object of the source and the one the copy holds at its
-// key, one of them nil where the other has none. One that didn't read at the last check counts as another one.
+// key, one of them nil where the other has none. One that didn't read at the last check counts as another one, without a digest,
+// and so does one whose header doesn't read now. An object of the source whose header doesn't read there is marked Damaged.
 func (self *storageCopy) walk(ctx context.Context, source StorageExportObjects, last *storageCopyState, visit func(object *StorageObject, held *StorageObject) error) error {
 	theirs := newStorageObjectPager(ctx, func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
-		return source.List(ctx, "", after, self.settings.PageCount)
+		return storageListWithUnreadable(ctx, source, "", after, self.settings.PageCount)
 	})
 	ours := newStorageObjectPager(ctx, self.page)
 	object, err := theirs.next()
@@ -468,14 +721,19 @@ func (self *storageCopy) walk(ctx context.Context, source StorageExportObjects, 
 	return nil
 }
 
-// The next objects after a key, the key to go on from, and whether there are more.
+// One page of the copy's objects after a key, with the key that the next page starts after. One whose header doesn't read is in it
+// by its key, marked Damaged.
 func (self *storageCopy) page(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
 	objects, more, err := self.backend.ListObjects(ctx, after, self.settings.PageCount)
 	next := after
 	if 0 < len(objects) {
 		next = objects[len(objects)-1].Key
 	}
-	return objects, next, more, err
+	var unreadable *storageUnreadableError
+	if errors.As(err, &unreadable) {
+		next = unreadable.key
+	}
+	return StoragePageWithUnreadable(objects, next, more, err)
 }
 
 // Puts one object in place of what the copy has at its key.
@@ -554,8 +812,13 @@ func (self *storageCopy) apply(ctx context.Context, commit *storageCopyCommit) e
 			}
 		} else {
 			object := &StorageObject{Key: entry.Key, ByteCount: entry.ByteCount, Sha256: entry.Sha256, EntryState: entry.EntryState}
+			if entry.Mends && storageCopyReads(ctx, cluster, object) != nil {
+				if err := cluster.Delete(ctx, entry.Key); err != nil && !errors.Is(err, ErrBlobNotFound) {
+					return err
+				}
+			}
 			info, err := cluster.Head(ctx, entry.Key)
-			if err != nil || entry.Damaged || info.ByteCount != entry.ByteCount || info.Etag != hex.EncodeToString(entry.Sha256) || info.Metadata[EvsEntryStateMetadataKey] != entry.EntryState {
+			if err != nil || info.ByteCount != entry.ByteCount || info.Etag != hex.EncodeToString(entry.Sha256) || info.Metadata[EvsEntryStateMetadataKey] != entry.EntryState {
 				if err := self.put(ctx, cluster, object, reader); err != nil {
 					return err
 				}
@@ -644,7 +907,7 @@ func (self *storageCopy) check(ctx context.Context) (bool, error) {
 		if object == nil {
 			break
 		}
-		if err := storageCopyReads(ctx, cluster, object); err != nil {
+		if err := storageCopyReads(ctx, cluster, object); object.Damaged || err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
@@ -655,7 +918,7 @@ func (self *storageCopy) check(ctx context.Context) (bool, error) {
 	return len(damaged) == 0, self.writeState(ctx, state)
 }
 
-// Reads the whole object, and refuses one whose bytes aren't those that its list says.
+// Reads one object back from disk and checks that its size and hash are as listed.
 func storageCopyReads(ctx context.Context, cluster BlobCluster, object *StorageObject) error {
 	opened, err := cluster.Get(ctx, object.Key)
 	if err != nil {
@@ -752,7 +1015,7 @@ type storageCopyJournal struct {
 	pageCount int
 }
 
-// Appends to the journal, a page at a time.
+// Takes journal bytes and writes them out in pages of one size.
 func (self *storageCopyJournal) Write(content []byte) (int, error) {
 	written := len(content)
 	for 0 < len(content) {
@@ -768,7 +1031,7 @@ func (self *storageCopyJournal) Write(content []byte) (int, error) {
 	return written, nil
 }
 
-// Writes the page that is held, where it has anything.
+// Writes the held bytes as the next journal page.
 func (self *storageCopyJournal) flush() error {
 	if self.held.Len() == 0 {
 		return nil
@@ -805,7 +1068,7 @@ func (self *storageCopyJournal) add(entry *storageCopyEntry, body io.Reader) err
 	return nil
 }
 
-// Writes the last page, and answers how many there are and the sum of them all.
+// Writes the last page and returns how many there are and the journal's hash.
 func (self *storageCopyJournal) end() (pageCount int, sum []byte, err error) {
 	if err := self.flush(); err != nil {
 		return 0, nil, err
@@ -827,7 +1090,7 @@ type storageCopyJournalReader struct {
 // The longest line of an object: a key and a state are far shorter.
 const storageCopyEntryMaxByteCount = 64 << 10
 
-// Reads on, from one page into the next.
+// Reads the journal back page by page as one stream.
 func (self *storageCopyJournalReader) read(content []byte) (int, error) {
 	if len(self.held) == 0 {
 		if self.page == self.pageCount {
@@ -845,7 +1108,7 @@ func (self *storageCopyJournalReader) read(content []byte) (int, error) {
 	return count, nil
 }
 
-// A read function as an io.Reader.
+// A read function that is used as an io.Reader.
 type storageCopyReadFunction func(content []byte) (int, error)
 
 // Calls the function.
@@ -853,7 +1116,7 @@ func (self storageCopyReadFunction) Read(content []byte) (int, error) {
 	return self(content)
 }
 
-// The next entry, nil after the last.
+// The next entry of the journal, or nil at its end.
 func (self *storageCopyJournalReader) next() (*storageCopyEntry, error) {
 	length := [4]byte{}
 	if _, err := io.ReadFull(storageCopyReadFunction(self.read), length[:]); errors.Is(err, io.EOF) {
@@ -887,7 +1150,7 @@ func (self *storageCopyJournalReader) Read(content []byte) (int, error) {
 	return count, err
 }
 
-// Reads to the end, so that the sum is of every page.
+// Reads over the rest of the journal's current content.
 func (self *storageCopyJournalReader) skip() error {
 	_, err := io.Copy(io.Discard, self)
 	return err

@@ -29,12 +29,13 @@ type planModelTransport struct {
 	dialer *ModelEgressDialer
 	planId string
 	// The way out from this device, the person's choice as this leg takes it.
-	choice    ModelEgress
-	page      bool
-	version   uint64
-	stateLock sync.Mutex
-	repoId    Id
-	pin       *ServiceExit
+	choice ModelEgress
+	page   bool
+	// The policy's when this was made. Another ends it, and a newer policy that kept it doesn't.
+	definition *PlanDefinition
+	stateLock  sync.Mutex
+	repoId     Id
+	pin        *ServiceExit
 }
 
 // A copy for a first sign-in to save with the login it creates.
@@ -69,11 +70,11 @@ func (self *Sidecar) modelPlanHttpClient(ctx context.Context, planId string, cho
 // change the login under each other and drop the exit it keeps.
 func newModelPlanClient(ctx context.Context, store *PlanStore, dialer *ModelEgressDialer, planId string, choice ModelEgress, page bool) (*http.Client, error) {
 	choice = choice.onLeg(page)
-	_, version, err := store.Definition(planId)
+	definition, _, err := store.Definition(planId)
 	if err != nil {
 		return nil, err
 	}
-	transport := &planModelTransport{store: store, dialer: dialer, planId: planId, choice: choice, page: page, version: version}
+	transport := &planModelTransport{store: store, dialer: dialer, planId: planId, choice: choice, page: page, definition: definition}
 	entry, err := store.Get(ctx, planId)
 	if err == nil {
 		if entry.Connection.Plan.Egress.onLeg(page) != choice {
@@ -163,8 +164,8 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			request.Body.Close()
 		}
 	}
-	definition, version, err := self.store.Definition(self.planId)
-	if err != nil || version != self.version || !definition.AllowsUrl(request.URL.String()) || (request.Host != "" && request.Host != request.URL.Host) || request.Header.Get("Cookie") != "" {
+	definition, _, err := self.store.Definition(self.planId)
+	if err != nil || !definition.equal(self.definition) || !definition.AllowsUrl(request.URL.String()) || (request.Host != "" && request.Host != request.URL.Host) || request.Header.Get("Cookie") != "" {
 		closeRequest()
 		return nil, planRefusal(PlanCodeOff, self.planId, err, "the policy does not permit this request")
 	}
@@ -194,8 +195,8 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			latest, version, err := self.store.Definition(self.planId)
-			if err != nil || version != self.version || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {
+			latest, _, err := self.store.Definition(self.planId)
+			if err != nil || !latest.equal(self.definition) || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {
 				return nil, planRefusal(PlanCodeOff, self.planId, err, "the plan changed while opening the exit")
 			}
 			return window.DialPinned(withoutClientTrace(ctx), host, serviceEgressHttpsPort, addrs)

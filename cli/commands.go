@@ -725,24 +725,15 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 		}
 		select {
 		case <-waitCtx.Done():
-			return false, &urClosingDaemonError{err: fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
-				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())}
+			if err := ctx.Err(); errors.Is(err, context.Canceled) {
+				return false, err
+			}
+			// the time that passed isn't wrapped: a call that ends on it would say that alone (urUntakenError)
+			return false, fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
+				"since both would write the same files (lock %s)", self.instance, filepath.Join(stateDirectory, "lock"))
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
-}
-
-// The instance's last daemon still has its lock after the whole wait for it: err says so and names the lock.
-type urClosingDaemonError struct {
-	err error
-}
-
-func (self *urClosingDaemonError) Error() string {
-	return self.err.Error()
-}
-
-func (self *urClosingDaemonError) Unwrap() error {
-	return self.err
 }
 
 // No daemon of the instance runs, and none could be started: err says why, in its own words.
@@ -880,10 +871,10 @@ type urUntakenError struct {
 }
 
 // err's text, and for a bare deadline what it means for the person. A wait for a daemon that doesn't close ends at a deadline
-// too, and to run this again helps nobody there: its own words name the lock that is held.
+// too, and to run this again helps nobody there, so that one's words, which name the lock that is held, wrap no deadline
+// (awaitDaemonLock).
 func (self *urUntakenError) Error() string {
-	_, closing := errors.AsType[*urClosingDaemonError](self.err)
-	if errors.Is(self.err, context.DeadlineExceeded) && !closing {
+	if errors.Is(self.err, context.DeadlineExceeded) {
 		return "the daemon took no call in time, so nothing was asked of it: run this again"
 	}
 	return self.err.Error()
@@ -941,6 +932,20 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 		return err
 	}
 	defer client.Close()
+	return client.Call(sidecar.WithPersonWaits(ctx, self.waitedOn...), method, params, confirmed, result)
+}
+
+// awaitDaemon for a method that asks the person at this computer to unlock: a terminal without a desktop around it shows
+// the prompt itself.
+func (self *urCli) awaitDaemonUnlocking(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(connectCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	defer urUnlockOnTerminal(ctx, client.DaemonPid())()
 	return client.Call(sidecar.WithPersonWaits(ctx, self.waitedOn...), method, params, confirmed, result)
 }
 

@@ -681,7 +681,7 @@ func (tree importTree) licence(folder string) string {
 	line = strings.TrimSpace(line)
 	// a repository keeps an SPDX line, or the licence's own text by its title
 	switch line {
-	case "MIT License", "SPDX-License-Identifier: MIT":
+	case "MIT License", "The MIT License (MIT)", "SPDX-License-Identifier: MIT":
 		return "MIT"
 	case "SPDX-License-Identifier: Apache-2.0":
 		return "Apache-2.0"
@@ -699,10 +699,42 @@ func (tree importTree) licence(folder string) string {
 	case "BSD 3-Clause License", "SPDX-License-Identifier: BSD-3-Clause":
 		return "BSD-3-Clause"
 	}
+	if programMitText(text) {
+		return "MIT"
+	}
 	if line == "" || strings.IndexFunc(line, unicode.IsControl) >= 0 || !utf8.ValidString(line) {
 		return "other"
 	}
 	return fmt.Sprintf("other: %s", line)
+}
+
+// The MIT licence's own words, from its grant to its end.
+const programMitWords = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to
+whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS
+IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
+ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`
+
+// Whether a licence file with another title, or none, is the MIT licence word for word: before the grant only a title
+// and copyright lines, and after it nothing.
+func programMitText(text string) bool {
+	head, _, found := strings.Cut(text, "Permission is hereby granted")
+	if !found {
+		return false
+	}
+	for line := range strings.Lines(head) {
+		switch line = strings.TrimSpace(line); {
+		case line == "", line == "MIT", line == "The MIT License", line == "# MIT License", line == "All rights reserved.":
+		case (strings.HasPrefix(line, "Copyright ") || strings.HasPrefix(line, "\u00a9")) && len(line) <= 200:
+		default:
+			return false
+		}
+	}
+	return strings.Join(strings.Fields(text[len(head):]), " ") == strings.Join(strings.Fields(programMitWords), " ")
 }
 
 // What a licence asks of whoever uses the folder, with the credit its file names, or its source's name where the file

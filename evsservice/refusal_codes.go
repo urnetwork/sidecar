@@ -130,6 +130,8 @@ const (
 	EvsCheckReasonReceiptInvalid
 	// 5h: a receipt 24 h old or more.
 	EvsCheckReasonSegmentGone
+	// 5h in the reseed mode: a segment at seg/ whose date lets orphan GC take it before the push is indexed (reseed.go).
+	EvsCheckReasonSegmentStale
 	// 5h: a segment a new version names that is neither this push's upload nor named by a version step 4 read.
 	EvsCheckReasonSegmentUnknown
 	// 5h: a slot a new version names that is neither this push's nor named by a version step 4 read.
@@ -272,6 +274,7 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 
 	EvsCheckReasonReceiptInvalid: {name: "receipt_invalid", code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID, fate: EvsRefusalNothing},
 	EvsCheckReasonSegmentGone:    {name: "segment_gone", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, fate: EvsRefusalRecorded},
+	EvsCheckReasonSegmentStale:   {name: "segment_stale", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE, fate: EvsRefusalNothing},
 	EvsCheckReasonSegmentUnknown: {name: "segment_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, fate: EvsRefusalRecorded},
 	EvsCheckReasonSlotUnknown:    {name: "slot_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_UNKNOWN, fate: EvsRefusalRecorded},
 	EvsCheckReasonSlotStale:      {name: "slot_stale", code: protocol.EvsRefusalCode_EVS_REFUSAL_SLOT_STALE, fate: EvsRefusalRecorded},

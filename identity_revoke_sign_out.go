@@ -52,7 +52,7 @@ type sidecarRemovalPreviewWire struct {
 	Admitted  []Id `json:"admitted,omitempty"`
 }
 
-// api's answer to what a removal would sign out, nil for what it didn't say.
+// The server's answer to whether removing a device also ends its app's sign-in, for an ordinary removal and for a compromise.
 type sidecarRemovalPreviewReply struct {
 	SignsOut           *bool `json:"signs_out"`
 	SignsOutCompromise *bool `json:"signs_out_compromise"`

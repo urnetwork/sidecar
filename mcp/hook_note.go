@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The notes of the hook events no daemon took (§16.7's How; D-MCP-5). An event goes with the hello, so a daemon that is
 // only busy records it after the hook has left; one whose hook found no socket, a full backlog or a connect that hangs

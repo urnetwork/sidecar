@@ -274,8 +274,8 @@ func TestTheOldDeviceGoesOnWithTheStorageAcrossKills(t *testing.T) {
 		ask := take.askLeft()
 		unsigned := *ask
 		unsigned.HolderEnded = false
-		if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, &unsigned); !errors.Is(err, errStorageHolderSignedIn) {
-			t.Fatalf("with the lost device signed in: %v", err)
+		if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, &unsigned); err != nil || take.record().Take != nil || take.moved() == nil {
+			t.Fatalf("with the lost device signed in this one only says that it could: %+v, %v", take.record().Take, err)
 		}
 		stale := *ask
 		stale.ContentSha256 = storageJoinTestGenesis(log)
@@ -389,6 +389,9 @@ func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
 	if !take.service.gates.Reseed() || !slices.Equal(take.service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 		t.Fatalf("the store opened with its gate on for %v", take.service.gates.InboundMigrations())
 	}
+	if until, err := take.service.Backend().RawUntil(t.Context()); err != nil || until.UnixMilli() != storageRawGoing {
+		t.Fatalf("what the devices bring would be judged by its date: raw until %s, %v", until, err)
+	}
 
 	if err := take.cluster().Delete(t.Context(), EvsRepoObjectKey(last)); err != nil {
 		t.Fatal(err)
@@ -450,12 +453,23 @@ func TestAYesNeedsTheLostHolderGivenUp(t *testing.T) {
 	sidecar := take.device.sidecar
 	copies, state := sidecar.storageCopies(), take.world.net.log.State()
 	ended := []Id{}
-	copies.endSignIns = func(ctx context.Context, signInIds []Id) error {
+	copies.endSignIns = func(ctx context.Context, signInIds []Id, _ *storageSuccession) error {
 		ended = append(ended, signInIds...)
 		return errEnclaveClientStands
 	}
-	if err := sidecar.endStorageHolder(t.Context(), state, take.world.holder.sidecarId, nil); !errors.Is(err, errStorageHolderSignedIn) {
-		t.Fatalf("still signed in: %v", err)
+	endIds, _, err := sidecar.signStorageHolderEnd(t.Context(), state, take.world.holder.sidecarId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := take.askLeft()
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Drive = &storageTakeDrive{CopyId: take.keeper.sidecarId, Ask: ask, Stage: storageDriveEnds, AtMs: 1, EndIds: endIds}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.endStorageHolder(t.Context()); !errors.Is(err, errStorageHolderSignedIn) || take.record().Drive != nil {
+		t.Fatalf("still signed in: %+v, %v", take.record().Drive, err)
 	}
 	if !slices.Equal(ended, []Id{take.world.holder.sidecarId}) {
 		t.Fatalf("signed out: %v", ended)
@@ -474,6 +488,16 @@ func TestAYesNeedsTheLostHolderGivenUp(t *testing.T) {
 	}
 	if signIns := storageHolderSignIns(enclaves, holderId); !slices.Equal(signIns, []Id{holderId}) {
 		t.Errorf("the enclave's sign-ins: %v", signIns)
+	}
+	// after a restart the storage is the later start's, and the earlier one, whose removal isn't written yet, comes after it
+	net, next := world.net, world.next
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.admission(next))
+	if signIns := storageHolderSignIns(net.log.State(), next.sidecarId); !slices.Equal(signIns, []Id{next.sidecarId, holderId}) {
+		t.Errorf("the sign-ins of an enclave that restarted: %v", signIns)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if signIns := storageHolderSignIns(net.log.State(), next.sidecarId); !slices.Equal(signIns, []Id{next.sidecarId}) {
+		t.Errorf("the sign-ins of an enclave whose earlier start was removed: %v", signIns)
 	}
 	if err := errors.Join(sidecar.noteEnclaveGone(tagId), sidecar.noteEnclaveGone(tagId)); err != nil {
 		t.Fatal(err)

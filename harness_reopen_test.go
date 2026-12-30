@@ -56,6 +56,35 @@ func (self *harnessTestOpenRuns) List() ([]*harnessOpenRun, error) {
 	return runs, nil
 }
 
+// The same registry with each run's folder named in its record, as the product's has it: a run that left its folder empty
+// hears nothing of it when it is taken up again.
+type testFolderOpenRuns struct {
+	*harnessTestOpenRuns
+}
+
+// Names the folder in the run's record.
+func (self *testFolderOpenRuns) workspaceUpdate(runId Id, name string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runs[runId]
+	if run == nil {
+		return fs.ErrNotExist
+	}
+	run.Workspace = name
+	return nil
+}
+
+// Every folder that a run's record names.
+func (self *testFolderOpenRuns) workspaceNames() (map[string]bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	names := map[string]bool{}
+	for _, run := range self.runs {
+		names[run.Workspace] = true
+	}
+	return names, nil
+}
+
 // The record a reopen reads a run back from: the test journal's nodes of the run, in the order they were journaled.
 type harnessTestRunReader struct {
 	journal *harnessTestJournal
@@ -507,5 +536,57 @@ func TestHarnessStopLeavesItsRunsOpen(t *testing.T) {
 	}
 	if _, err := os.Stat(reopened[0].(*harnessAgent).workspace.HostPath()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a workspace stayed on a device that left the network: %v", err)
+	}
+}
+
+// A daemon starts where its network isn't there yet. The run opens once its record can be read, and a person who returns to it by its
+// name gets it, and never a new one that knows nothing of it.
+func TestHarnessRunReopensOnceItsRecordReads(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+	world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	router.script(harnessTextCall("the answer before the restart"))
+	if err := agent.Prompt(context.Background(), "the question before the restart", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-router.called
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, byName := range []bool{false, true} {
+		reader := &harnessTestAnswerlessRunReader{harnessTestRunReader: &harnessTestRunReader{journal: world.journal}}
+		away := errors.New("the vault can't be reached")
+		reader.err.Store(&away)
+		restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: reader})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restarted.Close)
+		if !byName {
+			if reopened, err := restarted.Reopen(t.Context()); len(reopened) != 0 || !errors.Is(err, ErrHarnessReopenUnread) {
+				t.Fatalf("away: reopened %d: %v", len(reopened), err)
+			}
+			reader.err.Store(nil)
+			testAwaitSteps(t, "the run", world.clock, restarted.settings.SessionClaimAskAgainAfter, func() bool {
+				again, open := restarted.Agent(agent.Id())
+				return open && again.Run().Id() == agent.Run().Id()
+			})
+		} else {
+			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); named != nil || !errors.Is(err, ErrHarnessReopenUnread) {
+				t.Fatalf("away: %v, %v", named, err)
+			}
+			reader.err.Store(nil)
+			if named, err := restarted.namedOpenAgent(t.Context(), "keeper"); err != nil || named == nil || named.Run().Id() != agent.Run().Id() {
+				t.Fatalf("by its name: %v, %v", named, err)
+			}
+			if named, err := restarted.namedOpenAgent(t.Context(), "nobody"); err != nil || named != nil {
+				t.Fatalf("a name that no run has: %v, %v", named, err)
+			}
+		}
+		restarted.Close()
 	}
 }

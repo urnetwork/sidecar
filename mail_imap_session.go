@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // One IMAP session (MAIL-M8-07): go-imap's imapserver.Session on the MailImapStore of the network whose credential
 // its LOGIN matched, keeping the selected folder's snapshot as the client last saw it, so its sequence numbers hold

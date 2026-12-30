@@ -262,6 +262,48 @@ func TestHarnessDeadlineMoveLaterAfterDelivery(t *testing.T) {
 	}
 }
 
+// DUE-5. A later step that no agreed item names moves in the plan, and the agreed items keep their order. An agreed step put
+// before such a one goes before the next that is agreed.
+func TestHarnessDeadlineMovesAStepWithoutAnItem(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	step := func(id string, title string) string {
+		return fmt.Sprintf(`{"id":"%s","title":"%s","state":"todo","pass":"later","estimate":1}`, id, title)
+	}
+	plan := `{"goal":"Paint","ask":"Paint the house","done":"It is blue","first_pass":["walls"],"estimate":8,"deadline":"20 minutes",` +
+		`"later":[{"text":"Fence","kind":"do","why":"it can wait"},{"text":"Gate","kind":"offer","why":"it can wait"}],` +
+		`"steps":[{"id":"walls","title":"Walls","state":"doing","estimate":8},` + step("fence", "Fence") + `,` + step("shed", "Shed") + `,` + step("gate", "Gate") + `]}`
+	harnessWorkPrompt(t, world, value, [3]string{"paint-plan", AgentToolWorkPlan, plan})
+	for _, next := range []struct {
+		step, before string
+		steps, items []string
+	}{
+		{step: "shed", before: "fence", steps: []string{"walls", "shed", "fence", "gate"}, items: []string{"Fence", "Gate"}},
+		{step: "gate", before: "shed", steps: []string{"walls", "gate", "shed", "fence"}, items: []string{"Gate", "Fence"}},
+		{step: "shed", steps: []string{"walls", "gate", "fence", "shed"}, items: []string{"Gate", "Fence"}},
+	} {
+		card, err := world.harness.RunCard(t.Context(), agent.id, agent.run.Id())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.harness.RunCardAction(t.Context(), value, &HarnessDeadlineParams{Agent: agent.id.String(), Run: card.Clock.Run, Card: true,
+			Move: &HarnessPlanMove{Revision: card.Clock.Revision, WorkRevision: card.WorkRevision, Step: next.step, Before: next.before}}); err != nil {
+			t.Fatalf("moving %s: %v", next.step, err)
+		}
+		work, intent := agent.run.work.deadlinePlan()
+		steps, items := []string{}, []string{}
+		for _, step := range work.Steps {
+			steps = append(steps, step.Id)
+		}
+		for _, item := range intent.Later {
+			items = append(items, item.Text)
+		}
+		if !slices.Equal(steps, next.steps) || !slices.Equal(items, next.items) {
+			t.Fatalf("after %s moved, the steps are %q and the agreed items %q", next.step, steps, items)
+		}
+	}
+}
+
 // DUE-5. The agent ranks what is left of its later work again in its next report, as its mentor may have it do. An offer
 // it now calls agreed work stays an offer, passed over at the place it now has.
 func TestHarnessDeadlineRanksLaterAgain(t *testing.T) {

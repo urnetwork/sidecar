@@ -51,8 +51,7 @@ func newTestMailCompletionHostOf(t *testing.T, mail *mailClientTestWorld, mailbo
 		t.Fatal(err)
 	}
 	config.gate = host
-	world.lookups[SidecarActionAliasCreate] = config.Lookup
-	world.lookups[SidecarActionAliasDelete] = config.Lookup
+	world.lookups[SidecarActionAliasCreate], world.lookups[SidecarActionAliasDelete] = config.Lookup, config.Lookup
 	binding := *mail.client.binding
 	binding.Gate = host
 	binding.Event = func(event SidecarEvent) {

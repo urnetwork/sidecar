@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // git mode (§5.8, §11.11, CORE-M2-08): after a hello of {mode: git, version, repo: <net>/<repo>, service}, the session
 // carries raw pkt-line bytes for one repo of that network's Sidecar, the daemon running the system git-upload-pack or

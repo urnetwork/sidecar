@@ -127,7 +127,7 @@ func TestEvsLocalStartSettlesPastARefThatFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopped := errors.New("stopped")
-		// once the record names the new tip, before the local ref follows it
+		// once the ref's record has the new tip, and before the settle that would take it
 		evsLocalApplyKillHook = func(point string) error {
 			if point == "state" {
 				return stopped

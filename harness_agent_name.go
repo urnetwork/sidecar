@@ -7,7 +7,8 @@
 //	unnamed   an agent that its caller gave no name, as a person's session or a connected harness's subagent: it takes the
 //	          first of agent, agent-2, ... that no agent which is open here has, or which a restart takes up again later.
 //	          The next one has the name again once its agent is closed, so there are only as many cards and repos as agents
-//	          were open at once. Past SkillSettings.NameSuffixMax of them it shares, since no start is refused for a name
+//	          were open at once. Past SkillSettings.NameSuffixMax of them it shares, since no start is refused for a name.
+//	          One whose person said something first is named by those words in place of agent, and numbered alike
 //	carried   an agent that stands for a subagent on another device (harness_subagent_remote.go)
 //	named     an agent that its caller named has the name's card, whoever else is under it
 //

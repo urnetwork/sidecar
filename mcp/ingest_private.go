@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // An attached run's private counts (DESIGN-COMPUTE §37.22; sidecar's record_run_private.go): what its capture met of
 // the person's secrets, in each coverage entry it seals. The person decides most new values once a run has ended, so an

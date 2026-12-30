@@ -34,6 +34,12 @@ import (
 type testComputeToolHost struct {
 	client *ComputeClient
 	left   *ComputeBudgetLeft
+	// its server raises no budget
+	refusesRaises bool
+}
+
+func (self *testComputeToolHost) computeBudgetRaisesTaken() bool {
+	return !self.refusesRaises
 }
 
 func (self *testComputeToolHost) ComputeClient() (*ComputeClient, error) {
@@ -597,6 +603,33 @@ func TestComputeBalanceToolHidesTheNetworksBalance(t *testing.T) {
 	answer, err := NewComputeTools(host).BalanceAnswer(ctx, NewId(), nil)
 	if err != nil || !answer.LeftKnown || *answer.Budget.Day.LeftNanoUsd != left || !strings.Contains(answer.ModelText(), "$1.50 left") {
 		t.Errorf("with CACL's view: %+v %v, %q", answer, err, answer.ModelText())
+	}
+}
+
+// Where the server refuses every raise, an agent isn't offered to ask for one, and is told who changes its budget. What it
+// may read stays.
+func TestComputeBudgetRaiseIsNotOfferedWhereEveryOneIsRefused(t *testing.T) {
+	ctx := t.Context()
+	for _, refuses := range []bool{false, true} {
+		host := newTestComputeToolHost(t, ComputeAccountStateActive)
+		host.refusesRaises = refuses
+		tools := NewComputeTools(host)
+		for _, name := range []string{HarnessToolComputeBalance, HarnessToolComputeSpend, HarnessToolComputeBudgetRaise} {
+			offered := (&computeHarnessTool{tools: tools, name: name}).Available(ctx)
+			if offered == (refuses && name == HarnessToolComputeBudgetRaise) {
+				t.Errorf("%s where raises are refused %t: offered %t", name, refuses, offered)
+			}
+		}
+		answer, err := tools.BalanceAnswer(ctx, NewId(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.PersonOnly != refuses || strings.Contains(answer.ModelText(), computeBudgetPersonOnlyText) != refuses {
+			t.Errorf("an agent where raises are refused %t reads %q", refuses, answer.ModelText())
+		}
+	}
+	if !computeHostTakesBudgetRaises(struct{}{}) {
+		t.Error("a host that can't say hides the raise")
 	}
 }
 

@@ -22,14 +22,17 @@
     { "src": ["autogroup:tagged"], "dst": ["evs:*"], "allow": ["deposit"] },
     // and reaches the devices of the person who runs it on port 443
     { "src": ["autogroup:tagged"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    // +no_mail_rules
+    // for mail addresses on your devices, take the slashes off the next two lines
+    // { "src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen", "send"] },
+    // { "src": ["autogroup:member"], "dst": ["sock:smtp/25/mx"], "allow": ["listen"] },
+    // -no_mail_rules
     // +mail_rules
-    // you send as and receive for your own mail addresses, and an Owner or Admin for the groups' addresses and admin's
+    // each person sends as and gets the mail to their own addresses, and the network's Owners and Admins do so for the
+    // groups' addresses and admin's
     { "src": ["autogroup:member"], "dst": ["mail:autogroup:self"], "allow": ["send", "listen"] },
     { "src": ["autogroup:admin"], "dst": ["mail:autogroup:groups"], "allow": ["send", "listen"] },
     // -mail_rules
-    // for every mail address of the network on each of your devices, take the slashes off the next two lines
-    // { "src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen", "send"] },
-    // { "src": ["autogroup:member"], "dst": ["sock:smtp/25/mx"], "allow": ["listen"] },
     // +agent_repos
     // every device and agent leaves files in an agent's inbox and reads nothing there
     { "src": ["autogroup:sidecar"], "dst": ["evs:kind:agent"], "allow": ["deposit"] },
@@ -53,13 +56,12 @@
     { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*", "sock:smtp/*"], "allow": ["publish", "listen"],
       "approver": ["autogroup:admin"], "maxExpiry": "7d" },
     // +publish_until_ended
-    // the same for a name that stays until it is taken back
+    // or until somebody ends it
     { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*"], "allow": ["publish", "listen"],
       "approver": ["autogroup:admin"], "maxExpiry": "none" },
     // -publish_until_ended
     // +mail_rules
-    // a device receives the network's mail until that is taken back, once an admin said yes, also by the unlock of the
-    // computer that asks
+    // a device asks once to receive the network's mail, until that is taken back
     { "src": ["autogroup:network"], "dst": ["sock:smtp/*"], "allow": ["listen"],
       "approver": ["autogroup:admin"], "evidence": ["device", "presence", "unlock"], "maxExpiry": "none" },
     // -mail_rules

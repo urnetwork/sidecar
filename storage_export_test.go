@@ -32,7 +32,12 @@ import (
 
 func newStorageExportTestBackend(t *testing.T, clock sidecar.Clock, settings *sidecar.StorageBackendSettings) *sidecar.StorageBackend {
 	t.Helper()
-	storageFs, err := sidecar.NewStorageOsFs(t.TempDir())
+	return newStorageExportTestBackendAt(t, t.TempDir(), clock, settings)
+}
+
+func newStorageExportTestBackendAt(t *testing.T, directory string, clock sidecar.Clock, settings *sidecar.StorageBackendSettings) *sidecar.StorageBackend {
+	t.Helper()
+	storageFs, err := sidecar.NewStorageOsFs(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,6 +326,7 @@ func TestStorageExportHoldKeepsWhatAnEarlierProcessStampedLater(t *testing.T) {
 type storageExportTestStore struct {
 	clock     *sidecartest.FakeClock
 	backend   *sidecar.StorageBackend
+	directory string
 	world     *sidecartest.ConfigLogSuiteWorld
 	networkId sidecar.Id
 	tip       *bridge.AuthPin
@@ -340,7 +346,8 @@ func newStorageExportTestStore(t *testing.T) *storageExportTestStore {
 	}
 	store := &storageExportTestStore{clock: clock, world: sidecartest.NewConfigLogReplayWorld(ctx, fixtureCluster)}
 	store.networkId = store.world.NetworkId()
-	store.backend = newStorageExportTestBackend(t, clock, nil)
+	store.directory = t.TempDir()
+	store.backend = newStorageExportTestBackendAt(t, store.directory, clock, nil)
 	cluster, err := store.backend.BlobStore().FirstCluster()
 	if err != nil {
 		t.Fatal(err)
@@ -781,8 +788,9 @@ func TestStorageExportFailsClosed(t *testing.T) {
 		t.Fatalf("a snapshot of a store with no log: %v", err)
 	}
 	folder, _ := sidecar.NewStorageDirFolder(t.TempDir())
+	// one that is enrolled and holds none asks its holder (TestRemoteExportIsAnOwnersAct)
 	if _, err := (&sidecar.Sidecar{}).StorageExport(context.Background(), folder, nil); !errors.Is(err, sidecar.ErrSidecarNoIdentity) {
-		t.Fatalf("an export that no identity signs: %v", err)
+		t.Fatalf("an export by a device that is in no network: %v", err)
 	}
 }
 
@@ -922,4 +930,96 @@ func TestStorageExportIntoAnExportIsRefused(t *testing.T) {
 		t.Fatalf("an export beside it: %v", err)
 	}
 	storageExportTestWhole(t, root, first.Directory, storageExportTestLive(t, store.backend))
+}
+
+// Changes one byte of the file in directory whose object is body: in its header, or in its bytes.
+func storageExportTestDamage(t *testing.T, directory string, body []byte, inHeader bool) {
+	t.Helper()
+	damaged := 0
+	if err := filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil || !bytes.HasSuffix(content, body) || bytes.HasSuffix(content[:len(content)-len(body)], body[:1]) {
+			return err
+		}
+		damaged += 1
+		at := len(content) - 1
+		if inHeader {
+			at = len(content) - len(body) - 1
+		}
+		content[at] ^= 0xff
+		return os.WriteFile(path, content, 0o600)
+	}); err != nil || damaged != 1 {
+		t.Fatalf("%d files damaged: %v", damaged, err)
+	}
+}
+
+// An object whose header or whose bytes the disk doesn't give is left out by name, and everything else is in the export, which
+// an import takes. A log that doesn't read still ends it.
+func TestStorageExportLeavesOutWhatDoesNotRead(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	want := storageExportTestLive(t, store.backend)
+	storageExportTestDamage(t, store.directory, []byte(want[store.objectKey(1)]), true)
+	storageExportTestDamage(t, store.directory, []byte(want[store.objectKey(3)]), false)
+	delete(want, store.objectKey(1))
+	delete(want, store.objectKey(3))
+	root := t.TempDir()
+	result, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageExportTestAlone(t, root, result.Directory, want)
+	if len(result.LeftOut) != 1 || result.LeftOut[0].Kind != sidecar.StorageLeftOutContent || result.LeftOut[0].Count != 2 ||
+		result.LeftOut[0].RepoId == nil || *result.LeftOut[0].RepoId != store.repoId {
+		t.Fatalf("left out: %+v", result.LeftOut)
+	}
+	if manifest := result.Manifest; manifest.GetLeftOutCount() != 2 || !slices.Equal(manifest.GetLeftOutKeys(), []string{store.objectKey(1), store.objectKey(3)}) {
+		t.Fatalf("the manifest names %d: %q", manifest.GetLeftOutCount(), manifest.GetLeftOutKeys())
+	}
+	folder, err := sidecar.NewStorageDirFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sidecar.OpenStorageExportReadOnly(folder, result.Directory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	count := 0
+	if err := reader.Objects(context.Background(), func(object *sidecar.StorageObject) error { count += 1; return nil }); err != nil || uint64(count) != result.Manifest.GetObjectCount() {
+		t.Fatalf("the export has %d objects of %d: %v", count, result.Manifest.GetObjectCount(), err)
+	}
+
+	storageExportTestDamage(t, store.directory, store.world.SignedGenesis(), true)
+	if _, err := store.export(t, t.TempDir(), 0); !errors.Is(err, sidecar.ErrStorageDamaged) && !errors.Is(err, sidecar.ErrStorageExportInvalid) {
+		t.Fatalf("a log that doesn't read: %v", err)
+	}
+}
+
+// What pidx/ says of a pack that doesn't read isn't in the export either: a store that is made of it would believe that the pack
+// holds those records, and delete the ones that it was made of.
+func TestStorageExportLeavesOutWhatIsSaidOfAPackThatDoesNotRead(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	repo, ref, pack, parcel := sidecar.EvsKeyId(store.repoId), sidecar.EvsKeyId(store.refId), sidecar.EvsKeyId(sidecar.NewId()), sidecar.EvsKeyId(sidecar.NewId())
+	entryKey := func(container string) string { return fmt.Sprintf("pidx/%s/%s/%020d-%s", repo, ref, 1, container) }
+	packBody := bytes.Repeat([]byte("p"), 2500)
+	storageExportTestPut(t, store.backend, "pack/"+repo+"/"+pack, packBody)
+	storageExportTestPut(t, store.backend, entryKey(pack), []byte("what the pack holds"))
+	storageExportTestPut(t, store.backend, "hp/"+repo+"/"+parcel, []byte("what the pack was made of"))
+	storageExportTestPut(t, store.backend, entryKey(parcel), []byte("what the parcel holds"))
+	want := storageExportTestLive(t, store.backend)
+	storageExportTestDamage(t, store.directory, packBody, false)
+	delete(want, "pack/"+repo+"/"+pack)
+	delete(want, entryKey(pack))
+	root := t.TempDir()
+	result, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageExportTestAlone(t, root, result.Directory, want)
+	if manifest := result.Manifest; !slices.Equal(manifest.GetLeftOutKeys(), []string{"pack/" + repo + "/" + pack, entryKey(pack)}) {
+		t.Fatalf("the manifest names %d: %q", manifest.GetLeftOutCount(), manifest.GetLeftOutKeys())
+	}
 }

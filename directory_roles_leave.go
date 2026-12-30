@@ -10,6 +10,9 @@
 //	         The scim_signer can't, so the access that a group gives ends when an Owner's or Admin's device is next on
 //	never    a gain; a role whose group the log doesn't name, or that the provider doesn't tell of; somebody whom the provider
 //	         never named in the group; an Owner's built-in role; an Admin whose going changes how many signatures are asked
+//	browser  ur.io's page takes it as an app does, and asks for no passkey (owner decision 1660): the act takes a role and
+//	         gives nobody anything, and k of the Owners and Admins signed that the role follows this group. Every other
+//	         change of a Team there asks for it (owner decision 1316)
 //	keys     somebody who loses Admin, Billing admin or Auditor may hold the only keys of the admin inbox or of the Team's
 //	         record (config_inbox_keys.go). A person's device that would lose them leaves the role to one that holds them, for
 //	         KeysWait from when the provider said that they left, and takes it then all the same
@@ -43,11 +46,11 @@ type DirectoryRolesSettings struct {
 	LeaveDelay time.Duration
 	// How long somebody who left keeps a role while their devices alone may hold keys that go with it: 24 h.
 	KeysWait time.Duration
-	// The most RoleLeaves of one pass: 64, inside the network's append limits.
+	// The most RoleLeaves of one pass, and the most that may fail in it: 64, inside the network's append limits.
 	PassMaxCount int
 }
 
-// The settings that ship.
+// How often the devices look for people who left a group, and how much one pass does, unless a host says otherwise.
 func DefaultDirectoryRolesSettings() *DirectoryRolesSettings {
 	return &DirectoryRolesSettings{PollInterval: 10 * time.Minute, ScimSignerPollInterval: time.Minute, LeaveDelay: 30 * time.Second, KeysWait: 24 * time.Hour, PassMaxCount: 64}
 }
@@ -56,13 +59,15 @@ func DefaultDirectoryRolesSettings() *DirectoryRolesSettings {
 type DirectoryRolesPass struct {
 	// This device may take roles.
 	Acts bool
-	// RoleLeaves signed, those that wait for keys (KeysWait), and people taken out of the policy's groups.
+	// RoleLeaves signed, those that wait for keys (KeysWait), those that failed, which the next pass tries again, and
+	// people taken out of the policy's groups.
 	Left       int
 	KeysWaited int
+	Failed     int
 	Removed    int
 }
 
-// What takes roles from people who left their group, for as long as the Sidecar lives.
+// The part of a device that takes a role from somebody who left its group, with nobody pressing anything.
 type directoryRolesComponent struct {
 	sidecar  *Sidecar
 	settings *DirectoryRolesSettings
@@ -81,10 +86,10 @@ func (self *Sidecar) NewDirectoryRolesComponent(settings *DirectoryRolesSettings
 		groups: func(ctx context.Context, api *SidecarApi) (*DirectoryGroups, error) { return api.DirectoryGroups(ctx) }}
 }
 
-// The component's name, which no other component takes.
+// The component's name on the Sidecar.
 func (self *directoryRolesComponent) Name() string { return sidecarDirectoryRolesComponentName }
 
-// Runs the passes for the generation, unless it is in no network.
+// Starts the loop on a device that has an identity and a connection to api.
 func (self *directoryRolesComponent) Attach(env *SidecarEnv) error {
 	if env.Identity == nil || env.SidecarApi == nil {
 		// a generation that is in no network takes nothing from anybody
@@ -94,7 +99,7 @@ func (self *directoryRolesComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Ends the runs of every generation.
+// Stops the loop; calling it again does nothing.
 func (self *directoryRolesComponent) Close() {
 	self.closeOnce.Do(func() { close(self.closed) })
 }
@@ -122,7 +127,7 @@ func (self *directoryRolesComponent) delay(sidecarId Id) time.Duration {
 	return time.Duration(binary.BigEndian.Uint64(sidecarId[8:]) % uint64(self.settings.LeaveDelay))
 }
 
-// Makes a pass at each poll, and sooner after a change of the log, until the generation or the component ends.
+// Makes a pass at each interval and on each change of what this device may sign, until it is closed.
 func (self *directoryRolesComponent) run(ctx context.Context, sidecarId Id, api *SidecarApi) {
 	wake := make(chan struct{}, 1)
 	poke := func() {
@@ -163,7 +168,7 @@ func (self *directoryRolesComponent) run(ctx context.Context, sidecarId Id, api 
 				return
 			}
 			if _, err := self.pass(ctx, api); err != nil && ctx.Err() == nil {
-				self.sidecar.log.Infof("[config]a pass over the roles that follow a group stopped: %s", err)
+				self.sidecar.log.Infof("[config]a pass over the roles that follow a group didn't take all: %s", err)
 			}
 		}
 		// its own entries wake it too, and find nothing more to take; the pause keeps a busy log from asking the server
@@ -182,7 +187,7 @@ func (self *directoryRolesComponent) run(ctx context.Context, sidecarId Id, api 
 	}
 }
 
-// Reads the groups once and takes the roles of those who left them.
+// Reads the groups once and takes the roles of those who have left them.
 func (self *directoryRolesComponent) pass(ctx context.Context, api *SidecarApi) (*DirectoryRolesPass, error) {
 	groups, err := self.groups(ctx, api)
 	if err != nil {
@@ -193,6 +198,13 @@ func (self *directoryRolesComponent) pass(ctx context.Context, api *SidecarApi) 
 
 // Takes, from everybody whom groups says left, the roles that follow those groups, as far as this device can.
 func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryGroups, settings *DirectoryRolesSettings) (*DirectoryRolesPass, error) {
+	return self.leaveDirectoryRolesBy(ctx, groups, settings, self.signRoleLeave)
+}
+
+// The same with leave to sign for one person, signRoleLeave but in a test. One whose leave fails keeps the role until the
+// next pass, and ends neither the others' nor the policy's part: the first such error is answered once both are done.
+func (self *Sidecar) leaveDirectoryRolesBy(ctx context.Context, groups *DirectoryGroups, settings *DirectoryRolesSettings,
+	leave func(ctx context.Context, role ConfigFollowRole, memberId Id) error) (*DirectoryRolesPass, error) {
 	pass := &DirectoryRolesPass{}
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -206,7 +218,8 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 	if err != nil {
 		return pass, err
 	}
-	edits := []*AclPolicyEdit{}
+	edits, most := []*AclPolicyEdit{}, max(settings.PassMaxCount, 1)
+	failed := error(nil)
 	for _, role := range read.roles {
 		// Signed says that the log names this very group
 		group := groups.Named(role.Group)
@@ -222,7 +235,7 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 					edits = append(edits, &AclPolicyEdit{Act: AclPolicyEditPersonRemove, Group: role.PolicyGroup, Email: email})
 				}
 			}
-			if !read.state.followRoleHeld(role.role, person.MemberId) || max(settings.PassMaxCount, 1) <= pass.Left {
+			if !read.state.followRoleHeld(role.role, person.MemberId) || most <= pass.Left || most <= pass.Failed {
 				continue
 			}
 			if err := self.holdDirectoryLeave(ctx, role.role, person, settings); err != nil {
@@ -232,22 +245,37 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 				pass.KeysWaited += 1
 				continue
 			}
-			err := self.signRoleLeave(ctx, role.role, person.MemberId)
+			err := leave(ctx, role.role, person.MemberId)
 			switch {
 			case err == nil, errors.Is(err, ErrSidecarActPending):
 				pass.Left += 1
 			case errors.Is(err, ErrConfigRule), errors.Is(err, ErrConfigAuthority):
 				// somebody else's took it, or a person has to
+			case ctx.Err() != nil:
+				return pass, ctx.Err()
 			default:
-				return pass, err
+				if pass.Failed += 1; failed == nil {
+					failed = err
+				}
 			}
 		}
 	}
 	if scimSigner && !self.mayGiveRights(read.state) || len(edits) == 0 {
-		return pass, nil
+		return pass, failed
+	}
+	if 0 < pass.Left {
+		// the log moved by what was just signed, and a save planned on the state before that is refused. SidecarAuthorityCatchUp,
+		// which the page Worker's leg does not name
+		if catchUp, ok := self.authority().(interface {
+			CatchUp(ctx context.Context) error
+		}); ok {
+			if err := catchUp.CatchUp(ctx); err != nil {
+				return pass, errors.Join(failed, err)
+			}
+		}
 	}
 	pass.Removed, err = self.removeFromPolicyGroups(ctx, edits)
-	return pass, err
+	return pass, errors.Join(failed, err)
 }
 
 // Holds what takes a built-in role from somebody who left its group while their devices alone may hold keys that go with
@@ -289,7 +317,8 @@ func (self *Sidecar) signRoleLeave(ctx context.Context, role ConfigFollowRole, m
 	if _, _, err := state.checkRoleLeaveBody(body, state.Pin().GetVersion()+1); err != nil {
 		return err
 	}
-	// the RoleFollow, which k of the Owners and Admins signed, is the confirmation that this stands on
+	// The RoleFollow, which k of the Owners and Admins signed, is the confirmation that this stands on. So it goes past
+	// runRoleAct, which has a browser ask for the passkey: the one change of a Team that doesn't (owner decision 1660)
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
 		return err
@@ -297,7 +326,7 @@ func (self *Sidecar) signRoleLeave(ctx context.Context, role ConfigFollowRole, m
 	if err := act.Add(bridge.SignedType_SIGNED_ROLE_LEAVE, body); err != nil {
 		return err
 	}
-	_, err = self.runRoleAct(ctx, act, nil)
+	_, err = act.Run(ctx, nil)
 	return err
 }
 

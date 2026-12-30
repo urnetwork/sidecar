@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The browser pages on which a person connects an assistant to their own computer (assistant_oauth.go). They are this
 // computer's: no script, no font and no picture from anywhere, and nothing in them that could say yes for the person.
@@ -24,7 +24,7 @@ const (
 // the assistant is a load of its own, from the page that waits.
 const assistantPagePolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
-// What the browser pages are filled with. Each page uses the fields that it shows.
+// What one of the sign-in pages shows: the assistant that asks, the code to compare, and how many days it may stay.
 type assistantPageData struct {
 	Page       string
 	Name       string

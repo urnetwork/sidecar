@@ -6,7 +6,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The stock follower is a reader. Only explicit ACL confirmation selects this writer.
+// The stock follower is a reader. What a person confirmed selects this writer, and it folds the log (ConfigWriter.run).
 func (self *urNetworkConfigHeads) ConfirmedAclConfigRef() sidecar.ConfigHeadRef {
 	return &urConfirmedAclConfigRef{self}
 }

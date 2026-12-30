@@ -47,6 +47,7 @@ type testPlanDevice struct {
 // A device of world with its connection store, keeper and plan store.
 func newTestPlanDevice(t testing.TB, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs, definitions PlanDefinitionSource, settings *OauthSettings, enclave bool) *testPlanDevice {
 	t.Helper()
+	testStandInsOnly(t)
 	device := newTestConnectionDevice(t, world, args, newTestConnectionDefinitions(t), settings)
 	state, notes := newTestPlanState(), newSearchMemoryStore()
 	plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, device.repos, state, settings, nil, true),
@@ -158,12 +159,10 @@ func TestPlanLoginStaysWithItsPersonsDevice(t *testing.T) {
 	if _, err := enclave.plans.Save(ctx, testPlanGrokSave("renewal-canary-enclave", "access-canary-enclave", testPlanHostIdLaptop)); !errors.Is(err, ErrPlanEnclave) {
 		t.Errorf("an enclave signs in: %v", err)
 	}
+	// the host id is no token: the device's own seal of the whole file covers it, and it is in no repo either
 	desktop.requireSealed(t, "renewal-canary-own", "access-canary-own")
-	// the host id opens no account and has the state's own seal alone, on this device and nowhere else
-	for _, content := range world.everything() {
-		if bytes.Contains(content, []byte(testPlanHostIdDesktop)) {
-			t.Error("a repo holds the device's host id")
-		}
+	if len(world.everything()) != 0 {
+		t.Error("a repo holds something of the login")
 	}
 	opened, err := desktop.plans.Open(ctx, PlanIdChatGpt)
 	if err != nil {

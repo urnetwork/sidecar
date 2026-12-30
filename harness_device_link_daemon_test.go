@@ -115,6 +115,15 @@ func (self *testDaemonLinkWorld) awaitEnded(t *testing.T, count int) {
 	}
 }
 
+// Gives the other device a key that outlives a permission.
+func (self *testDaemonLinkWorld) lastingKey() {
+	self.net.mustPost(self.devices.desktop, bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{
+		Header: self.net.header(), MemberId: self.net.member.Bytes(), KeyId: testConfigId("desktop lasting").Bytes(),
+		Alg: bridge.KeyAlg_KEY_ALG_SSH_ED25519, PublicKey: testConfigDeviceKey("desktop lasting").Public().(ed25519.PublicKey),
+		Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, NotAfter: self.net.timeMs + (48 * time.Hour).Milliseconds(),
+	})
+}
+
 func TestDaemonLinkAsksThePersonOncePerConnection(t *testing.T) {
 	world := newTestDaemonLinkWorld(t)
 	client := dialTestDaemon(t, world.started, DaemonModeControl)
@@ -359,12 +368,7 @@ func TestDaemonLinkEndsWithTheDevice(t *testing.T) {
 
 func TestDaemonLinkLastsTwelveHoursAtMost(t *testing.T) {
 	world := newTestDaemonLinkWorld(t)
-	// a key that outlives the permission
-	world.net.mustPost(world.devices.desktop, bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{
-		Header: world.net.header(), MemberId: world.net.member.Bytes(), KeyId: testConfigId("desktop lasting").Bytes(),
-		Alg: bridge.KeyAlg_KEY_ALG_SSH_ED25519, PublicKey: testConfigDeviceKey("desktop lasting").Public().(ed25519.PublicKey),
-		Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, NotAfter: world.net.timeMs + (48 * time.Hour).Milliseconds(),
-	})
+	world.lastingKey()
 	client := dialTestDaemon(t, world.started, DaemonModeControl)
 	view := world.manage(t, client)
 	world.clock.Advance(harnessLinkMaxDuration - time.Millisecond)
@@ -382,8 +386,8 @@ func TestDaemonLinkLastsTwelveHoursAtMost(t *testing.T) {
 	}
 }
 
-// A session that a person attached is theirs: no other caller of the daemon finds its files, and no agent a place on the
-// device.
+// A session that a person attached is theirs: no other caller of the daemon finds its files. Whose steps it gives a place
+// is in harness_device_link_hosts_test.go.
 func TestDaemonLinkIsTheConnectionsAlone(t *testing.T) {
 	world := newTestDaemonLinkWorld(t)
 	client := dialTestDaemon(t, world.started, DaemonModeControl)

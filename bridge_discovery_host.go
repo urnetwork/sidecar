@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A ur daemon host as §17.7.1's Discovery Proxy (RFC 8766; owner decision 778): what it publishes from what its
 // gatherer found on its links, its listed entries and the LAN devices its person shared, and its answer to each

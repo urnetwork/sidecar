@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.4's bounds on one session, from SidecarMcpSettings: at most SessionCallCount calls in flight, a ninth waiting
 // for a slot rather than being refused; W calls at SessionWriteRate, one past it refused at once; and each call ended

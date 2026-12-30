@@ -11,9 +11,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -901,6 +903,73 @@ func TestReseedTakesSegmentsOnceSegHoldsThemAndSkipsReceiptsAndQuota(t *testing.
 	fixture.requireCommitted(fixture.reseed(fixture.reseedBody(kept)), 3)
 }
 
+// A device that brings its history back sends a segment that an earlier try left at seg/ days ago: while the gate is on
+// its admin gets the receipt at any age, a writer and everybody else after the gate only for 23 h. The push that names
+// it commits where the store is raw, which orphan GC judges by no date. Elsewhere, where the segment could go before
+// evacuation has the push indexed, it is answered SEGMENT_STALE with nothing recorded, and commits once it is uploaded
+// afresh.
+func TestReseedTakesASegmentAnEarlierTryLeftDaysAgo(t *testing.T) {
+	for _, raw := range []bool{true, false} {
+		t.Run(fmt.Sprintf("raw %t", raw), func(t *testing.T) {
+			fixture := newReseedFixture(t)
+			check := fixture.check
+			segment := testSegment(check.repoId, 4096, 74)
+			segmentId := sha256.Sum256(segment)
+			path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("an earlier try's push"))
+			upload := func(sidecarId sidecar.Id, role string) *httptest.ResponseRecorder {
+				return fixture.requestOn(fixture.engine, http.MethodPut, path, fixture.token(sidecarId, role), segment)
+			}
+			first := upload(fixture.adminId, "admin")
+			if first.Code != http.StatusOK {
+				t.Fatalf("the first try's upload: %d %s", first.Code, refusalOf(t, first).GetCode())
+			}
+			landed := fixture.clock.Now()
+			fixture.clock.Advance(5 * 24 * time.Hour)
+			receipt := &protocol.EvsUploadReceipt{}
+			again := upload(fixture.adminId, "admin")
+			if again.Code != http.StatusOK || proto.Unmarshal(again.Body.Bytes(), receipt) != nil || receipt.GetUploadMs() != landed.UnixMilli() {
+				t.Fatalf("on the fifth day: %d, a receipt of %d", again.Code, receipt.GetUploadMs())
+			}
+			requireRefusal(t, upload(check.signerId, "rw"), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+			fixture.gate(false)
+			requireRefusal(t, upload(fixture.adminId, "admin"), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+			fixture.gate(true)
+
+			plan := fixture.kept()
+			plan.NewObjects = append(plan.NewObjects, &sidecar.EvsNewObject{
+				Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, Id: segmentId[:], PaddedSize: uint64(len(segment)),
+				UploadDay: uint32(landed.UnixMilli() / evsUploadDayMs),
+			})
+			plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+				TokenPath: checkTestPath("a"), EntryVersion: check.fileEntry(plan, 1, []*protocol.EvsLocator{checkTestSegmentLocator(segmentId)}),
+			})
+			body := fixture.reseedBody(plan)
+			if raw {
+				fixture.host.Blobs.SetRawUntil(time.UnixMilli(math.MaxInt64))
+				fixture.requireCommitted(fixture.reseed(body), 1)
+				return
+			}
+			stale := fixture.reseed(body)
+			requireRefusal(t, stale, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
+			if refusalOf(t, stale).GetRecorded() || !fixture.head().Absent() {
+				t.Fatal("a segment that is to be sent again refused its push for good")
+			}
+			segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// as orphan GC takes it
+			if err := segmentCluster.Delete(fixture.ctx, SegmentKey(check.repoId, segmentId)); err != nil {
+				t.Fatal(err)
+			}
+			if uploaded := upload(fixture.adminId, "admin"); uploaded.Code != http.StatusOK {
+				t.Fatalf("the upload afresh: %d", uploaded.Code)
+			}
+			fixture.requireCommitted(fixture.reseed(body), 1)
+		})
+	}
+}
+
 // Slots come last: step 6 of a re-seeded push writes none, and a slot call is taken only under the statement of a
 // re-seeded version that names the slot. The slot is stored without the keys the ERASEs evs holds cover, with origin
 // 1.r; one left with no key is not stored; a second call finds the slot and leaves it, and other bytes at its id
@@ -1121,25 +1190,6 @@ func TestReseedTakesADeletedReposSegmentsFromItsAdmin(t *testing.T) {
 	if receipt.GetPaddedSize() != uint64(len(segment)) || !bytes.Equal(fixture.object("seg-1", SegmentKey(fixture.repoId, segmentId)), segment) {
 		t.Fatalf("the admin's segment: receipt of %d bytes", receipt.GetPaddedSize())
 	}
-}
-
-// A history that is sent back names the segments it had, so its device can't seal one anew: while re-seeding is on evs
-// answers an admin's upload of a segment that it holds at any age, which another device brought before or a full copy of
-// the lost store has. A writer's is stale as ever, and so is the admin's once re-seeding is off.
-func TestReseedTakesASegmentAgainDaysLater(t *testing.T) {
-	fixture := newUploadFixture(t)
-	fixture.setReseed(true)
-	segment := testSegment(fixture.repoId, 4096, 8)
-	segmentId := sha256.Sum256(segment)
-	first := fixture.receipt(fixture.upload(fixture.admin, "admin", segment, segmentId, false))
-	fixture.clock.Advance(24 * time.Hour)
-	again := fixture.receipt(fixture.upload(fixture.admin, "admin", segment, segmentId, false))
-	if again.GetUploadMs() != first.GetUploadMs() {
-		t.Fatalf("a held segment's upload_ms is %d, first %d", again.GetUploadMs(), first.GetUploadMs())
-	}
-	requireRefusal(t, fixture.upload(fixture.writer, "rw", segment, segmentId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
-	fixture.setReseed(false)
-	requireRefusal(t, fixture.upload(fixture.admin, "admin", segment, segmentId, false), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
 }
 
 // A restored repo is live again: its re-seed leaves repo/ active.

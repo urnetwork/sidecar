@@ -45,7 +45,7 @@ func (self mergeReaderAuth) Admins(logId Id, sidecarId Id) bool {
 	return sidecarId == self.adminId
 }
 
-// Nobody was removed as compromised, whose erasure entry hides alone.
+// Nobody was removed as compromised, whose erasure entries would only hide.
 func (self mergeReaderAuth) CompromisedSince(sidecarId Id) (uint64, bool) {
 	return 0, false
 }

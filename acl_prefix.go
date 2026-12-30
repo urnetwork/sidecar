@@ -1438,7 +1438,7 @@ type AclPrefixRulesFilerArgs struct {
 	// The sidecar that files: its identity and its acts.
 	Sidecar *Sidecar
 	Config  AclPrefixRulesConfig
-	// The repo's current key, which seals the set (16.2.2): the GkmClient's CurrentRepoKey. Nil files nothing.
+	// The repo's key that seals the set (16.2.2): what gkmRulesKey gives. Nil files nothing.
 	RepoKey func(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 	// The repo's sets this device holds at a state (AclPrefixSets.Sets), which every change but a Set
 	// and a Lift builds from. Nil holds none, so such a change on a repo with sets is refused as pending.

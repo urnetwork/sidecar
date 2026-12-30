@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -32,10 +33,22 @@ func testAttestProductionRelease(deny ...string) *ComputePolicyProductionRelease
 	}
 }
 
+// The first policy's change set with a GPU in the TEE provider's machines, and its disclosure saying whose word puts it
+// there.
+func testAttestGpuChanges() *ComputePolicyChangeSet {
+	changes := testAttestFirstChanges()
+	changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
+	profile := changes.Providers[0].Profiles[0]
+	profile.GpuModel, profile.GpuCount = "b200", 1
+	english := changes.Disclosures[0].Disclosure.Locales[0]
+	english.Exposed = append(english.Exposed, attestGpuPlacementNote("teetest").Text)
+	return changes
+}
+
 // The first policy's change set as a production release carries it: the TEE provider's disclosure says the external
 // audit is pending.
 func testAttestReleaseChanges() *ComputePolicyChangeSet {
-	changes := testAttestFirstChanges()
+	changes := testAttestGpuChanges()
 	english := changes.Disclosures[0].Disclosure.Locales[0]
 	english.Exposed = append(english.Exposed, ComputePolicyExternalAuditLine)
 	return changes
@@ -349,7 +362,7 @@ func TestPolicyBuilderProductionReleaseCarriesThePendingAuditLine(t *testing.T) 
 		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock, ProductionRelease: production})
 	}
 	withLine := build(testAttestReleaseChanges())
-	withoutLine := build(testAttestFirstChanges())
+	withoutLine := build(testAttestGpuChanges())
 	noDisclosure := testAttestReleaseChanges()
 	noDisclosure.Disclosures = noDisclosure.Disclosures[1:]
 	withoutDisclosure := build(noDisclosure)
@@ -391,6 +404,65 @@ func TestPolicyBuilderProductionReleaseCarriesThePendingAuditLine(t *testing.T) 
 	}
 }
 
+// A TEE provider whose machines have GPUs that only its word puts there says so in its disclosure: its English text
+// carries the sentence the apps show beside its models. A machine that names no GPU is not signed at all, whatever the
+// others and the text say: nothing would check the GPU its models run on, and nothing would say so.
+func TestPolicyBuilderProductionReleaseSaysWhatNoGpuCheckShows(t *testing.T) {
+	clock := newTestAttestClock(testAttestNow)
+	legacy := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock})
+	production := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: clock, ProductionRelease: testAttestProductionRelease("FixtureOnlyAlias")})
+	sentence := attestGpuPlacementNote("teetest").Text
+	build := func(says string, gpuCounts ...uint32) []byte {
+		t.Helper()
+		changes := testAttestReleaseChanges()
+		provider := changes.Providers[0]
+		provider.Profiles = nil
+		for index, gpuCount := range gpuCounts {
+			profile := testAttestBuildProfile(fmt.Sprintf("teetest-2026.12.%d", index+1), ComputePolicyReviewReproduced, "")
+			if 0 < gpuCount {
+				profile.GpuModel, profile.GpuCount = "b200", gpuCount
+			}
+			provider.Profiles = append(provider.Profiles, profile)
+		}
+		english := changes.Disclosures[0].Disclosure.Locales[0]
+		english.Exposed = slices.DeleteFunc(english.Exposed, func(item string) bool { return item == sentence })
+		if says != "" {
+			english.Exposed = append(english.Exposed, says)
+		}
+		built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
+		if err != nil {
+			t.Fatalf("the synthetic policy did not build: %v", err)
+		}
+		return built.Document
+	}
+	if _, err := production.CheckSignable(build(sentence+" Synthetic text.", 1)); err != nil {
+		t.Errorf("with the sentence: %v", err)
+	}
+	for _, test := range []struct {
+		name     string
+		document []byte
+		says     string
+	}{
+		{name: "without it", document: build("", 1), says: "inference:teetest"},
+		{name: "another provider's", document: build(attestGpuPlacementNote("chutes").Text, 1), says: "inference:teetest"},
+		{name: "no GPU, unsaid", document: build("", 0), says: "teetest-2026.12.1 names no GPU"},
+		{name: "no GPU, with the sentence", document: build(sentence, 0), says: "teetest-2026.12.1 names no GPU"},
+		{name: "one machine with a GPU and one with none", document: build(sentence, 1, 0), says: "teetest-2026.12.2 names no GPU"},
+	} {
+		for check, run := range map[string]func([]byte) (*ComputePolicy, error){"signing": production.CheckSignable, "publishing": production.CheckProductionRelease} {
+			if policy, err := run(test.document); policy != nil || !errors.Is(err, errComputePolicyProductionGpu) || !errors.Is(err, ErrComputePolicyBuildRefused) ||
+				!strings.Contains(err.Error(), test.says) {
+				t.Errorf("%s, %s: %v, wanted %q", check, test.name, err, test.says)
+			}
+		}
+	}
+	for _, disclosure := range testDisclosureFixture(t) {
+		if disclosure.Id == "inference:chutes" && !computePolicyExposes(disclosure, attestGpuPlacementNote("chutes").Text) {
+			t.Error("Chutes' own draft leaves the sentence out")
+		}
+	}
+}
+
 // The audit's line comes and goes only with a new version of its disclosure: when the audit passes, the next policy
 // drops it in version 2, which the passed release signs and the pending one refuses.
 func TestPolicyBuilderAuditLineChangesTakeANewVersion(t *testing.T) {
@@ -403,6 +475,7 @@ func TestPolicyBuilderAuditLineChangesTakeANewVersion(t *testing.T) {
 	dropped := func(change string, version uint32, revision uint32) *ComputePolicyChangeSet {
 		disclosure := testAttestBuildDisclosure("inference:teetest", version, revision, 14, "teetest one")
 		disclosure.Locales[0].Summary = "Synthetic test text, teetest audited."
+		disclosure.Locales[0].Exposed = append(disclosure.Locales[0].Exposed, attestGpuPlacementNote("teetest").Text)
 		return &ComputePolicyChangeSet{Disclosures: []*ComputePolicyDisclosureChange{{Change: change, Disclosure: disclosure}}}
 	}
 	_, err = legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: dropped(ComputePolicyDisclosureWords, 1, 1)})
@@ -458,7 +531,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 	}
 
 	relabeled := func() *ComputePolicyChangeSet {
-		provider := testAttestFirstChanges().Providers[0]
+		provider := testAttestReleaseChanges().Providers[0]
 		provider.Label = ComputeLabelA1
 		return &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{provider}}
 	}
@@ -474,7 +547,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 
 	fact := relabeled()
 	factText := testAttestBuildDisclosure("inference:teetest", 2, 0, 14, "teetest measured")
-	factText.Locales[0].Exposed = append(factText.Locales[0].Exposed, ComputePolicyExternalAuditLine)
+	factText.Locales[0].Exposed = append(factText.Locales[0].Exposed, ComputePolicyExternalAuditLine, attestGpuPlacementNote("teetest").Text)
 	fact.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact, Disclosure: factText}}
 	second, err := legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: fact})
 	if err != nil {
@@ -489,7 +562,7 @@ func TestPolicyBuilderLabelMovesTakeANewVersion(t *testing.T) {
 	}
 
 	// a provider whose label stays, or one new to the policy, needs no disclosure change
-	unchanged := testAttestFirstChanges().Providers[0]
+	unchanged := testAttestReleaseChanges().Providers[0]
 	unchanged.Models = append(unchanged.Models, &ComputePolicyModel{Model: "test-model-8b", ProviderModelId: "chute-test-0002"})
 	if _, err := legacy.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{unchanged}}}); err != nil {
 		t.Errorf("a provider replaced at its own label: %v", err)

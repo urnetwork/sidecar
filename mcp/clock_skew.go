@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A skewed device clock named in MCP's answers (DESIGN-MCP.md §51.27: "An MCP answer names clock_skew, with the measured
 // offset and the fix"; CO-174, D-AG-36): while the device's measure has its clock wrong (the root's device_clock.go), a

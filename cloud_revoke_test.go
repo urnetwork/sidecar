@@ -129,6 +129,7 @@ func cloudRevokeTestInstallAuthority(t *testing.T, world *revokeTestWorld) {
 
 func newCloudRevokeTestWorld(t *testing.T) *revokeTestWorld {
 	t.Helper()
+	testStandInsOnly(t)
 	world := newRevokeTestWorld(t)
 	cloudRevokeTestEnroll(t, world.sidecar, world.sidecar.currentIdentity())
 	cloudRevokeTestInstallAuthority(t, world)

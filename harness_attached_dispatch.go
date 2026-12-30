@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Delivery is a handoff to one verified local session. A queue slot,
 // sealed record and thread receipt all precede the handoff. Nothing in
@@ -410,7 +410,7 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 			session.tasks[msg.Thread] = held
 			session.session.Queued = session.waiting()
 			if !card.withdrawing && decision.Queued {
-				note := &AgentAttachedRun{Op: "queued", Device: card.Device, Label: session.session.Label, Place: session.session.Queued}
+				note := &AgentAttachedRun{Op: "queued", Device: card.Device, Label: session.session.Label, Place: session.session.Queued, CanStart: facts.starts(request)}
 				// a sender who chose to queue needs no reason beside what the run waits for
 				if request.WhenBusy != HarnessWhenBusyQueue {
 					note.Reason = decision.Reason

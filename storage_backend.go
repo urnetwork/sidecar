@@ -952,7 +952,8 @@ func StorageHostHoldExport(ctx context.Context, host *ServiceHost) (*StorageExpo
 // Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
 // header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
 // holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on
-// every standing object is stamped no later than holdStampMs. Two first holds at once each run the pass.
+// every standing object is stamped no later than holdStampMs, one whose header doesn't read aside. Two first holds at once
+// each run the pass.
 func (self *StorageBackend) learnStamps(ctx context.Context) error {
 	self.holdLock.Lock()
 	isWhole := self.isHoldStampWhole
@@ -969,6 +970,11 @@ func (self *StorageBackend) learnStamps(ctx context.Context) error {
 			latestMs = max(latestMs, object.header.lastModified.UnixMilli())
 			next = key
 		})
+		var unreadable *storageUnreadableError
+		if errors.As(err, &unreadable) {
+			// it has no stamp that reads, and whoever lists it hears so
+			next, more, err = unreadable.key, true, nil
+		}
 		if err != nil {
 			return err
 		}
@@ -1034,6 +1040,9 @@ func (self *StorageExportHold) Stat(ctx context.Context, key string) (*StorageOb
 	if errors.Is(err, ErrBlobNotFound) {
 		return nil, nil
 	}
+	if errors.Is(err, ErrStorageDamaged) {
+		return nil, &storageUnreadableError{key: key, err: err}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1071,7 +1080,8 @@ func (self *StorageExportHold) open(ctx context.Context, key string, visit func(
 
 // The snapshot's objects under keyPrefix after the key after, in key order, at most limit, from a page of the store's
 // keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
-// than limit objects, or none, while more follow.
+// than limit objects, or none, while more follow. At an object of the snapshot whose header doesn't read it ends with those
+// before it and an error that names it (storage_unreadable.go).
 func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
 		return nil, "", false, fmt.Errorf("a list limit of %d", limit)
@@ -1086,7 +1096,11 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
 		live = append(live, &listed{object: object.listed(key), stampMs: object.header.lastModified.UnixMilli()})
 	})
-	if err != nil {
+	var unreadable *storageUnreadableError
+	if errors.As(err, &unreadable) {
+		// it stands in its place: whether it is the snapshot's is what the hold says of its key
+		live, more = append(live, &listed{object: &StorageObject{Key: unreadable.key, Damaged: true}, stampMs: self.hold.sinceMs}), true
+	} else if err != nil {
 		return nil, "", false, err
 	}
 	next = after
@@ -1125,11 +1139,23 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	}
 	objects = []*StorageObject{}
 	index := 0
+	// ends the page at an object that doesn't read, with those before it
+	ends := func(err error) ([]*StorageObject, string, bool, error) {
+		var unreadable *storageUnreadableError
+		if !errors.As(err, &unreadable) {
+			return nil, "", false, err
+		}
+		if limit < len(objects) {
+			// the page is full before it
+			return objects[:limit], objects[limit-1].Key, true, nil
+		}
+		return objects, unreadable.key, true, err
+	}
 	for _, entry := range live {
 		key := entry.object.Key
 		for index < len(asideKeys) && asideKeys[index] < key {
 			if err := takeAside(asideKeys[index]); err != nil {
-				return nil, "", false, err
+				return ends(err)
 			}
 			index += 1
 		}
@@ -1137,13 +1163,16 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 			// replaced under the hold: its copy aside is the snapshot's
 			continue
 		}
+		if entry.object.Damaged && !isFresh[key] {
+			return ends(unreadable)
+		}
 		if entry.stampMs <= self.hold.sinceMs && !isFresh[key] {
 			objects = append(objects, entry.object)
 		}
 	}
 	for ; index < len(asideKeys); index += 1 {
 		if err := takeAside(asideKeys[index]); err != nil {
-			return nil, "", false, err
+			return ends(err)
 		}
 	}
 	if limit < len(objects) {

@@ -65,7 +65,8 @@ func (self *Sidecar) storageJoinViewNow() *storageJoinView {
 		}
 		return view
 	}
-	status := self.storageJoinStanding()
+	// the storage's status asks for this view (fillStorageBringStatus), which reads nothing of a change of stores
+	status := self.storeJoinStatusSwitching(nil)
 	if status.Joined != nil {
 		// this device uses its network's storage, and nothing of its own waits
 		return view
@@ -118,7 +119,7 @@ func (self *Sidecar) storageJoinPageMerge(record *storageBringRecord, migrations
 	return merge
 }
 
-// Keeps whose storage the page is about: our servers', or a device's.
+// Notes which store holds the network's storage now, and whether that is a device or our servers.
 func (self *storageJoinView) setHolder(ref StorageStoreRef) {
 	self.genesisSha256 = bytes.Clone(ref.GenesisSha256)
 	self.holderKind = StorageHolderHosted

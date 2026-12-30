@@ -144,7 +144,7 @@ func NewFakeReleaseComputer(args *FakeReleaseComputerArgs) (*FakeReleaseComputer
 }
 
 // Installs a release promoted on the site the way the method's person does, and answers what the last step printed. A
-// script install takes whatever release is the Latest. An install that fails is ErrFakeReleaseInstall, with its result.
+// script install takes whatever release is marked Latest. An install that fails is ErrFakeReleaseInstall, with its result.
 func (self *FakeReleaseComputer) Install(ctx context.Context, release *FakeRelease) (*computer.Result, error) {
 	if release == nil {
 		return nil, fmt.Errorf("%w: no release to install", ErrFakeReleaseComputer)

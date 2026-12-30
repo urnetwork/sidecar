@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // What ur's console keeps between its windows (DESIGN-UI.md CN3 and CN8), served beside the Harness's other methods. The
 // daemon keeps an unfinished draft in memory. Prompt history comes from the person's verified records.

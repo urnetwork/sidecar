@@ -21,17 +21,19 @@ import (
 // A daemon of an instance whose state and socket lie in directory, not serving yet. beforeUnlock is what it closes under
 // the instance's lock.
 func newTestTurnDaemon(directory string, autoSpawned bool, beforeUnlock func()) (*sidecar.Daemon, error) {
+	// its callers are the test's own processes, whoever started the test
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "work",
 		StateDirectory: filepath.Join(directory, "state"),
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
-		// its callers are the test's own processes, whoever started the test: an end is the person's alone
-		Ingest:       sidecartest.IngestFrom(os.Getpid()),
-		Processes:    sidecartest.ProcessesFrom(os.Getpid()),
-		AutoSpawned:  autoSpawned,
-		Version:      sidecar.Version,
-		BeforeUnlock: beforeUnlock,
+		AutoSpawned:    autoSpawned,
+		Ingest:         ingest,
+		Processes:      ingest.Processes,
+		Version:        sidecar.Version,
+		BeforeUnlock:   beforeUnlock,
 	})
 	if err != nil {
 		return nil, err
@@ -260,7 +262,7 @@ func TestUrUninstallDaemonPurgeEndsTheDaemonFirst(t *testing.T) {
 		_, stateErr := os.Stat(state)
 		_, unitErr := os.Stat(unitPath)
 		if hangs {
-			if code == urExitOk || stateErr != nil || !strings.Contains(stderr.String(), "a daemon of instance work still runs, so its state stays in "+state+":") {
+			if code == urExitOk || stateErr != nil || !strings.Contains(stderr.String(), "a daemon of instance work still runs, so its state stays in "+state+": end its process") {
 				t.Errorf("beside a daemon that does not end: exit %d %q, the state %v", code, stderr.String(), stateErr)
 			}
 			release()

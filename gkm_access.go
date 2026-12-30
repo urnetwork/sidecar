@@ -2,11 +2,14 @@
 // 6.2.5): what the rest of a sidecar reads of a repo's keys, over the generations the keychain holds (gkm_group.go)
 // and the ladder (gkm_ladder.go).
 //
-//	CurrentRepoKey  the newest generation this device holds a key of, from the keychain alone when it holds one, so
-//	                a read never waits on a rotation or on gkm (KF7); a stale newest is still answered, and a
-//	                poisoned one too, since reading what others sealed to it adds nothing. A device that holds none
-//	                yet takes its first wrap. ErrGkmUnavailable with none, and ErrGkmKeyMissing beside it where gkm
-//	                answered that no key has been given to this device yet, so an app tells that from a lost
+//	CurrentRepoKey  the newest generation this device holds a key of and didn't refuse, from the keychain alone when
+//	                it holds one, so a read never waits on a rotation or on gkm (KF7). It says what this device reads
+//	                and how far, and nothing is ever sealed with it: a stale newest is still answered, which a device
+//	                removed since holds too, so what seals takes EnsureWritable's or EnsureSealable's. A poisoned one
+//	                is never answered, or a removed reader that it was made for would count as one that no longer
+//	                reaches the repo; what others sealed to it is read by its number (RepoKey). A device that holds
+//	                none yet takes its first wrap. ErrGkmUnavailable with none, and ErrGkmKeyMissing beside it where
+//	                gkm answered that no key has been given to this device yet, so an app tells that from a lost
 //	                connection
 //	RepoKey         generation g from the keychain, else the generations gkm holds past this device's, else the
 //	                ladder walked down from the newest it opened; ErrGkmKeyMissing for one it cannot reach
@@ -38,6 +41,8 @@
 //	                device never writes though it files statements: step 1 asks for no right to write there, and a
 //	                member's device goes on with every step, since it may rotate this group. A tagged device, an agents'
 //	                enclave or a server, takes what gkm holds and goes on to step 4: it commits and rotates nothing
+//	EnsureRulesSealable  EnsureWritable for a repo's folder rules, which a config writer may set in a repo that they only
+//	                read: such a device takes what gkm holds and goes on to step 4, and rotates nothing
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, and the copies a move's clients keep of them under gkm/migrate/. Each
 //	                device runs it by itself for a repo its state shows deleted with now
@@ -70,7 +75,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The newest generation of the repo this sidecar holds a key of. See the file header.
+// The newest generation of the repo this sidecar holds a key of and didn't refuse, for reading. See the file header.
 func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) { return self.currentRepoKey(ctx, repoId) })
 }
@@ -240,7 +245,7 @@ func (self *gkmGroupManager) readHeldRepoKey(generation uint64) (*EvsRepoKey, er
 	return key, err
 }
 
-// Reads generation or, for zero, the newest opened one. The caller holds keyReadLock or flowLock.
+// Reads generation or, for zero, the newest opened one that this device didn't refuse. The caller holds keyReadLock or flowLock.
 func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error) {
 	client := self.client
 	if !client.holdsState() {
@@ -249,7 +254,7 @@ func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error)
 	var held *gkmHeldGeneration
 	var err error
 	if generation == 0 {
-		held, err = client.newestOpenedGeneration(self.repoId)
+		held, err = client.newestStandingGeneration(self.repoId)
 	} else {
 		held, err = client.heldGeneration(self.repoId, generation)
 	}
@@ -370,7 +375,7 @@ func (self *gkmGroupManager) runWritableTurn(ctx context.Context, turn *gkmWrita
 		return nil, err
 	}
 	defer self.flowLock.Unlock()
-	key, err := self.ensureWritableInFlow(ctx, false)
+	key, err := self.ensureWritableInFlow(ctx, gkmSealHead)
 	if err != nil {
 		return nil, err
 	}
@@ -382,23 +387,43 @@ func (self *gkmGroupManager) runWritableTurn(ctx context.Context, turn *gkmWrita
 // none of its heads. Every member's device files statements, as the one that binds a recovery code, and may rotate the
 // config's group (§10.9), while only a config writer's writes heads.
 func (self *GkmGroupClient) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	return self.ensureStatementKey(ctx, configRepoId, gkmSealConfigStatement)
+}
+
+// The generation that a repo's folder rules are sealed under: EnsureWritable, also for a config writer's device that only
+// reads the repo, which waits for a writer's rotation where one is due.
+func (self *GkmGroupClient) EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return self.ensureStatementKey(ctx, repoId, gkmSealRules)
+}
+
+// What a generation is asked for: a head's push, which only a writer makes, or a statement's sealed body.
+type gkmSealing int
+
+const (
+	gkmSealHead gkmSealing = iota
+	gkmSealConfigStatement
+	gkmSealRules
+)
+
+// EnsureSealable and EnsureRulesSealable.
+func (self *GkmGroupClient) ensureStatementKey(ctx context.Context, repoId Id, sealing gkmSealing) (*EvsRepoKey, error) {
 	if self.args.AwaitStartRead != nil {
 		if err := self.args.AwaitStartRead(ctx); err != nil {
 			return nil, err
 		}
 	}
-	manager := self.manager(configRepoId)
+	manager := self.manager(repoId)
 	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) {
 		if err := manager.flowLock.LockWithin(ctx); err != nil {
 			return nil, err
 		}
 		defer manager.flowLock.Unlock()
-		return manager.ensureWritableInFlow(ctx, true)
+		return manager.ensureWritableInFlow(ctx, sealing)
 	})
 }
 
-// EnsureWritable with the group's flow held, or EnsureSealable for a statement.
-func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context, statement bool) (*EvsRepoKey, error) {
+// EnsureWritable with the group's flow held, or the key of a statement.
+func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context, sealing gkmSealing) (*EvsRepoKey, error) {
 	client := self.client
 	state, err := client.currentState()
 	if err != nil {
@@ -414,11 +439,12 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context, statement
 		return nil, ErrGkmNotWriter
 	}
 	if !gkmWrites(state, self.repoId, client.args.SidecarId) {
-		if _, reads := gkmFindId(state.RepoReaders(self.repoId), client.args.SidecarId); !statement || !reads || repo.GetKind() != protocol.RepoKind_REPO_KIND_CONFIG {
+		config := repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG
+		if _, reads := gkmFindId(state.RepoReaders(self.repoId), client.args.SidecarId); !reads || sealing != gkmSealRules && !(sealing == gkmSealConfigStatement && config) {
 			return nil, ErrGkmNotWriter
 		}
-		if 0 < len(row.GetTagIds()) || configRowEnclave(row) {
-			// a tagged device's own statements seal to the config's generation, an agents' enclave's address among them
+		if !config || 0 < len(row.GetTagIds()) || configRowEnclave(row) {
+			// only a writer rotates another repo's group. A tagged device's own statements seal to the config's generation, an agents' enclave's address among them
 			// (owner decision 737), and it leaves the group's commits and rotations to the members' devices
 			err := self.takeGenerationsInFlow(ctx, state)
 			unreachable := gkmUnreachable(ctx, err)

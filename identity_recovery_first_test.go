@@ -254,20 +254,21 @@ func TestRecoveryCodeMade(t *testing.T) {
 			world.authority.bindings[world.memberId] = &bridge.RecoveryBindingRow{KeySha256: testRecoveryKeys(t, first).KeySha256(), At: at, TimeMs: timeMs}
 		})
 	}
-	// an entry older than the ones this device still holds
-	bind(0x51, 20, 0)
+	// far past every entry the world has a time of
+	const entry = 40_000
+	bind(0x51, entry, 0)
 	if _, ok := world.sidecar.RecoveryCodeMade(); ok {
 		t.Error("a time for an entry that isn't here")
 	}
-	world.authority.edit(func() { world.authority.entryTimes[20] = madeAt })
+	world.authority.edit(func() { world.authority.entryTimes[entry] = madeAt })
 	if at, ok := world.sidecar.RecoveryCodeMade(); !ok || !at.Equal(madeAt) {
 		t.Errorf("by its entry: %s, %t", at, ok)
 	}
-	world.authority.edit(func() { delete(world.authority.entryTimes, 20) })
+	world.authority.edit(func() { delete(world.authority.entryTimes, entry) })
 	if at, ok := world.sidecar.RecoveryCodeMade(); !ok || !at.Equal(madeAt) {
 		t.Errorf("kept: %s, %t", at, ok)
 	}
-	bind(0x52, 41, madeAt.Add(time.Hour).UnixMilli())
+	bind(0x52, entry+1, madeAt.Add(time.Hour).UnixMilli())
 	if at, ok := world.sidecar.RecoveryCodeMade(); !ok || !at.Equal(madeAt.Add(time.Hour)) {
 		t.Errorf("a newer code by its row: %s, %t", at, ok)
 	}

@@ -1,4 +1,4 @@
-//go:build linux && !android && !sdk_mobile_bind
+//go:build linux && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The process table on Linux (daemon_proc.go): /proc/<pid>/stat, which daemon_proc.go's parseProcStat reads, so its
 // start time is milliseconds since boot. The peer's pid is SO_PEERCRED's.

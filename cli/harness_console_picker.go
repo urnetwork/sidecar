@@ -169,15 +169,14 @@ func urHarnessPickerLine(row *sidecar.InferPickerRow, columns int) string {
 	return prefix + tag + " · " + line
 }
 
-// What the picker says of the highlighted row under the list: its detail and what was measured, or why it can't be picked.
+// What the picker says of the highlighted row under the list: its detail, what was measured and what the check of its
+// machines leaves unproven, or why it can't be picked.
 func urHarnessPickerFoot(row *sidecar.InferPickerRow) string {
 	if row.Disabled != "" {
 		return row.Disabled
 	}
-	if row.Tag.Evidence == "" {
-		return row.Tag.Detail
-	}
-	return row.Tag.Detail + "\n" + row.Tag.Evidence
+	lines := slices.DeleteFunc([]string{row.Tag.Detail, row.Tag.Evidence, urPickerGpuNotes(row)}, func(line string) bool { return line == "" })
+	return strings.Join(lines, "\n")
 }
 
 // The rows the longest of these needs at that width, one at least and most at most, so that a narrow window still says how
@@ -252,6 +251,9 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		detail := urHarnessPickerFoot(row)
 		if self.confirm != "" {
 			detail = "Enter again to accept · " + row.Privacy
+			if notes := urPickerGpuNotes(row); notes != "" {
+				detail += "\n" + notes
+			}
 		}
 		foot := urHarnessConsoleWrap(detail, max(1, size.columns-1))
 		for i := range min(len(foot), size.rows-1-bottom) {
@@ -295,6 +297,9 @@ func (self *urHarnessConsoleInputView) pickerLayout(size urHarnessConsoleSize) u
 				line += " · " + member.DisclosureLine
 			}
 			lines = append(lines, sidecar.HarnessSanitizeLine(line))
+		}
+		if notes := urPickerGpuNotes(row); notes != "" {
+			lines = append(lines, notes)
 		}
 		lines = append(lines, "Enter to accept · Esc to cancel")
 	}

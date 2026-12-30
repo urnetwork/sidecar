@@ -9,6 +9,9 @@
 // Only a start that gets on is told so. One that something holds up, as no connection does, and one that takes longer
 // than a start does, is a failure to show; the read is made again once the start is through
 // (SidecarStartingError.Waits).
+//
+// The keys of what the person stores come last: another device hands them over once it sees this one, so a device that
+// stands may read a repository before its key is here. That is told as the start is, for as long after it.
 
 package sidecar
 
@@ -27,8 +30,10 @@ const sidecarStartTimeout = 30 * time.Second
 type sidecarStartStage int
 
 const (
-	// everything stands, or nothing starts: the device has no network or is locked, revoked or closed
+	// nothing starts: the device has no network or is locked, revoked or closed
 	sidecarStartNone sidecarStartStage = iota
+	// everything stands, though a key may still be on its way
+	sidecarStartStands
 	sidecarStartRuns
 	// it doesn't get on, or takes longer than one does
 	sidecarStartWaits
@@ -73,10 +78,11 @@ func (self *SidecarStart) Changed() <-chan struct{} {
 
 // err, saying too that this device was still starting as the read began, where it was: a *SidecarStartingError. One of
 // a start that ended meanwhile doesn't wait, since the same read may answer now. An answer of the server, a refusal and
-// a storage that moves are answered as they are. It is for reads: an act that failed may have been done all the same.
-// Called with no lock held; it waits for no network.
+// a storage that moves are answered as they are. Of a device that stands, only a key that isn't here yet is told so.
+// It is for reads: an act that failed may have been done all the same. Called with no lock held; it waits for no network.
 func (self *SidecarStart) Failure(err error) error {
-	if err == nil || self.stage == sidecarStartNone || actRefused(err) {
+	if err == nil || self.stage == sidecarStartNone || actRefused(err) ||
+		self.stage == sidecarStartStands && !errors.Is(err, ErrGkmKeyMissing) {
 		return err
 	}
 	var switching *StorageSwitchingError
@@ -85,7 +91,21 @@ func (self *SidecarStart) Failure(err error) error {
 	if errors.As(err, &switching) || errors.As(err, &refusal) || errors.As(err, &status) {
 		return err
 	}
-	return &SidecarStartingError{Waits: self.sidecar.startStage() == sidecarStartWaits, cause: err}
+	stage := self.sidecar.startStage()
+	if self.stage == sidecarStartStands {
+		// a vault that waits for its key is shown at once, by its own name
+		waits := RecordVaultWaitingReason(err) != "" || stage == sidecarStartWaits || stage == sidecarStartStands && self.sidecar.keysAreLate()
+		return &SidecarStartingError{Waits: waits, cause: err}
+	}
+	return &SidecarStartingError{Waits: stage == sidecarStartWaits, cause: err}
+}
+
+// Whether a key that isn't here yet takes longer than one does after a start.
+func (self *Sidecar) keysAreLate() bool {
+	watch := &self.startWatch
+	watch.stateLock.Lock()
+	defer watch.stateLock.Unlock()
+	return !watch.stood.IsZero() && sidecarStartTimeout <= clockOrReal(self.clock).Now().Sub(watch.stood)
 }
 
 // Where the start is now, one that takes too long among those that wait.
@@ -95,8 +115,13 @@ func (self *Sidecar) startStage() sidecarStartStage {
 	watch.stateLock.Lock()
 	defer watch.stateLock.Unlock()
 	now := clockOrReal(self.clock).Now()
+	if stage != sidecarStartStands {
+		watch.stood = time.Time{}
+	} else if watch.stood.IsZero() {
+		watch.stood = now
+	}
 	switch {
-	case stage == sidecarStartNone:
+	case stage == sidecarStartNone, stage == sidecarStartStands:
 		watch.since = time.Time{}
 	case watch.since.IsZero(), progress != watch.progress:
 		watch.since = now
@@ -140,12 +165,13 @@ func (self *Sidecar) startStageNow() (stage sidecarStartStage, progress uint64) 
 		leg, _ := self.leg.(*sidecarConnectLeg)
 		if mail == nil || leg == nil || !leg.listed(mailComponentName) || self.EvsClient() == nil {
 			// it runs no mail
-			return sidecarStartNone, 0
+			return sidecarStartStands, 0
 		}
 		if _, _, _, err := mail.state(); err != nil {
 			// its next pass binds it
 			return sidecarStartRuns, 0
 		}
+		return sidecarStartStands, 0
 	}
 	return sidecarStartNone, 0
 }

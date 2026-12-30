@@ -75,6 +75,9 @@ type ProgramActionSettings struct {
 	ShareIdMaxCharCount int
 	// The lowercase base32 characters after the share label's programs- prefix (§29.11).
 	HostHashCharCount int
+	// The same where the host also names the island it was made on, whose Genesis a member's device chooses: 26, 130 bits,
+	// past any search for one that meets a colleague's host (QD-1984).
+	IslandHostHashCharCount int
 	// The fewest whole hours an "every" trigger may name: §29.10's 1. A runner can narrow the range in
 	// ProgramSettings, never widen it.
 	TriggerEveryMinHours int
@@ -85,10 +88,13 @@ type ProgramActionSettings struct {
 // The bounds' defaults, the only place one is set.
 func DefaultProgramActionSettings() *ProgramActionSettings {
 	return &ProgramActionSettings{
-		TextMaxByteCount:     4 * 1024,
-		ListMaxCount:         256,
-		ShareIdMaxCharCount:  64,
-		HostHashCharCount:    8,
+		TextMaxByteCount:    4 * 1024,
+		ListMaxCount:        256,
+		ShareIdMaxCharCount: 64,
+		HostHashCharCount:   8,
+
+		IslandHostHashCharCount: 26,
+
 		TriggerEveryMinHours: 1,
 		TriggerEveryMaxHours: 24,
 	}

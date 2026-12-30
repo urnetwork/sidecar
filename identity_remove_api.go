@@ -89,6 +89,9 @@ const (
 	sidecarRemoveNotLocal  = "not_local"
 )
 
+// api's refusal where another device than the one named has the network's storage by now (SidecarApiError.SuccessorId).
+const sidecarRemoveStorageTaken = "storage_taken"
+
 // One removal at api not yet answered.
 type sidecarPendingRemove struct {
 	// the statement's id, §7.9's, as its pending/ record names it, or a replaced client's id
@@ -99,6 +102,9 @@ type sidecarPendingRemove struct {
 	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
+	// the device that goes on with the network's storage in the removed one's place (storage_take_ready.go), nil for none: never
+	// kept
+	storageTo *Id
 	// api's refusal, once it gave one: never kept
 	refusal *SidecarApiError
 	// api answered it, a removal or a refusal: never kept
@@ -423,7 +429,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		return fmt.Errorf("%w: api takes this removal once it counts this device as let in, and is asked again in %s", ErrSidecarActPending, left)
 	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
-	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove))
+	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove), remove.storageTo)
 	testHookBarrier("identity.remove_api.post.after", remove.id)
 	if err != nil && (!sidecarRemoveAnswered(err) || self.removeNotLetIn(remove, err)) {
 		return err
@@ -433,6 +439,8 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		self.log.Warningf("[identity]api refused the removal of statement %s: %s", remove.id, err)
 	} else if own {
 		self.noteOwnClientRemoved()
+	} else if removedId, reads := sidecarRevokedId(remove.signed); reads && storeHolderAfterRemoval != nil {
+		storeHolderAfterRemoval(self, ctx, removedId)
 	}
 	return secrets.Delete(remove.recordName())
 }
@@ -483,13 +491,19 @@ func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKe
 // Whether signedBytes is a SidecarRevoke of this device itself.
 func (self *Sidecar) signsOutThisDevice(signedBytes []byte) bool {
 	identity := self.currentIdentity()
+	revokedId, reads := sidecarRevokedId(signedBytes)
+	return identity != nil && reads && revokedId == identity.SidecarId
+}
+
+// The device that signedBytes, a SidecarRevoke, removes.
+func sidecarRevokedId(signedBytes []byte) (revokedId Id, reads bool) {
 	signed, revoke := &bridge.Signed{}, &bridge.SidecarRevoke{}
-	if identity == nil || proto.Unmarshal(signedBytes, signed) != nil ||
-		bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE || proto.Unmarshal(signed.GetBody(), revoke) != nil {
-		return false
+	if proto.Unmarshal(signedBytes, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE ||
+		proto.Unmarshal(signed.GetBody(), revoke) != nil {
+		return Id{}, false
 	}
 	revokedId, err := IdFromBytes(revoke.GetSidecarId())
-	return err == nil && revokedId == identity.SidecarId
+	return revokedId, err == nil
 }
 
 // Drops the kept removal of this device's own sign-out, which the log refused: the log still admits the device, so api
@@ -735,13 +749,21 @@ func (self *sidecarAct) keepRemovesAtApi(signedStatements []*sidecarPendingState
 	if err != nil || len(removes) == 0 {
 		return nil, err
 	}
-	for index, remove := range removes {
-		if err := self.sidecar.keepPendingRemove(remove); err != nil {
-			self.sidecar.dropPendingRemoves(removes[:index])
-			return nil, err
-		}
+	if err := self.sidecar.keepPendingRemoves(removes); err != nil {
+		return nil, err
 	}
 	return removes, nil
+}
+
+// Keeps each of removes until api answered it, or none of them.
+func (self *Sidecar) keepPendingRemoves(removes []*sidecarPendingRemove) error {
+	for index, remove := range removes {
+		if err := self.keepPendingRemove(remove); err != nil {
+			self.dropPendingRemoves(removes[:index])
+			return err
+		}
+	}
+	return nil
 }
 
 // Takes back, once a statement of the act did not keep, the kept removals of unkept, that statement and those after

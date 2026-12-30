@@ -11,9 +11,8 @@
 //	             targets are all public names. No rule of the document gives an enclave a name, a tag's neither
 //	the log      the incarnation signs the GrantActivate and the GrantRevoke of such a grant of its own, and no other
 //	             statement of ACL's
-//	while        the incarnation's admission stands with its sponsor's consent (harnessEnclaveMember) and nobody has
-//	             suspended the sponsor (enclaveNameSponsor). A new incarnation is another subject, so it starts with no
-//	             name
+//	while        the incarnation's admission stands with its sponsor's consent (harnessEnclaveMember), and no Suspend names
+//	             either of them (enclaveServesFor). A new incarnation is another subject, so it starts with no name
 //
 // On every leg, the sidecar_http page Worker's included.
 
@@ -97,7 +96,7 @@ func (self *AclState) resolvePublisher(subject *AclSubject, nowMs int64) aclReso
 	if resolved.deny != AclReasonUnadmitted || resolved.sidecar == nil || !resolved.sidecar.publishes {
 		return resolved
 	}
-	if sponsor := self.enclaveNameSponsor(*subject, time.UnixMilli(nowMs)); sponsor != (Id{}) {
+	if sponsor := self.enclaveServesFor(*subject, time.UnixMilli(nowMs)); sponsor != (Id{}) {
 		resolved.deny, resolved.owner, resolved.hasOwner = 0, sponsor, true
 	}
 	return resolved
@@ -118,18 +117,6 @@ func (self *AclState) resolveLogPublisher(subject *AclSubject, nowMs int64) aclR
 		resolved.deny, resolved.owner, resolved.hasOwner = 0, sponsor, true
 	}
 	return resolved
-}
-
-// The sponsor in whose name a standing agents' enclave holds the names it was granted, zero for any other sidecar and
-// while the sponsor is suspended: their own devices hold none then, and an enclave spends nothing for them either
-// (AgentsEnclaveSponsor). For an access alone: a check of the log asks harnessEnclaveMember, as every reader of one log
-// has judged it.
-func (self *AclState) enclaveNameSponsor(subject AclSubject, now time.Time) Id {
-	sponsor := self.harnessEnclaveMember(subject, now)
-	if sponsor == (Id{}) || self.suspendNames(sponsor) {
-		return Id{}
-	}
-	return sponsor
 }
 
 // Whether the sidecar is a standing agents' enclave that holds a publish grant of its own at now. Admitted never answers
@@ -155,7 +142,17 @@ func (self *AclState) enclavePublisher(sidecarId Id, now time.Time) Id {
 	}) {
 		return Id{}
 	}
-	return self.enclaveNameSponsor(AclSidecarSubject(sidecarId), now)
+	return self.enclaveServesFor(AclSidecarSubject(sidecarId), now)
+}
+
+// harnessEnclaveMember for what an agents' enclave serves to others, which a Suspend of its sponsor ends as it ends what
+// their own devices serve. A check of the log asks harnessEnclaveMember alone, since every reader judges one log alike.
+func (self *AclState) enclaveServesFor(subject AclSubject, now time.Time) Id {
+	sponsor := self.harnessEnclaveMember(subject, now)
+	if self != nil && self.suspendNames(sponsor) {
+		return Id{}
+	}
+	return sponsor
 }
 
 // The sidecar an ask is matched as: the subject's own state, or for an agents' enclave that asks a publish and nothing

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Remove one install from a confirmed set. Select paths from the local adapter, replay the
 // sealed writer, and compare the preview a second time before changing any file.

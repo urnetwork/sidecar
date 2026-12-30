@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 )
 
-// The folder that holds the file of path alone.
+// A folder that holds only one picked file, for reading.
 type storageFileFolder struct {
 	path string
 }
@@ -36,12 +36,12 @@ func OpenStoragePicked(path string) (StorageFolder, error) {
 	return &storageFileFolder{path: path}, nil
 }
 
-// Refused: the picked file is only read.
+// Always refused: nothing is written here.
 func (self *storageFileFolder) CreateFile(name string) (StorageFolderWriter, error) {
 	return nil, fs.ErrPermission
 }
 
-// See StorageFolder. Only the file's own name is there.
+// Opens the one file, only under its own name and only if it is a regular file.
 func (self *storageFileFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
 	if name != filepath.Base(self.path) {
 		return nil, 0, fs.ErrNotExist
@@ -61,7 +61,7 @@ func (self *storageFileFolder) OpenFile(name string) (io.ReadCloser, int64, erro
 	return file, info.Size(), nil
 }
 
-// See StorageFolder. The file alone, at the top.
+// Visits the one file, which no prefix but the empty one covers.
 func (self *storageFileFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
 	if prefix != "" {
 		return nil

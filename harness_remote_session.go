@@ -170,6 +170,24 @@ func NewHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionArgs
 	return session, nil
 }
 
+// Has the session's end call release, at once where it has ended.
+func (self *HarnessRemoteSession) onClose(release func()) {
+	self.stateLock.Lock()
+	open, detach := self.stop != nil, self.detach
+	if open {
+		self.detach = func() {
+			release()
+			if detach != nil {
+				detach()
+			}
+		}
+	}
+	self.stateLock.Unlock()
+	if !open {
+		release()
+	}
+}
+
 // Release the host registration and interrupt both directions of the link.
 func (self *HarnessRemoteSession) Close() error {
 	self.stateLock.Lock()

@@ -89,22 +89,33 @@ func TestTheLogSaysWhichFoldersAMoveLeaves(t *testing.T) {
 	}
 }
 
-// A device of a network, enrolled with a store of its own for what it saw of the storage, whose log is net's.
-func newTestHeldSidecar(t *testing.T, net *testEnclaveNet) *Sidecar {
+// A device that has just started, with a storage.state of its own and net's log: what plan the network is on it doesn't
+// know yet, so the store it goes by meanwhile is ours.
+func newTestHeldDevice(t *testing.T, net *testEnclaveNet) *Sidecar {
 	t.Helper()
-	running, _, _ := newActTestSidecar(t)
-	networkId := running.currentIdentity().NetworkId
-	running.networkId = &networkId
-	running.instance, _ = newIdentityTestSecrets(t, networkId)
-	t.Cleanup(running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: net}))
-	return running
+	testStandInsOnly(t)
+	device, instance, _ := newIdentityTestSidecar(t)
+	device.clock = newIdentityTestClock()
+	api, err := newSidecarApi(device.settings, &testDeltaApi{}, device.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt("a-synthetic-client-token-for-the-held-enclave-tests")
+	networkId := device.Identity().NetworkId
+	device.sidecarApi, device.instance, device.networkId = api, instance, &networkId
+	device.RefreshCurrentStore()
+	if inUse, initialized, isModeUnknown := device.storageJoinTracked(); !initialized || !isModeUnknown || !storageRefHosted(inUse) {
+		t.Fatalf("the store before the plan is known: %+v, %t, %t", inUse, initialized, isModeUnknown)
+	}
+	t.Cleanup(device.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: net}))
+	return device
 }
 
 // An opening is signed only where this device knows who has the storage: that one could wait for this very enclave with
 // its log held, and must be told before the enclave's log goes on.
 func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	world := newTestReopenWorld(t)
-	running := newTestHeldSidecar(t, world.net)
+	running := newTestHeldDevice(t, world.net)
 	allow := func() error {
 		return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId, &StorageEnclaveOpening{StartId: NewId()})
 	}
@@ -113,6 +124,14 @@ func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	}
 	if waits, err := enclaveStoreMoveWaits(t.Context(), running, world.enclaveId); waits || !errors.Is(err, ErrStorageStoreUnreachable) {
 		t.Fatalf("whether a move waits: %t, %v", waits, err)
+	}
+	// nor is an enclave that had the storage deleted unasked: whoever fetches it from there isn't known either
+	tagId := EnclaveIdTagAtom(world.enclaveId)
+	if err := running.updateStorageStateRecord(func(record *StorageStateRecord) { record.noteEnclaveHeld(tagId) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enclaveStoreLeaves(t.Context(), running, world.enclaveId); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("whether something is left there: %v", err)
 	}
 	for name, test := range map[string]struct {
 		holder  testConfigDevice
@@ -143,7 +162,7 @@ func TestAnEntryNamesTheEnclaveAfterTheStorageWentOn(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
 		Header: net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
 	})
-	running := newTestHeldSidecar(t, net)
+	running := newTestHeldDevice(t, net)
 	record := func() *StorageStateRecord {
 		record, err := running.storageStateRecord()
 		if err != nil {

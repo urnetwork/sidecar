@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The daemon's sockets (§9.9, §5.8; SOCK-M5-14): what `ur socket` and §16.5's socket tools run on. Sockets live in the
 // daemon, which stays up while any does (§5.8): a listen forward, a dial forward or a live share (socket_share.go)

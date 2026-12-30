@@ -1,4 +1,4 @@
-//go:build (sidecar_http || js || ios || android || sdk_mobile_bind) && !ios_extension
+//go:build (sidecar_http || js || (ios && !macos) || android || (sdk_mobile_bind && !macos && (!darwin || ios))) && !ios_extension
 
 // Head mode's Mount and WriteAtTip (§11.11's mobile and wasm row; §16.2): mobile, the page Worker and the sdk read and
 // write single files and run no local git tier, so Mount refuses. A git-mode write commits its one path on the tip

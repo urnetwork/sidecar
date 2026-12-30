@@ -161,7 +161,7 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 		{name: "an empty search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`{}`) },
 			says: []string{"search is no line a device can read"}},
 		{name: "a payer of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
-			line := testWebSearchLine(t)
+			line := testAttestSearchEngines(t)
 			changes.Search = json.RawMessage(strings.Replace(string(changes.Search), line.Payer.Hex(), "0x"+zeros(20), 1))
 		}, says: []string{"search.payer is all zeros: put in the address of our payer"}},
 		{name: "Brave's payment address of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {

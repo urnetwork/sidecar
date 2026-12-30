@@ -29,7 +29,13 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	t.Helper()
 	across := newStorageAcrossTestNet(t)
 	net := across.net
-	net.teamPolicy()
+	// a Team's rules, by which nobody administers what another member made. A network without any has every member's device
+	// administer every folder
+	head, err := testConfigHead(t, net).WithFile(ConfigHeadPolicyPath, AclTeamStartDocument())
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.writerFold(net.owner, head, net.n)
 	for _, device := range []testConfigDevice{across.holder, across.next} {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
 	}
@@ -47,20 +53,6 @@ func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
 	stays.sharedId = make(stays.member, protocol.RepoKind_REPO_KIND_GENERAL)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, stays.adds(stays.sharedId, across.holder))
 	return stays
-}
-
-// Has the net's head hold the document that a Team starts with, as its Owner's device saves it before anybody else joins
-// (SaveAclTeamStart). With no document every member's device administers every folder, whoever made it
-// (acl_implicit.hujson), and none is another member's to keep.
-func (self *testConfigNet) teamPolicy() {
-	self.t.Helper()
-	plan, err := PlanAclSave(self.t.Context(), &AclSaveInput{
-		Policy: AclTeamStartDocument(), Head: testConfigHead(self.t, self), State: self.log.State(), Now: time.UnixMilli(self.timeMs),
-	})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.writerFold(self.owner, plan.Head, self.n)
 }
 
 func (self *storageStaysTestNet) adds(repoId Id, device testConfigDevice) *protocol.RepoAdmin {
@@ -201,10 +193,8 @@ func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
 func TestAMoveTakesTheTeamsMailOfWhoeverLeft(t *testing.T) {
 	stays := newStorageStaysTestNet(t)
 	net := stays.net
-	colleagueId, colleague := net.consentedMember("a colleague")
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
-		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{colleagueId.Bytes()},
-	})
+	colleague := net.admitAdmin("a colleague")
+	colleagueId := colleague.memberId
 	mailcfgId, now := NewId(), time.UnixMilli(net.timeMs)
 	net.mustPost(colleague, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: mailcfgId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,
@@ -257,8 +247,9 @@ func TestAMoveSaysWhoseFoldersStay(t *testing.T) {
 	}
 }
 
-// Each member's device finds what it alone may bring: its member's own, and a folder that nobody of the holder's person
-// administers. It never takes what the holder moves by itself, unless that one had a day for it.
+// Each member's device finds what is its member's to bring: their own, and each folder that they administer, also one that
+// the holder's person administers too and left behind (owner decision 1658). It never takes what the holder moves by
+// itself, unless that one had a day for it.
 func TestAMembersDeviceFindsItsOwnPart(t *testing.T) {
 	stays := newStorageStaysTestNet(t)
 	instance, _, _ := enrolledInstance(t)
@@ -286,8 +277,7 @@ func TestAMembersDeviceFindsItsOwnPart(t *testing.T) {
 		return slices.Equal(got, want)
 	}
 	next, holder := stays.store(stays.next), stays.store(stays.holder)
-	if got, _ := of(stays.member, hosted, next, 0); !same(got, stays.vaultId, stays.folderId) {
-		// the shared folder is one that the holder's person was asked about
+	if got, waits := of(stays.member, hosted, next, 0); !same(got, stays.vaultId, stays.folderId, stays.sharedId) || waits {
 		t.Fatalf("the member's part of a move home: %v", got)
 	}
 	if got, waits := of(stays.member, holder, hosted, 0); !same(got, stays.vaultId, stays.folderId) || !waits {

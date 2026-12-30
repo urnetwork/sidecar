@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,7 +90,6 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// a method that takes the person's yes is theirs alone, whatever network its caller's agent runs in
 	refused := sidecar.ErrDaemonMethodPersonOnly.Error()
 	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsAutoExpire, autoExpire, true, &struct{}{}); err == nil || !strings.Contains(err.Error(), refused) {
 		t.Errorf("an agent of another hosted network turned the switch: %v", err)
@@ -108,10 +108,11 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	if !runs.TaintRecorded(runId) {
 		t.Error("an agent was shown another network's run, and its own run reads untainted")
 	}
-	// an export is the person's too, so it is refused before it reads
+	// an export is the person's alone, and an agent's is refused before anything is read
+	exported := &sidecar.HarnessExportReply{}
 	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodExport, &sidecar.HarnessExportParams{Network: network, Run: member.runId}, true,
-		&sidecar.HarnessExportReply{}); err == nil || !strings.Contains(err.Error(), refused) {
-		t.Errorf("an agent of another hosted network exported a run: %v", err)
+		exported); err == nil || !strings.Contains(err.Error(), refused) || !reflect.DeepEqual(exported, &sidecar.HarnessExportReply{}) {
+		t.Errorf("an agent exported another network's run: %+v, %v", exported, err)
 	}
 }
 

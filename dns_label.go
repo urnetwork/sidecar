@@ -19,6 +19,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 )
 
 //go:embed dns_reserved_labels.txt
@@ -82,7 +83,10 @@ type dnsReservedList struct {
 	brandSkeletons map[string]bool
 }
 
-var dnsReserved = mustParseDnsReservedList(dnsReservedLabelsText, dnsBrandLabelsText)
+// Made on first use, not at init, which has a budget in the phones' network extension. Read-only once returned.
+var dnsReserved = sync.OnceValue(func() *dnsReservedList {
+	return mustParseDnsReservedList(dnsReservedLabelsText, dnsBrandLabelsText)
+})
 
 // The data lines of one embedded list: trimmed, without blanks and comments.
 func dnsListLines(text string) []string {
@@ -117,7 +121,7 @@ func isDnsLowerLdhLabel(label string) bool {
 }
 
 // Parses both lists. The files are this package's own, so a line that breaks the format is a build
-// mistake, which panics at init rather than serving a list that is not the one written.
+// mistake, which panics at the first use rather than serving a list that is not the one written.
 func mustParseDnsReservedList(reservedText string, brandText string) *dnsReservedList {
 	list, err := parseDnsReservedList(reservedText, brandText)
 	if err != nil {
@@ -224,27 +228,27 @@ func dnsBrandSkeleton(token string) string {
 
 // Every exact label of the reserved list, brands included, sorted. A copy.
 func ReservedDnsLabels() []string {
-	return slices.Clone(dnsReserved.sortedLabels)
+	return slices.Clone(dnsReserved().sortedLabels)
 }
 
 // Every pattern of the reserved list as written, such as "*-lb" and "main-*", in the file's order.
 // * stands for any run of characters, the empty one included. A copy.
 func ReservedDnsPatterns() []string {
-	return slices.Clone(dnsReserved.patterns)
+	return slices.Clone(dnsReserved().patterns)
 }
 
 // Whether label is reserved: one of the list's labels, or matched by one of its patterns.
 func IsReservedDnsLabel(label string) bool {
 	label = dnsAsciiLower(label)
-	if dnsReserved.exactLabels[label] {
+	if dnsReserved().exactLabels[label] {
 		return true
 	}
-	for _, prefix := range dnsReserved.prefixPatterns {
+	for _, prefix := range dnsReserved().prefixPatterns {
 		if strings.HasPrefix(label, prefix) {
 			return true
 		}
 	}
-	for _, suffix := range dnsReserved.suffixPatterns {
+	for _, suffix := range dnsReserved().suffixPatterns {
 		if strings.HasSuffix(label, suffix) {
 			return true
 		}
@@ -256,7 +260,7 @@ func IsReservedDnsLabel(label string) bool {
 // s, rn to m), as paypa1 and paypal-help do, and as urnetw0rk and umetwork do.
 func IsBrandConfusableDnsName(name string) bool {
 	for _, token := range strings.Split(dnsAsciiLower(name), "-") {
-		if token != "" && dnsReserved.brandSkeletons[dnsBrandSkeleton(token)] {
+		if token != "" && dnsReserved().brandSkeletons[dnsBrandSkeleton(token)] {
 			return true
 		}
 	}

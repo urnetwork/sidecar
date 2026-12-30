@@ -1018,15 +1018,9 @@ type urNetworkGkm struct {
 }
 
 var (
-	_ sidecar.GkmClient           = (*urNetworkGkm)(nil)
-	_ sidecar.GkmGroupDrafter     = (*urNetworkGkm)(nil)
-	_ sidecar.GkmConfigJoiner     = (*urNetworkGkm)(nil)
-	_ sidecar.GkmGenerationReader = (*urNetworkGkm)(nil)
-	_ sidecar.GkmMovedKeys        = (*urNetworkGkm)(nil)
-	// the core asks for it by its shape: without it "Continue without" never learns what gkm knows (storage_upgrade_without.go)
-	_ interface {
-		HeldElsewhere(ctx context.Context, repoId sidecar.Id, without sidecar.Id) (bool, error)
-	} = (*urNetworkGkm)(nil)
+	// all that the core asks for by its shape: a method that is missing here is one that the daemon never does, silently
+	_ sidecar.GkmDeviceClient    = (*urNetworkGkm)(nil)
+	_ sidecar.GkmStatementSealer = (*urNetworkGkm)(nil)
 )
 
 // The newest verified state given, nil before one.
@@ -1173,6 +1167,15 @@ func (self *urNetworkGkm) EnsureSealable(ctx context.Context, configRepoId sidec
 }
 
 // The group client's, ErrGkmUnavailable before it is built.
+func (self *urNetworkGkm) EnsureRulesSealable(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsRepoKey, error) {
+	group, err := self.group()
+	if err != nil {
+		return nil, err
+	}
+	return group.EnsureRulesSealable(ctx, repoId)
+}
+
+// The group client's, ErrGkmUnavailable before it is built.
 func (self *urNetworkGkm) DropKey(ctx context.Context, repoId sidecar.Id) (*sidecar.GkmDropKey, error) {
 	group, err := self.group()
 	if err != nil {
@@ -1216,6 +1219,16 @@ func (self *urNetworkGkm) ReformGroup(ctx context.Context, args *sidecar.GkmRefo
 		return sidecar.Id{}, err
 	}
 	return group.ReformGroup(ctx, args)
+}
+
+// Whether gkm has the repo's group as it was before this device's, after a storage was taken over from a copy: the group
+// client's, ErrGkmUnavailable before it is built.
+func (self *urNetworkGkm) StoreBehind(ctx context.Context, repoId sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.StoreBehind(ctx, repoId)
 }
 
 // The group client's read of the repo's generation listing to its end (sidecar.GkmGenerationReader); one that is not built
@@ -1272,8 +1285,6 @@ func (self *urNetworkGkm) ForgetRepo(ctx context.Context, repoId sidecar.Id) err
 	}
 	return group.ForgetRepo(ctx, repoId)
 }
-
-var _ sidecar.GkmLogForgetter = (*urNetworkGkm)(nil)
 
 // The group client's, ErrGkmUnavailable before it is built.
 func (self *urNetworkGkm) ForgetRepoIn(ctx context.Context, repoId sidecar.Id, genesisSha256 []byte) error {

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Sidecar's Harness as a subagent of a connected harness (DESIGN-MCP.md §51.11; D-AG-24, R-AG-18; CO-160): through the
 // local `ur mcp`, a connected harness hands a task to sidecar's own Harness with harness_run and harness: "ur", as it

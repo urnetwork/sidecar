@@ -16,7 +16,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -37,6 +40,8 @@ type storeSnapshotFixture struct {
 	other   sidecar.Id
 	// the store's objects as they were first written
 	stood map[string]string
+	// where the store's files are
+	directory string
 }
 
 func newStoreSnapshotFixture(t *testing.T, backendSettings *sidecar.StorageBackendSettings) *storeSnapshotFixture {
@@ -48,7 +53,8 @@ func newStoreSnapshotFixture(t *testing.T, backendSettings *sidecar.StorageBacke
 		}
 		return EvsAuthDenied
 	})
-	storageFs, err := sidecar.NewStorageOsFs(t.TempDir())
+	fixture.directory = t.TempDir()
+	storageFs, err := sidecar.NewStorageOsFs(fixture.directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,5 +502,75 @@ func storeSnapshotSign(world *sidecartest.ConfigLogSuiteWorld, body []byte) *bri
 	return &bridge.Signed{
 		Body: body, SignerId: world.OwnerSidecarId().Bytes(), Type: uint32(bridge.SignedType_SIGNED_EVS_STORE_MANIFEST),
 		Signature: key.Sign(sidecar.StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body),
+	}
+}
+
+// Changes one byte of the i-th segment's file: the last one of its header, or of its bytes.
+func (self *storeSnapshotFixture) damage(t *testing.T, i int, inHeader bool) {
+	t.Helper()
+	body, damaged := bytes.Repeat([]byte{byte(i + 1)}, 3000*(i+1)), 0
+	if err := filepath.WalkDir(self.directory, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil || !bytes.HasSuffix(content, body) {
+			return err
+		}
+		damaged += 1
+		at := len(content) - 1
+		if inHeader {
+			at = len(content) - len(body) - 1
+		}
+		content[at] ^= 0xff
+		return os.WriteFile(path, content, 0o600)
+	}); err != nil || damaged != 1 {
+		t.Fatalf("%d files damaged: %v", damaged, err)
+	}
+}
+
+// What the holder's disk doesn't give is left out of another device's export by name, header or bytes, and the holder says so
+// itself: a body that broke off on its way isn't one.
+func TestStorageExportLeavesOutWhatTheHoldersDiskDoesNotGive(t *testing.T) {
+	fixture := newStoreSnapshotFixture(t, nil)
+	fixture.damage(t, 1, true)
+	fixture.damage(t, 2, false)
+	remote, err := fixture.remote(fixture.device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Release()
+	checker := remote.(interface {
+		Reads(ctx context.Context, key string) (bool, error)
+	})
+	for i, want := range []bool{true, false, false, true} {
+		if reads, err := checker.Reads(fixture.ctx, fixture.segmentKey(i)); err != nil || reads != want {
+			t.Fatalf("segment %d reads there: %t %v", i, reads, err)
+		}
+	}
+	if _, _, _, err := remote.List(fixture.ctx, "seg/", "", 10); !errors.Is(err, sidecar.ErrStorageDamaged) {
+		t.Fatalf("a list that nobody asked to go on: %v", err)
+	}
+	snapshot, err := sidecar.NewStorageExportSnapshot(fixture.ctx, fixture.world.NetworkId(), remote, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := sidecar.NewStorageDirFolder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sidecar.ExportStorage(fixture.ctx, &sidecar.StorageExportArgs{
+		Source: snapshot, Folder: folder,
+		Sign: func(body []byte) (*bridge.Signed, error) {
+			return storeSnapshotSign(fixture.world, body), nil
+		},
+		Settings: &sidecar.StorageExportSettings{PageCount: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest := result.Manifest; manifest.GetObjectCount() != uint64(len(fixture.stood)-2) || manifest.GetLeftOutCount() != 2 ||
+		!slices.Equal(manifest.GetLeftOutKeys(), []string{fixture.segmentKey(1), fixture.segmentKey(2)}) {
+		t.Fatalf("%d objects, left out %q", manifest.GetObjectCount(), manifest.GetLeftOutKeys())
 	}
 }

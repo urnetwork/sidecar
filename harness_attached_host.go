@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // A daemon publishes one member's open sessions on this device. Only the
 // daemon's hook and relay adapters supply facts here. No tool takes them.
@@ -97,10 +97,12 @@ type AttachedHarnessHost struct {
 	sessions       map[string]*attachedHostSession
 	clock          Clock
 	vault          func() (*attachedVault, error)
-	register       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
-	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
-	next           time.Time
-	stop           func() bool
+	// Makes the person's agents repo, nil where nothing here does.
+	open     func(ctx context.Context) error
+	register func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
+	eligible func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
+	next     time.Time
+	stop     func() bool
 	// The runs whose sessions are over and whose threads do not say so yet, and the timer of the next try.
 	ended     []*attachedEndedRun
 	endedStop func() bool
@@ -148,8 +150,11 @@ func (self *Sidecar) attachedGatewayClear(ctx context.Context, vault *attachedVa
 // A network's own vault and live model gate are re-opened on every pass.
 // The card registration's returned name includes the device suffix.
 func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
-	vault, err := self.attachedVault()
+	agents, err := self.AgentsClient()
 	if err != nil {
+		return nil, err
+	}
+	if err := agents.attachedOwner(); err != nil {
 		return nil, err
 	}
 	register := func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error) {
@@ -166,8 +171,8 @@ func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
 	if settings == nil {
 		settings = DefaultHarnessSettings()
 	}
-	claims := &harnessSessionClaims{open: self.sessionClaimVault, clock: vault.agents.clock, settings: settings}
-	return &AttachedHarnessHost{claims: claims, sessions: map[string]*attachedHostSession{}, clock: vault.agents.clock, vault: self.attachedVault,
+	claims := &harnessSessionClaims{open: self.sessionClaimVault, clock: agents.clock, settings: settings}
+	return &AttachedHarnessHost{claims: claims, sessions: map[string]*attachedHostSession{}, clock: agents.clock, vault: self.attachedVault, open: agents.OpenRepo,
 		register: register, eligible: self.attachedGatewayClear, consent: func(ctx context.Context, binary string) error {
 			check, err := self.ComputeDisclosureCheck()
 			if err != nil {
@@ -213,6 +218,12 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		return errAttachedSession
 	}
 	vault, err := self.vault()
+	if errors.Is(err, ErrAgentsRepoAbsent) && self.open != nil {
+		// the first agent that this person has anywhere: its card needs the repo
+		if err = self.open(ctx); err == nil {
+			vault, err = self.vault()
+		}
+	}
 	if err != nil {
 		return err
 	}

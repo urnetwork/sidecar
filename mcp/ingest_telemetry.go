@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's telemetry listener (§16.18's harness OpenTelemetry; I-17; QD-822): IngestTelemetry's handler
 // (ingest_model.go) on 127.0.0.1 at the port of the telemetry pair `ur install` sealed (harness_telemetry.go),

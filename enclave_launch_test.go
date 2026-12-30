@@ -304,6 +304,7 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 // A real test config and the existing in-memory member settings world.
 func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	t.Helper()
+	testStandInsOnly(t)
 	net := newTestEnclaveNet(t)
 	// Compile both features into the signed base that the real grant
 	// reader will use. A non-owner can create only in a Team.
@@ -336,7 +337,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	}
 	world := newTestEnclaveStoreWorld()
 	world.authority.members[deviceId] = memberId
-	world.authority.consented[deviceId] = true
+	world.authority.consented[deviceId], world.authority.approvalCapable[deviceId] = true, true
 	world.authority.vaults[memberId] = world.vaultId
 	store, directory := testEnclaveDirectoryStore(t, world, deviceId)
 	device := newSidecarBase(nil, cheapKeychainSettings())
@@ -496,8 +497,14 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 		test.quote.StoppedIncarnation = kept
 	}
 	test.quote.StoppedIncarnation--
+	// this process made the enclave itself: its later start is no launch on its way, which the list would never lose
+	test.launch.starts.add(EnclaveLaunchReview{EnclaveId: file.EnclaveId, Name: file.Name, Incarnation: 1}, 0)
+	test.launch.starts.end(file.EnclaveId, nil, "", 1)
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
+	}
+	if shown := test.launch.starts.shown(1); len(shown) != 0 {
+		t.Fatalf("a started enclave is on its way for good: %+v", shown)
 	}
 	stored, err := ParseStoredCanonicalAction(test.request)
 	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
@@ -723,7 +730,7 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 		}
-		// a later base keeps every feature of the world's own (newTestEnclaveLaunch)
+		// no base clears a feature that the one before it turned on (newTestEnclaveLaunch)
 		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail); err != nil {
 			t.Fatal(err)
 		}

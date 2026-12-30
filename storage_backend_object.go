@@ -618,7 +618,7 @@ func (self *StorageBackend) openObject(key string, path string) (*storageObject,
 		}
 		start := make([]byte, min(info.ByteCount, int64(self.settings.Format.headerMaxByteCount())))
 		if _, err := file.ReadAt(start, 0); err != nil && err != io.EOF {
-			return nil, err
+			return nil, fmt.Errorf("%w: an object's header: %w", ErrStorageDamaged, err)
 		}
 		header, headerByteCount, err := parseStorageHeader(key, start, info.ByteCount, self.settings.Format)
 		if err != nil {
@@ -711,7 +711,7 @@ func (self *storageBody) Read(p []byte) (int, error) {
 	case err == io.EOF || err == nil:
 		return 0, fmt.Errorf("%w: an object cut short", ErrStorageDamaged)
 	}
-	return 0, err
+	return 0, fmt.Errorf("%w: an object's bytes: %w", ErrStorageDamaged, err)
 }
 
 // Closes the object's file.

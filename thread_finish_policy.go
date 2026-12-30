@@ -70,12 +70,22 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.policy.holds = host.sidecar.standingFinishHolds
 		self.work.policy.tell = host.sidecar.tellStandingFinishEnded
 		self.work.drops = &threadDrops{store: host.opened, resolve: host.archivePlace, local: host, clock: self.harness.clock, settings: host.settings,
-			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
+			files: &threadDropFolders{agent: self.agentFolder, threadDropFiles: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}}, wake: make(chan struct{}, 1)}
 		self.work.drops.name, self.work.drops.asker, self.work.drops.admin = host.deviceName, host.dropAsker, host.joinArchiveAdmins
 		self.work.drops.waiting = self.work.carryDrops
 		self.work.container, self.work.drops.container = self.containerFiles, self.containerFiles
 		self.work.branch = func(files *threadContainerFiles) ThreadFinishRunner {
 			return newThreadContainerFinish(files, host.settings, self.containerAccess)
+		}
+		self.work.folder = func(v *ThreadVersion) (*threadAgentFolder, ThreadFinishRunner) {
+			folder := (*threadAgentFolder)(nil)
+			if threadHolder(v) == threadDeviceOf(self.store) {
+				folder = self.agentFolder(v.Thread)
+			}
+			if folder == nil {
+				return nil, nil
+			}
+			return folder, newThreadFolderFinish(folder, self.folderAccess)
 		}
 		self.work.cancel = func(ctx context.Context, approvalId Id) error {
 			approver, err := host.sidecar.ApprovalApprover()

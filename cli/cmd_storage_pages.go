@@ -26,7 +26,7 @@ func urStoragePageDone(reply *sidecar.DaemonStoragePageReply, err error) error {
 		return err
 	}
 	if reply.Refusal != nil {
-		return urStorageRefusalError(reply.Refusal)
+		return urStorageOtherHolderRefusal(reply.Refusal, urStorageRefusalError(reply.Refusal))
 	}
 	return nil
 }

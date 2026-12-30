@@ -105,7 +105,7 @@ func (self *homeWorld) copyAnew(engine *sidecar.StorageMigrationEngine) (*sideca
 	}
 	self.freeMoved(self.destination, arrivalId)
 	self.freed += 1
-	return engine.Resume(self.ctx, self.migrationId, sidecar.SidecarActConfirmed)
+	return self.resumeFreed(engine)
 }
 
 // A copy with one byte changed, and one that lacks an object, are proven to nobody and open nowhere: the source keeps

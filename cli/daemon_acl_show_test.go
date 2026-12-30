@@ -12,9 +12,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// A Community owner's first policy through the stock daemon: ur acl show --file prints what holds without one, ur acl
-// push takes that file as it came, and ur acl show --file then prints the policy saved. The binary's implicit document,
-// which was all there was to start from, is refused on Community.
+// A Community owner's first policy through the stock daemon: ur acl show --file prints what holds without one, ur acl push
+// takes that file as it came, and ur acl show --file then prints the policy saved. The binary's implicit document, which was
+// all there was to start from, is refused on Community.
 func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	defer cancel()
@@ -30,6 +30,7 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// filed later, the owner's own vault moves the log under the save, which evs refuses until it has read the log so far
 	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	quota := net.Fakes().Quota
 	quota.SetEnforced(true)
@@ -65,6 +66,9 @@ func TestDaemonOwnerStartsAPolicyFromTheOneShown(t *testing.T) {
 	acl, err := client.State().Acl()
 	if err != nil || !acl.HasDocument() {
 		t.Fatalf("no document stands after the save: %v", err)
+	}
+	if err := engines.Sync(ctx, running.Identity().NetworkId); err != nil {
+		t.Fatal(err)
 	}
 	saved, said := run(urExitOk, "show", "--file")
 	if saved != start || !strings.Contains(said, "config version") {

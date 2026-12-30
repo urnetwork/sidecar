@@ -128,9 +128,8 @@ func TestUrCloudMakesAServerAtAws(t *testing.T) {
 	making := newTestUrCloudMaking(t)
 	page := testUrCloudStep(sidecar.CloudStepInvite, false, sidecar.CloudPendingSignIn)
 	page.SignIn = &sidecar.CloudSignInStart{SignInId: sidecar.NewId(), Cloud: sidecar.CloudAws, Url: "https://console.example/make", ExpiresMs: time.Now().Add(time.Minute).UnixMilli()}
-	// a look says that the making waits for the page, and only going on with the making hands the page out (CloudStackStatus)
-	making.steps = []sidecar.CloudCreateResult{testUrCloudStep(sidecar.CloudStepNone, true, ""), testUrCloudStep(sidecar.CloudStepInvite, false, sidecar.CloudPendingSignIn), page,
-		testUrCloudStep(sidecar.CloudStepCreate, true, ""),
+	// the look says that a page waits, and only the making that goes on has its link
+	making.steps = []sidecar.CloudCreateResult{testUrCloudStep(sidecar.CloudStepNone, true, ""), testUrCloudStep(sidecar.CloudStepInvite, false, sidecar.CloudPendingSignIn), page, testUrCloudStep(sidecar.CloudStepCreate, true, ""),
 		testUrCloudStep(sidecar.CloudStepEvidence, false, "admission"), testUrCloudStep(sidecar.CloudStepDesignate, false, "")}
 	cli, output, tty := making.cli(t, "1", "3", "2", "1", "y", "https://console.example/outputs", "ur://cloud/aws#stack=ur-1")
 	if code := cli.main(t.Context(), []string{"ur", "cloud", "new"}); code != urExitOk {

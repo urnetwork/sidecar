@@ -14,6 +14,8 @@
 //	         count no more (VerifyCompromise). An AdmissionConfirm or OwnerConfirm that lifted a park is handed in like an
 //	         admission. A removal and a confirmation each name the position they were signed at, and the later one stands,
 //	         in whatever order api hears of them
+//	enclave  a device that counts hands in the SidecarAdmit of its own person's agents' enclave too, for that person's program
+//	         pages alone (program_share_claim.go): an enclave never ends anybody's access
 //	keys     a device that counts hands in its own KeyRegister and KeyRevoke of presence keys (VerifyKey). api gets the
 //	         public halves, as every reader of the log does
 //	judged   a statement of such a device needs the countersignature of a live presence key of it where it has one, and always
@@ -58,15 +60,24 @@ type LetInDevice struct {
 // Whom a statement lets in, or takes out of a park.
 type LetInAdmission struct {
 	SidecarId Id
-	// It confirms a device that was let in before, and says nothing else of it: the fields below are an admission's.
+	// It confirms a device that was let in before, and says nothing else of it: the fields after At are an admission's.
 	Confirms bool
 	// a confirmation that only a device of the same person's gives
 	OwnPerson bool
-	// a confirmation's position in the log as it was signed
+	// The log's position as it was signed. An admission that names none that the log can have is at 0: a device paired with
+	// an island may be let in whole later, and one that the store left may be paired again, so the later one says which.
 	At                uint64
 	MemberId          Id
 	IdentityPublicKey []byte
 	Browser           bool
+	// The first device of a member who was invited (SIDECAR_CAPABILITY_INVITED), whom the log takes at the inviter's word
+	// (acl_consent.go's invited).
+	Invited bool
+	// It only reads, or is of another island: it lets nobody in, and serves nothing.
+	Limited bool
+	// An agents' enclave of MemberId's, until NotAfter, and no device: the zero time for a device.
+	Enclave  bool
+	NotAfter time.Time
 }
 
 // A statement of the device's, and what it says: itself, or what the proposal carries that it is or cosigns.
@@ -79,7 +90,7 @@ type letInStatement struct {
 	at uint64
 }
 
-// The device's keys that haven't ended by now.
+// The device's presence keys that haven't expired by now.
 func (self *LetInDevice) liveKeys(now time.Time) []*bridge.KeyRow {
 	return slices.DeleteFunc(slices.Clone(self.Keys), func(key *bridge.KeyRow) bool {
 		return key.GetNotAfter() <= now.UnixMilli()
@@ -175,7 +186,8 @@ func (self *letInStatement) placed() bool {
 // Whom signedBytes lets in: the device's own SidecarAdmit of another, its AuthorityProposal that carries one, or its
 // AuthorityCosign of proposalBytes, which carries one. Or whom it takes out of a park, by an AdmissionConfirm or OwnerConfirm
 // in place of the admission. Whether the network's threshold was reached is what the device says by handing it in; it does
-// so only once its log shows the other let in. A device of a person's own alone, never a tagged or an ephemeral one.
+// so only once its log shows the other let in. A device of a person's own or the agents' enclave of one, and no other tagged or
+// ephemeral one.
 func (self *LetInDevice) VerifyAdmission(signedBytes []byte, proposalBytes []byte, now time.Time) (*LetInAdmission, error) {
 	statement, err := self.openCarried(signedBytes, proposalBytes)
 	if err != nil {
@@ -191,8 +203,19 @@ func (self *LetInDevice) VerifyAdmission(signedBytes []byte, proposalBytes []byt
 		if !bytes.Equal(body.GetNetworkId(), self.NetworkId.Bytes()) {
 			return nil, fmt.Errorf("%w: another network", ErrLetInInvalid)
 		}
-		if admission.tagged || admission.ephemeral {
+		if admission.ephemeral || admission.tagged && letInAgentsEnclave(admission, body) == nil {
 			return nil, fmt.Errorf("%w: no device of a person's", ErrLetInInvalid)
+		}
+		if admission.tagged {
+			letIn.Enclave, letIn.NotAfter = true, time.UnixMilli(body.GetNotAfter())
+			if !now.Before(letIn.NotAfter) {
+				return nil, fmt.Errorf("%w: an enclave past its end", ErrLetInInvalid)
+			}
+		}
+		letIn.Invited = body.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED) != 0
+		letIn.Limited = body.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY|bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
+		if statement.placed() {
+			letIn.At = statement.at
 		}
 		letIn.SidecarId, letIn.MemberId = admission.sidecarId, admission.memberId
 		letIn.IdentityPublicKey = bytes.Clone(body.GetIdentityPublicKey())
@@ -214,6 +237,15 @@ func (self *LetInDevice) VerifyAdmission(signedBytes []byte, proposalBytes []byt
 		return nil, err
 	}
 	return letIn, nil
+}
+
+// The agents' enclave that a tagged admission lets in, its sponsor named and its end set; nil for any other tagged device.
+func letInAgentsEnclave(admission *configAdmission, admit *protocol.SidecarAdmit) *ConfigEnclaveAdmission {
+	enclave, ok, err := configEnclaveAdmission(admission, admit.GetCapabilities())
+	if err != nil || !ok || !enclave.Agents || admit.GetNotAfter() <= 0 {
+		return nil
+	}
+	return enclave
 }
 
 // Which device signedBytes removes as compromised, itself or as what a proposal or a cosign of one carries, and the log's

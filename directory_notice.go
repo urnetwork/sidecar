@@ -280,7 +280,8 @@ func (self *DirectoryAccessRequests) maintainLeases(fold *directoryRequestFold) 
 	}
 }
 
-// The paths that this device keeps awake for the requests of fold: its approver's, and those of its own open requests.
+// The paths that a person who waits or decides keeps watch on: the folders they approve for, and their own requests that are still
+// open or were denied.
 func (self *DirectoryAccessRequests) leasePaths(fold *directoryRequestFold) map[string]bool {
 	paths := map[string]bool{}
 	for _, prefix := range self.approverPrefixes() {
@@ -354,7 +355,7 @@ func (self *DirectoryAccessRequests) followWakePaths(follower func(ctx context.C
 	}
 }
 
-// Tells whoever follows the wake paths that they may have changed.
+// Tells whoever follows the watched paths that they may have changed.
 func (self *DirectoryAccessRequests) wakePathsMayDiffer(ctx context.Context) {
 	follower := func() func(ctx context.Context) {
 		self.stateLock.Lock()

@@ -347,11 +347,7 @@ func (self *ConfigState) positionSince(at time.Time) (uint64, bool) {
 
 // The verified state of this Sidecar's installed authority, when it is a ConfigClient's: what the agent plans read.
 func (self *Sidecar) configState() (*ConfigState, error) {
-	authority, ok := self.authority().(*ConfigAuthority)
-	if !ok {
-		return nil, ErrAgentPlanNoState
-	}
-	state := authority.client.State()
+	state := configStateOf(self.authority())
 	if state == nil {
 		return nil, ErrAgentPlanNoState
 	}

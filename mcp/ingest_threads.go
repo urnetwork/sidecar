@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // An attached session's recorded folder and last reply (§36.8). The existing capture decides what it can
 // retain and redacts first. This adapter never opens a transcript or scans a repository itself.

@@ -120,7 +120,8 @@ due      the first commit whose generation pin crosses a REMOVE generation (§10
          creation or a new name, in the push that crosses it or after, a refusal records no due, and
          due_blocks_creation stays in the format unused, evs writing it false and every reader reading past it;
          until the epoch lands, a removed holder can test the names created meanwhile under the current epoch
-         (11.5), so the block (below) is the only creation refusal a due brings; writers alarm 1 h past
+         (11.5), and read none: a push seals each name it adds under its own generation (11.7), which that holder
+         never gets (owner decision 1657); so the block (below) is the only creation refusal a due brings; writers alarm 1 h past
          due_by_ms, a REMOVE generation no head has recorded falling due, for a device that holds it, 24 h after it
          first held it, but not while the commit row defers the epoch, which §19.8 reports, nor within 1 h of that
          deferral's end
@@ -226,7 +227,7 @@ costs    a 1M-file ref moves in about 17 h at 50 operations a second (3 per entr
          read takes a HEAD per prefix and, for an unmoved path, a GET per listed source, in the same round
 ```
 
-**Removal: tokens first, content later (owner decisions 2, 64).** Tokens re-key server-side at the path epoch, which every removal makes due within 24 h: the server sees them, a removed key holder could keep testing them, and the copy moves no content. Until the epoch lands, new names on every ref are tokenized under the current epoch, which the removed holder can test, since no due holds a creation (owner decision 585); a new ref starts in the newest epoch its creator holds (owner decision 232), so no new ref's first names are tokenized under a removed key. Content rewraps lazily: the removed reader already holds every version it could decrypt, so a file's first write checkpoints it under the new generation (11.7 (4)), or `ur evs rekey` does; moved entries keep their bodies under their old generation, which the ladder opens for current readers.
+**Removal: tokens first, content later (owner decisions 2, 64).** Tokens re-key server-side at the path epoch, which every removal makes due within 24 h: the server sees them, a removed key holder could keep testing them, and the copy moves no content. Until the epoch lands, new names on every ref are tokenized under the current epoch, which the removed holder can test, since no due holds a creation (owner decision 585), and sealed under the generation of the push that adds them, so that with every byte of the store it reads none of them (owner decision 1657); a new ref starts in the newest epoch its creator holds (owner decision 232), so no new ref's first names are tokenized under a removed key. Content rewraps lazily: the removed reader already holds every version it could decrypt, so a file's first write checkpoints it under the new generation (11.7 (4)), or `ur evs rekey` does; moved entries keep their bodies under their old generation, which the ladder opens for current readers.
 
 **Nonces.** Every AEAD is XChaCha20-Poly1305 with random 192-bit nonces, so writers share no counter, wasm needs no lookup tables (§10.4), and nothing is encrypted deterministically.
 
@@ -367,6 +368,7 @@ message EvsNameTable { repeated EvsName names = 1; repeated bytes removed_tokens
 message EvsName {                       // sealed as 11.7's name row
   bytes token = 1; uint32 kind = 2; bytes sealed_name = 3;
   uint64 epoch = 4;                     // 0, or the source epoch whose token and AAD a carried row keeps (11.6)
+  uint64 generation = 5;                // 0: the row's epoch; else the generation, above it, that seals its name
 }
 message EvsLocator {
   uint32 kind = 1;                      // 1 segment, 2 inline, 5 versionless segment (format 2, 11.7); 3
@@ -996,14 +998,18 @@ directory a push's directory change is a delta {names added, child tokens remove
           directory's own versions may repeat and fall when writers overlap, its newest being the delta committed
           last, and readers hold it by that delta's commit version (11.9's reader row; owner decision 685); at
           most 4,096 children and 448 KiB of name table (its EvsName rows: tokens, kinds, sealed names with nonce
-          and tag; a carried row counted at its untagged size, so the bound holds through a copy, its epoch adding
-          3-5 B, under 466 KiB at the bound, within idx/'s 512 KiB), checked in step 5g against the folded table
+          and tag; a carried row counted at its size with neither its epoch nor its generation, so the bound holds
+          through a copy, each adding 2-5 B, under 484 KiB at the bound, within idx/'s 512 KiB), checked in step 5g against the folded table
           plus the deltas after h (newest, above; 409 DIRECTORY_FULL), which is v0's git limit; the bytes bind
           first, at 3,584 children whose names are under 64 B; `layout` reserves paging; §15 and §16 shard by
           sequence and size directories by these bytes
 name      sealed alone: the name, then 0x80 and zeros to the next multiple of 64 B, under a random 24 B nonce with
-          a 16 B tag; AAD repo_id || path epoch || parent and child tokens; with its token, kind and framing, an
-          untagged row takes 128 B for a name under 64 B, 194 B under 128 B, and 64 B more per further 64 B
+          a 16 B tag, by the manifest key of the generation of the push that adds it, which the row names, 0 where
+          that is the path epoch's own (owner decision 1657); AAD repo_id || path epoch || generation, unless 0 ||
+          parent and child tokens; so what a push names between a removal and its epoch is read by nobody removed.
+          evs refuses a push naming a generation above its own, or at or below the epoch, and so does a reader; a
+          fold and a copy carry the number, and an epoch's map seals every name again under the epoch's generation,
+          its row then 0. A removal seals no name. With its token, kind and framing, an untagged row takes 128 B for a name under 64 B, 194 B under 128 B, and 64 B more per further 64 B
 repair    an entry that lacks its path's newest committed version older than the window is refolded from that push's
           record; a version a newer one replaced is reached by the history walk, a dropped one as `dropped` (11.9);
           push records, log pages, packs and parcels are the record, idx/ the cache
@@ -2855,7 +2861,9 @@ store     on a local store only, for an Owner's consented device: GET /evs/v1/st
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
           among them, 503 while another stands; it ends 10 min after the device's last read, at its next one, or
           when the store's writes outran it, and is 404 from then on, so the export runs again, writing only what
-          it lacks. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
+          it lacks. An object whose header the holder's disk doesn't give is in its page by its key alone, marked
+          damaged, and ?check=<key> beside the name answers one object's line after the holder read it whole, by
+          which the caller tells a damaged object from a connection that broke. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
 ```
 
 A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device, while into a store an export brought back (11.13.1) the repo that moves keeps its name and that store's own takes the export's, "notes (`export <date>`)", so the copy from the export is the dated one whichever way the merge runs; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
@@ -2904,7 +2912,7 @@ config     the source's device names, tags and rules offered to a config writer 
            signed into the destination's config
 ```
 
-The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork.
+The store export (`ur storage export`) is the other export: a store's sealed objects as they are with a manifest, restored only through the wizard as a migration source (11.13.1), where `ur evs export` above writes one repo's plain git for use outside URnetwork. It is always of the storage in use. A device that gave the storage to another, or only gets it, exports through the holder, though a store of its own is still open there, and where the holder doesn't answer the export ends with that and writes no manifest.
 
 ### 11.13 Backend, IOPS, GC, quotas, durability
 
@@ -3422,9 +3430,13 @@ existing  if the segment exists (412), evs HEADs it (one HDD operation, only on 
           with its LastModified as upload_ms, or 409 SEGMENT_STALE when that is over 23 h old: the client re-seals
           the chain under a new key and nonce, so a new segment id
           In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
-          has it, and orphan GC passes over a repo that is neither active nor deleted. So does one an admin's upload is
-          answered while re-seed mode is on (re-seed, below): a device sends each segment of the history it kept as its
-          statement names it and can't seal it anew, and the mode skips the 24 h receipt rule
+          has it, and orphan GC passes over a repo that is neither active nor deleted
+          An admin's upload while re-seed mode is on (re-seed, below) gets its receipt at any age too: a device sends
+          each segment of the history it kept as its statement names it and can't seal it anew, and the segment is
+          there from an earlier try, or came with the copy or the export. A re-seeded version brings no receipt, so the
+          24 h rule doesn't judge it, but one that brings a new segment of over 23 h is refused with 409 SEGMENT_STALE
+          and nothing recorded, unless the store is raw (below) since before it: the orphan job may be about to take
+          it, and the next try after that uploads it anew
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
@@ -3439,6 +3451,13 @@ orphans   the nightly pass first takes each metadata cluster's horizon, from one
           (§19.6; owner decision 225), at most 10 a second a segment cluster, on clusters whose build passed §19.6's settle cases; it
           raises no fence and reads no batch, so an orphan goes 49 to 75 h after its upload (owner decision 203);
           an uncommitted path map above its ref's current epoch goes the same way, by its oldest part (11.6)
+raw       a store that an export was brought back into, and a full copy that took the holder's place, got their
+          objects in key order, each dated by the copying, and some may lack the pidx/ entry that named them; such a
+          store keeps the time until which its objects came in so (migrate/raw-until), and no job that deletes judges
+          an object from before it by its date or by a name that isn't there: orphans, unnamed containers, parcels a
+          pack would replace, staged key deliveries, records past their ref's head
+          It has no end from before the store's reseed gate goes on until just before it goes off, so what the devices
+          bring is covered as well; a store restored with no device to bring anything has it end with its own log
 why       a push, or a seal for its parts, adopts a segment only with a receipt under 24 h old at its last check,
           writes its batch record within 5 s of that check and before its head write, in a minute that began no
           later; so every record that can adopt the segment is in a batch from before its LastModified + 24 h +
@@ -3516,6 +3535,7 @@ transfer  evs reports transfer and payload deltas in 60 s usage batches whose ba
 **A full copy** (owner decision 1593). An Owner names another Owner's consented computer for a full copy of the storage, by a designation with the service `mirror` at network scope: the page Copies, `ur storage copies add`, `ur indexer add --copy`. That device reads the holder's snapshot (11.12's store row) object by object, each held to its hash and the log to what the device itself verified, into a directory of its own. It brings it up to date after each change of the log or every 15 min, more slowly for a large storage. A pass that is cut leaves the last whole copy. Every 7 days everything is read again, and what doesn't read is fetched again. What is deleted at the holder goes from the copy with the next pass. A copy that is named no more is deleted once the holder has all it holds. The devices speak about copies on their verified session, STORAGE_COPY and STORAGE_COPY_RESULT (§6), in JSON: `state` and `take_over` from an Owner's device alone, `part` and `brought` from any member's own device. Which repositories came short is answered to an Owner's device alone.
 
 - *A copy that is ahead.* Two copies of one storage are of two moments. Once the older one took the lost holder's place, the newer one holds what is lost elsewhere. So before a pass writes anything, each repository that stands in the log has to be in the storage in use, and each ref's head there at a later version of the same history, or at the same version with the same chain. The later head's window names the copy's newest pushes at their versions; where it begins after them, the ref's log page does, at log/ or in a container. What can't be found there counts as missing, and a repository of which the log at the storage in use has no row counts as standing, since that log's own newest entries may be what was lost. A copy that is ahead isn't changed and says so, and nothing deletes a copy without the same comparison.
+- *What the holder's disk doesn't give any more*, an object's header or its bytes, ends no pass (decision 1656). The holder's own disk has to say so when it is asked for that object once more, so that a connection that breaks counts for nothing. The object is left out by name, the copy keeps what it has at that key, its record names it, and each later pass asks again. The network's log is never left out: without it the pass ends. Nothing goes from a repository of which the copy lacks such an object, and nothing of pb/ while a container is lacking: the holder deletes what it put together in a new object, and the copy may be the last to have it. What pidx/ says of a lacking container stays away with it, since evacuation deletes what pidx/ says a container holds. Records at slot/ go all the same, since a person may have erased them. A copy that lacks something isn't current, the repository counts as missing in it, and an object that names no repository of the copy (keys, a batch) leaves none that is known to be whole.
 - *A copy of another storage.* Where the network uses a storage with another Genesis, the copy of the old one stays, since nobody may have brought its files along. It gets no pass, and no second copy begins beside it.
 - **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was. Who may read what comes back is judged by today's log only where that went on from the copy's. Where the two went apart, or where that can't be told any more, somebody new to the repository it comes into must have been able to read it in both logs. Else they are named and the line can't be chosen, so nobody whom a lost entry shut out reads what was written after it.
 - *Deleting one that is ahead* takes an Owner's yes on their own device, to a question of its own. A copy that a yes is about to put in the holder's place can't be deleted.
@@ -3607,8 +3627,16 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
           holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
           done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
-          its turn; only what a DROP done at that store itself took is held back; and evs verifies the DROP's
-          signature and its admin, that its base is at or past the version, and that
+          its turn; only what a DROP done at that store itself took is held back. In a store with a history one whose
+          job has begun counts as done, in whatever phase, for it deletes in rounds, what is young last. A device that
+          was off may never have heard of such a DROP. So a device that brings what it holds there looks first
+          at that history past its own: with a DROP there the whole repo waits until its mirror read it, as it does
+          while the store doesn't answer what it deleted. A ref that went on with other changes there sends nothing,
+          for no sync brings that DROP here, and its person is told. evs itself refuses a slot that only versions a
+          DROP there took name, 409 DROPPED, for as long as it has the repo, by the lists of its drop jobs. A
+          segment's upload names no version, and a later version may bring the same bytes, so that refusal is the
+          device's alone. The end of a ref that evs has nothing of is answered 404 NOT_FOUND; and evs verifies the
+          DROP's signature and its admin, that its base is at or past the version, and that
           it lists each change it lets pass, refusing zeros or a missing kind-1 segment no DROP covers; what stands
           for the version from then on says only its hash and that it is gone, and its record names what it came back
           without (EvsReseedAbsent, below);
@@ -4011,11 +4039,12 @@ moves     an island into the network store; a local store into the hosted one af
           network of several people (owner decision 1619) the device that takes the storage gets no right to what
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
-          Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
-          compared, proven, opens at the new place and is freed at the old one, also where another device of the
-          member opened it there: the new store's word that it has the repo open is enough. Nobody is asked, no log
-          moves, and our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
-          device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
+          Each member's own device then brings its member's part by itself, and with it a folder that its member
+          administers beside the person who said yes and that this person left behind: one repo at a time closes, is
+          copied, compared, proven, opens at the new place and is freed at the old one, also where another device of
+          the member opened it there: the new store's word that it has the repo open is enough. Nobody is asked, no
+          log moves, and our servers get no report. The old store stays open to exactly that until nothing in it is in
+          use. Another device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
           can't be read at the new place. A repo whose only administering devices were removed stays where it was,
           which the page says before the yes
 driver    the wizard runs on an Owner's consented, not read_only device (§8.5) and drives the source holder's daemon,
@@ -4781,28 +4810,95 @@ end       the device's own store is kept until the store in use has each reposit
 
 ```text
 when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question
-question  it names the time the copy is from and each repository that isn't in it, or how many have no name on this
-          device, and says that they are gone. The yes carries a digest of exactly that; a copy that changed since asks
-          again
+question  it names the time the copy is from, each repository that isn't whole in it, or how many have no name on this
+          device, and what the holder's disk didn't give when it was copied. What is missing stays with the lost device,
+          and nothing says that it is gone (owner decision 1655). The yes carries a digest of exactly that; a copy that
+          changed since asks again
 who       an Owner's own device signs that the copy's device holds the network's storage and the lost one doesn't, with
           a presence key where the network asks for one. The copy's device believes nothing of it: it checks the asker,
           the holder's silence, the copy and the signatures by its own verified log
 log       the copy's log goes on with every entry that either device read, each under the log's own rules, and then
           takes the signatures as from any holder. A log short of what the signer read, or another one, refuses, and
           the copy stays what it was
+ready     nobody is signed out before the copy could go on (owner decision 1654). The copy's device makes every check
+          first, and answers that it is ready. It writes nothing for that
+servers   api has which device holds the storage of a network whose own device does. The Owner's device ends the lost
+          one's sign-in there, and the same call names the device that goes on (POST /network/remove-client,
+          `storage_to`). api writes both in one transaction, or neither: while another standing device has the storage
+          than the one removed, nothing is removed, the refusal names that one, and the copy stays a copy. So two copies
+          that reach neither each other nor a third can't both do it, and one Owner's device that alone can't reach a
+          healthy holder has to be answered by the others first (where). Where the new holder is itself removed, the
+          next goes on in its place
+moves     api hears of every other change of the holder too (owner decision 1661), or a copy that was off during a move
+          could go on in the place of the device from before. An Owner's device signs who has the storage, under a
+          purpose of its own, so that it is no statement of the log (POST /sidecar/storage-holder). Nobody is signed
+          out. Before the log names another device, api has the one with the storage. Before that one's log stops for
+          the new one, api has the new one, and while api doesn't answer the move waits and the old holder goes on. An
+          enclave's start is told before its disk can open, with its enclave's tag, so that a later start goes on from
+          it. A move home from our servers is written as they let go of the storage. A move that is given back or
+          called off names the holder that stays. The storage may come back to a device that had it before: the newest
+          word counts. A caller that names another device before it than api has is refused with that one's name,
+          and saying the same again changes nothing. Where the device that api was told of is removed before it had
+          the storage, the device that signs the removal says once more which one has it
+unknown   api may refuse by a device that the asking device's log doesn't name: the copy, or the export of a restore,
+          is from before that device joined. The person is asked a second question then: which device that is, by its
+          name or the beginning of its id, and since when, and whether they still have it. The one who has lost it, or
+          doesn't know it, has it signed out for good: their word signs its removal by the id in the refusal, and what
+          was refused is sent again. Only an Owner's own device, with the computer's unlock or the presence key as for
+          the first yes, and never an agent, never by itself. What was saved only on that device stays there. A
+          restore of an export doesn't ask where api says that all of that device's clients are gone, since its person
+          was told to remove it and did. Nothing else takes such a device for removed: the clients of one that rests
+          end after 30 days. An enclave's start that is refused so has the same question. A device that the log names
+          is removed in the list of devices, as any other. A restore asks about a device that its export names too,
+          since its storage is newer than the export then. The holder of an export is the device that its log names, or
+          the one it named last where that was removed since. The restore first ends that one's sign-in at api, with
+          the restored device as the one that goes on, and only once api took it those of the export's other devices:
+          while api names another holder, nobody is signed out before the person's answer
+authkey   a device that signed in with an auth key (`ur login`) may sign nobody out. Where it asks with `storage_to`, and
+          another standing device of its own network has the storage and an active client, api's refusal names that
+          device's id and nothing else, and writes nothing. The question is the same then. After a yes the asking
+          device says where the person removes that one, at ur.io, and that the same step then goes again. Once its
+          clients are gone api names it no more
+where     before that, the asking device asks every standing device of the network's members where the storage is, 64 at
+          a time. One that answers for the holder, or names another new one, ends it. A device that lists the log and
+          doesn't answer may have taken it over: the page says "no answer yet", and nobody is signed out
 alone     of two copies that two Owners press at the same moment one goes on. A device that lists the log, serves it
           and is named by it has taken it over: the asking device looks before its person signs, the copy's device
           before its log takes anything. Then the copy's device asks each other device that keeps one: the one that
           asked before goes first, else the smaller id; it asks once more after its own record says that it goes on,
-          and there the smaller id goes first. Two that can't reach each other can still both do it
+          and there the smaller id goes first
 refusal   takes away what the taking over wrote into the copy's log, newest entry first
 after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
           log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
           past the copy. After all did, or after a day, an Owner's device signs what is still short as all there is,
-          for the repositories it administers. Until every device did, or the 30 days are over, no deletion of old
-          versions that had its window runs there, also after a restart: its cancel may be in what is still to come
+          for the repositories it administers. Until every device did and that is signed, or the 30 days are over, no
+          deletion of old versions that had its window runs there, also after a restart: its cancel may be in what is
+          still to come
+left      a device that couldn't bring all it holds hasn't brought its part. It keeps what is left by repository, names
+          those to its person, and tries again, first after a minute and then every 6 h at the latest. No device signs a
+          repository as all there is while another holds more of it that a try may bring. What no try brings, since the
+          device's own copy lacks it or the storage went on with other changes in its place, is told, and nobody waits
+          for it. What was deleted for good in the storage doesn't come back that way (re-seed, above)
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
+back      the lost device that comes back finds itself signed out. Its page of the storage says so, and that what was
+          saved only there is still on it, and it can export it (owner decision 1655). The same holds for a device that the
+          network's log removed while it held the storage. That page and its export are all such a device has of the
+          network: every other page stays closed, and the page itself opens for the same person's sign-in alone, so with
+          nobody signed in there is no way to it. A device that the log it reads removed comes back into the network by its
+          sign-out, which deletes that storage after the person's yes, whoever else used it, and then as a new device. One
+          whose own log can't say it, as once another device went on with its storage, has that sign-out too, once our
+          servers refused its sign-in with `sidecar_revoked` (owner decision 1683). Their word opens the question and
+          nothing else: it deletes nothing and stands for no yes, and an error or no answer doesn't count as it. The
+          question names whoever the storage's log still does, whose files go too if they are only here, and offers the
+          export. Where only our servers say that the device was removed it says that this is their word and that the
+          device's own records don't have it, since they may be wrong. A page without these sentences says that others use
+          the storage, and deletes nothing
+further   a device that read more of the log than the one that goes on with it stays with what it has: it would have to
+          forget what it knows to be so. Its page says that, and that signing out and in takes it over
+gap       a copy or an export that lacks what the disk didn't give is never said to be whole: a copy like that is
+          "partial", its row, the question, an export's end and an import's check say how much is missing and of which
+          repositories (owner decision 1656)
 ```
 
 **A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
@@ -4965,7 +5061,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
           freed when its destination verified it, so only unmoved content waits for the day
 ```
 
-**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, an index entry that has a state (evs-11: carried, fresh or removed while its head lists path-epoch sources) with that state after its hash, so an export taken while a removal's path epoch still moves restores whole and no removed path reads again from a source epoch, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written, a device its own unfinished export alone, since another's in the same folder may be running still; an export's own directory takes no other, whose files an import of the first would refuse as added to it; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>`, dir the folder that holds the export, the newest where it holds several, or the export's own directory under whatever name, checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then brings its store back: restored beside the store in use, as a new device's own (the paragraph on a new device below) or as what a merge into the network's store takes from (the paragraph after it). An export of the very log the device uses is checked and brought back nowhere, and the hosted store takes none. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
+**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}: the folder holds `objects`, that list, one text line an object, `<key> <size> <sha256>\n`, the size in decimal and the hash in lowercase hex, sorted by the key's bytes, each key once, an index entry that has a state (evs-11: carried, fresh or removed while its head lists path-epoch sources) with that state after its hash, so an export taken while a removal's path epoch still moves restores whole and no removed path reads again from a source epoch, and `manifest` at its top beside the objects at their keys, the manifest's repos and each repo's refs going by id ascending (QD-1714); the manifest the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written, a device its own unfinished export alone, since another's in the same folder may be running still; an export's own directory takes no other, whose files an import of the first would refuse as added to it; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). An object that the store's own disk doesn't give any more, its header or its bytes, is left out by name and the rest goes on (decision 1656); what pidx/ says of a container that is left out goes with it, the manifest names and counts all of them, and whoever exports is told how many of what and in which repository. Only the network's log ends an export that doesn't read it. It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>`, dir the folder that holds the export, the newest where it holds several, or the export's own directory under whatever name, checks the manifest's signature, which may be that of a device its log removed, and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then brings its store back: restored beside the store in use, as a new device's own (the paragraph on a new device below) or as what a merge into the network's store takes from (the paragraph after it). An export of the very log the device uses is checked and brought back nowhere, and the hosted store takes none. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
 **Take everything out (owner decision 1497; in the core, `ur`, the apps and ur.io, and in no release, 2026-12-27).** A copy that ordinary programs open, beside the sealed export and something else than it: nothing brings it back. Every app, ur.io and `ur takeout <folder>` make it, on every plan, on storage of any kind, and while a network can only be read.
 - *What is in it.* A folder for each part, with a README, and an index of every file. Files have their names and times. A git repository is one bundle, which `git clone` takes, with its large files beside it. Mail is one `.eml` a message, by address and folder, with a table of notes and categories. This device's drafts are there too, with their files and the addresses as they were typed. A session is there twice: to read, and whole as JSON lines, with what its tools were given and answered, which every other export of a session has as a hash alone (owner decision 1502). Programs are the files that Import takes. Notes and the settings that a person chose are text.
@@ -5004,7 +5100,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: a full copy (11.13), an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 
-**An export brought back on a new device** (D-EVS-79, D-EVS-81). With every device and store of a person gone, their new device signs in and founds an island of its own at its first use, a log of its own beside the lost one. `ur storage import <dir>`, or the storage screen's import, then brings the lost store back beside that island, and the 12 words take it into use:
+**An export restored beside an island** (D-EVS-79, D-EVS-81; since 2026-12-28 no way that a person can take). The core can restore another log's export beside the device's own island and take it into use with the 12 words. It doesn't ask our servers which device has the storage by now, so no app, no command, no daemon method and no method of the sdk does it. A device with no storage restores an export with `ur storage restore` or the page “Restore from an export” (above), which ask. One with storage in use brings the files back into it (below), by these rows without the switch. Only tests call the whole of it (`storageRestoreExport`):
 
 ```
 who       a device whose clients use an island of its own and whose own log is another than the export's. An export of
@@ -5012,11 +5108,10 @@ who       a device whose clients use an island of its own and whose own log is a
           device that uses the hosted store. One that uses the network's store, its own or another device's, brings the
           export into that store instead (below). Restoring a network's store in its own place while one of its
           devices lives is not built
-import    the person's confirmed act, a daemon call's or the app's (storage.import): the export checked whole, held to
-          its own Genesis, then restored whole into store/<network_id>-<g8>/ of 5.9's store directory, g8 the first 8
-          hex characters of its Genesis's SHA-256. storage.state names the restore before the first object, so a kill
-          leaves the island in use and the next import of the same export goes on. One restore stands at a time;
-          nothing is renamed later
+import    the export checked whole, held to its own Genesis, then restored whole into store/<network_id>-<g8>/ of
+          5.9's store directory, g8 the first 8 hex characters of its Genesis's SHA-256. storage.state names the
+          restore before the first object, so a kill leaves the island in use and the next import of the same export
+          goes on. One restore stands at a time; nothing is renamed later
 waiting   the restored store opens beside the island, for this device alone, in process: no pairing, no evs/store, no
           driver's route. Nothing in it is read or used, and the storage status says what it waits for: words
 words     RecoverWithCode (§10.8) goes to that store and to no other while it stands: its log must bind the code, and
@@ -5032,7 +5127,7 @@ switch    once that log admits the device, the restored store becomes the store 
 anchor    the next RecoverWithCode checks the store's Genesis against the words' genesis_sig before the device seals
           anything. A failure, an export another made up, stops the Sidecar with the fork alarm, and signing out is
           what remains
-give up   until the switch, `ur storage import --give-up` or the storage screen deletes the restored copy, its files
+give up   until the switch, `ur storage import --give-up` (storage.import) deletes the restored copy, its files
           first and storage.state's row last, with the words' unfinished statement. The export is never touched
 ```
 
@@ -5043,7 +5138,7 @@ give up   until the switch, `ur storage import --give-up` or the storage screen 
 - *A takeout:* files, bundles, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
 - A repository that somebody new could read stays out, with that reason. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
 
-**An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
+**An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the page “Bring files back”, restores it beside, the 12 words open it, and what the person chooses of it moves into the store in use:
 
 ```
 import    as above, into a directory of its own. Refused while another move of this device's is not done, since one held
@@ -5087,6 +5182,9 @@ message EvsStoreManifest {              // §6 Signed, purpose store-export, by 
   repeated EvsStoreManifestRepo repos = 7; // every repo, by repo_id ascending
   bytes objects_sha256 = 8;             // SHA-256 of the folder's objects list, which the importer streams and hashes
   uint64 object_count = 9;              // the list's lines, one an object
+  repeated string left_out_keys = 10;   // the keys of the objects that the store's disk didn't give, by key ascending: they
+                                        // are in neither the folder nor the list. At most 2,000
+  uint64 left_out_count = 11;           // how many they were; 0 for an export that has everything
 }
 message EvsStoreManifestRepo {          // one repo of an export
   bytes repo_id = 1;

@@ -65,6 +65,11 @@ func testSshIncarnationIn(t *testing.T, cloud string) (*testSshDevices, *testEnc
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cloud != "" {
+		// what an own cloud's evidence proves beside this, its signed release first, is that verifier's and tested there:
+		// here the record alone names the cloud
+		world.provider.Id, verified.Result.Provider = cloud, cloud
+	}
 	host := &sshEnclaveInstance{
 		id: provision.EnclaveId, network: provision.NetworkId, device: device.sidecarId,
 		incarnation: provision.Incarnation, bootstrap: bootstrap, keys: verified.Keys, result: verified.Result,

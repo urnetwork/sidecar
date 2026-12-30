@@ -7,8 +7,8 @@
 // The mark is in the run's registry record while a prompt runs, or waits paused for the app to come back. A prompt that
 // ended or that the person stopped takes it away. The end of the process leaves it, and the reopen reads it.
 //
-// Beside it stands that the agent was stopped, until its next prompt. A stop so holds over a restart: no message, result
-// or decision starts a turn of the agent that is opened again (harness_inbox.go, harness_child_delivery.go), and its
+// Beside it stands that the agent was stopped, until its next prompt, or the person's answer to a question that it left
+// open. A stop so holds over a restart: no message, result or decision starts a turn of the agent that is opened again (harness_inbox.go, harness_child_delivery.go), and its
 // status says that it was stopped.
 
 package sidecar

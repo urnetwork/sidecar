@@ -606,12 +606,11 @@ func (self *EvsRepo) VerifiedSince(refId Id) time.Time {
 // §11.12's delete: files RepoDelete{repo_id, a new deletion_id, now}, then DELETE /evs/v1/repos/<id>, ?now=1 with
 // now. Members get a hint and stop syncing; without now, Restore may bring it back within 7 days.
 func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
-	return evsDeleteOutcome(self.deleteAnswered(ctx, now))
+	return evsDeleteOutcome(self.deleteAnswer(ctx, now))
 }
 
-// Delete with evs's own answer, which refuses a repo whose creation never ended: for the caller that has to know
-// whether the repo was ever active (evsNeverActive).
-func (self *EvsRepo) deleteAnswered(ctx context.Context, now bool) error {
+// Delete with evs's own answer, for a caller that has to know whether the repo ever became active (evsNeverActive).
+func (self *EvsRepo) deleteAnswer(ctx context.Context, now bool) error {
 	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
 		return err
 	}

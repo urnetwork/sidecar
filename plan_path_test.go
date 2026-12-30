@@ -54,6 +54,7 @@ func newTestPlanPath(t *testing.T) *testPlanPath {
 // The same with these models.
 func newTestPlanPathOf(t *testing.T, models []computetest.FakePlanModel) *testPlanPath {
 	t.Helper()
+	sidecar.StandInsOnlyForTest(t)
 	fixture := newTestPlanFixture(t)
 	api, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer, Models: models})
 	if err != nil {
@@ -63,10 +64,10 @@ func newTestPlanPathOf(t *testing.T, models []computetest.FakePlanModel) *testPl
 	fixture.signIn(device, testPlanHostIdA)
 	router := device.RouterForTest(t, testPlanPolicyVersion, nil)
 	agent, run := sidecar.NewId(), sidecar.NewId()
-	request := sidecar.PlanOwnWorkForTest(&sidecar.InferRequest{Model: "grok-plain-off", AgentId: &agent, RunId: &run,
+	request := &sidecar.InferRequest{Model: "grok-plain-off", AgentId: &agent, RunId: &run,
 		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "synthetic prompt"}}}},
 		Tools:    []*sidecar.InferTool{{Name: "lookup", Description: "fixture lookup"}},
-	})
+	}
 	path := &testPlanPath{testPlanFixture: fixture, deviceA: device, router: router, api: api, request: request}
 	if entry := path.model(); entry == nil || entry.Unavailable != "" {
 		t.Fatalf("missing personal row or unavailable: %+v", entry)
@@ -250,11 +251,10 @@ func TestPlanCallNeverReachesBroker(t *testing.T) {
 	}
 }
 
-// A call that doesn't say whose work it is reaches no company, though all else about it is allowed (§30.7).
-func TestPlanCallStatesWhoseWorkItIs(t *testing.T) {
+// A call that doesn't say whose work it is reaches no company, though all else about it is allowed (DESIGN-COMPUTE §30.7).
+func TestPlanAnswersNoCallThatNamesNoWork(t *testing.T) {
 	path := newTestPlanPath(t)
-	said := path.request
-	events, err := path.router.Infer(t.Context(), &sidecar.InferRequest{Model: said.Model, AgentId: said.AgentId, RunId: said.RunId, Messages: said.Messages, Tools: said.Tools})
+	events, err := path.router.InferRouter.Infer(t.Context(), path.request)
 	if err == nil {
 		for event := range events {
 			if event.Kind == sidecar.InferEventError {
@@ -264,10 +264,10 @@ func TestPlanCallStatesWhoseWorkItIs(t *testing.T) {
 	}
 	var refused *sidecar.InferError
 	if !errors.As(err, &refused) || refused.Code != sidecar.InferErrorModelRefused || refused.Reason != "source" || !strings.Contains(refused.Message, "whose work it is") {
-		t.Fatalf("a call that says nothing of its work: %v", err)
+		t.Fatalf("a call that names no work: %v", err)
 	}
 	if len(path.api.Requests()) != 1 || path.transport.Renewals() != 0 {
-		t.Fatal("it left the device")
+		t.Fatalf("it left the device: %d requests, %d renewals", len(path.api.Requests()), path.transport.Renewals())
 	}
 	path.answer()
 }

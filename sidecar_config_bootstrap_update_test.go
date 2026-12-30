@@ -222,7 +222,7 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 			var implemented, features sidecar.AuthFeature
 			update.before(func() {
 				implemented = sidecar.AuthFeaturesImplemented()
-				features = implemented & testFirstHeadAuthFeatures
+				features = implemented & sidecar.AuthFeaturesFirstHeadForTest
 				if _, err := setUp.run(cut); err == nil {
 					t.Fatal("a set-up whose base 1 got no answer ended")
 				}
@@ -265,7 +265,7 @@ func TestFirstSetUpSignedAgainAfterAnUpdateKeepsItsHead(t *testing.T) {
 		slow := &testBootstrapSlowPublisher{}
 		var features sidecar.AuthFeature
 		sidecar.WithoutAuthFeatureForTest(sidecar.AuthFeatureMailRules, func() {
-			features = sidecar.AuthFeaturesImplemented() & testFirstHeadAuthFeatures
+			features = sidecar.AuthFeaturesImplemented() & sidecar.AuthFeaturesFirstHeadForTest
 			if _, err := setUp.run(slow); err == nil {
 				t.Fatal("a set-up whose base 1 is on its way ended")
 			}

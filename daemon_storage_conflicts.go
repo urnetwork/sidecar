@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's methods for what a person wrote here while the store's holder was away and that didn't land
 // (storage_conflicts.go), what `ur storage conflicts` sends and what an app linked to the daemon sends:

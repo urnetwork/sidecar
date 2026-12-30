@@ -191,8 +191,8 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 // the tier and cache steps, credit expiry (D-TIER-39), the x402 top-up lookup, suspension warnings (D-TIER-25),
 // metered billing and §44's provider questions and reservation details.
 // The content deletion receipt, the other plans (§48.6), the times in which nothing could spend credit (owner decision
-// 1507), the start of a changed monthly plan (§48.6) and what reversed a lot, a chargeback or a refund (§9.11, §9.12),
-// follow those steps.
+// 1507; §48.7), the time a changed plan's month waits for (§48.6) and what reversed a lot, a chargeback or a refund (§9.11,
+// §9.12), follow those steps.
 // Each database must have the nine mismatch columns and the index its refusal reads.
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared := append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)

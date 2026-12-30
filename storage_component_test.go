@@ -1135,6 +1135,56 @@ func TestStorageComponentOpensNothingOnAFailedState(t *testing.T) {
 	}
 }
 
+// A service in process that says whose client each request came as.
+type testOwnTransportService struct {
+	StorageHeld
+	callerIds []Id
+}
+
+func (self *testOwnTransportService) Transport(peer *StoragePeer) http.RoundTripper {
+	return testOwnTransportCaller(func(*http.Request) (*http.Response, error) {
+		self.callerIds = append(self.callerIds, peer.ClientId)
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+	})
+}
+
+type testOwnTransportCaller func(request *http.Request) (*http.Response, error)
+
+func (self testOwnTransportCaller) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self(request)
+}
+
+// The device's clients keep the handle to its own store while their client is replaced. The store takes no push that names
+// another client than its caller's, so a caller that stayed the first one could write nothing until the app's next start.
+func TestStorageOwnTransportCallsAsTheClientOfNow(t *testing.T) {
+	first, second, sidecarId := NewId(), NewId(), NewId()
+	service, now := &testOwnTransportService{}, first
+	handle := newStorageInProcessStoreHandle(StorageStoreRef{Mode: StorageModeIsland, HolderId: &sidecarId}, service,
+		&StoragePeer{NetworkId: testNetworkId, ClientId: first, SidecarId: sidecarId, InProcess: true}, func() Id { return now })
+	call := func() {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, StorageServiceUrl+"/evs/v1/other", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handle.Evs().Transport.RoundTrip(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call()
+	now = second
+	call()
+	// signed out for the moment: nobody else calls instead
+	now = Id{}
+	call()
+	if !slices.Equal(service.callerIds, []Id{first, second, second}) {
+		t.Fatalf("the store was called as %v, not as %v, %v and %v", service.callerIds, first, second, second)
+	}
+	if holder := handle.Evs().Transport.(*storageOwnTransport).HintHolderId(); holder != sidecarId {
+		t.Fatalf("the holder is %s, not %s", holder, sidecarId)
+	}
+}
+
 // An island's holder is busy while another device has a stream open to it, and not for listening alone (§5.9).
 func TestStorageComponentIsActiveWhileAStreamIsOpen(t *testing.T) {
 	component := &storageComponent{}

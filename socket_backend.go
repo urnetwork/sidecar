@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -72,9 +73,38 @@ func (self *sidecarSocketBackend) dial(ctx context.Context, address *SocketAddre
 		return nil, err
 	}
 	if listenerSidecarId != nil {
-		return component.dialShare(ctx, address, *listenerSidecarId)
+		return dialShareWaiting(ctx, component.clock, func(ctx context.Context) (*SocketConn, error) {
+			return component.dialShare(ctx, address, *listenerSidecarId)
+		})
 	}
 	return component.dial(ctx, address, nil, false)
+}
+
+// How long a person's own get waits where the sockets service answers that it can't say yet, as it does for a device that was
+// admitted moments ago, and where the sharer isn't listed, as in the moments after its start.
+const (
+	shareDialPatience = 10 * time.Second
+	shareDialInterval = 500 * time.Millisecond
+)
+
+// Dials until a listener took it, the refusal is one that no moment changes, or the patience is over.
+func dialShareWaiting(ctx context.Context, clock Clock, dial func(ctx context.Context) (*SocketConn, error)) (*SocketConn, error) {
+	for end := clock.Now().Add(shareDialPatience); ; {
+		conn, err := dial(ctx)
+		if err == nil || !errors.Is(err, ErrSocketUnavailable) && !errors.Is(err, ErrSocketNoListener) || !clock.Now().Before(end) {
+			return conn, err
+		}
+		wait := shareDialInterval
+		var codeErr *SocketCodeError
+		if errors.As(err, &codeErr) {
+			wait = max(wait, codeErr.RetryAfter)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-clock.After(wait):
+		}
+	}
 }
 
 // See socketShareBackend.

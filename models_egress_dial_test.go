@@ -305,7 +305,7 @@ func TestModelEgressPlanRejectsOtherOriginsAndKeepsItsPin(t *testing.T) {
 	id := NewId()
 	window := &testModelWindow{id: id, country: "ca"}
 	route := &testModelRoute{t: t, mode: AclComputeEgressAuto, country: "ca", window: window}
-	transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: route.dialer(), planId: PlanIdGrok, choice: "auto:ca", version: 7}
+	transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: route.dialer(), planId: PlanIdGrok, choice: "auto:ca", definition: source.definitions.Get(PlanIdGrok)}
 	send := func(address string) {
 		t.Helper()
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, nil)
@@ -392,7 +392,7 @@ func TestModelEgressPlanSaysWhetherAnythingLeft(t *testing.T) {
 			route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
 				return &testModelDialRoute{window: window}, "", nil
 			}}
-		transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressDevice, version: 7}
+		transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressDevice, definition: source.definitions.Get(PlanIdGrok)}
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+"/token", strings.NewReader("token=synthetic"))
 		if err != nil {
 			t.Fatal(err)

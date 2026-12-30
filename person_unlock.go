@@ -53,6 +53,8 @@ const (
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
+	// One login as root in an enclave of the person's, to open a terminal or to run one command (ssh_root_login.go).
+	PersonUnlockEnclaveRoot PersonUnlockPurpose = "enclave_root"
 	// One request of this computer's own (owner decision 1151): one act that is over once it ran, and the same for an
 	// agent that had read content from outside, which the prompt then says.
 	PersonUnlockApprove        PersonUnlockPurpose = "approve"
@@ -106,6 +108,10 @@ const (
 	PersonUnlockFillAddress    PersonUnlockPurpose = "fill_address"
 	// A web browser that may ask for those from then on, in the network that the prompt names.
 	PersonUnlockBrowserPair PersonUnlockPurpose = "browser_pair"
+	// One private value that an agent asked for, given to the one call that the person read in its dialog
+	// (human_unlock.go), and the same for an agent that had read content from outside.
+	PersonUnlockPrivateValue        PersonUnlockPurpose = "private_value"
+	PersonUnlockPrivateValueOutside PersonUnlockPurpose = "private_value_outside"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -120,6 +126,7 @@ type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
+	// PersonUnlockEnclaveRoot's: the enclave's name.
 	// PersonUnlockDeviceLink's, PersonUnlockRemovedDelete's, PersonUnlockStorageMoveWithout's and
 	// PersonUnlockStorageMoveLeave's: the device's name, which
 	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
@@ -134,8 +141,10 @@ type PersonUnlockPrompt struct {
 	Agent string
 	Code  string
 	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's,
-	// PersonUnlockKeyAdd's, PersonUnlockAuthKey's and a takeout's: the network's name.
+	// PersonUnlockKeyAdd's, PersonUnlockAuthKey's, PersonUnlockEnclaveRoot's and a takeout's: the network's name.
 	Network string
+	// PersonUnlockEnclaveRoot's: the command, empty for a terminal.
+	Command string
 	// PersonUnlockAuthKey's: how many devices the key lets in.
 	DeviceCount int
 	// A takeout's: the whole path of the folder that the copy goes into.
@@ -147,13 +156,21 @@ type PersonUnlockPrompt struct {
 	ClosedCount int
 	// A fill's and PersonUnlockBrowserPair's: the web browser. The latter's Code is the number that the browser shows.
 	Browser string
+	// A private value's: its name, and the whole address or the computer that it goes to. Agent asks for it.
+	Value       string
+	Destination string
 }
 
 // How many folders a prompt names, and how much of one's path.
 const (
 	personUnlockFolderNameMaxCount = 3
 	personUnlockFolderMaxCount     = 120
+	// how much of a command
+	personUnlockCommandMaxCount = 300
 )
+
+// How long a private value's destination may be, which a prompt never cuts: an https origin of the longest host name fits.
+const personUnlockDestinationMaxCount = 300
 
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
@@ -179,6 +196,11 @@ func (self *PersonUnlockPrompt) fill() bool {
 	return false
 }
 
+// Whether the prompt is for a private value, which takes Value and Destination.
+func (self *PersonUnlockPrompt) privateValue() bool {
+	return self.Purpose == PersonUnlockPrivateValue || self.Purpose == PersonUnlockPrivateValueOutside
+}
+
 // Whether the prompt says enough for a person to answer it.
 func (self *PersonUnlockPrompt) whole() bool {
 	switch {
@@ -186,6 +208,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
+	case self.Purpose == PersonUnlockEnclaveRoot:
+		return mailSecretLine(self.Network) != "" && mailSecretLine(self.Device) != "" && self.DeviceShortId == "" && (self.Command == "" || promptLine(self.Command) != "")
 	case self.Purpose == PersonUnlockDeviceAdmit:
 		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
 	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove, self.Purpose == PersonUnlockStorageHome,
@@ -197,6 +221,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
 	case self.fill():
 		return mailSecretLine(self.Site) != "" && mailSecretLine(self.Browser) != ""
+	case self.privateValue():
+		return mailSecretLine(self.Value) != "" && promptLine(self.Destination) != "" && len([]rune(self.Destination)) <= personUnlockDestinationMaxCount
 	case self.Purpose == PersonUnlockBrowserPair:
 		return mailSecretLine(self.Network) != "" && mailSecretLine(self.Browser) != "" && mailBrowserCodeShaped(self.Code)
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
@@ -296,6 +322,11 @@ func (self *PersonUnlockPrompt) browser() string {
 	return strings.ReplaceAll(mailSecretLine(self.Browser), "\"", "?")
 }
 
+// The private value as a prompt names it, in quotes that its name can't close.
+func (self *PersonUnlockPrompt) value() string {
+	return "\"" + strings.ReplaceAll(mailSecretLine(self.Value), "\"", "?") + "\""
+}
+
 // The network as a prompt names it, in quotes that its name can't close.
 func (self *PersonUnlockPrompt) network() string {
 	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
@@ -339,7 +370,17 @@ func (self *PersonUnlockPrompt) Words() string {
 		}
 		return "approve: " + request
 	}
+	if self.privateValue() {
+		words := "give the private value " + self.value() + " to " + promptLine(self.Destination) + ", for one use, " + self.asker()
+		if self.Purpose == PersonUnlockPrivateValueOutside {
+			words += ". The agent had read content from outside"
+		}
+		return words
+	}
 	switch self.Purpose {
+	case PersonUnlockEnclaveRoot:
+		return "log in as root to your cloud computer " + self.device() + " in the network " + self.network() + ", and " + self.CommandWords() +
+			". Root can change everything there"
 	case PersonUnlockFirstPass:
 		return "set a pass that opens all of ur's keys on this computer"
 	case PersonUnlockDeviceAdmit:
@@ -422,10 +463,26 @@ func (self *PersonUnlockPrompt) Words() string {
 	return words + " for a login that has no name"
 }
 
+// What a PersonUnlockEnclaveRoot's login does there. A command stands in quotes that nothing in it closes, and one that is
+// too long to show says how long it is.
+func (self *PersonUnlockPrompt) CommandWords() string {
+	command := []rune(strings.ReplaceAll(promptLine(self.Command), "\"", "'"))
+	switch {
+	case len(command) == 0:
+		return "open a terminal there"
+	case personUnlockCommandMaxCount < len(command):
+		return fmt.Sprintf("run a command of %d characters there that begins \"%s…\"", len(command), string(command[:personUnlockCommandMaxCount]))
+	}
+	return "run \"" + string(command) + "\" there"
+}
+
 // The prompt as whole sentences, for a system's dialog that shows a text of its own.
 func (self *PersonUnlockPrompt) Sentences() string {
 	if self.request() {
 		return "ur was asked to " + self.Words() + ". Unlock only if you have read this request in the app or with \"ur approve\"."
+	}
+	if self.privateValue() {
+		return "ur was asked to " + self.Words() + ". Unlock only if you have read this request in the app or with \"ur secrets answer\"."
 	}
 	return "ur was asked to " + self.Words() + ". Unlock only if you asked for this just now."
 }

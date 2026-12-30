@@ -147,10 +147,11 @@ type testGivenFolderWorld struct {
 
 func newTestGivenFolderWorld(t *testing.T) *testGivenFolderWorld {
 	t.Helper()
-	// the list is kept in the device's own store, which opens once the device is in a network
-	instance, _, _ := enrolledInstance(t)
-	world := &testGivenFolderWorld{t: t, sidecar: newTestStorageSidecar(t, instance, NewId()), phone: &testGivenFolderPhone{files: map[string]string{}},
+	world := &testGivenFolderWorld{t: t, sidecar: newTestSidecar(t), phone: &testGivenFolderPhone{files: map[string]string{}},
 		gate: &testGivenFolderGate{t: t, says: true, ended: map[string]*SidecarOutcome{}}}
+	// the list is kept in the device's own store, which opens once the device is in a network
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	world.sidecar.instance, world.sidecar.networkId = instance, &testNetworkId
 	t.Cleanup(world.sidecar.SetGivenFolderAccess(world.phone))
 	var err error
 	if world.folder, err = world.sidecar.GiveFolder(Id{}, "Taxes", "iCloud Drive", []byte("bookmark")); err != nil {

@@ -343,6 +343,8 @@ type sidecarRemoveClientSignedWire struct {
 	Signed   []byte        `json:"signed"`
 	Admitted []Id          `json:"admitted,omitempty"`
 	Cascade  *LetInCascade `json:"cascade,omitempty"`
+	// the device that goes on with the network's storage in the removed one's place
+	StorageTo *Id `json:"storage_to,omitempty"`
 }
 
 // What the removal of a device as compromised does to the network's others (§7.9's cascade), by the log that its signer
@@ -354,7 +356,7 @@ type LetInCascade struct {
 	Stands []Id `json:"stands,omitempty"`
 }
 
-// A device that a removal parks, and whether it is a browser.
+// A device that waits to be let in: its id, and whether it is a browser.
 type LetInParked struct {
 	SidecarId Id   `json:"sidecar_id"`
 	Browser   bool `json:"browser,omitempty"`
@@ -364,9 +366,10 @@ type LetInParked struct {
 // storage-plan-remove-client-signed): api verifies the statement under the caller's binding key, judges its subject
 // and signer by its rows, refuses `unpaired`, and removes the subject's clients at once, turning its identity revoked.
 // The removal of a lost device ends the sign-in it lived on too, but for one that a device of admitted lives on (owner
-// decision 1592); the devices that cascade parks count as let in no more. A refusal in a 200 is a *SidecarApiError with
-// status 200.
-func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte, admitted []Id, cascade *LetInCascade) error {
+// decision 1592); the devices that cascade parks count as let in no more. With storageTo api writes in the same act which
+// device goes on with the network's storage in the subject's place, once: a later one is refused with storage_taken and the first
+// one's id, and removes nothing (owner decision 1654). A refusal in a 200 is a *SidecarApiError with status 200.
+func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte, admitted []Id, cascade *LetInCascade, storageTo *Id) error {
 	route := "POST /network/remove-client"
 	if len(signed) == 0 {
 		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
@@ -378,7 +381,7 @@ func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte, a
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/network/remove-client",
 		bearer:    true,
-	}, &sidecarRemoveClientSignedWire{Signed: signed, Admitted: admitted, Cascade: cascade}, reply)
+	}, &sidecarRemoveClientSignedWire{Signed: signed, Admitted: admitted, Cascade: cascade, StorageTo: storageTo}, reply)
 	if err != nil {
 		return err
 	}

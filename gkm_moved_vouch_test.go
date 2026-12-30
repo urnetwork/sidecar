@@ -23,6 +23,7 @@ type gkmMovedVouchWorld struct {
 	theirs                                 *gkmWorldDevice
 	phone, laptop, writer, sleeper, joiner *gkmFlowDevice
 	carried                                *gkmWorldGeneration
+	migrationId                            sidecar.Id
 }
 
 func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
@@ -35,14 +36,7 @@ func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
 	world.grant(true, world.theirs)
 	world.phone, world.laptop, world.writer = world.flows[world.a], world.flows[world.b], world.flow(world.theirs)
 	world.sleeper, world.joiner = world.flows[world.c], world.flows[world.x]
-	destView := world.stateFor()
-	// the phone's person has all their devices in the store that they move, whose log says who may carry its keys out
-	source := newGkmMovedSource(t, world.gkmFlowWorld)
-	source.admitAlso(world.phone.gkmWorldDevice)
-	world.carried, _ = stageMovedGkmGroupFrom(t, source, world.gkmFlowWorld, destView, world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
-	for _, device := range []*gkmFlowDevice{world.laptop, world.sleeper} {
-		device.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
-	}
+	world.carried, world.migrationId = stageMovedGkmGroup(t, world.gkmFlowWorld, world.stateFor(), world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
 	return world
 }
 
@@ -157,19 +151,25 @@ func TestGkmMovedGroupIsVouchedForPastAnothersTurn(t *testing.T) {
 }
 
 // The phone is gone before the laptop took its form, as where the laptop was away for the move: the laptop, which retains
-// the form's pin still, takes the form and then turns the key on it.
+// the form's pin still, takes the form and then turns the key on it. It takes it by the store's merge entry where the log
+// has one, and without one because the phone might sign it at its pin (§10.5's merge row).
 func TestGkmMovedFormIsTakenBeforeItIsVouchedFor(t *testing.T) {
-	world := newGkmMovedVouchWorld(t)
-	world.revoke(world.a)
-	view := world.advance(false)
-	world.requireOwed(world.laptop, view, true, nil)
-	if err := world.laptop.client.VouchMovedForm(world.ctx, world.repoId); err != nil {
-		t.Fatalf("the laptop turns the key: %v", err)
-	}
-	view = world.advance(true)
-	world.requireOwed(world.laptop, view, false, world.laptop)
-	if err := world.join(); err != nil {
-		t.Errorf("a device that joins once the laptop turned the key: %v", err)
+	for _, entered := range []bool{false, true} {
+		world := newGkmMovedVouchWorld(t)
+		if entered {
+			world.enterMovedGkmGroup(world.phone, world.migrationId)
+		}
+		world.revoke(world.a)
+		view := world.advance(false)
+		world.requireOwed(world.laptop, view, true, nil)
+		if err := world.laptop.client.VouchMovedForm(world.ctx, world.repoId); err != nil {
+			t.Fatalf("a merge entry %t: the laptop turns the key: %v", entered, err)
+		}
+		view = world.advance(true)
+		world.requireOwed(world.laptop, view, false, world.laptop)
+		if err := world.join(); err != nil {
+			t.Errorf("a merge entry %t: a device that joins once the laptop turned the key: %v", entered, err)
+		}
 	}
 }
 

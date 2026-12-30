@@ -762,10 +762,10 @@ func recordAnswerStops(auth RecordAuthView, request *StoredApprovalRequest, answ
 // Whether answer, a denial or a cancel entry of request, is the word of a member the request asks: the identity key of an
 // approving device of theirs signs it, also of one revoked since, and a denial names them and the request's bytes. A
 // harness's denial is the requesting sidecar's own, for its member, asked or not, as its requester takes it
-// (approvalVerifyDecision); a member may cancel what a sidecar of theirs asked; and any sidecar takes back what it asked
-// itself, a tagged one too, which may approve nothing (§16.6's withdrawn row). A log holds whatever its writers
-// file, a tagged sidecar that deposits in its sponsor's vault and a colleague's that deposits in the team record among
-// them, and no such answer takes a request from its approvers' lists or from its requester.
+// (approvalVerifyDecision); a member may cancel what a sidecar of theirs asked; and the sidecar that asked, a tagged one
+// also, takes its own request back (16.6's withdrawn row). A log holds whatever its writers file, a tagged sidecar that
+// deposits in its sponsor's vault and a colleague's that deposits in the team record among them, and no other answer of
+// theirs takes a request from its approvers' lists or from its requester.
 func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, answer *RecordReadEntry) bool {
 	signed, signedType := &bridge.Signed{}, bridge.SignedType_SIGNED_APPROVAL_CANCEL
 	may := func(signerId Id, memberId Id) bool { return recordApprovalCancels(auth, request.Request, memberId) }
@@ -794,8 +794,8 @@ func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, ans
 		// a presence key alone answers nothing (D-MCP-43)
 		return false
 	}
-	own := answer.Kind() == RecordKindApprovalCancel && bytes.Equal(request.Request.GetRequesterSidecarId(), signerId[:])
-	if memberId, ok := recordApproverMember(auth, signerId); !own && (!ok || !may(signerId, memberId)) {
+	withdraws := answer.Kind() == RecordKindApprovalCancel && bytes.Equal(request.Request.GetRequesterSidecarId(), signerId[:])
+	if memberId, ok := recordApproverMember(auth, signerId); !withdraws && (!ok || !may(signerId, memberId)) {
 		return false
 	}
 	identityKey := auth.IdentityKey(signerId)

@@ -12,7 +12,7 @@ import (
 	"fmt"
 )
 
-// What the person is asked to say yes to.
+// What a browser asks the person's yes for: a new copy, or one that goes on.
 type TakeoutConfirmArgs struct {
 	// It goes on with the stopped copy.
 	GoesOn bool

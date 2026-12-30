@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.10's run-card inputs and cadence as ingest gives them (MCP-M10-02; R-MCP-13, D-MCP-24; RECORD.md 7.4;
 // DESIGN-DETAILS 15.2.8 and 15.2.9; QD-900):

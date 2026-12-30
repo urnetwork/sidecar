@@ -33,7 +33,8 @@ func testCommunityMemberId(t *testing.T) sidecar.Id {
 }
 
 // The host is programs- and the first 8 characters of lowercase, unpadded base32 SHA-256 over the member's 16 bytes
-// (QD-1514), and on an island over those bytes and the island's Genesis's SHA-256 (D-PROG-11). The goldens were
+// (QD-1514), and on an island 26 over those bytes and the island's Genesis's SHA-256 (D-PROG-11, QD-1984), which a
+// device of the member chooses. The goldens were
 // computed apart from this code.
 func TestProgramCommunityShareHostGolden(t *testing.T) {
 	memberId := testCommunityMemberId(t)
@@ -47,8 +48,8 @@ func TestProgramCommunityShareHostGolden(t *testing.T) {
 		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, host: "programs-xzc4wjqf"},
 		// a network store's host is the member's alone, as hosted's, so a store indexer's gathered shares answer there
 		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeNetwork, HolderId: &holderId, GenesisSha256: genesis[:]}, host: "programs-xzc4wjqf"},
-		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: genesis[:]}, host: "programs-vcuv4wxk"},
-		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: otherGenesis[:]}, host: "programs-ndifnkum"},
+		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: genesis[:]}, host: "programs-vcuv4wxkisxwrjl67ezadrtdee"},
+		{ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: otherGenesis[:]}, host: "programs-ndifnkumaw2zd44ioizgehulrt"},
 	} {
 		host, err := sidecar.ProgramCommunityShareHost(memberId, row.ref, nil)
 		if err != nil || host != row.host {
@@ -64,6 +65,10 @@ func TestProgramCommunityShareHostGolden(t *testing.T) {
 	settings.HostHashCharCount = 12
 	if host, err := sidecar.ProgramCommunityShareHost(memberId, sidecar.StorageStoreRef{}, settings); host != "programs-xzc4wjqfx43l" || err != nil {
 		t.Errorf("a 12-character hash: %q, %v", host, err)
+	}
+	settings.IslandHostHashCharCount = 0
+	if host, err := sidecar.ProgramCommunityShareHost(memberId, sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, GenesisSha256: genesis[:]}, settings); host != "" || err == nil {
+		t.Errorf("an island's hash of no characters: %q, %v", host, err)
 	}
 	for _, count := range []int{0, 53} {
 		settings.HostHashCharCount = count

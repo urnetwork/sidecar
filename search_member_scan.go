@@ -62,7 +62,7 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 	if err != nil || key == nil {
 		return nil, err
 	}
-	// a mailbox is of a record class too (EvsRepoKindRecordClass), and keeps its messages in no writer's stream
+	// a mailbox is of the record's kinds too, and its messages are the table's to give
 	if row.Kind == protocol.RepoKind_REPO_KIND_MAILBOX || AclRepoIsInbox(row) {
 		return self.mailScan(ctx, repo, ref, key)
 	}

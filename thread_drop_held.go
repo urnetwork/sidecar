@@ -91,8 +91,7 @@ func (self *threadDropSnapshot) collectBeside(ctx context.Context, repo *GitRepo
 		if err != nil {
 			return err
 		}
-		trees := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return standing[oid] }, commit.tree)
-		for 0 < trees.count() {
+		for trees := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return standing[oid] }, commit.tree); 0 < trees.count(); {
 			tree := trees.takeLast()
 			standing[tree] = true
 			entries, err := repo.objects.ReadTree(ctx, tree)

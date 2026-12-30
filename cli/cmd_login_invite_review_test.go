@@ -40,12 +40,13 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 		{name: "an outage", status: 503, answer: `{}`, line: "y", fails: "(503)"},
 		{name: "no team", status: 200, answer: `{}`, line: "y", fails: "names no team"},
 	} {
+		t.Log(c.name)
 		func() {
 			link := newTestUrInviteLink(t)
 			bearer, _, _ := strings.Cut(link, "#")
 			parsed, err := sidecar.ParseMemberInvite(link, nil)
 			if err != nil {
-				t.Fatal(c.name+":", err)
+				t.Fatal(err)
 			}
 			reads := 0
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -53,7 +54,7 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 				body := map[string]string{}
 				if err := json.NewDecoder(request.Body).Decode(&body); err != nil || request.Method != http.MethodPost || request.URL.String() != urInviteReadPath ||
 					len(body) != 1 || body["invite_bearer"] != parsed.Bearer() || request.Header.Get("Authorization") != "" {
-					t.Errorf("%s: asked %s %s with %d fields, %v", c.name, request.Method, request.URL, len(body), err)
+					t.Errorf("asked %s %s with %d fields, %v", request.Method, request.URL, len(body), err)
 				}
 				w.WriteHeader(c.status)
 				_, _ = w.Write([]byte(c.answer))
@@ -77,17 +78,17 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 			}
 			code := cli.main(t.Context(), []string{"ur", "login", "--separate", "--invite=" + link})
 			if reads != 1 || (signIns == 1) != c.signIn || c.fails != "" && (code == urExitOk || !strings.Contains(stderr.String(), c.fails)) {
-				t.Fatalf("%s: %d reads, %d sign-ins, exit %d: %q", c.name, reads, signIns, code, stderr)
+				t.Fatalf("%d reads, %d sign-ins, exit %d: %q", reads, signIns, code, stderr)
 			}
 			for _, says := range c.says {
 				if !strings.Contains(stdout.String(), says) {
-					t.Errorf("%s: it lacks %q: %q", c.name, says, stdout)
+					t.Errorf("it lacks %q: %q", says, stdout)
 				}
 			}
 			shown := stdout.String() + stderr.String() + tty.written.String()
 			for _, never := range []string{link, bearer, strings.TrimPrefix(link, bearer), "\x1b"} {
 				if strings.Contains(shown, never) {
-					t.Error(c.name + ": it shows a secret of the invite, or a control of its team's name")
+					t.Error("it shows a secret of the invite, or a control of its team's name")
 				}
 			}
 		}()

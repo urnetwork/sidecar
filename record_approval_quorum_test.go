@@ -113,12 +113,13 @@ func newTestQuorumWorld(t *testing.T) *testQuorumWorld {
 	world.states = &testQuorumStates{testApprovalStates: &testApprovalStates{testSpendFixtureState: state}}
 	world.quorum = &testQuorumLog{testApproverLog: world.log}
 	world.approver = NewApprovalApprover(world.sidecar, world.quorum)
-	// this device filed no request of its own, so its inbox has none that a decision of its approver would wake
-	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{
-		args:  &ApprovalArgs{States: func() (ApprovalStates, error) { return world.states, nil }},
-		inbox: &ApprovalInbox{},
-	}))
+	t.Cleanup(world.sidecar.InstallGate(testStatesGate(world.states)))
 	return world
+}
+
+// A gate that knows states, with the inbox that every gate has: a decision made on this device is told to it.
+func testStatesGate(states ApprovalStates) *ApprovalGate {
+	return &ApprovalGate{args: &ApprovalArgs{States: func() (ApprovalStates, error) { return states, nil }}, inbox: &ApprovalInbox{}}
 }
 
 // memberId's decision on request, signed by its device signerId of the spend world, as stored.

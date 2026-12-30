@@ -189,9 +189,7 @@ func testUrDirectoryCli(t *testing.T, stand *testUrDirectoryStand, terminal bool
 		}
 	})
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
-	previous := urDirectoryStdoutIsTerminal
-	urDirectoryStdoutIsTerminal = func(cli *urCli) bool { return terminal }
-	t.Cleanup(func() { urDirectoryStdoutIsTerminal = previous })
+	cli.stdoutIsTerminal = func() bool { return terminal }
 	return cli, stdout
 }
 

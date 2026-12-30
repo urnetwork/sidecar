@@ -442,6 +442,7 @@ func TestRgEvsReadsAFileOnceAHead(t *testing.T) {
 	// keep a file's checked content for every caller (DESIGN-THIRD-PASS.md §53.4). A slot that an ERASE can destroy is
 	// never in the shared ones (evs_read_join_erased_test.go), and an executed drop empties them (evs_drop_executed.go).
 	client.searchTexts.forget(world.repo.repoId)
+	// what this device's reads share goes with an erasure too, by its own rules (evs_read_shared.go)
 	client.sharing.forget()
 	check("the search after an erasure", true)
 }

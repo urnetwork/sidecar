@@ -98,6 +98,9 @@ type InferPullArgs struct {
 	ApiUrl string
 	// What every request goes through: the host's egress-bound transport, never net/http's default.
 	Transport http.RoundTripper
+	// What the engine's release is reached through where EngineDirectory is set: the same egress with the web's own TLS, since
+	// the release is on another company's server (Sidecar.InferEngineTransport). Nil for Transport.
+	EngineTransport http.RoundTripper
 	// Where the model files are kept, absolute: an app's <state>/models, a desktop instance's
 	// <ur>/_local/<instance>/models (InferDesktopLocalDirectory).
 	ModelDirectory string
@@ -182,8 +185,12 @@ func NewInferPull(args *InferPullArgs) (*InferPull, error) {
 		freeByteCount:   freeByteCount,
 		engineLocks:     map[string]*sync.Mutex{},
 	}
+	engineTransport := args.EngineTransport
+	if engineTransport == nil {
+		engineTransport = args.Transport
+	}
 	self.engineClient = &http.Client{
-		Transport:     args.Transport,
+		Transport:     engineTransport,
 		CheckRedirect: self.checkEngineRedirect,
 	}
 	return self, nil
@@ -687,6 +694,11 @@ func (self *Sidecar) InferDownloadTransport() http.RoundTripper {
 		return nil
 	}
 	return self.sidecarApi.Transport()
+}
+
+// The transport the engine's release is fetched through, bound to the same egress: nil where this Sidecar has none.
+func (self *Sidecar) InferEngineTransport() http.RoundTripper {
+	return self.webTransport
 }
 
 // The api's url this Sidecar's settings name, the host list's.

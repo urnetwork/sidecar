@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Grok Build (formerly Cursor) uses Cursor's install files (§16.7's table; https://cursor.com/docs/agent/hooks and /docs/context/mcp, read for §16.7 on
 // 2026-11-03 and 2026-11-05):

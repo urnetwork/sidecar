@@ -29,33 +29,19 @@ func enclaveTierOf(policy *ComputePolicy, provider string, label ComputeLabel) M
 // The gate of this sidecar's person and network as they stand now, for a use that is no model call. Settings that don't
 // read refuse every tier, as they refuse every model.
 func (self *Sidecar) modelTierGate(ctx context.Context) (*ComputeModelGate, error) {
-	view, err := self.ComputePolicy()
-	if err != nil {
-		return nil, err
-	}
-	return self.modelTierGateUnder(ctx, view)
-}
-
-// modelTierGate for a new use, which that moment must not refuse: between a statement in the network's log, an agent's
-// own new repo among them, and the policy compiled from it, that policy is waited for as a model call waits
-// (settledPolicy).
-func (self *Sidecar) settledModelTierGate(ctx context.Context) (*ComputeModelGate, error) {
 	var settings *ModelsKeySettings
 	if self.settings != nil {
 		settings = self.settings.ModelsKey
 	}
 	var view *ComputePolicyView
-	if err := self.settledPolicy(ctx, settings, func() (err error) {
+	// each statement in the network's log is applied a moment before its policy: an agent in an enclave ends by none
+	err := self.settledPolicy(ctx, settings, func() (err error) {
 		view, err = self.ComputePolicy()
 		return err
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
-	return self.modelTierGateUnder(ctx, view)
-}
-
-// The gate of this sidecar's person, under view of their network's policy.
-func (self *Sidecar) modelTierGateUnder(ctx context.Context, view *ComputePolicyView) (*ComputeModelGate, error) {
 	key, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
@@ -70,7 +56,7 @@ func (self *Sidecar) modelTierGateUnder(ctx context.Context, view *ComputePolicy
 // Nil where tier is on for this sidecar's person and their network now; else a *ComputeModelRefusedError by tier, or
 // why the settings don't read.
 func (self *Sidecar) modelTierAllowed(ctx context.Context, tier ModelTier) error {
-	gate, err := self.settledModelTierGate(ctx)
+	gate, err := self.modelTierGate(ctx)
 	if err != nil {
 		return err
 	}
@@ -80,7 +66,7 @@ func (self *Sidecar) modelTierAllowed(ctx context.Context, tier ModelTier) error
 // Whether a new use of an enclave of provider with label may go ahead, and its tier either way: nil,
 // a *ComputeModelRefusedError by tier where its switch is off, or a *DisclosureRequiredError for models:tiers.
 func (self *Sidecar) enclaveTierAllowed(ctx context.Context, provider string, label ComputeLabel) (ModelTier, error) {
-	gate, err := self.settledModelTierGate(ctx)
+	gate, err := self.modelTierGate(ctx)
 	if err != nil {
 		return enclaveTierOf(self.inferCurrentPolicy(), provider, label), err
 	}

@@ -200,7 +200,7 @@ func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	})
 }
 
-// Ends the leases on the paths of access requests.
+// Drops the leases on access requests, and ends the subscriptions that would have kept them.
 func (self *sidecarWakeLeases) endRequests() {
 	self.directoryId, self.requestLeases = Id{}, nil
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesRequests(state) })
@@ -369,7 +369,7 @@ func (self *sidecarWakeLeases) holdRequestPaths(ctx context.Context, directoryId
 	return nil
 }
 
-// How many paths the leases on access requests cover.
+// How many paths the leases on requests stand on.
 func (self *sidecarWakeLeases) requestPathCount() int {
 	count := 0
 	for key := range self.requestLeases {

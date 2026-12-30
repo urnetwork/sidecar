@@ -5,7 +5,8 @@
 // what followed instead of a new arrival:
 //
 //	paid      it takes the log back only for a plan that keeps the storage there, so the log goes on here until the
-//	          network pays, and the move waits for that
+//	          network pays, and the move waits for that. From then on it says that it waits for the log
+//	          (QuotaStorageRuleReleased), and goes on calling the store the network's own until it has it
 //	stopped   nothing is reserved. The log stops here at its own tip, under the move's id
 //	sent      what followed the released tip, with the settings' pushes, or that tip alone where nothing followed. The
 //	          same run goes again after any answer that was lost, and is the same bytes
@@ -84,19 +85,8 @@ func (self *storageTeamMover) Cancel(ctx context.Context, migrationId Id) error 
 // Stops the store's log for its way back to the hosted store, whose copy of it ends at from. ErrStorageMoveUnpaid while
 // the network's plan keeps the storage on its own devices.
 func (self *storageUpgradeRun) stopLogAgain(ctx context.Context, from *bridge.AuthPin) error {
-	limits, _ := self.mover.sidecar.StorageLimits()
-	own, known := storageLimitsStoreLocal(limits)
-	if !known {
-		return fmt.Errorf("%w: where the plan keeps the storage is not known", ErrStorageMoveAway)
-	}
-	if upgrade := self.migration.Upgrade; upgrade.WaitsForPlan != own {
-		upgrade.WaitsForPlan = own
-		if err := self.save(); err != nil {
-			return err
-		}
-	}
-	if own {
-		return fmt.Errorf("%w: the plan keeps the storage on the network's own devices", ErrStorageMoveUnpaid)
+	if err := self.waitForPlan(ctx); err != nil {
+		return err
 	}
 	service, moveId := self.held.service, self.migration.Upgrade.LogMoveId
 	err := service.StopLogForHostedPast(ctx, self.held.identity.SidecarId, moveId, from)
@@ -105,6 +95,33 @@ func (self *storageUpgradeRun) stopLogAgain(ctx context.Context, from *bridge.Au
 		return errors.Join(ErrConfigHostedLog, service.AskHostedLog(ctx))
 	}
 	return err
+}
+
+// Nil once the network's plan keeps its storage with the hosted store, and else what the move waits for.
+func (self *storageUpgradeRun) waitForPlan(ctx context.Context) error {
+	device := self.mover.sidecar
+	limits, _ := device.StorageLimits()
+	leave, known := storageLimitsLeaveLog(limits)
+	if !known || leave {
+		// the person may have paid since the last answer
+		if err := device.refreshStorageLimits(ctx, device.sidecarApi); err == nil {
+			limits, _ = device.StorageLimits()
+			leave, known = storageLimitsLeaveLog(limits)
+		}
+	}
+	if !known {
+		return fmt.Errorf("%w: where the plan keeps the storage is not known", ErrStorageMoveAway)
+	}
+	if upgrade := self.migration.Upgrade; upgrade.WaitsForPlan != leave {
+		upgrade.WaitsForPlan = leave
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	if leave {
+		return fmt.Errorf("%w: the plan keeps the storage on the network's own devices", ErrStorageMoveUnpaid)
+	}
+	return nil
 }
 
 // Hands the stopped log's continuation to the hosted store. Nil says that the next look finds what became of it.

@@ -168,14 +168,16 @@ func (self *M8Api) Calls() map[string]int {
 
 // §5.4's gate as another approval-capable device's decision leaves it (the file header's gate row): each action's
 // effect run once under a use key drawn from its bytes, a recorded outcome answered again with that key for the same
-// bytes, and each kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last
-// and a removal taking only the one it added, so a component's stale removal leaves a newer one standing. Safe for
-// concurrent use.
+// bytes while what the use did still stands (SidecarEffectStanding) and the action's next use run otherwise, and each
+// kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last and a removal
+// taking only the one it added, so a component's stale removal leaves a newer one standing. Safe for concurrent use.
 type M8Gate struct {
 	stateLock sync.Mutex
 	lookups   map[sidecar.SidecarActionKind]*m8GateLookup
 	outcomes  map[string]*sidecar.SidecarOutcome
-	actions   []*sidecar.SidecarAction
+	// how many uses of an action's bytes no longer stand
+	passedCounts map[string]int
+	actions      []*sidecar.SidecarAction
 }
 
 // One registered Lookup, compared by its entry so a stale removal leaves a newer one.
@@ -184,36 +186,48 @@ type m8GateLookup struct {
 }
 
 func newM8Gate() *M8Gate {
-	return &M8Gate{lookups: map[sidecar.SidecarActionKind]*m8GateLookup{}, outcomes: map[string]*sidecar.SidecarOutcome{}}
+	return &M8Gate{lookups: map[sidecar.SidecarActionKind]*m8GateLookup{}, outcomes: map[string]*sidecar.SidecarOutcome{}, passedCounts: map[string]int{}}
 }
 
-// The key of the use an action's bytes are spent under.
-func m8EffectKey(canonical []byte) []byte {
-	key := sha256.Sum256(append([]byte("mail m8 use of "), canonical...))
+// The key of the use an action's bytes are spent under, after passed uses of them that no longer stand.
+func m8EffectKey(canonical []byte, passed int) []byte {
+	key := sha256.Sum256(append([]byte(fmt.Sprintf("mail m8 use %d of ", passed)), canonical...))
 	return key[:]
 }
 
 func (self *M8Gate) Authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
-	recorded, err := func() (*sidecar.SidecarOutcome, error) {
+	recorded, passed, err := func() (*sidecar.SidecarOutcome, int, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.actions = append(self.actions, action)
 		if self.lookups[action.Kind] == nil {
-			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
+			return nil, 0, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
+		passed := self.passedCounts[string(action.Canonical)]
 		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != sidecar.ApprovalOutcomeUncertain {
-			return sidecar.RecordedOutcomeForTest(outcome.State, outcome.EffectRef, m8EffectKey(action.Canonical)), nil
+			return &sidecar.SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, passed, nil
 		}
-		return nil, nil
+		return nil, passed, nil
 	}()
 	if err != nil {
 		return err
 	}
+	effectKey := m8EffectKey(action.Canonical, passed)
 	if recorded != nil {
-		action.Outcome = recorded
-		return nil
+		stands := true
+		if effect, ok := action.Effect.(sidecar.SidecarEffectStanding); ok && recorded.State == sidecar.ApprovalOutcomeDone {
+			// what isn't known asks afresh, as at the gate
+			held, err := effect.Stands(ctx, effectKey, bytes.Clone(recorded.EffectRef))
+			stands = err == nil && held
+		}
+		if stands {
+			action.Outcome = sidecar.OutcomeOfUseForTest(recorded, effectKey)
+			return nil
+		}
+		passed += 1
+		effectKey = m8EffectKey(action.Canonical, passed)
 	}
-	effectRef, runErr := action.Effect.Run(ctx, m8EffectKey(action.Canonical))
+	effectRef, runErr := action.Effect.Run(ctx, effectKey)
 	outcome := &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeUncertain, Err: runErr}
 	switch {
 	case runErr == nil:
@@ -223,8 +237,9 @@ func (self *M8Gate) Authorize(ctx context.Context, action *sidecar.SidecarAction
 	}
 	self.stateLock.Lock()
 	self.outcomes[string(action.Canonical)] = outcome
+	self.passedCounts[string(action.Canonical)] = passed
 	self.stateLock.Unlock()
-	action.Outcome = outcome
+	action.Outcome = sidecar.OutcomeOfUseForTest(outcome, effectKey)
 	return nil
 }
 

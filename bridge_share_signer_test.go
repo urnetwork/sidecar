@@ -438,9 +438,9 @@ func TestAFailedRenewalIsTriedAgainSoon(t *testing.T) {
 	holder := newTestBridgeShareHolder(t)
 	clock := &testRenewClock{identityTestClock: holder.world.clock, waits: make(chan time.Duration), fire: make(chan time.Time)}
 	holder.renewer.clock = clock
-	// the signer that the accept wrote is due: its cert has 68 of its 168 hours left
-	clock.advance(100 * time.Hour)
-	// evs refuses every head: it holds a removal whose generation this device was not given yet
+	// the signer that the accept wrote is due, and evs refuses every head: it holds a removal whose generation this device was not
+	// given yet
+	holder.world.clock.advance(100 * time.Hour)
 	holder.stateLock.Lock()
 	holder.covers = 8
 	holder.stateLock.Unlock()

@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -73,9 +72,9 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	return self.openRemoteHarnessAs(ctx, nil, name, sessionId)
 }
 
-// openRemoteHarness by permit, nil for an app's own over its member replica and for an agents' enclave.
+// openRemoteHarness by permit, nil for an app's own over its member replica.
 func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLinkPermit, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	capture := self.remoteHarnessScope(name)
+	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
 	if permit != nil {
 		if !permit.current() {
 			return nil, ErrHarnessRpcRefused
@@ -102,6 +101,10 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 		return nil, err
 	}
 	target := targets[name]
+	if permit != nil && permit.ownEnclaves != (target.EnclaveId != (Id{})) {
+		// a permission opens nothing of the other kind, whatever name led there
+		return nil, ErrRemoteHarnessUnavailable
+	}
 	target.personOnly = permit != nil
 	opened, err := self.openRemoteHarnessTarget(ctx, host, target, sessionId)
 	if err != nil {
@@ -112,6 +115,9 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 			opened.Close()
 			return nil, err
 		}
+		// Only now that the link is in the record: a place for the steps of this computer's own agents, an enclave's
+		// its free capacity alone, while the permission and the session last. A link that only manages is none.
+		opened.onClose(self.attachRemoteHost(host, target, permit, opened))
 	}
 	if joining {
 		// Keep event delivery bound to the identifier selected in T9. The
@@ -124,13 +130,10 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 // Read the list for a person or an agent that asks for it, or for one of its
 // targets. A configuration that arrives meanwhile refuses the whole list, which
 // is then read under the new one. So does a lock other work holds for a moment,
-// which is waited for. Without a member replica, as on ur daemon, a list for no
-// one target has the member's agents' enclaves alone.
+// which is waited for. On a computer that runs ur it is the member's own
+// enclaves alone (internalHarnessScope).
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	capture := self.remoteHarnessScope(name)
-	if name == "" {
-		ctx, capture = self.remoteHarnessListScope(ctx)
-	}
+	capture, name := self.internalHarnessScope(name)
 	return self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
 }
 
@@ -243,8 +246,9 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
 	}
-	if target.personOnly {
-		// the two registrations below are the whole process's: under ur daemon any caller could use them
+	if target.personOnly && target.EnclaveId == (Id{}) {
+		// The files of a session are the whole process's: under ur daemon any caller could use them, so another device's
+		// stay closed. Its place for agents' steps is registered with the permission (openRemoteHarnessAs).
 		return NewHarnessRemoteSession(ctx, &options)
 	}
 	if editor, ok := any(self).(remoteHarnessFileHost); ok {
@@ -276,6 +280,11 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 			}, nil
 		}
 	}
+	if target.personOnly {
+		// The files of a session in the person's own enclave are open to their other calls of ur daemon too, which could
+		// open the session itself (harness_enclave_link.go).
+		return NewHarnessRemoteSession(ctx, &options)
+	}
 	// Keep status ownership exactly as long as this session's other
 	// registrations. The management transport above never invokes this hook.
 	previous := options.OnOpen
@@ -288,7 +297,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 				return disconnect, err
 			}
 		}
-		detach := self.attachRemoteHost(host, target, session)
+		detach := self.attachRemoteHost(host, target, nil, session)
 		return func() {
 			detach()
 			if disconnect != nil {
@@ -307,13 +316,14 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	if enclave != "" {
 		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
 	}
-	return self.remoteHarnessSnapshot(ctx, self.remoteHarnessScope(selected), selected, live, false)
+	return self.remoteHarnessSnapshot(ctx, self.CaptureMemberTeamScope, selected, live)
 }
 
-// Apply a verified filter before any observation or live read. With
-// enclavesAlone a live read opens the enclaves and no other device, whose row
-// keeps what the list has of it.
-func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool, enclavesAlone bool) (*RemoteHarnessList, error) {
+// Apply a verified filter before any observation or live read. ur daemon, which
+// has no member replica, asks the member's own enclaves alone for their agents
+// (owner decision 1682), over a permission made here for this one reading. A
+// device keeps its row as it is listed: a link to one needs the unlock.
+func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool) (*RemoteHarnessList, error) {
 	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, selected, Id{})
 	if err != nil {
 		return nil, err
@@ -332,8 +342,14 @@ func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTe
 	if host == nil || host.Manage == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
+	life, end := context.WithCancel(ctx)
+	defer end()
+	permit := self.ownEnclavePermit(life)
 	for _, row := range list.Harnesses {
-		if enclavesAlone && !strings.HasPrefix(row.Id, "enclave:") {
+		if permit != nil && targets[row.Id].EnclaveId == (Id{}) {
+			if row.Id == selected {
+				return nil, ErrMemberTeamScopeRefused
+			}
 			continue
 		}
 		row.Agents = nil
@@ -341,7 +357,7 @@ func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTe
 			continue
 		}
 		if host.shared {
-			link, err := self.OpenHarnessManagement(ctx, row.Id)
+			link, err := self.openHarnessManagementAs(life, permit, row.Id)
 			if err != nil {
 				return nil, err
 			}

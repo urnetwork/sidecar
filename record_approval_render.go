@@ -239,7 +239,7 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 		}
 	case SidecarActionListen:
 		// the network's mail, or a Team scope's (§15.5), for as long as the card says
-		if grantDst := action.GetGrantDst(); len(grantDst) == 1 && (grantDst[0] == approvalRenderMailSocket || strings.HasPrefix(grantDst[0], approvalRenderMailSocket+".")) {
+		if approvalListensForMail(action) {
 			meaning := fmt.Sprintf("Let device %x receive the network's mail", action.GetSubject())
 			switch endMs := action.GetExpiresMillis(); {
 			case endMs == 0:
@@ -274,6 +274,12 @@ const bridgeExposeInternetCidr = "0.0.0.0/0"
 func bridgeExposeHost(action *protocol.CanonicalAction) string {
 	host, _, _ := strings.Cut(action.GetHost(), "/")
 	return host
+}
+
+// Whether a listen's one socket is the network's mail, or a Team scope's (§15.5).
+func approvalListensForMail(action *protocol.CanonicalAction) bool {
+	grantDst := action.GetGrantDst()
+	return len(grantDst) == 1 && (grantDst[0] == approvalRenderMailSocket || strings.HasPrefix(grantDst[0], approvalRenderMailSocket+"."))
 }
 
 // What approving a bridge_expose allows (§17.9): the internet through the device, its subnets, or one port, on the

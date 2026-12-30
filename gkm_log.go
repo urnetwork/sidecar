@@ -12,8 +12,8 @@
 //	         chain, and then their log is named. A pin before what the state retains tells nothing. They are then of the
 //	         log the device enrolled in, the only one it followed before its first join
 //	moved    a verified GroupForm that carries the ladder of the records' log takes them along (adoptReformInFlow), on
-//	         the word of a device of that log alone (checkCarrier; owner decisions 1259 and 1263). A later form of the
-//	         same migration takes the records that an earlier one took (checkFormLog)
+//	         the word of a device of that log alone (checkCarrier; owner decisions 1259 and 1263). The same device's
+//	         next form of that move finds them in this log already (gkmVerifiedForm.goesOnIn)
 //	refused  a repo of the state whose records are of another log isn't followed, and nothing this device does by itself
 //	         ends that: it raises an alarm (alarmOtherLog)
 //	moving   but for a repo that a move of this device's own names and has not ended (GkmGroupClientArgs.OwnMove). Its
@@ -179,28 +179,16 @@ func (self *gkmGroupManager) alarmOtherLog(state GkmAuthView, newest *gkmHeldGen
 }
 
 // Whether forms verified at state may take the repo's records along: one that carries another log's ladder only where
-// the records are of that log, or came from it by an earlier form of the same migration, and any other only where they
-// are of state's. carried holds the forms of the walk that carry one, the nearest to this device's group last. Records
-// with no log named go with either, as their ladder still has to match the form's.
+// the records are of that log, and any other only where they are of state's. carried holds the forms of the walk that
+// carry one, the nearest to this device's group last. Records with no log named go with either, as their ladder still
+// has to match the form's.
 func (self *gkmGroupManager) checkFormLog(state GkmAuthView, carried []*gkmVerifiedForm) error {
 	if len(carried) == 0 {
 		return self.checkRecordsLog(state)
 	}
-	nearest := carried[len(carried)-1].moved
 	named, err := self.client.recordsLog(self.repoId)
-	if err != nil || named == nil || bytes.Equal(named, nearest.SourceGenesis[:]) {
+	if err != nil || named == nil || bytes.Equal(named, carried[len(carried)-1].moved.SourceGenesis[:]) {
 		return err
-	}
-	if bytes.Equal(named, gkmStateLog(state)) {
-		// the source's ladder grew while it moved, so the migrating device signed another form over the whole of it
-		// (§10.5's merge row)
-		kept, err := self.client.adoptedForm(self.repoId)
-		if err != nil {
-			return err
-		}
-		if kept != nil && kept.moved != nil && kept.moved.MigrationId == nearest.MigrationId && kept.moved.SourceGenesis == nearest.SourceGenesis {
-			return nil
-		}
 	}
 	newest, err := self.client.newestHeldGeneration(self.repoId)
 	if err != nil {

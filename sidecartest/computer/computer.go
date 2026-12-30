@@ -25,8 +25,9 @@
 //
 // The person's programs share the machine's network, processes, /proc and /dev, and nothing else: this is no sandbox, and
 // holds nothing a program sets out to escape from. Every file is the test's own on the machine, so an owner is told by
-// place: the person's in the home and temporary folders, root's elsewhere. It runs on Linux on arm64, the container's;
-// elsewhere New answers ErrUnsupported, and a test says it was not run.
+// place: the person's in the home and temporary folders, root's elsewhere. It runs on Linux on arm64 and
+// amd64, and its programs are of the machine's own architecture; elsewhere New answers ErrUnsupported, and a test says it
+// was not run.
 package computer
 
 import (
@@ -75,7 +76,7 @@ const (
 	Arch Family = "arch"
 	// None.
 	Plain Family = "plain"
-	// macOS's folders and names, for a shell script: uname says Darwin on arm64, and pkgutil, launchctl, codesign and
+	// macOS's folders and names, for a shell script: uname says Darwin on MacosGoarch, and pkgutil, launchctl, codesign and
 	// sysctl are the test's stand-ins (Programs). A program in it is still a Linux one.
 	Macos Family = "macos"
 	// A Windows account's folders, for a script of Windows' that a test runs in its own interpreter: the home is
@@ -84,6 +85,9 @@ const (
 	// the test's stand-ins' (Programs). A program in it is still a Linux one.
 	Windows Family = "windows"
 )
+
+// The processor a computer laid out as a Mac says it has, as Go and macOS name it, whatever this machine's is.
+const MacosGoarch = "arm64"
 
 // What sudo does (identifiers).
 type SudoPolicy string
@@ -849,7 +853,7 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 		}
 	}
 	if self.family == Macos && programs["/usr/bin/uname"] == nil {
-		programs["/usr/bin/uname"] = []byte("#!/bin/sh\ncase \"${1:-}\" in\n-m) echo arm64 ;;\n*) echo Darwin ;;\nesac\n")
+		programs["/usr/bin/uname"] = []byte("#!/bin/sh\ncase \"${1:-}\" in\n-m) echo " + MacosGoarch + " ;;\n*) echo Darwin ;;\nesac\n")
 	}
 	for _, name := range slices.Sorted(maps.Keys(programs)) {
 		// a program of the test's stands where the machine's was lent

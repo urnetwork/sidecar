@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The desktop sync engine (DESIGN-DETAILS 8.2.7, 8.2.9, 8.5; EVS1-M2-35): a mount follows every git-mode ref of its
 // repo it learns of (main; a ref a local push creates; a ref a hint or the store's listing names, whose name its

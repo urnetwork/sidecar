@@ -20,8 +20,13 @@ import (
 )
 
 // The signed input format has its own purpose and version. Neither a
-// clear value nor a digest of a value is part of the authorization.
-const humanInputVersion = 1
+// clear value nor a digest of a value is part of the authorization. The
+// version says what confirmed it: a presence key's countersignature stands
+// beside the first, and the computer's own unlock stands behind the second.
+const (
+	humanInputVersion       = 1
+	humanInputUnlockVersion = 2
+)
 
 // The secure app returns the selected uses and the entered buffers. The
 // core obtains device identity and verified user presence independently.
@@ -34,14 +39,26 @@ type humanInputIssued struct {
 	untilMs    int64
 	ctx        context.Context
 	release    func() bool
+	// the computer's own unlock confirmed it, so no countersignature stands beside the device's signature
+	unlocked bool
+}
+
+// The computer's own unlock, where it has one (human_unlock.go).
+type humanInputUnlock interface {
+	// Whether the person can be asked here now: the computer has an unlock, and the network's policy takes one.
+	ready() bool
+	// Asks the person to unlock for the one value of request: nil once they did, just now and for this asking.
+	ask(ctx context.Context, request *HumanInputRequest) error
 }
 
 // This host is local to a Sidecar. No exported signing endpoint accepts
 // arbitrary challenges. No lock spans application or key-store calls.
 type humanInputDevice struct {
-	owner     *Sidecar
-	dialog    HumanInputDialog
-	check     SidecarPresenceCheck
+	owner  *Sidecar
+	dialog HumanInputDialog
+	check  SidecarPresenceCheck
+	// nil for a device that confirms with a presence key alone
+	unlock    humanInputUnlock
 	stateLock sync.Mutex
 	issued    map[[sha256.Size]byte]*humanInputIssued
 }
@@ -82,9 +99,9 @@ func (self *Sidecar) NewHumanInputDevice(dialog HumanInputDialog, check SidecarP
 
 // One version byte, two raw ids, and the digest of the exact ordered
 // request and choices under HumanInputRequest.Approval.
-func humanInputAuthorization(networkId, memberId Id, transcript []byte) []byte {
+func humanInputAuthorization(version byte, networkId, memberId Id, transcript []byte) []byte {
 	digest := sha256.Sum256(transcript)
-	body := []byte{humanInputVersion}
+	body := []byte{version}
 	body = append(body, networkId.Bytes()...)
 	body = append(body, memberId.Bytes()...)
 	return append(body, digest[:]...)
@@ -137,15 +154,36 @@ func humanInputPresenceKey(keys []*bridge.KeyRow, memberId Id) *bridge.KeyRow {
 	return newest
 }
 
+// Whether the computer's own unlock confirms here, which the person has no presence key on (§37.15): key is the one the
+// log holds of theirs for this device, nil for none. A key that is only out of reach now is not passed by.
+func (self *humanInputDevice) unlocks(key *bridge.KeyRow) bool {
+	return key == nil && self.unlock != nil && self.unlock.ready()
+}
+
+// Whether the computer's own unlock may confirm an answer here now.
+func (self *humanInputDevice) unlockReady() bool {
+	identity := self.owner.currentIdentity()
+	if identity == nil {
+		return false
+	}
+	authority, _, own, err := self.standing(identity.SidecarId)
+	return err == nil && self.unlocks(humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId))
+}
+
 // See HumanInputReadiness. The check may still fail at the sensor; this
-// says only that the log holds a key it can answer for.
+// says only that the log holds a key it can answer for, or that the
+// computer's own unlock may be asked.
 func (self *humanInputDevice) HumanInputReady() bool {
 	identity := self.owner.currentIdentity()
 	if identity == nil {
 		return false
 	}
 	authority, _, own, err := self.standing(identity.SidecarId)
-	return err == nil && humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) != nil
+	if err != nil {
+		return false
+	}
+	key := humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId)
+	return key != nil || self.unlocks(key)
 }
 
 // What an agent reads where this device cannot ask the person (§37.15): the
@@ -221,11 +259,16 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	if err != nil {
 		return nil, ErrHumanInputNotHere
 	}
-	usable := humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) != nil
+	key := humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId)
+	// one unlock is one value for one call: a request for more takes a presence key
+	byUnlock := self.unlocks(key) && len(request.Fields) == 1
+	usable := key != nil || byUnlock
 	if !usable && request.seen {
 		return nil, ErrHumanInputNotHere
 	}
-	shown := *request
+	asked := *request
+	asked.Once = byUnlock
+	shown := asked
 	shown.Fields = slices.Clone(request.Fields)
 	shown.NoPresence = !usable
 	answer, err := self.dialog(ctx, &shown)
@@ -243,7 +286,7 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	if err != nil || ctx.Err() != nil {
 		return nil, ErrHumanInputDeclined
 	}
-	if !humanInputDialogAnswer(request, answer) {
+	if !humanInputDialogAnswer(&asked, answer) {
 		return nil, ErrHumanInputField
 	}
 	transcript, err := request.Approval(answer.Uses)
@@ -254,43 +297,63 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	if err != nil || !bytes.Equal(displayed, transcript) {
 		return nil, ErrHumanInputDeclined
 	}
-	body := humanInputAuthorization(identity.NetworkId, own.MemberId, transcript)
-	authority, now, member, err := self.standing(request.DeviceId)
-	if err != nil || member.MemberId != own.MemberId || identity.NetworkId != now.NetworkId || identity.Generation != now.Generation ||
-		self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+	stands := func() (SidecarAuthority, *SidecarIdentity, *AclSidecar, bool) {
+		authority, now, member, err := self.standing(request.DeviceId)
+		return authority, now, member, err == nil && member.MemberId == own.MemberId && identity.NetworkId == now.NetworkId &&
+			identity.Generation == now.Generation && self.owner.clock.Now().UnixMilli() < request.NotAfterMs
+	}
+	authority, now, member, standing := stands()
+	if !standing {
 		return nil, ErrHumanInputUnavailable
 	}
-	signed, err := self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body,
-		self.check, approverPresenceKey(authority, now, member), nil)
+	var signed *bridge.Signed
+	if byUnlock {
+		if self.unlock.ask(ctx, &asked) != nil {
+			if ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
+				return nil, ErrHumanInputDeclined
+			}
+			return nil, errHumanInputUnverified
+		}
+		// the prompt may have stood for minutes
+		if _, _, _, standing = stands(); !standing || !self.unlock.ready() {
+			return nil, ErrHumanInputUnavailable
+		}
+		signed, err = self.owner.signIdentityStatement(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
+			humanInputAuthorization(humanInputUnlockVersion, identity.NetworkId, own.MemberId, transcript), nil, true)
+	} else {
+		signed, err = self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
+			humanInputAuthorization(humanInputVersion, identity.NetworkId, own.MemberId, transcript),
+			self.check, approverPresenceKey(authority, now, member), nil)
+	}
 	if ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}
 	if err != nil {
 		return nil, errHumanInputUnverified
 	}
-	answer.DeviceId = request.DeviceId
+	answer.DeviceId, answer.once = request.DeviceId, byUnlock
 	answer.Proof, err = proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	key := sha256.Sum256(answer.Proof)
-	issued := &humanInputIssued{ctx: ctx, generation: identity.Generation, untilMs: request.NotAfterMs}
+	digest := sha256.Sum256(answer.Proof)
+	issued := &humanInputIssued{ctx: ctx, generation: identity.Generation, untilMs: request.NotAfterMs, unlocked: byUnlock}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.issued == nil {
 		self.issued = map[[sha256.Size]byte]*humanInputIssued{}
 	}
-	if _, exists := self.issued[key]; exists || ctx.Err() != nil {
+	if _, exists := self.issued[digest]; exists || ctx.Err() != nil {
 		return nil, ErrHumanInputDeclined
 	}
 	issued.release = context.AfterFunc(ctx, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.issued[key] == issued {
-			delete(self.issued, key)
+		if self.issued[digest] == issued {
+			delete(self.issued, digest)
 		}
 	})
-	self.issued[key] = issued
+	self.issued[digest] = issued
 	ok = true
 	return answer, nil
 }
@@ -315,8 +378,19 @@ func (self *humanInputDevice) Verify(ctx context.Context, deviceId Id, transcrip
 		return ErrHumanInputUnavailable
 	}
 	signed := &bridge.Signed{}
-	if proto.Unmarshal(proof, signed) != nil || !bytes.Equal(signed.GetSignerId(), deviceId.Bytes()) ||
-		!bytes.Equal(signed.GetBody(), humanInputAuthorization(identity.NetworkId, own.MemberId, transcript)) ||
+	if proto.Unmarshal(proof, signed) != nil || !bytes.Equal(signed.GetSignerId(), deviceId.Bytes()) {
+		return ErrHumanInputUnavailable
+	}
+	if issued.unlocked {
+		if !bytes.Equal(signed.GetBody(), humanInputAuthorization(humanInputUnlockVersion, identity.NetworkId, own.MemberId, transcript)) ||
+			signed.GetWebauthn() != nil || len(signed.GetKeyId()) != 0 || self.unlock == nil || !self.unlock.ready() ||
+			bridge.VerifySigned(signed, humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey) != nil ||
+			ctx.Err() != nil || issued.ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= issued.untilMs {
+			return ErrHumanInputUnavailable
+		}
+		return nil
+	}
+	if !bytes.Equal(signed.GetBody(), humanInputAuthorization(humanInputVersion, identity.NetworkId, own.MemberId, transcript)) ||
 		signed.GetWebauthn().GetActSize() != 1 || signed.GetWebauthn().GetActIndex() != 0 || len(signed.GetWebauthn().GetActPath()) != 0 {
 		return ErrHumanInputUnavailable
 	}

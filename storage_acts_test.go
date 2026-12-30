@@ -329,7 +329,7 @@ func TestStorageRefusalsMapEachError(t *testing.T) {
 		{err: ErrStorageRefused, code: StorageRefusalRefused},
 		{err: errors.New("a fault"), code: ""},
 		// an act that went through
-		{err: nil, code: ""},
+		{},
 	} {
 		refusal := StorageActRefusal(c.err)
 		switch {
@@ -358,6 +358,7 @@ func TestStorageRefusalsMapEachError(t *testing.T) {
 		{err: ErrIslandPairingRefused, code: StorageRefusalRefused},
 		{err: ErrIslandPairingUnknown, code: StorageRefusalRefused, message: true},
 		{err: errors.New("a fault"), code: ""},
+		{},
 	} {
 		refusal := StoragePairingRefusal(c.err)
 		switch {

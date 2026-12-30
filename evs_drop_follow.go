@@ -690,10 +690,6 @@ func (self *evsDropFollower) readRows(ctx context.Context, removals *evsDropRemo
 		return false, err
 	}
 	defer content.Close()
-	manifest, err := self.keys.manifest(ctx, epoch)
-	if err != nil {
-		return false, err
-	}
 	pushPathKey, err := self.keys.path(ctx, epoch)
 	if err != nil {
 		return false, err
@@ -714,7 +710,7 @@ func (self *evsDropFollower) readRows(ctx context.Context, removals *evsDropRemo
 			if err != nil {
 				return err
 			}
-			name, err := EvsNameOpen(manifest, pushPathKey, change.TokenPath.Last(), token, row.GetSealedName())
+			name, err := self.keys.openRow(ctx, row, epoch, verified.Push.GetGeneration(), pushPathKey, change.TokenPath.Last(), token)
 			if err != nil {
 				return err
 			}

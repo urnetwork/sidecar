@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The project file and a call's network (§5.8, CORE-M3-05; owner decisions 23, 170; D-DNS-2). `.ur` is TOML at a
 // project root, holding no secret and safe to commit: `network`, a label or alias, `agent`, the default --agent, and

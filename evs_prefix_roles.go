@@ -102,8 +102,7 @@ func (self *evsPrefixJudge) inForce(ctx context.Context, state *ConfigState, rep
 	return set, nil, nil
 }
 
-// Whether the people of a role that the repo's rules name have changed since, and whether this device then files the
-// rules anew: by itself after a wait, or once its person is asked.
+// Where the folder rules that name a role stand against the role's people now, and whether this device may file them anew.
 func (self *evsPrefixJudge) rolesState(running *Sidecar, state *ConfigState, repo *protocol.AclRepo, inForce *AclPrefixRuleSet, sidecarId Id) (*EvsPrefixRolesState, error) {
 	standing := &EvsPrefixRolesState{}
 	repoId, err := IdFromBytes(repo.GetRepoId())
@@ -163,7 +162,7 @@ func (self *evsPrefixJudge) rolesSeen(name string, at uint64, wanted *protocol.P
 	return now, aclPrefixWriteStoreFile(self.client.args.Store, name, data)
 }
 
-// Drops what this device kept of the repo's changed roles.
+// Removes what was kept about a repo's roles, once no rule in force names one.
 func (self *evsPrefixJudge) forgetRoles(name string) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()

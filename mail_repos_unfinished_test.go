@@ -352,7 +352,7 @@ func TestMailReposUnfinishedIsNotWhatStayedBehind(t *testing.T) {
 	if unfinished, err := repos.Unfinished(ctx, memberId); err != nil || unfinished == nil || unfinished.RepoId != left {
 		t.Fatalf("in the store that the network began with: %+v, %v", unfinished, err)
 	}
-	// the mailbox was filed at aclTestNow
+	// after the mailbox was filed
 	world.configActiveMs = aclTestNow.Add(24 * time.Hour).UnixMilli()
 	filedCount := len(world.filedTypes())
 	if unfinished, err := repos.Unfinished(ctx, memberId); err != nil || unfinished != nil {

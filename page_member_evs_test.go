@@ -29,43 +29,44 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 		}},
 		{name: "an app, whose composition adds it", open: func(ctx context.Context, local *Sidecar) (*MemberReplica, error) { return local.OpenMemberReplica(ctx) }},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			instance, enrollment := newTestEnrolledInstance(t)
-			anchor := [32]byte{1}
-			if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
-				t.Fatal(row.name+":", err)
-			}
-			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
-			local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, policy)
-			// its run loop has read who it is by then, without which no replica opens
-			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
-			local.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
-			}))
-			components := func() []*EvsComponent {
-				found := []*EvsComponent{}
-				for _, component := range local.leg.(*sidecarConnectLeg).componentList() {
-					if evs, ok := component.(*EvsComponent); ok {
-						found = append(found, evs)
-					}
+		t.Log(row.name)
+		{
+			synctest.Test(t, func(t *testing.T) {
+				instance, enrollment := newTestEnrolledInstance(t)
+				anchor := [32]byte{1}
+				if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
+					t.Fatal(err)
 				}
-				return found
-			}
-			replica, err := row.open(t.Context(), local)
-			if err != nil {
-				t.Fatal(row.name+":", err)
-			}
-			if again, err := row.open(t.Context(), local); err != nil || again != replica {
-				t.Fatalf("%s: the replica was opened twice: %v", row.name, err)
-			}
-			if found := components(); row.runs && (len(found) != 1 || found[0].client != replica.evs) || !row.runs && len(found) != 0 {
-				t.Errorf("%s: %d evs components", row.name, len(found))
-			}
-			replica.Close()
-			if found := components(); len(found) != 0 {
-				t.Errorf("%s: %d evs components after the replica closed", row.name, len(found))
-			}
-		})
+				local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+				awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+				local.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				}))
+				components := func() []*EvsComponent {
+					found := []*EvsComponent{}
+					for _, component := range local.leg.(*sidecarConnectLeg).componentList() {
+						if evs, ok := component.(*EvsComponent); ok {
+							found = append(found, evs)
+						}
+					}
+					return found
+				}
+				replica, err := row.open(t.Context(), local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if again, err := row.open(t.Context(), local); err != nil || again != replica {
+					t.Fatalf("the replica was opened twice: %v", err)
+				}
+				if found := components(); row.runs && (len(found) != 1 || found[0].client != replica.evs) || !row.runs && len(found) != 0 {
+					t.Errorf("%d evs components", len(found))
+				}
+				replica.Close()
+				if found := components(); len(found) != 0 {
+					t.Errorf("%d evs components after the replica closed", len(found))
+				}
+			})
+		}
 	}
 }
 

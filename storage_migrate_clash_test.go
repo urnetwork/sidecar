@@ -212,7 +212,8 @@ func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination 
 	self.landMeanwhile()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if config := self.configs[destination.repoId]; config != nil && (held != nil || policy != nil) && !bytes.Equal(config.Policy, held) {
+	// as the config writer's: names alone go over whatever policy stands
+	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(held, policy) && !bytes.Equal(config.Policy, held) {
 		return errors.Join(errStorageMigrateSourcePending, ErrAclSaveStale)
 	}
 	self.signed = append(self.signed, &StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
@@ -930,20 +931,12 @@ func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
 			notes = test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
 			test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
 		}
-		test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			if slices.ContainsFunc(unkeyed, func(repo *SidecarMigrationRepo) bool {
-				return strings.Contains(request.URL.Path, evsUrlId(repo.RepoId))
-			}) {
-				code := protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
-				if strings.HasSuffix(request.URL.Path, "/activate") {
-					// what tells it from a repo whose device made its keys and stopped before its last call
-					code = protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY
-				}
-				evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
-				return
-			}
-			test.source.ServeHTTP(writer, request)
-		}), newEvsTestStore(t)).client
+		// its device never made the repo's group, so the creation can't be finished from here either
+		test.source.unlisted, test.source.unfinished = map[string]protocol.EvsRefusalCode{}, map[string]protocol.EvsRefusalCode{}
+		for _, repo := range unkeyed {
+			test.source.unlisted[evsUrlId(repo.RepoId)] = protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+			test.source.unfinished[evsUrlId(repo.RepoId)] = protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY
+		}
 		engine := test.engine()
 		test.propose(engine)
 		if alone {

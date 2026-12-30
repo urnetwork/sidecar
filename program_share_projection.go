@@ -42,10 +42,17 @@ func (self *AclGateSnapshot) ProgramShareEvidence(network, device Id, now time.T
 // A retained island host requires proof of the historical binding. A
 // hosted projection alone only proves the current member-derived host.
 func (self *ProgramShareEvidence) Holds(host string) bool {
-	if self == nil || ProgramsShareModeOf(self.Mode) == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF {
+	return self != nil && self.HoldsMade(host, &ProgramShareHostOrigin{MemberId: self.Member})
+}
+
+// Whether the member's host is the one made from origin, which the
+// device's current statement gives (CheckProgramShareClaim).
+func (self *ProgramShareEvidence) HoldsMade(host string, origin *ProgramShareHostOrigin) bool {
+	if self == nil || origin == nil || origin.MemberId != self.Member ||
+		ProgramsShareModeOf(self.Mode) == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF {
 		return false
 	}
-	label, err := ProgramCommunityShareHost(self.Member, StorageStoreRef{Mode: StorageModeHosted}, nil)
+	label, err := origin.label()
 	if err != nil {
 		return false
 	}
@@ -53,16 +60,10 @@ func (self *ProgramShareEvidence) Holds(host string) bool {
 	return err == nil && host == expected
 }
 
-// A local availability check for reviews, listings and the page host.
-// The edge independently enforces the current scope and device consent.
-func programShareHostProved(ref StorageStoreRef, member Id, host string) bool {
-	if !storageRefHosted(ref) {
-		return false
-	}
-	label, _, ok := ParseProgramShareHost(host)
-	if !ok {
-		return false
-	}
-	expected, err := ProgramCommunityShareHost(member, StorageStoreRef{Mode: StorageModeHosted}, nil)
-	return err == nil && label == expected
+// A local availability check for reviews, listings and the page host:
+// whether a device of member's can prove host, made on the island of
+// storeGenesis or, with none, of the member alone. The edge independently
+// enforces the current scope, the statement and device consent.
+func programShareHostProved(member Id, host string, storeGenesis []byte) bool {
+	return (&ProgramShareHostOrigin{MemberId: member, StoreGenesis: storeGenesis}).made(host)
 }

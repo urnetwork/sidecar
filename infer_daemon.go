@@ -136,8 +136,8 @@ type DaemonInferRunParams struct {
 }
 
 // infer.run's reply: the run it opened, none for an agent's call that was refused before one; the canonical name the call
-// ran under, its usage, and its error, the router's refusal or the call's failure; and whether its model_call was
-// recorded, or why not.
+// ran under, its usage, and its error, the router's refusal or the call's failure; whether its model_call was recorded,
+// or why not; and what no check shows of the machine that answered, for whoever shows the answer to say beside it.
 type DaemonInferRunReply struct {
 	RunId       Id          `json:"run_id"`
 	Model       string      `json:"model,omitempty"`
@@ -145,6 +145,8 @@ type DaemonInferRunReply struct {
 	Error       *InferError `json:"error,omitempty"`
 	Recorded    bool        `json:"recorded"`
 	RecordError string      `json:"record_error,omitempty"`
+
+	GpuNotes []AttestGpuNote `json:"gpu_notes,omitempty"`
 }
 
 // What the methods act through.
@@ -358,6 +360,7 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 			notify(DaemonNotifyInferEvent, event)
 		}
 	}
+	reply.GpuNotes = AttestGpuNotes(attestation)
 	if resolved == nil {
 		reply.RecordError = "the call's model did not resolve for its record"
 		return reply, nil

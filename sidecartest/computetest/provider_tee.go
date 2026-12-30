@@ -30,8 +30,8 @@
 //
 // Nonces expire on the clock (NonceLifetime) and each opens one call: a spent, late, foreign or unknown one is refused.
 //
-// Limits a user of this must know: no Chutes quote commits to its GPUs' reports, so the device refuses every instance
-// of a profile that names GPUs (QD-2142), and an instance that must pass names none. The product seals and opens the
+// Limits a user of this must know: an instance with one GPU passes the device once its profile has its floors
+// (FakeTeeEvidence.GpuFloor), and one with several never does (QD-2142). The product seals and opens the
 // buffered envelope alone, so a streamed call is refused here with ErrFakeTeeStream. Nothing here has met a live
 // provider.
 //

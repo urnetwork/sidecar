@@ -153,6 +153,7 @@ func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
 			t.Fatalf("%s: the login: %v", name, err)
 		}
 		opened.Clear()
+		// the one timer is the save's own bound, which nothing waits for
 		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || !slices.Equal(timeouts, []time.Duration{desktop.plans.connections.settings.SaveTimeout}) {
 			t.Errorf("%s: a plan's login read %d repos, made %d, deleted %d and set timers of %v", name, reads, len(desktop.repos.created), len(desktop.repos.deleted), timeouts)
 		}

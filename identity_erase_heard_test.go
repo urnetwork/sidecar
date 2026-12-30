@@ -153,6 +153,9 @@ func TestANetworkThisComputerIsNotInNeedsTheServersWordToo(t *testing.T) {
 		},
 		"tls":    func(networkId Id) string { return "tls/" + networkId.String() + "/client.pem" },
 		"bridge": func(networkId Id) string { return "bridge/" + networkId.String() + "/posture" },
+		"bridge of its own store": func(networkId Id) string {
+			return "bridge/" + networkId.String() + "-island-0011223344556677/posture"
+		},
 	}
 	for name, place := range places {
 		networkId := NewId()

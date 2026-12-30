@@ -30,8 +30,8 @@ import (
 // else the release implements: a later one, such as implicit_tag_owners or address_moves, is off until it is turned on by
 // its own act.
 const testFirstHeadAuthFeatures = sidecar.AuthFeatureAgentRepos | sidecar.AuthFeatureComputePolicy |
-	sidecar.AuthFeatureListeners | sidecar.AuthFeatureEnclaves | sidecar.AuthFeatureMailRules | sidecar.AuthFeatureTeamRoles |
-	sidecar.AuthFeatureAgentRequests | sidecar.AuthFeatureEnclaveMail | sidecar.AuthFeaturePublishUntilEnded
+	sidecar.AuthFeatureListeners | sidecar.AuthFeatureEnclaves | sidecar.AuthFeatureTeamRoles | sidecar.AuthFeatureAgentRequests |
+	sidecar.AuthFeatureEnclaveMail | sidecar.AuthFeaturePublishUntilEnded | sidecar.AuthFeatureMailRules
 
 // A publisher whose every base is lost before api takes it: a bootstrap cut short before base 1.
 type testBootstrapLostPublisher struct{}

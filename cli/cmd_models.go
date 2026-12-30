@@ -146,16 +146,17 @@ type urLocalInference struct {
 	check *urLocalCheck
 }
 
-// What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
-// the first the daemon hosts, since the downloads carry no credential of any network's (CO-49).
-type urDaemonApiTransport struct {
+// What a pull reaches the api or the engine's release through: a hosted network's transport, bound to its egress, the first
+// the daemon hosts, since the downloads carry no credential of any network's (CO-49).
+type urDaemonTransport struct {
 	daemon *sidecar.Daemon
+	of     func(hosted *sidecar.Sidecar) http.RoundTripper
 }
 
 // See http.RoundTripper.
-func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+func (self *urDaemonTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	for _, hosted := range self.daemon.Sidecars() {
-		if transport := hosted.Sidecar.InferDownloadTransport(); transport != nil {
+		if transport := self.of(hosted.Sidecar); transport != nil {
 			return transport.RoundTrip(request)
 		}
 	}
@@ -183,7 +184,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	files := sidecar.InferDesktopLocalDirectory(stateDirectory)
 	pull, err := sidecar.NewInferPull(&sidecar.InferPullArgs{
 		ApiUrl:          settings.ApiUrl,
-		Transport:       &urDaemonApiTransport{daemon: daemon},
+		Transport:       &urDaemonTransport{daemon: daemon, of: (*sidecar.Sidecar).InferDownloadTransport},
+		EngineTransport: &urDaemonTransport{daemon: daemon, of: (*sidecar.Sidecar).InferEngineTransport},
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
@@ -493,6 +495,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		}
 		if entry.Kind == sidecar.InferCatalogKindTee {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))
+			for _, note := range entry.GpuNotes {
+				lines = append(lines, "    "+sidecar.HarnessSanitizeLine(note.Text))
+			}
 		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))

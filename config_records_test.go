@@ -180,12 +180,12 @@ func testConfigUnknown() []byte {
 }
 
 // §6.11: exactly what §7.9, §8.8 and §17.8 put in the log or a head. A value added to one of those ranges fails here
-// until it registers a body, and a type from outside them fails if it does. MemberAct stands in §7.9's range and is api's
-// alone (§7.10).
+// until it registers a body, and a type from outside them fails if it does.
 func TestConfigTypesAreWhatTheLogCarries(t *testing.T) {
 	want := []bridge.SignedType{}
 	for number := range bridge.SignedType_name {
 		if bridge.SignedType(number) == bridge.SignedType_SIGNED_MEMBER_ACT {
+			// no log statement: what api takes before it ends a member's access (signed.proto)
 			continue
 		}
 		if number>>8 == 0x11 || number>>8 == 0x12 || (number >= 0x1901 && number <= 0x1907) {
@@ -193,7 +193,7 @@ func TestConfigTypesAreWhatTheLogCarries(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
-	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-four, §17.8's seven
+	// §8.8's fifteen, ApprovalDelivery and RepoPrefixRules (QD-212), §7.9's twenty-one and its three of the roles, §17.8's seven
 	if len(want) != 17+24+7 {
 		t.Errorf("found %d types", len(want))
 	}

@@ -42,7 +42,7 @@ type migrateStore struct {
 	host    *FakeHost
 	cluster sidecar.BlobCluster
 	engine  *evsservice.EvsEngine
-	// what engine reads at each request
+	// the engine's own, which nothing but heldByADevice changes, before a move begins
 	settings *evsservice.EvsSettings
 	// The response presented to the mover, after the store completes its request.
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
@@ -59,9 +59,9 @@ func (self *epochWorld) currentStore() *migrateStore {
 	return &migrateStore{host: self.host, cluster: self.cluster, engine: self.engine, settings: self.settings}
 }
 
-// Runs the store as the one that a device holds for its network, or as the hosted one: only the hosted store asks for the
-// proof of a copy before it lets a repo go (owner decision 1593; storageengines/engines.go sets a holder's).
-func (self *migrateStore) hold(held bool) {
+// Makes the store that of one of the network's own devices, or the hosted one. The hosted store frees a repo that leaves it
+// only once its mover has proven that it has all of it, which a whole move into a device's store alone does.
+func (self *migrateStore) heldByADevice(held bool) {
 	self.settings.LocalStoreRoutes = held
 }
 
@@ -161,7 +161,9 @@ type migrateWorld struct {
 	records     sidecar.SidecarStore
 	migrationId sidecar.Id
 	holderId    sidecar.Id
-	keys        *migrateWorldKeys
+	// the device whose store the source is
+	sourceHolderId sidecar.Id
+	keys           *migrateWorldKeys
 	// FI-33's oracle: the source's segments when the first engine was made, and the repos verified since
 	held     map[string][sha256.Size]byte
 	verified map[sidecar.Id]bool
@@ -178,62 +180,54 @@ type migrateWorldView struct {
 	world *migrateWorld
 }
 
-func (self *migrateWorldView) HostedStorageSources() []sidecar.ConfigIndexer {
-	return self.world.hostedStorageSources()
-}
-
-func (self *migrateWorldView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
-	return self.world.hostedStoreMergeOf(self.FakeGkmAuthView, sourceGenesisSha256)
-}
-
-// migrateWorldView over the newest state of a real log, which holds neither the designation nor the entry itself.
-type migrateWorldLogView struct {
+// The same over a real log's state.
+type migrateWorldConfigView struct {
 	*sidecar.ConfigState
 	world *migrateWorld
 }
 
-func (self *migrateWorldLogView) HostedStorageSources() []sidecar.ConfigIndexer {
-	return self.world.hostedStorageSources()
+func (self *migrateWorldView) HostedStorageSources() []sidecar.ConfigIndexer {
+	return self.world.storageSources()
 }
 
-func (self *migrateWorldLogView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
-	return self.world.hostedStoreMergeOf(self.ConfigState, sourceGenesisSha256)
+func (self *migrateWorldConfigView) HostedStorageSources() []sidecar.ConfigIndexer {
+	return self.world.storageSources()
 }
 
-// What the destination's evs reads for view, the network's newest state.
-func (self *migrateWorld) destinationView(view sidecar.GkmAuthView) sidecar.GkmAuthView {
-	if state, ok := view.(*sidecar.ConfigState); ok {
-		return &migrateWorldLogView{ConfigState: state, world: self}
-	}
-	return &migrateWorldView{FakeGkmAuthView: view.(*FakeGkmAuthView), world: self}
+func (self *migrateWorldView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	return self.world.storeMergeOf(self.FakeGkmAuthView, sourceGenesisSha256)
 }
 
-// The mover's store, on its way to the destination.
-func (self *migrateWorld) hostedStorageSources() []sidecar.ConfigIndexer {
+func (self *migrateWorldConfigView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	return self.world.storeMergeOf(self.ConfigState, sourceGenesisSha256)
+}
+
+func (self *migrateWorld) storageSources() []sidecar.ConfigIndexer {
 	return []sidecar.ConfigIndexer{{SidecarId: self.signers["w"].SidecarId, At: 1}}
 }
 
-// The migration's entry over state, of the store that sourceGenesisSha256 names.
-func (self *migrateWorld) hostedStoreMergeOf(state sidecar.GkmAuthView, sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
-	if self.notGiven || self.keys == nil || self.keys.sourceGenesis != sourceGenesisSha256 {
+func (self *migrateWorld) storeMergeOf(view sidecar.GkmAuthView, sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	world := self
+	if world.notGiven || world.keys == nil || world.keys.sourceGenesis != sourceGenesisSha256 {
 		return sidecar.ConfigHostedMerge{}, false
 	}
 	return sidecar.ConfigHostedMerge{
-		SourceGenesisSha256: sourceGenesisSha256, SidecarId: self.signers["w"].SidecarId, MigrationId: self.migrationId, At: 2,
-		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: self.repoId, RefsSha256: self.filedRefs(state), GroupFormSha256: self.keys.groupFormDigest}},
+		SourceGenesisSha256: sourceGenesisSha256, SidecarId: world.signers["w"].SidecarId, MigrationId: world.migrationId, At: 2,
+		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: world.filedRefs(view), GroupFormSha256: world.keys.groupFormDigest}},
 	}, true
 }
 
-// The root that the boundaries on the destination prove themselves under, as the mover filed them and state takes them.
-func (self *migrateWorld) filedRefs(state sidecar.GkmAuthView) [sha256.Size]byte {
-	prefix := evsservice.ReseedKey(self.repoId, sidecar.Id{})
+// The root that the boundaries on the destination prove themselves under, as the mover filed them.
+func (self *migrateWorld) filedRefs(view sidecar.GkmAuthView) [sha256.Size]byte {
+	world := self
+	prefix := evsservice.ReseedKey(world.repoId, sidecar.Id{})
 	prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
-	infos, _, err := self.destination.cluster.List(self.ctx, prefix, "", 1000)
+	infos, _, err := world.destination.cluster.List(world.ctx, prefix, "", 1000)
 	if err != nil {
 		return [sha256.Size]byte{}
 	}
 	for _, info := range infos {
-		object, err := self.destination.cluster.Get(self.ctx, info.Key)
+		object, err := world.destination.cluster.Get(world.ctx, info.Key)
 		if err != nil {
 			continue
 		}
@@ -241,13 +235,13 @@ func (self *migrateWorld) filedRefs(state sidecar.GkmAuthView) [sha256.Size]byte
 		if err != nil {
 			continue
 		}
-		if boundary, err := sidecar.VerifyEvsMovedInRepo(state, raw, self.repoId); err == nil {
+		if boundary, err := sidecar.VerifyEvsMovedInRepo(view, raw, world.repoId); err == nil {
 			if root, err := boundary.RefsRoot(); err == nil {
 				return root
 			}
 		}
 	}
-	return sidecar.NewEvsMovedRefs(self.repoId).Digest()
+	return sidecar.NewEvsMovedRefs(world.repoId).Digest()
 }
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
@@ -398,12 +392,18 @@ func newMigrateWorldOf(t *testing.T, world *epochWorld, writer *epochDevice) *mi
 	t.Helper()
 	migrate := &migrateWorld{
 		epochWorld: world, writer: writer, source: world.currentStore(), destination: world.destinationStore(),
-		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
+		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(), sourceHolderId: sidecar.NewId(),
 		verified: map[sidecar.Id]bool{},
 	}
 	world.gate.stateLock.Lock()
-	world.gate.with = migrate.destinationView
+	world.gate.with = func(view sidecar.GkmAuthView) sidecar.GkmAuthView {
+		if state, real := view.(*sidecar.ConfigState); real {
+			return &migrateWorldConfigView{ConfigState: state, world: migrate}
+		}
+		return &migrateWorldView{FakeGkmAuthView: view.(*FakeGkmAuthView), world: migrate}
+	}
 	world.gate.stateLock.Unlock()
+	migrate.source.heldByADevice(true)
 	migrate.formGroup()
 	return migrate
 }
@@ -543,7 +543,7 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 	args := &sidecar.StorageMigrationEngineArgs{
 		Store: self.records,
 		Client: func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
-			if ref.Mode == sidecar.StorageModeHosted {
+			if ref.HolderId != nil && *ref.HolderId == self.sourceHolderId {
 				return sourceClient, nil
 			}
 			return destinationClient, nil
@@ -590,15 +590,16 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 	return engine
 }
 
-// Proposes the hosted store's repo moved to the holder's island (a downgrade's).
+// Proposes a device's store's repo moved to the hosted store by itself. Into a device's store only a whole move goes, which
+// proves each repo to its source, or a merge, which holds the source's cut.
 func (self *migrateWorld) propose(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
-	holderId := self.holderId
+	sourceHolderId := self.sourceHolderId
 	_, err := engine.Propose(self.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  self.migrationId,
-		Reason:       sidecar.SidecarMigrationDowngrade,
-		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted},
-		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeIsland, HolderId: &holderId}},
+		Reason:       sidecar.SidecarMigrationStoreMoved,
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeNetwork, HolderId: &sourceHolderId},
+		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeHosted}},
 		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
 	})
 	if err != nil {
@@ -675,7 +676,7 @@ func migrateWorldPaths() map[string][]byte {
 	}
 }
 
-func TestStorageMigrateMovesAHostedRepoToAnIsland(t *testing.T) {
+func TestStorageMigrateMovesADevicesRepoToTheHostedStore(t *testing.T) {
 	world := newMigrateWorld(t)
 	paths := migrateWorldPaths()
 	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
@@ -693,7 +694,7 @@ func TestStorageMigrateMovesAHostedRepoToAnIsland(t *testing.T) {
 	if 1 != len(engine.Pending()) {
 		t.Fatalf("the bar shows %d repos before the start", len(engine.Pending()))
 	}
-	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +741,7 @@ func TestStorageMigrateRecordTellsTheTimeLeftItsCopyMeasured(t *testing.T) {
 	}
 	engine = world.engine(barrier)
 	world.propose(engine)
-	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
+	if _, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
 		t.Fatalf("the kill after the inventory: %v", err)
 	}
 	// a few KiB at 1 MiB/s
@@ -788,7 +789,7 @@ func TestStorageMigrateRefusesAnUnconfirmedAct(t *testing.T) {
 	engine := world.engine(nil)
 	world.propose(engine)
 	for _, origin := range []sidecar.SidecarActOrigin{sidecar.SidecarActMcp, sidecar.SidecarActHook, sidecar.SidecarActUnconfirmed} {
-		if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
+		if _, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
 			t.Fatalf("origin %d started: %v", origin, err)
 		}
 		if _, err := engine.Pause(world.migrationId, origin); !errors.Is(err, sidecar.ErrStorageRefused) {
@@ -822,7 +823,7 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 				return nil
 			})
 			world.propose(killed)
-			if _, err := killed.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(at)) {
+			if _, err := killed.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(at)) {
 				t.Fatalf("the kill at %s: %v", at, err)
 			}
 			restarted := world.engine(nil)
@@ -1275,7 +1276,7 @@ func TestStorageMigratePausesAtTheNextBarrierAndResumes(t *testing.T) {
 		return nil
 	})
 	world.propose(engine)
-	paused, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	paused, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1317,7 +1318,7 @@ func TestStorageMigrateMismatchStopsTheRepoAndLeavesTheSource(t *testing.T) {
 		return err
 	})
 	world.propose(engine)
-	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1365,7 +1366,7 @@ func TestStorageMigrateMovesATwentyMiBFile(t *testing.T) {
 	paths["ledger/large"] = large
 	engine := world.engine(nil)
 	world.propose(engine)
-	migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -325,7 +325,7 @@ func (self *SidecarFileShares) CheckClock() {
 
 // Redeems link into outPath (GetShare).
 func (self *SidecarFileShares) Get(ctx context.Context, link *ShareLink, outPath string, progress func(byteCount int64, size int64)) error {
-	if err := self.reaches(link); err != nil {
+	if err := self.reaches(ctx, link); err != nil {
 		return err
 	}
 	return GetShare(ctx, link, outPath, self.shares.settings.ChunkByteCount, progress, self.dialOf(link))
@@ -333,20 +333,21 @@ func (self *SidecarFileShares) Get(ctx context.Context, link *ShareLink, outPath
 
 // Get into a part that is elsewhere than on the disk.
 func (self *SidecarFileShares) getPart(ctx context.Context, link *ShareLink, part *SharePart) error {
-	if err := self.reaches(link); err != nil {
+	if err := self.reaches(ctx, link); err != nil {
 		return err
 	}
 	return getSharePart(ctx, link, part, self.dialOf(link))
 }
 
-// Refuses a link of another network, which no application name reaches (§6.4), before anything is dialed or written.
-func (self *SidecarFileShares) reaches(link *ShareLink) error {
+// Refuses a link of another network, which no application name reaches (§6.4), before anything is dialed or written. A new
+// device's first socket call may be this one, so the network's label is read from api where the device holds none yet.
+func (self *SidecarFileShares) reaches(ctx context.Context, link *ShareLink) error {
 	if link == nil {
 		return ErrShareLink
 	}
-	label := self.backend.label()
-	if label == "" {
-		return &SocketCodeError{Err: ErrSocketUnavailable}
+	label, err := self.backend.readLabel(ctx)
+	if err != nil {
+		return err
 	}
 	if label != link.NetworkLabel {
 		return ErrShareOtherNetwork

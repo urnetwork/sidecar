@@ -246,16 +246,16 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 	if (request.AtRenewal || request.RenewsTier != 0) && (!request.AtRenewal || request.Tier == 0 || request.RenewsTier == request.Tier) {
 		return fmt.Errorf("%w: a change from the next renewal names a tier and the one that renews now", ErrComputeCheckoutArgs)
 	}
+	// any of the three, since a plan may still renew as one that the settings sell no more
+	if request.RenewsTier != 0 && request.RenewsTier.String() == "" {
+		return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
+	}
 	if request.Tier != 0 {
 		if request.Credits != 0 || request.AutoRenew != 0 || thresholdSet {
 			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)
 		}
 		if _, ok := computeTierProduct(settings, request.Tier); !ok {
 			return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
-		}
-		// any of the three, since a plan may still renew as one that the settings sell no more
-		if _, ok := sidecar.ParseComputeTier(request.RenewsTier.String()); !ok && request.RenewsTier != 0 {
-			return fmt.Errorf("%w: a compute tier that renews is mini, pro or ultra", ErrComputeCheckoutArgs)
 		}
 		return nil
 	}

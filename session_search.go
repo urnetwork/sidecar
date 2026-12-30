@@ -2,7 +2,8 @@
 
 // AN-18's Harness.Runs query scans held session text in the member's vault. The verified reader's
 // revision ties the run headers, bodies and result together across erasure or sync. Search reads
-// no stream, fetches no body, and returns run metadata without text.
+// no stream, fetches no body, and returns run metadata without text. A person's own search on a device of theirs first
+// takes in the text of the runs that it could not read (session_search_native.go).
 
 package sidecar
 
@@ -112,6 +113,8 @@ type sessionSearchWitness struct {
 	log      *recordReadLog
 	revision uint64
 	writers  map[Id]bool
+	// The bytes of held bodies that the search read, of SearchBodyByteCount.
+	readByteCount int
 }
 
 // A member-bound app read supplies the vault and authorization used to admit it.
@@ -287,6 +290,7 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 		len(incomplete.NotSearched) > 0 || len(incomplete.PartiallySearched) > 0 {
 		result.Incomplete = incomplete
 	}
+	snapshot.readByteCount = settings.SearchBodyByteCount - remaining
 	return result, snapshot.sessionSearchWitness, nil
 }
 
@@ -574,11 +578,15 @@ func sessionSearchTouched(calls []*RecordReadEntry) []*protocol.FileLink {
 func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files sessionSearchFileMatcher,
 	touched []*protocol.FileLink) (matched, seenText, partial bool, err error) {
 	sink := sessionSearchMatcher{ctx: ctx, searchNeedleSink: searchNewNeedleSink(query)}
-	partial = view.unheld
+	// what was erased or expired is no gap: there is nothing left that a search could find
+	partial = view.unread
 	readItems := map[Id]bool{}
 	for _, node := range view.Nodes {
 		if err := ctx.Err(); err != nil {
 			return false, false, false, err
+		}
+		if node.wordsGone() {
+			continue
 		}
 		item, held := view.itemOf(node)
 		if !held || node.Invalid != nil || item.Invalid != nil {

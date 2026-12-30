@@ -270,9 +270,6 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
-	if err := self.shareStorageThere(ctx); err != nil {
-		return nil, err
-	}
 	if request == nil || len(request.Targets) == 0 {
 		return nil, fmt.Errorf("%w: an invite with no target", ErrBridgeFileRefused)
 	}
@@ -306,6 +303,10 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	// a policy that can grant no network these hosts would refuse the activation, once another network's admin had
 	// accepted for nothing: the invite is refused before a code is made
 	if err := self.shareGrantable(acts, targets); err != nil {
+		return nil, err
+	}
+	// nor can anything be written for a share while the storage's device is away
+	if err := self.shareStorageThere(ctx); err != nil {
 		return nil, err
 	}
 	// whose word on the share the other network takes from here on (bridge_share_statement.go)

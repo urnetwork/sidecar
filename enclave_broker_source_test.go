@@ -571,15 +571,19 @@ func TestEnclaveBrokerSourceAnswersForItsMember(t *testing.T) {
 // The shipped assignment makes nothing on a device whose policy names no room: it refuses in the words of a device with no
 // source at all, gates and all, however often it is asked.
 func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
+	testStandInsOnly(t)
 	review := EnclaveLaunchReview{EnclaveId: testConfigId("closed enclave"), Provider: EnclaveProviderCathedral, Shape: "cpu-2", Role: "agents", Incarnation: 1}
 	refusal := func(provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)) string {
-		// a launcher writes what it does into the network's record, so its device is one of a network
+		// the source files what it does in the network's record, which a device has once it is enrolled
 		instance, enrollment := newTestEnrolledInstance(t)
 		settings := testSidecarSettings(newTestSidecarPlatform())
+		settings.Attest = DefaultAttestSettings()
+		settings.Attest.FetchBaseUrls = []string{}
 		settings.Enclave = DefaultEnclaveSettings()
 		settings.Enclave.Client.Provision = provision
 		device := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
-		awaitSidecarStatus(t, device, func(status SidecarStatus) bool { return status.State != SidecarStateLocked })
+		// its identity is read as it starts, and nothing is made without one
+		awaitSidecarStatus(t, device, func(SidecarStatus) bool { return device.Identity() != nil })
 		words := ""
 		for range 2 {
 			launch, err := device.EnclaveLauncher()

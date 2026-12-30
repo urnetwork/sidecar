@@ -349,11 +349,36 @@ func TestWrongClockAnAppMeasuresRetiresNoIdleAgent(t *testing.T) {
 	}
 }
 
+// A device with its identity whose agents and their upkeep run until ctx ends.
+func newTestAgentsUpkept(t *testing.T, ctx context.Context) (*Sidecar, *AgentsClient) {
+	t.Helper()
+	core, _, _ := newIdentityTestSidecar(t)
+	core.ctx = ctx
+	// the components stand before the identity comes, as at a start
+	identity := core.identity
+	core.identity = nil
+	core.compute.Store(newSidecarComputeComponents(core, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations),
+		func(registration *sidecarComputeRegistration) bool {
+			return registration.name != agentsComponentName && registration.name != agentsUpkeepComponentName
+		})))
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		core.identity = identity
+	}()
+	core.passes.Set(sidecarPass{wakeCount: 1})
+	client, err := core.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return core, client
+}
+
 // A Sidecar runs its agents' retirement for its lifetime, and has it check once its network's authority is installed.
 func TestSidecarRetiresItsEndedAgents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
 	defer cancel()
-	_, running := newTestUpkeptAgents(t, ctx)
+	_, running := newTestAgentsUpkept(t, ctx)
 	for range 3 {
 		// the second wake has room only once the loop took the first
 		select {
@@ -364,7 +389,7 @@ func TestSidecarRetiresItsEndedAgents(t *testing.T) {
 	}
 	ended, end := context.WithCancel(context.Background())
 	end()
-	core, client := newTestUpkeptAgents(t, ended)
+	core, client := newTestAgentsUpkept(t, ended)
 	defer core.InstallAuthority(newTestActAuthority())()
 	select {
 	case <-client.retireWake:

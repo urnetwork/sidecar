@@ -21,10 +21,8 @@ import (
 // A network whose storage was at the world's holder, and a device of its Owner's that keeps a full copy of it. The copy ends
 // at copiedThrough, and the device itself read the log through readThrough.
 type storageTakeTestCopy struct {
-	t     *testing.T
-	world *storageJoinTestWorld
-	// when the network's log begins, by which another log of the same network begins alike
-	startMs       int64
+	t             *testing.T
+	world         *storageJoinTestWorld
 	keeper        testConfigDevice
 	device        *storageJoinTestDevice
 	copiedThrough uint64
@@ -40,36 +38,74 @@ func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCo
 // The same on a device whose person has role by now.
 func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.MemberRole) *storageTakeTestCopy {
 	t.Helper()
-	// of the last minutes: the stores here take statements by the clock, and none that expires more than 7 days on
-	startMs := time.Now().Add(-10 * time.Minute).UnixMilli()
-	world := newStorageJoinTestWorldOf(t, newStorageJoinTestNetAt(t, "joined network", "designating device", startMs))
+	world := newStorageJoinTestWorld(t)
 	log := world.net
 	memberId := log.ownerMemberId
 	if role != bridge.MemberRole_MEMBER_ROLE_OWNER {
 		memberId = testConfigId("a person who keeps a copy")
 		log.admitMember(log.owner, memberId, role)
 	}
-	take := &storageTakeTestCopy{t: t, world: world, startMs: startMs, keeper: log.device("keeper of a copy", memberId)}
-	log.admitDevice(log.owner, take.keeper, 0)
-	take.copiedThrough = uint64(len(log.entries))
+	keeper := log.device("keeper of a copy", memberId)
+	log.admitDevice(log.owner, keeper, 0)
+	copiedThrough := uint64(len(log.entries))
 	if readsPastCopy {
 		log.admitDevice(log.owner, log.device("a device after the copy", log.ownerMemberId), 0)
 	}
-	take.readThrough = uint64(len(log.entries))
 	world.store.publish(log)
+	return newStorageTakeTestCopyOf(t, world, keeper, copiedThrough)
+}
+
+// Two devices of the Owner's, each with a copy of the same storage, that reach each other.
+func newStorageTakeTestCopies(t *testing.T) []*storageTakeTestCopy {
+	t.Helper()
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	keepers := []testConfigDevice{log.device("keeper of a copy", log.ownerMemberId), log.device("keeper of another copy", log.ownerMemberId)}
+	for _, keeper := range keepers {
+		log.admitDevice(log.owner, keeper, 0)
+	}
+	world.store.publish(log)
+	takes := []*storageTakeTestCopy{}
+	for _, keeper := range keepers {
+		take := newStorageTakeTestCopyOf(t, world, keeper, uint64(len(log.entries)))
+		take.designate(keepers[0].sidecarId, keepers[1].sidecarId)
+		takes = append(takes, take)
+	}
+	for i, take := range takes {
+		take.reaches(takes[1-i])
+	}
+	return takes
+}
+
+// What this copy's device asks is answered by other's, the only one that it reaches.
+func (self *storageTakeTestCopy) reaches(other *storageTakeTestCopy) {
+	self.device.sidecar.storageCopies().ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+		if sidecarId != other.keeper.sidecarId {
+			return nil, errors.New("away")
+		}
+		return other.device.sidecar.answerStorageCopy(ctx, self.keeper.sidecarId, ask)
+	}
+}
+
+// A device whose log reads as far as the world's does now, and its copy, which ends at copiedThrough.
+func newStorageTakeTestCopyOf(t *testing.T, world *storageJoinTestWorld, keeper testConfigDevice, copiedThrough uint64) *storageTakeTestCopy {
+	t.Helper()
+	log := world.net
+	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, copiedThrough: copiedThrough, readThrough: uint64(len(log.entries))}
 	take.device = newStorageJoinTestDevice(t, log.networkId, take.keeper)
-	// as an enrolled device's does, its identity names its network, whose log the copy holds
-	identity := take.device.sidecar.currentIdentity()
-	identity.NetworkId = log.networkId
-	take.device.sidecar.setIdentity(nil, identity)
+	// what the net signs is of its own time
+	take.device.sidecar.clock = &storageTakeTestClock{ahead: time.UnixMilli(log.timeMs).Add(time.Minute).Sub(time.Now())}
 	take.device.ownIsland(log)
 	take.device.holders.serve(world.holder.sidecarId, world.store)
 	take.device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
 	if status := take.device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
 		t.Fatalf("the copy's device does not use the network's storage: %+v", status)
 	}
-	take.device.reads(log, take.readThrough)
+	// the clients of the storage that it joined follow its log, as the ones before did
+	take.device.ownIsland(log)
 	sidecar := take.device.sidecar
+	// what comes into the network's log later is not read here, unlike in the net's own log, which goes on
+	sidecar.ConfigFollower().Client().configLog.Store(take.read())
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{newTestStorageComponent(t, sidecar, false)}}
 
 	directory := sha256.Sum256([]byte("the copy's directory"))
@@ -98,31 +134,28 @@ func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.Memb
 	return take
 }
 
-// The device's clients stand on the store in use and read log through position through, with all of its tail, and what they
-// verified is the authority: a device that takes a store into use retires the island's (prepareStorageJoinFollower), and
-// the new follower installs its own (installJoinedAuthority).
-func (self *storageJoinTestDevice) reads(log *testConfigNet, through uint64) {
+// The clock of a device in a network whose time is not the test's.
+type storageTakeTestClock struct {
+	RealClock
+	ahead time.Duration
+}
+
+func (self *storageTakeTestClock) Now() time.Time { return self.RealClock.Now().Add(self.ahead) }
+
+// The network's log as this copy's device read it.
+func (self *storageTakeTestCopy) read() *ConfigLog {
 	self.t.Helper()
-	read, err := NewConfigLog(testConfigLogSettings(), log.signedGenesis)
+	net := self.world.net
+	log, err := NewConfigLog(testConfigLogSettings(), net.signedGenesis)
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	for i, entry := range log.entries[:through] {
-		if verdict, err := read.Apply(entry, log.source); err != nil || !verdict.Accepted() {
-			self.t.Fatalf("entry %d: %v, %v", i+1, verdict.Refusal, err)
+	for _, entry := range net.entries[:self.readThrough] {
+		if _, err := log.Apply(entry, net.source); err != nil {
+			self.t.Fatal(err)
 		}
 	}
-	settings := DefaultConfigClientSettings()
-	settings.RetainFullTail = true
-	follower := self.sidecar.ConfigFollower()
-	client := &ConfigClient{settings: settings, cancel: follower.cancel, position: NewMonitorValue(through)}
-	client.configLog.Store(read)
-	func() {
-		follower.stateLock.Lock()
-		defer follower.stateLock.Unlock()
-		follower.client, follower.storeState = client, read.State()
-	}()
-	self.sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: read.State()})
+	return log
 }
 
 // The holder's store as it was when it was copied: its log alone.
@@ -141,9 +174,9 @@ func (self *storageTakeTestCopy) source() *storageCopyTestSource {
 }
 
 // The services of a designation are sealed under the config key, which this device's fixture has not: what they open to is said here.
-// The first read of the network's record forgets what they opened to for another network, so it comes before.
 func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 	self.t.Helper()
+	// the first read of what is kept of copies forgets who is named
 	self.record()
 	state, err := self.device.sidecar.verifiedConfigState()
 	if err != nil {
@@ -159,17 +192,17 @@ func (self *storageTakeTestCopy) designate(sidecarIds ...Id) {
 // Nothing listens at the holder, and it answered nothing for that long.
 func (self *storageTakeTestCopy) holderIsSilent(silent time.Duration) {
 	self.t.Helper()
-	holders := self.device.holders
-	holders.stateLock.Lock()
-	if listener := holders.listeners[self.world.holder.sidecarId]; listener != nil {
-		listener.Close()
-		delete(holders.listeners, self.world.holder.sidecarId)
-	}
-	holders.stateLock.Unlock()
+	self.device.holders.switchOff(self.world.holder.sidecarId)
 	remote := self.device.sidecar.storageRemoteInUse()
 	if remote == nil {
 		self.t.Fatal("no remote store is in use")
 	}
+	// an answer to what it was still asked would be its last word
+	awaitTestState(self.t, "nothing more is asked of the holder", func() bool {
+		remote.stateLock.Lock()
+		defer remote.stateLock.Unlock()
+		return !remote.report.reading
+	})
 	remote.stateLock.Lock()
 	defer remote.stateLock.Unlock()
 	remote.answered, remote.offlineSince = false, remote.clock.Now().Add(-silent)
@@ -189,7 +222,7 @@ func (self *storageTakeTestCopy) statements(signer testConfigDevice) [][]byte {
 func (self *storageTakeTestCopy) ask() *storageTakeAsk {
 	return &storageTakeAsk{
 		TakeOverId: NewId(), HolderId: self.world.holder.sidecarId, GenesisSha256: storageJoinTestGenesis(self.world.net),
-		ContentSha256: bytes.Clone(self.answer.ContentSha256), Statements: self.statements(self.world.net.owner),
+		ContentSha256: bytes.Clone(self.answer.ContentSha256), Statements: self.statements(self.world.net.owner), HolderEnded: true,
 	}
 }
 
@@ -230,7 +263,7 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 	asker := log.owner.sidecarId
 	refused := func(what string, askerId Id, ask *storageTakeAsk, want error) {
 		t.Helper()
-		if err := sidecar.takeStorageOver(t.Context(), askerId, ask); !errors.Is(err, want) {
+		if err := sidecar.takeStorageOver(t.Context(), askerId, ask); !errors.Is(err, want) || want == nil && err != nil {
 			t.Errorf("%s: %v, want %v", what, err, want)
 		}
 		if take.record().Take != nil {
@@ -252,16 +285,22 @@ func TestACopyTakesOverOnlyByAnOwnersYesToWhatItHolds(t *testing.T) {
 		ask.Statements = append(ask.Statements, log.sign(log.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: asker.Bytes()}))
 	}), errStorageTakeUnsigned)
 	refused("no signature", asker, changed(func(ask *storageTakeAsk) { ask.Statements = nil }), ErrStorageChoice)
+	// while the holder is signed in the copy's device only says whether it could
+	signedIn := func(ask *storageTakeAsk) { ask.HolderEnded = false }
 
 	take.designate()
 	refused("a copy that nobody named", asker, take.ask(), errStorageCopyNone)
 	take.designate(take.keeper.sidecarId)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime - time.Minute)
-	refused("a holder silent for less", asker, take.ask(), errStorageHolderStands)
+	refused("a holder silent for less", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
 	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
-	refused("a holder that is back", asker, take.ask(), errStorageHolderStands)
+	refused("a holder that is back", asker, changed(signedIn), errStorageHolderStands)
 	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
+	take.device.holders.serve(take.world.holder.sidecarId, take.world.store)
+	refused("a holder that answers though its sign-in ended", asker, take.ask(), errStorageHolderEnds)
+	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
+	refused("a copy that could", asker, changed(signedIn), nil)
 
 	ask := take.ask()
 	for range 2 {
@@ -349,7 +388,9 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 }
 
 // A store that was a full copy opens with its re-seed gate on while the devices may still bring what the copy lacked, so none of
-// its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime.
+// its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime. The
+// store is raw with no end from before the gate goes on until just before it goes off, and the gate stays on where that can't
+// be written.
 func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 	take := newStorageTakeTestCopy(t, true)
 	sidecar, ask := take.device.sidecar, take.ask()
@@ -382,28 +423,91 @@ func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 	if takeOverAt(directory) != ask.TakeOverId || takeOverAt(other[:]) != (Id{}) || takeOverAt(nil) != (Id{}) {
 		t.Fatalf("the gate is for %s, %s and %s", takeOverAt(directory), takeOverAt(other[:]), takeOverAt(nil))
 	}
-	for range 2 {
+	rawPath, err := storageControlPath(storageRawName, DefaultStorageBackendSettings().Format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(takeOverId Id) *StorageService {
+		t.Helper()
 		held, err := sidecar.storageComponent().keeper().OpenHeld(t.Context(), &StorageHeldArgs{
 			NetworkId: take.world.net.networkId, GenesisSha256: directory, Settings: sidecar.storageSettings(), Network: true,
-			TakeOverId: takeOverAt(directory), Host: storageHeldHost{sidecar: sidecar},
+			TakeOverId: takeOverId, Host: storageHeldHost{sidecar: sidecar},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		service := held.(*StorageService)
+		return held.(*StorageService)
+	}
+	// whether the store is raw with no end
+	going := func(service *StorageService) bool {
+		t.Helper()
+		until, err := service.Backend().RawUntil(t.Context())
+		if err != nil || until.IsZero() {
+			t.Fatalf("the store is raw until %s, %v", until, err)
+		}
+		return until.UnixMilli() == storageRawGoing
+	}
+	set := func(service *StorageService, takeOverId Id) {
+		t.Helper()
+		if err := service.setTakeOver(t.Context(), takeOverId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := range 2 {
+		service := open(takeOverAt(directory))
+		if !going(service) {
+			t.Error("what the devices bring would be judged by its date")
+		}
 		if !service.gates.Reseed() || !slices.Equal(service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
 			t.Errorf("the store opened with its gate on for %v", service.gates.InboundMigrations())
 		}
 		// the keeper holds the same one on, and ends it once
-		service.setTakeOver(ask.TakeOverId)
-		service.setTakeOver(Id{})
-		service.setTakeOver(Id{})
-		if service.gates.Reseed() {
-			t.Error("the gate is on after its end")
+		set(service, ask.TakeOverId)
+		if round == 0 {
+			storageFs, err := sidecar.storageComponent().storesFs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := storageFs.OpenStorageRoot(StorageStoreDirectoryName(take.world.net.networkId, directory))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			// a directory in the mark's place lets nothing be written there
+			if err := errors.Join(root.Remove(rawPath), root.MakeDirectory(rawPath)); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.setTakeOver(t.Context(), Id{}); err == nil || !service.gates.Reseed() {
+				t.Fatalf("the gate went off before the mark had its end: %v", err)
+			}
+			if err := root.RemoveDirectory(rawPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(service, Id{})
+		set(service, Id{})
+		if service.gates.Reseed() || going(service) {
+			t.Error("the gate is on after its end, or the store raw")
 		}
 		if err := service.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// it was off when the time to bring the rest ended: the keeper's first look gives the mark its end
+	service := open(ask.TakeOverId)
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service = open(Id{})
+	if service.gates.Reseed() || !going(service) {
+		t.Error("a store that opens late")
+	}
+	set(service, Id{})
+	if going(service) {
+		t.Error("the store stays raw for good")
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
 	}
 	opened := func(before time.Duration) {
 		t.Helper()
@@ -551,6 +655,9 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: "something else"}, allowed: false},
 		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought}, allowed: false},
 		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: []byte{1}}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, HeldRepoIds: []byte{1}}, allowed: false},
+		{who: "a member's", askerId: member.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskSigned, TakeOverId: &takeOverId, LowerRepoIds: repoId.Bytes()}, allowed: false},
+		{who: "an Owner's", askerId: log.owner.sidecarId, ask: &storageCopyAsk{Ask: storageCopyAskSigned, LowerRepoIds: repoId.Bytes()}, allowed: false},
 	} {
 		if _, err := sidecar.answerStorageCopy(t.Context(), c.askerId, c.ask); (err == nil) != c.allowed {
 			t.Errorf("%s device asked %q: %v", c.who, c.ask.Ask, err)
@@ -563,8 +670,21 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 		}
 	}
 
+	// a device that couldn't bring all it holds hasn't brought its part, and an Owner's device hears of which repos it holds more
+	lowerId, heldId := NewId(), NewId()
+	if _, err := sidecar.answerStorageCopy(t.Context(), member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, HeldRepoIds: heldId.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	if kept := take.record().Take; len(kept.BroughtIds) != 0 || !slices.Contains(sidecar.storageTakeAwaited(log.log.State(), kept), member.sidecarId) {
+		t.Errorf("a device that holds more has brought its part: %+v", kept)
+	}
+	for askerId, sees := range map[Id][]byte{log.owner.sidecarId: heldId.Bytes(), member.sidecarId: nil} {
+		if answer, err := sidecar.answerStorageCopy(t.Context(), askerId, &storageCopyAsk{Ask: storageCopyAskPart}); err != nil || !bytes.Equal(answer.HeldRepoIds, sees) {
+			t.Errorf("%s hears of what a device holds: %+v, %v", askerId, answer, err)
+		}
+	}
+
 	// each device but the lost one brings its part once
-	lowerId := NewId()
 	for range 2 {
 		if _, err := sidecar.answerStorageCopy(t.Context(), member.sidecarId, &storageCopyAsk{Ask: storageCopyAskBrought, TakeOverId: &takeOverId, LowerRepoIds: lowerId.Bytes()}); err != nil {
 			t.Fatal(err)
@@ -574,14 +694,26 @@ func TestWhoAsksAFullCopy(t *testing.T) {
 	if !slices.Equal(kept.BroughtIds, []Id{member.sidecarId}) || !bytes.Equal(kept.LowerRepoIds, joinRepoIds(repoId.Bytes(), lowerId.Bytes())) {
 		t.Errorf("what was brought: %+v", kept)
 	}
+	if len(kept.Held) != 0 {
+		t.Errorf("a device that brought the rest still holds more: %+v", kept.Held)
+	}
 	awaited := sidecar.storageTakeAwaited(log.log.State(), kept)
 	if slices.Contains(awaited, take.world.holder.sidecarId) || slices.Contains(awaited, member.sidecarId) || !slices.Contains(awaited, log.owner.sidecarId) {
 		t.Errorf("still awaited: %v", awaited)
 	}
+
+	// what an Owner's device signed waits no longer
+	if _, err := sidecar.answerStorageCopy(t.Context(), log.owner.sidecarId, &storageCopyAsk{Ask: storageCopyAskSigned, TakeOverId: &takeOverId, LowerRepoIds: repoId.Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	if kept := take.record().Take; !bytes.Equal(kept.LowerRepoIds, lowerId.Bytes()) {
+		t.Errorf("what is still to be signed: %x", kept.LowerRepoIds)
+	}
 }
 
-// The person's device keeps the yes until the copy's device took it: silence is asked again, and a refusal ends it and is the answer.
-func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
+// A network whose storage was at the world's holder, the device of its Owner's that gives the yes, and another that keeps a copy.
+func newStorageTakeTestPerson(t *testing.T) *storageTakeTestCopy {
+	t.Helper()
 	world := newStorageJoinTestWorld(t)
 	log := world.net
 	keeper := log.device("keeper of a copy", log.ownerMemberId)
@@ -594,15 +726,123 @@ func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
 	if status := device.pass(); status.Joined == nil {
 		t.Fatalf("the person's device does not use the network's storage: %+v", status)
 	}
-	device.reads(log, uint64(len(log.entries)))
-	sidecar := device.sidecar
+	// its clients follow the log of the storage that it joined
+	device.ownIsland(log)
+	return &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
+}
+
+// The copy's device looks first, then our servers end the lost holder's sign-in and take that device as the one that goes on, and
+// only then the yes goes to it. Whatever is refused before the last of them leaves nothing begun, and an answer of our servers
+// that got lost is asked for again.
+func TestAYesToACopySignsTheLostHolderOutOnceTheCopyCouldGoOn(t *testing.T) {
+	take := newStorageTakeTestPerson(t)
+	sidecar, holderId, keeperId, firstId := take.device.sidecar, take.world.holder.sidecarId, take.keeper.sidecarId, NewId()
+	take.holderIsSilent(sidecar.storageCopies().settings.SilentTime)
+	copies, state, content := sidecar.storageCopies(), take.world.net.log.State(), sha256.Sum256([]byte("what the copy holds"))
+	said := func(refusal *StorageRefusalError) *storageCopyAnswer {
+		return &storageCopyAnswer{RefusalCode: refusal.Code, RefusalMessage: refusal.Message}
+	}
+	for _, one := range []struct {
+		name string
+		// the copy's device before the sign-out, nil for one that could go on, and what our servers say
+		ready    *storageCopyAnswer
+		readyErr error
+		endErr   error
+		want     error
+		happened []string
+		// how the yes stands afterwards, "" for none
+		stage string
+	}{
+		{name: "the copy's device heard the holder a minute ago", ready: said(errStorageHolderStands), want: errStorageHolderStands, happened: []string{"looked"}},
+		{name: "the copy's log ends too early", ready: said(errStorageTakeShort), want: errStorageTakeShort, happened: []string{"looked"}},
+		{name: "the copy's device is away", readyErr: errors.New("away"), want: errStorageTakeSilent, happened: []string{"looked"}},
+		{name: "our servers refuse", endErr: errEnclaveClientStands, want: errStorageHolderSignedIn, happened: []string{"looked", "signed out"}},
+		{name: "another copy's device was first", endErr: &storageSuccessorError{SuccessorId: firstId}, want: errStorageTakenAlready, happened: []string{"looked", "signed out"}},
+		{name: "our servers' answer is lost", endErr: errors.New("lost"), happened: []string{"looked", "signed out"}, stage: storageDriveEnds},
+		{name: "a copy that goes on", happened: []string{"looked", "signed out", "asked"}, stage: storageDriveAsked},
+	} {
+		if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error { record.Drive = nil; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		happened, endErr := []string{}, one.endErr
+		copies.endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
+			if !slices.Equal(signInIds, []Id{holderId}) || succession == nil || succession.HolderId != holderId || succession.SuccessorId != keeperId {
+				t.Errorf("%s: signed out %v with %+v", one.name, signInIds, succession)
+			}
+			if drive := take.record().Drive; drive == nil || drive.Stage != storageDriveEnds || drive.Ask.HolderEnded {
+				t.Errorf("%s: our servers are asked and the yes is not kept: %+v", one.name, drive)
+			}
+			happened = append(happened, "signed out")
+			return endErr
+		}
+		copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+			if sidecarId != keeperId || ask.Ask != storageCopyAskTakeOver {
+				t.Errorf("%s: %s was asked %+v", one.name, sidecarId, ask)
+			}
+			if ask.TakeOver.HolderEnded {
+				happened = append(happened, "asked")
+				return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverSwitched: true}, nil
+			}
+			happened = append(happened, "looked")
+			if one.ready != nil || one.readyErr != nil {
+				return one.ready, one.readyErr
+			}
+			return &storageCopyAnswer{TakeOverId: &ask.TakeOver.TakeOverId, TakeOverReady: true}, nil
+		}
+		ask := take.askOver(content[:])
+		ask.HolderEnded = false
+		err := sidecar.beginStorageTake(t.Context(), state, keeperId, ask, nil)
+		refusal := (*StorageRefusalError)(nil)
+		if one.want == nil && err != nil || one.want != nil && (!errors.As(err, &refusal) ||
+			!errors.Is(err, one.want) && refusal.Message != one.want.(*StorageRefusalError).Message) {
+			t.Errorf("%s: %v, want %v", one.name, err, one.want)
+		}
+		drive := take.record().Drive
+		if !slices.Equal(happened, one.happened) || (drive == nil) != (one.stage == "") || drive != nil && drive.Stage != one.stage {
+			t.Fatalf("%s: %v, kept %+v", one.name, happened, drive)
+		}
+		if one.stage != storageDriveEnds {
+			continue
+		}
+		endErr = nil
+		if _, err := sidecar.stepStorageDrive(t.Context(), drive); err != nil {
+			t.Fatal(err)
+		}
+		if drive := take.record().Drive; drive == nil || drive.Stage != storageDriveAsked || !drive.Ask.HolderEnded || len(drive.EndIds)+len(drive.Ends) != 0 {
+			t.Errorf("%s, and comes later: %+v", one.name, drive)
+		}
+	}
+	// a holder that answers before our servers did was never signed out
+	take.device.holders.serve(holderId, take.world.store)
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Drive.Stage, record.Drive.EndIds = storageDriveEnds, []Id{holderId}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	copies.endSignIns = func(context.Context, []Id, *storageSuccession) error {
+		t.Error("a holder that is back was signed out")
+		return nil
+	}
+	if _, err := sidecar.stepStorageDrive(t.Context(), take.record().Drive); err != nil || take.record().Drive != nil {
+		t.Errorf("a holder that is back: %+v, %v", take.record().Drive, err)
+	}
+}
+
+// The person's device keeps the yes until the copy's device took it: silence is asked again, and a refusal ends it and is the answer.
+func TestAYesIsHeldUntilTheCopysDeviceTookIt(t *testing.T) {
+	take := newStorageTakeTestPerson(t)
+	sidecar, log, keeper := take.device.sidecar, take.world.net, take.keeper
 	copies, content := sidecar.storageCopies(), sha256.Sum256([]byte("what the copy holds"))
-	take := &storageTakeTestCopy{t: t, world: world, keeper: keeper, device: device}
 	answer := &storageCopyAnswer{
 		State: StorageCopyCurrent, Keeps: true, CurrentAtMs: 1, ReposNamed: true, GenesisSha256: storageJoinTestGenesis(log), ContentSha256: content[:],
 	}
 	said, saidErr, asked := answer, error(nil), []string{}
 	copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+		if ask.Ask == storageCopyAskPart {
+			// whether the storage went on elsewhere
+			return &storageCopyAnswer{}, nil
+		}
 		if sidecarId != keeper.sidecarId {
 			t.Errorf("asked %s", sidecarId)
 		}
@@ -671,15 +911,19 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 		wantId *Id
 	}{
 		{name: "nothing", record: &storageCopiesRecord{}, want: "", wantId: nil},
+		{name: "our servers are to answer", record: &storageCopiesRecord{Drive: drive(storageDriveEnds)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "asked here", record: &storageCopiesRecord{Drive: drive(storageDriveAsked)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "the lost device goes", record: &storageCopiesRecord{Drive: drive(storageDriveRemove)}, want: StorageTakeOverRunning, wantId: &copyId},
 		{name: "the lost device's removal needs a key", record: &storageCopiesRecord{Drive: drive(storageDriveWaits)}, want: StorageTakeOverWaits, wantId: &copyId},
 		{name: "in use", record: &storageCopiesRecord{Drive: drive(storageDriveSign)}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "in use for long, with something still to sign", record: &storageCopiesRecord{Drive: &storageTakeDrive{CopyId: copyId, Stage: storageDriveSign, NextMs: 1}}, want: "", wantId: nil},
 		{name: "this device's copy", record: &storageCopiesRecord{Take: take(storageTakeLog, now)}, want: StorageTakeOverRunning, wantId: &thisId},
 		{name: "a refused one", record: &storageCopiesRecord{Take: take(storageTakeRefused, now)}, want: "", wantId: nil},
 		{name: "open today", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-time.Hour))}, want: StorageTakeOverDone, wantId: &thisId},
 		{name: "open long ago", record: &storageCopiesRecord{Take: take(storageTakeOpen, now.Add(-48*time.Hour))}, want: "", wantId: nil},
 		{name: "another device went over", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId}}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "one that couldn't bring all today", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId, TryCount: 3, AtMs: now.Add(-time.Hour).UnixMilli()}}, want: StorageTakeOverDone, wantId: &copyId},
+		{name: "one that couldn't bring all long ago", record: &storageCopiesRecord{Part: &storageTakePart{HolderId: copyId, TryCount: 3, AtMs: now.Add(-48 * time.Hour).UnixMilli()}}, want: "", wantId: nil},
 	} {
 		page := &StorageCopies{}
 		c.record.fillTakeOver(page, now, thisId)
@@ -694,12 +938,11 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 	}
 }
 
-// The questions that have a lost device removed say what that does to its app. Another member's lost holder is suspended alone,
-// so its app stays signed in.
+// The questions that have a lost device removed say what that does to its app, whoever's device it is.
 func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 	world, api, state := newSignOutTestWorld(t)
 	api.say(false, true, true)
-	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutEnds {
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.otherId); signOut != DeviceSignOutEnds {
 		t.Errorf("the member's own lost holder: %q", signOut)
 	}
 	moves := &StorageMoves{sidecar: world.sidecar}
@@ -719,7 +962,116 @@ func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
 	}
 	otherMemberId := NewId()
 	state.sidecars[world.otherId].MemberId = otherMemberId.Bytes()
-	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutNone {
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.otherId); signOut != DeviceSignOutEnds {
 		t.Errorf("another member's lost holder: %q", signOut)
+	}
+}
+
+// All that a copy brought came in raw, and it is a store only with a mark that has no end while the devices bring the rest,
+// wherever the taking over was cut off and went on later: the first night of the storage would delete the contents that no
+// pidx/ entry seems to be older than, and a segment that a device sent days ago.
+func TestACopyIsAStoreOnlyWithItsRawMark(t *testing.T) {
+	rawPath, err := storageControlPath(storageRawName, DefaultStorageBackendSettings().Format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []struct {
+		name string
+		// what the attempt before left behind
+		leaves func(take *storageTakeTestCopy, own *storageCopyOwn, copied *storageCopy) error
+	}{
+		{name: "before the mark", leaves: func(*storageTakeTestCopy, *storageCopyOwn, *storageCopy) error { return nil }},
+		{name: "after the mark", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return copied.backend.MarkRaw(t.Context(), false)
+		}},
+		{name: "once it was a copy no more", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return errors.Join(copied.backend.MarkRaw(t.Context(), false), copied.clear(t.Context()))
+		}},
+		{name: "and objects came in again", leaves: func(_ *storageTakeTestCopy, _ *storageCopyOwn, copied *storageCopy) error {
+			return errors.Join(copied.backend.MarkRaw(t.Context(), false), copied.backend.MarkRaw(t.Context(), true))
+		}},
+		{name: "as the mark couldn't be written", leaves: nil},
+		{name: "once it was a store", leaves: func(take *storageTakeTestCopy, own *storageCopyOwn, copied *storageCopy) error {
+			sidecar := take.device.sidecar
+			return errors.Join(copied.Close(), sidecar.placeStorageCopy(t.Context(), take.record().Take), sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+				record.Own, record.Take.Placed = own, false
+				return nil
+			}))
+		}},
+	} {
+		t.Run(cut.name, func(t *testing.T) {
+			take := newStorageTakeTestCopy(t, true)
+			sidecar := take.device.sidecar
+			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, take.ask()); err != nil {
+				t.Fatal(err)
+			}
+			if err := sidecar.extendStorageCopy(t.Context(), take.record().Take); err != nil {
+				t.Fatal(err)
+			}
+			own := take.record().Own
+			// until when the store at the copy's directory is raw, and whether this device has it as a store of its own
+			looks := func() (time.Time, bool) {
+				t.Helper()
+				copied, err := sidecar.openOwnStorageCopy(t.Context(), own)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer copied.Close()
+				until, err := copied.backend.RawUntil(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				stored, err := sidecar.storageStateRecord()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return until, slices.ContainsFunc(stored.StoresOwn, func(store storageStateOwnStore) bool { return bytes.Equal(store.Directory, own.Directory) })
+			}
+			if until, store := looks(); until.UnixMilli() != storageRawGoing || store {
+				t.Fatalf("while it is a copy: raw until %s, a store %t", until, store)
+			}
+			if cut.leaves != nil {
+				copied, err := sidecar.openOwnStorageCopy(t.Context(), own)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cut.leaves(take, own, copied); err != nil {
+					t.Fatal(err)
+				}
+				copied.Close()
+			} else {
+				storageFs, err := sidecar.storageComponent().storesFs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				root, err := storageFs.OpenStorageRoot(StorageStoreDirectoryName(take.world.net.networkId, own.Directory))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				// a directory in the mark's place lets nothing be written there
+				if err := errors.Join(root.Remove(rawPath), root.MakeDirectory(rawPath)); err != nil {
+					t.Fatal(err)
+				}
+				if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err == nil {
+					t.Fatal("a copy without its mark is a store")
+				}
+				if record := take.record(); record.Own == nil || record.Take.Placed {
+					t.Fatalf("it takes the holder's place: %+v", record)
+				}
+				if err := root.RemoveDirectory(rawPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if until, store := looks(); store && until.UnixMilli() != storageRawGoing {
+				t.Fatalf("cut off, it is a store that is raw until %s", until)
+			}
+			if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err != nil {
+				t.Fatal(err)
+			}
+			if until, store := looks(); !store || until.UnixMilli() != storageRawGoing {
+				t.Errorf("in the holder's place: raw until %s, a store %t", until, store)
+			}
+		})
 	}
 }

@@ -9,6 +9,7 @@
 //	         let in, or whose own signer is gone before it said so
 //	another  who let a device in, or cosigned it, hands in what they signed, and only once this device's own verified log
 //	         shows the other let in by it. A proposal that the network's threshold never reached is never handed in
+//	enclave  who let their own agents' enclave in hands that in as well, which api takes for their program pages alone
 //	parked   who removed a device as compromised, or cosigned that, hands it in with what the log parked by it. The removal's
 //	         own post named them already (cascadeWith), but api takes that only from a device that it counts, and a proposal
 //	         names nobody before the network agreed. Who took a device out of a park hands that in too
@@ -146,8 +147,13 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 			return false
 		}
 		admission, err := configSidecarAdmission(admit)
-		if err != nil || admission.tagged || admission.ephemeral || admission.sidecarId == sidecarId {
+		if err != nil || admission.ephemeral || admission.sidecarId == sidecarId {
 			return false
+		}
+		if admission.tagged {
+			if enclave := letInAgentsEnclave(admission, admit); enclave == nil || !bytes.Equal(row.GetMemberId(), enclave.MemberId.Bytes()) {
+				return false
+			}
 		}
 		id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admitBytes)
 		admitted := state.SidecarRow(admission.sidecarId)

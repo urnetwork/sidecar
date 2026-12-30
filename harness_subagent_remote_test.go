@@ -51,9 +51,10 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		cards.consented[id] = true
 	}
 	core := testRemoteHarnessControllerOn(t, devices.net)
-	// a run on a Sidecar's network starts with the person's standing instructions, which the models component reads
-	testAddComputeEntries(core, newSidecarComputeComponents(core, []*sidecarComputeRegistration{
-		testHarnessModelsRegistration(t, caller, devices.net.member)}).entries...)
+	// the agent here that stands for the subagent reads the person's instructions as it starts
+	compute := core.compute.Load().(*sidecarComputeComponents)
+	compute.entries = append(compute.entries, newSidecarComputeComponents(core,
+		[]*sidecarComputeRegistration{testHarnessModelsRegistration(t, caller, devices.net.member)}).entries...)
 	engine := NewAclEngine(caller, nil, nil, nil)
 	engine.installed.Store(&aclEngineInstall{state: testConsentReplayAcl(t, devices.net.log.State()), local: &AclLocalPolicy{}})
 	core.ConfigFollower().aclEngine = engine
@@ -188,6 +189,8 @@ func (self *testRemoteSubagents) agentBudget() *ComputeBudget {
 // From the question to the answer: nothing leaves while the person decides, and the same call asks for the same action.
 func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	world := newTestRemoteSubagents(t)
+	// the connected harness calls a daemon, which has no member replica
+	requireTestDaemonMemberScope(t, world.core, world.devices.net.member)
 	before := world.budgets.ledger.Room(world.agentBudget())
 	approvalId := NewId()
 	world.refusal = &ApprovalPendingError{ApprovalId: approvalId}
@@ -453,7 +456,8 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			return nil
 		}},
 	} {
-		func() {
+		t.Log(c.reason)
+		{
 			world := newTestRemoteSubagents(t)
 			before := world.budgets.ledger.Room(world.agentBudget())
 			world.right.router.script(&harnessScriptedCall{events: harnessTextCall("never read").events, release: make(chan struct{})})
@@ -476,7 +480,7 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 				defer world.right.harness.stateLock.Unlock()
 				return len(world.right.harness.agents) == 0
 			})
-		}()
+		}
 	}
 }
 

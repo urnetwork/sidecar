@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Another program's use of a person's own provider key through this computer's gateway (DESIGN-THIRD-PASS §56.10; D-OWN-9,
 // owner decision 1136): one switch for each key, program and computer, off until the person turns it on.
@@ -127,6 +127,9 @@ func (self *GatewayGrantStore) keyHarnesses(entry *ProviderKeyEntry) (map[string
 
 // This computer's grants say what its programs may spend from.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	providerKeyLocalHarnesses = func(local *Sidecar, entry *ProviderKeyEntry) (map[string]bool, error) {
 		store, err := local.GatewayGrants()
 		if err != nil {

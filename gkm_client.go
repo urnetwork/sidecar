@@ -118,6 +118,14 @@ type GkmLogForgetter interface {
 	ForgetRepoIn(ctx context.Context, repoId Id, genesisSha256 []byte) error
 }
 
+// A key client that gives a sealed body its generation on a device that writes no head of the repo (gkm_access.go).
+// gkmStatementKey and gkmRulesKey ask a client without it for EnsureWritable, which refuses each such device, so every
+// client that stands before a GkmGroupClient names this interface in a var _ line.
+type GkmStatementSealer interface {
+	EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error)
+	EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
+}
+
 // What a sidecar holds until a real client exists: every call refuses with ErrGkmUnavailable, and a new state
 // changes nothing, so no caller can read it as keyed.
 type gkmRefusingClient struct{}
@@ -139,6 +147,18 @@ func (self gkmRefusingClient) RepoKey(ctx context.Context, repoId Id, generation
 
 // Refuses.
 func (self gkmRefusingClient) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+var _ GkmStatementSealer = gkmRefusingClient{}
+
+// Refuses.
+func (self gkmRefusingClient) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+// Refuses.
+func (self gkmRefusingClient) EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	return nil, ErrGkmUnavailable
 }
 

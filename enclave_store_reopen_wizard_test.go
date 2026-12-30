@@ -361,9 +361,16 @@ func TestARefusedMachineLeavesTheStorageOnItsDisk(t *testing.T) {
 	world := newTestReopenCloud(t)
 	world.cloudRestarts("second")
 	world.otherNonce = bytes.Repeat([]byte{9}, 32)
-	_, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)
-	if CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "kept") {
-		t.Fatalf("a machine with another's evidence: %v", err)
+	// in the background, as every app and the daemon have it: the wizard keeps what became of it
+	if _, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, func(run func(context.Context)) bool {
+		run(t.Context())
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := world.currentWizard().EnclaveStore(t.Context()); err != nil || !status.Locked || status.Running ||
+		status.Code != CloudCodeEvidence || !strings.Contains(status.Message, "kept") {
+		t.Fatalf("a machine with another's evidence: %+v, %v", status, err)
 	}
 	if state, disk := world.adapter.vmState(world.first.Resources); state != "stopped" || !disk {
 		t.Fatalf("the refused VM is %q, its disk %t", state, disk)
@@ -562,8 +569,8 @@ func TestARefusedMachineKeepsWhatTheStorageLeftThere(t *testing.T) {
 }
 
 // The enclave that holds the storage goes by the words "delete the store too" alone. Its log is on the disk that goes, so
-// the removal of its device waits for nothing, whether that log takes it or doesn't answer. Where a move into it still
-// waits, the old holder has everything, and a plain delete is enough.
+// the delete ends whether that log doesn't answer, or takes the removal of the enclave's device and closes with it before
+// this device reads that. Where a move into it still waits, the old holder has everything, and a plain delete is enough.
 func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 	for _, answers := range []bool{false, true} {
 		world := newTestReopenCloud(t)
@@ -572,7 +579,10 @@ func TestAClosedEnclaveIsDeletedWithItsStorageByThoseWordsAlone(t *testing.T) {
 		if err := wizard.Delete(t.Context(), world.first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
 			t.Fatalf("the storage was deleted with nobody's word on it: %v", err)
 		}
-		if !answers {
+		if answers {
+			keeper := &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *world.first.SidecarId}
+			wizard.network, wizard.settings.EndReadTimeout = &testCloudClosedLog{testCloudStoreKeeper: keeper, isUnread: true}, 20*time.Millisecond
+		} else {
 			world.logAway()
 		}
 		if err := wizard.Delete(t.Context(), world.first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {

@@ -276,9 +276,9 @@ type GkmRekey struct {
 	runningRepoIds map[Id]bool
 	// why each repo's last run here stopped
 	repoIdStopReasons map[Id]string
-	// how many runs have ended, which Progress holds a record it read against
-	endCount uint64
-	closed   bool
+	// the starts and ends of jobs so far
+	turnCount uint64
+	closed    bool
 }
 
 // The jobs of a network, none running. Start's jobs end with Close.
@@ -365,25 +365,23 @@ func (self *GkmRekey) Run(ctx context.Context, request *GkmRekeyRequest) (*GkmRe
 
 // The repo's job as its record stands, false when it has none.
 func (self *GkmRekey) Progress(repoId Id) (*GkmRekeyProgress, bool, error) {
-	look := func() (running bool, stopReason string, endCount uint64) {
+	look := func() (bool, string, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.runningRepoIds[repoId], self.repoIdStopReasons[repoId], self.endCount
+		return self.runningRepoIds[repoId], self.repoIdStopReasons[repoId], self.turnCount
 	}
+	running, stopReason, turnCount := look()
 	var record *gkmRekeyRecord
-	running, stopReason, endCount := look()
 	for {
 		var err error
-		record, err = self.loadRecord(repoId)
-		if err != nil || record == nil {
+		if record, err = self.loadRecord(repoId); err != nil || record == nil {
 			return nil, false, err
 		}
-		before := endCount
-		running, stopReason, endCount = look()
-		if record.Done || running || endCount == before {
+		// a job that began or ended while its record was read would show as stopped
+		before := turnCount
+		if running, stopReason, turnCount = look(); turnCount == before {
 			break
 		}
-		// a run ended since the record was read, which may be this repo's: read what it left
 	}
 	run := &gkmRekeyRun{rekey: self, repoId: repoId, record: record}
 	state := GkmRekeyStateStopped
@@ -422,6 +420,7 @@ func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkm
 			return false, ErrGkmRekeyRunning
 		}
 		self.runningRepoIds[repoId] = true
+		self.turnCount += 1
 		delete(self.repoIdStopReasons, repoId)
 		return true, nil
 	}()
@@ -476,7 +475,7 @@ func (self *GkmRekey) finish(run *gkmRekeyRun, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.runningRepoIds, run.repoId)
-	self.endCount += 1
+	self.turnCount += 1
 	if err != nil {
 		self.repoIdStopReasons[run.repoId] = err.Error()
 	}

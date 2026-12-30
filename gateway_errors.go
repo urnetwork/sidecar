@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Each API's error shapes (DESIGN-COMPUTE §8.4, §8.5; D-GW-4, D-GW-6, R-GW-5; GW-M12-03): one gatewayError for every
 // refusal and failure a front answers, written in the words of the API the request came through, since Codex and

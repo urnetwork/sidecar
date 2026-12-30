@@ -326,10 +326,17 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	if !ok {
 		t.Fatalf("the member's other device is no target: %v", targets)
 	}
+	world.name, world.target = name, target
+	world.plan(t, core, target.CallerId)
+	return world
+}
 
+// A Harness on core, whose device is caller, and an agent of it that was asked for work in 20 minutes.
+func (self *testRemoteChildParent) plan(t *testing.T, core *Sidecar, caller Id) {
+	t.Helper()
 	cards := newTestAgentCardsWorld(t)
-	cards.members[target.CallerId], cards.consented[target.CallerId] = cards.member, true
-	client := cards.client(target.CallerId)
+	cards.members[caller], cards.consented[caller] = cards.member, true
+	client := cards.client(caller)
 	agents := newTestAgentsHarness(t, client)
 	entry, err := agents.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
 	if err != nil {
@@ -344,9 +351,7 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	if !ok {
 		t.Fatal("the parent has no time to give a child")
 	}
-	world.core, world.harness, world.parent, world.log, world.cards, world.client = core, agents.harness, parent, log, cards, client
-	world.name, world.target, world.wrap = name, target, wrap
-	return world
+	self.core, self.harness, self.parent, self.log, self.cards, self.client, self.wrap = core, agents.harness, parent, log, cards, client, wrap
 }
 
 // A link to the other device that a start can use, over a grant that stands: what makes the start's session, by the check

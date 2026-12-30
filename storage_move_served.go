@@ -252,7 +252,7 @@ func (self *SidecarApi) StorageMovesWithDevices(ctx context.Context) (*StorageSe
 	return self.storageMoves(ctx, "?devices=all")
 }
 
-// What our servers know of the network's moves, by query.
+// What our servers know of the network's storage moves.
 func (self *SidecarApi) storageMoves(ctx context.Context, query string) (*StorageServedMoves, error) {
 	reply := &StorageServedMoves{}
 	err := self.sendJson(ctx, &sidecarApiRequest{

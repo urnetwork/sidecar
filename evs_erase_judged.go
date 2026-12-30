@@ -11,7 +11,7 @@
 //	thief    its signer was removed as compromised since a position: whoever holds the key picks the pin, so a pin from
 //	         before that position says nothing by itself. Only what this device judged before that removal reached it
 //	         counts, at a pin before the position; nothing is judged anew
-//	kept     erasures/<repo_id> in the evs component's sealed store: the version through which this device judged the
+//	kept     erasures-judged/<repo_id> in the evs component's sealed store: the version through which this device judged the
 //	         repo's ERASEs, the chain there, and the versions up to it that it did not. A device set up anew holds none,
 //	         and a file that doesn't open, or whose chain is not the ref's, gives nothing. An older copy put back only
 //	         makes fewer count: what lies above it is judged by the state of now
@@ -33,7 +33,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const evsErasureJudgedDirectory = "erasures/"
+const evsErasureJudgedDirectory = "erasures-judged/"
 
 // Bounds the versions a device keeps as unchecked. Past it the file stops short, and what lies above is judged anew.
 const evsErasureUncheckedCount = 4096

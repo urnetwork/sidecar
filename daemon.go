@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The daemon's local IPC (§5.8, D-CORE-9): one ur daemon per instance, kept single by a flock on <state>/lock, serving
 // a Unix socket in a 0700 directory, or on Windows a named pipe whose DACL admits the user's SID alone, to callers of

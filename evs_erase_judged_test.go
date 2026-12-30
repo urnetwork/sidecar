@@ -95,7 +95,7 @@ func (self *testErasureJudgedWorld) removeCompromised(since uint64) {
 func TestEvsErasureCountsByWhatThisDeviceJudged(t *testing.T) {
 	world := newTestErasureJudgedWorld(t)
 	laptopStore, freshStore := sidecartest.NewFakeStore().Root(), sidecartest.NewFakeStore().Root()
-	name := "erasures/" + world.repoId.String()
+	name := "erasures-judged/" + world.repoId.String()
 	held := func() []byte {
 		reader, err := laptopStore.Open(name)
 		if err != nil {

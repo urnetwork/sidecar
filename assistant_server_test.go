@@ -21,8 +21,6 @@ import (
 )
 
 const (
-	testAssistantLabel    = "assistant-abcdefghijklmnop"
-	testAssistantHost     = testAssistantLabel + ".net.example"
 	testAssistantRedirect = "https://assistant.example/callback"
 	testAssistantVerifier = "a-verifier-of-the-assistant-that-is-long-enough-0123456789"
 )
@@ -556,26 +554,29 @@ func TestAssistantsEndWithTheSwitch(t *testing.T) {
 			computer.set(func() { computer.refusal = AssistantServes })
 		},
 	} {
-		computer := newTestAssistantComputer(t)
-		if err := computer.server.TurnOn(t.Context()); err != nil {
-			t.Fatal(name+":", err)
-		}
-		clientId, tokens, approvalId := computer.let("files")
-		off(computer)
-		if status := computer.call(tokens.AccessToken); status != http.StatusServiceUnavailable || computer.closed != 1 {
-			t.Errorf("%s: it is off, and answers %d", name, status)
-		}
-		if len(computer.ended) != 1 || computer.ended[0] != approvalId || len(computer.told) != 1 {
-			t.Errorf("%s: the end isn't told: %v %v", name, computer.ended, computer.told)
-		}
-		if err := computer.server.TurnOn(t.Context()); err != nil {
-			t.Fatal(name+":", err)
-		}
-		if status := computer.call(tokens.AccessToken); status != http.StatusUnauthorized {
-			t.Errorf("%s: on again, the old assistant gets %d", name, status)
-		}
-		if _, status := computer.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {clientId}, "refresh_token": {tokens.RefreshToken}}); status != http.StatusBadRequest {
-			t.Errorf("%s: on again, the old sign-in goes on: %d", name, status)
+		t.Log(name)
+		{
+			computer := newTestAssistantComputer(t)
+			if err := computer.server.TurnOn(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			clientId, tokens, approvalId := computer.let("files")
+			off(computer)
+			if status := computer.call(tokens.AccessToken); status != http.StatusServiceUnavailable || computer.closed != 1 {
+				t.Errorf("it is off, and answers %d", status)
+			}
+			if len(computer.ended) != 1 || computer.ended[0] != approvalId || len(computer.told) != 1 {
+				t.Errorf("the end isn't told: %v %v", computer.ended, computer.told)
+			}
+			if err := computer.server.TurnOn(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if status := computer.call(tokens.AccessToken); status != http.StatusUnauthorized {
+				t.Errorf("on again, the old assistant gets %d", status)
+			}
+			if _, status := computer.token(url.Values{"grant_type": {"refresh_token"}, "client_id": {clientId}, "refresh_token": {tokens.RefreshToken}}); status != http.StatusBadRequest {
+				t.Errorf("on again, the old sign-in goes on: %d", status)
+			}
 		}
 	}
 }

@@ -89,7 +89,7 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 // app too, and goes on with them, and with its hints, once they are turned on again.
 func TestTheOpenAppLeasesNoApprovalsItsPersonTurnedOff(t *testing.T) {
 	world := newEvsPhoneWorld(t)
-	// this world has no directory, whose requests wake a phone beside the approvals (sidecar_wake_requests_test.go)
+	// this world opens no directory, whose requests for access the same call would lease
 	world.sidecar.settings.Directory.AccessRequests = false
 	hinted := 0
 	resync := func() { hinted += 1 }

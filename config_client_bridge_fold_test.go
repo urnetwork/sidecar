@@ -16,16 +16,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A client of a device that holds generation 1's key, with the spend check every log starts with where spends says.
+// A client of a device that holds generation 1's key, with a spend check where spends says.
 func testBridgeFoldClient(world *testConfigClientWorld, spends bool) *ConfigClient {
 	world.t.Helper()
 	keys := &testConfigHeldKeys{keys: []*EvsRepoKey{testConfigSealKey(1)}, taken: make(chan struct{})}
 	return world.clientWith(nil, func(args *ConfigClientArgs) {
 		args.HeldRepoKey = keys.held
 		args.Store = newTestConfigClientStore()
-		if !spends {
-			// every log starts with one but the VPN extension's (defaultAclSpendCheck)
-			args.Settings.LogSettings.AclSpendCheck = nil
+		// the default settings have one of their own
+		args.Settings.LogSettings.AclSpendCheck = nil
+		if spends {
+			args.Settings.LogSettings.AclSpendCheck = NewSpendCheck(nil)
 		}
 	})
 }

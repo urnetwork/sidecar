@@ -50,7 +50,7 @@ type storageBackBringing struct {
 	takeout *storageBackTakeout
 }
 
-// Closes the source, where one is open.
+// Closes the picked export or takeout, where one is open.
 func (self *storageBackBringing) close() {
 	if self.source != nil {
 		self.source.close()

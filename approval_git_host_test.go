@@ -87,6 +87,20 @@ func TestApprovalPageInstead(t *testing.T) {
 	}
 }
 
+// What lasts and an agent asked for says how the person does it themselves: on their only computer nobody can say yes to it.
+func TestApprovalPageInsteadOfWhatLasts(t *testing.T) {
+	for kind, want := range map[SidecarActionKind]string{
+		SidecarActionAgentConfigWrite:   ApprovalNoteInsteadRulesFile,
+		SidecarActionAgentConfigDelete:  ApprovalNoteInsteadRulesFile,
+		SidecarActionComputeBudgetRaise: ApprovalNoteInsteadBudget,
+	} {
+		instead := (&ApprovalRender{Kind: kind}).Page().Instead
+		if instead == nil || instead.Id != want || !strings.Contains(instead.Text, "yourself") || strings.Contains(instead.Text, "key") {
+			t.Errorf("kind %d: %+v", kind, instead)
+		}
+	}
+}
+
 // A repository on a host of the person's own says its path as it is sent where its name leaves some of it out, on the
 // card and on the page, and only then: no path of another repository, none that the name says already, and none for a
 // repository the list has, whose own path is the one that is sent.

@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -34,6 +35,11 @@ func NewBudgetedBlobs(store sidecar.BlobStore) *BudgetedBlobs {
 		metadataClusterIds[clusterId] = true
 	}
 	return &BudgetedBlobs{store: store, metadataClusterIds: metadataClusterIds}
+}
+
+// The store's.
+func (self *BudgetedBlobs) RawUntil(ctx context.Context) (time.Time, error) {
+	return sidecar.BlobsRawUntil(ctx, self.store)
 }
 
 // The cluster, wrapped when it is a metadata cluster.
@@ -117,5 +123,5 @@ func (self *budgetedBlobCluster) Delete(ctx context.Context, key string) error {
 	return self.BlobCluster.Delete(ctx, key)
 }
 
-var _ sidecar.BlobStore = (*BudgetedBlobs)(nil)
+var _ sidecar.BlobRawStore = (*BudgetedBlobs)(nil)
 var _ sidecar.BlobCluster = (*budgetedBlobCluster)(nil)

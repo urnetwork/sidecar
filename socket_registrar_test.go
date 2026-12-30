@@ -170,11 +170,11 @@ func addTestSocketEntry(t testing.TB, state *socketRegistrarState, signer *testS
 		t.Fatal(err)
 	}
 	entry.owner = &socketRegistration{listenId: entry.listenId, verdictDone: make(chan struct{})}
-	rows, err := makeSocketRegistrarRows(testRegistrarNetworkId, signer.sign, entry, ring, now.UnixMilli(), nil, state.identityEpoch)
+	rows, err := makeSocketRegistrarRows(testRegistrarNetworkId, signer.sign, entry, ring, now.UnixMilli(), now, nil, state.identityEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry.setRows(rows, ring, state.ringEpoch, state.identityEpoch)
+	entry.setRows(rows, ring, state.ringEpoch, state.identityEpoch, now)
 	if err := state.addEntry(entry); err != nil {
 		t.Fatal(err)
 	}
@@ -557,6 +557,75 @@ func TestSocketRegistrarRevokedEndsTheEntry(t *testing.T) {
 	}
 }
 
+// A program share's claim says whose host the name is, by the service's clock, and is signed again at half of its hour, once,
+// with the set going again; until then it stays as it is, and no other name's claim is touched (QD-1984).
+func TestSocketRegistrarRenewsAProgramSharesClaim(t *testing.T) {
+	signer := newTestSocketSigner("a")
+	genesis := sha256.Sum256([]byte("synthetic island"))
+	origin := &ProgramShareHostOrigin{MemberId: testSocketId("member"), StoreGenesis: genesis[:]}
+	host, err := origin.label()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := testSocketArgs("tls/443/" + host)
+	args.ProgramShare = origin
+	state := newTestSocketState(nil, 0.5)
+	ahead := 20 * time.Minute
+	state.admission.serverTimeOffsetMillis = ahead.Milliseconds()
+	registrar := &socketRegistrar{networkId: testRegistrarNetworkId, settings: state.settings, sign: signer.sign, state: state, log: NewNoopLogger()}
+	entry := addTestSocketEntry(t, state, signer, nil, args, testSocketNow)
+	plain := addTestSocketEntry(t, state, signer, nil, testSocketArgs("tls/443/blog"), testSocketNow)
+	plainClaim := plain.rows[0].claim
+	stated := func() *protocol.SocketProgramShareClaim {
+		t.Helper()
+		signed, claim := &bridge.Signed{}, &protocol.SocketRegistrationClaim{}
+		if err := errors.Join(proto.Unmarshal(entry.rows[0].claim, signed), proto.Unmarshal(signed.GetBody(), claim)); err != nil {
+			t.Fatal(err)
+		}
+		return claim.GetProgramShare()
+	}
+	first := stated()
+	if read, err := CheckProgramShareClaim(first, host, testSocketNow); err != nil || read.MemberId != origin.MemberId || !bytes.Equal(read.StoreGenesis, genesis[:]) {
+		t.Fatalf("the first statement %+v: %v", first, err)
+	}
+	signCount := signer.count()
+	registrar.remake(testSocketNow.Add(ProgramShareClaimLifetime/2 - time.Second))
+	if signer.count() != signCount || stated().GetIssueTimeMillis() != first.GetIssueTimeMillis() {
+		t.Fatal("a statement was signed again before half of its hour")
+	}
+	// a Locked sidecar can't sign: the old statement goes on, and the next try is after RetryMaxInterval
+	due := testSocketNow.Add(ProgramShareClaimLifetime / 2)
+	signer.setRefuse(true)
+	registrar.remake(due)
+	if stated().GetIssueTimeMillis() != first.GetIssueTimeMillis() {
+		t.Fatal("a refused signature replaced the statement")
+	}
+	signer.setRefuse(false)
+	state.roundPending = false
+	due = due.Add(state.settings.RetryMaxInterval)
+	registrar.remake(due)
+	registrar.remake(due.Add(time.Second))
+	if signer.count() != signCount+1 || !state.roundPending || state.rowsStale || !bytes.Equal(plain.rows[0].claim, plainClaim) {
+		t.Fatalf("%d signatures at half of the hour, a round asked: %v, still stale: %v", signer.count()-signCount, state.roundPending, state.rowsStale)
+	}
+	if got, want := stated().GetIssueTimeMillis(), uint64(due.Add(ahead).UnixMilli()); got != want {
+		t.Errorf("the new statement is of %d, not of the service's %d", got, want)
+	}
+
+	// only the host that it was made for, and only the front's own app mode
+	other := testSocketArgs("tls/443/programs-abcdefgh")
+	other.ProgramShare = origin
+	raw := testSocketArgs("tls/443/" + host)
+	raw.ProgramShare, raw.AppMode = origin, "raw"
+	blinded := testSocketArgs("db/primary")
+	blinded.ProgramShare = origin
+	for _, refused := range []*socketRegistrationArgs{other, raw, blinded} {
+		if _, err := newSocketRegistrarEntry(refused); !errors.Is(err, errSocketRegistrationInvalid) {
+			t.Errorf("%s in mode %q: %v", refused.Name, refused.AppMode, err)
+		}
+	}
+}
+
 // Through a rotation's overlap a blinded name registers both paths, each sealed and claimed under its own key, and the
 // overlap's end by this device's clock asks for a round with the newest alone (§9.4, plan-SOCK-ksock-rotation).
 func TestSocketRegistrarRegistersBothPathsThroughARotation(t *testing.T) {
@@ -916,7 +985,7 @@ func TestSocketRegistrarNeverSendsAnApplicationNameInTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	countBefore := signer.count()
-	if _, err := makeSocketRegistrarRows(testRegistrarNetworkId, signer.sign, entry, nil, testSocketNow.UnixMilli(), nil, 0); !errors.Is(err, errSocketNoKeyRing) || !errors.Is(err, ErrSocketUnavailable) {
+	if _, err := makeSocketRegistrarRows(testRegistrarNetworkId, signer.sign, entry, nil, testSocketNow.UnixMilli(), testSocketNow, nil, 0); !errors.Is(err, errSocketNoKeyRing) || !errors.Is(err, ErrSocketUnavailable) {
 		t.Errorf("no ring: %v", err)
 	}
 	if signer.count() != countBefore {

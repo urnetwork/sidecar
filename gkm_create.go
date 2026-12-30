@@ -221,7 +221,7 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		var standing *bridge.Signed
 		if taken {
 			// a 409 after the 404 that gkm keeps for some seconds says nothing of whose form stands: the draft waits
-			standing, err = client.newestServiceForm(ctx, self.repoId)
+			standing, err = client.placedServiceForm(ctx, self.repoId, Id{})
 			if err != nil {
 				return nil, err
 			}
@@ -420,7 +420,7 @@ func (self *gkmGroupManager) formedElsewhereInFlow(ctx context.Context, state Gk
 	if key, err := self.heldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
-	signed, err := self.client.newestServiceForm(ctx, self.repoId)
+	signed, err := self.client.placedServiceForm(ctx, self.repoId, Id{})
 	if IsGkmStatus(err, http.StatusNotFound) {
 		// gkm answers a read by the 404 it cached for 5 s (§11.8's resolve row), here of a sync that came between the
 		// RepoCreate and the placement this creation follows. The group's POST reads the placement anew, and is told of

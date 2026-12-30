@@ -435,7 +435,7 @@ func testRefreshSupportOn() *sidecar.SidecarSettings {
 	return settings
 }
 
-// The release's set with the Support service switched off, which the release has on (36af8ca5fa).
+// The release's set with the Support service switched off, its skill in no install.
 func testRefreshSupportOff() *sidecar.SidecarSettings {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Support.ServiceEnabled = false

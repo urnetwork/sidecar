@@ -352,12 +352,14 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		}
 		origin = &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: scheduled}
 	}
+	// as it starts: from the prompt on the run works, and its first step may read what is untrusted
+	tainted := agent.Run().Tainted()
 	if err := agent.PromptAs(ctx, origin, prompt, nil); err != nil {
 		agent.Close()
 		return nil, err
 	}
 	return &ProgramRunResult{Program: program.Id, Agent: agent.Id(), Name: agent.Name(), Run: agent.Run().Id(),
-		Model: agent.currentModel(), Tainted: agent.Run().Tainted()}, nil
+		Model: agent.currentModel(), Tainted: tainted}, nil
 }
 
 // The run's first prompt from the person's inputs, each checked against the manifest's: every one given, none it does

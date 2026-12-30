@@ -14,8 +14,8 @@
 //	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
 //	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
 //	        balance expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
-//	        ?with=period adds the period under way for a role that sees the network's spend (§9.10), and nothing for
-//	        any other: its first day, whether it is the plan's, what was used in it and what is set aside, which are
+//	        ?with=period adds the period under way for a role that sees the network's spend (§9.10), and for the
+//	        owner's own device on Community, which reads that spend too (compute_caller.go), and nothing for any other: its first day, whether it is the plan's, what was used in it and what is set aside, which are
 //	        all the apps' compute bar needs besides the balance and the storage the plan includes, which the server's
 //	        mount adds to the same read as `storage`, since the plans and what is stored are its own
 //	        While suspended, the route also gives the earliest deletion date for hosted storage (§48.11).
@@ -175,7 +175,7 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 			if with[0] != ComputeBalanceWithPeriod {
 				return nil, computeApiBadRequest()
 			}
-			if caller.SeesNetwork() {
+			if caller.SeesNetwork() || caller.readsAsOwner() {
 				read = controller.ComputeBalanceWithPeriodOf
 			}
 		}

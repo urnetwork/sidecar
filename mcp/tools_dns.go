@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's dns tools (MCP-M5-01; §12.8, R-MCP-9, D-MCP-11, D-MCP-12, D-MCP-17, AD4, I-7, I-8, I-9;
 // plan-DNS-sidecar-zone-read): dns_records at R, and dns_set and dns_delete at O, each over the network's DnsClient

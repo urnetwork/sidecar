@@ -4,8 +4,5 @@
 
 package sidecar
 
-// Nothing is kept here.
-type redactionStores struct{}
-
 // Nothing waits here.
 func (self *Sidecar) resumeHarnessStores() {}

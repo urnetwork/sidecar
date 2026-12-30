@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Codex's gateway settings (DESIGN-COMPUTE §8.8, §8.5, §21.7; R-GW-2, R-CCTX-10; GW-M12-07; [Rpt:bb]'s
 // gateway_harness_compat.md, which read openai/codex at 5f645d73):

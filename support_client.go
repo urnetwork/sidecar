@@ -204,6 +204,23 @@ func (self *SupportPersonChange) empty() bool {
 	return self.Agents == nil && self.AgentLogs == nil
 }
 
+// Whether the change lets the agents do more.
+func (self *SupportPersonChange) gives() bool {
+	return self.Agents != nil && *self.Agents || self.AgentLogs != nil && *self.AgentLogs
+}
+
+// What the change lets the person's agents do.
+func (self *SupportPersonChange) facts() []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		if self.Agents != nil && *self.Agents {
+			facts.part(HarnessSaveWordSupportAgents, "agents write to support").agent("")
+		}
+		if self.AgentLogs != nil && *self.AgentLogs {
+			facts.part(HarnessSaveWordSupportLogs, "agents attach logs for support").agent("")
+		}
+	})
+}
+
 // key with the change made to it.
 func (self *SupportPersonChange) applyTo(key SupportPersonKey) *SupportPersonKey {
 	if self.Agents != nil {

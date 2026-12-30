@@ -61,7 +61,7 @@ type epochWorld struct {
 	log    *FakeGkmAuthLog
 	gkm    *FakeGkm
 	engine *evsservice.EvsEngine
-	// what engine reads at each request
+	// engine's
 	settings *evsservice.EvsSettings
 	gate     *epochGateViews
 	signers  map[string]*FakeGkmSigner

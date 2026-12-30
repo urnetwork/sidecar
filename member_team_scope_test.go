@@ -68,9 +68,15 @@ func TestOwnMemberId(t *testing.T) {
 	if memberId, ok := core.OwnMemberId(); !ok || memberId != net.ownerMemberId {
 		t.Fatalf("the enrolled device names %s, %t", memberId, ok)
 	}
+	if role, _ := core.OwnRole(); role != "owner" {
+		t.Fatalf("the Owner's device says %q", role)
+	}
 	other := newTestSidecar(t)
 	if memberId, ok := other.OwnMemberId(); ok || memberId != (Id{}) {
 		t.Fatalf("a device that was never admitted names %s", memberId)
+	}
+	if role, shared := other.OwnRole(); role != "" || shared {
+		t.Fatalf("a device that was never admitted says %q", role)
 	}
 	tablet := net.device("owner's tablet", net.ownerMemberId)
 	net.admitDevice(net.owner, tablet, 0)

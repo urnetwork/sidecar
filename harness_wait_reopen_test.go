@@ -55,7 +55,7 @@ func newTestParkedDaemon(t *testing.T, effect SidecarEffect) *testParkedDaemon {
 		}}}, false, HarnessProfileLocal)
 	tools := map[string]*HarnessToolSpec{spec.Name: spec}
 	store, _ := newThreadTestStore(nil)
-	openRuns := newHarnessTestOpenRuns()
+	openRuns := &testFolderOpenRuns{harnessTestOpenRuns: newHarnessTestOpenRuns()}
 	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals, Threads: store, OpenRuns: openRuns})
 	approval.gate.runs = world.runs
 	daemon := &testParkedDaemon{approval: approval, world: world, threads: store, harness: world.harness,

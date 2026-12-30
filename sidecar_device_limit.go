@@ -18,8 +18,7 @@ import (
 // Set by the leg that can hold it (storage_join.go), nil on the others.
 var servesNetworkStore func(sidecar *Sidecar) (serves bool, changed <-chan struct{})
 
-// Whether this device serves its network's own storage, and a channel that closes as that changes. Never where this
-// build can't.
+// Whether this device serves the network's storage, and a channel that closes when that changes.
 func (self *sidecarConnectGeneration) servesNetworkStore() (serves bool, changed <-chan struct{}) {
 	if servesNetworkStore == nil {
 		return false, nil

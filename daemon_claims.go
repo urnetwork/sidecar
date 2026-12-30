@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The claims setting (§16.10's claims row, §16.11's runs paragraph, D-CORE-18; owner decision 170; QD-116, QD-577;
 // CORE-M6-02): whether, and how, a harness session's run is announced in its team's directory, off < prompt < auto, per

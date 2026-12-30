@@ -243,7 +243,8 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		t.Fatalf("the terminal lacks the page, the user code or the consent code:\n%s", text)
 	}
 
-	// through ur login --device and the daemon: no dial of the daemon falls between the sign-in's start and the token's drop
+	// through ur login --device and the daemon, which is dialed before the sign-in and after its token is dropped, never while
+	// that lives
 	func() {
 		fake.deviceStateLock.Lock()
 		defer fake.deviceStateLock.Unlock()
@@ -252,12 +253,11 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	signsIn := false
 	dropped := false
-	calledBeforeDrop := false
+	signingIn, calledBeforeDrop := false, false
 	dial := cli.dialDaemon
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		if signsIn && !dropped {
+		if signingIn {
 			calledBeforeDrop = true
 		}
 		return dial(ctx, socketPath, hello)
@@ -267,13 +267,13 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		return "", nil, errors.New("not this login")
 	}
 	cli.loginDevice = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
-		signsIn = true
+		signingIn = true
 		authKey, drop, err := urcliDeviceLogin(ctx, cli, invite)
 		return authKey, func() {
 			if drop != nil {
 				drop()
 			}
-			dropped = true
+			signingIn, dropped = false, true
 		}, err
 	}
 	if code := cli.main(context.Background(), []string{"ur", "login", "--device"}); code != urExitOk {

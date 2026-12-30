@@ -476,8 +476,9 @@ func TestEvsQueueHoldsAChangeToTheVersionThePrefixRulesLeave(t *testing.T) {
 			if entry := writer.entry(t, queueId); entry.State != EvsQueueCommitted {
 				t.Errorf("removed %t, %s: the change ended %s %s", removed, way, entry.State, entry.Code)
 			}
-			// a reader with no judge gives nothing of a ruled repo
-			if read, _, err := ruled.read(ruled.ruledReader("check reader"), "src/main.go"); err != nil || read != "mine" {
+			// a reader under the rules, as every device is
+			read, _, err := evsTestRead(t, ruled.ruledReader("check reader"), ruled.writer.world, "src/main.go")
+			if err != nil || string(read) != "mine" {
 				t.Errorf("removed %t, %s: the path reads %q: %v", removed, way, read, err)
 			}
 		}

@@ -147,6 +147,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 		Uploads:   &EvsUploadDeps{Keys: receipts, Quota: self.quota, Usage: self.usage, Settings: settings.Receipts},
 		GateViews: NewAclGateViews(self.gate),
 		StoreHold: deps.StoreHold,
+
+		HeldByDevice: true,
 	}
 	if deps.NetworkId != (sidecar.Id{}) {
 		engineDeps.StoreReader = NewStoreReader(self.gate, deps.NetworkId, clock)

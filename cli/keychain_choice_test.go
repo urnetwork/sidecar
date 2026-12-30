@@ -395,6 +395,38 @@ func TestACallerWithItsOwnItemsChoosesNothing(t *testing.T) {
 	}
 }
 
+// An agent's wallet on a host with no key store of its own is whole in wallet.json, which opens its network from another
+// computer, and `ur` names that file. A desktop's keyring holds the key alone.
+func TestAnAgentsWalletIsWholeInItsFileWithoutAKeyStore(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		away, bare bool
+		inFile     bool
+	}{
+		{name: "on a desktop"},
+		{name: "with no desktop", away: true, inFile: true},
+		{name: "with nowhere to keep it", bare: true, inFile: true},
+	} {
+		state := newTestLinuxState(t)
+		state.bus.away, state.bus.bare, state.showsDialogs = c.away, c.bare, true
+		files := urAgentFiles(t.TempDir())
+		wallet, key, stored, err := urAgentWalletKey(files, state.keyStore())
+		if err != nil || stored {
+			t.Fatalf("%s: stored before %t, %v", c.name, stored, err)
+		}
+		if (wallet.SecretKey != "") != c.inFile || (wallet.KeyStoreItem == "") != c.inFile || (wallet.keyPlace("wallet.json") == "wallet.json") != c.inFile {
+			t.Errorf("%s: in the file %t, item %q, said to be in %s", c.name, wallet.SecretKey != "", wallet.KeyStoreItem, wallet.keyPlace("wallet.json"))
+		}
+		if _, twice := state.files(t)[urKeyStoreDirectoryName+"/"+osKeyStoreItemFile(urAgentWalletItemPrefix+wallet.WalletAddress)]; twice {
+			t.Errorf("%s: ur's own key file has the key too", c.name)
+		}
+		again, sameKey, stored, err := urAgentWalletKey(files, state.keyStore())
+		if err != nil || !stored || !sameKey.Equal(key) || again.WalletAddress != wallet.WalletAddress {
+			t.Errorf("%s: the next run goes on with another wallet: %t, %v", c.name, stored, err)
+		}
+	}
+}
+
 // A platform whose key store does not open now, as macOS's framework that does not load: a device whose U it wraps reads
 // failed and keeps everything, and a host that wrapped nothing yet goes on by the pass alone.
 func TestAPlatformStoreThatDoesNotOpenIsNoLoss(t *testing.T) {

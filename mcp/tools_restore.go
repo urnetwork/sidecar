@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's run_restore (MCP-M3-22; R-MCP-4, D-MCP-8, D-MCP-11, I-9, FI-8) and §16.6's restore effect component:
 //
@@ -144,29 +144,28 @@ func (self *McpServer) RestorePoints() *RestorePoints {
 
 func init() {
 	registerMcpTools(func(catalog *McpCatalog, server *McpServer) {
-		addRestoreTool(catalog, server.RestorePoints, nil, server.awaitCaptures)
+		addRestoreTool(catalog, server.RestorePoints, server.awaitCaptures, nil)
 	})
 }
 
 // run_restore's state: the networks whose gates hold the restore Lookup, and where each apply's entry goes.
 type mcpRestoreTool struct {
-	points  func() *RestorePoints
-	writers func(network McpNetwork) (sidecar.RecordWriter, error)
-	// returns once every hook of the run that was answered is in its ledger, or with the context's error
+	points func() *RestorePoints
+	// returns once the captures of a run that follow their hooks' answers are done, nil for none that do
 	captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error
+	writers  func(network McpNetwork) (sidecar.RecordWriter, error)
 
 	stateLock            sync.Mutex
 	registeredNetworkIds map[sidecar.Id]bool
 }
 
-// Registers run_restore on catalog over what points answers per call, once captured returns for the run, each apply's entry
-// going to writers' writer, nil reading McpRecordNetwork off the network.
-func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, writers func(network McpNetwork) (sidecar.RecordWriter, error),
-	captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error) {
+// Registers run_restore on catalog over what points answers per call, each apply's entry going to writers' writer, nil
+// reading McpRecordNetwork off the network. captured is mcpRestoreTool's.
+func addRestoreTool(catalog *McpCatalog, points func() *RestorePoints, captured func(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) error, writers func(network McpNetwork) (sidecar.RecordWriter, error)) {
 	if writers == nil {
 		writers = mcpNetworkRecordWriter
 	}
-	tool := &mcpRestoreTool{points: points, writers: writers, captured: captured, registeredNetworkIds: map[sidecar.Id]bool{}}
+	tool := &mcpRestoreTool{points: points, captured: captured, writers: writers, registeredNetworkIds: map[sidecar.Id]bool{}}
 	AddTool(catalog, &McpToolSpec[mcpRunRestoreIn]{
 		Name:   "run_restore",
 		Tier:   McpTierWrite,
@@ -218,10 +217,13 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 			return nil, err
 		}
 	}
-	// a tool's end is answered before its scan (hook_follow.go), and a run restored by another session, or by a program with
-	// no hook before its call, has no PreToolUse that waits for it: a plan made ahead of it would leave out what the tool changed
-	if err := self.captured(ctx, call.NetworkId, runId); err != nil {
-		return nil, err
+	if self.captured != nil {
+		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
+		// before it, that tool's own change would be left out, or be somebody else's (changed-since). A run restored by
+		// another session has no hook of its own before this call that waits for it
+		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
+			return nil, err
+		}
 	}
 	point, err := points.OpenExisting(ctx, call.Network, call.NetworkId, runId)
 	if errors.Is(err, ErrRestorePointUnknown) {

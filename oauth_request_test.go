@@ -380,7 +380,7 @@ func TestConnectionRequestEndsWithTheSignIn(t *testing.T) {
 	defer world.AnswerSignIns(ctx)()
 	replies := startTestConnectionRequest(ctx, world, testConnectionRequestGoogle)
 	_, card := nextTestConnectionRequestCard(t, ctx, world)
-	calls.connectMicrosoft("mail", "mail")
+	calls.connectMicrosoft("office", "mail")
 	if world.UiEventWaiting() {
 		t.Fatal("a sign-in to another service answered the request")
 	}

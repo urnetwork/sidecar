@@ -436,6 +436,66 @@ func TestProgramTemplateApprovalStartsAScheduleThatWaitsForIt(t *testing.T) {
 	}
 }
 
+// A time of the schedule that comes between an update's request and the person's yes is refused and pauses the schedule for
+// want of an approval. That yes is what it waits for: the update is filed and installed with no second press.
+func TestProgramTemplateApprovalEndsThePauseItWasMissing(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	ctx, gate, clock := t.Context(), run.world.gate, run.world.records.clock
+	if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+		t.Fatalf("the install ended %+v %v", result, err)
+	}
+	// the person's program as an earlier release saved it, and its update asked for
+	version, err := run.world.store.Get(ctx, run.program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := version.Program
+	old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
+	digest, err := sidecar.ProgramManifestSha256(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+	run.world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
+	gate.approved, gate.approvalId = false, sidecar.NewId()
+	request := *run.request
+	request.Update, request.PreviewSha256 = true, ""
+	preview, err := run.standing.PreviewTemplate(ctx, &request)
+	if err != nil || !preview.CanInstall {
+		t.Fatalf("the update's preview: %+v %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	if pending, err := run.standing.InstallTemplate(ctx, &request, true); err != nil || pending.Pending == "" {
+		t.Fatalf("the unapproved update answered %+v %v", pending, err)
+	}
+	card := gate.presented[len(gate.presented)-1]
+
+	waiting, err := run.scheduler().RunDue(ctx, run.schedule)
+	if err != nil || waiting == nil || waiting.Outcome != "" || !clock.Now().Before(waiting.Next) {
+		t.Fatalf("before its time: %+v %v", waiting, err)
+	}
+	clock.AdvanceTo(waiting.Next)
+	if result, err := run.scheduler().RunDue(ctx, run.schedule); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || !result.Paused || result.Reason != sidecar.ProgramScheduleReasonApproval {
+		t.Fatalf("the time nobody approved ended %+v %v", result, err)
+	}
+	if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 2 {
+		t.Fatal("the schedule isn't paused")
+	}
+
+	clock.Advance(time.Minute)
+	gate.approved = true
+	if err := sidecar.FileApprovedTemplateForTest(ctx, run.standing, gate.approvalId, card); err != nil {
+		t.Fatalf("filing what the paused schedule waits for answered %v", err)
+	}
+	if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 1 {
+		t.Fatal("the schedule stays paused after its approval")
+	}
+	opens := run.host.opens
+	if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.opens != opens+1 {
+		t.Fatalf("the approved update ended %+v %v after %d workspaces", result, err, run.host.opens-opens)
+	}
+}
+
 // A vault out of reach as the install ends doesn't lose its end: it is written once the vault is back, and the program's
 // later runs don't wait for the daemon's next start.
 func TestProgramTemplateFirstRunWritesItsEnd(t *testing.T) {

@@ -116,10 +116,10 @@ func TestProviderKeyScheduleStops(t *testing.T) {
 // prompt.
 func TestProviderKeyScheduleCheck(t *testing.T) {
 	priced, unpriced := testProviderKeyModel("claude-priced", testProviderKeyPrice(4_000_000_000)), testProviderKeyModel("claude-unpriced", nil)
-	world, _, desktop, laptop := newTestProviderKeyWorld(t, nil)
-	world.unseen(laptop.id)
+	world, member, desktop, _ := newTestProviderKeyWorld(t, nil)
 	ctx := t.Context()
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	tablet := testProviderKeyAnotherDevice(t, world, member)
 	choose := func(noLimit bool) {
 		t.Helper()
 		if _, err := desktop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
@@ -148,7 +148,7 @@ func TestProviderKeyScheduleCheck(t *testing.T) {
 	if err := run(desktop, good, nil); err != nil {
 		t.Errorf("a limit, a price and a copy: %v", err)
 	}
-	if err := run(laptop, good, nil); err != ErrScheduledKeyEnded {
+	if err := run(tablet, good, nil); err != ErrScheduledKeyEnded {
 		t.Errorf("a device without a copy: %v", err)
 	}
 	if err := run(desktop, good, &InferError{Code: InferErrorKeyLimit}); err != ErrScheduledKeyLimit {

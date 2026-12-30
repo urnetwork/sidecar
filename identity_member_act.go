@@ -371,7 +371,7 @@ func MemberActSigner(statement []byte) (Id, error) {
 	return signerId, nil
 }
 
-// The digest that names the signed act.
+// The hash that names one signed member act.
 func memberActId(signed *bridge.Signed) [sha256.Size]byte {
 	return bridge.SignedBytesSha256(MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, signed.GetBody())
 }

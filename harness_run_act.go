@@ -48,7 +48,7 @@ func (self *Harness) TakeBackMessage(agentId Id, message string) (*HarnessRunAct
 	return &HarnessRunActReply{State: HarnessRunActTaken}, nil
 }
 
-// The agent of this Harness's own that the act is on.
+// The agent of this Harness whose jobs and waiting messages can be acted on: another kind of harness refuses.
 func (self *Harness) runActAgent(agentId Id) (*harnessAgent, error) {
 	agent, ok := self.Agent(agentId)
 	if !ok {
@@ -78,7 +78,7 @@ func (self *harnessAgent) queuedRows() []*HarnessQueuedMessage {
 	return self.queuedRowsWithLock()
 }
 
-// The messages that wait, in the order in which the agent is given them, each with an id from now on.
+// The messages that wait for the agent, in the order it is given them, each with an id by which it can be taken back.
 func (self *harnessAgent) queuedRowsWithLock() []*HarnessQueuedMessage {
 	rows := []*HarnessQueuedMessage{}
 	add := func(items []*harnessQueued, how string) {
@@ -114,7 +114,7 @@ func (self *harnessAgent) takeQueued(id Id) (taken *harnessQueued, known bool) {
 	return nil, false
 }
 
-// The jobs that haven't ended, the oldest first.
+// The agent's jobs that have not ended, the oldest first, as a person is shown them.
 func (self *harnessJobs) rows() []*HarnessJobRow {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

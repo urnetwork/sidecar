@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -184,29 +185,27 @@ func testHarnessRemoteEnclaveSettings(t *testing.T, core *Sidecar, network *test
 	}
 	directory.save(t, deviceId, file.EnclaveId, name)
 	directory.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
-	testAddComputeEntries(core, testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: enclaves}))
-	return testEnclaveTiers(t, core, network, file.Provider)
+	entries, setTiers := testHarnessRemoteEnclaveTiers(t, core, network, file.Provider, enclaves)
+	testAddComputeEntries(core, entries...)
+	return setTiers
 }
 
-// Gives core, which holds its person's enclaves, what admits new work in one of provider (DESIGN-COMPUTE §59.5): the
-// person's settings, the provider's disclosure, and the policy of the network's newest head with every tier on. The
-// answer installs the policy of the head as it is by then, as the device's follower does, with the network's tiers, nil
-// for every one.
-func testEnclaveTiers(t *testing.T, core *Sidecar, network *testEnclaveNet, provider string) (setTiers func(tiers []ModelTier)) {
+// What core judges the tier of an enclave of provider by: the settings files in enclaves, the person's models key and the
+// disclosures, provider's in cathedral's words where they name none of it. setTiers installs the network's compute policy
+// with tiers on, nil for all, at the newest statement of network's log; they are all on until then.
+func testHarnessRemoteEnclaveTiers(t *testing.T, core *Sidecar, network *testEnclaveNet, provider string, enclaves *EnclaveSettingsStore) (entries []*sidecarComputeEntry, setTiers func(tiers []ModelTier)) {
 	t.Helper()
-	disclosures, id := newTestDisclosureAckWorld(t), string(ComputeDisclosureFamilyEnclave)+":"+provider
-	if policy := disclosures.source.policy; policy.Disclosure(id) == nil {
-		told := *policy.Disclosure("enclave:hippius")
-		told.Id = id
+	disclosures := newTestDisclosureAckWorld(t)
+	policy, id := disclosures.source.policy, string(ComputeDisclosureFamilyEnclave)+":"
+	named := func(name string) int {
+		return slices.IndexFunc(policy.Disclosures, func(disclosure *ComputePolicyDisclosure) bool { return disclosure.Id == id+name })
+	}
+	if named(provider) == -1 {
+		words := *policy.Disclosures[named(EnclaveProviderCathedral)]
+		words.Id = id + provider
+		policy.Disclosures = append(policy.Disclosures, &words)
 		policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: provider, Label: ComputeLabelAp})
-		policy.Disclosures = append(policy.Disclosures, &told)
 	}
-	models, err := core.models()
-	if err != nil {
-		t.Fatal(err)
-	}
-	models.sidecar, models.settings, models.infer, models.store = core, DefaultModelsKeySettings(), DefaultInferSettings(), disclosures.config.store
-	testAddComputeEntries(core, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}))
 	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
 	core.ConfigFollower().aclEngine = engine
 	setTiers = func(tiers []ModelTier) {
@@ -216,7 +215,28 @@ func testEnclaveTiers(t *testing.T, core *Sidecar, network *testEnclaveNet, prov
 		}
 	}
 	setTiers(nil)
-	return setTiers
+	return []*sidecarComputeEntry{
+		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
+			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
+		}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
+			registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
+		}),
+	}, setTiers
+}
+
+// A clock that stands still, whose every wait is over at once: until then what the test does while someone waits.
+type testWaitClock struct {
+	fixedClock
+
+	until func()
+}
+
+func (self *testWaitClock) After(timeout time.Duration) <-chan time.Time {
+	self.until()
+	over := make(chan time.Time, 1)
+	over <- self.at
+	return over
 }
 
 // A person's launch on an enclave makes the member's agents repo first, which no enclave makes: with the repo refused

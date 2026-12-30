@@ -56,7 +56,7 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	view := &urHarnessView{cli: cli, agent: &sidecar.HarnessAgentReply{Agent: "agent"}, network: "net", person: true}
+	view := &urHarnessView{cli: cli, network: "net", person: true, agent: &sidecar.HarnessAgentReply{}}
 	size := urHarnessConsoleSize{columns: 90, rows: 15}
 	ctx := t.Context()
 	screen := &urHarnessLiveScreen{view: view}
@@ -139,8 +139,10 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 // says so, one from before it had to say, and one from before the question.
 func TestUrProgramTemplateConsoleNotYet(t *testing.T) {
 	for name, answer := range map[string]map[string]any{"none": {"none": true, "templates": false}, "no word of templates": {"none": false}, "no such method": nil} {
-		t.Log("the daemon answers", name)
-		testUrProgramTemplateConsoleNotYet(t, answer)
+		t.Log(name)
+		{
+			testUrProgramTemplateConsoleNotYet(t, answer)
+		}
 	}
 }
 
@@ -165,7 +167,7 @@ func testUrProgramTemplateConsoleNotYet(t *testing.T, answer map[string]any) {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	view := &urHarnessView{cli: cli, network: "net", person: true}
+	view := &urHarnessView{cli: cli, network: "net", person: true, agent: &sidecar.HarnessAgentReply{}}
 	size := urHarnessConsoleSize{columns: 90, rows: 15}
 	for _, repository := range []string{"", "acme/api"} {
 		gallery, err := openUrTemplateConsole(view, repository)

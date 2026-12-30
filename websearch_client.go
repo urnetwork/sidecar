@@ -493,7 +493,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	}
 	accepted, left := false, false
 	for i, entry := range entries {
-		// one that rested is asked after all, so it isn't passed over
+		// one that rested is asked after all, and what comes of it is told instead
 		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool { return one.Engine == entry.Engine })
 		run, err := (*webSearchRun)(nil), query.tierRefusal(ctx, entry)
 		if err == nil {

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Gemini CLI's hook payloads, version 1, written from the design alone (§16.7's table, QD-1592, and the lane's reading
 // of its names, QD-1784): ~/.gemini/settings.json's hooks run `ur hook gemini` at SessionStart, BeforeAgent,

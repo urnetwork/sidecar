@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -98,8 +99,7 @@ func TestSshDeviceBridgeAuthenticatesPeer(t *testing.T) {
 	}
 }
 
-// Another device's entry reaches this one as it opens its own key: on its way to another device or to an enclave's room,
-// as it dials for an app, as its person asks another member for the agents on theirs, and as a session comes in. The key
+// Another device's entry reaches this one as it opens its own key: on its way to another device, as it dials for an app, as its person asks another member for the agents on theirs, and as a session comes in. The key
 // stands under that entry too, so each waits for it. None of them may tell the person that the key was refused.
 func TestSshOwnKeyFollowsConfig(t *testing.T) {
 	device, net, client, transport := newTestSshRegistration(t)
@@ -120,10 +120,6 @@ func TestSshOwnKeyFollowsConfig(t *testing.T) {
 			if err == nil && local.device != own {
 				t.Errorf("the key is %s's", local.device)
 			}
-			return err
-		},
-		"a room's host key": func(ctx context.Context) error {
-			_, err := (&enclaveBrokerSource{device: device}).hostKeyRoute(ctx)
 			return err
 		},
 		"an app's dial": func(ctx context.Context) error {
@@ -171,15 +167,44 @@ func TestSshOwnKeyFollowsConfig(t *testing.T) {
 	}
 }
 
-// A device proves an enclave's host key with the SSH key it registered. One that has made none is told that, and not that
-// its store lacks a file.
-func TestEnclaveHostKeyRefusesADeviceThatMadeNoSshKey(t *testing.T) {
+// A device that never made an SSH key reads an enclave's host key all the same, since nothing signs in on that connection,
+// and makes none for it. The person's first cloud computer comes before any key. A connection that signs in takes the key.
+func TestEnclaveHostKeyNeedsNoSshKey(t *testing.T) {
 	device, net, client, _ := newTestSshRegistration(t)
 	client.position = NewMonitorValue(net.n)
 	client.stopped = NewMonitorValue[*ConfigForkError](nil)
-	testSshComponent(t, device)
-	route, err := (&enclaveBrokerSource{device: device}).hostKeyRoute(t.Context())
-	if route != nil || !errors.Is(err, ErrSshDeviceKeyRefused) || errors.Is(err, ErrSidecarStoreAbsent) {
+	device.compute.Store(newSidecarComputeComponents(device, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations), func(registration *sidecarComputeRegistration) bool {
+		return registration.name != sshKeysComponentName && registration.name != remoteHarnessComponentName
+	})))
+	keys, err := device.SshDeviceKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &enclaveBrokerSource{device: device}
+	if route, err := source.hostKeyRoute(); route != nil || !errors.Is(err, ErrRemoteHarnessUnavailable) {
+		t.Fatalf("a device with no way to a room: %+v, %v", route, err)
+	}
+
+	dialed := errors.New("dialed")
+	host := &appSshHost{ctx: t.Context(), core: device, links: struct{ PageOverlayLinks }{}, settings: DefaultPageOverlaySettings(),
+		read: func(Id, Id, bool) (*AppSshRoute, error) { return nil, dialed }}
+	remove, err := device.InstallSshRoster(host.dial, host.dialEnclave, func(func()) func() { return func() {} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	route, err := source.hostKeyRoute()
+	if err != nil || route.local.network != net.networkId || route.local.device != device.Identity().SidecarId || !route.local.active() {
 		t.Fatalf("a device with no SSH key: %+v, %v", route, err)
+	}
+	room := NewId()
+	for _, hostKey := range []bool{true, false} {
+		window := &sshEnclaveWindow{core: device, network: net.networkId, device: room, hostKey: hostKey, allowed: func() bool { return true }}
+		if _, err := host.open(t.Context(), net.networkId, room, window); !errors.Is(err, ErrHarnessRpcRefused) || errors.Is(err, dialed) != hostKey {
+			t.Errorf("a connection for the host key alone, %t: %v", hostKey, err)
+		}
+	}
+	if _, err := keys.readSigner(false); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("the read made this device an SSH key: %v", err)
 	}
 }

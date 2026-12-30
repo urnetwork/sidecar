@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Status for installed Harness skill files, and the daemon's refresh of them (DESIGN §16.7: "`ur` rewrites the set ...
 // when it updates and when a feature turns on or off"; DESIGN-COMPUTE §20.9; T23, QD-1643).

@@ -113,6 +113,16 @@ func TestASignInAloneStartsNoNetwork(t *testing.T) {
 	if start := world.sidecar.NetworkStart(); start != SidecarNetworkStartNone {
 		t.Fatalf("before the log was read: %q", start)
 	}
+	if review, err := world.sidecar.ReviewLogout(); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("before the log was read it says what a sign-out would lose: %+v, %v", review, err)
+	}
+	identity, err := world.sidecar.devicesReady()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.sidecar.signOut(t.Context(), identity); !errors.Is(err, ErrSidecarLogoutUnverified) {
+		t.Fatalf("before the log was read it signs out without a word to the log: %v", err)
+	}
 	follower := world.follower(world.sidecar)
 	for _, mode := range []StorageMode{StorageModeHosted, StorageModeIsland} {
 		if follower.bootstraps(mode) {
@@ -134,9 +144,34 @@ func TestASignInAloneStartsNoNetwork(t *testing.T) {
 	if start := world.sidecar.NetworkStart(); start != SidecarNetworkStartAbsent {
 		t.Fatalf("the store answered no log: %q", start)
 	}
+	// whoever goes on to another network from here is asked about nothing
+	if review, err := world.sidecar.ReviewLogout(); err != nil || review.ReviewSha256 == "" || review.Queued != 0 || len(review.OnlyCopies)+len(review.Inboxes) != 0 {
+		t.Fatalf("a network that nobody started has something to lose: %+v, %v", review, err)
+	}
+	if removed, err := world.sidecar.signOut(t.Context(), identity); err != nil || removed {
+		t.Fatalf("a device can't leave a network that nobody started: %t, %v", removed, err)
+	}
 	secrets := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace)
 	if _, err := secrets.Get(sidecarFirstConfigDraftName); !errors.Is(err, ErrSidecarStoreAbsent) {
 		t.Fatalf("a candidate Genesis was drafted: %v", err)
+	}
+	// the store's earlier answer isn't enough: it may not answer now, and somebody may have started the network since
+	for _, change := range []struct {
+		projection *sidecarConfigProjectionReply
+		start      SidecarNetworkStart
+	}{
+		{start: SidecarNetworkStartAbsent},
+		{projection: &sidecarConfigProjectionReply{Genesis: []byte("a genesis")}, start: SidecarNetworkStartNone},
+	} {
+		world.api.stateLock.Lock()
+		world.api.projection = change.projection
+		world.api.stateLock.Unlock()
+		if removed, err := world.sidecar.signOut(t.Context(), identity); !errors.Is(err, ErrSidecarLogoutUnverified) || removed {
+			t.Fatalf("it leaves without a word to the log, on the store's earlier answer: %t, %v", removed, err)
+		}
+		if start := world.sidecar.NetworkStart(); start != change.start {
+			t.Fatalf("the network's start is %q, not %q", start, change.start)
+		}
 	}
 }
 

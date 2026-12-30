@@ -78,14 +78,15 @@ func TestAnApprovalKeyConfirmsAKeyThatLetsDevicesIn(t *testing.T) {
 		asked += 1
 		return device.Assert(t.Context(), handle.KeyId, message)
 	}
-	// a provider's keys follow one seed sequence: its second key is none of the device's
-	other := newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	if _, err := other.Register(t.Context()); err != nil {
-		t.Fatal(err)
+	// the first key of every such provider is the same one, so another device's is its second
+	other, otherHandle := newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), (*PresenceKeyHandle)(nil)
+	for range 2 {
+		if otherHandle, err = other.Register(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	otherHandle, err := other.Register(t.Context())
-	if err != nil || bytes.Equal(otherHandle.KeyId, handle.KeyId) {
-		t.Fatalf("another key: %v", err)
+	if bytes.Equal(otherHandle.KeyId, handle.KeyId) {
+		t.Fatal("the other device has this one's key")
 	}
 	authority := &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}
 	authority.liveKeys = append(authority.liveKeys, device.row(handle.KeyId, world.net.ownerMemberId, world.hostId))

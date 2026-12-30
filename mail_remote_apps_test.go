@@ -231,6 +231,10 @@ func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
 	if count, _ := pair.paired.gate.counts(); count != actions {
 		t.Errorf("a code nobody could send asked the gate %d times", count-actions)
 	}
+	if forward, err := receiver.client.Forward(ctx); err != nil || forward != nil {
+		t.Errorf("a code that never left set the receiver's %v: %v", forward, err)
+	}
+	// the entry itself is the receiver's to read
 	_, readErr := device.Forward(ctx)
 	if on, ok := MailOnReceiverOf(readErr); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
 		t.Errorf("read: %v", readErr)

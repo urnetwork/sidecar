@@ -54,7 +54,7 @@ func TestHarnessCloseStillTellsHowTheRunEnded(t *testing.T) {
 	})
 	mustEmit(t, harness, agentId, NewHarnessAgentStartEvent())
 	<-entered
-	mustEmit(t, harness, agentId, harnessTestDelta(0, "The run's last words."))
+	mustEmit(t, harness, agentId, harnessTestDelta(0, "The last words."))
 	mustEmit(t, harness, agentId, NewHarnessAgentEndEvent(nil, false))
 	mustEmit(t, harness, agentId, NewHarnessAgentSettledEvent(false, HarnessStopSessionHeld))
 	mustEmit(t, harness, agentId, NewHarnessSessionLeftEvent(NewId(), false))

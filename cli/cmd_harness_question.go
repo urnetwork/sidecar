@@ -21,7 +21,8 @@ func (self *urHarnessView) openEventSession(ctx context.Context, params *sidecar
 	if err != nil {
 		return nil, err
 	}
-	if err := client.Call(callCtx, sidecar.HarnessDaemonMethodAgent, params, self.person, agent); err != nil {
+	// the daemon ends it once it is done, or once a Ctrl-C ends this session
+	if err := client.Call(ctx, sidecar.HarnessDaemonMethodAgent, params, self.person, agent); err != nil {
 		client.Close()
 		return nil, err
 	}

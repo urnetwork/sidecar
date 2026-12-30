@@ -229,7 +229,7 @@ func TestListenersRepoReadChecksVerifiedSlotIdentity(t *testing.T) {
 	check := func(id Id) error {
 		return checkListenersRepoReadVersion(writer.world.config, writer.world.repoId, ListenersFilePath(id), verified, aclTestNow)
 	}
-	// a list is versionless from the first write (DESIGN-COMPUTE.md §26.6), and in no other versioning a list
+	// a list keeps its newest version alone, and one of any other versioning is none
 	for versioning, taken := range map[protocol.EvsVersioning]bool{
 		protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS: true,
 		protocol.EvsVersioning_EVS_VERSIONING_KEPT:        false,

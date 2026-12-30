@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The kept response across restarts (DESIGN-COMPUTE §8.5's retries and crash paragraphs; D-GW-5, IC-19, R2-04;
 // GW-M12-05): each call's answer is kept from its first byte in the network's sealed store, whose files are sealed

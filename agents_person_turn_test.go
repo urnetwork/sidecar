@@ -105,7 +105,7 @@ func (self *testPersonTurns) listen() {
 		watch.Close()
 	}
 	self.t.Cleanup(func() {
-		// each time it listened has a cleanup, and the first of them ends the last watch
+		// a restart listens again, and the later of the two ends it
 		if self.unwake != nil {
 			self.deafen()
 		}

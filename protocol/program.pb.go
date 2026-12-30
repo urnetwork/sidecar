@@ -608,7 +608,10 @@ type ProgramShareBody struct {
 	// Who signs in to the graph and the file (QD-1876), in the approval's own numbers: 1 any URnetwork account, 2 the
 	// network's members. Missing or any other value reads as 2. A share is as wide as 1 only while every version in its
 	// line says 1 and the first was written under an approval, so nothing widens a share once it is written.
-	Audience      uint32 `protobuf:"varint,13,opt,name=audience,proto3" json:"audience,omitempty"`
+	Audience uint32 `protobuf:"varint,13,opt,name=audience,proto3" json:"audience,omitempty"`
+	// The SHA-256 of the Signed Genesis of the island the share was made on, 32 B, from which and the member its host
+	// comes (QD-1984); empty for a host of the member alone. The share keeps it through every migration, as its host.
+	StoreGenesis  []byte `protobuf:"bytes,14,opt,name=store_genesis,json=storeGenesis,proto3" json:"store_genesis,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -732,6 +735,13 @@ func (x *ProgramShareBody) GetAudience() uint32 {
 		return x.Audience
 	}
 	return 0
+}
+
+func (x *ProgramShareBody) GetStoreGenesis() []byte {
+	if x != nil {
+		return x.StoreGenesis
+	}
+	return nil
 }
 
 // QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
@@ -892,7 +902,7 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\flast_outcome\x18\x0e \x01(\tR\vlastOutcome\x12(\n" +
 	"\x10last_time_millis\x18\x0f \x01(\x03R\x0elastTimeMillis\x12.\n" +
 	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\x12(\n" +
-	"\x10last_result_json\x18\x11 \x01(\fR\x0elastResultJson\"\xa4\x03\n" +
+	"\x10last_result_json\x18\x11 \x01(\fR\x0elastResultJson\"\xc9\x03\n" +
 	"\x10ProgramShareBody\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\fR\ashareId\x12\x1d\n" +
 	"\n" +
@@ -909,7 +919,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	" \x01(\tR\vdescription\x12%\n" +
 	"\x0ecreated_millis\x18\v \x01(\x03R\rcreatedMillis\x12%\n" +
 	"\x0erevoked_millis\x18\f \x01(\x03R\rrevokedMillis\x12\x1a\n" +
-	"\baudience\x18\r \x01(\rR\baudience\"\xc6\x01\n" +
+	"\baudience\x18\r \x01(\rR\baudience\x12#\n" +
+	"\rstore_genesis\x18\x0e \x01(\fR\fstoreGenesis\"\xc6\x01\n" +
 	"\x12DeviceActionFields\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x14\n" +

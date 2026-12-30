@@ -140,6 +140,8 @@ type EvsEngineDeps struct {
 	// /evs/v1/store/object/<key> on a local store, which NewLocalEvs reads from the store's own log
 	// (NewStoreReader). nil refuses both routes 403 SCOPE, failing closed (store_objects.go).
 	StoreReader func(principal *sidecar.Principal) EvsAuthAnswer
+	// Whether a device holds this store (NewLocalEvs), so that no merge entry says what comes into it (mergeArrivalFrom).
+	HeldByDevice bool
 	// Takes the store's one snapshot for the device exporting it (store_snapshot.go), the holder's
 	// sidecar.StorageHostHoldExport. nil keeps none, and a request that names one is refused.
 	StoreHold func(ctx context.Context) (StoreSnapshotHold, error)

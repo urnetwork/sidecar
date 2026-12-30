@@ -414,10 +414,6 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 	if err != nil {
 		return nil, signerId, false, err
 	}
-	manifest, err := keys.manifest(ctx, epoch)
-	if err != nil {
-		return nil, signerId, false, err
-	}
 	indexTokens, err := keys.tokenPathIn(ctx, [][]byte{[]byte(harnessEvsIndexName)}, epoch)
 	if err != nil {
 		return nil, signerId, false, err
@@ -472,9 +468,12 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 			if err != nil {
 				return nil, signerId, false, nil
 			}
-			name, err := EvsNameOpen(manifest, pathKey, tokenPath.Last(), token, row.GetSealedName())
+			name, err := keys.openRow(ctx, row, epoch, push.GetGeneration(), pathKey, tokenPath.Last(), token)
 			if err != nil {
-				return nil, signerId, false, nil
+				if evsNameTampered(err) {
+					err = nil
+				}
+				return nil, signerId, false, err
 			}
 			self.tree.add(change.path, string(name), protocol.EvsEntryKind(row.GetKind()) == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY)
 		}

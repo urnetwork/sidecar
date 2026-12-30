@@ -412,6 +412,10 @@ func TestAPoisonedFirstGenerationTellsItsLog(t *testing.T) {
 	if err := a.client.TestHoldPoisonedFirst(world.repoId, world.groupId, world.gen1.generation, world.gen1.key); err != nil {
 		t.Fatal(err)
 	}
+	// a refused generation alone is no key to read the repo by: one is on its way
+	if _, err := a.client.CurrentRepoKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Errorf("the current key where the only one held was refused: %v", err)
+	}
 	world.followOtherLog(6, 5)
 	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 		t.Errorf("a rotation: %v", err)

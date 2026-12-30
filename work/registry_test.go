@@ -18,11 +18,11 @@ import (
 )
 
 // §14.5's fourteen jobs after CA-152 and the model files' move to config (owner, 1278), entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and
-// compute_credit_expiry (§48.7), compute_credit_closed (owner decision 1507), §9.12's queued compute_refund_send, and three queued retirement names. Each is registered or listed unbuilt, never
-// both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
+// compute_credit_expiry (§48.7), compute_credit_closed, which gives credit that nothing could spend its days back (§48.7), §9.12's queued
+// compute_refund_send, and three queued retirement names. Each is registered or listed unbuilt, never both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
-	if len(design) != 23 {
+	if len(design) != 23 || RegisteredJob("compute_credit_closed") == nil {
 		t.Fatalf("the table holds %d jobs, want twenty and three retirements", len(design))
 	}
 	names := map[string]bool{}

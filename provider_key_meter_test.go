@@ -241,6 +241,20 @@ func TestProviderKeyMeterThroughARestart(t *testing.T) {
 	}
 }
 
+// A device's own store takes the name that the count goes by: its rule for names is stricter than the memory's.
+func TestProviderKeyMeterInItsOwnStore(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	clock := &testProviderKeyMeterClock{current: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}
+	store, repoId, limit := storeOf(t, instance, testNetworkId, providerKeySpendingStoreName), NewId(), int64(100)
+	call, err := newTestProviderKeyMeter(t, store, clock).hold(repoId, &limit, 30)
+	if err != nil || call == (Id{}) {
+		t.Fatalf("held %s: %v", call, err)
+	}
+	if _, own, _ := newTestProviderKeyMeter(t, store, clock).now(repoId); own != 30 {
+		t.Errorf("after a restart %d", own)
+	}
+}
+
 // A new month starts at nothing, a call that ran over its end counts where it was held, and an old month goes.
 func TestProviderKeyMeterMonths(t *testing.T) {
 	clock := &testProviderKeyMeterClock{current: time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)}

@@ -17,11 +17,19 @@ import (
 
 // <state>/store/ holds the store this device keeps, at <network_id>/, and a second one while a migration runs, at
 // <network_id>-<g8>/ (StorageStoreDirectoryName). ur daemon keeps a network's client certificates at
-// <state>/tls/<network_id>/ and its bridge's posture at <state>/bridge/<network_id>/ (cli's daemon_desktop_tls.go and
-// bridge_wire.go), and what its Go apps' builds keep, their compiled packages, at <state>/goapps/<network_id>/
+// <state>/tls/<network_id>/ and its bridge's posture at <state>/bridge/<network_id>/, and for a store of a device's own at
+// <network_id>-<mode>-<genesis>/ (cli's daemon_desktop_tls.go and bridge_wire.go), and what its Go apps' builds keep, their compiled packages, at <state>/goapps/<network_id>/
 // (goappbuilder's desktop.go). A phone keeps the files it shares by link at <state>/shared/<network_id>/
 // (socket_share_app.go).
-var networkEraseTreeNames = []string{storeTreeName, "tls", "bridge", "goapps", sharedFilesTreeName}
+var networkEraseTreeNames = []string{storeTreeName, "tls", bridgePostureTreeName, "goapps", sharedFilesTreeName}
+
+const bridgePostureTreeName = "bridge"
+
+// Whether entry is a network's directory under the tree, whose own is called name: the stores and the bridge's postures of
+// one network are several.
+func isNetworkDirectory(treeName string, entry string, name string) bool {
+	return entry == name || (treeName == storeTreeName || treeName == bridgePostureTreeName) && strings.HasPrefix(entry, name+"-")
+}
 
 // Removes every directory of networkId under those trees but its stores where keepStores says so, and nothing of another
 // network's. A tree that is not there holds nothing.
@@ -62,7 +70,7 @@ func (self *osStoreBackend) networkStoreNames(networkId Id, inUse []Id) ([]strin
 	return networkStoreNamesOf(names, networkId, inUse), nil
 }
 
-// Removes a network's directory under each named tree, and from the store tree each of its stores.
+// Removes a network's directory under each named tree, and from the store and bridge trees each of its own.
 func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []string) error {
 	if networkId == (Id{}) {
 		return ErrSidecarStoreName
@@ -70,8 +78,8 @@ func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []s
 	name := networkId.String()
 	for _, treeName := range treeNames {
 		var matches func(entry string) bool
-		if treeName == storeTreeName {
-			matches = func(entry string) bool { return strings.HasPrefix(entry, name+"-") }
+		if treeName == storeTreeName || treeName == bridgePostureTreeName {
+			matches = func(entry string) bool { return isNetworkDirectory(treeName, entry, name) }
 		}
 		if err := self.removeUnderTreeWithSync(treeName, matches, name, syncLogoutDirectory); err != nil {
 			return err
@@ -95,7 +103,7 @@ func (self *osStoreBackend) keepsNetworkDirectory(networkId Id) (bool, error) {
 			return false, storeFault(err)
 		}
 		if slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
-			return entry.Name() == name || treeName == storeTreeName && strings.HasPrefix(entry.Name(), name+"-")
+			return isNetworkDirectory(treeName, entry.Name(), name)
 		}) {
 			return true, nil
 		}

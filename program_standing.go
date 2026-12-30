@@ -1124,15 +1124,16 @@ type programScheduleVersion struct {
 	approved bool
 }
 
-// Whether only an act of the person's own starts the schedule again (§29.10): they turned it off or narrowed it, or it
-// paused for what they have to change first. One that paused for an approval waits for no other act, and the approval of
-// the program as it is now is that (owner decision 1256). nil is a schedule that never was.
+// Whether the person took back some of what was approved, by turning the schedule off or narrowing it, or the schedule is
+// paused for a reason that an approval doesn't change, such as its budget. Only an act of theirs starts it again (§29.10).
+// One that the runner paused because no approval covered its program waits for just that approval (owner decision 1256).
+// nil is a schedule that never was.
 func (self *programScheduleVersion) withdrawn() bool {
 	if self == nil {
 		return false
 	}
-	asksApproval := self.body.GetState() == programScheduleStatePaused && self.body.GetOffReason() == ProgramScheduleReasonApproval
-	return self.body.GetState() != programScheduleStateActive && !asksApproval || len(self.body.GetNarrowedScopeJson()) != 0
+	awaited := self.body.GetState() == programScheduleStatePaused && self.body.GetOffReason() == ProgramScheduleReasonApproval
+	return self.body.GetState() != programScheduleStateActive && !awaited || len(self.body.GetNarrowedScopeJson()) != 0
 }
 
 // One session entry in the writer's journal, as far as a scheduled run's root is told by it (scheduledRoot).

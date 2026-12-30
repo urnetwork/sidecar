@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The switch of a person's cloud computer (assistant_cloud_facts.go), over the server that every computer has
 // (assistant_server.go). What the network's log says is the switch: the server is on while the person's yes stands there and
@@ -44,7 +44,8 @@ type assistantCloudBackend interface {
 	revoke(ctx context.Context, grantId []byte) error
 }
 
-// The grant that one press of the switch asks for, from its filing to its end.
+// A question to the person that is still out about the cloud computer's grant: it can be cancelled, and done closes when its
+// result is in.
 type assistantCloudAsk struct {
 	cancel context.CancelCauseFunc
 	// closed once the request waits or there is none, and once it is over
@@ -75,19 +76,19 @@ type assistantCloud struct {
 	ended map[string]bool
 }
 
-// The switch over changed, which is told of each change, clock and log.
+// The switch of a person's cloud computer, with a real clock and the default log where none is given.
 func newAssistantCloud(changed func(), clock Clock, log Logger) *assistantCloud {
 	return &assistantCloud{changed: changed, wake: make(chan struct{}, 1), clock: clockOrReal(clock), log: loggerOrDefault(log), ended: map[string]bool{}}
 }
 
-// Whether this device ended the grant itself.
+// Whether this computer's person took the grant back here, even if the network's log doesn't say so yet.
 func (self *assistantCloud) isEnded(grantId []byte) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.ended[hex.EncodeToString(grantId)]
 }
 
-// Notes that this device ended the grant.
+// Marks the grant as taken back here, from which moment it counts no more.
 func (self *assistantCloud) end(grantId []byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -143,7 +144,7 @@ func (self *assistantCloud) follow(ctx context.Context) {
 	}
 }
 
-// Ends the grant in the network's log, within a bound of its own. A failure is logged and answered.
+// Writes the grant's end into the network's log, within a bounded time. A failure is logged and returned for a later try.
 func (self *assistantCloud) revoke(ctx context.Context, grantId []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, assistantCloudRevokeTimeout)
 	defer cancel()
@@ -336,23 +337,23 @@ type sidecarAssistantCloudBackend struct {
 	host       func(ctx context.Context) (string, []string, error)
 }
 
-// Why this computer can't serve assistants, as the Sidecar's own assistants say it.
+// Why this cloud computer doesn't serve assistants, or that it does.
 func (self *sidecarAssistantCloudBackend) refusal() AssistantServeRefusal {
 	return self.assistants.Refusal()
 }
 
-// The grant that opens this cloud computer to assistants, nil for none.
+// The id of the grant in the log under which this computer is reached from outside.
 func (self *sidecarAssistantCloudBackend) grant() ([]byte, error) {
 	return self.assistants.cloudGrant(self.sidecarId)
 }
 
-// Whether the enclave may reach the internet. False where that can't be told.
+// Whether the enclave may reach the internet, which also reads as no where that can't be told.
 func (self *sidecarAssistantCloudBackend) internet() bool {
 	internet, err := self.sidecar.EnclaveInternet()
 	return err == nil && internet
 }
 
-// What files and withdraws the grant, at the policy in force.
+// What files a grant for this computer's address. It fails where the network's log isn't followed on this device.
 func (self *sidecarAssistantCloudBackend) filer() (*AclGrantFiler, *sidecarTlsPublishBackend, error) {
 	follower := self.sidecar.ConfigFollower()
 	if follower == nil || follower.AclEngine() == nil {
@@ -435,7 +436,7 @@ func (self *sidecarAssistantCloudBackend) ask(ctx context.Context, filed func(ap
 	}
 }
 
-// Takes the question back that waits for the person.
+// Takes back a request for a grant that still waits for its approval.
 func (self *sidecarAssistantCloudBackend) withdraw(approvalId Id) error {
 	return (&sidecarTlsPublishBackend{sidecar: self.sidecar}).withdraw(context.Background(), approvalId)
 }

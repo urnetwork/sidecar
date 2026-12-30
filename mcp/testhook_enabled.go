@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && sidecar_testhooks
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension)) && sidecar_testhooks
 
 // The sidecar_testhooks half of this package's test seams: each forwards to the root's entry point.
 

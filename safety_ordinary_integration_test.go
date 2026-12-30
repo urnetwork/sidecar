@@ -67,6 +67,7 @@ func TestSafetyOrdinaryClassifierVerdict(t *testing.T) {
 	sources := component.AutoSources()
 	sources.AutoCapable = func(id Id) (bool, error) { return id == memberId, nil }
 	sources.Mode = mode
+	// the person marked nothing
 	sources.Marks = &testSafetyMarks{}
 	sources.Policy = &testSafetyPolicy{kinds: []SidecarActionKind{kind}, admits: true}
 	args := &SafetyAutoArgs{

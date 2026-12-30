@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// What waits on the subagent read of it: what it does, asks and answered.
+// What has been heard so far of a subagent on another device: its tools, a question it waits on, and how it ended.
 type harnessRemoteWatch struct {
 	clock Clock
 

@@ -121,13 +121,14 @@ func TestAgentWatchReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	world.members[signerId] = memberId
 	client.settings.CardKeptByteCount = 0
 	kept = newAgentCardsKept(client)
-	// the card that moved has a version more to read by now, and each card is walked to its first version again, since its
-	// writer was judged otherwise by the pass before
-	nothing := pass("the first pass that keeps nothing", agentCount, nil)
-	// how far a card was judged the client keeps (agents_walk.go), and never what evs gave for it: its newest version is
-	// asked for and the bytes of the one taken are read again at each pass
-	if again := pass("a pass that kept nothing", agentCount, nil); nothing < first || again != 2*agentCount {
-		t.Errorf("two passes that keep nothing read %d and %d paths, the first of all %d", nothing, again, first)
+	// the client judges the cards anew once their writer is back, and the card that moved has a version more to read by now
+	if judged := pass("the first pass that keeps nothing", agentCount, nil); judged < first {
+		t.Errorf("the pass that judged the cards anew read %d paths, the first of all %d", judged, first)
+	}
+	// from then on it holds each card's judgment (agents_walk.go), and a pass still asks for every card's newest version and its bytes
+	nothing := pass("a pass that kept nothing", agentCount, nil)
+	if again := pass("another pass that kept nothing", agentCount, nil); nothing != 2*agentCount || again != nothing {
+		t.Errorf("two passes that keep nothing read %d and %d paths of %d cards", nothing, again, agentCount)
 	}
 }
 
@@ -293,14 +294,13 @@ func TestAgentStatusReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	}
 }
 
-// A repo that counts the reads of each path's history.
+// A repo that counts the walks of each path's history, however many answers each takes.
 type testAgentsCountedRepo struct {
 	AgentsRepoAccess
 	historyCounts map[string]int
 }
 
-// Counts the read by its path. One that goes on below an answer is the same read's, which walks the path a version at a
-// time (agents_walk.go).
+// Counts the walk by its path.
 func (self *testAgentsCountedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if args.After == nil {
 		self.historyCounts[args.Path] += 1

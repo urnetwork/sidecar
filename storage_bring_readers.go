@@ -46,7 +46,7 @@ func (self *storageBringReadersError) Error() string {
 	return fmt.Sprintf("%s: %d devices", errStorageBringReaders, len(self.ids))
 }
 
-// The cause that callers ask for.
+// Makes the error match the one that says a merge is refused over who may read what it brings.
 func (self *storageBringReadersError) Unwrap() error {
 	return errStorageBringReaders
 }

@@ -193,6 +193,9 @@ type Net struct {
 	// which closeFailed reports at once
 	closeFailures       []error
 	closeFailedReported bool
+
+	// what Close undoes of the process's own state (atClose), the last first
+	undos []func()
 }
 
 // A fresh world. settings may be nil for the defaults. The caller closes it. Under sidecar_testhooks
@@ -283,11 +286,28 @@ func (self *Net) Close() {
 	self.closePush()
 	self.fakes.Redis.Close()
 	self.cancel()
+	var undos []func()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		undos, self.undos = self.undos, nil
+	}()
+	for _, undo := range slices.Backward(undos) {
+		undo()
+	}
 	if self.removeHooks != nil {
 		self.removeHooks()
 		self.removeHooks = nil
 	}
 	self.reportCloseFailures()
+}
+
+// Has Close run undo, once everything of the Net has ended: what a world of the Net changed in the process, for a
+// schedule that failed before the step that ends its world.
+func (self *Net) atClose(undo func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.undos = append(self.undos, undo)
 }
 
 // A context for one join, ending at NetSettings.ClientCloseTimeout, or never where that is not positive. Not the Net's
@@ -297,6 +317,43 @@ func (self *Net) clientCloseContext() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.Background(), timeout)
 	}
 	return context.WithCancel(context.Background())
+}
+
+// How a Sidecar's close that stands gets the time it waits for (Net.CloseSidecar): the real time after which the clock
+// goes on, and by how much it moves each interval of real time, five times as fast as time.
+const (
+	closeStandTimeout = 2 * time.Second
+	closePassInterval = 20 * time.Millisecond
+	closePassStep     = 100 * time.Millisecond
+)
+
+// Closes running and waits for it within NetSettings.ClientCloseTimeout.
+func (self *Net) closeSidecar(running *sidecar.Sidecar) error {
+	ctx, cancel := self.clientCloseContext()
+	defer cancel()
+	return self.CloseSidecar(ctx, running)
+}
+
+// CloseAndWait of running, for a test in whose middle a Sidecar stops. What it still tries to send as it closes, what the
+// record and its index files owe (RECORD.md 5.3) among it, has a limit on the Net's clock, which nothing moves while a test
+// waits here: once the close has taken closeStandTimeout, time goes on, closePassStep each closePassInterval, until it ends.
+func (self *Net) CloseSidecar(ctx context.Context, running *sidecar.Sidecar) error {
+	ended, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for wait := closeStandTimeout; ; wait = closePassInterval {
+			select {
+			case <-ended:
+				return
+			case <-time.After(wait):
+				self.clock.Advance(closePassStep)
+			}
+		}
+	}()
+	err := running.CloseAndWait(ctx)
+	close(ended)
+	<-stopped
+	return err
 }
 
 // Closes client and waits for its workers within NetSettings.ClientCloseTimeout, reporting one still running past it

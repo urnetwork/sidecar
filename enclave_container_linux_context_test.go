@@ -276,31 +276,34 @@ func TestEnclaveContainerLinuxKillWaitsForTheScope(t *testing.T) {
 		"empty": {events: "populated 0\nfrozen 0\n"}, "gone": {}, "left behind": {events: "populated 1\nfrozen 0\n", left: true},
 		"slow to die": {events: "populated 1\nfrozen 0\n", later: "populated 0\nfrozen 0\n"},
 	} {
-		cmd := exec.Command("sleep", "600")
-		if err := cmd.Start(); err != nil {
-			t.Fatal(name+":", err)
-		}
-		scope := t.TempDir()
-		count := filepath.Join(scope, "cgroup.events")
-		if sample.events != "" {
-			if err := os.WriteFile(count, []byte(sample.events), 0o600); err != nil {
-				t.Fatal(name+":", err)
+		t.Log(name)
+		{
+			cmd := exec.Command("sleep", "600")
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
 			}
-		}
-		process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: scope, emptyTimeout: 100 * time.Millisecond}
-		if sample.later != "" {
-			process.emptyTimeout = time.Minute
-			time.AfterFunc(20*time.Millisecond, func() {
-				// whole at once, as the kernel's own file is
-				os.WriteFile(count+".next", []byte(sample.later), 0o600)
-				os.Rename(count+".next", count)
-			})
-		}
-		if err := process.Kill(); (err != nil) != sample.left {
-			t.Errorf("%s: the kill answered %v", name, err)
-		}
-		if _, err := process.Wait(); err != nil {
-			t.Error(name+":", err)
+			scope := t.TempDir()
+			count := filepath.Join(scope, "cgroup.events")
+			if sample.events != "" {
+				if err := os.WriteFile(count, []byte(sample.events), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: scope, emptyTimeout: 100 * time.Millisecond}
+			if sample.later != "" {
+				process.emptyTimeout = time.Minute
+				time.AfterFunc(20*time.Millisecond, func() {
+					// whole at once, as the kernel's own file is
+					os.WriteFile(count+".next", []byte(sample.later), 0o600)
+					os.Rename(count+".next", count)
+				})
+			}
+			if err := process.Kill(); (err != nil) != sample.left {
+				t.Errorf("the kill answered %v", err)
+			}
+			if _, err := process.Wait(); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 }

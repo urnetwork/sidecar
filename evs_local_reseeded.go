@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A mount of a repo whose ref a site loss made shorter (DESIGN-DETAILS 8.5's re-seeded row; §11.13's re-seed row,
 // §19.10). The mount applied versions that no store holds any more. Once the device took the ref's EvsReseed, which

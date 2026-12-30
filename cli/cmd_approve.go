@@ -611,7 +611,8 @@ func runUrApproveTeamChange(ctx context.Context, cli *urCli, options docopt.Opts
 }
 
 // ur approve device <sidecar_id>: opens the item of a device of this member that waits to be let in, and asks for it. A
-// no leaves the item in ur approve's list.
+// no leaves the item in ur approve's list. The first device of somebody this device invited has an item of its own, which
+// lets it in under that person's name: it is asked for instead, and says whose it is.
 func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	sidecarId, err := sidecar.ParseId(urOptionString(options, "<sidecar_id>"))
 	if err != nil || sidecarId == (sidecar.Id{}) {
@@ -626,6 +627,9 @@ func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) er
 	network, err := urWaitingDeviceNetwork(ctx, cli, urApproveNetworksOf(ctx, cli, options), sidecarId)
 	if err != nil {
 		return err
+	}
+	if invited := urInvitedDevice(ctx, cli, network, sidecarId); invited != nil {
+		return decideUrApproval(ctx, cli, invited, sidecar.SidecarDecisionApprove)
 	}
 	opened := &urOpenAdmissionReply{}
 	if err := cli.callDaemon(ctx, urMethodApprovalsOpen, &urOpenAdmissionParams{Network: network, SidecarId: sidecarId}, true, opened); err != nil {
@@ -643,6 +647,25 @@ func runUrApproveDevice(ctx context.Context, cli *urCli, options docopt.Opts) er
 	fmt.Fprintf(tty, "Once approved, it is a device of yours like this one: it reads what you read, and can let in others.\n"+
 		"Approve only a phone or a computer. For a browser, answer no and run ur approve browser %s.\n", sidecarId)
 	return decideUrApproval(ctx, cli, items[index], sidecar.SidecarDecisionApprove)
+}
+
+// The item of sidecarId where it is the first device of somebody this device invited, nil for any other. What can't be read
+// now is none: the daemon then opens nothing for a device that it knows to be somebody else's (Sidecar.OpenDeviceAdmission).
+func urInvitedDevice(ctx context.Context, cli *urCli, network string, sidecarId sidecar.Id) *urApprovalItem {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodMembersJoinsRead, &sidecar.DaemonMembersParams{Network: network}, false, &sidecar.DaemonMembersJoinsTakeReply{}); err != nil {
+		return nil
+	}
+	items, err := urPendingApprovals(ctx, cli, []string{network})
+	if err != nil {
+		return nil
+	}
+	index := slices.IndexFunc(items, func(item *urApprovalItem) bool {
+		return item.Invite != nil && item.SidecarId != nil && *item.SidecarId == sidecarId
+	})
+	if index < 0 {
+		return nil
+	}
+	return items[index]
 }
 
 // Shows item on the terminal, asks, and sends decision for a yes.

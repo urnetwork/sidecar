@@ -120,8 +120,7 @@ func newEvsTestWriterCached(t *testing.T) (*evsTestWriter, *evsTestStaleCache) {
 // version the first made, sent once, where evs answered it 409 PATH_CONFLICT; a removal after a creation removes what
 // the creation made, where the plan found the path absent; and a write held to the version the first write answered
 // (QD-721) bears out, where the planner refused it as moved. The cache served the plan's first read, and the plan
-// read again fresh. A removal lists its path fresh before it plans, for the versionless files a directory may hold
-// (§11.7's removal row), so its plan reads at the head that listing pinned and the cache serves none of it.
+// read again fresh.
 func TestEvsWriteBackToBackOnAStaleCacheLands(t *testing.T) {
 	cases := []struct {
 		name string
@@ -181,11 +180,13 @@ func TestEvsWriteBackToBackOnAStaleCacheLands(t *testing.T) {
 			t.Errorf("%s: %d posts", c.name, got)
 		}
 		served := cache.readsSince(reads)
+		fresh := slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.fresh })
 		if c.remove {
+			// a removal lists what stands at its path first, always fresh, and its plan stands on that head
 			if len(served) == 0 || !served[0].fresh || slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.cached }) {
-				t.Errorf("%s: the reads %+v, not a fresh listing's and then none of the cache's", c.name, served)
+				t.Errorf("%s: the reads %+v, not a fresh listing and none of the cache's after it", c.name, served)
 			}
-		} else if len(served) == 0 || !served[0].cached || !slices.ContainsFunc(served, func(read evsTestCacheRead) bool { return read.fresh }) {
+		} else if len(served) == 0 || !served[0].cached || !fresh {
 			t.Errorf("%s: the plan's reads %+v, not the cache's and then a fresh one", c.name, served)
 		}
 		read, info, err := writer.read(t, path)

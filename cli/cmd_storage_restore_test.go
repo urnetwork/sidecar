@@ -25,6 +25,8 @@ type testUrRestores struct {
 	states    []*sidecar.DaemonStorageRestoreStatus
 	// start's, instead of a status
 	refusal string
+	// why a call that goes on did nothing, one for each in turn
+	goOnRefusals []string
 }
 
 // The confirmed calls, in order.
@@ -54,6 +56,9 @@ func (self *testUrRestores) register(t *testing.T, daemon *sidecar.Daemon) {
 			reply := &sidecar.DaemonStorageRestoreReply{Restore: testUrNext(&self.states)}
 			if name == sidecar.DaemonMethodStorageRestoreStart && self.refusal != "" {
 				reply.Refusal = &sidecar.DaemonStorageRefusal{Code: self.refusal}
+			}
+			if name == sidecar.DaemonMethodStorageRestoreContinue && 0 < len(self.goOnRefusals) {
+				reply.Refusal, self.goOnRefusals = &sidecar.DaemonStorageRefusal{Code: self.goOnRefusals[0]}, self.goOnRefusals[1:]
 			}
 			return reply, nil
 		}}); err != nil {
@@ -86,6 +91,12 @@ type testUrRestore struct {
 // A ur whose terminal answers lines, on a daemon that answers states in order.
 func newTestUrRestore(t *testing.T, enrolled bool, states []*sidecar.DaemonStorageRestoreStatus, lines ...string) *testUrRestore {
 	t.Helper()
+	return newTestUrRestoreWith(t, enrolled, states, nil, lines...)
+}
+
+// The same on a daemon that has the methods of more too.
+func newTestUrRestoreWith(t *testing.T, enrolled bool, states []*sidecar.DaemonStorageRestoreStatus, more []*sidecar.DaemonMethod, lines ...string) *testUrRestore {
+	t.Helper()
 	self := &testUrRestore{target: &testUrRestoreTarget{}, restores: &testUrRestores{states: states}, tty: &testTty{lines: lines}}
 	self.target.statusValue = sidecar.SidecarStatus{State: sidecar.SidecarStateUnenrolled}
 	if enrolled {
@@ -96,6 +107,11 @@ func newTestUrRestore(t *testing.T, enrolled bool, states []*sidecar.DaemonStora
 			t.Fatal(err)
 		}
 		self.restores.register(t, daemon)
+		for _, method := range more {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
 	self.cli, self.stdout, self.stderr = newTestUrCli(daemon.socketPath)
 	self.cli.settings.StorageExportPollInterval = time.Millisecond
@@ -240,6 +256,7 @@ func TestStorageRestoreSaysWhyItDidNothing(t *testing.T) {
 		sidecar.StorageRestoreAloneReasonMembers, sidecar.StorageRestoreAloneReasonIndexer, sidecar.StorageRestoreAloneReasonKnown,
 		sidecar.StorageRestoreAloneReasonInUse, sidecar.StorageRestoreAloneReasonOtherExport, sidecar.StorageRestoreAloneReasonFiles,
 		sidecar.StorageRestoreAloneReasonFolder, sidecar.StorageRestoreAloneReasonNoRoom, sidecar.StorageRestoreAloneReasonRetry,
+		sidecar.StorageRestoreAloneReasonElsewhere, sidecar.StorageRestoreAloneReasonSignedIn, sidecar.StorageRestoreAloneReasonOtherHolder,
 	} {
 		failed := testUrRestoreAt(urStorageRestoreReady)
 		failed.Reason, failed.ReasonAct = reason, sidecar.StorageRestoreAloneActCheck

@@ -12,11 +12,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A computer's address for outside assistants, in the form that a server takes, and its label there.
+const (
+	testAssistantLabel = "assistant-testtesttesttest"
+	testAssistantHost  = testAssistantLabel + ".net.example"
+)
+
 func newTestAssistantUse() *AssistantUse {
-	sidecarId := NewId()
-	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "assistant.example", SidecarId: sidecarId,
-		Address: "https://" + AssistantHost(NewId(), sidecarId, "") + ".net.example" + AssistantMcpPath,
-		Areas:   []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
+	return &AssistantUse{RequestId: NewId(), Name: "Claude", Site: "assistant.example", SidecarId: NewId(), Address: "https://" + testAssistantHost + AssistantMcpPath,
+		Areas: []AssistantArea{AssistantAreaFiles}, Days: 30, Code: "123456"}
 }
 
 // What is asked is what is stored, and the card says all of it: who, where it goes, what it may do, until when and the code.

@@ -80,7 +80,7 @@ type AssistantUseSettings struct {
 	CodeCharCount int
 }
 
-// The settings that ship.
+// The terms offered for a new assistant: the days it may be let in for, and the limits on what it says about itself.
 func DefaultAssistantUseSettings() *AssistantUseSettings {
 	return &AssistantUseSettings{Days: []int{1, 7, 30, 90}, DefaultDay: 30, NameCharCount: 64, SiteByteCount: 253, CodeCharCount: 6}
 }
@@ -305,7 +305,7 @@ func (self *AssistantUse) pageLines() []*ApprovalLine {
 // The run of an outside assistant: what it writes and asks is text from outside, whatever it read here.
 const RunTaintOutsideAssistant RunTaintReason = "outside_assistant"
 
-// The context key under which a call says that an outside assistant makes it.
+// The key under which a call's context says that an outside assistant makes it.
 type outsideAssistantContextKey struct{}
 
 // Marks what is done under ctx as an outside assistant's: the person answers each of its actions that the gate is asked
@@ -314,7 +314,7 @@ func WithOutsideAssistant(ctx context.Context) context.Context {
 	return context.WithValue(ctx, outsideAssistantContextKey{}, true)
 }
 
-// Whether an outside assistant makes the call.
+// Whether the call of this context comes from an assistant outside URnetwork.
 func outsideAssistantAsks(ctx context.Context) bool {
 	asks, _ := ctx.Value(outsideAssistantContextKey{}).(bool)
 	return asks

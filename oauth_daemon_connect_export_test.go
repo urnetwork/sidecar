@@ -34,13 +34,14 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 func (self *PlanDeviceForTest) Daemon(t *testing.T, end *PlanEnd) *ConnectDaemonForTest {
 	t.Helper()
 	core := withTestRuns(t, testComputeSidecar(), NewId())
-	person := newTestMemberConfigWorld(t)
+	// the person's Models, where they choose how a plan's calls leave
+	config := newTestMemberConfigWorld(t)
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(planComponentName, func(*Sidecar) (*sidecarPlans, error) {
 			return &sidecarPlans{store: self.Plans, end: end}, nil
 		}, nil),
-		newSidecarComputeRegistration(sidecarModelsComponentName, func(core *Sidecar) (*sidecarModels, error) {
-			return &sidecarModels{sidecar: core, settings: person.settings, infer: person.infer, store: person.store}, nil
+		newSidecarComputeRegistration(sidecarModelsComponentName, func(*Sidecar) (*sidecarModels, error) {
+			return &sidecarModels{sidecar: core, settings: config.settings, infer: config.infer, store: config.store}, nil
 		}, nil),
 	}))
 	return startTestConnectDaemon(t, core, DaemonPlanMethods())

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The runs above a caller, whichever of a daemon's networks they are in. A computer can host several networks, and an
 // agent whose run is in one of them can have `ur` read or write in another. It is none the less an agent there, and what
@@ -98,7 +98,7 @@ func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, i
 			runIds, err = runs.processRuns(ctx, processes)
 		}
 		if err != nil {
-			if !other.lostKeys(err) && !other.RunsUnreadable(err) {
+			if !other.RunsUnreadable(err) {
 				return nil, err
 			}
 			if !isAgent() {

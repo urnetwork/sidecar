@@ -78,6 +78,11 @@ func (self *harnessWorkspaceArgs) parent() string {
 	return self.Parent
 }
 
+// The folder this device's agents have theirs in.
+func (self *Harness) workspacesFolder() string {
+	return self.workspaceArgs().parent()
+}
+
 // A fresh workspace in args.Parent.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	hostPath, lock, err := makeHarnessFolder(args.parent(), args.Owner)

@@ -216,6 +216,52 @@ func TestHarnessStopEndsTheWholeTree(t *testing.T) {
 	}
 }
 
+// A stopped agent starts nothing for a late result of its own work. The person's answer to a question that it left open
+// goes on with it, and is heard once.
+func TestHarnessStoppedAgentGoesOnWithThePersonsAnswer(t *testing.T) {
+	ctx := t.Context()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"}).(*harnessAgent)
+	call := harnessTextCall("never")
+	call.release = make(chan struct{})
+	router.script(call)
+	if err := agent.Prompt(ctx, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	harnessAwait(t, "the call of the model", router.called)
+	agent.AbortAs(HarnessPersonOrigin())
+	if err := agent.waitUntilStopped(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := len(router.made())
+	if err := agent.deliverLater(ctx, "a late result", false); err != nil {
+		t.Fatal(err)
+	}
+	if agent.Running() || !agent.wasStopped() || len(router.made()) != calls {
+		t.Fatalf("a late result: running %t, stopped %t, %d calls more", agent.Running(), agent.wasStopped(), len(router.made())-calls)
+	}
+	const answer = "[sidecar] The person answered: Which cache size?: 64 MiB"
+	router.script(harnessTextCall("done"))
+	if err := agent.deliverLater(ctx, answer, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	if len(requests) != calls+1 || agent.wasStopped() {
+		t.Fatalf("the answer made %d calls, stopped %t", len(requests)-calls, agent.wasStopped())
+	}
+	heard := 0
+	for _, message := range requests[len(requests)-1].Messages {
+		heard += strings.Count(message.Text(), answer)
+	}
+	if heard != 1 {
+		t.Fatalf("the agent heard the answer %d times", heard)
+	}
+}
+
 // A stop ends the agent's jobs too, and their results wake nobody.
 func TestHarnessStopEndsJobs(t *testing.T) {
 	started, ended := make(chan struct{}), make(chan struct{})

@@ -21,8 +21,9 @@ import (
 )
 
 // Whether apiErr says all it may say and no more: its route, status and code, or for a limit's refusal the sentences of
-// the one mapping alone (quota_refusal_text.go, owner decision 1496). Those name the minute a wait ends, so the words are
-// held to the ones of just before the error was asked and of just after.
+// the one mapping alone (quota_refusal_text.go, owner decision 1496). Those name the minute a wait ends, by the clock of
+// the answer; where no answer's read dated the error, the words are held to the ones of just before it was asked and of just
+// after.
 func sidecarApiErrorSays(apiErr *SidecarApiError) (string, bool) {
 	textAt := func(now time.Time) string {
 		if apiErr.QuotaRefusal != nil {
@@ -33,6 +34,10 @@ func sidecarApiErrorSays(apiErr *SidecarApiError) (string, bool) {
 			text += " " + apiErr.Code
 		}
 		return text
+	}
+	if !apiErr.toldAt.IsZero() {
+		text := apiErr.Error()
+		return text, text == textAt(apiErr.toldAt)
 	}
 	before := textAt(time.Now())
 	text := apiErr.Error()

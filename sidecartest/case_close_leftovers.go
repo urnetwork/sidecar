@@ -82,6 +82,14 @@ type caseProcess struct {
 	// it has ended and nobody waited for it
 	zombie  bool
 	command string
+	// when it started, in the system's own count, or "" where the system's list does not say
+	start string
+}
+
+// Whether self is before, which was there already: the same command, or the same process now that it has ended, which
+// takes its command line from it.
+func (self *caseProcess) was(before *caseProcess) bool {
+	return before != nil && (before.command == self.command || self.zombie && self.start != "" && before.start == self.start)
 }
 
 // A socket of this process that takes connections or datagrams.
@@ -227,7 +235,7 @@ func (self *CaseLeftovers) findGoroutines(reading *CaseReading) {
 func (self *CaseLeftovers) leftProcesses(pidProcesses map[int]*caseProcess, testPid int) []string {
 	names := []string{}
 	for pid, process := range pidProcesses {
-		if before := self.startPidProcesses[pid]; pid == testPid || (before != nil && before.command == process.command) {
+		if pid == testPid || process.was(self.startPidProcesses[pid]) {
 			continue
 		}
 		descends, orphan := false, false

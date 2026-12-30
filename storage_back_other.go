@@ -60,7 +60,8 @@ func (self *Sidecar) compareStorageBackOther(ctx context.Context, clients *Stora
 	if err != nil {
 		return nil, err
 	}
-	compare, err := self.newStorageBackCompare(ctx, record, &storageBackSource{evs: clients.Evs, state: state, names: names})
+	// the words were typed, and nobody types them again because the app has just started
+	compare, err := self.awaitStorageBackCompare(ctx, record, &storageBackSource{evs: clients.Evs, state: state, names: names})
 	if err != nil {
 		return nil, err
 	}

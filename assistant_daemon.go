@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // The daemon's methods for outside assistants on this computer, for ur and the desktop apps (owner decision 1597). All are
 // the person's alone: a process under a harness is refused, so no agent opens the computer, lets one more in, or reads

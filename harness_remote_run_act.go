@@ -20,7 +20,7 @@ const (
 	HarnessRunActTakeBack = "take_back"
 )
 
-// One act on a job or a message of an agent, as another device asks for it.
+// A request from the person's other device to stop one job of an agent here, or to take back a message that waits.
 type HarnessRunActCall struct {
 	// HarnessRunActStopJob or HarnessRunActTakeBack
 	Act   string `json:"act"`
@@ -29,7 +29,7 @@ type HarnessRunActCall struct {
 	Id string `json:"id"`
 }
 
-// Whether the call names one of the two acts, and an agent and a target whose ids can be read.
+// Whether the request names one of the two acts and well-formed ids.
 func (self *HarnessRunActCall) valid() bool {
 	if self == nil || self.Act != HarnessRunActStopJob && self.Act != HarnessRunActTakeBack {
 		return false

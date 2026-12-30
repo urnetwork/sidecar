@@ -2,10 +2,32 @@
 
 // Settings › Privacy › Saved secrets (T41) sees only metadata. The
 // platform owns the control surface and confirmation. A native application
-// cannot display, edit or fill a saved input through these methods.
+// cannot display, edit or fill a saved input through these methods. It can
+// save one that the person types there, for a service they connected.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"slices"
+	"unicode/utf8"
+)
+
+// One place that a value can be saved for. The person sees both the
+// account's local label and the origin.
+type HumanSecretChoice struct {
+	Label       string           `json:"label"`
+	Destination HumanDestination `json:"destination"`
+}
+
+// Whether a saved input can have this name. A call names it in a stand-in.
+func HumanSecretNameValid(name string) bool {
+	return DefaultHumanInputSettings().labelValid(name)
+}
+
+// Whether a value can be saved at all: text that isn't empty or too long.
+func HumanSecretValueValid(value []byte) bool {
+	return 0 < len(value) && len(value) <= DefaultDeviceSealSettings().ValueMaxByteCount && utf8.Valid(value)
+}
 
 // Return the current member's names, destinations and times in name order.
 func (self *Sidecar) SavedHumanInputs(ctx context.Context) ([]HumanSecret, error) {
@@ -34,4 +56,64 @@ func (self *Sidecar) EraseSavedHumanInput(ctx context.Context, shown HumanSecret
 		return err
 	}
 	return store.erase(ctx, shown)
+}
+
+// Every address of the services that the member connected, in the order
+// of the connections. Enclave inputs are saved in the enclave's dialog.
+func (self *Sidecar) HumanInputChoices(ctx context.Context) ([]HumanSecretChoice, error) {
+	if self == nil || !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	store, err := self.humanSecretStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.choices(ctx)
+}
+
+// Save what the person typed under name for choice, as HumanInputChoices
+// listed it, and redact it on this device for good. Each use is confirmed
+// apart. The caller clears value, of which nothing is kept.
+func (self *Sidecar) SaveHumanInput(ctx context.Context, name string, choice HumanSecretChoice, value []byte) error {
+	if self == nil || !self.RedactionsPersonal() {
+		return ErrRedactionsTagged
+	}
+	store, err := self.humanSecretStore()
+	if err != nil {
+		return err
+	}
+	return store.saveChosen(ctx, name, choice, value)
+}
+
+// Intersect the record's hosts with the current definition on both the
+// list and the write. An arbitrary caller-supplied URL is never trusted.
+func (self *humanSecretStore) choices(ctx context.Context) ([]HumanSecretChoice, error) {
+	entries, err := self.store.List(ctx)
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	result := []HumanSecretChoice{}
+	for _, entry := range entries {
+		connection := entry.Connection
+		definition, err := self.store.Definition(connection)
+		if err != nil || definition == nil {
+			continue
+		}
+		for _, host := range definition.Narrow(connection.ApiHosts, connection.FeatureNames()).ApiHosts {
+			destination := humanServiceDestination(host, entry.RepoId)
+			if destination.bound() {
+				result = append(result, HumanSecretChoice{Label: connection.Label, Destination: destination})
+			}
+		}
+	}
+	return result, nil
+}
+
+// A choice that isn't offered any more is refused before anything is written.
+func (self *humanSecretStore) saveChosen(ctx context.Context, name string, choice HumanSecretChoice, value []byte) error {
+	choices, err := self.choices(ctx)
+	if err != nil || !slices.Contains(choices, choice) {
+		return ErrHumanInputUnavailable
+	}
+	return self.Save(ctx, choice.Destination, HumanInputField{Label: name, Kind: "text"}, value)
 }

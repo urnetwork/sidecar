@@ -25,7 +25,7 @@ type FileOpenArgs struct {
 	NamesOnly bool   `json:"names_only,omitempty"`
 	// The words are still being typed: the first cards by name alone, with no file, session or mail opened.
 	Typing bool `json:"typing,omitempty"`
-	// Search more: also fetch the names this device put away, for a person who asked for it.
+	// Search more: the names that this device put away are read too (FileFindArgs.More). The person's act, for one search.
 	More bool   `json:"more,omitempty"`
 	Run  string `json:"run,omitempty"`
 	Node string `json:"node,omitempty"`
@@ -533,7 +533,7 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 	return self.fileSaveChange(ctx, id, &fileEditorChange{text: text}, choice)
 }
 
-// Saves change in the session of id, which is opened for it where it was left.
+// Saves a change in an open editing session and tells what follows the session about the file as it now is.
 func (self *Sidecar) fileSaveChange(ctx context.Context, id string, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	editor, err := self.editor(id)
 	if err != nil {
@@ -554,7 +554,7 @@ func (self *Sidecar) FileDraft(ctx context.Context, id, text string) error {
 	return self.fileDraftChange(ctx, id, &fileEditorChange{text: text})
 }
 
-// Keeps change as the draft of the session of id.
+// Keeps an unsaved change of an open editing session as its draft.
 func (self *Sidecar) fileDraftChange(ctx context.Context, id string, change *fileEditorChange) error {
 	editor, err := self.editor(id)
 	if err != nil {

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A call's wait for its network's log. A daemon that a command has just started reads that log for some seconds before
 // it can name one of the record's logs or judge a push, so the call waits (Sidecar.AwaitLogStanding), and:

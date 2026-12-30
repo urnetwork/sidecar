@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // A tool call's progress notifications (MCP's progress utility, https://modelcontextprotocol.io/specification/
 // 2025-06-18/basic/utilities/progress; §16.10's async row): a handler reports through McpProgress while it runs, and a

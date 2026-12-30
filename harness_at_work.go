@@ -17,7 +17,8 @@ import (
 	"github.com/urnetwork/connect"
 )
 
-// How many sessions are at work on this device, and how far they got.
+// What a phone needs to know about the sessions here: how many are at work, how many on this device's own model, how many ended by
+// themselves and how many steps they took.
 type HarnessSessionsAtWork struct {
 	Count int
 	// those of Count that run on a model of this device's own
@@ -38,7 +39,7 @@ type harnessAtWork struct {
 	stepCount atomic.Int64
 }
 
-// The monitor of each change, made at its first use.
+// The monitor that tells waiters of a change, made on first use.
 func (self *harnessAtWork) monitorWithLock() *connect.Monitor {
 	if self.changes == nil {
 		self.changes = connect.NewMonitor()
@@ -46,7 +47,7 @@ func (self *harnessAtWork) monitorWithLock() *connect.Monitor {
 	return self.changes
 }
 
-// Tells the monitor that a session began.
+// Tells whoever waits that a session started to work.
 func (self *harnessAtWork) began() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

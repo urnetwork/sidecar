@@ -74,6 +74,8 @@ const (
 	ThreadBlockedOtherDevice = "other_device"
 	// its changes are on no branch of their own in the folder Text, so nothing can be merged yet
 	ThreadBlockedNeedsBranch = "needs_branch"
+	// this device can't publish it to the network, so the agent that left it in Text, in its own folder, merges it there
+	ThreadBlockedAgentFolder = "agent_folder"
 	// it changed since it was found, and its own review says how
 	ThreadBlockedChanged = "changed"
 	// its repository can't be read here now

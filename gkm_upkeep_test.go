@@ -704,13 +704,13 @@ func TestGkmUpkeepSendsItsKeyToTheStoreItBeginsAt(t *testing.T) {
 	}
 }
 
-// Secrets whose writes fail as often as told.
+// Secrets whose puts fail as often as told.
 type gkmTestFailingSecrets struct {
 	*gkmTestSecrets
 	putFailures chan error
 }
 
-// The next failure told, or the write.
+// The next failure told, or the put.
 func (self *gkmTestFailingSecrets) Put(name string, value []byte) error {
 	select {
 	case err := <-self.putFailures:

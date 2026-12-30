@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's catalog (D-MCP-3): McpCatalog holds every tool registered through AddTool, one static table that
 // McpServer.Install puts on each go-sdk Server before any session starts, so every session lists the same tools and

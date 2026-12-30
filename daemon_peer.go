@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Who holds the other end of a session (§5.8, §16.7). The system names the process that connected by its pid alone, and
 // a pid is handed on once its process has ended. A program can connect, start a second program that keeps the

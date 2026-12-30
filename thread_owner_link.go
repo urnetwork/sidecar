@@ -38,7 +38,7 @@ func (self *harnessSidecarThreads) threadDevice() Id {
 }
 
 // Sends the person's choice on the link their devices manage each other's runs with. The link ends with the act: the
-// thread itself reaches this device through the record.
+// thread itself reaches this device through the record. On a computer that runs ur it goes to their own enclaves alone.
 func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent Id, act *HarnessRemoteThread) (json.RawMessage, error) {
 	params, err := json.Marshal(act)
 	if err != nil {
@@ -48,7 +48,9 @@ func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent 
 	if err != nil {
 		return nil, err
 	}
-	link, err := self.sidecar.OpenHarnessManagement(ctx, name)
+	life, end := context.WithCancel(ctx)
+	defer end()
+	link, err := self.sidecar.openHarnessManagementAs(life, self.sidecar.ownEnclavePermit(life), name)
 	if err != nil {
 		return nil, err
 	}
@@ -57,8 +59,7 @@ func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent 
 }
 
 // The roster name of the harness that writes as device: a device's own, or the enclave's it is an incarnation of. It
-// probes neither. ur daemon, which has no member replica, names the member's enclaves alone, as it opens a link to them
-// alone.
+// probes neither.
 func (self *Sidecar) remoteHarnessNameOf(ctx context.Context, device Id) (string, error) {
 	selected := "device:" + device.String()
 	list, targets, _, err := self.remoteHarnessList(ctx, remoteHarnessNoProbe)

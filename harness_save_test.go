@@ -224,17 +224,18 @@ func TestHarnessSaveAnsweredTooLateIsRefused(t *testing.T) {
 // hears that, and not that it may never save (DESIGN 8.5).
 func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	for name, device := range map[string]struct {
+	for name, c := range map[string]struct {
 		capabilities uint32
-		refusal      error
-		other        error
+		// a device that its person has not confirmed hears what it waits for, and one that may never save that it may not
+		refusals []error
+		other    error
 	}{
 		"read-only": {capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
-			refusal: ErrHarnessConfigRefused, other: ErrDeviceUnconsented},
-		"not consented yet": {refusal: ErrDeviceUnconsented, other: ErrHarnessConfigRefused},
+			refusals: []error{ErrHarnessConfigRefused}, other: ErrDeviceUnconsented},
+		"not confirmed yet": {refusals: []error{ErrHarnessConfigUnavailable, ErrDeviceUnconsented}, other: ErrHarnessConfigRefused},
 	} {
 		t.Log(name)
-		world, core, _ := newTestHarnessInstructionsUnconsented(t, device.capabilities)
+		world, core, _ := newTestHarnessInstructionsUnconsented(t, c.capabilities)
 		head, _ := world.vault.head()
 		saver := &testHarnessSaver{t: t, key: key}
 		saver.on(core)
@@ -248,8 +249,13 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 				return err
 			}(),
 		} {
-			if !errors.Is(err, device.refusal) || errors.Is(err, device.other) {
+			if errors.Is(err, c.other) {
 				t.Errorf("%s: %v", save, err)
+			}
+			for _, refusal := range c.refusals {
+				if !errors.Is(err, refusal) {
+					t.Errorf("%s: %v, want %v", save, err, refusal)
+				}
 			}
 		}
 		if now, _ := world.vault.head(); now != head || len(saver.asked) != 0 {
@@ -322,7 +328,12 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 		world.core.settings.ModelsKey = &settings
 		head, _ := world.vault.head()
 		saver.open = func(ctx context.Context) {
-			change.change(t, world)
+			if len(server.postedStatements) != 0 {
+				t.Error("something was written before the person answered")
+			}
+			if len(saver.asked) == 1 {
+				change.change(t, world)
+			}
 			if change.ends {
 				<-ctx.Done()
 			}
@@ -556,7 +567,7 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 // A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
 func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
-		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}}}`
+		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}},"support_auto":{"grants":[{"granted":10,"expires":20}]}}`
 	mentor := func(agent, model string) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
@@ -603,6 +614,19 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			return setHarnessTuned(t.Context(), store, "local-test", row, testMemberConfigConfirmed)
 		}
 	}
+	agents := func(mayWrite, mayAttach bool) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			_, err := (&memberSupportPersonSource{sidecar: core}).SetSupportPerson(t.Context(), &SupportPersonChange{Agents: &mayWrite, AgentLogs: &mayAttach})
+			return err
+		}
+	}
+	reports := func(grants ...*SupportAutoGrant) func(*Sidecar) error {
+		return func(core *Sidecar) error {
+			source := &memberSupportAutoSource{sidecar: core}
+			return source.ChangeSupportAutoGrants(t.Context(), func([]*SupportAutoGrant) []*SupportAutoGrant { return grants })
+		}
+	}
+	held := &SupportAutoGrant{GrantedSeconds: 10, ExpiresSeconds: 20}
 	same, other, longer := "glm-5.2", "deepseek-r2", HarnessCacheLongerOff
 	for name, current := range map[string]struct {
 		save    func(*Sidecar) error
@@ -625,7 +649,11 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"a setting that was left open": {save: answered, asked: []HarnessSave{HarnessSaveSettings}},
 		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
 			asked: []HarnessSave{HarnessSaveModels}},
-		"the release's settings again": {save: tuned(nil)},
+		"the release's settings again":     {save: tuned(nil)},
+		"agents that may write to support": {save: agents(true, false), asked: []HarnessSave{HarnessSaveSupport}},
+		"agents that may write nothing":    {save: agents(false, false)},
+		"failure reports by themselves":    {save: reports(held, &SupportAutoGrant{GrantedSeconds: 30, ExpiresSeconds: 40}), asked: []HarnessSave{HarnessSaveSupport}},
+		"no failure reports":               {save: reports()},
 	} {
 		t.Log(name)
 		func() {
@@ -670,6 +698,8 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
+		"support_sources_auto.go":        {"saving"},
+		"support_sources_person.go":      {"saving"},
 		// the answers to the settings that a removed device left open
 		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
@@ -678,9 +708,6 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
 		"program_refine_owner.go":       {""},
-		"support_sources_auto.go":       {""},
-		// whether agents may write to support: nothing decided what ur.io asks before it, so a browser is refused
-		"support_sources_person.go": {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
 		"program_import.go":                {"HarnessSaveProgram"},

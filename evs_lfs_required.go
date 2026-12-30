@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // R(c), the git-lfs objects a commit or tag c requires (§11.11's requires row; D-EVS-41; FS-73; EVS2-M10-26): each
 // blob of c's tree, a tag peeled to its commit, at a path whose filter attribute under that tree's own .gitattributes

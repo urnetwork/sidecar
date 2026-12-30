@@ -345,7 +345,7 @@ func (self *CloudWizard) KeepEnclaveHolder(ctx context.Context, stackId Id) erro
 	return err
 }
 
-// Links the pass over the holder's stack record, and what keeps it, to the Sidecar's own copy.
+// Gives the storage's reopening its hooks: keeping this device's copy of the holder's record, and starting that computer again.
 func init() {
 	enclaveHolderPass = func(ctx context.Context, sidecar *Sidecar) { sidecar.enclaveHolder().pass(ctx) }
 	KeepEnclaveHolder = func(ctx context.Context, sidecar *Sidecar, stackId Id) error {
@@ -391,7 +391,7 @@ func (self *Sidecar) enclaveStoreWizard() (*CloudWizard, error) {
 	return host.wizard, nil
 }
 
-// Notes the stack that a start was begun for, and the wizard that began it.
+// Sets the wizard and the stack that the next pass works with.
 func (self *enclaveHolderStacks) startOn(wizard *CloudWizard, stackId Id) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -566,7 +566,7 @@ func (self *CloudWizard) checkStoreLost(ctx context.Context, record *CloudStackR
 	return nil
 }
 
-// The refusal for a computer that may still open the storage for left.
+// The refusal while a computer that was unlocked may still open the storage, saying how long to wait.
 func cloudStoreOpens(left time.Duration) error {
 	wait := "a minute"
 	if minutes := int(math.Ceil(left.Minutes())); 1 < minutes {

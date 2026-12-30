@@ -108,7 +108,7 @@ func inferPickerProvider(provider string) (name string, company string) {
 }
 
 // Why the person can't use the model, in the picker's words (§40.13), or empty where they can: which provider their team
-// leaves out, stopped using or has paused after an overrun (§44.6, §44.7), that the team's floor or their own TEE only
+// leaves out, stopped using or has paused after an overrun (§44.6, §44.7), that the team's floor or a privacy tier that is off
 // does, or how much memory the model needs beside what device has.
 // Any other reason stays the router's own.
 func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
@@ -121,7 +121,9 @@ func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) str
 	case self.RefusedBy == ComputeModelRuleProvider:
 		name, _ := inferPickerProvider(self.Provider)
 		return "Your team doesn't allow " + name
-	case self.RefusedBy == ComputeModelRuleFloor, self.RefusedBy == ComputeModelRuleTeeOnly:
+	case self.RefusedBy == ComputeModelRuleTier && self.Tier.Valid():
+		return self.Tier.Words() + " is off"
+	case self.RefusedBy == ComputeModelRuleFloor, self.RefusedBy == ComputeModelRuleTier:
 		return attachedRefusalLabel("", self.RefusedBy)
 	case self.RefusedBy == ComputeModelRuleProviderStopped:
 		return "Your network stopped using " + InferProviderName(self.Provider)

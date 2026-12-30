@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's socket tools (SOCK-M5-14; §9.9, D-SOCK-8, D-MCP-17, I-7, I-8): socket_list and socket_status at R,
 // socket_listen at O, or W under a covering grant, and socket_unlisten at W, each acting through the daemon's sockets

@@ -99,7 +99,7 @@ func (self *GivenFolderChange) folderText() string {
 	return self.Folder + " (" + self.Place + ")"
 }
 
-// What the person reads at the head of the question.
+// The heading the person reads for this change, which says whether a file is deleted or replaced.
 func (self *GivenFolderChange) title() string {
 	if self.Deletes {
 		return "Delete a file on this phone"

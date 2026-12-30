@@ -54,7 +54,8 @@ func (self *Sidecar) wakeEndedRepos() {
 	}
 }
 
-// Takes the repos that our servers deleted for good out of the network's log, each when it is due.
+// Watches for repos that our servers deleted after a plan's end and takes each out of the network's log, once its storage is seen
+// to be gone.
 func (self *Sidecar) takeEndedRepos() {
 	ended := &self.storage.ended
 	taker := &evsEndedRepoTaker{

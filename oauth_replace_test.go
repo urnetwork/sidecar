@@ -201,7 +201,7 @@ func TestDaemonReplaceTellsThatTheOldSignInsEnded(t *testing.T) {
 
 // Where a Replace can begin (D-CONN-12): an iPhone lists a connection that a desktop made, whose record holds no token of
 // an iPhone's, as one it replaces itself, and one of a service with no client for an iPhone as another device's to replace,
-// also where its record's token serves the iPhone.
+// though the iPhone uses its token.
 func TestReplaceViewsSayWhereAReplacementBegins(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
@@ -212,14 +212,11 @@ func TestReplaceViewsSayWhereAReplacementBegins(t *testing.T) {
 	for _, repoId := range []sidecar.Id{google, own} {
 		connect.share(repoId, desktop, phone)
 		connect.share(repoId, desktop, lost)
-	}
-	if connect.world.Connection(google).TokenFor(sidecar.DeviceSealPlatformIos) != nil {
-		t.Fatal("the desktop's sign-in wrote an iPhone's token")
-	}
-	// the one client of the person's own issuer has one token for every device: whether an iPhone holds one says nothing of
-	// where a sign-in can begin
-	if connect.world.Connection(own).TokenFor(sidecar.DeviceSealPlatformIos) == nil {
-		t.Fatal("the token at the person's own issuer serves no iPhone")
+		// a person's own client has one token, which each of their devices uses
+		if token := connect.world.Connection(repoId).TokenFor(sidecar.DeviceSealPlatformIos); (token != nil) != (repoId == own) ||
+			token != nil && token.Platform != sidecar.DeviceSealPlatformAny {
+			t.Fatalf("the desktop's sign-in wrote an iPhone's token: %+v", token)
+		}
 	}
 	lifecycle := phone.Lifecycle()
 	lifecycle.Step(ctx)

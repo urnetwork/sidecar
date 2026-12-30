@@ -71,7 +71,16 @@ func (self *ApprovalRender) Page() *ApprovalPage {
 
 // See ApprovalPage.Instead. A repository that isn't on the person's list they can put there themselves, and the request
 // is then withdrawn. One that is there already asks for this session or run alone, which no setting answers.
+//
+// The unlock of a person's computer approves nothing that lasts and that an agent asked for (owner decision 1472). What the
+// person changes themselves is no agent's ask, so that way is there on their only computer too, with no key of theirs.
 func (self *ApprovalRender) instead() *ApprovalNote {
+	switch self.Kind {
+	case SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete:
+		return approvalNoteSaying(ApprovalNoteInsteadRulesFile, "Another device can approve this, or change the file yourself.")
+	case SidecarActionComputeBudgetRaise:
+		return approvalNoteSaying(ApprovalNoteInsteadBudget, "Another device can approve this, or raise the budget yourself in a terminal: ur compute budget raise.")
+	}
 	if self.Kind == SidecarActionGitRepositoryUse && len(self.Meanings) != 0 && self.Meanings[0].Id == ApprovalNoteDoesGitList {
 		return approvalNoteSaying(ApprovalNoteInsteadGitList, "Another device can approve this, or add the repository yourself in Settings.")
 	}

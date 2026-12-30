@@ -120,7 +120,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"acl.show", "admin.settings.tags", "approvals.file", "bridge.forwarding.community", "daemon.end",
+		"acl.show", "admin.settings.tags", "approvals.check_cancel", "approvals.check_get", "approvals.file", "bridge.forwarding.community", "daemon.end",
 		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review",
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",
@@ -149,11 +149,11 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
 	},
 	daemonNeedsNoYesEnds: {
-		"approvals.check_cancel", "bridge.close", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
+		"bridge.close", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
 		"mail.on_approval.withdraw", "share.rm", "socket.drain", "tls.unpublish",
 	},
 	daemonNeedsNoYesHere: {
-		"approvals.check_get", "compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
+		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
 		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
 		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "storage.keep_offline", "support.export",
 		"support.wake", "telemetry.reload",

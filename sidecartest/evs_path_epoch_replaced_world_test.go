@@ -272,7 +272,7 @@ func TestStorageMigratePassesWhatALaterPathEpochReplacedEndToEnd(t *testing.T) {
 		world.openReseed(world.destination.host)
 		engine := world.engine(nil)
 		world.propose(engine)
-		migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+		migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
 		if err != nil {
 			t.Fatalf("%s: the move: %v", kind, err)
 		}

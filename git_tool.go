@@ -53,9 +53,6 @@ const (
 		`"description":"git's arguments after git, as argv: [\"status\", \"-s\"]"}},"required":["args"],"additionalProperties":false}`
 )
 
-// The marker a worktree carries once a fetch into it met an untrusted push.
-const gitUntrustedName = ".git/ur/untrusted"
-
 var (
 	// A remote whose repo evs_repos does not list for this sidecar.
 	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
@@ -263,20 +260,6 @@ func gitCapOutput(stdout string, stderr string, limit int, check func(text strin
 		return stdoutKept, stderrKept + note, true
 	}
 	return stdoutKept + note, stderrKept, true
-}
-
-// Whether a fetch into the worktree met an untrusted push.
-func gitWorktreeUntrusted(fileSystem GitFileSystem) bool {
-	_, err := fileSystem.Lstat(gitUntrustedName)
-	return err == nil
-}
-
-// Marks the worktree as holding what an untrusted push brought.
-func gitMarkUntrusted(fileSystem GitFileSystem) error {
-	if err := fileSystem.MkdirAll(gitUrDirectory, 0o755); err != nil {
-		return err
-	}
-	return gitWriteFileAtomic(fileSystem, gitUrDirectory, gitUntrustedName, []byte("untrusted\n"), 0o644, true)
 }
 
 // The directory clone makes from its arguments: the one named after the remote, else the repo's id.

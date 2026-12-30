@@ -139,6 +139,24 @@ type ComputeToolHost interface {
 	ComputeBudgetLeft(ctx context.Context, agentId Id) (*ComputeBudgetLeft, error)
 }
 
+// Beside ComputeToolHost: a host that knows whether its network's server raises an agent's budget at all.
+type computeBudgetRaises interface {
+	computeBudgetRaisesTaken() bool
+}
+
+// Whether the server raises a budget that this device's person approved. It keeps none of a network whose store is its
+// own, as one without a compute plan is, and refuses every raise there (QD-1544): the budgets are the person's own, in the
+// network's rules. Yes while the device doesn't know yet where the network's store is.
+func (self *Sidecar) computeBudgetRaisesTaken() bool {
+	return self.StorageMode() == StorageModeHosted
+}
+
+// See Sidecar.computeBudgetRaisesTaken. Yes for a host that can't say.
+func computeHostTakesBudgetRaises(host any) bool {
+	raises, ok := host.(computeBudgetRaises)
+	return !ok || raises.computeBudgetRaisesTaken()
+}
+
 // An owner supplied by the live Sidecar itself, also promoted through a hosted network embedding it.
 type computeSpendOwnerSource interface {
 	computeSpendOwner() *Sidecar
@@ -187,6 +205,8 @@ type ComputeBalanceToolAnswer struct {
 	Budget *ComputeBudgetLeft `json:"budget"`
 	// Whether what is left is known.
 	LeftKnown bool `json:"left_known"`
+	// Nobody raises the budget for the asking: the person changes it in the network's rules (Sidecar.computeBudgetRaisesTaken).
+	PersonOnly bool `json:"person_only,omitempty"`
 }
 
 // The compute tools over one host (see the file header): the Harness's, through HARN's registry, and MCP's answers.
@@ -209,7 +229,8 @@ func (self *ComputeTools) BalanceAnswer(ctx context.Context, agentId Id, caps *H
 	if err != nil {
 		return nil, err
 	}
-	answer := &ComputeBalanceToolAnswer{State: state, CanPay: state.CanPay(), Budget: &ComputeBudgetLeft{}}
+	answer := &ComputeBalanceToolAnswer{State: state, CanPay: state.CanPay(), Budget: &ComputeBudgetLeft{},
+		PersonOnly: !computeHostTakesBudgetRaises(self.host)}
 	left, err := self.host.ComputeBudgetLeft(ctx, agentId)
 	if err != nil {
 		return nil, err
@@ -237,6 +258,10 @@ func (self *ComputeTools) BalanceAnswer(ctx context.Context, agentId Id, caps *H
 	}
 	return answer, nil
 }
+
+// What an agent is told where it can't ask for more, with the way its person has: no app has a page for the budgets of the
+// network's rules, so it's ur's.
+const computeBudgetPersonOnlyText = "You can't ask for a higher budget here. Your person sets the budgets themselves, in the compute block of the network's rules: on a computer, `ur acl show --file` writes the rules out to edit, and `ur acl push` saves them. Tell them if you need more."
 
 // The answer as the model reads it: plain sentences of words and amounts, no balance.
 func (self *ComputeBalanceToolAnswer) ModelText() string {
@@ -267,6 +292,9 @@ func (self *ComputeBalanceToolAnswer) ModelText() string {
 	period("day", self.Budget.Day)
 	period("month", self.Budget.Month)
 	period("run", self.Budget.Run)
+	if self.PersonOnly {
+		lines = append(lines, computeBudgetPersonOnlyText)
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -449,6 +477,7 @@ var (
 	_ HarnessPurchases    = (*computeHarnessHost)(nil)
 	_ HarnessPlans        = (*computeHarnessHost)(nil)
 	_ HarnessBudgetRaiser = (*computeHarnessHost)(nil)
+	_ computeBudgetRaises = (*computeHarnessHost)(nil)
 )
 
 // The Sidecar's compute client. See ComputeToolHost.
@@ -518,6 +547,11 @@ func (self *computeHarnessHost) BudgetCap(ctx context.Context, raise *HarnessBud
 		}
 	}
 	return self.agentBudgetCap(raise)
+}
+
+// See computeBudgetRaises.
+func (self *computeHarnessHost) computeBudgetRaisesTaken() bool {
+	return self.sidecar.computeBudgetRaisesTaken()
 }
 
 // What the device holds every agent like raise's to for its period, as an approved raise lifted it; 0 for no such budget.
@@ -669,6 +703,11 @@ func (self *computeHarnessTool) Mode() string {
 		return HarnessToolSequential
 	}
 	return HarnessToolParallel
+}
+
+// See HarnessToolAvailable: a raise that the server refuses whatever the person says isn't offered.
+func (self *computeHarnessTool) Available(ctx context.Context) bool {
+	return self.name != HarnessToolComputeBudgetRaise || computeHostTakesBudgetRaises(self.tools.host)
 }
 
 // O for the raise, kind 21; R for the reads. See HarnessTool.

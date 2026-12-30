@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The gateway's settings in a harness's own files (DESIGN-COMPUTE §8.8, §8.4, §21.7; R-GW-2, R-CCTX-10, D-GW-6,
 // R-MCP-2; Q-GW-2; GW-M12-07): `ur install <h> --gateway [--default]` renders the person's models key into the

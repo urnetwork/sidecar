@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The person's mcp_mail switch over MCP (QD-1658, S-REACH-4; DESIGN-COMPUTE §16.4's models key and §23.5 as CA-156
 // amends them, superseding QD-1527's per-harness answer): one person-level switch in the models key, on by default,

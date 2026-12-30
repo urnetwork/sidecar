@@ -1,4 +1,4 @@
-//go:build linux && !ios_extension && !sidecar_http && !android && !sdk_mobile_bind
+//go:build linux && !ios_extension && !sidecar_http && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
 // Whether another program has a harness's file open, on Linux (DESIGN-COMPUTE §37.13's there row): each process's
 // descriptors in /proc, as fuser reads them. Another account's process can't be read, and can't write a 0600 file.

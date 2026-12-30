@@ -34,7 +34,7 @@ func TestPlanBrowserModelsAtSignIn(t *testing.T) {
 	if err := api.Script(computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"ok"}}); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := router.Infer(t.Context(), sidecar.PlanOwnWorkForTest(&sidecar.InferRequest{Model: selection.Name, Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}}))
+	stream, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: selection.Name, Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's record tools (RECORD-M3-09; RECORD.md section 5.6; D-MCP-13, D-MCP-16, D-MCP-17, I-7, I-9): record_query,
 // run_coverage and approval_status at R, record_append at W, and ur://record/{log}, each over the call's network's

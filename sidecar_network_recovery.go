@@ -73,13 +73,13 @@ func (self *networkRecovery) configRepoId() (Id, error) {
 	return IdFromBytes(config.Genesis().GetConfigRepoId())
 }
 
-// Asks the group client for the newest config repo key available to this sidecar.
+// Asks the group client for the config repo's generation that a statement's sealed body goes under now.
 func (self *networkRecovery) CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error) {
 	repoId, err := self.configRepoId()
 	if err != nil {
 		return nil, err
 	}
-	return self.GkmGroupClient.CurrentRepoKey(ctx, repoId)
+	return self.GkmGroupClient.EnsureSealable(ctx, repoId)
 }
 
 // Reads the requested config key generation from the sidecar's keychain.

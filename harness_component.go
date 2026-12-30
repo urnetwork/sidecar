@@ -357,6 +357,37 @@ func (self *harnessSidecarApprovals) Render(approvalId Id) (*ApprovalRender, err
 	return approvals.Render(approvalId)
 }
 
+// The installed gate's approvals as a call that waited over a restart asks them.
+func (self *harnessSidecarApprovals) actions() (harnessApprovalActions, error) {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil, err
+	}
+	actions, ok := approvals.(harnessApprovalActions)
+	if !ok {
+		return nil, ErrHarnessApprovalUnavailable
+	}
+	return actions, nil
+}
+
+// See harnessApprovalActions.
+func (self *harnessSidecarApprovals) Action(approvalId Id) (*StoredCanonicalAction, error) {
+	approvals, err := self.actions()
+	if err != nil {
+		return nil, err
+	}
+	return approvals.Action(approvalId)
+}
+
+// See harnessApprovalActions.
+func (self *harnessSidecarApprovals) UsedFor(approvalId Id, payloadSha256 []byte) (ApprovalOutcomeState, error) {
+	approvals, err := self.actions()
+	if err != nil {
+		return "", err
+	}
+	return approvals.UsedFor(approvalId, payloadSha256)
+}
+
 // The installed gate's withdrawal; without a gate nothing was asked.
 func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
 	approvals, err := self.approvals()

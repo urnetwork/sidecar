@@ -308,7 +308,7 @@ func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 		return false
 	}
 	if source.launch != nil {
-		return true
+		return source.takesStepsOf(self.agent)
 	}
 	if self.sampled == nil {
 		self.sampled = map[*harnessHostAttachment]bool{}

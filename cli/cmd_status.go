@@ -129,6 +129,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkWitness(out, &network)
+		printUrNetworkRole(out, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)
 		printUrNetworkRemovals(out, &network)

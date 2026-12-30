@@ -84,8 +84,7 @@ func TestCloudRegionDialClock(t *testing.T) {
 }
 
 // The cheapest overall can be slower than the cutoff by a nanosecond.
-// A single chosen shape includes the confidential fee and its disks: the data disk's 10 GiB, the machine's own 20 and its
-// scratch disk's 32.
+// A single chosen shape includes the confidential fee, its data disk and the 52 GiB of its boot and scratch disks.
 func TestCloudRegionDeviceRead(t *testing.T) {
 	wizard := testRegionWizard(t)
 	question := CloudPlanArgs{Cloud: CloudAws, Kind: CloudKindAgentsEnclave, Shape: "cpu-2"}

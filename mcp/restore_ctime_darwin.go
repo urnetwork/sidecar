@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin && (!ios || macos)
 
 // A file's ctime on darwin, for §16.7's start_ns rule.
 

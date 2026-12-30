@@ -691,6 +691,17 @@ var errUrNotInPreview = errors.New("this network is not in the preview yet")
 var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
 	"sign that one out first with ur logout, which deletes its keys here")
 
+// This computer was removed from the network, as its own log or our servers say. It comes in again as a new device, once the
+// person has signed the removed one out, which asks about the storage here.
+var errUrDeviceRemoved = errors.New("this computer was removed from the network. To use it there again, sign it out first with ur logout, " +
+	"then sign in again. If it has storage of yours, ur logout says so, and ur storage export <dir> saves it first")
+
+// Whether err says that this device was removed from its network.
+func urDeviceRemoved(err error) bool {
+	var refused *sidecar.SidecarApiError
+	return errors.Is(err, sidecar.ErrSidecarRevoked) || errors.As(err, &refused) && refused.Code == sidecar.SidecarApiCodeSidecarRevoked
+}
+
 // The network was made a Team that nobody has paid for: its first device waits for the plan (sidecar.SidecarTeamUnpaid).
 // Buying it needs no device, so ur admin team buy works on this computer.
 var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was set up. Its Owner or a Billing admin buys " +
@@ -801,6 +812,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	if err := enrollErr; err != nil && !errors.Is(err, sidecar.ErrSidecarBundleRefused) {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return nil, errUrOtherMember
+		}
+		if urDeviceRemoved(err) {
+			return nil, errUrDeviceRemoved
 		}
 		var refused *sidecar.SidecarEnrollError
 		if errors.As(err, &refused) && refused.Reason == sidecar.SidecarEnrollPreview {
@@ -1835,7 +1849,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
 				removeTls := startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
 				// the private tools for the assistants outside that the person lets in (daemon_assistants.go)
-				removeAssistants := startUrAssistants(ctx, running, &network.assistants, log)
+				removeAssistants := running.FollowAssistants(ctx, &network.assistants)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
 				network.bridges.follow(running, follower)
 				return func() {

@@ -13,3 +13,8 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
 	return nil, Id{}, ErrSidecarApprovalAuthority
 }
+
+// See memberAccess: nor one in an agent's workspace, which has no folder.
+func (self *harnessThreads) folderAccess(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, Id, error) {
+	return nil, Id{}, ErrSidecarApprovalAuthority
+}

@@ -26,6 +26,7 @@ package sidecar
 import (
 	"bytes"
 	"container/heap"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -68,10 +69,10 @@ type safetyBpePair struct {
 // The pairs, the best first (see the file comment).
 type safetyBpePairs []safetyBpePair
 
-// See heap.Interface.
+// The number of candidate pairs, for the heap.
 func (self safetyBpePairs) Len() int { return len(self) }
 
-// The better score first, then the lower id, then the pair further left.
+// Puts the best score first, then the longer left piece for the same piece, then the earlier position.
 func (self safetyBpePairs) Less(i int, j int) bool {
 	a, b := &self[i], &self[j]
 	if a.score != b.score {
@@ -85,13 +86,13 @@ func (self safetyBpePairs) Less(i int, j int) bool {
 	return a.start < b.start
 }
 
-// See heap.Interface.
+// Exchanges two pairs.
 func (self safetyBpePairs) Swap(i int, j int) { self[i], self[j] = self[j], self[i] }
 
-// See heap.Interface.
+// Adds a pair to the heap's slice.
 func (self *safetyBpePairs) Push(pair any) { *self = append(*self, pair.(safetyBpePair)) }
 
-// See heap.Interface.
+// Takes the last pair off the heap's slice.
 func (self *safetyBpePairs) Pop() any {
 	last := len(*self) - 1
 	pair := (*self)[last]
@@ -233,31 +234,29 @@ func (self *SafetyVocabulary) normalId(text []byte) int32 {
 	return -1
 }
 
-// Whether the piece is an ordinary one, which merges may make.
+// Whether a piece is an ordinary one, which merging may build on.
 func (self *SafetyVocabulary) mergeable(id int32) bool {
 	return self.pieces[id].kind == safetyPieceNormal
 }
 
-// One kind of the terminal's escape sequences, and what the publishers' normalizer writes for it.
-type safetyGuardEscape struct {
-	expression *lazyRegexp
-	by         string
-}
-
-// The terminal's escape sequences: a style, the end of a command, the start of one, and what is left of any other.
+// The guard preparation's expressions for a terminal's escape sequences: a colour or style, a string's end, the start
+// of an operating system command and an escape byte left over.
 var (
-	safetyGuardStyle        = &lazyRegexp{expression: `\x1b\[[0-9;:]*m`}
-	safetyGuardCommandEnd   = &lazyRegexp{expression: `\x1b\\|\x07`}
-	safetyGuardCommandStart = &lazyRegexp{expression: `\x1b\][0-9]*;?`}
-	safetyGuardEscapeLeft   = &lazyRegexp{expression: `\x1b`}
+	safetyGuardColorEscape = &lazyRegexp{expression: `\x1b\[[0-9;:]*m`}
+	safetyGuardStringEnd   = &lazyRegexp{expression: `\x1b\\|\x07`}
+	safetyGuardOscStart    = &lazyRegexp{expression: `\x1b\][0-9]*;?`}
+	safetyGuardEscapeByte  = &lazyRegexp{expression: `\x1b`}
 )
 
-// What is written for each, in the publishers' order.
-var safetyGuardEscapes = []safetyGuardEscape{
-	{expression: safetyGuardStyle, by: ""},
-	{expression: safetyGuardCommandEnd, by: " "},
-	{expression: safetyGuardCommandStart, by: " "},
-	{expression: safetyGuardEscapeLeft, by: ""},
+// The terminal's escape sequences and what the publishers' normalizer writes for each, in its order.
+var safetyGuardEscapes = []struct {
+	expression interface{ get() *regexp.Regexp }
+	by         string
+}{
+	{expression: safetyGuardColorEscape, by: ""},
+	{expression: safetyGuardStringEnd, by: " "},
+	{expression: safetyGuardOscStart, by: " "},
+	{expression: safetyGuardEscapeByte, by: ""},
 }
 
 // text as the guard models that name this preparation were trained to read it: a terminal's escape sequences taken out,

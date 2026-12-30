@@ -220,8 +220,8 @@ func TestPlanModelStrengthSettingsDefinition(t *testing.T) {
 	}
 }
 
-// While its switch is off, the pipeline signs no plan that describes its models, a plan that is off included, since a
-// release that doesn't read them would refuse the whole line. By default it signs them: the first release reads them.
+// The pipeline signs plans that describe their models, as every release reads them. With the switch off it signs none, a
+// plan that is off included, for a release that doesn't would refuse the whole line.
 func TestPolicyBuilderHoldsPlanModelStrengths(t *testing.T) {
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
@@ -244,6 +244,6 @@ func TestPolicyBuilderHoldsPlanModelStrengths(t *testing.T) {
 		testAttestWantBuildRefused(t, "sign plan models no older release reads", err, errComputePolicyBuildPlanStrengths)
 	}
 	if !DefaultComputePolicyBuildSettings().PlanModelStrengthsSignable {
-		t.Error("the pipeline signs no plan models by default, though the first release reads them")
+		t.Error("the pipeline signs no plan models by default")
 	}
 }

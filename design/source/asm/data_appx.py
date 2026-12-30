@@ -83,6 +83,7 @@ ROUTES = [
 ("`GET /network/member-invites`; `POST /network/member-invite-revoke`", "Network, role-gated", "A Team's open invitations, and taking one back", "§7.17"),
 ("`POST /sidecar/removal-preview`", "Client", "Whether removing a device signs its app out too", "§7.10"),
 ("`POST /sidecar/let-in`", "Client", "Which devices a network with its log at home let in", "§7.10"),
+("`POST /sidecar/storage-holder`", "Client", "Which device has a network's own storage", "§11.13.1"),
 ("`POST /sidecar/waiting-refuse`", "Client", "Refuse a device that waits to be let in", "§7.17"),
 ("`POST /auth/sso-discover`; `GET /auth/sso/callback`", "Public", "SSO discovery and callback", "§7.17"),
 ("`POST /auth/sso-sign-in`; `POST /auth/team-repair`", "Public", "Redeem a team sign-in's code; an Owner's repair of the IdP that keeps them out", "§7.6"),

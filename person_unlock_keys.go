@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The computer's own unlock before an act on ur's keys that asks for no secret of the person's (§5.9; owner decisions
 // 1151, 1178). The first pass over ur's keys has no older one to ask for, so a program of the person's that sent the

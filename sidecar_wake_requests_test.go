@@ -141,8 +141,7 @@ func TestTheRequestsLeaseIsNoneOfTheOthers(t *testing.T) {
 	}
 }
 
-// While members can't ask each other for access, which its settings turn off (owner decision 1490), a phone holds what it
-// held before and starts no directory for it.
+// Where members can't ask each other for access, a phone holds what it held before and starts no directory for it.
 func TestAPhoneHoldsNoRequestsLeaseWhileRequestsAreOff(t *testing.T) {
 	world := newEvsPhoneWorld(t)
 	world.sidecar.settings.Directory.AccessRequests = false

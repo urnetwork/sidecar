@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Antigravity's install (§16.7's table; owner decision 819; D-SKILL-16; the lane's reading of the design's names,
 // QD-1592 and QD-1789), dark until a live conformance run passes (QD-1589): Ingest.InstallHarnesses does not hold agy,

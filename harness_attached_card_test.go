@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Counts how often one file's history is read in a repo.
+// Counts how often one file's history is walked in a repo, however many answers a walk takes.
 type testCountedHistoryRepo struct {
 	AgentsRepoAccess
 	path  string
@@ -18,7 +18,6 @@ type testCountedHistoryRepo struct {
 
 // See AgentsRepoAccess.
 func (self *testCountedHistoryRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	// a read's first answer: the ones that go on below it are of the same read (agents_walk.go)
 	if args.Path == self.path && args.After == nil {
 		*self.count++
 	}
@@ -109,6 +108,9 @@ func TestAttachedCardFacts(t *testing.T) {
 	if card.ReasonId != attachedReasonSessionTurn || card.Reason == "" || card.Model != "harness/claude/claude-opus-5-5" ||
 		card.Effort != "max" || card.Task != "read" {
 		t.Error("queued", card.ReasonId, card.Reason, card.Model, card.Effort, card.Task)
+	}
+	if card.SwitchTo != "" {
+		t.Error("a run offers another session of a harness that can't start one", card.SwitchTo)
 	}
 	if card = after(&AgentAttachedRun{Op: "started", Path: "hook"}); card.State != "started" || card.ReasonId != "" {
 		t.Error("started", card.State, card.ReasonId)

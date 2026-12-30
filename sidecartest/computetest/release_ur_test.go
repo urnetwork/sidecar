@@ -4,11 +4,14 @@ package computetest
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -45,6 +48,10 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 		if bytes.Equal(source, changed) || !bytes.Contains(bytes.ToLower(changed), []byte("computetest")) {
 			t.Fatalf("%s is not replaced", name)
 		}
+	}
+	// what is built is the program, beside the package whose files most of these are
+	if program, err := os.ReadFile(filepath.Join("..", "..", "cli", fakeReleaseProgram, "main.go")); err != nil || !bytes.Contains(program, []byte("\npackage main\n")) {
+		t.Fatalf("cli/%s is no program: %v", fakeReleaseProgram, err)
 	}
 	broken := t.TempDir()
 	if err := os.WriteFile(filepath.Join(broken, "sidecar.go"), []byte("package sidecar\n"), 0o600); err != nil {
@@ -96,12 +103,8 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	if err := json.Unmarshal(written[8:8+binary.BigEndian.Uint64(written)], got); err != nil {
 		t.Fatal(err)
 	}
-	for index, held := range []*FakeReleasePair{pair, spare} {
-		if len(got.Ed25519) != 2 || len(got.Mldsa) != 2 || !bytes.Equal(got.Ed25519[index], held.Keys().Ed25519[0]) || !bytes.Equal(got.Mldsa[index], held.Keys().MlDsa87[0].Bytes()) {
-			t.Fatalf("the region holds %d and %d keys, and its key %d is not the pair's", len(got.Ed25519), len(got.Mldsa), index)
-		}
-	}
-	if got.Version != "2026.12.10+2" || string(got.Featured) != "[]" ||
+	if got.Version != "2026.12.10+2" || !slices.EqualFunc(got.Ed25519, pair.Keys(spare).Ed25519, func(data []byte, key ed25519.PublicKey) bool { return bytes.Equal(data, key) }) ||
+		!slices.EqualFunc(got.Mldsa, pair.Keys(spare).MlDsa87, func(data []byte, key *mldsa.PublicKey) bool { return bytes.Equal(data, key.Bytes()) }) || string(got.Featured) != "[]" ||
 		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` ||
 		len(got.Lacks) != 1 || got.Lacks[0] != "implicit_tag_owners" {
 		t.Fatalf("the region holds %+v", got)

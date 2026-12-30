@@ -51,13 +51,12 @@ type agentCardsKept struct {
 	reseedCount uint64
 }
 
-// A card's path and one version of it, or at version 0 its history: from its newest version, or below the one a walk
-// stands at (agents_walk.go).
+// A card's path and one version of it, or its history at version 0: the walk's first answer, or the one that goes on at
+// the version after.
 type agentCardQuestion struct {
 	path    string
 	version uint64
-	// the ref version of the version that the history goes on below, 0 for one from the path's newest
-	below uint64
+	after   uint64
 }
 
 // What evs gave for it.
@@ -208,12 +207,12 @@ type agentCardsKeptRepo struct {
 	kept *agentCardsKept
 }
 
-// EvsRepo.History of a card's path, or of its versions below args.After, or the one kept. One that evs neither gave whole
-// nor cut at the count asked for is asked for again at each pass.
+// EvsRepo.History of a card's path, or the one kept: each answer of a walk for its own place. One that ended with
+// neither the path's first version nor a place to go on at is asked for again at each pass.
 func (self *agentCardsKeptRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	question := agentCardQuestion{path: args.Path}
-	if args.After != nil && args.After.More() {
-		question.below = args.After.next.newer.CommitVersion
+	if args.After != nil && args.After.next != nil {
+		question.after = args.After.next.version
 	}
 	if answer := self.kept.answer(question); answer != nil {
 		return answer.history, nil

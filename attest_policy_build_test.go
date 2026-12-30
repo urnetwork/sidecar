@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,6 +128,16 @@ func testAttestFirstChanges() *ComputePolicyChangeSet {
 	}
 }
 
+// The synthetic line with Brave before Parallel, as a line may name both.
+func testAttestSearchEngines(t *testing.T) *WebSearchPolicyLine {
+	t.Helper()
+	line, brave := testWebSearchLine(t), testWebSearchBraveEntry()
+	payee := sha256.Sum256([]byte("test payee of brave"))
+	brave.Payees = []WebSearchAddress{WebSearchAddress(payee[:len(WebSearchAddress{})])}
+	line.Engines = append([]*WebSearchPolicyEngine{brave}, line.Engines...)
+	return line
+}
+
 // A search line and a services line as their readers take them, synthetic.
 func testAttestSearchLine(t *testing.T) json.RawMessage {
 	t.Helper()
@@ -134,14 +145,6 @@ func testAttestSearchLine(t *testing.T) json.RawMessage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return line
-}
-
-// The line that the builder's tests put in: both engines of the release, the default first (decision 1498).
-func testAttestSearchEngines(t *testing.T) *WebSearchPolicyLine {
-	t.Helper()
-	line := testWebSearchLine(t)
-	line.Engines = append([]*WebSearchPolicyEngine{testWebSearchBraveEntry()}, line.Engines...)
 	return line
 }
 

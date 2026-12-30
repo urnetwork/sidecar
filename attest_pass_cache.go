@@ -74,6 +74,8 @@ type attestPassKey struct {
 type AttestPassCache struct {
 	settings *AttestSettings
 	clock    Clock
+	// where the passes saw each GPU, which outlives the pass's place here
+	gpus *attestGpuPlaces
 
 	stateLock sync.Mutex
 	passes    map[attestPassKey]*AttestPass
@@ -87,6 +89,7 @@ func NewAttestPassCache(settings *AttestSettings, clock Clock) *AttestPassCache 
 	return &AttestPassCache{
 		settings: settings,
 		clock:    clockOrReal(clock),
+		gpus:     newAttestGpuPlaces(settings),
 		passes:   map[attestPassKey]*AttestPass{},
 	}
 }
@@ -108,13 +111,14 @@ func (self *AttestPassCache) keep(pass *AttestPass, fresh bool) {
 		return
 	}
 	key := attestPassKey{provider: pass.Result.GetProvider(), instance: pass.Result.GetInstanceId()}
+	self.gpus.note(pass, now)
+	if fresh {
+		pass.GpuSeenOnOtherChip = self.gpus.onAnotherChip(pass, now)
+	}
 	testHookBarrier("attest_pass_cache.keep.before", key.instance)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if fresh {
-			pass.GpuSeenOnOtherChip = self.gpuOnAnotherChipWithLock(pass, now)
-		}
 		self.passes[key] = pass
 		self.pruneWithLock(now)
 	}()

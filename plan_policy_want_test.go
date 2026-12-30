@@ -100,7 +100,7 @@ func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
 	attest.clock.Set(testAttestSitting.Add(90 * 24 * time.Hour))
 	member := NewId()
 	desktop := newTestPlanDevice(t, newTestDeviceSealWorld(t), &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
-	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
+	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.plans.connections, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

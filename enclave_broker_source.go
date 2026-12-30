@@ -152,8 +152,8 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 		available:    device.enclaveBalanceAvailable,
 	}
 	source.reach = func(ctx context.Context) error {
-		_, err := source.hostKeyRoute(ctx)
-		return err
+		_, err := source.hostKeyRoute()
+		return errors.Join(err, ctx.Err())
 	}
 	source.harness = func(ctx context.Context) (*MemberHarnessConfigRead, error) {
 		config, err := device.MemberHarnessConfig()
@@ -386,21 +386,18 @@ func (self *enclaveBrokerSource) RoomPeer(ctx context.Context, target EnclaveLif
 	return dispatcher, clientId, nil
 }
 
-// The private route to a room's SSH server from this device: its own registered SSH key's enrollment, which the
-// person confirms once, and the host's overlay dial.
+// The private route to a room's SSH server from this device, for a read of its host key: the host's overlay dial under
+// this device's enrollment. Nothing signs in on it, so the device needs no SSH key of its own.
 type enclaveHostKeyRoute struct {
 	local     *sshDeviceIdentity
 	component *remoteHarnessComponent
 	host      *RemoteHarnessHost
 }
 
-// ErrSshDeviceKeyRefused while this device's SSH key is not registered, ErrRemoteHarnessUnavailable while its host
-// has no overlay dial.
-func (self *enclaveBrokerSource) hostKeyRoute(ctx context.Context) (*enclaveHostKeyRoute, error) {
-	local, err := self.device.followedSshIdentity(ctx)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, fmt.Errorf("%w: this device has made none", ErrSshDeviceKeyRefused)
-	}
+// ErrSshDeviceKeyRefused while this device's enrollment isn't settled, ErrRemoteHarnessUnavailable while its host has no
+// overlay dial.
+func (self *enclaveBrokerSource) hostKeyRoute() (*enclaveHostKeyRoute, error) {
+	local, err := self.device.sshHostKeyIdentity()
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +415,7 @@ func (self *enclaveBrokerSource) hostKeyRoute(ctx context.Context) (*enclaveHost
 // The Ed25519 host key the incarnation's SSH server proves it holds, over the private route an SSH command to the
 // enclave takes. The provisioner compares it with the attested key; this trusts none.
 func (self *enclaveBrokerSource) RoomHostKey(ctx context.Context, target EnclaveLifecycleTarget) ([]byte, error) {
-	route, err := self.hostKeyRoute(ctx)
+	route, err := self.hostKeyRoute()
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +430,7 @@ func (self *enclaveBrokerSource) RoomHostKey(ctx context.Context, target Enclave
 		return nil, ErrHarnessRpcRefused
 	}
 	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{
-		core: self.device, network: route.local.network, device: target.SidecarId, allowed: allowed,
+		core: self.device, network: route.local.network, device: target.SidecarId, hostKey: true, allowed: allowed,
 	})
 	conn, err := route.host.enclaveDial(private, route.local.network, target.SidecarId)
 	if err != nil {
@@ -602,7 +599,7 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 }
 
 // See enclaveIncarnationHost.
-func (self *enclaveBrokerSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+func (self *enclaveBrokerSource) LatestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
 	view, err := self.view(ctx, enclaveId)
 	if enclaveRoomUnknown(err) {
 		return 0, nil

@@ -56,6 +56,11 @@ type searchRemoteHeldKeys struct {
 	heldRepoKey func(Id, uint64) *EvsRepoKey
 }
 
+var (
+	_ GkmClient          = (*searchRemoteHeldKeys)(nil)
+	_ GkmStatementSealer = (*searchRemoteHeldKeys)(nil)
+)
+
 // A context that has already ended.
 func searchRemoteEndedContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -84,6 +89,16 @@ func (self *searchRemoteHeldKeys) RepoKey(ctx context.Context, repoId Id, genera
 
 // Refused: serving writes nothing.
 func (self *searchRemoteHeldKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+// Refused: serving writes nothing.
+func (self *searchRemoteHeldKeys) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	return nil, ErrGkmUnavailable
+}
+
+// Refused: serving writes nothing.
+func (self *searchRemoteHeldKeys) EnsureRulesSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	return nil, ErrGkmUnavailable
 }
 
@@ -203,8 +218,18 @@ type searchEngineRemoteView struct {
 	allRead         bool
 	allNewestMs     int64
 	tail            *searchRanker
-	tailPhase       int
-	tailCounts      searchRankCounts
+	// what the tail ranks: nothing yet, the buckets, then all
+	tailPhase int
+	// all's shards of the index-served refs, read before the tail ranks them, over as many pages as they take
+	tailShards []*searchRemoteTailShard
+	tailRead   *searchRankGathering
+	tailStep   int
+}
+
+// One all shard of an index-served ref, still to be read.
+type searchRemoteTailShard struct {
+	ref   *searchRemoteServedRef
+	shard uint32
 }
 
 // See searchRemoteCorpus.
@@ -501,8 +526,9 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 	return row, served, nil
 }
 
-// See searchRemoteView. Every bucket was matched at Open; an all shard is matched once the order can reach it.
-func (self *searchEngineRemoteView) CandidatesAfter(ctx context.Context, watermark searchWatermark, k int) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error) {
+// See searchRemoteView. Every bucket was matched at Open; an all shard is matched once the order can reach it. Where the
+// page has no more room for one, its candidates end where that shard could hold the next.
+func (self *searchEngineRemoteView) CandidatesAfter(ctx context.Context, watermark searchWatermark, k int, meter *SidecarRemotePage) ([]*searchRemoteCandidate, *searchRemoteCandidate, bool, error) {
 	firstPass := self.firstPass
 	self.firstPass = false
 	inputs := slices.Clone(self.bucketHeld)
@@ -535,18 +561,25 @@ func (self *searchEngineRemoteView) CandidatesAfter(ctx context.Context, waterma
 			// the shard's newest row is older than the candidate after K: nothing in it reaches this page
 			break
 		}
-		source, err := allStep.ref.opened.allSource(ctx, allStep.shard)
+		var input *searchRankInput
+		read, err := meter.Step(func() (err error) {
+			input, err = allStep.ref.opened.phaseTwoInput(ctx, self.query, allStep.shard, &step)
+			return err
+		})
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if source == nil {
+		if !read {
+			// a row of the shard may be as new as its newest: only what is newer than that is in the order for good
+			newer := slices.IndexFunc(ordered, func(item *searchOrderedCandidate) bool { return item.place.timeMs <= allStep.timeMaxMs })
+			if 0 <= newer {
+				ordered = ordered[:newer]
+			}
+			return self.candidatesOf(ctx, ordered, false), &searchRemoteCandidate{place: searchWatermark{timeMs: allStep.timeMaxMs}, unread: true}, false, nil
+		}
+		if input == nil {
 			continue
 		}
-		input, err := allStep.ref.opened.match(self.query, source, step)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		step += 1
 		allStep.input = input
 		inputs = append(inputs, input)
 		if !self.allRead {
@@ -625,8 +658,9 @@ func (self *searchEngineRemoteView) Verify(ctx context.Context, candidate *searc
 }
 
 // See searchRemoteView: the index-served refs' buckets as a phase, then their all where the scope is all and it is
-// usable, each ranked as a phone ranks it.
-func (self *searchEngineRemoteView) Tail(ctx context.Context, k int) ([]*protocol.SearchHit, bool, error) {
+// usable, each ranked as a phone ranks it. The order of all needs each of its shards read first, which five years of mail
+// spread over many pages: a page that has no room for the next one ends without a hit, and the next page goes on there.
+func (self *searchEngineRemoteView) Tail(ctx context.Context, k int, meter *SidecarRemotePage) ([]*protocol.SearchHit, bool, error) {
 	engine := self.corpus.engine
 	indexRefs := []*searchRemoteServedRef{}
 	for _, served := range self.refs {
@@ -644,66 +678,68 @@ func (self *searchEngineRemoteView) Tail(ctx context.Context, k int) ([]*protoco
 		}
 		self.tail = ranker
 	}
-	begin := func() (bool, error) {
+	if self.tailPhase == 0 {
 		step := 0
 		inputs := []*searchRankInput{}
 		for _, served := range indexRefs {
-			switch self.tailPhase {
-			case 0:
-				refInputs, _, err := served.opened.phaseOne(ctx, self.query, &step)
-				if err != nil {
-					return false, err
-				}
-				inputs = append(inputs, refInputs...)
-			case 1:
-				if !self.scopeAll {
-					continue
-				}
-				refInputs, err := served.opened.phaseTwo(ctx, self.query, &step)
-				if err != nil {
-					return false, err
-				}
-				inputs = append(inputs, refInputs...)
+			refInputs, _, err := served.opened.phaseOne(ctx, self.query, &step)
+			if err != nil {
+				return nil, false, err
 			}
+			inputs = append(inputs, refInputs...)
 		}
-		if self.tailPhase == 1 && len(inputs) == 0 {
-			return false, nil
-		}
-		self.tailPhase += 1
-		if err := self.tail.beginPhase(inputs); err != nil {
-			return false, err
-		}
-		return true, self.tail.settleNear(nil, "", 0)
-	}
-	if self.tailPhase == 0 {
-		if _, err := begin(); err != nil {
+		self.tailPhase = 1
+		if err := errors.Join(self.tail.beginPhase(inputs), self.tail.settleNear(nil, "", 0)); err != nil {
 			return nil, false, err
 		}
 	}
 	hits := []*protocol.SearchHit{}
 	for len(hits) < k {
-		page, err := self.tail.page(ctx, k-len(hits))
-		if err != nil {
-			return nil, false, err
+		if self.tailRead == nil {
+			page, err := self.tail.page(ctx, k-len(hits))
+			if err != nil {
+				return nil, false, err
+			}
+			for _, ranked := range page.hits {
+				hits = append(hits, searchRemoteRankedHitOf(ranked))
+			}
+			if !page.phaseDone {
+				if len(page.hits) == 0 {
+					return hits, false, nil
+				}
+				continue
+			}
+			if self.tailPhase == 2 || !self.scopeAll {
+				return hits, true, nil
+			}
+			self.tailRead = &searchRankGathering{}
+			for _, served := range indexRefs {
+				for _, shardNumber := range served.opened.phaseTwoShards() {
+					self.tailShards = append(self.tailShards, &searchRemoteTailShard{ref: served, shard: shardNumber})
+				}
+			}
 		}
-		for _, ranked := range page.hits {
-			hits = append(hits, searchRemoteRankedHitOf(ranked))
-		}
-		if !page.phaseDone {
-			if len(page.hits) == 0 {
+		for 0 < len(self.tailShards) {
+			next := self.tailShards[0]
+			read, err := meter.Step(func() error {
+				input, err := next.ref.opened.phaseTwoInput(ctx, self.query, next.shard, &self.tailStep)
+				if err != nil || input == nil {
+					return err
+				}
+				return self.tailRead.gather(input, true)
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			if !read {
 				return hits, false, nil
 			}
-			continue
+			self.tailShards = self.tailShards[1:]
 		}
-		if 2 <= self.tailPhase {
-			return hits, true, nil
-		}
-		began, err := begin()
-		if err != nil {
+		gathered := self.tailRead
+		self.tailRead, self.tailPhase = nil, 2
+		if err := errors.Join(self.tail.beginGathered(gathered), self.tail.settleNear(nil, "", 0)); err != nil {
 			return nil, false, err
-		}
-		if !began {
-			return hits, true, nil
 		}
 	}
 	return hits, false, nil

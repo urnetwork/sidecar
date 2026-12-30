@@ -28,13 +28,12 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 			t.Errorf("%s: Confirm is %t, and its row says %t", method.Name, method.Confirm, rule.Confirms())
 		}
 	}
-	// registered beside them: the desktop app's background switch, the daemon's own end, the gateway's, the sign-in
-	// edge's, the MCP server's hook, the telemetry's, the support log's, and an agent's and a person's command on another
-	// device
+	// registered beside them: the daemon's own end, the desktop app's background switch, the gateway's, the sign-in edge's,
+	// the MCP server's hook, the telemetry's, the support log's, ur bash's and an agent's run on another device
 	beside := []string{
-		urMethodBackground, urMethodBackgroundSet, urMethodDaemonEnd, urBashMethod,
+		urMethodBackground, urMethodBackgroundSet, urMethodDaemonEnd,
 		"gateway.fronts", "gateway.grants", "gateway.key", "gateway.run_token", "gateway.status", "gateway.token", "hook.event",
-		"plan.gateway", "ssh.run_command", "status.telemetry", "support.export", "support.logs", "telemetry.reload",
+		"human.bash", "plan.gateway", "ssh.run_command", "status.telemetry", "support.export", "support.logs", "telemetry.reload",
 	}
 	for _, name := range sidecar.DaemonMethodRuleNames() {
 		if !registered[name] && !slices.Contains(beside, name) {

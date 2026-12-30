@@ -123,8 +123,21 @@ func (self *Sidecar) storageJoinLeaves(ctx context.Context, genesisSha256 []byte
 	return &StorageMigrationProposal{Source: *source}, nil
 }
 
-// Why this device goes on with its own store beside its network's (SidecarStorageState.Apart).
+// Why this device goes on with its own store beside its network's, or with what it has of a lost holder's
+// (SidecarStorageState.Apart).
 func (self *Sidecar) storageApart() string {
+	if inUse, network := self.storageCopiesOf(); network {
+		copies, identity := self.storageCopies(), self.currentIdentity()
+		if identity != nil && *inUse.HolderId == identity.SidecarId && self.out() {
+			return StorageApartSignedOut
+		}
+		copies.stateLock.Lock()
+		further := copies.further
+		copies.stateLock.Unlock()
+		if _, silentFor := self.silentNetworkStore(); further && silentFor != nil {
+			return StorageApartFurther
+		}
+	}
 	if component := self.storageComponent(); component != nil && component.merge.apart.Load() && self.StorageMode() == StorageModeHosted {
 		return StorageApartKeeps
 	}

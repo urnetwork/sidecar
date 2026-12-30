@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -285,9 +286,27 @@ func (self *Sidecar) steerAttachedPerson(ctx context.Context, vault *attachedVau
 	return errAttachedStale
 }
 
+// What the person reads before they have any agent, whose first one makes the agents repo: no task and no open session.
+// Anything else keeps cause.
+func attachedReadBeforeAgents(method string, input json.RawMessage, cause error) (json.RawMessage, error) {
+	switch {
+	case method != "runs.offers" && method != "runs.list":
+		return nil, cause
+	case len(input) == 0:
+		return json.RawMessage("[]"), nil
+	case method == "runs.offers":
+		return nil, errAttachedSession
+	default:
+		return nil, errAttachedInput
+	}
+}
+
 // The person's authenticated app or confirmed control caller, never an agent.
 func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, input json.RawMessage) (json.RawMessage, error) {
 	vault, err := self.attachedVault()
+	if errors.Is(err, ErrAgentsRepoAbsent) {
+		return attachedReadBeforeAgents(method, input, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -78,9 +78,8 @@ func fs145ConfirmDisclosures(ctx context.Context, world *fs145World, policies *c
 	if err := sidecar.InstallDisclosureConfigForTest(device, config); err != nil {
 		return err
 	}
-	// nor has it a config state to read the network's and the person's privacy tiers from (DESIGN-COMPUTE 59), before a
-	// restart of its daemon or after one
-	if err := world.world.PrepareWizards(sidecar.InstallCloudEnclaveTierDefaultsForTest); err != nil {
+	// nor has it a config state to read the network's and the person's privacy tiers from (DESIGN-COMPUTE 59)
+	if err := world.world.ChangeEachWizard(sidecar.InstallCloudEnclaveTierDefaultsForTest); err != nil {
 		return err
 	}
 	registry, err := device.ComputeDisclosureRegistry()

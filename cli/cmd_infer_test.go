@@ -80,6 +80,37 @@ func TestUrInferStreams(t *testing.T) {
 	}
 }
 
+// What no check shows of the machine that answered is said on stderr after the answer, whether the answer came whole or
+// ended in a failure; stdout holds the answer alone.
+func TestUrInferSaysWhatNoCheckShows(t *testing.T) {
+	note := sidecar.AttestGpuNote{Key: sidecar.AttestGpuNoteKeyPlacement, Provider: "Chutes", Text: "We can’t prove where the GPU is."}
+	for name, test := range map[string]struct {
+		notes   []sidecar.AttestGpuNote
+		failure *sidecar.InferError
+		stderr  string
+		exit    int
+	}{
+		"a machine with nothing left open":  {exit: urExitOk},
+		"a GPU only its seller vouches for": {notes: []sidecar.AttestGpuNote{note}, stderr: "ur: We can’t prove where the GPU is.\n", exit: urExitOk},
+		"the same after half an answer": {notes: []sidecar.AttestGpuNote{note}, failure: &sidecar.InferError{Code: sidecar.InferErrorRequestRefused, Message: "it stopped"},
+			stderr: "ur: We can’t prove where the GPU is.\n", exit: urExitFailed},
+	} {
+		stand := &testUrModelsStand{
+			replies: map[string][]any{sidecar.DaemonMethodInferRun: {&sidecar.DaemonInferRunReply{
+				RunId: sidecar.NewId(), Model: "chutes-testmodel-off", Recorded: true, GpuNotes: test.notes, Error: test.failure}}},
+			notifications: map[string][][]any{sidecar.DaemonMethodInferRun: {testUrInferText("filed")}},
+		}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(context.Background(), []string{"ur", "infer", "--model=chutes-testmodel-off", "hello"})
+		if printed := output.stdout.String(); code != test.exit || !strings.HasPrefix(printed, "filed") || strings.Contains(printed, "GPU") {
+			t.Errorf("%s: exit %d, stdout %q", name, code, printed)
+		}
+		if said := output.stderr.String(); !strings.HasPrefix(said, test.stderr) || strings.Contains(said, "GPU") != (test.stderr != "") {
+			t.Errorf("%s: stderr %q, wanted %q first", name, said, test.stderr)
+		}
+	}
+}
+
 // A call the daemon ran but did not record says so on stderr; the daemon's record of a call is infer.run's own,
 // held in the root's TestDaemonInferRunRecordsModelCall.
 func TestUrInferRecordsModelCall(t *testing.T) {

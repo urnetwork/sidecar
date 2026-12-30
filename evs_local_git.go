@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The local tier's git runner (§11.11): the system git, never a library, run by its absolute path with a clean
 // environment, so no user or system config, credential helper, askpass or proxy of the daemon's environment reaches

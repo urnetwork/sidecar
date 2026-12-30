@@ -26,10 +26,13 @@ type QuotaLimits = operator.QuotaLimits
 type QuotaStorageMove = operator.QuotaStorageMove
 
 // QuotaLimits.StorageRule's values (§20.7), for what a screen says of a network whose plan keeps no hosted storage:
-// local_store, on its own devices, or stays, still held by our servers until the person brings it home.
+// local_store, on its own devices, or stays, still held by our servers until the person brings it home. And released, by
+// which a device acts, of one whose plan keeps it with our servers again: its log went home and has not come back, so the
+// store is the network's own until then, and our servers take the log at once.
 const (
 	QuotaStorageRuleLocalStore = operator.QuotaStorageRuleLocalStore
 	QuotaStorageRuleStays      = operator.QuotaStorageRuleStays
+	QuotaStorageRuleReleased   = "released"
 )
 
 // QuotaStorageMove.Wait's values.

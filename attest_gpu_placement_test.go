@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -50,7 +51,7 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 		if err := check(); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains((&AttestPass{Gpus: g}).GpuWarning(), "unencrypted") != (n == 8) {
+		if notes := AttestGpuNotesText(AttestGpuNotes(&protocol.AttestationResult{GpuTopology: g[0].topology})); strings.Contains(notes, "unencrypted") != (n == 8) {
 			t.Fatal("incorrect PPCIe warning")
 		}
 		last := g[n-1]
@@ -92,6 +93,158 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 		if check() == nil {
 			t.Fatal("unbound report")
 		}
+	}
+}
+
+// Chutes' CPU report commits to no GPU report, which alone is no refusal
+// (owner decision 1684). Each other check refuses as it does with one.
+func TestTeePlacementGpuWithoutCommitment(t *testing.T) {
+	settings := DefaultAttestSettings()
+	type world struct {
+		profile  *ComputePolicyProfile
+		binding  *attestBinding
+		evidence *AttestGpuEvidence
+		gpus     []*AttestGpuClaims
+	}
+	open := func(n int) *world {
+		p, b, e, g := testAttestGpuPlacement(n)
+		b.gpuReports, b.gpuPlacementByProvider = nil, true
+		return &world{profile: p, binding: b, evidence: e, gpus: g}
+	}
+	check := func(w *world) error { return w.binding.verifyGpuPlacement(w.profile, settings, w.evidence, w.gpus) }
+	for _, n := range []int{1, 8} {
+		if w := open(n); check(w) != nil || !w.binding.gpuPlacementUnproven() {
+			t.Fatalf("%d GPUs of a scheme without a commitment: %v", n, check(w))
+		}
+		for name, edit := range map[string]func(w *world){
+			"no nonce":                func(w *world) { w.binding.gpuNonce = nil },
+			"a short nonce":           func(w *world) { w.binding.gpuNonce = w.binding.gpuNonce[:16] },
+			"no evidence":             func(w *world) { w.evidence = nil },
+			"a report too few":        func(w *world) { w.evidence.Items = w.evidence.Items[:n-1] },
+			"a report too many":       func(w *world) { w.evidence.Items = append(w.evidence.Items, &AttestGpuEvidenceItem{Evidence: "b25l"}) },
+			"a GPU too few":           func(w *world) { w.gpus = w.gpus[:n-1] },
+			"no claims":               func(w *world) { w.gpus[n-1] = nil },
+			"no report":               func(w *world) { w.evidence.Items[n-1] = nil },
+			"an empty report":         func(w *world) { w.evidence.Items[n-1].Evidence = "" },
+			"a report not in base64":  func(w *world) { w.evidence.Items[n-1].Evidence = "not base64" },
+			"another place":           func(w *world) { w.gpus[n-1].Index = n },
+			"another model":           func(w *world) { w.gpus[n-1].Model = "b100" },
+			"no serial":               func(w *world) { w.gpus[n-1].Serial = "" },
+			"no topology":             func(w *world) { w.gpus[n-1].topology = "" },
+			"another topology":        func(w *world) { w.gpus[n-1].topology = "mesh" },
+			"an old driver":           func(w *world) { w.gpus[n-1].DriverVersion = "570.86.14" },
+			"an unlisted VBIOS":       func(w *world) { w.gpus[n-1].VbiosVersion = "97.00.88.00.10" },
+			"an old VBIOS":            func(w *world) { w.profile.GpuVbiosReleases[0].Release = "1.7.1" },
+			"no floor":                func(w *world) { w.profile.GpuDriverMin = "" },
+			"more GPUs than measured": func(w *world) { w.profile.GpuCount += 1 },
+		} {
+			w := open(n)
+			edit(w)
+			if check(w) == nil {
+				t.Errorf("%d GPUs: accepted %s", n, name)
+			}
+		}
+	}
+	w := open(8)
+	w.gpus[7].Serial = w.gpus[0].Serial
+	if check(w) == nil {
+		t.Error("accepted one serial twice")
+	}
+	w = open(8)
+	w.evidence.Items[7] = w.evidence.Items[0]
+	if check(w) == nil {
+		t.Error("accepted one report twice")
+	}
+
+	// a commitment that is there counts under this scheme as under any, and one that is wrong is no missing one
+	_, bound, _, _ := testAttestGpuPlacement(8)
+	for name, reports := range map[string][][sha256.Size]byte{
+		"none of the reports": {},
+		"seven of eight":      bound.gpuReports[:7],
+		"another's report":    append(slices.Clone(bound.gpuReports[:7]), sha256.Sum256([]byte("elsewhere"))),
+	} {
+		w = open(8)
+		w.binding.gpuReports = reports
+		if check(w) == nil || w.binding.gpuPlacementUnproven() {
+			t.Errorf("accepted a commitment to %s", name)
+		}
+	}
+	w = open(8)
+	w.binding.gpuReports = bound.gpuReports
+	if err := check(w); err != nil || w.binding.gpuPlacementUnproven() {
+		t.Errorf("the reports the CPU committed to: %v", err)
+	}
+}
+
+// Only Chutes' scheme leaves the placement to its provider, by this code
+// and nothing the policy or the evidence says.
+func TestTeePlacementGpuSchemeAloneIsLenient(t *testing.T) {
+	for _, scheme := range computePolicySchemes {
+		if AttestScheme(scheme).gpuPlacementByProvider() != (scheme == ComputePolicySchemeChutesE2e) {
+			t.Errorf("%s", scheme)
+		}
+	}
+	nonce := bytes.Repeat([]byte{7}, 32)
+	binding, err := attestChutesBinding(&ComputePolicyProvider{Id: "chutes"}, &AttestExpected{E2ePublicKey: []byte("an instance's key")}, nonce, [sha256.Size]byte{1})
+	if err != nil || !binding.gpuPlacementUnproven() || binding.gpuReports != nil {
+		t.Fatalf("Chutes' binding: %v", err)
+	}
+	binding, err = attestEnclaveBinding(AttestSchemeEnclaveSession, &AttestExpected{BootstrapSha256: bytes.Repeat([]byte{5}, sha256.Size), ExchangeHash: bytes.Repeat([]byte{3}, sha256.Size)}, nonce)
+	if err != nil || binding.gpuPlacementByProvider || binding.gpuPlacementUnproven() || binding.gpuNonce != nil {
+		t.Fatalf("an enclave's binding: %v", err)
+	}
+	p, _, e, g := testAttestGpuPlacement(1)
+	if binding.gpuNonce = nonce; binding.verifyGpuPlacement(p, DefaultAttestSettings(), e, g) == nil {
+		t.Fatal("an enclave's GPU passed without a commitment")
+	}
+}
+
+// What a model may meet is said before its run, by the signed policy
+// alone: nothing for machines without GPUs or for a scheme that has a
+// commitment, and no broker's word changes it.
+func TestTeeGpuNotesBeforeARun(t *testing.T) {
+	entry := &InferCatalogEntry{Kind: InferCatalogKindTee, Provider: "chutes"}
+	keys := func(kind InferCatalogKind, schemes []string, profiles ...*ComputePolicyProfile) []string {
+		policy := &ComputePolicy{Providers: []*ComputePolicyProvider{{Id: "chutes", Schemes: schemes, Profiles: profiles}}}
+		entry.Kind = kind
+		found := []string{}
+		for _, note := range inferGpuNotes(policy, entry) {
+			if note.Text == "" || note.Key == AttestGpuNoteKeyPlacement && !strings.HasSuffix(note.Text, "we rely on Chutes.") {
+				t.Errorf("the note %+v", note)
+			}
+			found = append(found, note.Key)
+		}
+		return found
+	}
+	single, _, _, _ := testAttestGpuPlacement(1)
+	eight, _, _, _ := testAttestGpuPlacement(8)
+	eight.Id = "eight"
+	chutes, plain := []string{ComputePolicySchemeChutesE2e}, &ComputePolicyProfile{Id: "plain"}
+	for _, test := range []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{name: "one GPU", got: keys(InferCatalogKindTee, chutes, plain, single), want: []string{AttestGpuNoteKeyPlacement}},
+		{name: "eight GPUs", got: keys(InferCatalogKindTee, chutes, single, eight), want: []string{AttestGpuNoteKeyPlacement, AttestGpuNoteKeyMayBeUnencrypted}},
+		{name: "no GPU", got: keys(InferCatalogKindTee, chutes, plain), want: []string{}},
+		{name: "a scheme with a commitment", got: keys(InferCatalogKindTee, []string{"another-e2e-v1"}, single), want: []string{}},
+		{name: "no TEE", got: keys(InferCatalogKindDirect, chutes, single), want: []string{}},
+	} {
+		if !slices.Equal(test.got, test.want) {
+			t.Errorf("%s: %q, want %q", test.name, test.got, test.want)
+		}
+	}
+	entry.Kind = InferCatalogKindTee
+	revoked := &ComputePolicy{
+		Providers: []*ComputePolicyProvider{{Id: "chutes", Schemes: chutes, Profiles: []*ComputePolicyProfile{single, eight}}},
+		Revoked:   ComputePolicyRevoked{Profiles: []string{eight.Id}},
+	}
+	if notes := inferGpuNotes(revoked, entry); len(notes) != 1 || notes[0].Key != AttestGpuNoteKeyPlacement {
+		t.Errorf("eight GPUs whose profile is revoked: %+v", notes)
+	}
+	if notes := inferGpuNotes(nil, entry); notes != nil {
+		t.Errorf("no policy: %+v", notes)
 	}
 }
 

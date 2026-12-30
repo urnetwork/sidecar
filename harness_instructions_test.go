@@ -893,15 +893,26 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 	}
 }
 
-// A run opens while the member's store is away: it takes the instructions and the cache mode the store gave last, and
-// goes on without a memory this device has never read (D-PAR-10). The models key is read now or not at all, since a
-// model elsewhere starts only on what the person allows now, and a store whose front refuses has answered (owner
-// decision 1142). Each is the Sidecar's own read.
+// A transport whose every dial is refused, as with no way out to the network, and counted.
+type testInstructionsUnplugged struct {
+	asks atomic.Int64
+}
+
+func (self *testInstructionsUnplugged) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.asks.Add(1)
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+}
+
+// A run opens while the member's store is away: it takes the instructions, the cache mode, the models key of a model on this device and
+// who reviews its work as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). A model
+// elsewhere starts only on what the person allows now, and a store whose front refuses has answered (owner decision 1142). Each is
+// the Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
-	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"},`+
+		`"agent_reviewers":{"lead":{"reviewer":{"model":"auto","on":true}}}}`)
 	core := world.core
-	check := func(when string) {
+	checkRun := func(when string) {
 		t.Helper()
 		if read, err := core.HarnessInstructions(ctx); err != nil || read.Text != "Dana's standing text" {
 			t.Errorf("%s, the instructions read %+v: %v", when, read, err)
@@ -910,28 +921,46 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 			t.Errorf("%s, the cache mode reads %q", when, mode)
 		}
 	}
-	check("with the store there")
-	keys := map[string]func(ctx context.Context) (*HarnessModelsKeyRead, error){"any model": core.ModelsKey, "a model on this device": core.ModelsKeyOnDevice}
-	for name, read := range keys {
-		if key, err := read(ctx); err != nil || key.Key.Default != "kept-model" {
-			t.Errorf("with the store there, the models key for %s reads %+v: %v", name, key, err)
+	check := func(when string) {
+		t.Helper()
+		checkRun(when)
+		if read, err := core.ModelsKeyOnDevice(ctx); err != nil || read.Key.Default != "kept-model" {
+			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
 		}
+		if reviews, err := core.deliveryReviewSettings(ctx); err != nil || len(reviews.agents) != 1 || reviews.agents["lead"].Reviewer != (HarnessReviewer{Model: "auto", On: true}) {
+			t.Errorf("%s, the reviewers read %+v: %v", when, reviews, err)
+		}
+	}
+	check("with the store there")
+	if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
+		t.Errorf("with the store there, the models key for a remote model reads %+v: %v", read, err)
 	}
 
-	var asks atomic.Int64
+	// a service that says it is down has answered, which lets no model go on by the key that was kept (store_no_answer.go)
 	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
 		handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-			asks.Add(1)
-			http.Error(response, "the store is away", http.StatusServiceUnavailable)
+			http.Error(response, "the store is down", http.StatusServiceUnavailable)
 		}),
 	})
-	check("with the store away")
-	for name, read := range keys {
-		if key, err := read(ctx); key != nil || !harnessStoreAway(err) {
-			t.Errorf("with the store away, the models key for %s reads %+v: %v", name, key, err)
-		}
+	checkRun("with the store down")
+	if read, err := core.ModelsKeyOnDevice(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store down, the models key reads %+v: %v", read, err)
 	}
-	if asks.Load() == 0 {
+	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store down, the models key for a remote model reads %+v: %v", read, err)
+	}
+	if reviews, err := core.deliveryReviewSettings(ctx); reviews != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Errorf("with the store down, the reviewers read %+v: %v", reviews, err)
+	}
+
+	unplugged := &testInstructionsUnplugged{}
+	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(unplugged)
+	check("with the store away")
+	// a remote model needs the store's own word
+	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store away, the models key for a remote model reads %+v: %v", read, err)
+	}
+	if unplugged.asks.Load() == 0 {
 		t.Error("no read asked the store that is away")
 	}
 
@@ -956,36 +985,6 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	if memory, err := core.promptHarnessMemory(ctx); memory != nil || !errors.Is(err, errHarnessConfigLate) {
 		t.Errorf("a prompt's memory of a store that is slow reads %+v: %v", memory, err)
 	}
-}
-
-// Each prompt asks first whether its run has a reviewer. A session on this device goes on without a network (DESIGN-COMPUTE
-// 7.10, owner decision 1142), so the person's choice is then the one this device last read. A store that answers and
-// refuses gives no choice, and the prompt stops.
-func TestARunsReviewerIsAsLastReadWhileTheStoreIsSilent(t *testing.T) {
-	ctx := t.Context()
-	core := newTestSafetyApprovalWorld(t, `{"version":1,"agent_reviewers":{"sam":{"reviewer":{"model":"auto","on":true}}}}`).core
-	check := func(when string) {
-		t.Helper()
-		settings, err := core.deliveryReviewSettings(ctx)
-		if err != nil || len(settings.agents) != 1 || settings.agents["sam"].Reviewer != (HarnessReviewer{Model: "auto", On: true}) {
-			t.Errorf("%s, the reviewers read %+v: %v", when, settings, err)
-		}
-	}
-	check("with the store there")
-
-	transport := func(roundTrip evsTestRoundTripFunc) {
-		core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(roundTrip)
-	}
-	transport(func(request *http.Request) (*http.Response, error) {
-		return syntheticResponse(request, http.StatusServiceUnavailable, "the store is away", nil), nil
-	})
-	if settings, err := core.deliveryReviewSettings(ctx); settings != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
-		t.Errorf("with a store that refuses, the reviewers read %+v: %v", settings, err)
-	}
-	transport(func(request *http.Request) (*http.Response, error) {
-		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
-	})
-	check("with a silent store")
 }
 
 // The prompt that opens a run goes on without the memory a slow store has not given: the store's answer comes only once

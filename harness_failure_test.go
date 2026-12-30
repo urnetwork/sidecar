@@ -204,6 +204,23 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 		log.until(t, HarnessEventAgentSettled)
 	}
 
+	// a server that refuses every raise: the question says where the person changes the budget, and offers no raise
+	router = newHarnessScriptedRouter(t)
+	world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: &harnessTestNoRaiser{}})
+	agent = world.agent(t, &HarnessAgentSpec{Budget: budget})
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log = harnessCollect(t, agent)
+	router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
+		Budget: ComputeBudgetNameAgent, Period: "day", Model: harnessTestModel, Message: "the agent budget for the day ran out"}})
+	agent.Prompt(context.Background(), "go", nil)
+	request = asked(world, agent, log)
+	if slices.Contains(request.Options, HarnessFailureRaiseBudget) || !slices.Contains(request.Options, HarnessFailureRetry) ||
+		!strings.HasSuffix(request.Message, harnessFailureBudgetInRules) {
+		t.Fatalf("the choice where every raise is refused: %+v", request)
+	}
+	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
+	log.until(t, HarnessEventAgentSettled)
+
 	// a budget that is not the agent's: raising the agent's would leave it standing, so no raise is offered
 	router = newHarnessScriptedRouter(t)
 	world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: raiser})
@@ -393,6 +410,15 @@ func (self *harnessTestRaiser) BudgetRaise(ctx context.Context, raise *HarnessBu
 	stored.Action.Kind = uint32(SidecarActionComputeBudgetRaise)
 	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise, Action: stored, PolicyRisk: SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A raiser whose server refuses every raise.
+type harnessTestNoRaiser struct {
+	harnessTestRaiser
+}
+
+func (self *harnessTestNoRaiser) computeBudgetRaisesTaken() bool {
+	return false
 }
 
 // A raiser that holds every agent to one default cap.

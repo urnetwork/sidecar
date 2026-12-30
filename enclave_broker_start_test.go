@@ -21,7 +21,7 @@ type testEnclaveIncarnations struct {
 	err    error
 }
 
-func (self *testEnclaveIncarnations) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+func (self *testEnclaveIncarnations) LatestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
 	return self.latest, self.err
 }
 

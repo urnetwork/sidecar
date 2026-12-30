@@ -92,7 +92,9 @@ func TestACopyStaysWhereTheNextHolderWasNamedBeforeItsEnd(t *testing.T) {
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
 		Header: log.header(), SidecarId: holderId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
 	})
-	take.device.reads(log, uint64(len(log.entries)))
+	take.device.ownIsland(log)
+	take.readThrough = uint64(len(log.entries))
+	sidecar.ConfigFollower().Client().configLog.Store(take.read())
 	state, err := sidecar.verifiedConfigState()
 	if err != nil {
 		t.Fatal(err)
@@ -105,8 +107,8 @@ func TestACopyStaysWhereTheNextHolderWasNamedBeforeItsEnd(t *testing.T) {
 	}
 }
 
-// The copy's own log says who had the storage at the copy's end. One that doesn't read, or that has less than its record says, tells
-// nothing, so the copy stays: it may hold what no store has any more.
+// A copy whose own log doesn't read, or has less than its record says, stays, whatever the network's log says of its holder: it may
+// hold what no store has any more.
 func TestACopyStaysWhereItsLogSaysNothingOfItsEnd(t *testing.T) {
 	for name, breaks := range map[string]func(copied *storageCopy, state *ConfigState){
 		"a log with an entry missing": func(copied *storageCopy, state *ConfigState) {
@@ -181,5 +183,38 @@ func TestEntriesThatNameAnotherHolder(t *testing.T) {
 	}
 	if !storageEntryNamesAnother([]byte("no entry"), world.holder.sidecarId) {
 		t.Error("what doesn't parse was taken for an entry of nobody's")
+	}
+}
+
+// Who had the storage at a copy's end: whoever was named last until then, else the source of the storage's own move to our
+// servers, and nobody where neither is kept here.
+func TestTheHolderAtACopysEnd(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log, holderId := world.net, world.holder.sidecarId
+	other := log.device("another holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	first := uint64(len(log.entries))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	second := uint64(len(log.entries))
+	before := log.log.State()
+	for _, device := range []testConfigDevice{other, world.holder} {
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.hostedIndexerSet(device, false))
+	}
+	for name, test := range map[string]struct {
+		state   *ConfigState
+		entries [][]byte
+		through uint64
+		want    *Id
+	}{
+		"before another was named":       {state: before, entries: log.entries, through: first, want: &holderId},
+		"after another was named":        {state: before, entries: log.entries, through: second, want: &other.sidecarId},
+		"by the move's entry alone":      {state: before, entries: log.entries[second:], through: second, want: &other.sidecarId},
+		"by the move as it stands alone": {state: log.log.State(), through: second, want: &other.sidecarId},
+		"by nothing that is kept":        {state: before, through: second},
+	} {
+		got, err := storageEntriesHolder(test.state, test.entries, test.through)
+		if err != nil || (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
 	}
 }

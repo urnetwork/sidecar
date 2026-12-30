@@ -102,7 +102,12 @@ func (self *harnessSidecarThreads) threadEnclaveWork(ctx context.Context, device
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer self.sidecar.settings.ClockOrReal().AfterFunc(self.settings.ContainerWorkTimeout, cancel)()
-	link, err := self.sidecar.ManageRemoteHarness(ctx, name)
+	var link *HarnessRemoteSession
+	if permit := self.sidecar.ownEnclavePermit(ctx); permit != nil {
+		link, err = self.sidecar.openRemoteHarnessAs(ctx, permit, name, Id{})
+	} else {
+		link, err = self.sidecar.ManageRemoteHarness(ctx, name)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // McpError (D-MCP-3, I-7): the one error a tool's call answers with, a code, constant text and whether the same call
 // may be sent again. go-sdk embeds a returned error's text in the tool's result, so the framework (tool.go) turns

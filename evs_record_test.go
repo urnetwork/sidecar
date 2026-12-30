@@ -936,7 +936,7 @@ func TestEvsNamesSealAndOpen(t *testing.T) {
 	}
 	// padding §11.7 does not write: a second step of zeros
 	padded := append(append(bytes.Clone(name), 0x80), make([]byte, 128-len(name)-1)...)
-	overPadded, _ := evsSeal(keys.manifest.key, padded, evsNameAad(repoId, 2, parent, child))
+	overPadded, _ := evsSeal(keys.manifest.key, padded, evsNameAad(repoId, 2, 2, parent, child))
 	if _, err := EvsNameOpen(keys.manifest, keys.path, parent, child, overPadded); !errors.Is(err, ErrEvsSealInvalid) {
 		t.Errorf("a name padded a step too far: %v", err)
 	}
@@ -989,12 +989,12 @@ func newEvsTestNameTable(t testing.TB) *evsTestNameTable {
 	add(2, false, protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY, "evs")
 	add(1, true, protocol.EvsEntryKind_EVS_ENTRY_FILE, "old.go")
 	built.table.RemovedTokens = [][]byte{evsTestToken("removed").Bytes()}
-	built.epochKeys = func(epoch uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+	built.epochKeys = func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
 		keys, ok := epochs[epoch]
 		if !ok {
 			return nil, nil, EvsToken{}, ErrEvsKeyMissing
 		}
-		return keys.manifest, keys.path, parents[epoch], nil
+		return evsTestKeys(t, repoId, generation).manifest, keys.path, parents[epoch], nil
 	}
 	return built
 }
@@ -1003,7 +1003,7 @@ func newEvsTestNameTable(t testing.TB) *evsTestNameTable {
 // carrying a row of its own epoch, is refused whole.
 func TestEvsNameTableOpens(t *testing.T) {
 	built := newEvsTestNameTable(t)
-	opened, err := EvsOpenNameTable(built.table, 2, built.epochKeys)
+	opened, err := EvsOpenNameTable(built.table, 2, 2, built.epochKeys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,7 +1029,7 @@ func TestEvsNameTableOpens(t *testing.T) {
 		"a repeated token": repeated, "kind 3": badKind, "a carried row of the table's epoch": ownEpoch,
 		"a short removed token": shortRemoved, "a carried row read as current": movedCarried,
 	} {
-		if _, err := EvsOpenNameTable(table, 2, built.epochKeys); err == nil {
+		if _, err := EvsOpenNameTable(table, 2, 2, built.epochKeys); err == nil {
 			t.Errorf("%s: opened", label)
 		}
 	}
@@ -1040,6 +1040,93 @@ func TestEvsNameTableOpens(t *testing.T) {
 	}
 	if EvsNameTableBoundByteCount(built.table) >= proto.Size(built.table) {
 		t.Error("the bound counts more than the rows")
+	}
+}
+
+// A row says the generation that seals its name where that isn't its epoch's: it opens under that one alone, and not once
+// its number was changed, to one at or below its epoch or above its table's newest among them, which a push's check at the
+// store refuses too. The number doesn't count against the table's bound.
+func TestEvsNameTableOpensEachRowUnderItsOwnGeneration(t *testing.T) {
+	repoId := evsTestId("repo")
+	paths := map[uint64]*EvsPathKey{1: evsTestKeys(t, repoId, 1).path, 2: evsTestKeys(t, repoId, 2).path}
+	parentIn := func(epoch uint64) EvsToken {
+		parent, err := EvsPathToken(paths[epoch], EvsRootToken, []byte("src"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parent
+	}
+	// a row of epoch, in the table's own epoch 2 or carried from epoch 1, sealed under generation
+	rowOf := func(epoch uint64, generation uint64, name string) *protocol.EvsName {
+		child, err := EvsPathToken(paths[epoch], parentIn(epoch), []byte(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := EvsNameSealIn(evsTestKeys(t, repoId, generation).manifest, epoch, parentIn(epoch), child, []byte(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := &protocol.EvsName{Token: child.Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: sealed, Generation: EvsRowGenerationOf(epoch, generation)}
+		if epoch != 2 {
+			row.Epoch = epoch
+		}
+		return row
+	}
+	keysOf := func(epoch uint64, generation uint64) (*EvsManifestKey, *EvsPathKey, EvsToken, error) {
+		return evsTestKeys(t, repoId, generation).manifest, paths[epoch], parentIn(epoch), nil
+	}
+	table := &protocol.EvsNameTable{Names: []*protocol.EvsName{rowOf(2, 2, "of the epoch"), rowOf(2, 5, "after a removal"), rowOf(1, 3, "carried")}}
+	if table.Names[0].GetGeneration() != 0 || table.Names[1].GetGeneration() != 5 || table.Names[2].GetGeneration() != 3 {
+		t.Fatalf("the rows' generations: %v", table)
+	}
+	opened, err := EvsOpenNameTable(table, 2, 5, keysOf)
+	if err != nil || len(opened) != 3 || string(opened[1].Name) != "after a removal" || string(opened[2].Name) != "carried" {
+		t.Fatalf("the table: %v %v", opened, err)
+	}
+	for _, c := range []struct {
+		row        int
+		generation uint64
+		most       uint64
+	}{
+		{row: 0, generation: 3, most: 5}, {row: 0, generation: 2, most: 5}, {row: 1, generation: 0, most: 5}, {row: 1, generation: 4, most: 5},
+		{row: 1, generation: 6, most: 6}, {row: 1, generation: 2, most: 5}, {row: 1, generation: 1, most: 5}, {row: 1, generation: 5, most: 4},
+		{row: 2, generation: 0, most: 5}, {row: 2, generation: 1, most: 5}, {row: 2, generation: 2, most: 5},
+	} {
+		changed := proto.Clone(table).(*protocol.EvsNameTable)
+		changed.Names[c.row].Generation = c.generation
+		if _, err := EvsOpenNameTable(changed, 2, c.most, keysOf); !errors.Is(err, ErrEvsSealInvalid) {
+			t.Errorf("row %d given generation %d, the table's newest %d: %v", c.row, c.generation, c.most, err)
+		}
+	}
+	if _, err := EvsNameSealIn(evsTestKeys(t, repoId, 1).manifest, 2, parentIn(2), EvsRootToken, []byte("old")); !errors.Is(err, ErrEvsKeyMissing) {
+		t.Errorf("a name of epoch 2 sealed under generation 1: %v", err)
+	}
+	unnumbered := proto.Clone(table).(*protocol.EvsNameTable)
+	for _, row := range unnumbered.Names {
+		row.Generation = 0
+	}
+	if EvsNameTableBoundByteCount(table) != EvsNameTableBoundByteCount(unnumbered) {
+		t.Error("a row's generation counts against the bound")
+	}
+
+	push := &protocol.EvsPush{PushId: evsTestId("push").Bytes(), BaseVersion: 1, PathEpoch: 2, Generation: 5}
+	checkOf := func(row *protocol.EvsName) error {
+		entry, err := proto.Marshal(&protocol.EvsEntryVersion{
+			Version: 2, PushId: push.PushId, BaseVersion: 1, Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY),
+			Names: &protocol.EvsNameTable{Names: []*protocol.EvsName{row}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = checkEvsEntryVersion(entry, push)
+		return err
+	}
+	for generation, taken := range map[uint64]bool{0: true, 1: false, 2: false, 3: true, 5: true, 6: false} {
+		row := rowOf(2, 5, "pushed")
+		row.Generation = generation
+		if err := checkOf(row); (err == nil) != taken || !taken && !errors.Is(err, ErrEvsPushInvalid) {
+			t.Errorf("a push of generation 5 with a row of generation %d: %v", generation, err)
+		}
 	}
 }
 
@@ -1403,7 +1490,7 @@ func checkEvsNameTableTampering(t *testing.T, built *evsTestNameTable, encoded [
 	if err := proto.Unmarshal(tampered, table); err != nil {
 		return
 	}
-	opened, err := EvsOpenNameTable(table, 2, built.epochKeys)
+	opened, err := EvsOpenNameTable(table, 2, 2, built.epochKeys)
 	if err != nil {
 		if opened != nil {
 			t.Fatal("a refused table returned names")

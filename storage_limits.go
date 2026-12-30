@@ -45,6 +45,9 @@ type storageLimitsCache struct {
 	firstAsk chan struct{}
 	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
 	answered chan struct{}
+	// when the component last asked, and what has it ask before its interval ends (StorageViewed); nil where none asks
+	askedTime time.Time
+	viewed    chan struct{}
 	// where the network's storage went while the answer doesn't say so yet, nil for nothing known (followStorageLimits)
 	follow *storageLimitsFollow
 	// closed and replaced at each new follow, nil while nobody waits (watchStorageFollow)
@@ -56,6 +59,9 @@ type storageLimitsFollow struct {
 	hosted bool
 	// the wait before the next ask, doubled at each
 	wait time.Duration
+	// when the component last asked, and what has it ask before its interval ends (StorageViewed); nil where none asks
+	askedTime time.Time
+	viewed    chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -98,6 +104,37 @@ func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 		return ok && storage == 0, true
 	default:
 		return false, false
+	}
+}
+
+// Whether the network's store is its own devices' only until its log is back: it went home from our servers, whose plan
+// keeps it there again by now (QuotaStorageRuleReleased).
+func storageLimitsLogAwaited(limits *QuotaLimits) bool {
+	local, known := storageLimitsStoreLocal(limits)
+	return known && local && limits.StorageRule == QuotaStorageRuleReleased
+}
+
+// Whether limits leave the network's log with its own devices, so that our servers take none that comes, and whether they
+// say.
+func storageLimitsLeaveLog(limits *QuotaLimits) (leave bool, known bool) {
+	local, known := storageLimitsStoreLocal(limits)
+	return local && !storageLimitsLogAwaited(limits), known
+}
+
+// Whether our servers wait for the network's log (storageLimitsLogAwaited), as they last answered.
+func (self *Sidecar) storageLogAwaited() bool {
+	limits, _ := self.StorageLimits()
+	return storageLimitsLogAwaited(limits)
+}
+
+// Asks our servers where the store is, once this device brought back the log that they waited for: the next answer would
+// come a whole interval later.
+func (self *Sidecar) storageLogCameBack(ctx context.Context) {
+	if !self.storageLogAwaited() {
+		return
+	}
+	if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil && ctx.Err() == nil {
+		self.log.Infof("[storage]the log is back, and the limits were not refreshed: %s", err)
 	}
 }
 
@@ -443,6 +480,7 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 		}
 	}
 	for {
+		viewed := self.storageLimitsAsking()
 		// watched from before the ask, so an answer kept while it fails is not missed
 		_, answered := self.watchStorageTier()
 		followed := self.watchStorageFollow()
@@ -463,6 +501,8 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 				waits = false
 			case <-followed:
 				waits = false
+			case <-viewed:
+				waits = false
 			case <-answered:
 				answered = nil
 				// select takes any of its ready cases at random: an answer taken as the generation ended is the next one's
@@ -471,6 +511,37 @@ func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, afte
 				}
 			}
 		}
+	}
+}
+
+// The component asks now. Answers what a page's look sends to.
+func (self *Sidecar) storageLimitsAsking() <-chan struct{} {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	cache.askedTime = self.clock.Now()
+	if cache.viewed == nil {
+		cache.viewed = make(chan struct{}, 1)
+	}
+	return cache.viewed
+}
+
+// Somebody looks at the storage now, whose hosted size api alone counts: the component asks for the limits again where it
+// asked longer than LimitsViewedInterval ago. No I/O here; the answer is told as a storage event.
+func (self *Sidecar) StorageViewed() {
+	interval := DefaultSidecarStorageSettings().Device.LimitsViewedInterval
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsViewedInterval {
+		interval = storage.Device.LimitsViewedInterval
+	}
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.viewed == nil || self.clock.Now().Sub(cache.askedTime) < interval {
+		return
+	}
+	select {
+	case cache.viewed <- struct{}{}:
+	default:
 	}
 }
 

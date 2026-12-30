@@ -543,10 +543,11 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // or record repo predating the directory and holding no item is announced (see the file's predating row), and an item
 // whose standing version's signer was revoked, reaped or its member removed, or whose newest version a compromise
 // voided, is written again at a higher version. Each repo is written at most once until the copy reads that write
-// back, never over a version of its file this state cannot judge yet, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
+// back, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
 // a read_only client, or one with no writer, writes nothing, and one that holds what nobody asked for (HoldUnasked)
 // leaves a predating repo unannounced. A repo with no item that the person noted as not shown to the team gets its
-// private marker, and none is announced while the notes don't read (the file's noted row).
+// private marker, and none is announced while the notes don't read (the file's noted row). A repo whose newest r/ file
+// this state cannot judge yet waits, whatever else is due for it.
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {

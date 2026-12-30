@@ -139,7 +139,7 @@ type testRecordEnumerationAddition struct {
 var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 33, name: "git_repository_use", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
 	{key: "CanonicalAction.kind", number: 34, name: "git_push", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
-	{key: "CanonicalAction.kind", number: 35, name: "assistant_use", source: "DESIGN-COMPUTE.md section 16.3, owner decision 1597"},
+	{key: "CanonicalAction.kind", number: 35, name: "assistant_use", source: "owner decision 1597"},
 	{key: "CanonicalAction.kind", number: 36, name: "given_folder_change", source: "DESIGN-COMPUTE.md section 16.3"},
 }
 

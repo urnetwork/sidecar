@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The catalog's rows that the tool framework doesn't serve, on the local `ur mcp` (DESIGN-MCP.md §51.4; owner decisions
 // 1596 and 1597): the account's own tools and those that a person alone does. Each says plainly what happens:

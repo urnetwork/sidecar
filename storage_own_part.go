@@ -5,9 +5,10 @@
 // it where it was (storage_stays.go). The move's yes was to the network's whole storage, so nobody is asked again:
 //
 //	who       any standing device of a member that administers the repo by the log: a vault, a mailbox or a session of
-//	          theirs, a folder that no device of the holder's person administers, and on the way to our servers whatever
-//	          the device that moves the rest doesn't administer. A store judges each step by its own log, and one that
-//	          stopped judges by what it says where it stopped. This device files no right for it
+//	          theirs, and a folder that the device that moves the rest doesn't administer, also one that the holder's
+//	          person administers too and left behind (owner decision 1658): it is theirs as well, and goes with the old
+//	          store otherwise. A store judges each step by its own log, and one that stopped judges by what it says
+//	          where it stopped. This device files no right for it
 //	from      the store this device used before (StorageStateRecord.StoresLeft), or the one it follows while that moves to
 //	          our servers (StoreFollowed)
 //	to        the store in use, never another one: where that changes the part ends, and a repo that is closed for it opens
@@ -63,7 +64,7 @@ func (self *storageMigrationRun) partOpened(ctx context.Context, repoId Id, arri
 	return true, self.homeForget(repoId)
 }
 
-// The context key of a move that is a member's own part.
+// The key under which a call's context says that it brings a member's own part of the storage.
 type storagePartKey struct{}
 
 // ctx for opening the stores of a member's own part.
@@ -71,7 +72,7 @@ func withStoragePart(ctx context.Context) context.Context {
 	return context.WithValue(ctx, storagePartKey{}, true)
 }
 
-// Whether the move is a member's own part.
+// Whether this call is part of bringing a member's own part.
 func storagePartOf(ctx context.Context) bool {
 	part, _ := ctx.Value(storagePartKey{}).(bool)
 	return part
@@ -174,7 +175,7 @@ func (self *SidecarMigration) partClosed() bool {
 	return slices.ContainsFunc(self.Repos, (*SidecarMigrationRepo).partClosed)
 }
 
-// Whether this part has closed the repo at the store that it leaves.
+// Whether the repo has come far enough in the move that the source may have closed it.
 func (self *SidecarMigrationRepo) partClosed() bool {
 	switch self.Step {
 	case SidecarMigrationStepCut, SidecarMigrationStepPlaced, SidecarMigrationStepFinal, SidecarMigrationStepVerified:
@@ -297,7 +298,7 @@ func (self *StorageMigrationEngine) BeginPart(migrationId Id, source StorageStor
 	return part.clone(), nil
 }
 
-// Reads the network's log to its end now.
+// Brings this device's copy of the network's log up to date, refused where the log isn't followed.
 func (self *Sidecar) catchUpPart(ctx context.Context) error {
 	follower := self.ConfigFollower()
 	if follower == nil || follower.Client() == nil {

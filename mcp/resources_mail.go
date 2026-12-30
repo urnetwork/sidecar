@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's mail resources (MCP-M7-01; D-MCP-13, I-9, I-13), under the same trust and taint rule as their tools
 // (tools_mail.go's header):

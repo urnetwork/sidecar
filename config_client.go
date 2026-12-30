@@ -505,8 +505,8 @@ type ConfigClient struct {
 	passed *configVetoPassing
 	// this device's config writer for the network, nil for none
 	writer atomic.Pointer[ConfigWriter]
-	// For a native host with a read-only follower and a ref dedicated to explicit ACL confirmation.
-	// It shares the client lifetime and has no periodic fold loop.
+	// The writer of a host whose follower only reads: it saves what a person confirmed, and folds the log as any config
+	// writer does. It shares the client's lifetime, and Writer doesn't answer it.
 	confirmedAclWriter *ConfigWriter
 	// the hold upgrade_required was raised for, so each hold raises it once
 	upgradeRaised *ConfigForkError
@@ -533,8 +533,8 @@ func (self *ConfigClient) Writer() *ConfigWriter {
 }
 
 // This device's config writer for a save a person's confirmed command makes, or that command's own flow: the general
-// writer where one runs, else the one a host keeps for those saves alone (ConfirmedAclConfigRefProvider), ur daemon's,
-// which runs no fold loop and signs each push exact-head; nil for none. `ur acl push`, `ur bridge block` and a
+// writer where one runs, else the one a host keeps for those saves (ConfirmedAclConfigRefProvider), ur daemon's and the
+// apps', which signs each push exact-head and saves nothing else but its fold; nil for none. `ur acl push`, `ur bridge block` and a
 // revocation's re-signed bridge block save through it (QD-1205).
 func (self *ConfigClient) ConfirmedWriter() *ConfigWriter {
 	if writer := self.Writer(); writer != nil {

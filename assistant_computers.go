@@ -70,7 +70,7 @@ type AssistantsView struct {
 	Unread bool `json:"unread,omitempty"`
 }
 
-// One computer's row in the person's vault.
+// What a serving computer writes about itself for the person's other devices: which computer it is, its address and since when.
 type assistantComputerRow struct {
 	Format    int    `json:"format"`
 	SidecarId Id     `json:"sidecar_id"`
@@ -97,7 +97,7 @@ type Assistants struct {
 	cloud atomic.Pointer[assistantsCloudHere]
 }
 
-// Registers the assistants as a component of every Sidecar.
+// Gives every Sidecar its Assistants component, which seals what it keeps to the device.
 func init() {
 	registerComputeComponent(assistantComponentName, func(sidecar *Sidecar) (*Assistants, error) {
 		sealer, err := newSidecarDeviceSealer(sidecar)
@@ -149,7 +149,7 @@ func (self *Assistants) server() assistantsHere {
 	return nil
 }
 
-// Where the computer's row is in the vault.
+// Where the named computer's row stands among the files the person's devices share.
 func assistantComputerPath(sidecarId Id) string {
 	return gitHostRowPath(assistantComputerFolder, sidecarId.String())
 }
@@ -358,7 +358,7 @@ func (self *Assistants) Connect(ctx context.Context) (refused string, err error)
 	return self.act(func(here assistantsHere) error { return here.OpenWindow() })
 }
 
-// Runs act on this computer's own server, and answers why it was refused, "" for one that was done.
+// Runs an act on the assistants served here and answers with the word that says why it was refused, or none when it was done.
 func (self *Assistants) act(act func(here assistantsHere) error) (string, error) {
 	here := self.server()
 	if here == nil || self.Refusal() != AssistantServes {
@@ -386,7 +386,7 @@ const (
 	DaemonMethodAssistantsConnect = "assistants.connect"
 )
 
-// What the daemon's methods for assistants take: the network, "" for the only one.
+// Which of the daemon's networks a call about outside assistants is for, or the default one.
 type DaemonAssistantsParams struct {
 	Network string `json:"network,omitempty"`
 }

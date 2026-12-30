@@ -173,7 +173,6 @@ func TestStorageMigrationStoreRefreshesWhereNothingIsNew(t *testing.T) {
 	}
 	tip := network.log.Pin().GetVersion()
 	served := newTestConfigProjection(network)
-	// as api's log answers; a store that a device holds names its tip on every page
 	served.tipUnnamed = true
 	projection := &storageMigrationProjection{reader: served, genesis: bridge.GenesisChain(network.signedGenesis)}
 	read := func() *ConfigProjection {

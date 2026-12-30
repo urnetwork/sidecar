@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sdk_mobile_bind
+//go:build darwin && (!ios || macos) && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.7's install and back on macOS: renameatx_np's RENAME_EXCL on the parent's descriptor, which renames only while
 // no file has the new name, so a write that lands at p meanwhile is never replaced (D-MCP-8).

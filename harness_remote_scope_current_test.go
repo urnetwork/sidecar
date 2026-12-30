@@ -6,7 +6,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -194,10 +193,9 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 		approvalCapable: map[Id]bool{caller: true}, vaults: map[Id]Id{net.member: vault.vaultId}}
 	vault.vault.put(EnclaveSettingsPath(enclaveId), caller, data)
 	components := core.compute.Load().(*sidecarComputeComponents)
-	core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(components.entries), &sidecarComputeEntry{
-		registration: &sidecarComputeRegistration{name: sidecarModelsComponentName}, component: &sidecarModels{enclaves: vault.storeOf(t, caller)}})})
+	entries, setTiers := testHarnessRemoteEnclaveTiers(t, core, net, "reference", vault.storeOf(t, caller))
+	testAddComputeEntries(core, entries...)
 	t.Cleanup(func() { core.compute.Store(components) })
-	setTiers := testEnclaveTiers(t, core, net, "reference")
 
 	_, targets, _, err := core.remoteHarnessList(t.Context(), "")
 	if err != nil {
@@ -210,9 +208,19 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 	if !started.stands(t.Context()) {
 		t.Fatal("an agent was refused as it was started")
 	}
+	// the device reads the policy of a new statement a moment after the statement: the agent goes on meanwhile, and a
+	// request for new work there waits for it
+	waits := 0
+	core.clock = &testWaitClock{fixedClock: fixedClock{at: core.clock.Now()}, until: func() {
+		waits += 1
+		setTiers(nil)
+	}}
 	net.admitRemoteHarnessDevice("tablet")
-	if started.target.currentScope() || !started.stands(t.Context()) {
-		t.Fatal("an agent in an enclave ended as a tablet joined")
+	if started.target.currentScope() || !started.stands(t.Context()) || waits != 0 {
+		t.Fatalf("an agent in an enclave ended as a tablet joined, after %d waits", waits)
+	}
+	if _, err := started.changed(t.Context()); err != nil || waits != 1 {
+		t.Fatalf("a request as a tablet joined: %v, after %d waits for the policy", err, waits)
 	}
 	// the enclave's tier is asked of new work alone: what runs there goes on (DESIGN-COMPUTE 59.5)
 	setTiers([]ModelTier{ModelTierLight})

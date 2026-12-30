@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // Host-wide searches use each network's own engine and share a single continuation cursor, one wait for syncs
 // (search_sync_wait.go) and one deadline.

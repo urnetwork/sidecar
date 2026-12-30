@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The gateway's catalog endpoints (DESIGN-COMPUTE §8.4; R-GW-1, IC-11; GW-M12-04), each for the token's own grant:
 //
@@ -51,6 +51,9 @@ const (
 
 // Registers the three routes.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	gatewayFrontRoutes = append(gatewayFrontRoutes,
 		&gatewayFrontRoute{pattern: GatewayRouteModels, serve: (*GatewayFronts).serveModels},
 		&gatewayFrontRoute{pattern: GatewayRouteCatalog, serve: (*GatewayFronts).serveCatalog},

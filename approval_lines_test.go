@@ -334,7 +334,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions,
 		// TestApprovalLinesOfGitHosts, and approval_lines_program_test.go)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -487,6 +487,7 @@ func TestApprovalPageSubject(t *testing.T) {
 		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "program_share": "Morning digest",
 		"program_schedule": "Morning digest", "threads_finish": "app",
 		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
+		"assistant_use": "Claude", "given_folder_change": "2026/summary.txt",
 	} {
 		render := renders[name]
 		if render == nil {
@@ -844,9 +845,8 @@ func TestApprovalMeanings(t *testing.T) {
 			want: []string{ApprovalNoteDoesExposeInternet}},
 		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Host, action.TargetPort = "192.0.2.7/tcp", 22 }), want: []string{ApprovalNoteDoesExpose}},
 		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 22 }), want: []string{ApprovalNoteDoesExpose, ApprovalNoteDoesExposeUnnamed}},
-		{action: kind(SidecarActionPublish, nil), want: []string{}},
-		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = assistantHostPrefix + "a" }),
-			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},
+		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{approvalRenderMailSocket} }), want: []string{ApprovalNoteDoesReceiveMail}},
+		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{testActionTargetDst} }), want: []string{}},
 		{action: kind(SidecarActionForward, nil), want: []string{}},
 		{action: kind(SidecarActionForward, func(action *protocol.CanonicalAction) {
 			action.ShareNetworkId, action.GrantDst = network, []string{"network:" + hex.EncodeToString(network)}
@@ -878,6 +878,9 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: testApprovalAssistantUse(t, false, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
+		{action: kind(SidecarActionPublish, nil), want: []string{}},
+		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = AssistantLabel(Id{7}, Id{8}) }),
+			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},
 	} {
 		got := []string{}
 		for _, note := range approvalMeaningNotes(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Version: each.version},

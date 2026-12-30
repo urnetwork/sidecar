@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension
 
 // The daemon's control-mode search methods (§16.10's CLI and wire rows; §5.8's control mode; R-MCP-12, D-MCP-17,
 // D-MCP-25, I-7, I-9, I-13; SEARCH-M10-29): search, search.agents and search.status take the search tools' arguments

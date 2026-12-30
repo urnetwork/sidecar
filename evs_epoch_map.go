@@ -8,8 +8,11 @@
 //	          for the ref (a mirror's, RegisterNameIndex), else the listed index; on a phone only while the index
 //	          holds at most MobileMapNameCount names. Wrapped agents are eligible on the same terms
 //	tick      on a new generation, a verified head, a PATH_EPOCH hint and a timer: r is the newest REMOVE generation
-//	          held above the head's current epoch, or the head's due generation; none deletes any job. g*, the newest
-//	          generation held, below r waits for gkm's delivery. A job on disk resumes at its state. A due builds
+//	          held above the head's current epoch, or the head's due generation; none deletes any job. The newest
+//	          generation held below r waits for gkm's delivery. A map seals names, so what follows goes on under
+//	          EnsureWritable's generation g* alone, asked again before each part and before the push: while a
+//	          removal has no generation yet the tick waits, and nothing goes out that a removed device could open.
+//	          A job on disk resumes at its state where it was built for g*. A due builds
 //	          nothing while two sources stand, every due being batched (QD-1046). Otherwise the job starts now for a
 //	          device whose own EnsureWritable call returned r, else at due_by_ms less MapperBatchedLead plus
 //	          U[0, MapperSpread), U seeded by (sidecar_id, ref_id, r)
@@ -36,9 +39,10 @@
 //	          MAP_SOURCE abandons and builds again; 409 MAP_PARTS uploads the parts again, a second abandoning; 409
 //	          REF_MODE (an IMMUTABLE tag, which takes no map) abandons and maps nothing more on the ref for that
 //	          generation; 412 EPOCH_SOURCES_FULL waits with the job kept; 412 PATH_EPOCH is done (an epoch at or above
-//	          p_new stands); 412 GATE_CLOSED takes EnsureWritable and pushes the same map under the newer pin
+//	          p_new stands); 412 GATE_CLOSED asks EnsureWritable again, whose newer generation abandons
 //	abandon   deletes the job and its parts: on MAP_SOURCE, the head's current epoch reaching p_new, the oldest part
-//	          past MapMaxAge, a REMOVE generation above p_new delivered before the commit, and lost eligibility
+//	          past MapMaxAge, any generation but p_new being g* before the commit, and lost eligibility. The map is
+//	          then made anew under g*, whose names a device removed meanwhile can't open
 //	wake      a verified head showing a due or a removal this device holds, a new generation (NoteGeneration) and
 //	          this device's own rotation ask the component's loop for a tick of the ref, once per head version, beside
 //	          hints and the MapperSpread timer
@@ -394,7 +398,11 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) (tickErr error) {
 		return err
 	}
 	if job != nil {
-		if abandon := self.abandonReason(job, head, newest.Generation()); abandon != "" {
+		sealing, err := self.mapSealKey(ctx)
+		if err != nil {
+			return err
+		}
+		if abandon := self.abandonReason(job, head, sealing.Generation()); abandon != "" {
 			if err := self.deleteMapJob(refId); err != nil {
 				return err
 			}
@@ -410,7 +418,18 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) (tickErr error) {
 		if start := self.mapperStart(identity.SidecarId, refId, epoch, removal); self.client.clock.Now().Before(start) {
 			return errEvsMapperWait
 		}
-		if job, err = self.buildMap(ctx, refId, head, index, newest.Generation()); err != nil {
+		sealing, err := self.mapSealKey(ctx)
+		if err != nil {
+			return err
+		}
+		if sealing.Generation() < removal {
+			return errEvsMapperWait
+		}
+		// the key may have taken a while to come
+		if _, _, err := self.mapperWriter(ctx); err != nil {
+			return err
+		}
+		if job, err = self.buildMap(ctx, refId, head, index, sealing.Generation()); err != nil {
 			return err
 		}
 	}
@@ -423,19 +442,30 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) (tickErr error) {
 	return self.commitMap(ctx, refId, job, index)
 }
 
-// Why a job on disk is abandoned on head with g* newest, empty when it stands: the head's current epoch reached its
-// p_new, its oldest part passed MapMaxAge, or a REMOVE generation above p_new was delivered.
-func (self *EvsRepo) abandonReason(job *EvsMapJob, head *EvsVerifiedHead, newest uint64) string {
+// The generation a map's names are sealed under now: EnsureWritable's, or the wait for it.
+func (self *EvsRepo) mapSealKey(ctx context.Context) (*EvsRepoKey, error) {
+	key, err := self.client.args.Gkm.EnsureWritable(ctx, self.repoId)
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", errEvsMapperWait, err)
+	case key == nil:
+		return nil, errEvsMapperWait
+	}
+	return key, nil
+}
+
+// Why a job on disk is abandoned on head with g* the generation that names are sealed under now, empty when it stands: the
+// head's current epoch reached its p_new, its oldest part passed MapMaxAge, or another generation than p_new is g*.
+func (self *EvsRepo) abandonReason(job *EvsMapJob, head *EvsVerifiedHead, sealing uint64) string {
 	switch {
 	case job.PNew <= evsCurrentEpoch(head.Head.GetPathEpoch()):
 		return "the epoch landed"
 	case self.client.settings.MapMaxAge < self.client.clock.Now().Sub(time.UnixMilli(job.BuiltMs)):
 		return "past MapMaxAge"
-	}
-	for generation := job.PNew + 1; generation <= newest; generation += 1 {
-		if key, err := self.client.args.Gkm.RepoKey(context.Background(), self.repoId, generation); err == nil && key.Cause() == GkmCauseRemove {
-			return "a newer REMOVE generation"
-		}
+	case job.PNew != sealing:
+		return "another generation"
 	}
 	return ""
 }
@@ -1042,8 +1072,9 @@ func evsTokensOf(components [][]byte) []EvsToken {
 }
 
 // Uploads every part not yet marked, from disk, MapUploadCount at once, marking each as it answers (see the file
-// header's upload row). MAP_SOURCE, other bytes under a part's key, abandons the job, ends the rest and answers
-// errEvsMapAbandoned; any other failure ends the rest and answers it, the parts marked so far kept.
+// header's upload row). MAP_SOURCE, other bytes under a part's key, and another generation to seal under than the map's
+// abandon the job, end the rest and answer errEvsMapAbandoned; any other failure ends the rest and answers it, the parts
+// marked so far kept.
 func (self *EvsRepo) uploadMap(ctx context.Context, refId Id, job *EvsMapJob) error {
 	mapSha256, err := hex.DecodeString(job.PathMapSha256)
 	if err != nil {
@@ -1077,9 +1108,15 @@ func (self *EvsRepo) uploadMap(ctx context.Context, refId Id, job *EvsMapJob) er
 		go func() {
 			defer wait.Done()
 			for k := range work {
-				err := self.uploadMapPart(uploadCtx, refId, mapSha256, k)
+				sealing, err := self.mapSealKey(uploadCtx)
+				if err == nil && sealing.Generation() != job.PNew {
+					err = errEvsMapAbandoned
+				}
+				if err == nil {
+					err = self.uploadMapPart(uploadCtx, refId, mapSha256, k)
+				}
 				switch {
-				case IsEvsMapSource(err):
+				case errors.Is(err, errEvsMapAbandoned), IsEvsMapSource(err):
 					fail(err, true)
 				case err != nil:
 					fail(err, false)
@@ -1225,7 +1262,7 @@ func (self *EvsRepo) commitMap(ctx context.Context, refId Id, job *EvsMapJob, in
 				return err
 			}
 		case evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED:
-			// EnsureWritable gives the newer generation's pin for the same map next time
+			// the next attempt asks EnsureWritable, whose newer generation abandons this map
 			if self.client.settings.PushRebuildCount <= attempt {
 				return err
 			}
@@ -1263,7 +1300,7 @@ const (
 	evsMapCommitAnswered evsMapCommitAnswer = iota
 	// it committed
 	evsMapCommitDone
-	// the head's epoch moved past the job's source: abandoned
+	// the head's epoch moved past the job's source, or names are sealed under another generation now: abandoned
 	evsMapCommitAbandon
 )
 
@@ -1302,6 +1339,14 @@ func (self *EvsRepo) postMapCommit(ctx context.Context, refId Id, job *EvsMapJob
 	if err != nil {
 		return evsMapCommitAnswered, err
 	}
+	// asked once the names are read: what a newer generation's writer created is never sealed under the map's
+	repoKey, err := self.mapSealKey(ctx)
+	if err != nil {
+		return evsMapCommitAnswered, err
+	}
+	if repoKey.Generation() != job.PNew {
+		return evsMapCommitAbandon, nil
+	}
 	keys := newEvsReadKeys(self)
 	moves := []*protocol.EvsPathMove{}
 	for _, path := range created {
@@ -1322,13 +1367,6 @@ func (self *EvsRepo) postMapCommit(ctx context.Context, refId Id, job *EvsMapJob
 			return evsMapCommitAnswered, err
 		}
 		tail = append(tail, moveBytes)
-	}
-	repoKey, err := self.client.args.Gkm.RepoKey(ctx, self.repoId, job.PNew)
-	if err != nil {
-		return evsMapCommitAnswered, err
-	}
-	if newest, err := self.client.args.Gkm.EnsureWritable(ctx, self.repoId); err == nil && job.PNew < newest.Generation() {
-		repoKey = newest
 	}
 	manifest, err := NewEvsManifestKey(repoKey)
 	if err != nil {

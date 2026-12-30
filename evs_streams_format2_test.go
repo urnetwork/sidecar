@@ -48,7 +48,8 @@ func TestEvsReadStreamsUsesAdmittedFormatForStoredRecords(t *testing.T) {
 			}
 			records[0] = evsTestReseedRecord(protocol.EvsBatchRecordType_EVS_BATCH_SEAL, signed, EvsSealRecordBody(signed.Bytes, places)).encode()
 		}
-		client := &EvsClient{args: &EvsClientArgs{Store: newEvsTestStore(t)}, settings: DefaultEvsSettings()}
+		client := &EvsClient{args: &EvsClientArgs{Store: newEvsTestStore(t)}, settings: DefaultEvsSettings(), format2Reads: evsNewFormat2Reader()}
+		client.settings.MaxFormat = 1
 		group := &evsStreamGroup{objects: newEvsReadObjects(client)}
 		t.Cleanup(group.objects.close)
 		for i, record := range records {
@@ -66,7 +67,7 @@ func TestEvsReadStreamsUsesAdmittedFormatForStoredRecords(t *testing.T) {
 		if _, err := repo.streamVersion(t.Context(), read, group, verified, nil); !errors.Is(err, ErrEvsEntryRefused) {
 			t.Fatalf("format-1 reader accepted a format-2 record or returned a different refusal: %v", err)
 		}
-		client.format2Reads = evsNewFormat2Reader()
+		client.settings.MaxFormat = 2
 		version, err := repo.streamVersion(t.Context(), read, group, verified, nil)
 		if err != nil || !bytes.Equal(version.Payload.SealedMetadata, plan.SealedMetadata) {
 			t.Fatalf("format-2 reader failed to recover the signed payload, multipart %t: %v", parted, err)

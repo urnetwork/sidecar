@@ -1586,8 +1586,7 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
 		if native, ok := agent.(*harnessAgent); ok {
-			// the Harness's own words, so trusted and none of the person's: from the agent's run, as its other notices are
-			native.SteerAs(context.Background(), HarnessRunOrigin(native.run.Id(), native.id, false), AgentSummaryReminderText)
+			native.steerOwn(AgentSummaryReminderText)
 		} else {
 			agent.Steer(AgentSummaryReminderText)
 		}

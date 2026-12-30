@@ -29,13 +29,11 @@ func testProviderKeyPrice(nanoUsd int64) *ProviderKeyPrice {
 	}
 }
 
-// A key typed on one device opens there and on the person's others, at once where that device knew them and once asked for
-// on one that joined meanwhile. Another member's device, a tagged sidecar and an enclave get neither the list nor a copy,
-// though the enclave is consented and asks.
+// A key typed on one device opens there and on the person's others at once, and on one that joins later once it asked.
+// Another member's device, a tagged sidecar and an enclave get neither the list nor a copy, though the enclave is
+// consented and asks.
 func TestProviderKeyOpensOnOwnDevicesOnly(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
-	tablet := newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
-	world.unseen(laptop.id)
 	ctx := t.Context()
 	entry := desktop.save(t, testProviderKeySave(" "+testProviderKeyCanary+"\n"))
 	if entry.Slug != "anthropickey" || entry.Usable() != nil || entry.Generation != 1 || entry.SourceSidecarId != desktop.id || desktop.pokes != 1 {
@@ -47,16 +45,17 @@ func TestProviderKeyOpensOnOwnDevicesOnly(t *testing.T) {
 	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary {
 		t.Fatalf("the desktop opened %q: %v", key, err)
 	}
-	if key, err := tablet.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary || tablet.pokes != 0 {
-		t.Fatalf("a device the desktop knew opened %q: %v, %d pokes", key, err, tablet.pokes)
-	}
 
-	if _, err := laptop.openKey(t, entry.RepoId); !errors.Is(err, ErrProviderKeyWaitingForDevice) || laptop.pokes != 1 {
-		t.Fatalf("a device with no copy: %v, %d pokes", err, laptop.pokes)
+	if key, err := laptop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary || laptop.pokes != 0 {
+		t.Fatalf("the laptop opened %q: %v, %d pokes", key, err, laptop.pokes)
 	}
-	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
-	if key, err := laptop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary {
-		t.Fatalf("the laptop opened %q: %v", key, err)
+	tablet := testProviderKeyAnotherDevice(t, world, member)
+	if _, err := tablet.openKey(t, entry.RepoId); !errors.Is(err, ErrProviderKeyWaitingForDevice) || tablet.pokes != 1 {
+		t.Fatalf("a device with no copy: %v, %d pokes", err, tablet.pokes)
+	}
+	testProviderKeyShare(t, entry.RepoId, desktop, tablet)
+	if key, err := tablet.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary {
+		t.Fatalf("the tablet opened %q: %v", key, err)
 	}
 
 	auditor := NewId()
@@ -814,12 +813,9 @@ func TestProviderKeyWordOnAnOldKey(t *testing.T) {
 func TestProviderKeyDeviceThatHidesItself(t *testing.T) {
 	for _, next := range []string{"the keeper", "the store"} {
 		world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
-		tablet := newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
-		// it joins while the desktop writes the key, so that it has to ask
-		world.unseen(tablet.id)
 		ctx := t.Context()
 		entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
-		testProviderKeyShare(t, entry.RepoId, desktop, laptop)
+		tablet := testProviderKeyAnotherDevice(t, world, member)
 		record, err := parseProviderKeyRecord(world.file(entry.RepoId, providerKeyFileName))
 		if err != nil || !record.Key.dropEntry(laptop.id) || slices.Contains(record.Key.Holders(), laptop.id) {
 			t.Fatalf("the laptop's entry wasn't there: %v", err)

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The listed set as DESIGN §17.7.1's discovery reads it (DESIGN-COMPUTE §26.8, D-LSTN-11; LSTN-M13-04): each socket and
 // map entry of the set, by protocol and port, with its description and its label's Bonjour type, what

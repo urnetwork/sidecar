@@ -178,6 +178,26 @@ func TestHarnessRegistersScheduledProgramsApart(t *testing.T) {
 	}
 }
 
+// A session that nobody named is named by what its person said first, and never as the person's own agent.
+func TestHarnessRegistersAnUnnamedAgentByItsFirstWords(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Harness: "ur test"})
+	for _, c := range []struct{ asked, words, want string }{
+		{words: "Fix the login, please", want: string(DeriveAgentName("Fix the login, please", DefaultSkillSettings()))},
+		{asked: "helper", words: "Fix the login, please", want: "helper"},
+		{words: "me", want: "me-2"},
+		{want: agentNameDerivedFallback},
+	} {
+		name, err := skill.Register(env.world.ctx, &HarnessAgentRegistration{AgentId: NewId(), RunId: NewId(), Name: c.asked, firstWords: c.words, Model: "local-gemma"})
+		if err != nil || name != c.want {
+			t.Errorf("%q, which said %q, registered as %q, %v", c.asked, c.words, name, err)
+		}
+	}
+	if first := DeriveAgentName("Fix the login, please", DefaultSkillSettings()); !strings.HasPrefix(string(first), "fix-the-login") {
+		t.Errorf("the first words name it %q", first)
+	}
+}
+
 // Takeover changes the two incarnation ids and keeps the program recorded on the card.
 func TestCardProgramSurvivesEnclaveTakeover(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)

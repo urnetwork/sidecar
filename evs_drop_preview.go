@@ -115,7 +115,7 @@ type EvsDropPreview struct {
 	// Every batch's lineages in order, and the batches, one DROP push each.
 	Lineages []*EvsDropLineage
 	Batches  []*EvsDropPreviewBatch
-	// versions listed in all, and the bytes evs's resolve reported, summed over the batches
+	// versions listed in all, and the bytes evs's resolve reported, summed over the batches. A person is told OldVersionCount
 	VersionCount uint64
 	FreedBytes   uint64
 	SharedBytes  uint64
@@ -263,6 +263,23 @@ func evsDropBatches(format *EvsFormatSettings, lineages []*EvsDropLineage) [][]*
 	return batches
 }
 
+// How many old versions the drop takes, for a person (EvsDropLineage.OldVersions). None is a drop that has nothing to do.
+func (self *EvsDropPreview) OldVersionCount() uint64 {
+	count := 0
+	for _, lineage := range self.Lineages {
+		count += len(lineage.OldVersions())
+	}
+	return uint64(count)
+}
+
+// The error of a dry run that a person asked for and that found no old version, nil for any other.
+func (self *EvsDropPreview) Nothing() error {
+	if self.OldVersionCount() == 0 {
+		return fmt.Errorf("%w: there is no older version to drop", ErrEvsDropPath)
+	}
+	return nil
+}
+
 // The dry run of a drop of args' paths: see the file header.
 func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPreviewArgs) (*EvsDropPreview, error) {
 	named := slices.Clone(args.Paths)
@@ -307,7 +324,15 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 		if err != nil {
 			return nil, err
 		}
+		if args.Recursive && !args.Follow && len(lineage.OldVersions()) == 0 {
+			// a file of the folder with nothing to drop isn't written again for it
+			lineage.Close()
+			continue
+		}
 		preview.Lineages = append(preview.Lineages, lineage)
+	}
+	if len(preview.Lineages) == 0 {
+		return nil, preview.Nothing()
 	}
 	if args.Follow {
 		found, leftOut, err := self.dropFollow(ctx, refName, refId, preview.Lineages, budget)

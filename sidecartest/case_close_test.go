@@ -1449,6 +1449,28 @@ func TestCaseLeftoversCountsOrphansOnlyWhereItIsTold(t *testing.T) {
 	}
 }
 
+// A child of the test from before the case that ends during it is not the case's, though its command line is gone. One that
+// took its number is, and so is one that runs something else now.
+func TestCaseLeftoversKnowsAnEarlierProcessThatEnded(t *testing.T) {
+	leftovers := newCaseLeftovers(NewCaseLog(), DefaultCaseLeftoversSettings())
+	leftovers.startPidProcesses = map[int]*caseProcess{
+		60: {pid: 60, parentPid: 50, command: "python3 relay.py", start: "700"},
+		61: {pid: 61, parentPid: 50, command: "python3 relay.py", start: "701"},
+		62: {pid: 62, parentPid: 50, command: "sh worker", start: "702"},
+		63: {pid: 63, parentPid: 50, command: "python3 relay.py"},
+	}
+	names := leftovers.leftProcesses(map[int]*caseProcess{
+		60: {pid: 60, parentPid: 50, command: "python3", zombie: true, start: "700"},
+		61: {pid: 61, parentPid: 50, command: "python3", zombie: true, start: "900"},
+		62: {pid: 62, parentPid: 50, command: "ur daemon", start: "702"},
+		63: {pid: 63, parentPid: 50, command: "python3", zombie: true},
+	}, 50)
+	slices.Sort(names)
+	if want := []string{"61 python3 (ended, and nobody waited for it)", "62 ur daemon", "63 python3 (ended, and nobody waited for it)"}; !slices.Equal(names, want) {
+		t.Errorf("left %q, want %q", names, want)
+	}
+}
+
 func TestCaseCloseBoundsDumpsAStalledCase(t *testing.T) {
 	settings := caseTestSettings()
 	settings.Bound = 5 * time.Millisecond

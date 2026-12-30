@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // Under a personal or Team floor a read can leave only for the process with the corresponding gateway handle.
 // Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6): their results name only what

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The idle rule and indexer retirement (§5.8, §7.9, D-CORE-9, D-TEAM-27, owner decision 150; CORE-M2-09). An
 // auto-spawned daemon exits once idle, unless something keeps it up: a hosted Sidecar's component that serves, mail,
@@ -32,6 +32,9 @@ import (
 
 // Counts a sidecar with any indexer designation as busy indexing.
 func init() {
+	if !daemonBuild {
+		return
+	}
 	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
 		designations, _ := sidecar.IndexerDesignations()
 		return 0 < len(designations)

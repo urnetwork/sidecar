@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks && !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build sidecar_testhooks && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // The seam an attached session's hooks are tested through from outside this package: only the root's tests can build a
 // host that has a run, and this leaves the server as the session's handshake and the recording of its hooks do.

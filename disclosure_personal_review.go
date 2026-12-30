@@ -91,7 +91,7 @@ func (self *Sidecar) openPersonalDisclosureReviewFrom(ctx context.Context, captu
 	return review, list, nil
 }
 
-// Resolves the member's vault from the captured verified config and exactly its native replica's EVS client.
+// Resolves the member's vault from the captured verified config and exactly the scope's own EVS client.
 func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnessConfig, *memberHarnessConfigPlace, error) {
 	store, err := scope.host.MemberHarnessConfig()
 	if err != nil {

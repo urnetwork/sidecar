@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // §16.5's mail tools (MCP-M7-01, MCP-M9-01; R-MCP-9, R-CTX-26, D-MCP-11, D-MCP-13, D-MCP-17, I-8, I-9, TS1, AU1) over
 // the network's MailClient, which decides what each one does (mail_read.go, mail_send.go, mail_client.go): mail_list,

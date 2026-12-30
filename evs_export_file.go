@@ -326,7 +326,7 @@ func (self *evsGitDirectoryFiles) beside() (evsGitObjectFiles, func() error, err
 	return files, func() error { return os.RemoveAll(dir) }, nil
 }
 
-// Where the object's file is in the repository, by git's own layout.
+// The file of a loose object, under the two-digit folder that git uses.
 func (self *evsGitDirectoryFiles) path(oid EvsGitOid) string {
 	hexOid := hex.EncodeToString(oid[:])
 	return filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:])
@@ -338,7 +338,7 @@ type evsGitDirectoryFile struct {
 	temp  *os.File
 }
 
-// Writes to the object's temporary file.
+// Appends to the object's temporary file.
 func (self *evsGitDirectoryFile) Write(p []byte) (int, error) {
 	return self.temp.Write(p)
 }
@@ -695,10 +695,6 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			return nil, nil, err
 		}
 		epoch := max(1, push.GetPathEpoch())
-		nameKey, err := keys.manifest(ctx, epoch)
-		if err != nil {
-			return nil, nil, err
-		}
 		pathKey, err := keys.path(ctx, epoch)
 		if err != nil {
 			return nil, nil, err
@@ -782,9 +778,11 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 					if err != nil {
 						return nil, nil, err
 					}
-					name, err := EvsNameOpen(nameKey, pathKey, change.TokenPath.Last(), child, row.GetSealedName())
+					name, err := keys.openRow(ctx, row, epoch, push.GetGeneration(), pathKey, change.TokenPath.Last(), child)
 					if err != nil {
-						self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+						if evsNameTampered(err) {
+							self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
+						}
 						return nil, nil, err
 					}
 					if changeIgnored {

@@ -100,8 +100,10 @@ func harnessLaterPosition(later []agentWorkLaterItem, step AgentWorkStep) int {
 }
 
 // Reorder existing entries only. In particular, an offer remains an offer
-// and a reordered item cannot acquire the authority of another.
-func (self HarnessPlanMove) moveIntent(intent *agentWorkIntent, from, before AgentWorkStep) error {
+// and a reordered item cannot acquire the authority of another. A step that
+// no agreed item names moves in the plan alone. after are the steps that follow
+// the step's new place, the first of which with an item says where its item goes.
+func (self HarnessPlanMove) moveIntent(intent *agentWorkIntent, from AgentWorkStep, after []agentWorkStepState) error {
 	if intent == nil {
 		return errHarnessPlanMove
 	}
@@ -119,15 +121,19 @@ func (self HarnessPlanMove) moveIntent(intent *agentWorkIntent, from, before Age
 		return nil
 	}
 	if i < 0 {
-		return errHarnessPlanMove
+		return nil
 	}
 	item := intent.Later[i]
 	intent.Later = slices.Delete(intent.Later, i, i+1)
 	j := len(intent.Later)
-	if before.Id != "" {
-		j = harnessLaterPosition(intent.Later, before)
-		if j < 0 {
+	for _, row := range after {
+		position := harnessLaterPosition(intent.Later, row.step)
+		if position == -2 {
 			return errHarnessPlanMove
+		}
+		if position >= 0 {
+			j = position
+			break
 		}
 	}
 	intent.Later = slices.Insert(intent.Later, j, item)
@@ -198,20 +204,18 @@ func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scop
 	}
 	steps := slices.Delete(slices.Clone(goal.steps), index, index+1)
 	target := len(steps)
-	var before AgentWorkStep
 	if move.Before != "" {
 		target = slices.IndexFunc(steps, func(item agentWorkStepState) bool { return item.step.Id == move.Before })
 		if target < 0 || !harnessPendingLater(steps[target]) {
 			return errHarnessPlanMove
 		}
-		before = steps[target].step
 	}
 	intent := goal.intent.clone()
-	if err := move.moveIntent(intent, row.step, before); err != nil {
+	if err := move.moveIntent(intent, row.step, steps[target:]); err != nil {
 		return err
 	}
 	if scope != nil {
-		if err := move.moveIntent(scope, row.step, before); err != nil {
+		if err := move.moveIntent(scope, row.step, steps[target:]); err != nil {
 			return err
 		}
 	}

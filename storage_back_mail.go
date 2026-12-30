@@ -162,8 +162,7 @@ type storageBackMailSource struct {
 // The families that come.
 var storageBackMailFamilies = []string{mailMessageFamily, mailIndexFamily, mailFlagFamily, mailVaultFamily}
 
-// Whether what is at filePath comes into the person's mailbox: mail and logins do, but for logins that they erased
-// here.
+// Whether an export's file is mail to be merged: the families that move, and of the vault only entries that weren't erased here.
 func (self *storageBackMailSource) comes(filePath string) bool {
 	family, rest, _ := strings.Cut(filePath, "/")
 	if !slices.Contains(storageBackMailFamilies, family) {
@@ -176,7 +175,7 @@ func (self *storageBackMailSource) comes(filePath string) bool {
 	return true
 }
 
-// See MailMergeSource. What doesn't come isn't there.
+// Reads a file that is to be merged; any other counts as absent.
 func (self *storageBackMailSource) Read(ctx context.Context, filePath string, maxByteCount int) ([]byte, uint64, error) {
 	if !self.comes(filePath) {
 		return nil, 0, ErrEvsPathAbsent
@@ -184,7 +183,7 @@ func (self *storageBackMailSource) Read(ctx context.Context, filePath string, ma
 	return self.MailMergeSource.Read(ctx, filePath, maxByteCount)
 }
 
-// See MailMergeSource. What doesn't come isn't there, and a count reads no message.
+// Opens a file that is to be merged, giving a message as empty in a dry run, which only counts.
 func (self *storageBackMailSource) ReadBlob(ctx context.Context, filePath string, maxByteCount int64) (*Blob, uint64, error) {
 	if !self.comes(filePath) {
 		return nil, 0, ErrEvsPathAbsent
@@ -195,7 +194,7 @@ func (self *storageBackMailSource) ReadBlob(ctx context.Context, filePath string
 	return self.MailMergeSource.ReadBlob(ctx, filePath, maxByteCount)
 }
 
-// See MailMergeSource. What doesn't come isn't listed.
+// Lists a directory that is to be merged, leaving out the vault entries that don't come.
 func (self *storageBackMailSource) List(ctx context.Context, directory string) ([]string, error) {
 	if !self.comes(directory) {
 		return nil, ErrEvsPathAbsent
@@ -243,7 +242,7 @@ func (self *storageBackMailCount) Deposit(ctx context.Context, plaintext BlobSou
 	return nil
 }
 
-// Counts a file that the mailbox lacks, and writes nothing.
+// Counts a file that the merge would create, without writing it.
 func (self *storageBackMailCount) Create(ctx context.Context, filePath string, content BlobSource) (bool, error) {
 	held, err := self.into.holds(ctx, filePath)
 	if err != nil || held {
@@ -254,7 +253,7 @@ func (self *storageBackMailCount) Create(ctx context.Context, filePath string, c
 	return true, nil
 }
 
-// Nothing: marks aren't counted.
+// Does nothing: a count writes no flags.
 func (self *storageBackMailCount) AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
 	return 0, nil
 }
@@ -440,7 +439,7 @@ func (self *storageBackMailbox) bringErased(ctx context.Context, source MailMerg
 	return nil
 }
 
-// Writes the marks of messages, in parts of a bounded size.
+// Applies changes of message flags in pieces of a bounded size.
 func (self *storageBackMailbox) apply(ctx context.Context, changes []*MailFlagChange) error {
 	for chunk := range slices.Chunk(changes, storageBackFlagCount) {
 		if _, err := self.flags.Apply(ctx, chunk); err != nil {

@@ -9,6 +9,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -100,6 +103,61 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 	}
 }
 
+// Two devices that each keep a copy get a yes of the same moment: one takes the storage over, and the other keeps a copy whose
+// log is as it was.
+func TestOfTwoCopysDevicesAskedAtOnceOneTakesTheStorageOver(t *testing.T) {
+	low, high := storageTakeTestId(1), storageTakeTestId(0xfe)
+	for name, between := range map[string]bool{"both have their yes before either asks": false, "the second yes comes as the first one's device asks": true} {
+		t.Log(name)
+		func() {
+			takes := newStorageTakeTestCopies(t)
+			owner := takes[0].world.net.owner.sidecarId
+			asks := []*storageTakeAsk{takes[0].ask(), takes[1].ask()}
+			asks[0].TakeOverId, asks[1].TakeOverId = low, high
+			yes := func(i int) {
+				t.Helper()
+				if err := takes[i].device.sidecar.takeStorageOver(t.Context(), owner, asks[i]); err != nil {
+					t.Error(err)
+				}
+			}
+			step := func(i int) {
+				if _, err := takes[i].device.sidecar.stepStorageTake(t.Context(), takes[i].record().Take); err != nil {
+					t.Error(err)
+				}
+			}
+			yes(1)
+			if between {
+				copies := takes[1].device.sidecar.storageCopies()
+				reaches, answered := copies.ask, sync.OnceFunc(func() { yes(0) })
+				copies.ask = func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error) {
+					answer, err := reaches(ctx, sidecarId, ask)
+					answered()
+					return answer, err
+				}
+				step(1)
+				step(0)
+			} else {
+				yes(0)
+				group := sync.WaitGroup{}
+				for i := range takes {
+					group.Go(func() { step(i) })
+				}
+				group.Wait()
+			}
+			if kept := takes[0].record().Take; kept.Stage != storageTakeSwitch {
+				t.Errorf("the first yes: %+v", kept)
+			}
+			record := takes[1].record()
+			if record.Take.Stage != storageTakeRefused || record.Take.RefusalMessage != errStorageTakeSecond.Message || record.Own == nil {
+				t.Errorf("the second yes: %+v, its copy %+v", record.Take, record.Own)
+			}
+			if !equalConfigAdoptionPin(takes[1].log().Pin(), takes[1].world.net.statesAt[takes[1].copiedThrough].Pin()) {
+				t.Error("the second copy's log changed")
+			}
+		}()
+	}
+}
+
 // Another copy's device takes the storage over: the log names it and no more the lost one, and it serves and lists the log.
 func (self *storageTakeTestCopy) anotherTakesOver() testConfigDevice {
 	self.t.Helper()
@@ -116,19 +174,36 @@ func (self *storageTakeTestCopy) anotherTakesOver() testConfigDevice {
 	return other
 }
 
-// Each other device goes over to it by itself, and notes its part.
+// Each other device goes over to it by itself, and notes its part, though the log was folded more often meanwhile than a state
+// keeps the chain of.
 func TestADeviceGoesOverToTheCopyThatTookOver(t *testing.T) {
-	take := newStorageTakeTestCopy(t, true)
-	if _, silentFor := take.device.sidecar.silentNetworkStore(); silentFor == nil {
-		t.Fatal("the holder answers")
-	}
-	other := take.anotherTakesOver()
-	settings, device := take.device.sidecar.storageJoinSettings()
-	if !take.device.sidecar.followStoreTakenOver(t.Context(), settings, device) {
-		t.Fatal("it stays with the lost one")
-	}
-	if part := take.record().Part; part == nil || part.HolderId != other.sidecarId || !bytes.Equal(part.GenesisSha256, storageJoinTestGenesis(take.world.net)) {
-		t.Fatalf("its part: %+v", part)
+	for _, foldCount := range []int{0, 3} {
+		t.Logf("%d folds after what the device read", foldCount)
+		func() {
+			take := newStorageTakeTestCopy(t, true)
+			log, own := take.world.net, take.read().State().Pin()
+			if _, silentFor := take.device.sidecar.silentNetworkStore(); silentFor == nil {
+				t.Fatal("the holder answers")
+			}
+			other := take.anotherTakesOver()
+			for i := range foldCount {
+				log.admitDevice(log.owner, log.device(fmt.Sprintf("a device before fold %d", i), log.ownerMemberId), 0)
+				if verdict := log.fold(log.owner, log.n, uint64(i)+2); !verdict.Accepted() {
+					t.Fatalf("a fold: %v", verdict)
+				}
+			}
+			if state := log.log.State(); state.OnChain(own) != (foldCount == 0) {
+				t.Fatalf("after %d folds the state has the device's pin: %t", foldCount, state.OnChain(own))
+			}
+			take.device.holders.stores[other.sidecarId].publish(log)
+			settings, device := take.device.sidecar.storageJoinSettings()
+			if !take.device.sidecar.followStoreTakenOver(t.Context(), settings, device) {
+				t.Fatal("it stays with the lost one")
+			}
+			if part := take.record().Part; part == nil || part.HolderId != other.sidecarId || !bytes.Equal(part.GenesisSha256, storageJoinTestGenesis(log)) {
+				t.Fatalf("its part: %+v", part)
+			}
+		}()
 	}
 }
 
@@ -137,10 +212,17 @@ func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
 	take := newStorageTakeTestCopy(t, false)
 	sidecar, log := take.device.sidecar, take.world.net
 	ask := take.ask()
-	take.anotherTakesOver()
+	other := take.anotherTakesOver()
 	inUse, _ := sidecar.storageCopiesOf()
-	if taken, err := sidecar.storageTakenOverBy(t.Context(), inUse); err != nil || !taken {
-		t.Fatalf("a storage that was taken over: %t %v", taken, err)
+	if takenBy, unreadIds, err := sidecar.storageTakenOverBy(t.Context(), inUse); err != nil || takenBy == nil || *takenBy != other.sidecarId || len(unreadIds) != 0 {
+		t.Fatalf("a storage that was taken over: %v %v %v", takenBy, unreadIds, err)
+	}
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.checkStorageElsewhere(t.Context(), state, inUse); !errors.Is(err, errStorageTakenAlready) {
+		t.Errorf("before anybody signs: %v", err)
 	}
 	if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, ask); err != nil {
 		t.Fatal(err)
@@ -148,7 +230,7 @@ func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
 	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
 		t.Fatal(err)
 	}
-	if kept := take.record().Take; kept.Stage != storageTakeRefused || kept.RefusalMessage != errStorageTakenAlready.Message {
+	if kept := take.record().Take; kept.Stage != storageTakeRefused || !strings.Contains(kept.RefusalMessage, "goes on with the network's storage, so this copy stays a copy") {
 		t.Fatalf("a second one: %+v", kept)
 	}
 	if !equalConfigAdoptionPin(take.log().Pin(), log.statesAt[take.copiedThrough].Pin()) {

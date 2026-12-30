@@ -22,6 +22,11 @@ func (self *Harness) launchOnRemote(ctx context.Context, caller *harnessAgent, s
 	if !ok || call.Run() != caller.run || call.AgentId() != caller.id || call.ToolName() != HarnessToolAgentLaunch {
 		return nil, ErrHarnessRpcRefused
 	}
+	// ur daemon works for connected harnesses too. What one of them starts elsewhere is harness_run's, each start with the
+	// person's approval, so its agent and its helper here start none past that. No app has such an agent.
+	if network.sidecar.registeredMemberReplica() == nil && (caller.driver != nil || caller.sessionElsewhere) {
+		return nil, ErrHarnessRpcRefused
+	}
 	// An omitted child deadline inherits only the time still available
 	// before its parent's wrap-up, including an active item cutoff.
 	if spec.Deadline.IsZero() {

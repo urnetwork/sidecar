@@ -744,6 +744,7 @@ func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
 		lifecycle.FailCalendar(device, away)
 		connect.world.Revoke(device, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
 	}
+	// the connection's offer stands from the first try on, and doesn't wait for the calendars
 	tries("while the first device's calendar links do not list", 1)
 	lifecycle.FailCalendar(first, nil)
 	tries("while the second's do not", 2)

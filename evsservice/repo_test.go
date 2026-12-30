@@ -349,6 +349,7 @@ func TestRepoRestoreRacedAgainstNowHasOneWinner(t *testing.T) {
 // The repo's objects of every family, written by hand on its cluster and the segment cluster, and its Redis keys. The head
 // is a placeholder's, which every reader takes for a ref with nothing in it; the others are no object of their family.
 func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
+	self.t.Helper()
 	cluster := self.rawCluster("meta-1")
 	refId := testId("ref")
 	token, _ := sidecar.ParseEvsToken(strings.Repeat("a", 26))
@@ -363,7 +364,13 @@ func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 		DropsKey(repoId),
 	}
 	for _, key := range keys {
-		if _, err := cluster.PutIfNoneMatch(self.ctx, key, []byte("ciphertext"), nil); err != nil {
+		body := []byte("ciphertext")
+		if key == HeadKey(repoId, refId) {
+			// one that a move reads and proves: a ref nothing was pushed to yet
+			chain := sidecar.EvsChainStart(repoId, refId)
+			body = mustMarshal(self.t, &protocol.EvsHead{Chain: chain[:]})
+		}
+		if _, err := cluster.PutIfNoneMatch(self.ctx, key, body, nil); err != nil {
 			self.t.Fatal(err)
 		}
 	}

@@ -6,9 +6,9 @@
 // the person to confirm, at the values that count until then. It is sealed in the network's local
 // state, which signing out and leaving the network remove, and it names the member, the vault, the store and the version it is of.
 //
-// ReadOnDevice alone uses it, for the standing instructions of a start, for a model on the device and for whether a run has a reviewer
-// (harness_reviewer_delivery.go), and only while the store doesn't answer (store_answers.go). Every other reader of the file, a remote
-// model's check among them, reads it from the vault or refuses.
+// ReadOnDevice alone uses it, for the standing instructions of a start, for a model on the device and for whether a prompt's work is
+// reviewed, and only while the store doesn't answer (store_answers.go). Every other reader of the file, a remote model's check among
+// them, reads it from the vault or refuses.
 // A copy is refused that is of another member, vault or store, whose writer the newest verified state no longer takes the file from, or
 // that is older than a version this device has verified, wherever the copy comes from.
 

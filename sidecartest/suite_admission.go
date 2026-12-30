@@ -47,6 +47,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -177,6 +178,8 @@ type AdmissionTier struct {
 	// The network is on the team tier, which its api alone knows (§8.8): a directory's RepoCreate lands. The tier's
 	// api must be an AdmissionTeamApi.
 	Team bool
+	// Has the end of the tier's Net restore the acl compile, where the network's own Close never ran; nil for none.
+	atClose func(undo func())
 }
 
 // What a world fails through: a testing.TB, or a fault schedule's step, which turns a failure into the step's error.
@@ -195,7 +198,7 @@ func (self *Net) AdmissionTier() (*AdmissionTier, error) {
 	if err != nil {
 		return nil, err
 	}
-	tier := &AdmissionTier{Cluster: cluster, Clock: self.clock, Context: self.ctx, NewApi: self.settings.ConfigLogApi}
+	tier := &AdmissionTier{Cluster: cluster, Clock: self.clock, Context: self.ctx, NewApi: self.settings.ConfigLogApi, atClose: self.atClose}
 	if tier.NewApi == nil {
 		tier.NewApi = func(clock sidecar.Clock, cluster sidecar.BlobCluster) AdmissionApi {
 			api := NewFakeApi(self.ctx, clock, self.faults, self.barriers, cluster, nil)
@@ -399,7 +402,12 @@ func NewAdmissionNet(t AdmissionT, tier *AdmissionTier) *AdmissionNet {
 	if aclCompile == nil {
 		aclCompile = admissionAclCompile
 	}
-	self.restoreAcl = sidecar.RegisterConfigAclCompiler(aclCompile)
+	// once: a later network's compile may stand by the time the Net ends
+	self.restoreAcl = sync.OnceFunc(sidecar.RegisterConfigAclCompiler(aclCompile))
+	if tier.atClose != nil {
+		// a schedule that fails never reaches Close, and every later network of the process would compile with this one's
+		tier.atClose(self.restoreAcl)
+	}
 	self.heads = NewFakeConfigHeads(self.configRepoId)
 	ownerMemberId := self.Id("owner member")
 	self.owner = self.Device("owner laptop", ownerMemberId)

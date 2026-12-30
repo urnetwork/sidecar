@@ -145,7 +145,6 @@ func TestEvsCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			{line: "evs reseed " + id + " --place", want: []string{"place", "reseed"}},
 			{line: "mount add /home/dana/notes", want: []string{"standing", "client"}, ends: true},
 			{line: "mount add /home/dana/notes --repo=" + id, want: []string{"client"}, ends: true},
-			// it finds the directory's repo first, which its question names (DESIGN.md 11.11)
 			{line: "mount share /home/dana/notes " + id, want: []string{"standing", "client"}, ends: true},
 		} {
 			typed := one.typed

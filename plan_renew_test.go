@@ -167,6 +167,7 @@ type testPlanFixture struct {
 
 func newTestPlanFixture(t *testing.T) *testPlanFixture {
 	t.Helper()
+	sidecar.StandInsOnlyForTest(t)
 	world := sidecar.NewConnectWorldForTest(t, nil)
 	issuer, err := computetest.NewFakePlanIssuer(&computetest.FakePlanIssuerArgs{Kind: computetest.FakePlanGrok, Clock: world.Clock(), Seed: "plan-renew-test"})
 	if err != nil {

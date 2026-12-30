@@ -24,9 +24,10 @@ type sshCommandRoute struct {
 	lock  sync.Mutex
 }
 
-// The member's scope a route is pinned to, waited for as in each later check.
+// The member's scope a route is pinned to, waited for as in each later check. A computer that runs ur has it as an app
+// does (owner decision 1664).
 func (self *Sidecar) sshCommandScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
-	scope, err := self.settledMemberScope(ctx, memberId)
+	scope, err := self.memberScopeWithin(ctx, self.captureEnclaveCommandScope, memberId)
 	if err != nil && self.log != nil {
 		self.log.Infof("[ssh]no route for a command: %v", err)
 	}
@@ -192,6 +193,10 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
 	if err != nil {
+		// the caller hears little of it, so what refused is for this device's own log
+		if self.core.log != nil {
+			self.core.log.Infof("[ssh]a session with enclave %s did not open: %v", self.target.EnclaveId, sshEnclaveLogged(err))
+		}
 		return sshEnclaveRefusalOf(sshEnclaveRefusal(self.target.Name, err), fmt.Errorf("%w: %w", ErrSshCommandRefused, err))
 	}
 	if args != nil || !client.current() || !self.current(ctx) {

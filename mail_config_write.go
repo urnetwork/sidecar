@@ -324,12 +324,8 @@ func (self *MailConfig) burnerStands(ctx context.Context, effectRef []byte) (boo
 		replay.record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED, nil
 }
 
-// See SidecarEffectStanding. A label made ahead never answers for another one: each has the same action, which names no
-// site, and each call makes one more (KeepSpareBurners).
+// See SidecarEffectStanding.
 func (self *mailConfigCreateBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
-	if 0 < len(self.burner.GetSpare()) {
-		return false, nil
-	}
 	return self.config.burnerStands(ctx, effectRef)
 }
 
@@ -565,6 +561,14 @@ func (self *MailConfig) deleteAddress(ctx context.Context, args *MailDeleteAddre
 type mailConfigCreateBurnerEffect struct {
 	config *MailConfig
 	burner *protocol.MailBurner
+}
+
+var _ SidecarEndedEffect = (*mailConfigCreateBurnerEffect)(nil)
+
+// Whether the use speaks for no later call: one that made an address ahead doesn't, since every such address is asked for
+// by the same action, and the one made before is no answer to the next.
+func (self *mailConfigCreateBurnerEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return len(self.burner.GetSpare()) != 0
 }
 
 // Takes the first of the key's labels whose path never stood, or the one an earlier run under the key took.

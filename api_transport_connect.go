@@ -42,6 +42,20 @@ func defaultSidecarApiTransport() http.RoundTripper {
 // drops its idle connections when the host's network changes or memory runs short, as the
 // strategy's own pools do, since a pooled socket is bound to the old path.
 func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrategy, groups []tls.CurveID) http.RoundTripper {
+	// a clone shares the session cache, so a re-dial resumes (connect/net_tls.go)
+	config := serviceTlsConfig(strategy.ConnectSettings().TlsConfig, groups)
+	return &absoluteUrlTransport{transport: &serviceTlsTransport{transport: newStrategyTransport(ctx, strategy, config)}}
+}
+
+// The transport for another company's web server, such as the one that gives out the local engine's release, until ctx ends:
+// the egress of SidecarApi's, with the web's own TLS. §6.9's rule is for URnetwork's services, and a strategy's roots are those
+// of its platform, so neither lets a public web server in. What comes this way is checked by its hash.
+func newWebTransport(ctx context.Context, strategy *connect.ClientStrategy) http.RoundTripper {
+	return &absoluteUrlTransport{transport: newStrategyTransport(ctx, strategy, &tls.Config{MinVersion: tls.VersionTLS12})}
+}
+
+// net/http over strategy's dial with config, until ctx ends.
+func newStrategyTransport(ctx context.Context, strategy *connect.ClientStrategy, config *tls.Config) *http.Transport {
 	connectSettings := strategy.ConnectSettings()
 	transport := &http.Transport{
 		// nil: no proxy from the environment, which would skip the egress binding
@@ -54,9 +68,8 @@ func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrateg
 		HTTP2: &http.HTTP2Config{
 			WriteByteTimeout: connectSettings.ConnectTimeout,
 		},
+		TLSClientConfig: config,
 	}
-	// a clone shares the session cache, so a re-dial resumes (connect/net_tls.go)
-	transport.TLSClientConfig = serviceTlsConfig(connectSettings.TlsConfig, groups)
 	unsubNetworkChange := connect.AddNetworkChangeListener(transport.CloseIdleConnections)
 	unsubMemoryShed := connect.AddMemoryShedder(transport.CloseIdleConnections)
 	go connect.HandleError(func() {
@@ -65,7 +78,7 @@ func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrateg
 		unsubMemoryShed()
 		transport.CloseIdleConnections()
 	})
-	return &absoluteUrlTransport{transport: &serviceTlsTransport{transport: transport}}
+	return transport
 }
 
 // Calls listener whenever the host reports a change of its network to connect, until the answer is called.

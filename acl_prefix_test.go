@@ -773,8 +773,8 @@ func binary64(value uint64) []byte {
 }
 
 // 16.6's second bullet: a set's states. Opened; each void cause in turn (a wrong key, a flipped byte, bad padding,
-// rules out of order, a rule twice, a 15 B subject, a 33-component path, an empty component, a slash, a NUL, one rule
-// more than RuleMaxCount, an action of 0); newer (an unknown field on the set and on a rule, an action of 2); and a body sealed for another
+// rules out of order, a rule twice, a 15 B subject, a 33-component path, an empty component, a slash, a NUL, a rule past the
+// most, an action of 0); newer (an unknown field on the set and on a rule, an action of 2); and a body sealed for another
 // repo, for another statement type or to generation 0, which opens in none.
 func TestOpenPrefixRuleSetSaysWhatEachBodyIs(t *testing.T) {
 	repoId := testConfigId("prefix states repo")
@@ -821,7 +821,7 @@ func TestOpenPrefixRuleSetSaysWhatEachBodyIs(t *testing.T) {
 	manyRules := []*protocol.PrefixRule{}
 	ruleMaxCount := DefaultAclPrefixSettings().RuleMaxCount
 	for i := range ruleMaxCount + 1 {
-		manyRules = append(manyRules, aclTestPrefixRule(member, fmt.Sprintf("r%05d", i)))
+		manyRules = append(manyRules, aclTestPrefixRule(member, fmt.Sprintf("r%04d", i)))
 	}
 	deep := strings.Repeat("d/", 32) + "d"
 	for _, c := range []struct {
@@ -842,16 +842,16 @@ func TestOpenPrefixRuleSetSaysWhatEachBodyIs(t *testing.T) {
 		{name: "an empty component", sealed: edited(func(set *protocol.PrefixRuleSet) { set.Rules[0].Path = [][]byte{[]byte("agents"), {}} }), cause: AclPrefixVoidPath},
 		{name: "a slash", sealed: edited(func(set *protocol.PrefixRuleSet) { set.Rules[0].Path = [][]byte{[]byte("agents/build")} }), cause: AclPrefixVoidPath},
 		{name: "a NUL", sealed: edited(func(set *protocol.PrefixRuleSet) { set.Rules[0].Path = [][]byte{[]byte("agents\x00")} }), cause: AclPrefixVoidPath},
-		{name: "4,097 rules", sealed: seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules}), cause: AclPrefixVoidRuleCount},
+		{name: "a rule past the most", sealed: seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules}), cause: AclPrefixVoidRuleCount},
 		{name: "an action of 0", sealed: edited(func(set *protocol.PrefixRuleSet) { set.Rules[0].Action = 0 }), cause: AclPrefixVoidAction},
 	} {
 		if got := open(c.sealed); got.State != AclPrefixSetVoid || got.VoidCause != c.cause || got.Rules != nil {
 			t.Errorf("%s: %s (%s), want void (%s)", c.name, got.State, got.VoidCause, c.cause)
 		}
 	}
-	// the 4,096th rule is the cap, not past it
-	if got := open(seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules[:4096]})); ruleMaxCount != 4096 || got.State != AclPrefixSetOpened {
-		t.Errorf("4,096 rules of %d: %s (%s)", ruleMaxCount, got.State, got.VoidCause)
+	// the last rule under the cap is not past it
+	if got := open(seal(key, context, &protocol.PrefixRuleSet{Rules: manyRules[:ruleMaxCount]})); ruleMaxCount != 4096 || got.State != AclPrefixSetOpened {
+		t.Errorf("%d rules: %s (%s)", ruleMaxCount, got.State, got.VoidCause)
 	}
 	// 32 components are a token path's most
 	if got := open(edited(func(set *protocol.PrefixRuleSet) { set.Rules[0].Path = aclTestNames(strings.TrimSuffix(deep, "/d")) })); got.State != AclPrefixSetOpened {

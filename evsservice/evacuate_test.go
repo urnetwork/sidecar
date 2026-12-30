@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"runtime"
 	"slices"
@@ -1633,5 +1634,78 @@ func TestHoldCacheCoversByTheReposNetwork(t *testing.T) {
 	cover, err = cache.CoveringRepo(ctx, repoId, object)
 	if err == nil || !cover.Unknown {
 		t.Fatalf("an unread hold/: %+v %v", cover, err)
+	}
+}
+
+// A parcel that came in raw and lacks the entry of one of its refs stays: no batch has that ref's records, and a pack takes only
+// those that an entry names. Elsewhere such a ref's records are in their batches still, and the parcel is packed.
+func TestEvacuationPacksNoRawParcelThatLacksAnEntry(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	repoId := fixture.check.repoId
+	refIds := []sidecar.Id{fixture.check.refId, testId("another ref")}
+	records := []*ContainerRecord{}
+	for i, refId := range refIds {
+		recordBytes := append([]byte{byte(protocol.EvsBatchRecordType_EVS_BATCH_PUSH)}, "a small push"...)
+		records = append(records, &ContainerRecord{RefId: refId, Version: 1, Bytes: recordBytes, Place: &protocol.EvsPlace{
+			Minute: 29_000_000, Instance: 7, Seq: uint32(i), Offset: sidecar.EvsBatchHeaderByteCount, Length: uint32(len(recordBytes)),
+		}})
+	}
+	parcel, err := BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PARCEL, records, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryBytes, err := encodeEvsPidxEntry(parcel.RefEntries[refIds[0]])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string][]byte{ParcelKey(repoId, parcel.Id): parcel.Bytes, PidxKey(repoId, refIds[0], 1, parcel.Id): entryBytes} {
+		if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, key, body, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range []bool{false, true} {
+		if raw {
+			fixture.host.Blobs.SetRawUntil(fixture.clock.Now())
+		}
+		parcels, err := fixture.format2Run(nil, nil, nil).readParcels(repoId)
+		if err != nil || len(parcels) != 1 || parcels[0].usable == raw {
+			t.Fatalf("raw %t: %+v, %v", raw, parcels, err)
+		}
+	}
+}
+
+// A copy that kept an earlier head of a ref beside the batches of a newer one: the records past the head stay while the
+// store is raw with no end, and count toward no stuck run; one that stands below the head is dropped as ever. Once the
+// mark has its end, both go.
+func TestEvacuationKeepsRecordsPastTheirHeadWhileTheStoreIsRaw(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	below := fixture.plan()
+	fixture.create(below, "never committed")
+	fixture.commit("a")
+	past := fixture.plan()
+	fixture.create(past, "b")
+	if past.BaseVersion != 1 || below.BaseVersion != 0 {
+		t.Fatalf("bases %d and %d", past.BaseVersion, below.BaseVersion)
+	}
+	belowKey, _ := fixture.putBatch(1, fixture.unposted(below))
+	fixture.clock.Advance(2 * time.Minute)
+	pastKey, places := fixture.putBatch(1, fixture.unposted(past))
+	recordBytes, err := fixture.readRecord(past.RefId, places[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.host.Blobs.SetRawUntil(time.UnixMilli(math.MaxInt64))
+	for night := range 3 {
+		fixture.age()
+		result := fixture.mustRun()
+		keys := fixture.keys("meta-1", batchKeyPrefix)
+		if slices.Contains(keys, belowKey) || !slices.Contains(keys, pastKey) || result.WaitingCount != 1 {
+			t.Fatalf("night %d: %v, %+v", night, keys, result)
+		}
+		fixture.requireRecord(places[0], recordBytes)
+	}
+	fixture.host.Blobs.SetRawUntil(fixture.clock.Now())
+	if result := fixture.mustRun(); result.DeadCount != 1 || result.WaitingCount != 0 || slices.Contains(fixture.keys("meta-1", batchKeyPrefix), pastKey) {
+		t.Fatalf("after its end: %+v", result)
 	}
 }

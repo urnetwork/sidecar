@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // RECORD.md section 5's file hashes (CO-74; DESIGN-COMPUTE §37.6, DESIGN §16.7's redact before seal): a change row's
 // before_sha256 and after_sha256, a blob's sha256 and an instruction file's sha256 are SHA-256 of a file's bytes as

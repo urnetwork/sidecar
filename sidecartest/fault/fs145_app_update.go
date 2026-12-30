@@ -13,15 +13,15 @@
 //	moved          the next incarnation boots the newest image on a second VM while the first runs on with the disk; then
 //	               the disk moves, the settings go, the first incarnation is revoked and its VM deleted. The enclave
 //	               keeps its id, its label and its designation
-//	the store      the holder of the network's store is offered the newer image as any other enclave is, and its update
-//	               waits for her sign-in alone (owner decision 1620). Here she moves the store home, updates and moves it
-//	               back, and then stops the holder, which ends nothing in the network
+//	the store      the holder of the network's store is offered the newer image as any other enclave is: its update waits
+//	               for her sign-in alone, with nobody asked on the phone (owner decision 1620), and where the next VM's
+//	               evidence is refused it runs on with the store on its disk. Or she moves the store home, updates and
+//	               moves it back (DESIGN-COMPUTE §11.11's own-cloud row); a stop of the holder ends nothing
 //
-// What the schedule leaves out: the update that takes the store's own disk along, which ends with a yes of hers that the
-// enclave opens the store by, since a guest here serves no store (enclave_store_reopen_wizard_test.go has it); the
-// store's bytes, whose moves FS-132 and HOME-4 hold to every push; a move cut off on the way, which
-// cloud_enclave_update_test.go holds at each of its steps; and Google Cloud's own calls, which cloud_gcp_update_test.go
-// does.
+// What the schedule leaves out: the holder's next VM opening the store on the disk it was given, since a guest here mounts
+// no block device, which enclave_store_reopen_test.go and its neighbors hold; the store's bytes, whose moves FS-132 and
+// HOME-4 hold to every push; a move cut off on the way, which cloud_enclave_update_test.go holds at each of its steps; and
+// Google Cloud's own calls, which cloud_gcp_update_test.go does.
 
 package fault
 
@@ -328,7 +328,7 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			if third, err = world.tee.publish(fs145ThirdImageVersion); err != nil {
 				return err
 			}
-			machine, _, err := fs145AppMachine(world, "indexer")
+			machine, stackId, err := fs145AppMachine(world, "indexer")
 			if err != nil {
 				return err
 			}
@@ -336,7 +336,29 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			if err := fs145AppOffers(ctx, world, "indexer", true, ""); err != nil {
 				return err
 			}
-			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeSignIn, "")
+			// it is refused for her sign-in alone, as any other enclave's update is
+			if err := fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeSignIn, ""); err != nil {
+				return err
+			}
+			before, err := fs145AppHeldOf(world, "indexer")
+			if err != nil {
+				return err
+			}
+			if err := world.world.SignIn(sidecar.CloudGcp, stackId); err != nil {
+				return err
+			}
+			world.tee.boots(stackId, third)
+			world.tee.armStack(stackId, fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement})
+			world.give(fmt.Sprintf("ur-%s-%d", stackId, max(before.record.Incarnation, 1)+1))
+			_, updateErr := fs145AppMove(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", false)
+			if err := fs145AppRefused(world, "indexer", before, updateErr, sidecar.CloudCodeEvidence, "refused by the check "+sidecar.AttestTeeCheckMeasurement+":"); err != nil {
+				return err
+			}
+			world.tee.armStack(stackId, fs145Fault{})
+			if err := fsStorageStoreIndexer(world.world.Admission(), machine, 0); err != nil {
+				return fmt.Errorf("after the refused update of the store's holder: %w", err)
+			}
+			return fs145AppOffers(ctx, world, "indexer", true, sidecar.CloudCodeEvidence)
 		}),
 		person(func(ctx context.Context) error {
 			home := world.world.Admission().Owner()

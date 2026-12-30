@@ -203,8 +203,9 @@ func TestAStoreWhoseLogWentToOurServersStillListens(t *testing.T) {
 	listens("while its log comes home", false)
 }
 
-// The device the log names proposes the store's whole move to itself, once; the holder, a device not named and one with
-// no store open to it propose nothing, and a log that names the old holder again takes the proposal back.
+// The device the log names begins the store's whole move to itself, once, on the Owner's word in the log alone; the
+// holder, a device not named and one with no store open to it propose nothing, and a log that names the old holder again
+// takes the move back with what it had fetched, unless a person began it on this device.
 func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 	across := newStorageAcrossTestNet(t)
 	held := across.store(across.holder)
@@ -637,8 +638,8 @@ func TestTheHoldersStoreServesUntilItsLogIsReleased(t *testing.T) {
 	}
 }
 
-// A device that uses another's store offers the move at the pass that reads the log naming it, with no limits answer
-// between, and takes the offer back at the pass that reads the old holder named again.
+// A device that uses another's store begins the move at the pass that reads the log naming it, with no limits answer
+// between, and takes it back at the pass that reads the old holder named again.
 func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	log := world.net
@@ -687,7 +688,7 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	designate(world.holder, next)
 	device.pass()
 	if moves := offered(); len(moves) != 0 {
-		t.Fatalf("the offer stands with the old holder named again: %+v", moves[0])
+		t.Fatalf("the move stands with the old holder named again: %+v", moves[0])
 	}
 }
 

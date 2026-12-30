@@ -84,6 +84,7 @@ var storageProgramErrors = []error{
 	ErrStorageRecoveryLogPending, ErrStorageRecoveryClosed,
 	ErrStorageRecoverMembers, ErrStorageRecoverIndexer, ErrStorageRecoverInUse, ErrStorageRecoverKnown, ErrStorageRecoverNoCode,
 	ErrStorageRecoverCodeReplaced, ErrStorageRecoverCodeUnknown, ErrStorageRecoverUnfiled, ErrStorageRecoverWaits,
+	ErrStorageRecoverOtherHolder, ErrStorageRecoverElsewhere, ErrStorageRecoverSignedIn,
 	ErrConfigReplay, ErrConfigHeadUnavailable, ErrConfigRunRefused, ErrConfigRefused, ErrConfigSequencerGenesisMissing,
 	ErrConfigFork, ErrConfigHandoffNotStarted, ErrConfigHandoffLog, ErrConfigHostedLog, ErrConfigNotYetHosted, ErrConfigHostedNotConnected,
 	errStorageGateBehind, errIslandPairingUnpairExpired, ErrSidecarActState, ErrSidecarApiNoToken, ErrMailRemoteWakeNoIsland, errInvalidSettings,

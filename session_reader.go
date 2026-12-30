@@ -115,6 +115,8 @@ type SessionRunView struct {
 	nodeIds map[Id]*SessionReadNode
 	// some node of the run is not held, so an unknown node id may be its
 	unheld bool
+	// some node of the run is not held whose words are not gone for good
+	unread bool
 }
 
 // The node of nodeId, false while no held node of the run has it.
@@ -137,6 +139,11 @@ func (self *SessionRunView) itemOf(node *SessionReadNode) (*SessionReadNode, boo
 		return nil, false
 	}
 	return named, true
+}
+
+// Whether the node's words were erased or expired: they are nowhere, on no device.
+func (self *SessionReadNode) wordsGone() bool {
+	return self.Body == nil && (self.State == RecordEntryErased || self.State == RecordEntryExpired)
 }
 
 // The run's model call at the 1-based index n of its calls, in read order.
@@ -268,7 +275,7 @@ type sessionViewOptions struct {
 func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, entries []*RecordReadEntry,
 	auth RecordAuthView, options sessionViewOptions) (*SessionRunView, error) {
 	view := &SessionRunView{LogId: logId, RunId: runId, Blobs: map[Id]*SessionReadBlob{}, Fetched: options.fetched,
-		nodeIds: map[Id]*SessionReadNode{}, unheld: options.unheld}
+		nodeIds: map[Id]*SessionReadNode{}, unheld: options.unheld, unread: options.unheld}
 	sidecarId := self.record.writer.sidecarId
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -303,6 +310,7 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			}
 			if node.Body == nil {
 				view.unheld = true
+				view.unread = view.unread || !node.wordsGone()
 			}
 			view.Nodes = append(view.Nodes, node)
 		case RecordKindSessionBlob:

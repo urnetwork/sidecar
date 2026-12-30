@@ -77,9 +77,11 @@ type HarnessAgentSpec struct {
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
-	// Registered at start (§20.5); empty takes the first of agent, agent-2, ... that no agent open here has
-	// (harness_agent_name.go).
+	// Registered at start (§20.5); empty takes one from FirstWords, else the harness config's default, and of either the first
+	// of agent, agent-2, ... that no agent open here has (harness_agent_name.go).
 	Name string
+	// What the person said first, from which an agent with no Name is named. It is kept nowhere.
+	FirstWords string
 	// A canonical name (§6.3), or an alias.
 	Model string
 	// Only the person can pair a mentor or choose a fallback. Neither is accepted on agent_launch.
@@ -322,8 +324,8 @@ type harnessAgent struct {
 	settledSeq  uint64
 	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
 	stopping bool
-	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, after
-	// a restart of the process too (harness_cut_off.go)
+	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, or
+	// for the person's answer to a question it left open, after a restart of the process too (harness_cut_off.go)
 	stopped bool
 	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
 	cutOff bool
@@ -764,7 +766,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.programVersion != (Id{}) && spec.Program != nil && continuation == nil && start.parentHead == nil {
 		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
 	}
-	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
+	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name, firstWords: spec.FirstWords,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
 		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	if start.carries != nil {
@@ -962,7 +964,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// clears the instructions the continued run started with.
 	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
-	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
+	toolRuns := harnessPiSystemToolRuns(sections, harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
 	parentId := ""
 	var parentRunId *Id
@@ -1416,7 +1418,10 @@ func (self *harnessAgent) shownSteeringWithLock() []*harnessQueued {
 	if !self.stopped {
 		return self.steering
 	}
-	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool { return item.wake || item.answers != nil })
+	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool {
+		// a child's end wakes nobody where the person stopped it with its parent
+		return item.wake || item.answers != nil || item.origin != nil && item.origin.Kind == HarnessOriginRun
+	})
 }
 
 // Starts a run on text and images as the person's, refused while running.
@@ -1646,6 +1651,14 @@ func (self *harnessAgent) Running() bool {
 	return self.running
 }
 
+// Whether the agent is at a prompt, as its events tell it. It says that it settled a moment before it is idle, while the last of
+// the turn is still written, and nothing says when that is done: who reads the state on that event must not find it running.
+func (self *harnessAgent) atPrompt() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.running && !self.settled
+}
+
 // Marks the agent running, answering the run's context; refused while running or closed.
 func (self *harnessAgent) startRun() (context.Context, error) {
 	self.stateLock.Lock()
@@ -1784,6 +1797,12 @@ func (self *harnessAgent) endRun() {
 // nothing of the Harness's own goes this way. The text starts no run by itself.
 func (self *harnessAgent) Steer(text string) {
 	self.queueText(context.Background(), HarnessPersonOrigin(), text, true)
+}
+
+// Queues what the Harness itself tells the agent for after the current turn. Trusted, and still not the person's word: it
+// is no request of theirs and frees nothing that waits for them.
+func (self *harnessAgent) steerOwn(text string) {
+	self.queueText(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true)
 }
 
 // Queues text for when no work remains, as the person's. See Steer.

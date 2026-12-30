@@ -103,7 +103,7 @@ func TestAttachedQueuedDispatch(t *testing.T) {
 			t.Fatal("busy task started")
 		}
 		queued := d.card(t)
-		if queued.Position != 1 || !queued.Acknowledged || queued.SwitchTo != "new_session" ||
+		if queued.Position != 1 || !queued.Acknowledged || queued.SwitchTo != "" ||
 			queued.ReasonId != attachedReasonSessionTurn || queued.Model == "" || queued.Effort == "" || queued.Task == "" {
 			t.Fatal(queued)
 		}
@@ -124,9 +124,8 @@ func TestAttachedQueuedDispatch(t *testing.T) {
 	}
 }
 
-// A run that queued against its sender's pick says why on the asker's card, and
-// offers no switch that could only lose its place. One its sender queued says
-// what it waits for.
+// A run that queued against its sender's pick says why on the asker's card. One its sender queued says what it waits for. Neither offers a
+// new session, which this harness can't start: the switch could only lose the run its place.
 func TestAttachedQueuedReason(t *testing.T) {
 	d := newTestAttachedDispatch(t)
 	request := *d.sent.Message.Run
@@ -139,7 +138,7 @@ func TestAttachedQueuedReason(t *testing.T) {
 		t.Fatal("a busy session started a task")
 	}
 	chosen := d.card(t)
-	if chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "new_session" {
+	if chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "" {
 		t.Fatalf("the queued task reads %q and offers %q", chosen.Reason, chosen.SwitchTo)
 	}
 	d.sent = asked
@@ -558,7 +557,7 @@ type testAttachedNoCardsRepo struct {
 	withheld bool
 }
 
-// No answer for a card, or its history without any of it: a card judged before needs none of its older versions again (agents_walk.go).
+// No answer for a card, or its history without its newest versions or an end.
 func (self *testAttachedNoCardsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if !strings.HasPrefix(args.Path, agentCardDirectory) {
 		return self.AgentsRepoAccess.History(ctx, args)

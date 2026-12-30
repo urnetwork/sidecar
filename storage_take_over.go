@@ -3,12 +3,20 @@
 // A full copy takes the lost holder's place (§11.13.1's lost-holder paragraph; owner decision 1593): the network's storage
 // goes on at the device that kept the copy, under the same log, once an Owner's person said yes to what that copy lacks.
 //
-//	yes      on an Owner's device. The holder has been silent for SilentTime and doesn't answer now either; the copy is asked
-//	         anew, and what it lacks is what the person was shown. The device signs the copy's device as the one that holds the
-//	         network's store, with a presence key where the network asks for one, and hands the signature to that device: the
-//	         log it would go to is the lost holder's
-//	check    the copy's device believes nothing: the asker is an Owner's own device by its own verified state, the holder is
-//	         silent for it too, and the copy is the one that was asked about
+//	yes      on an Owner's device. The holder has been silent for SilentTime and doesn't answer now either, no device of the
+//	         network's reaches it or knows the storage elsewhere (storage_take_where.go); the copy is asked anew, and what it
+//	         lacks is what the person was shown. The device signs the copy's device as the one that holds the network's store,
+//	         with a presence key where the network asks for one
+//	ready    the copy's device looks first, before anybody is signed out, and believes nothing: the asker is an Owner's own
+//	         device by its own verified state, the holder is silent for it too and for whoever it reaches, the copy is the one
+//	         that was asked about and opens, and its log, gone on with what both devices read of it since, reaches what was
+//	         signed. It writes nothing, and a refusal changes nothing (decision 1654)
+//	ended    our servers end the lost device's sign-in, another person's too, and write down in the same act which device goes
+//	         on with the storage, once. Of two yeses for two copies one is first, though their devices reach neither each other
+//	         nor a third: the other one is refused, hears which, and its copy stays a copy. So of the old holder and the new
+//	         one never two serve the network's devices. An answer that got lost is asked for again, and where the holder
+//	         answers meanwhile the yes ends. What the old one alone had stays on its disk (decision 1655)
+//	given    the yes goes to the copy's device once more, which looks again and keeps it. From here on it can only wait
 //	alone    no other copy takes the same log over, or did (storage_take_alone.go)
 //	log      the copy's log goes on from what both devices read of it since the copy was taken, each entry under the log's own
 //	         rules, and then takes the signature by the same rules as any holder. From here on the log names the new holder
@@ -17,9 +25,11 @@
 //	         holds all that the device has read (storage_take_part.go). One that read more goes over to nothing by itself: a
 //	         log without what it read would be an older one, and that is what a log is there to show
 //	brought  every device sends what it holds past the copy (storage_take_part.go). The store's re-seed gate is on for it from
-//	         before its first job runs, at every open: the copy's table of drops may lack a cancel that is still to come
-//	removed  the lost device is removed from the network by the person's device, so that it can't serve its own store again.
-//	         On api the removal stands at once, whether or not anybody reaches the lost device
+//	         before its first job runs, at every open: the copy's table of drops may lack a cancel that is still to come. For as
+//	         long no nightly job judges anything by its date (StorageService.setTakeOver)
+//	signed   what no device can bring is signed as lost by the device whose person said yes, a repository of which some device
+//	         holds more never: that one tries on, and its person is told
+//	removed  the network's log takes the lost device out once it goes on at the copy
 //
 // Every step is in storage.copies before it is acted on, and each runs again from there after a kill. Until the switch the
 // copy stays what it was, and nothing here deletes any of the network's content.
@@ -28,6 +38,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -57,6 +68,8 @@ const (
 
 // Where it stands on the device whose person said yes (storageTakeDrive.Stage).
 const (
+	// the copy could go on, and our servers are to end the lost holder's sign-in for it
+	storageDriveEnds = "ends"
 	// the copy's device has the signature, or is still to get it
 	storageDriveAsked = "asked"
 	// this device uses the storage there, and the lost one is still to be removed
@@ -94,9 +107,9 @@ type storageTakeAsk struct {
 	Rows         [][]byte `json:"rows,omitempty"`
 	ConfigFrom   uint64   `json:"config_from,omitempty"`
 	ConfigPushes [][]byte `json:"config_pushes,omitempty"`
-	// it is no copy's but that of the storage from before a move, and our servers had ended the lost holder's sign-in before
-	// (storage_take_left.go)
-	Left        bool `json:"left,omitempty"`
+	// it is no copy's but that of the storage from before a move (storage_take_left.go)
+	Left bool `json:"left,omitempty"`
+	// our servers had ended the lost holder's sign-in before
 	HolderEnded bool `json:"holder_ended,omitempty"`
 }
 
@@ -115,12 +128,21 @@ type storageTake struct {
 	// the directory is this device's own store
 	Placed   bool  `json:"placed,omitempty"`
 	OpenedMs int64 `json:"opened_ms,omitempty"`
-	// the devices that brought their part, and the repos that some read further than they go here, 16 bytes each
+	// the devices that brought their part, and the repos that some read further than they go here, 16 bytes each, until that
+	// is signed
 	BroughtIds   []Id   `json:"brought_ids,omitempty"`
 	LowerRepoIds []byte `json:"lower_repo_ids,omitempty"`
+	// the devices that hold more than they could bring yet
+	Held []*storageTakeHeld `json:"held,omitempty"`
 	// refused: why, for the device that asked
 	RefusalCode    string `json:"refusal_code,omitempty"`
 	RefusalMessage string `json:"refusal_message,omitempty"`
+}
+
+// What one device holds more of than it could bring yet: repos, 16 bytes each.
+type storageTakeHeld struct {
+	SidecarId Id     `json:"sidecar_id"`
+	RepoIds   []byte `json:"repo_ids"`
 }
 
 // This device's person had CopyId's copy take HolderId's place.
@@ -130,28 +152,40 @@ type storageTakeDrive struct {
 	Stage  string          `json:"stage"`
 	AtMs   int64           `json:"at_ms"`
 	DoneMs int64           `json:"done_ms,omitempty"`
+	// ends: whose sign-ins our servers are to end, the one first by which they know the lost holder, and the signed removal of
+	// each
+	EndIds []Id     `json:"end_ids,omitempty"`
+	Ends   [][]byte `json:"ends,omitempty"`
 	// the repos still to be signed, 16 bytes each, nil until the copy's device named them
 	SignRepoIds []byte `json:"sign_repo_ids,omitempty"`
+	// sign: after SignTime the copy's device is asked now and then, for the devices that come back later
+	NextMs int64 `json:"next_ms,omitempty"`
 }
 
-// Whether the request is whole and within its bounds.
+// Whether a request to take over names everything it must, with a bounded number of statements.
 func (self *storageTakeAsk) valid() bool {
 	return self != nil && self.TakeOverId != (Id{}) && self.HolderId != (Id{}) && len(self.GenesisSha256) == sha256.Size &&
 		len(self.ContentSha256) == sha256.Size && 0 < len(self.Statements) && len(self.Statements) <= storageTakeStatementMaxCount
 }
 
-// Whether the record is whole, and at a stage that there is.
+// Whether a saved takeover is well formed for the stage it is at.
 func (self *storageTake) valid() bool {
 	return self.Ask.valid() && self.Ask.Left == (self.Left != nil) && len(self.Directory) == sha256.Size && slices.Contains([]string{
 		storageTakeAsked, storageTakeLog, storageTakeSwitch, storageTakeOpen, storageTakeRefused,
 	}, self.Stage) && (self.Head != nil || self.Stage != storageTakeSwitch && self.Stage != storageTakeOpen)
 }
 
-// Whether the record is whole, and at a stage that there is.
+// Whether a saved takeover that another device drives names what it must and a known stage.
 func (self *storageTakeDrive) valid() bool {
 	return self.Ask.valid() && slices.Contains([]string{
-		storageDriveAsked, storageDriveRemove, storageDriveWaits, storageDriveSign, storageDriveDone,
-	}, self.Stage)
+		storageDriveEnds, storageDriveAsked, storageDriveRemove, storageDriveWaits, storageDriveSign, storageDriveDone,
+	}, self.Stage) && (self.Stage != storageDriveEnds || 0 < len(self.EndIds))
+}
+
+// Whether the person's yes is carried out, but for what a device that comes back late may have read further: that is signed
+// without a word.
+func (self *storageTakeDrive) through() bool {
+	return self.Stage == storageDriveDone || self.Stage == storageDriveSign && self.NextMs != 0
 }
 
 // A copy to change. The ask is never changed once kept.
@@ -161,22 +195,26 @@ func (self *storageTake) clone() *storageTake {
 	}
 	copied := *self
 	copied.BroughtIds, copied.LowerRepoIds = slices.Clone(self.BroughtIds), bytes.Clone(self.LowerRepoIds)
+	// one is never changed once kept
+	copied.Held = slices.Clone(self.Held)
 	return &copied
 }
 
-// A copy whose list can be changed apart, nil for nil.
+// A copy that shares nothing that can change with the original.
 func (self *storageTakeDrive) clone() *storageTakeDrive {
 	if self == nil {
 		return nil
 	}
 	copied := *self
-	copied.SignRepoIds = bytes.Clone(self.SignRepoIds)
+	copied.SignRepoIds, copied.EndIds, copied.Ends = bytes.Clone(self.SignRepoIds), slices.Clone(self.EndIds), slices.Clone(self.Ends)
 	return &copied
 }
 
-// The refusals. None names a device or a repository.
+// The refusals. None names a device or a repository, but for the one that says who was first (storageTakenByError).
 var (
-	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy has taken the storage over, so this one can't any more"}
+	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another device goes on with the network's storage, so this copy stays a copy"}
+	errStorageTakeSilent   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the device with that copy didn't answer, so nothing changed: check that it's online, and try again"}
+	errStorageTakeWaits    = &StorageRefusalError{Code: StorageRefusalRefused, Message: "a device that may have the network's storage by now hasn't answered yet, so nothing changed: try again in a minute"}
 	errStorageTakeSecond   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy was about to take the storage over at the same moment. Nothing changed here: look at the copies again in a minute"}
 	errStorageTakeOverRuns = &StorageRefusalError{Code: StorageRefusalRefused, Message: "a full copy is taking the storage over already"}
 	errStorageHolderHere   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the network's storage is on this device"}
@@ -191,12 +229,13 @@ var (
 
 // The person's yes on this device (StorageCopiesActTakeOver). mark is what they were shown of the copy.
 func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, inUse StorageStoreRef, copyId Id, mark string, check SidecarPresenceCheck) error {
-	copies, identity := self.storageCopies(), self.currentIdentity()
+	identity := self.currentIdentity()
 	record, err := self.storageCopiesRecord()
 	if err != nil {
 		return err
 	}
-	if drive := record.Drive; drive != nil && drive.Stage != storageDriveDone {
+	// one whose copy has the storage by now is through, though what no device brought may still be to sign
+	if drive := record.Drive; drive != nil && !drive.through() && (drive.Stage != storageDriveSign || drive.CopyId != *inUse.HolderId) {
 		if drive.CopyId != copyId {
 			return errStorageTakeOverRuns
 		}
@@ -205,7 +244,8 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 		}
 		return nil
 	}
-	if record.Take != nil && record.Take.Stage != storageTakeRefused || record.Part != nil {
+	// a device that is over at the lost one only brought it things
+	if record.Take != nil && record.Take.Stage != storageTakeRefused || record.Part != nil && record.Part.HolderId != *inUse.HolderId {
 		return errStorageTakeOverRuns
 	}
 	if *inUse.HolderId == identity.SidecarId {
@@ -217,10 +257,12 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId); err != nil {
 		return err
 	}
-	if taken, err := self.storageTakenOverBy(ctx, inUse); err == nil && taken {
+	if err := self.checkStorageElsewhere(ctx, state, inUse); err != nil {
 		self.storageJoin().signal(false)
-		return errStorageTakenAlready
+		return err
 	}
+	// our servers say again whether they have another device
+	self.setStorageOtherHolder(nil)
 	// what the copy is now, by its own device's word now
 	answer := self.ownStorageCopyAnswer(record)
 	if copyId != identity.SidecarId {
@@ -256,22 +298,43 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 				return err
 			}
 		}
-		if ask.Left || fromEnclave {
-			// it had been the storage's place a moment ago, or no removal in the log ends it later
-			if err := self.endStorageHolder(ctx, state, ask.HolderId, check); err != nil {
-				return err
-			}
-			ask.HolderEnded = true
-		}
-		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
-			record.Drive = &storageTakeDrive{CopyId: copyId, Ask: ask, Stage: storageDriveAsked, AtMs: self.clock.Now().UnixMilli()}
-			return nil
-		}); err != nil {
-			return err
-		}
-		return self.askStorageTake(ctx, copies.settings.TakeAnswerTime)
+		return self.beginStorageTake(ctx, state, copyId, ask, check)
 	}
 	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, check)
+}
+
+// With the signed yes, ask: copyId's device looks whether its copy could go on, our servers end the lost holder's sign-in for
+// it, and the yes goes to it, in that order.
+func (self *Sidecar) beginStorageTake(ctx context.Context, state *ConfigState, copyId Id, ask *storageTakeAsk, check SidecarPresenceCheck) error {
+	answer, err := self.askStorageCopy(ctx, copyId, &storageCopyAsk{Ask: storageCopyAskTakeOver, TakeOver: ask})
+	switch {
+	case err != nil:
+		self.log.Infof("[storage]the full copy's device did not say that it could take the storage over: %s", err)
+		return cmp.Or(ctx.Err(), error(errStorageTakeSilent))
+	case answer.refusal() != nil:
+		return answer.refusal()
+	case !answer.TakeOverReady || answer.TakeOverId == nil || *answer.TakeOverId != ask.TakeOverId:
+		return errStorageTakeSilent
+	}
+	// before any log names the new holder: a lost one that comes back reaches no device then, whose write it would take
+	endIds, ends, err := self.signStorageHolderEnd(ctx, state, ask.HolderId, check)
+	if err != nil {
+		return err
+	}
+	if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Drive = &storageTakeDrive{CopyId: copyId, Ask: ask, Stage: storageDriveEnds, AtMs: self.clock.Now().UnixMilli(), EndIds: endIds, Ends: ends}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := self.endStorageHolder(ctx); errors.Is(err, errStorageHolderEndWaits) {
+		// it may have reached them, so the yes stands, and the keeper goes on with it
+		self.storageCopies().signal()
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return self.askStorageTake(ctx, self.storageCopies().settings.TakeAnswerTime)
 }
 
 // Refuses while the holder of the store in use answers, or has not been silent long enough to be given up. One that was
@@ -283,9 +346,7 @@ func (self *Sidecar) checkStorageHolderLost(ctx context.Context, state *ConfigSt
 	if _, silentFor := self.silentNetworkStore(); silentFor == nil || !removed && *silentFor < settings.SilentTime {
 		return errStorageHolderStands
 	}
-	retryCtx, cancel := context.WithTimeout(ctx, settings.HolderAskTime)
-	defer cancel()
-	if err := self.RetryStoreHolder(retryCtx); err == nil {
+	if self.storageHolderAnswers(ctx, settings.HolderAskTime) {
 		return errStorageHolderStands
 	}
 	return ctx.Err()
@@ -435,7 +496,8 @@ func (self *Sidecar) askStorageTake(ctx context.Context, waits time.Duration) er
 }
 
 // Another device's person, or this one's, says that this device's copy takes the holder's place. Checks it all against what this
-// device knows by itself, and keeps it: the keeper does the rest. The same yes once more is the same taking over.
+// device knows by itself. Before the holder's sign-in ended that is all, and nil says that the copy could; after it, the yes is
+// kept, and the keeper does the rest. The same yes once more is the same taking over.
 func (self *Sidecar) takeStorageOver(ctx context.Context, askerId Id, ask *storageTakeAsk) error {
 	copies, identity := self.storageCopies(), self.currentIdentity()
 	if identity == nil {
@@ -480,34 +542,27 @@ func (self *Sidecar) takeStorageOver(ctx context.Context, askerId Id, ask *stora
 	if !ask.Left && (record.Own == nil || record.Own.Leaving || !bytes.Equal(record.Own.GenesisSha256, ask.GenesisSha256) || !slices.Contains(designated, identity.SidecarId)) {
 		return errStorageCopyNone
 	}
-	if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(ask.HolderId)); enclave && !ask.HolderEnded {
-		// no removal in the log ends its sign-in later
-		return errStorageHolderSignedIn
-	}
 	for _, statement := range ask.Statements {
 		if !storageTakeStatementOf(statement, askerId) {
 			return errStorageTakeUnsigned
 		}
 	}
-	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId); err != nil {
-		return err
+	if !ask.HolderEnded {
+		// were it to come back it would serve its store beside this one
+		return self.checkStorageTakeReady(ctx, state, inUse, record, ask)
+	}
+	if self.storageHolderAnswers(ctx, copies.settings.HolderAskTime) {
+		return errStorageHolderEnds
 	}
 	// no pass changes the copy from here on: what the person was shown is what takes over
-	copies.stateLock.Lock()
-	own, stop := copies.own, copies.stop
-	copies.stateLock.Unlock()
-	take := &storageTake{Ask: ask, AskerId: askerId, Stage: storageTakeAsked, AtMs: now.UnixMilli()}
-	switch {
-	case ask.Left:
+	left, stop, err := self.checkStorageTakeContent(ctx, ask)
+	if err != nil {
+		return err
+	}
+	take := &storageTake{Ask: ask, AskerId: askerId, Stage: storageTakeAsked, AtMs: now.UnixMilli(), Left: left}
+	if left != nil {
 		// its directory is that of the store which is open here
-		if take.Left, err = self.checkStorageLeft(ctx, ask); err != nil {
-			return err
-		}
 		take.Directory = bytes.Clone(ask.GenesisSha256)
-	case own == nil:
-		return errStorageTakeUnknown
-	case !bytes.Equal(own.ContentSha256, ask.ContentSha256):
-		return errStorageTakeChanged
 	}
 	if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 		if take.Left == nil {
@@ -561,7 +616,8 @@ func (self *Sidecar) storageTakeOverPass(ctx context.Context) (wait time.Duratio
 		step("the taking over asked here", func() (time.Duration, error) { return self.stepStorageDrive(ctx, drive) })
 	}
 	if part := record.Part; part != nil {
-		busy = true
+		// this device's own copy waits for the first try, not for what couldn't be brought
+		busy = part.TryCount == 0
 		step("bringing what the storage lacks", func() (time.Duration, error) { return self.stepStoragePart(ctx, part) })
 	}
 	self.StorageChanged()
@@ -626,7 +682,7 @@ func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (ti
 			record.Part = &storageTakePart{GenesisSha256: bytes.Clone(take.Ask.GenesisSha256), HolderId: thisId, AtMs: nowMs}
 		})
 	}
-	return settings.LookInterval, self.keepStorageTakeOpen(take)
+	return settings.LookInterval, self.keepStorageTakeOpen(ctx, take)
 }
 
 // Changes the record while take is still the taking over it holds.
@@ -652,10 +708,7 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 	defer func() { extendErr = errors.Join(extendErr, copied.Close()) }()
 	if take.Stage == storageTakeAsked {
 		if _, err := copied.release(ctx); err != nil {
-			if ctx.Err() == nil && (errors.Is(err, ErrStorageDamaged) || errors.Is(err, ErrStorageExportInvalid) || errors.Is(err, ErrStorageCopyUnfinished)) {
-				return errStorageTakeDamaged
-			}
-			return err
+			return storageCopyReleaseRefusal(ctx, err)
 		}
 		if err := self.changeStorageTake(take, func(record *storageCopiesRecord) { record.Take.Stage = storageTakeLog }); err != nil {
 			return err
@@ -665,12 +718,7 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 	if err != nil {
 		return err
 	}
-	settings := DefaultConfigSequencerSettings()
-	settings.Clock, settings.Control, settings.Verifier = self.clock, copied.backend, ConfigLogSettingsWithSpendCheck(settings.Verifier)
-	if self.sidecarApi != nil {
-		settings.SigningKeyFetcher = func(networkId Id) SigningKeyFetcher { return self.sidecarApi }
-	}
-	sequencer, networkId := NewConfigSequencer(cluster, settings, nil), identity.NetworkId
+	sequencer, networkId := self.storageCopySequencer(cluster, copied.backend), identity.NetworkId
 	refuse := func(refusal *StorageRefusalError) error {
 		// the copy is what it was, for its next pass as for the next yes
 		state, err := copied.state(ctx)
@@ -686,7 +734,11 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 		}
 		return err
 	}
-	if err := self.extendStorageCopyLog(ctx, sequencer, networkId, take); err != nil {
+	run, err := self.checkedStorageTakeRun(ctx, sequencer, networkId, take)
+	if err == nil && run != nil {
+		err = sequencer.WriteRun(ctx, networkId, run)
+	}
+	if err != nil {
 		if storageTakeLogRefused(err) {
 			return refuse(errStorageTakeForked)
 		}
@@ -695,14 +747,6 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 			return refuse(refusal)
 		}
 		return err
-	}
-	state, err := sequencer.State(ctx, networkId)
-	if err != nil {
-		return err
-	}
-	if !storageTakeReaches(state, networkId, take.Ask.Statements) {
-		// neither device has the log as far as the one that signed had read it
-		return refuse(errStorageTakeShort)
 	}
 	for _, statement := range take.Ask.Statements {
 		if _, err := sequencer.AppendStatement(ctx, networkId, statement); err != nil {
@@ -714,7 +758,8 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 			return err
 		}
 	}
-	if state, err = sequencer.State(ctx, networkId); err != nil {
+	state, err := sequencer.State(ctx, networkId)
+	if err != nil {
 		return err
 	}
 	if indexer, named := state.StoreIndexer(); !named || indexer.SidecarId != identity.SidecarId || !storageJoinAdmits(state, identity, self.clock.Now()) {
@@ -723,15 +768,6 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 	return self.changeStorageTake(take, func(record *storageCopiesRecord) {
 		record.Take.Stage, record.Take.Head = storageTakeSwitch, newStorageStatePin(state.Pin())
 	})
-}
-
-// Writes into the copy's log what this device and the asking one read after its end.
-func (self *Sidecar) extendStorageCopyLog(ctx context.Context, sequencer *ConfigSequencer, networkId Id, take *storageTake) error {
-	run, err := self.storageTakeRun(ctx, sequencer, networkId, take)
-	if err != nil || run == nil {
-		return err
-	}
-	return sequencer.WriteRun(ctx, networkId, run)
 }
 
 // What this device and the asking one read after the end of sequencer's log, verified as going on from it; nil for nothing.
@@ -806,7 +842,11 @@ func (self *Sidecar) placeStorageCopy(ctx context.Context, take *storageTake) er
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(copied.clear(ctx), copied.Close()); err != nil {
+		// everything here came in raw, and it stays so, with no end, while the devices bring the rest (StorageService.setTakeOver)
+		if err = copied.backend.MarkRaw(ctx, true); err == nil {
+			err = copied.clear(ctx)
+		}
+		if err := errors.Join(err, copied.Close()); err != nil {
 			return err
 		}
 	}
@@ -897,24 +937,27 @@ func (self *Sidecar) storageTakenDirectory(take *storageTake) *StorageService {
 	return service
 }
 
-// While the devices bring what the copy lacks, the store takes it (§11.13's re-seed row). It ends once each has, or after
-// BringTime, or once the storage went on to another device.
-func (self *Sidecar) keepStorageTakeOpen(take *storageTake) error {
+// While the devices bring what the copy lacks, the store takes it (§11.13's re-seed row). It ends once each has and what came
+// short is signed, or after BringTime, or once the storage went on to another device.
+func (self *Sidecar) keepStorageTakeOpen(ctx context.Context, take *storageTake) error {
 	state, err := self.verifiedConfigState()
 	inUse, network := self.storageCopiesOf()
 	gone := network && (*inUse.HolderId != self.currentIdentity().SidecarId || !bytes.Equal(inUse.GenesisSha256, take.Ask.GenesisSha256))
 	over := self.storageTakeTimedOut(take)
-	if err == nil && self.storageTakenOver(take) != nil && len(self.storageTakeAwaited(state, take)) == 0 {
+	if err == nil && self.storageTakenOver(take) != nil && len(self.storageTakeAwaited(state, take)) == 0 && len(take.LowerRepoIds) == 0 {
 		over = true
 	}
-	if service := self.storageTakenDirectory(take); service != nil {
+	service := self.storageTakenDirectory(take)
+	if service != nil {
+		takeOverId := take.Ask.TakeOverId
 		if gone || over {
-			service.setTakeOver(Id{})
-		} else {
-			service.setTakeOver(take.Ask.TakeOverId)
+			takeOverId = Id{}
+		}
+		if err := service.setTakeOver(ctx, takeOverId); err != nil {
+			return err
 		}
 	}
-	if (gone || over) && storageTakeDoneTime <= self.clock.Now().Sub(time.UnixMilli(take.OpenedMs)) {
+	if (gone || over && service != nil) && storageTakeDoneTime <= self.clock.Now().Sub(time.UnixMilli(take.OpenedMs)) {
 		// the page said for a day that it is done, and the person's device read by then what no device brought
 		return self.changeStorageTake(take, func(record *storageCopiesRecord) { record.Take = nil })
 	}
@@ -923,23 +966,37 @@ func (self *Sidecar) keepStorageTakeOpen(take *storageTake) error {
 
 // The devices of the network's members that haven't brought their part.
 func (self *Sidecar) storageTakeAwaited(state *ConfigState, take *storageTake) []Id {
-	now := max(state.timeMs, self.clock.Now().UnixMilli())
-	return slices.DeleteFunc(state.SidecarIds(), func(sidecarId Id) bool {
-		row, standing := state.standingSidecar(sidecarId, now)
-		_, enclave := ConfigRowEnclaveAdmission(row)
-		return !standing || enclave || !configRowMemberDevice(row) || configRowPaired(row) || row.GetEphemeral() || state.Suspended(sidecarId) ||
-			sidecarId == take.Ask.HolderId || slices.Contains(take.BroughtIds, sidecarId)
+	return slices.DeleteFunc(storageMemberDevices(state, self.clock.Now()), func(sidecarId Id) bool {
+		return sidecarId == take.Ask.HolderId || slices.Contains(take.BroughtIds, sidecarId)
 	})
 }
 
 // What this device says of a taking over by its copy.
 func (self *Sidecar) takePartAnswer() *storageCopyAnswer {
 	answer := &storageCopyAnswer{}
+	if inUse, network := self.storageCopiesOf(); network {
+		// where this device has the storage, for one that finds the holder silent (storage_take_where.go)
+		answer.StoreHolderId, answer.GenesisSha256 = storageMigrateCloneId(inUse.HolderId), bytes.Clone(inUse.GenesisSha256)
+		if state, err := self.verifiedConfigState(); err == nil && storageJoinStateOf(state, inUse) {
+			answer.LogVersion = state.Pin().GetVersion()
+		}
+	}
 	record, err := self.storageCopiesRecord()
-	if err != nil || record.Take == nil {
+	if err != nil {
+		return answer
+	}
+	if part := record.Part; part != nil && !part.Over && bytes.Equal(part.GenesisSha256, answer.GenesisSha256) {
+		holderId := part.HolderId
+		answer.TakenById = &holderId
+	}
+	if record.Take == nil {
 		return answer
 	}
 	take := record.Take
+	if take.Stage == storageTakeOpen && answer.StoreHolderId != nil && *answer.StoreHolderId != self.currentIdentity().SidecarId {
+		// the storage went on to another device since
+		return answer
+	}
 	if take.Stage == storageTakeRefused {
 		answer.RefusalCode, answer.RefusalMessage = take.RefusalCode, take.RefusalMessage
 		return answer
@@ -949,24 +1006,62 @@ func (self *Sidecar) takePartAnswer() *storageCopyAnswer {
 	answer.TakeOverAlone, answer.GenesisSha256 = take.Stage != storageTakeAsked, bytes.Clone(take.Ask.GenesisSha256)
 	if state, err := self.verifiedConfigState(); err == nil && answer.TakeOverOpen {
 		answer.AllBrought, answer.LowerRepoIds = len(self.storageTakeAwaited(state, take)) == 0, bytes.Clone(take.LowerRepoIds)
+		members := storageMemberDevices(state, self.clock.Now())
+		for _, held := range take.Held {
+			if slices.Contains(members, held.SidecarId) {
+				answer.HeldRepoIds = joinRepoIds(answer.HeldRepoIds, held.RepoIds)
+			}
+		}
 	}
 	return answer
 }
 
-// peerId brought its part of the taking over takeOverId.
-func (self *Sidecar) noteStorageBrought(peerId Id, takeOverId Id, lowerRepoIds []byte) error {
+// peerId brought its part of a taking over, or, with HeldRepoIds, what it could of it so far.
+func (self *Sidecar) noteStorageBrought(peerId Id, ask *storageCopyAsk) error {
+	return self.noteStorageTake(ask, func(take *storageTake) {
+		take.Held = slices.DeleteFunc(take.Held, func(held *storageTakeHeld) bool { return held.SidecarId == peerId })
+		if len(ask.HeldRepoIds) != 0 {
+			take.Held = append(take.Held, &storageTakeHeld{SidecarId: peerId, RepoIds: joinRepoIds(nil, ask.HeldRepoIds)})
+		} else if !slices.Contains(take.BroughtIds, peerId) {
+			take.BroughtIds = append(take.BroughtIds, peerId)
+		}
+		take.LowerRepoIds = joinRepoIds(take.LowerRepoIds, ask.LowerRepoIds)
+	})
+}
+
+// An Owner's device signed what came short of LowerRepoIds, or leaves it to another member who administers them.
+func (self *Sidecar) noteStorageSigned(_ Id, ask *storageCopyAsk) error {
+	return self.noteStorageTake(ask, func(take *storageTake) {
+		left := []byte{}
+		for chunk := range slices.Chunk(take.LowerRepoIds, len(Id{})) {
+			if !storageRepoIdsHold(ask.LowerRepoIds, Id(chunk)) {
+				left = append(left, chunk...)
+			}
+		}
+		take.LowerRepoIds = left
+	})
+}
+
+// Changes the taking over that ask names while its devices bring their part.
+func (self *Sidecar) noteStorageTake(ask *storageCopyAsk, change func(take *storageTake)) error {
 	err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
-		if record.Take == nil || record.Take.Ask.TakeOverId != takeOverId || record.Take.Stage != storageTakeOpen {
-			return nil
+		if record.Take != nil && record.Take.Ask.TakeOverId == *ask.TakeOverId && record.Take.Stage == storageTakeOpen {
+			change(record.Take)
 		}
-		if !slices.Contains(record.Take.BroughtIds, peerId) {
-			record.Take.BroughtIds = append(record.Take.BroughtIds, peerId)
-		}
-		record.Take.LowerRepoIds = joinRepoIds(record.Take.LowerRepoIds, lowerRepoIds)
 		return nil
 	})
 	self.storageCopies().signal()
 	return err
+}
+
+// Whether a list of repos, 16 bytes each, has repoId.
+func storageRepoIdsHold(repoIds []byte, repoId Id) bool {
+	for chunk := range slices.Chunk(repoIds, len(Id{})) {
+		if bytes.Equal(chunk, repoId[:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // The ids of both lists, 16 bytes each, sorted and each once.
@@ -993,6 +1088,8 @@ func (self *Sidecar) stepStorageDrive(ctx context.Context, drive *storageTakeDri
 	inUse, network := self.storageCopiesOf()
 	there := network && *inUse.HolderId == drive.CopyId && bytes.Equal(inUse.GenesisSha256, drive.Ask.GenesisSha256)
 	switch drive.Stage {
+	case storageDriveEnds:
+		return self.stepStorageDriveEnds(ctx, drive)
 	case storageDriveAsked:
 		if there {
 			state, err := self.verifiedConfigState()
@@ -1022,7 +1119,7 @@ func (self *Sidecar) stepStorageDrive(ctx context.Context, drive *storageTakeDri
 	return settings.LookInterval, nil
 }
 
-// Changes the kept record of drive, unless another one has taken its place.
+// Changes the saved record only while it still drives the same takeover.
 func (self *Sidecar) changeStorageDrive(drive *storageTakeDrive, change func(record *storageCopiesRecord)) error {
 	return self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 		if record.Drive != nil && record.Drive.Ask.TakeOverId == drive.Ask.TakeOverId {
@@ -1074,10 +1171,10 @@ func lostHolderStands(state *ConfigState, holderId Id) bool {
 	return row != nil && row.GetRevokedAt() == 0 && !enclave && !state.Suspended(holderId)
 }
 
-// What removeLostHolder does to the app on the lost device, a DeviceSignOut* value. Another member's device is suspended
-// and not removed, so its app stays signed in.
-func (self *Sidecar) takenOverSignOut(ctx context.Context, state *ConfigState, thisId Id, holderId Id) string {
-	if !lostHolderStands(state, holderId) || !bytes.Equal(state.SidecarRow(holderId).GetMemberId(), state.SidecarRow(thisId).GetMemberId()) {
+// What a taking over does to the app on the lost device, a DeviceSignOut* value: endStorageHolder (storage_take_ready.go) ends its sign-in, whoever's
+// it is.
+func (self *Sidecar) takenOverSignOut(ctx context.Context, state *ConfigState, holderId Id) string {
+	if !lostHolderStands(state, holderId) {
 		return DeviceSignOutNone
 	}
 	return self.lostDeviceSignOut(ctx, holderId)
@@ -1101,8 +1198,14 @@ func (self *Sidecar) suspendLostHolder(ctx context.Context, holderId Id, check S
 }
 
 // Once every device brought its part, or a day passed, what still ends before what some device read is signed as all there is, for
-// the repos this device administers. A reader that read further refuses such a repo until then.
+// the repos this device administers. A reader that read further refuses such a repo until then. One of which a device holds more
+// than it could bring yet is never signed: what it holds would be lost to everyone by it. The devices that come back later may
+// have read further too, so this goes on for as long as they are awaited.
 func (self *Sidecar) signStorageLoss(ctx context.Context, drive *storageTakeDrive) error {
+	now, settings := self.clock.Now(), self.storageCopies().settings
+	if now.UnixMilli() < drive.NextMs {
+		return nil
+	}
 	answer, err := self.askStorageCopy(ctx, drive.CopyId, &storageCopyAsk{Ask: storageCopyAskPart})
 	if err != nil {
 		return err
@@ -1110,8 +1213,14 @@ func (self *Sidecar) signStorageLoss(ctx context.Context, drive *storageTakeDriv
 	if answer.TakeOverId == nil || *answer.TakeOverId != drive.Ask.TakeOverId {
 		return self.endStorageDrive(drive)
 	}
-	if !answer.TakeOverOpen || !answer.AllBrought && self.clock.Now().Sub(time.UnixMilli(drive.AtMs)) < self.storageCopies().settings.SignTime {
+	late := settings.SignTime <= now.Sub(time.UnixMilli(drive.AtMs))
+	if !answer.TakeOverOpen || !answer.AllBrought && !late {
 		return nil
+	}
+	if late {
+		if err := self.changeStorageDrive(drive, func(record *storageCopiesRecord) { record.Drive.NextMs = now.Add(settings.PassInterval).UnixMilli() }); err != nil {
+			return err
+		}
 	}
 	evs, state, identity := self.EvsClient(), (*ConfigState)(nil), self.currentIdentity()
 	if evs == nil {
@@ -1124,35 +1233,70 @@ func (self *Sidecar) signStorageLoss(ctx context.Context, drive *storageTakeDriv
 	if err != nil {
 		return err
 	}
-	repos, leftCount := NewStorageRecoverDeviceRepos(evs, nil), 0
+	return self.signStorageRepos(ctx, drive, answer, NewStorageRecoverDeviceRepos(evs, nil), administered)
+}
+
+// Signs, with repos, what answer says came short and waits for no device, and tells the copy's device. The taking over ends here
+// once nothing is left to sign and no device is awaited.
+func (self *Sidecar) signStorageRepos(ctx context.Context, drive *storageTakeDrive, answer *storageCopyAnswer, repos StorageRecoverDeviceRepos, administered []Id) error {
+	leftCount, waits := 0, false
+	signed, failed := []byte{}, []error{}
 	for chunk := range slices.Chunk(answer.LowerRepoIds, len(Id{})) {
 		if len(chunk) != len(Id{}) {
 			return fmt.Errorf("%w: a list of repos", ErrEvsReplyInvalid)
 		}
 		repoId := Id(chunk)
+		if storageRepoIdsHold(answer.HeldRepoIds, repoId) {
+			waits = true
+			continue
+		}
 		if !slices.Contains(administered, repoId) {
 			leftCount += 1
+			signed = append(signed, chunk...)
 			continue
 		}
 		result, err := repos.Reseed(ctx, repoId, &EvsReseedArgs{IncidentId: drive.Ask.TakeOverId.Bytes(), SignReseed: true})
-		if err != nil {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		for _, ref := range result.Refs {
-			if ref.FileError != nil {
-				return ref.FileError
+		if err == nil {
+			for _, ref := range result.Refs {
+				err = errors.Join(err, ref.FileError)
 			}
 		}
+		if err != nil {
+			// one repo's stop keeps no other from being read again
+			failed = append(failed, err)
+			continue
+		}
+		signed = append(signed, chunk...)
 	}
 	if leftCount != 0 {
 		self.log.Warningf("[storage]%d repos end before what a device read, and another member administers them", leftCount)
 	}
+	if len(signed) != 0 {
+		// the store takes signatures only while it takes what the devices bring, so it waits for this
+		ask := &storageCopyAsk{Ask: storageCopyAskSigned, TakeOverId: &drive.Ask.TakeOverId, LowerRepoIds: signed}
+		if _, err := self.askStorageCopy(ctx, drive.CopyId, ask); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if len(failed) != 0 {
+		return errors.Join(failed...)
+	}
+	if waits || !answer.AllBrought {
+		return nil
+	}
 	return self.endStorageDrive(drive)
 }
 
-// Notes that the drive is done, and when.
+// Marks the driven takeover done, with the time. One that the page said is done long ago goes.
 func (self *Sidecar) endStorageDrive(drive *storageTakeDrive) error {
 	return self.changeStorageDrive(drive, func(record *storageCopiesRecord) {
+		if record.Drive.NextMs != 0 {
+			record.Drive = nil
+			return
+		}
 		record.Drive.Stage, record.Drive.DoneMs = storageDriveDone, self.clock.Now().UnixMilli()
 	})
 }
@@ -1165,15 +1309,15 @@ func (self *storageCopiesRecord) fillTakeOver(page *StorageCopies, now time.Time
 	switch take, drive := self.Take, self.Drive; {
 	case drive != nil && drive.Stage == storageDriveWaits:
 		set(StorageTakeOverWaits, drive.CopyId)
-	case drive != nil && (drive.Stage == storageDriveAsked || drive.Stage == storageDriveRemove):
+	case drive != nil && (drive.Stage == storageDriveEnds || drive.Stage == storageDriveAsked || drive.Stage == storageDriveRemove):
 		set(StorageTakeOverRunning, drive.CopyId)
 	case take != nil && take.Stage != storageTakeOpen && take.Stage != storageTakeRefused:
 		set(StorageTakeOverRunning, thisId)
-	case drive != nil:
+	case drive != nil && drive.NextMs == 0:
 		set(StorageTakeOverDone, drive.CopyId)
 	case take != nil && take.Stage == storageTakeOpen && now.Sub(time.UnixMilli(take.OpenedMs)) < storageTakeDoneTime:
 		set(StorageTakeOverDone, thisId)
-	case self.Part != nil:
+	case self.Part != nil && (self.Part.TryCount == 0 || now.Sub(time.UnixMilli(self.Part.AtMs)) < storageTakeDoneTime):
 		set(StorageTakeOverDone, self.Part.HolderId)
 	}
 }

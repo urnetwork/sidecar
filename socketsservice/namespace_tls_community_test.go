@@ -603,6 +603,7 @@ func TestTlsCommunitySettingsRefuseNoTimeoutOrHold(t *testing.T) {
 	for name, mutate := range map[string]func(settings *socketsservice.TlsNamespaceSettings){
 		"no read timeout": func(settings *socketsservice.TlsNamespaceSettings) { settings.LiveNamesReadTimeout = 0 },
 		"no admit hold":   func(settings *socketsservice.TlsNamespaceSettings) { settings.LiveNamesAdmitHold = 0 },
+		"no claims held":  func(settings *socketsservice.TlsNamespaceSettings) { settings.ShareClaimMemoCount = 1 },
 	} {
 		settings := socketsservice.DefaultTlsNamespaceSettings()
 		mutate(settings)

@@ -5,8 +5,10 @@ package sidecar_test
 // A repo's key asked for before gkm has placed the repo.
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -191,8 +193,6 @@ func TestCreateGroupFormedByAnyGoesPastTheNotFoundItsOwnSyncCached(t *testing.T)
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	args := world.createArgs()
 	args.FormedByAny = true
-	// b reads the repo, and gkm serves no ReaderKey of its own for the creation to deliver generation 1 to
-	delete(world.store.readerKeys, world.b.id)
 	a, b := world.flows[world.a], world.flows[world.b]
 	a.groupApi = &gkmUnplacedApi{gkmFakeApi: a.api, refusal: &sidecar.GkmError{Status: http.StatusNotFound}}
 	a.restart()
@@ -208,8 +208,18 @@ func TestCreateGroupFormedByAnyGoesPastTheNotFoundItsOwnSyncCached(t *testing.T)
 		t.Fatalf("another device's creation over the group that stands: %v, %v", key, err)
 	}
 	unplaced.placed.Store(true)
+	// before its delivery came, then with it: the group's own key
+	deliveries := map[string][]byte{}
+	for _, path := range world.store.wrapPaths(key.GroupId(), 1) {
+		deliveries[path] = world.store.pathWraps[path]
+		delete(world.store.pathWraps, path)
+	}
 	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || !errors.Is(err, sidecar.ErrGkmGroupFormed) {
 		t.Fatalf("another device's creation once gkm finds the repo: %v, %v", key, err)
+	}
+	maps.Copy(world.store.pathWraps, deliveries)
+	if taken, err := b.client.CreateGroup(world.ctx, args); err != nil || taken.GroupId() != key.GroupId() || !bytes.Equal(taken.Commitment(), key.Commitment()) {
+		t.Fatalf("another device's creation once its delivery came: %v, %v", taken, err)
 	}
 	if forms := world.store.repoForms[world.repoId]; len(forms) != 1 {
 		t.Errorf("%d forms", len(forms))

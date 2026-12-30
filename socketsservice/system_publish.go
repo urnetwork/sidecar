@@ -52,7 +52,7 @@ func socketSystemPublishListen(view SocketGateView, request *SocketGateRequest, 
 // publish, where the caller's own smtp/25/mx listen stands in. stored is the entry with §9.5's defaults applied.
 func socketEntryListen(view SocketGateView, request *SocketGateRequest, name *socketParsedName, stored *sidecar.SocketRegistration, now time.Time) *SocketGateVerdict {
 	if socketProgramShareReserved(name) {
-		return socketProgramShareListen(view, request, stored.AppMode, now)
+		return socketProgramShareListen(view, request, stored, now)
 	}
 	if socketAssistantReserved(name) {
 		return socketAssistantListen(view, request, stored.AppMode, now)

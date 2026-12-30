@@ -465,6 +465,15 @@ func checkEvsEntryVersionOf(entryBytes []byte, push *protocol.EvsPush, format2 b
 		if len(entry.GetSealedFields()) != 0 || len(entry.GetChain()) != 0 {
 			return false, fmt.Errorf("%w: a directory with sealed fields or a chain", ErrEvsPushInvalid)
 		}
+		for _, row := range entry.GetNames().GetNames() {
+			epoch := max(1, push.GetPathEpoch())
+			if row.GetEpoch() != 0 {
+				epoch = row.GetEpoch()
+			}
+			if _, err := EvsRowGeneration(row, epoch, push.GetGeneration()); err != nil {
+				return false, fmt.Errorf("%w: %w", ErrEvsPushInvalid, err)
+			}
+		}
 		return 0 < len(entry.GetNames().GetNames()), nil
 	default:
 		return false, fmt.Errorf("%w: entry kind %d", ErrEvsPushInvalid, entry.GetKind())

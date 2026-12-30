@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !sidecar_http && !ios_extension
 
 // Gateway replay of a provider's private Responses item (§30.7, QD-1743).
 // Bind the ordinary encrypted envelope to this grant and provider with a

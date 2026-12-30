@@ -755,6 +755,19 @@ func (self *ConfigHead) withFileOf(path string, other *ConfigHead) (*ConfigHead,
 	return newConfigHead(files, self)
 }
 
+// The head with other's folds and bridge ledger in place of its own.
+func (self *ConfigHead) withFoldOf(other *ConfigHead) (*ConfigHead, error) {
+	folded := func(path string) bool { return strings.HasPrefix(path, configHeadFoldPrefix) || bridgeLedgerPath(path) }
+	files := maps.Clone(self.files)
+	maps.DeleteFunc(files, func(path string, _ *configHeadFile) bool { return folded(path) })
+	for path, file := range other.files {
+		if folded(path) {
+			files[path] = file
+		}
+	}
+	return newConfigHead(files, other)
+}
+
 // A record that rides a head alone, a Signed ServiceSettings, VersioningRules or BridgeBlock: its Signed and body,
 // parsed as the one type its path holds. Nil and no error for a path the head does not hold.
 func (self *ConfigHead) signedRecord(path string, signedType bridge.SignedType) (*bridge.Signed, proto.Message, error) {
@@ -992,6 +1005,33 @@ func (self configHeadVerification) record(i int) ConfigFoldRecord {
 	return self.Folded[i]
 }
 
+// Whether head holds as records in (after, through] exactly the count entries of the log that record answers.
+func configCheckFold(head *ConfigHead, after, through uint64, count int, record func(i int) ConfigFoldRecord) error {
+	// A later file error still takes precedence over the record count,
+	// and the count over a difference in any one record.
+	held := 0
+	var mismatch error
+	err := head.eachFoldIn(after, through, func(fold *protocol.ConfigFold) {
+		for _, got := range fold.GetRecords() {
+			if mismatch == nil && held < count {
+				want := record(held)
+				if !bytes.Equal(got.GetId(), want.Id) || got.GetN() != want.N || got.GetTimeMs() != want.TimeMs ||
+					got.GetKind() != want.Kind || !bytes.Equal(got.GetBody(), want.Body) {
+					mismatch = fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, got.GetN(), want.N)
+				}
+			}
+			held++
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if held != count {
+		return fmt.Errorf("%w: the head holds %d records in (%d, %d], the log %d", ErrConfigHeadMismatch, held, after, through, count)
+	}
+	return mismatch
+}
+
 // Checks head against one base (§7.9's BASE row), for a full reader's ConfigRowsSource.CheckHead: the head's genesis is
 // the log's; it holds as records exactly check.Folded, each by id with its carrying position, and none past the base's
 // folded_through; its ServiceSettings, if any, was signed by an Owner's or Admin's standing device, and its
@@ -1026,30 +1066,8 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 		if check.Previous.base != nil {
 			previousFoldedThrough = check.Previous.base.header.GetFoldedThrough()
 		}
-		// A later file error still takes precedence over the record count,
-		// and the count over a difference in any one record.
-		count := 0
-		var mismatch error
-		err := head.eachFoldIn(previousFoldedThrough, foldedThrough, func(fold *protocol.ConfigFold) {
-			for _, record := range fold.GetRecords() {
-				if mismatch == nil && count < check.recordCount() {
-					want := check.record(count)
-					if !bytes.Equal(record.GetId(), want.Id) || record.GetN() != want.N || record.GetTimeMs() != want.TimeMs ||
-						record.GetKind() != want.Kind || !bytes.Equal(record.GetBody(), want.Body) {
-						mismatch = fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, record.GetN(), want.N)
-					}
-				}
-				count++
-			}
-		})
-		if err != nil {
+		if err := configCheckFold(head, previousFoldedThrough, foldedThrough, check.recordCount(), check.record); err != nil {
 			return nil, err
-		}
-		if count != check.recordCount() {
-			return nil, fmt.Errorf("%w: the head holds %d records in (%d, %d], the log %d", ErrConfigHeadMismatch, count, previousFoldedThrough, foldedThrough, check.recordCount())
-		}
-		if mismatch != nil {
-			return nil, mismatch
 		}
 	}
 

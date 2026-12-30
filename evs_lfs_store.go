@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
 // The git-lfs store (§11.11's store row; R-EVS-20, D-EVS-41, I-EVS-10, FS-73; EVS2-M10-24): one per repo, the shared
 // file-mode ref ur/lfs, each object at <oid[0:2]>/<oid[2:4]>/<oid>, its names sealed and tokenized as any path's. The

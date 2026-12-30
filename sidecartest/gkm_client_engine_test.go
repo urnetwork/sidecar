@@ -280,8 +280,18 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := &protocol.GkmWrapBatch{Deliveries: [][]byte{deliveryBytes}}
-	// any holder but a read_only one delivers (§8.12; owner decisions 113, 128), so an upload goes under r, which gkm
-	// refuses a read_only device
+	// the reader's r scope reaches the route, and gkm judges what it carries by the signature: this one is nobody's
+	unsigned := proto.CloneOf(signedDelivery)
+	unsigned.Signature[0] ^= 1
+	unsignedBytes, err := proto.Marshal(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), &protocol.GkmWrapBatch{Deliveries: [][]byte{unsignedBytes}})
+	if err != nil || len(refused.GetResults()) != 1 || refused.GetResults()[0].GetStatus() != http.StatusForbidden {
+		t.Errorf("a delivery whose signature doesn't hold: %v %v", refused, err)
+	}
+	// any holder but a read_only one delivers (§8.12; owner decisions 113, 128)
 	state.setReadOnly(reader.sidecarId, true)
 	if _, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
 		t.Errorf("a read_only device's upload: %v", err)

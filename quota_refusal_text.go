@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,7 +84,8 @@ type quotaTextRow struct {
 	credit bool
 }
 
-var quotaTextRows = func() map[string]quotaTextRow {
+// Made on first use, not at init, which has a budget in the phones' network extension. Read-only once returned.
+var quotaTextRows = sync.OnceValue(func() map[string]quotaTextRow {
 	wait := func(fact QuotaSentence, bytes bool) quotaTextRow {
 		return quotaTextRow{fact: fact, help: quotaHelpWait, offer: quotaHelpWaitPlan, bytes: bytes}
 	}
@@ -137,7 +139,7 @@ var quotaTextRows = func() map[string]quotaTextRow {
 		QuotaTextMailOutside:             {fact: quotaFactMailOutside, help: quotaHelpLater},
 	}
 	return rows
-}()
+})
 
 // No limit's key but a text's: internet mail that a new network can't send yet, whose refusal has UntilMs alone. No
 // server sends it.
@@ -168,7 +170,7 @@ func QuotaRefusalTextOf(refusal *QuotaRefusal, now time.Time) *QuotaRefusalText 
 	if refusal == nil {
 		refusal = &QuotaRefusal{}
 	}
-	row, ok := quotaTextRows[refusal.LimitKey]
+	row, ok := quotaTextRows()[refusal.LimitKey]
 	if !ok {
 		row = quotaTextRow{fact: quotaFactOther, help: quotaHelpLater}
 		if refusal.RetryAfterMs != 0 {
@@ -220,7 +222,12 @@ func (self *QuotaRefusalText) English(location *time.Location) string {
 
 // The refusal in English for a person at a terminal, whose clock on the wall says when the limit ends.
 func (self *SidecarApiError) quotaWords() string {
-	return QuotaRefusalTextOf(self.QuotaRefusal, RealClock{}.Now()).English(time.Local)
+	now := self.toldAt
+	if now.IsZero() {
+		// an error that no answer's read dated
+		now = RealClock{}.Now()
+	}
+	return QuotaRefusalTextOf(self.QuotaRefusal, now).English(time.Local)
 }
 
 // 2,000 for 2000.
@@ -248,7 +255,7 @@ func quotaByteWords(count int64) string {
 // Every sentence of the mapping, once each: what the apps' texts are held to.
 func QuotaSentences() []QuotaSentence {
 	sentences := []QuotaSentence{quotaHelpWait, quotaHelpLater, quotaHelpNew, quotaHelpNewMail, quotaFactOther}
-	for _, row := range quotaTextRows {
+	for _, row := range quotaTextRows() {
 		sentences = append(sentences, row.fact, row.help, row.offer)
 	}
 	slices.SortFunc(sentences, func(a QuotaSentence, b QuotaSentence) int { return strings.Compare(a.Key, b.Key) })

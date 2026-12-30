@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -502,14 +503,18 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 	return wire.EffectRef, nil
 }
 
-var _ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+var (
+	_ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+	_ SidecarEndedEffect    = (*mailRemoteBurnerEffect)(nil)
+)
 
-// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned. One made ahead never answers
-// for another, as in mailConfigCreateBurnerEffect.Stands.
+// See mailConfigCreateBurnerEffect.Ended.
+func (self *mailRemoteBurnerEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	return self.spare
+}
+
+// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned.
 func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
-	if self.spare {
-		return false, nil
-	}
 	_, err := self.call.recordedBurner(ctx, effectRef, self.site)
 	if errors.Is(err, ErrMailConfigBurned) || errors.Is(err, ErrMailConfigNotMade) {
 		return false, nil

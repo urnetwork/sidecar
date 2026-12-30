@@ -242,7 +242,7 @@ func TestComputeSalesNetworkNotMadeYet(t *testing.T) {
 	}}
 	openToAll := &state{label: "a gate open for all", answers: true, open: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
 		aclGate.markLocal(newNetworkId)
-		// a gate with no list admits by its percent alone (DESIGN.md 19.11), and nobody has loaded a standing for the network
+		// every network's bucket is under 100 percent, and a gate that lists none opens to none
 		if err := sales.gates.Set("sidecar:\n  compute: {enabled: true, percent: 100}\n"); err != nil {
 			t.Fatal(err)
 		}

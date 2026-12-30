@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,12 +38,14 @@ var Fs88M6 = Register("FS-88", "", []Tier{TierT2}, Fs88TaintAndPrivacy)
 // The canaries a run's private inputs carry, none of which may reach the directory.
 var fs88Canaries = []string{"CANARY-PROMPT-1d9e", "CANARY-TOOL-INPUT-77a0", "CANARY-TOOL-OUTPUT-3b21", "CANARY-PATH-c4f8", "CANARY-DIFF-905e", "CANARY-PRIVATE-REPO-6e2d"}
 
-// A canary in a run's title, its first line: in sealed entries only, never in the clear at evs.
+// A canary in a run's title, its first line: in sealed entries and in the card's content, which only a member's device
+// opens, never in a path or in the clear in an entry at evs. What evs holds of the card itself is §22.7's directory privacy
+// row's (sidecartest/privacy_directory_test.go).
 const fs88TitleCanary = "CANARY-TITLE-a47c"
 
-// Whether the title canary shows in the clear in any stored entry at evs, in the plaintext of the announce entries a
+// Whether the title canary shows in the clear in any stored entry or in a file's path, in the plaintext of the announce entries a
 // reader opens, and in the cards it opens. The fake's cards ref keeps plaintext, the binding's seal being
-// RECORD-M10-02's, so nothing here judges a card's bytes at evs.
+// RECORD-M10-02's, so nothing here judges a card's bytes at evs, only its path.
 func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool, carded bool, err error) {
 	streams := self.streams.For(self.admin.sidecarId)
 	heads, err := streams.Streams(ctx, self.directoryId)
@@ -76,6 +79,7 @@ func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool,
 		return false, false, false, err
 	}
 	for _, file := range self.admin.client.Cards() {
+		clear = clear || strings.Contains(file.Path, fs88TitleCanary)
 		carded = carded || bytes.Contains(file.Content, []byte(fs88TitleCanary))
 	}
 	return clear, opened, carded, nil

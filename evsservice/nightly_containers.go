@@ -11,6 +11,9 @@
 //	         each parcel a pack already holds, its entries first, so a run killed between a pack's entries and its
 //	         deletes is finished here on a repo no push brings back to evacuation
 //
+// A container that came in raw (sidecar.BlobsRawUntil) is never judged: the entry that names it may be what the other
+// store's disk didn't give.
+//
 // The horizon bound on an unnamed container: a run writes a container after it took its minutes, each over
 // MinuteAge (25 h) old by the run's clock, so every batch it read records from names a minute that began at least
 // MinuteAge before the container's LastModified, less the clocks' 100 ms. Once the horizon passes that minute those
@@ -165,8 +168,16 @@ func (self *NightlyPass) deleteUnnamed(ctx context.Context, cluster sidecar.Blob
 		self.log.Errorf("[evs] alarm nightly_pidx_key: repo %s: a pidx/ key names no container: no container is deleted", sidecar.EvsKeyId(repoId))
 		return nil
 	}
+	rawUntil, err := sidecar.BlobsRawUntil(ctx, self.host.Blobs)
+	if err != nil {
+		return err
+	}
 	now := self.clock.Now()
 	due := func(object *sidecar.BlobInfo) bool {
+		if !object.LastModified.After(rawUntil) {
+			// it came in raw: its entry may have been left out
+			return false
+		}
 		if object.LastModified.Add(self.settings.UnnamedContainerAge).After(now) {
 			return false
 		}

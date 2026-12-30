@@ -117,6 +117,9 @@ const (
 	HarnessSaveConnection HarnessSave = "connection"
 	// A readable copy of everything the person has (takeout_page.go).
 	HarnessSaveTakeout HarnessSave = "takeout"
+	// What goes to URnetwork's support without a question to the person: the messages and logs of their agents, or automatic
+	// failure reports, turned on (support_sources_person.go, support_sources_auto.go). Turning one off takes no presence.
+	HarnessSaveSupport HarnessSave = "support"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
 	// ask takes no presence.
 	HarnessSaveApprovals HarnessSave = "approvals"

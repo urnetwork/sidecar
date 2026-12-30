@@ -226,12 +226,13 @@ messages:
       ends: 1796601600000
   - name: burner-spare
     type: MailBurner
-    hex: "0a10019a5b1000007000800000000000000c10012080e89ef19a342a20eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5a10019a5b1000007000800000000000000a"
+    hex: "0a10019a5b1000007000800000000000000c10012080e89ef19a342a20eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee320e612d736974652d746f2d636f6d655a10019a5b1000007000800000000000000a"
     text: |
       mailbox: "\x01\x9a\x5b\x10\x00\x00\x70\x00\x80\x00\x00\x00\x00\x00\x00\x0c"
       state: MAIL_BURNER_LIVE
       created: 1793923200000
       effect_key: "\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee"
+      name: "a-site-to-come"
       spare: "\x01\x9a\x5b\x10\x00\x00\x70\x00\x80\x00\x00\x00\x00\x00\x00\x0a"
   - name: burned-labels
     type: MailBurned
@@ -552,6 +553,20 @@ messages:
         outcome: MAIL_OUTCOME_DEFERRED
         retry_after_ms: 60000
         update_time_ms: 1793923200001
+      }
+  - name: outcome-record-limit
+    type: MailOutcomeRecord
+    hex: "0a3a0a0f6f7574736964652e6578616d706c65280338e0d4034081e89ef19a3452126d61696c5f73656e64735f7065725f64617958c80160c8016801"
+    text: |
+      outcomes {
+        domain: "outside.example"
+        outcome: MAIL_OUTCOME_DEFERRED
+        retry_after_ms: 60000
+        update_time_ms: 1793923200001
+        limit_key: "mail_sends_per_day"
+        limit: 200
+        used: 200
+        upgrade: true
       }
   - name: outcome-record-send-id
     type: MailOutcomeRecord

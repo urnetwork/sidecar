@@ -170,13 +170,15 @@ func TestUrWebSearchDisclosureWithoutTerminal(t *testing.T) {
 
 // A search of a network that hasn't accepted the terms published now shows them on /dev/tty, and goes only once the
 // person said yes, by the Confirm method with the version shown; the results alone are on stdout. A no, and no terminal,
-// accept nothing and search nothing more, and without a terminal the refusal says who accepts the terms where.
+// accept nothing and search nothing more, and without a terminal, or for a person who may not accept them, the refusal says who
+// accepts the terms where.
 func TestUrWebSearchAsksForTheTermsOnTty(t *testing.T) {
 	underHarness := urComputeUnderHarness
 	urComputeUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
 	t.Cleanup(func() { urComputeUnderHarness = underHarness })
 	for label, test := range map[string]struct {
 		lines    []string
+		member   bool
 		accepts  bool
 		searches int
 		says     string
@@ -184,10 +186,11 @@ func TestUrWebSearchAsksForTheTermsOnTty(t *testing.T) {
 		"yes":         {lines: []string{"yes"}, accepts: true, searches: 2},
 		"no":          {lines: []string{"no"}, searches: 1, says: "not accepted: nothing was recorded"},
 		"no terminal": {searches: 1, says: "terms_required: this network hasn't accepted version 3"},
+		"a member":    {lines: []string{"yes"}, member: true, searches: 1, says: "terms_required: this network hasn't accepted version 3"},
 	} {
 		web := newTestUrWebSearchStand(t, "[1] One — https://one.search.example/a\n")
 		web.disclosures.acknowledged = map[string]uint32{"search:parallel": 1}
-		web.terms = newTestUrComputeTermsStand(true)
+		web.terms = newTestUrComputeTermsStand(!test.member)
 		cli, stdout, stderr := testUrWebSearchCli(t, web)
 		tty := &testTty{lines: test.lines}
 		cli.openTty = func() (urTty, error) {
@@ -202,7 +205,7 @@ func TestUrWebSearchAsksForTheTermsOnTty(t *testing.T) {
 		if (code == urExitOk) != test.accepts || (0 <= accept) != test.accepts || test.accepts && !confirmed[accept] {
 			t.Fatalf("%s: exit %d, the terms' calls %v %v: %s", label, code, calls, confirmed, stderr.String())
 		}
-		if test.lines != nil && !strings.Contains(tty.written.String(), "Searches run under Parallel's terms.") {
+		if test.lines != nil && !test.member && !strings.Contains(tty.written.String(), "Searches run under Parallel's terms.") {
 			t.Errorf("%s: the terminal was shown %q", label, tty.written.String())
 		}
 		if searches, _ := web.recorded(); len(searches) != test.searches {

@@ -86,7 +86,7 @@ type harnessGuestAnswers struct {
 	lock sync.Mutex
 }
 
-// Registers the answers to teammates as a component of every Sidecar.
+// Gives every Sidecar the keeper of what its sessions answered teammates.
 func init() {
 	registerComputeComponent(harnessGuestAnswersName, newSidecarGuestAnswers, nil)
 }
@@ -144,7 +144,7 @@ func (self *harnessGuestAnswers) readWithLock(store SidecarStore, name string) (
 	return task, nil
 }
 
-// Writes the task to its file.
+// Writes a teammate's task to this device's sealed store, under its grant.
 func (self *harnessGuestAnswers) writeWithLock(store SidecarStore, task *harnessGuestTask) error {
 	content, err := json.Marshal(task)
 	if err != nil {
@@ -309,7 +309,7 @@ func harnessShownText(text string) string {
 	return strings.Join(shown, "\n")
 }
 
-// The time by the component's clock.
+// The time by the keeper's clock.
 func (self *harnessGuestAnswers) now() time.Time {
 	return self.clock.Now()
 }

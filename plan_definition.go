@@ -158,6 +158,11 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	return &clone
 }
 
+// Whether other is the same definition. A newer policy that changed something else holds it word for word.
+func (self *PlanDefinition) equal(other *PlanDefinition) bool {
+	return self != nil && other != nil && reflect.DeepEqual(self, other)
+}
+
 // Whether a request URL has one of the plan's signed origins. The caller checks each outbound request
 // and uses a transport that refuses redirects carrying credentials.
 func (self *PlanDefinition) AllowsUrl(target string) bool {

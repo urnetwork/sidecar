@@ -128,6 +128,10 @@ type SidecarApiError struct {
 	// alike, read whole only where its limit_key is a well formed key and each field its type (api_limits.go).
 	// Nil for any other refusal. It holds numbers and a key, nothing of the server's text.
 	QuotaRefusal *QuotaRefusal
+	// remove-client's refusal storage_taken: the device that went on with the network's storage before. Nil for any other.
+	SuccessorId *Id
+	// When the answer was read, on the api's clock: a refusal's words say its times from then.
+	toldAt time.Time
 }
 
 // The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
@@ -751,6 +755,7 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: response.StatusCode,
+		toldAt: now(),
 	}
 	errorBody := &sidecarApiErrorBody{}
 	if json.Unmarshal(body, errorBody) == nil {
@@ -811,6 +816,8 @@ type sidecarApiResultError struct {
 	LimitKey string `json:"limit_key"`
 	Limit    int64  `json:"limit"`
 	Used     int64  `json:"used"`
+	// remove-client's, with storage_taken
+	SuccessorId *Id `json:"successor_id"`
 }
 
 // The refusal a 200's error object makes, with its code, or auth-client's limit as one.
@@ -828,6 +835,9 @@ func (self *sidecarApiResultError) apiError(route string) *SidecarApiError {
 		Route:  route,
 		Status: http.StatusOK,
 		Code:   code,
+	}
+	if self.SuccessorId != nil && *self.SuccessorId != (Id{}) {
+		apiErr.SuccessorId = self.SuccessorId
 	}
 	if isSidecarApiCode(self.LimitKey) {
 		apiErr.QuotaRefusal = &QuotaRefusal{LimitKey: self.LimitKey, Limit: self.Limit, Used: self.Used, Upgrade: self.UpgradeRequired}

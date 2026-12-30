@@ -455,7 +455,7 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	if identities.region != state.region {
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
-	// first, since every name in another account is another one too
+	// first of the two: another account's profile and role are never this stack's either
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
 		return nil, cloudOtherAccount()
 	}

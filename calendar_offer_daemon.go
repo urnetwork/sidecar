@@ -22,13 +22,13 @@ const (
 	DaemonMethodCalendarProposedAnswer  = "calendar.proposed.answer"
 )
 
-// What the list of proposed events takes: the network, "" for the only one, and the run, "" for every one.
+// Which network's proposed events are asked for, and of which session, or all.
 type DaemonCalendarProposedParams struct {
 	Network string `json:"network,omitempty"`
 	Run     string `json:"run,omitempty"`
 }
 
-// One answer of the person to a proposed event.
+// The person's answer to one proposed event.
 type DaemonCalendarProposedAnswerParams struct {
 	Network string `json:"network,omitempty"`
 	Uid     string `json:"uid"`
@@ -44,12 +44,12 @@ type DaemonCalendarProposed struct {
 	Ics   []byte            `json:"ics"`
 }
 
-// The proposed events of the list.
+// The proposed events that the daemon answers with.
 type DaemonCalendarProposedReply struct {
 	Events []*DaemonCalendarProposed `json:"events"`
 }
 
-// The person's answers so far, by the event's uid.
+// The person's answers to proposed events, by the event's UID.
 type DaemonCalendarProposedAnswersReply struct {
 	Answers map[string]*CalendarOfferAnswer `json:"answers"`
 }
@@ -81,7 +81,7 @@ func DaemonCalendarProposedMethods(taint func(ctx context.Context, call *DaemonC
 				}
 				reply := &DaemonCalendarProposedReply{Events: []*DaemonCalendarProposed{}}
 				for _, offer := range offers {
-					content, err := offer.Ics(call.Sidecar.clock.Now())
+					content, err := offer.Ics(clockOrReal(call.Sidecar.clock).Now())
 					if err != nil {
 						continue
 					}
