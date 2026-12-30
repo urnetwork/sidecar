@@ -50,6 +50,9 @@ type EvsSettings struct {
 	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
 	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
+	// How many times a read is asked for again whose answer another device's store began and did not end, as where that
+	// device restarted: 1, since each such end may have taken the link's whole silence, 45 s.
+	HolderReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
@@ -649,6 +652,7 @@ func DefaultEvsSettings() *EvsSettings {
 	settings := &EvsSettings{
 		RequestTimeout:           55 * time.Second,
 		ReadRetryCount:           3,
+		HolderReadRetryCount:     1,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
 		ReadResumeByteCount:      64 * 1024,
