@@ -7,9 +7,9 @@ import (
 	"errors"
 )
 
-// A page has no compute client, which asks for the month's return
-// (compute_client.go), so it leaves a lost enclave's month to the member's
-// native devices.
+// A page ends with its tab and passes over no enclaves
+// (daemon_enclave_keeper.go), so it leaves a lost enclave's month to the
+// member's native devices.
 func (self *Sidecar) lostEnclaveMonths() func(context.Context, EnclaveLifecycleTarget) error {
 	return nil
 }
