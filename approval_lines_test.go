@@ -839,6 +839,9 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionDeliveryReview, nil), want: []string{ApprovalNoteDoesSendReviewed}},
 		{action: kind(SidecarActionComputeBudgetRaise, nil), want: []string{ApprovalNoteDoesRaiseBudget}},
 		{action: kind(SidecarActionCalendarWrite, nil), want: []string{ApprovalNoteDoesWriteEvents}},
+		{action: kind(SidecarActionCalendarWrite, func(action *protocol.CanonicalAction) {
+			action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisAlways, Rules: []uint32{uint32(SafetyRuleReachesPeople), uint32(SafetyRuleFirstInSession)}}
+		}), want: []string{ApprovalNoteDoesWriteEvents, ApprovalNoteDoesCalendarSession}},
 		{action: kind(SidecarActionEgressChange, func(action *protocol.CanonicalAction) {
 			action.EgressMode, action.TookTainted = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO), true
 		}), want: []string{ApprovalNoteDoesInternetOpen, ApprovalNoteDoesInternetAfter}},

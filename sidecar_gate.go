@@ -282,6 +282,10 @@ func (self *Sidecar) tellAuthorized(kind SidecarActionKind, err error) {
 	switch {
 	case err == nil:
 	case errors.As(err, &pending):
+		if pending.Shared {
+			// announced as it was filed
+			return
+		}
 		approvalId := pending.ApprovalId
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &approvalId})
 	default:

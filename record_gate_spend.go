@@ -131,6 +131,10 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		if err != nil {
 			return nil, err
 		}
+		if err := self.inbox.sessionYesStands(action, stored); errors.Is(err, ErrApprovalSessionYes) {
+			// its yes holds for the session, so the action is asked for as any other of a tainted run
+			return nil, err
+		}
 		filed, filedStored := approvalFiledAction(action, stored, template)
 		request, err := self.router.findOrFile(ctx, filed, filedStored, true, nil)
 		if err != nil {

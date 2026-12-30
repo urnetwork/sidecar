@@ -138,12 +138,12 @@ func (self *harnessParkedCall) askedWithLock() []Id {
 	return threadApprovalIds(append([]Id{}, self.approvalIds...), []Id{self.view.ApprovalId})
 }
 
-// Whether a call of the agent still waits on the request.
+// Whether a call of the agent that asked for the request still waits on it, and not one that waits on another's.
 func (self *harnessParkedCalls) waitsOn(agentId, approvalId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, entry := range self.agents[agentId] {
-		if entry.view.ApprovalId == approvalId && (entry.view.Outcome == "" || entry.view.Outcome == HarnessParkedChanged) {
+		if entry.view.ApprovalId == approvalId && !entry.shared && (entry.view.Outcome == "" || entry.view.Outcome == HarnessParkedChanged) {
 			return true
 		}
 	}

@@ -107,6 +107,9 @@ type CalendarToolsArgs struct {
 	// The calendar component, kind 25's effect and the person's pending answers (calendar_component.go); nil, or one
 	// that answers an error, leaves every outward write refused at its effect, nothing written.
 	Component func() (*CalendarComponent, error)
+	// Where the person's yes to a session's first change is looked for, on a service that asks for one
+	// (calendar_session_yes.go). Nil, or an error, has every change there ask for itself.
+	SessionYeses func() (*CalendarSessionYeses, error)
 }
 
 // See the file header.
@@ -121,6 +124,8 @@ type CalendarTools struct {
 	safety    *SafetySettings
 	clock     Clock
 	component func() (*CalendarComponent, error)
+	// CalendarToolsArgs.SessionYeses
+	sessionYeses func() (*CalendarSessionYeses, error)
 
 	stateLock sync.Mutex
 	// each agent's W writes within AgentWriteWindow, oldest first, one per event written
@@ -151,6 +156,7 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 		safety:        args.Safety,
 		clock:         clockOrReal(args.Clock),
 		component:     args.Component,
+		sessionYeses:  args.SessionYeses,
 		agentIdWrites: map[Id][]time.Time{},
 	}, nil
 }
@@ -162,8 +168,10 @@ type CalendarToolEnv struct {
 	readback  *harnessReadback
 	// A typed reader named the calendar, outside this run's general taint.
 	readerValues func(...string) bool
-	AgentId      Id
-	RunId        Id
+	// Whether the run reads tainted by now, for a call that waited; nil where Tainted stands.
+	taintedNow func() bool
+	AgentId    Id
+	RunId      Id
 	// The tool call's id, which keys an addition's UIDs (CalendarWriteKey).
 	ToolCallId string
 	// Whether the run reads tainted now: a Harness run's own; for MCP, every session (Q-CONN-14).
@@ -377,6 +385,17 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 		Safety:    safety,
 		Clock:     sidecar.clock,
 		Component: sidecar.CalendarComponent,
+		SessionYeses: func() (*CalendarSessionYeses, error) {
+			gate, err := sidecar.ApprovalGate()
+			if err != nil {
+				return nil, err
+			}
+			runs, err := sidecar.Runs()
+			if err != nil {
+				return nil, err
+			}
+			return &CalendarSessionYeses{Inbox: gate.Inbox(), Runs: runs}, nil
+		},
 		MailReads: &calendarSidecarMailReads{sidecar: sidecar},
 	})
 }
@@ -575,7 +594,7 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 		AgentId:    call.AgentId(),
 		RunId:      run.Id(),
 		ToolCallId: call.ToolCallId(),
-		Tainted:    run.Tainted(), readerValues: run.readerValues,
+		Tainted:    run.Tainted(), readerValues: run.readerValues, taintedNow: run.Tainted,
 		Taint: func(ctx context.Context) error {
 			return run.Taint(ctx, RunTaintUntrustedData)
 		},

@@ -45,6 +45,8 @@ type harnessParkedRecord struct {
 	Expires  time.Time `json:"expires"`
 	// The call waits for its request alone, so that it can be made again from its message.
 	Again bool `json:"again,omitempty"`
+	// The request is another action's of the session.
+	Shared bool `json:"shared,omitempty"`
 	// Set where the call ended with no message to its agent.
 	Outcome HarnessParkedOutcome `json:"outcome,omitempty"`
 }
@@ -105,7 +107,7 @@ func (self *harnessParkedCalls) keep(entry *harnessParkedCall, view HarnessParke
 	}
 	record := &harnessParkedRecord{Run: view.RunId, Agent: view.AgentId, Parked: view.Id, Call: view.CallId, Tool: view.ToolName,
 		Tier: entry.tier, Row: view.Row, Approval: view.ApprovalId, Later: view.Later, ParkedAt: view.ParkedAt, Expires: view.Expires,
-		Again: again}
+		Again: again, Shared: entry.shared}
 	if view.Outcome != HarnessParkedChanged {
 		record.Outcome = view.Outcome
 	}
@@ -228,7 +230,7 @@ func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgen
 	keyNodes map[string]*HarnessJournalNode) *harnessParkedCall {
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	askedAt, _ := node.Entry.ParentId()
-	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true, askedAt: askedAt, kept: true,
+	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true, askedAt: askedAt, kept: true, shared: record.Shared,
 		toolCall: &HarnessPiToolCall{Id: record.Call, Name: record.Tool},
 		view: HarnessParkedCall{Later: record.Later, Id: record.Parked, RunId: record.Run, AgentId: record.Agent, CallId: record.Call,
 			ToolName: record.Tool, Row: record.Row, ApprovalId: record.Approval, WaitingOn: "you", ParkedAt: record.ParkedAt, Expires: record.Expires}}
@@ -253,7 +255,7 @@ func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgen
 	}
 	entry.tool, entry.spec, entry.toolCall.Arguments = tool, spec, args
 	entry.calendar = captureCalendarParkedSource(agent, tool)
-	if approvals, says := self.harness.approvals.(harnessApprovalActions); says {
+	if approvals, says := self.harness.approvals.(harnessApprovalActions); says && !record.Shared {
 		// without it a sealed part is made afresh, and the person asked again
 		entry.action, _ = approvals.Action(record.Approval)
 		// one that was withdrawn has the call made again (git_host_tool.go)

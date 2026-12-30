@@ -435,6 +435,9 @@ func TestServiceDefinitionOwnStrictUntilNoRotation(t *testing.T) {
 		"limited_use": func(members map[string]any) {
 			members["model_rule"] = "limited_use"
 		},
+		"a confirm": func(members map[string]any) {
+			members["confirm"] = "session"
+		},
 		"a gate": func(members map[string]any) {
 			members["gate"] = "G-CONN-custom"
 		},

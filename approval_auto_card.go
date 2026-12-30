@@ -37,7 +37,8 @@ const (
 	safetyRenderReasonNotAcknowledged = 9
 )
 
-// Rule numbers follow SafetyRule in safety_rules.go. Rule 19 belongs to the verdict alone (QD-2140).
+// Rule numbers follow SafetyRule in safety_rules.go. Rule 19 belongs to the verdict alone (QD-2140), and rule 20 to an
+// action alone, whose card says it by its own sentence too (ApprovalNoteDoesCalendarSession).
 var safetyRuleWords = map[uint32]string{
 	1:  "it reaches another member's agent, enclave or inbox",
 	2:  "it reaches other people: an event with attendees, or a send",
@@ -58,6 +59,7 @@ var safetyRuleWords = map[uint32]string{
 	17: "it sends a run or a steer to a connected harness",
 	18: "your agent writes to support while Not private is off, for you or for your team",
 	19: "the action's target may have been copied from untrusted text",
+	20: "it is the first change an agent makes to this calendar account in this session",
 }
 
 // One rule in words, or its number where this build has none.
@@ -140,6 +142,10 @@ func SafetyAskCardOf(request *StoredApprovalRequest, reason uint32, runningDevic
 	card := &SafetyAskCard{Text: SafetyAskCardText, Notes: []*ApprovalNote{approvalNoteSaying(ApprovalNoteCheckAsks, SafetyAskCardText)}}
 	for _, rule := range auto.GetRules() {
 		card.Rules = append(card.Rules, SafetyRuleWords(rule))
+		if rule == approvalComputeAutoRuleFirstInSession {
+			// the page says what a yes to it does (approvalMeaningNotes), and says it once
+			continue
+		}
 		card.Notes = append(card.Notes, safetyCheckNote(safetyRuleNotes, rule, SafetyRuleWords(rule)))
 	}
 	if runningDevice {

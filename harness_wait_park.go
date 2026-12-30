@@ -113,6 +113,8 @@ type harnessParkedError struct {
 	NotAfter time.Time
 	// what was known of acts that may have been done, as the request was made (harnessOpenActs.judgedVersion)
 	actVersion uint64
+	// the approval is another action's of the session (ApprovalPendingError.Shared)
+	shared bool
 }
 
 // Names the approval it waits on.
@@ -284,12 +286,15 @@ type harnessParkedCall struct {
 	// withdrawn has the call made again, and the list says whether it runs (git_host_tool.go).
 	repositoryUse bool
 	withdrawn     bool
-	view          HarnessParkedCall
-	agent         *harnessAgent
-	spec          *HarnessToolSpec
-	tool          HarnessTool
-	toolCall      *HarnessPiToolCall
-	human         *harnessHumanPrompt
+	// It waits on the request of another action of its session, for a yes that this one needs too (ApprovalPendingError.Shared):
+	// that one withdrawn, it is made again and asks for itself.
+	shared   bool
+	view     HarnessParkedCall
+	agent    *harnessAgent
+	spec     *HarnessToolSpec
+	tool     HarnessTool
+	toolCall *HarnessPiToolCall
+	human    *harnessHumanPrompt
 	// the action its approval was asked for, nil without one
 	action *StoredCanonicalAction
 	// what the yes to that action rests on, as its card was made
@@ -454,6 +459,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		background:    call.job != nil && call.job.background,
 		work:          call.forWork(),
 		repositoryUse: parked.Kind == SidecarActionGitRepositoryUse,
+		shared:        parked.shared,
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn, Need: need, NeedOf: needOf,
@@ -596,14 +602,18 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 			if status.State == ApprovalStatusCancelled && self.droppedElsewhere(entry) {
 				return
 			}
-			if status.State == ApprovalStatusCancelled && entry.repositoryUse {
+			if status.State == ApprovalStatusCancelled && (entry.repositoryUse || entry.shared) {
 				entry.repositoryUse, entry.withdrawn = false, true
 				if self.remake(ctx, entry) {
 					return
 				}
 				continue
 			}
-			self.settle(ctx, entry, HarnessParkedDenied, fmt.Sprintf("the person %s it, so it did not run", status.State))
+			what := fmt.Sprintf("the person %s it, so it did not run", status.State)
+			if entry.shared {
+				what = "the person said no to the change that asked for both, so it did not run"
+			}
+			self.settle(ctx, entry, HarnessParkedDenied, what)
 			return
 		case ApprovalStatusExpired:
 			entry.agent.run.emitResolved(approvalId)
@@ -864,6 +874,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		waitingOn := harnessParkedWaitingOn(self.harness, parked.ApprovalId, entry.toolCall.Name)
 		self.stateLock.Lock()
 		entry.repositoryUse = parked.Kind == SidecarActionGitRepositoryUse
+		wasShared := entry.shared
+		entry.shared = parked.shared
 		was := entry.view.ApprovalId
 		entry.dialog = nil
 		entry.view.Row = harnessParkedRowOf(parked.Kind)
@@ -895,6 +907,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		}
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 		why := "changed what it would do since the person saw it, so it did not run: it waits on a new approval showing what changed"
+		if wasShared {
+			why = "did not run yet: it waited on the approval of another change, which gave no yes to this one"
+		}
 		if entry.isJudged {
 			why = "did not run yet: what another device of the person did before is known by now, so it waits on a new approval that says so"
 		}

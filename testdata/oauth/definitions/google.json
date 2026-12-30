@@ -58,6 +58,7 @@
   "rotation": {"kind": "none"},
   "revocation": {"kind": "rfc7009", "endpoint": "https://oauth2.googleapis.com/revoke"},
   "model_rule": "limited_use",
+  "confirm": "session",
   "egress": "auto",
   "gate": "G-CONN-google",
   "disclosure": "connect:google"

@@ -361,6 +361,7 @@ func mcpCalendarAuthorize(ctx context.Context, call *McpCall, request *sidecar.H
 	action.Uses = request.Uses
 	action.Template = request.Template
 	action.Summary = request.Summary
+	action.SessionYes = request.SessionYes
 	action.Effect = request.Effect
 	if err := authorizer.Authorize(ctx, action, nil); err != nil {
 		return nil, err
