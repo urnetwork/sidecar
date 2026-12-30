@@ -1015,7 +1015,7 @@ codes     REVOKE_SELF         the target is this sidecar: sign out instead
 
 ### 5.7 AUTHZ1: a sidecar token must not administer the network
 
-**Threat.** A same-user agent, inside the trust boundary (owner decision 47), reads the client token and posts `/auth/code-create` for a network login. §7.4's P0 (D-TEAM-1) refuses child and admin-refused tokens on all 37 gated routes and confines `strict_exp` bearers to its sidecar-route allowlist, and D-TEAM-14 expires sidecar-held ones after 7 days, renewable only with the ClientKey's DPoP proof, all before any sidecar ships (owner decisions 45, 103, 131).
+**Threat.** A same-user agent, inside the trust boundary (owner decision 47), reads the client token and posts `/auth/code-create` for a network login. §7.4's P0 (D-TEAM-1) refuses child and admin-refused tokens on all 38 gated routes and confines `strict_exp` bearers to its sidecar-route allowlist, and D-TEAM-14 expires sidecar-held ones after 7 days, renewable only with the ClientKey's DPoP proof, all before any sidecar ships (owner decisions 45, 103, 131).
 
 | Mitigation | Residual |
 |---|---|
