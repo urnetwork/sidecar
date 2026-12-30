@@ -1,6 +1,6 @@
 // ur mcp (§5.8, §16): relays a harness's stdio to the daemon's MCP, after §5.8's hello naming the harness and
-// agent. It alone speaks MCP: bare ur on a pipe prints help (CO-257, which changes owner decision 57). The daemon's MCP server is §16's, registered as its
-// mcp mode; a daemon without one refuses the hello, and the relay says so on stderr.
+// agent. It alone speaks MCP: bare ur prints help (CO-257, which changes owner decision 57). The daemon's MCP server is
+// §16's, registered as its mcp mode; a daemon without one refuses the hello, and the relay says so on stderr.
 
 package cli
 

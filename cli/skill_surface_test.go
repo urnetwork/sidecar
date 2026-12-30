@@ -105,8 +105,8 @@ func TestSkillSurface(t *testing.T) {
 			}
 		}
 	}
-	planted := "Try `ur bash`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
-	want := []string{"unknown_tool", "ur bash", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
+	planted := "Try `ur web-search`, `ur skill-unknown`, `ur mount unknown <dir>`, `ur mount add <dir> --unknown` or `unknown_tool`."
+	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown", "ur web-search"}
 	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
 		t.Errorf("planted references reported as %q, want %q", got, want)
 	}
