@@ -121,8 +121,8 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 			oldText, newText, note string
 			isAsked                bool
 		}{
-			{strings.ReplaceAll(oldText, `\n`, "\n"), strings.ReplaceAll(newText, `\n`, "\n"), harnessEditLineEndNote, !strings.Contains(content, `\n`)},
-			{harnessWithoutQuotes(oldText), harnessWithoutQuotes(newText), harnessEditQuoteNote, true},
+			{oldText: strings.ReplaceAll(oldText, `\n`, "\n"), newText: strings.ReplaceAll(newText, `\n`, "\n"), note: harnessEditLineEndNote, isAsked: !strings.Contains(content, `\n`)},
+			{oldText: harnessWithoutQuotes(oldText), newText: harnessWithoutQuotes(newText), note: harnessEditQuoteNote, isAsked: true},
 		} {
 			if len(places) != 0 || len(part) != 0 || !other.isAsked || other.oldText == oldText || strings.Count(content, other.oldText) != 1 {
 				continue

@@ -59,6 +59,7 @@ type harnessOddLine struct {
 
 var harnessListItem = regexp.MustCompile(`^\s*(?:[-*+•]|\d+[.)])\s+\S`)
 
+// The words and numbers of a line, in small letters.
 func harnessLineWords(line string) []string {
 	return strings.FieldsFunc(strings.ToLower(line), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
@@ -155,6 +156,7 @@ func (self *harnessAgent) passesOddLine(name string, odd *harnessOddLine) bool {
 	return odd.sameAs == 0 && odd.isNamed(self.personWords())
 }
 
+// Whether texts can stand in a call that is offered: as they are, and short.
 func (self *harnessOddLine) isShown(texts ...string) bool {
 	return !slices.ContainsFunc(texts, func(text string) bool {
 		return HarnessSanitizeLine(text) != text || harnessOddLineCharCount < utf8.RuneCountInString(text)

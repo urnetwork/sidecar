@@ -57,6 +57,7 @@ type HarnessLeftNumbers struct {
 	names map[string]bool
 }
 
+// Keeps a place, as long as there is room for one.
 func (self *HarnessLeftNumbers) Add(left *HarnessLeftNumber) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -94,6 +95,7 @@ func (self *harnessShellSeen) noteInNumbers(text string) {
 	}
 }
 
+// What is said of the places that the script left.
 func (self *harnessShellNoter) leftNumbers(ctx context.Context) []string {
 	return self.seen.left.Texts(self.seen.check, self.seen.settings.HarnessNoteSettings)
 }
@@ -123,6 +125,7 @@ func harnessLeftNumbersOf(places []*HarnessLeftNumber, check func(text string) s
 	return said
 }
 
+// What is said of the places that one text left.
 func harnessLeftText(text string, places []*HarnessLeftNumber, check func(text string) string, settings *HarnessNoteSettings) string {
 	isShown := func(text string) bool { return text != "" && check(text) == text }
 	head, what := harnessCounted(len(places), "place was left as it was", "places were left as they were")+", since the number", "it"
@@ -216,6 +219,7 @@ func newHarnessNumberSearch(patterns []string, fixed bool) *harnessNumberSearch 
 	return &harnessNumberSearch{text: text}
 }
 
+// Counts a line that the search found.
 func (self *harnessNumberSearch) found(line string) {
 	if self == nil {
 		return

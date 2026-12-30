@@ -141,17 +141,17 @@ func TestSearchToolsTellOfNumbersInLongerOnes(t *testing.T) {
 		in   *RgArgs
 		want string
 	}{
-		{&RgArgs{Args: []string{"ladder 4"}}, note("1 of the 2 lines has", `"ladder 4"`)},
-		{&RgArgs{Args: []string{"-n", "-i", "ladder 4"}}, note("2 of the 3 lines have", `"-n","-i","ladder 4"`)},
-		{&RgArgs{Args: []string{"-F", "4"}}, note("2 of the 4 lines have", `"-F","4"`)},
-		{&RgArgs{Args: []string{"-r", "ladder 4"}, Grep: true}, note("1 of the 2 lines has", `"-r","ladder 4"`)},
-		{&RgArgs{Args: []string{"-w", "ladder 4"}}, ""},
-		{&RgArgs{Args: []string{"ladder 41"}}, ""},
-		{&RgArgs{Args: []string{"41"}}, ""},
-		{&RgArgs{Args: []string{"ladder [4]"}}, ""},
-		{&RgArgs{Args: []string{"-c", "ladder 4"}}, ""},
-		{&RgArgs{Args: []string{"-o", "ladder 4"}}, ""},
-		{&RgArgs{Args: []string{"-v", "ladder 4"}}, ""},
+		{in: &RgArgs{Args: []string{"ladder 4"}}, want: note("1 of the 2 lines has", `"ladder 4"`)},
+		{in: &RgArgs{Args: []string{"-n", "-i", "ladder 4"}}, want: note("2 of the 3 lines have", `"-n","-i","ladder 4"`)},
+		{in: &RgArgs{Args: []string{"-F", "4"}}, want: note("2 of the 4 lines have", `"-F","4"`)},
+		{in: &RgArgs{Args: []string{"-r", "ladder 4"}, Grep: true}, want: note("1 of the 2 lines has", `"-r","ladder 4"`)},
+		{in: &RgArgs{Args: []string{"-w", "ladder 4"}}},
+		{in: &RgArgs{Args: []string{"ladder 41"}}},
+		{in: &RgArgs{Args: []string{"41"}}},
+		{in: &RgArgs{Args: []string{"ladder [4]"}}},
+		{in: &RgArgs{Args: []string{"-c", "ladder 4"}}},
+		{in: &RgArgs{Args: []string{"-o", "ladder 4"}}},
+		{in: &RgArgs{Args: []string{"-v", "ladder 4"}}},
 	} {
 		one.in.Args, one.in.Near = append(one.in.Args, target), true
 		out, err := access.Search(t.Context(), one.in)
