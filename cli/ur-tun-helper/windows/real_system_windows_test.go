@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.zx2c4.com/wintun"
 
 	"github.com/urnetwork/sidecar/tunhelper"
 )
@@ -231,6 +232,39 @@ func TestRealWindowsOpensOneAfterAnother(t *testing.T) {
 		}
 		opened.close()
 	}
+}
+
+// How often a new adapter's session doesn't start at the first try, and how long until it does: what open's await is for.
+// It asks Wintun as our app does, right after the adapter. It counts, and fails only where no try helps.
+func TestRealWindowsCountsLateDevices(t *testing.T) {
+	system := realTestSystem(t)
+	lateCount := 0
+	for i := range 20 {
+		guid := system.guid(0)
+		created, err := wintun.CreateAdapter(adapterName, adapterKind, &guid)
+		if err != nil {
+			t.Fatalf("the %dth adapter: %v", i+1, err)
+		}
+		began, first := time.Now(), error(nil)
+		err = await(func() error {
+			session, err := created.StartSession(ringByteCount)
+			if err == nil {
+				session.End()
+			} else if first == nil {
+				first = err
+			}
+			return err
+		})
+		if first != nil {
+			lateCount += 1
+			t.Logf("the %dth: %v at first, and %v after %d ms", i+1, first, err, time.Since(began).Milliseconds())
+		}
+		created.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("%d of 20 were late", lateCount)
 }
 
 // Windows' DNS client reads the rule for names while it is written, and says so in its log where it isn't whole (event
