@@ -1,11 +1,21 @@
-// try is the person's end in try-on-a-mac.sh: without root, it opens a tunnel by the helper at the socket it is given,
-// sends a ping into the test range, reads it from the tunnel, writes the answer back, and sees ping hear it. It changes
-// nothing by itself.
+// try is the person's end in try-on-a-mac.sh: without root, it calls the helper at the socket it is given and sees what
+// the computer does then. It changes nothing by itself.
+//
+//	try tunnel <socket>     opens a tunnel for the test range, answers a ping through it, and ends it
+//	try refused <socket>    is told that no program but ur is heard
+//	try internet <socket>   takes the computer's internet traffic for a moment, and sees which way each packet goes
+//	try hold <socket>       takes it and waits to be killed, or for the helper to be
+//	try other <socket> <another account's socket>
+//	                        as another account: isn't heard there, and is left what the first account doesn't have
+//	try again <socket>      takes it, waits for a line, and takes it again on the network that is there then
+//	try clear <socket>      only says hello, so that the helper takes off what one that was killed left
 
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -28,17 +39,33 @@ const (
 	// a name nothing has, for the system's resolver to be asked about in the file's place
 	zone = "ur-tun-helper-try.ur.network"
 
+	// hosts of the internet: one that nobody has, one that keeps the computer's own way, and one more that answers
+	nobody  = "203.0.113.1"
+	nobody6 = "2001:db8::1"
+	kept    = "1.1.1.1"
+	public  = "8.8.8.8"
+
 	timeout = 15 * time.Second
+	// how long the internet traffic is taken at most, whatever happens
+	internetTimeout = 20 * time.Second
 	// a utun's packet has its family in front, 4 bytes
 	familyByteCount = 4
 )
 
 func main() {
-	if len(os.Args) != 2 {
+	modes := map[string]func(args []string) error{
+		"tunnel": tryTunnel, "refused": tryRefused, "internet": tryInternet, "hold": tryHold, "other": tryOther,
+		"again": tryAgain, "clear": tryClear,
+	}
+	if len(os.Args) < 3 || modes[os.Args[1]] == nil {
 		fmt.Println("try-on-a-mac.sh starts this")
 		os.Exit(2)
 	}
-	if err := try(os.Args[1]); err != nil {
+	if os.Geteuid() == 0 {
+		fmt.Println("  NO   this program must not be root: that is what is tried")
+		os.Exit(1)
+	}
+	if err := modes[os.Args[1]](os.Args[2:]); err != nil {
 		fmt.Println("  NO  ", err)
 		os.Exit(1)
 	}
@@ -48,97 +75,54 @@ func say(what string) {
 	fmt.Println("  yes ", what)
 }
 
-func try(socketPath string) error {
-	if os.Geteuid() == 0 {
-		return errors.New("this program must not be root: that is what is tried")
-	}
+// The helper's connection, and the tunnel it opened.
+type tunnel struct {
+	conn   *net.UnixConn
+	device *os.File
+	name   string
+}
+
+// Says hello, and takes the tunnel's descriptor where one is asked for.
+func call(socketPath string, open bool) (*tunnel, *tunhelper.Welcome, error) {
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socketPath, Net: "unix"})
 	if err != nil {
-		return fmt.Errorf("launchd's socket: %w", err)
+		return nil, nil, fmt.Errorf("launchd's socket: %w", err)
 	}
-	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(timeout))
-	if err := send(conn, &tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true}); err != nil {
-		return err
+	if err := send(conn, &tunhelper.Hello{Protocol: tunhelper.Protocol, Open: open}); err != nil {
+		return nil, nil, err
 	}
 	start, rights := make([]byte, 1), make([]byte, unix.CmsgSpace(4))
 	_, rightsByteCount, _, _, err := conn.ReadMsgUnix(start, rights)
 	if err != nil {
-		return fmt.Errorf("the helper ended before it answered: %w", err)
+		return nil, nil, fmt.Errorf("the helper ended before it answered: %w", err)
 	}
 	welcome := &tunhelper.Welcome{}
 	if err := tunhelper.Read(io.MultiReader(bytes.NewReader(start), conn), welcome); err != nil {
-		return err
+		return nil, nil, err
+	}
+	if !open || welcome.Refused {
+		conn.Close()
+		return nil, welcome, nil
 	}
 	messages, err := unix.ParseSocketControlMessage(rights[:rightsByteCount])
 	if err != nil || len(messages) == 0 {
-		return fmt.Errorf("no descriptor came with the answer: %v", err)
+		return nil, nil, fmt.Errorf("no descriptor came with the answer: %v", err)
 	}
 	fds, err := unix.ParseUnixRights(&messages[0])
 	if err != nil || len(fds) == 0 {
-		return fmt.Errorf("no descriptor came with the answer: %v", err)
+		return nil, nil, fmt.Errorf("no descriptor came with the answer: %v", err)
 	}
 	unix.SetNonblock(fds[0], true)
-	device := os.NewFile(uintptr(fds[0]), "utun")
-	defer device.Close()
-	say("the helper opened " + welcome.Device + " as root and handed it to this program, which runs as user " + fmt.Sprint(os.Getuid()))
+	return &tunnel{conn: conn, device: os.NewFile(uintptr(fds[0]), "utun"), name: welcome.Device}, welcome, nil
+}
 
-	done, err := set(conn, &tunhelper.Set{
-		Addresses: []netip.Addr{netip.MustParseAddr(own)},
-		Routes:    []netip.Prefix{netip.MustParsePrefix(subnet)},
-		Zones:     []string{zone},
-		Resolver:  netip.MustParseAddr(other),
-	})
-	if err != nil {
-		return err
+func open(socketPath string) (*tunnel, error) {
+	opened, welcome, err := call(socketPath, true)
+	if err == nil && opened == nil {
+		err = fmt.Errorf("the helper opened nothing: %+v", *welcome)
 	}
-	if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names {
-		return fmt.Errorf("the helper could not set everything: %+v", *done)
-	}
-	say("it set an address, a route and a name")
-
-	pinged := make(chan error, 1)
-	go func() {
-		output, err := exec.Command("/sbin/ping", "-c", "1", "-t", "10", other).CombinedOutput()
-		if err != nil {
-			err = fmt.Errorf("ping heard no answer: %w: %s", err, strings.TrimSpace(string(output)))
-		}
-		pinged <- err
-	}()
-	if err := answerPing(device); err != nil {
-		return err
-	}
-	say("this program, without root, read a packet from the tunnel and wrote one into it")
-	if err := <-pinged; err != nil {
-		return err
-	}
-	say("another program, ping, reached " + other + " through the tunnel")
-
-	// the end: the helper takes off its things, then this descriptor's close takes the interface
-	conn.CloseWrite()
-	conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
-		return fmt.Errorf("the helper did not end when asked: %v", err)
-	}
-	if _, err := os.Stat("/etc/resolver/" + zone); !os.IsNotExist(err) {
-		return errors.New("the name's file is left")
-	}
-	device.Close()
-	for deadline := time.Now().Add(timeout); ; time.Sleep(50 * time.Millisecond) {
-		link, err := net.InterfaceByName(welcome.Device)
-		if err != nil {
-			break
-		}
-		if addresses, _ := link.Addrs(); deadline.Before(time.Now()) || !strings.Contains(fmt.Sprint(addresses), own) {
-			if deadline.Before(time.Now()) {
-				return errors.New(welcome.Device + " is left")
-			}
-			// the number is another program's already
-			break
-		}
-	}
-	say("nothing of it is left: no name, no address, no interface")
-	return nil
+	return opened, err
 }
 
 func send(conn *net.UnixConn, message any) error {
@@ -150,19 +134,302 @@ func send(conn *net.UnixConn, message any) error {
 	return err
 }
 
-func set(conn *net.UnixConn, wanted *tunhelper.Set) (*tunhelper.Done, error) {
-	if err := send(conn, wanted); err != nil {
+func (self *tunnel) set(internet bool) (*tunhelper.Done, error) {
+	wanted := &tunhelper.Set{
+		Addresses:      []netip.Addr{netip.MustParseAddr(own)},
+		Routes:         []netip.Prefix{netip.MustParsePrefix(subnet)},
+		Zones:          []string{zone},
+		Resolver:       netip.MustParseAddr(other),
+		DefaultTraffic: internet,
+	}
+	if internet {
+		wanted.Keep = []netip.Addr{netip.MustParseAddr(kept)}
+	}
+	self.conn.SetDeadline(time.Now().Add(timeout))
+	if err := send(self.conn, wanted); err != nil {
 		return nil, err
 	}
 	done := &tunhelper.Done{}
-	if err := tunhelper.Read(conn, done); err != nil {
+	if err := tunhelper.Read(self.conn, done); err != nil {
 		return nil, fmt.Errorf("the helper ended instead of answering: %w", err)
 	}
 	return done, nil
 }
 
+// Takes the computer's internet traffic, or says why not. Whatever happens, this program ends in time, and the helper
+// takes everything off then.
+func (self *tunnel) takeInternet() error {
+	time.AfterFunc(internetTimeout, func() {
+		fmt.Println("  NO   it took too long, so it let the internet traffic go")
+		os.Exit(1)
+	})
+	done, err := self.set(true)
+	if err != nil {
+		return err
+	}
+	if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names || done.DefaultTraffic != tunhelper.DefaultOn {
+		return fmt.Errorf("the helper could not take the internet traffic: %+v", *done)
+	}
+	return nil
+}
+
+// Asks the helper to end, and sees that everything is off.
+func (self *tunnel) end() error {
+	self.conn.CloseWrite()
+	self.conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := self.conn.Read(make([]byte, 1)); err != io.EOF {
+		return fmt.Errorf("the helper did not end when asked: %v", err)
+	}
+	if _, err := os.Stat("/etc/resolver/" + zone); !os.IsNotExist(err) {
+		return errors.New("the name's file is left")
+	}
+	self.device.Close()
+	for deadline := time.Now().Add(timeout); ; time.Sleep(50 * time.Millisecond) {
+		link, err := net.InterfaceByName(self.name)
+		if err != nil {
+			return nil
+		}
+		if addresses, _ := link.Addrs(); !strings.Contains(fmt.Sprint(addresses), own) {
+			// the number is another program's already
+			return nil
+		}
+		if deadline.Before(time.Now()) {
+			return errors.New(self.name + " is left")
+		}
+	}
+}
+
+// The interface by which the computer reaches host now, "" for none.
+func wayTo(host string) string {
+	args := []string{"-n", "get", host}
+	if strings.Contains(host, ":") {
+		args = []string{"-n", "get", "-inet6", host}
+	}
+	output, _ := exec.Command("/sbin/route", args...).Output()
+	for _, line := range strings.Split(string(output), "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "interface: "); ok {
+			return name
+		}
+	}
+	return ""
+}
+
+// Connects to a host of the internet and hangs up, bound to the interface link where it is given.
+func reach(host string, link string) error {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	if link != "" {
+		found, err := net.InterfaceByName(link)
+		if err != nil {
+			return err
+		}
+		dialer.Control = func(network string, address string, conn syscall.RawConn) error {
+			var bindErr error
+			err := conn.Control(func(fd uintptr) {
+				bindErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, found.Index)
+			})
+			return errors.Join(err, bindErr)
+		}
+	}
+	conn, err := dialer.DialContext(context.Background(), "tcp4", net.JoinHostPort(host, "443"))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// Has the system's ping send to host, and answers it out of the tunnel.
+func (self *tunnel) ping(host string) error {
+	pinged := make(chan error, 1)
+	go func() {
+		output, err := exec.Command("/sbin/ping", "-c", "1", "-t", "10", host).CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("ping heard no answer: %w: %s", err, strings.TrimSpace(string(output)))
+		}
+		pinged <- err
+	}()
+	if err := answerPing(self.device, host); err != nil {
+		return err
+	}
+	return <-pinged
+}
+
+func tryTunnel(args []string) error {
+	opened, err := open(args[0])
+	if err != nil {
+		return err
+	}
+	say("the helper opened " + opened.name + " as root and handed it to this program, which runs as user " + fmt.Sprint(os.Getuid()))
+	done, err := opened.set(false)
+	if err != nil {
+		return err
+	}
+	if done.LeftCount != 0 || done.FailedCount != 0 || !done.Names {
+		return fmt.Errorf("the helper could not set everything: %+v", *done)
+	}
+	say("it set an address, a route and a name")
+	if err := opened.ping(other); err != nil {
+		return err
+	}
+	say("another program, ping, sent a packet into the tunnel, and heard the answer this program wrote, without root")
+	if err := opened.end(); err != nil {
+		return err
+	}
+	say("nothing of it is left: no name, no address, no interface")
+	return nil
+}
+
+func tryRefused(args []string) error {
+	opened, welcome, err := call(args[0], true)
+	if err != nil {
+		return err
+	}
+	if opened != nil || !welcome.Refused || welcome.Device != "" {
+		return fmt.Errorf("a program that isn't ur was heard: %+v", *welcome)
+	}
+	say("a helper that ur installed doesn't hear this program, which URnetwork didn't sign")
+	return nil
+}
+
+func tryInternet(args []string) error {
+	before, before6 := wayTo(nobody), wayTo(nobody6)
+	if before == "" {
+		return errors.New("this Mac has no internet now, so this can't be tried")
+	}
+	opened, err := open(args[0])
+	if err != nil {
+		return err
+	}
+	if _, err := opened.set(false); err != nil {
+		return err
+	}
+	if way := wayTo(nobody); way != before {
+		return fmt.Errorf("the internet goes by %s before it was asked for", way)
+	}
+	if err := opened.takeInternet(); err != nil {
+		return err
+	}
+	for host, want := range map[string]string{nobody: opened.name, nobody6: opened.name, kept: before} {
+		if host == nobody6 && before6 == "" {
+			// a Mac with no IPv6 may refuse the tunnel's
+			continue
+		}
+		if way := wayTo(host); way != want {
+			return fmt.Errorf("%s goes by %q, not %q", host, way, want)
+		}
+	}
+	if err := opened.ping(nobody); err != nil {
+		return err
+	}
+	say("the Mac's internet traffic went into the tunnel, IPv6 too, and an answer came back out of it")
+	if err := reach(kept, ""); err != nil {
+		return fmt.Errorf("an address that keeps its own way: %w", err)
+	}
+	if err := reach(public, before); err != nil {
+		return fmt.Errorf("a socket that is bound to %s, as ur's own are: %w", before, err)
+	}
+	say("an address that keeps its own way, and a socket bound to " + before + " as ur's own are, went round the tunnel")
+	if _, err := opened.set(false); err != nil {
+		return err
+	}
+	if way := wayTo(nobody); way != before {
+		return fmt.Errorf("the internet goes by %s after it was given back", way)
+	}
+	if err := reach(public, ""); err != nil {
+		return fmt.Errorf("the internet after it was given back: %w", err)
+	}
+	say("the Mac has its internet back, while the tunnel is still up")
+	return opened.end()
+}
+
+func tryHold(args []string) error {
+	opened, err := open(args[0])
+	if err != nil {
+		return err
+	}
+	if err := opened.takeInternet(); err != nil {
+		return err
+	}
+	fmt.Println("holding " + opened.name)
+	opened.conn.SetDeadline(time.Time{})
+	if _, err := opened.conn.Read(make([]byte, 1)); err != io.EOF {
+		return fmt.Errorf("the helper's end came as %v", err)
+	}
+	// as ur does then: the tunnel goes with this descriptor
+	opened.device.Close()
+	fmt.Println("the helper ended")
+	return nil
+}
+
+func tryOther(args []string) error {
+	if conn, err := net.Dial("unix", args[1]); err == nil {
+		conn.Close()
+		return errors.New("another account's program reached the first account's helper")
+	} else if !errors.Is(err, unix.EACCES) {
+		return fmt.Errorf("the first account's socket: %w", err)
+	}
+	say(fmt.Sprintf("a program of another account, user %d, can't open the first account's socket", os.Getuid()))
+	opened, err := open(args[0])
+	if err != nil {
+		return err
+	}
+	done, err := opened.set(true)
+	if err != nil {
+		return err
+	}
+	if done.LeftCount != 1 || done.Names || done.DefaultTraffic != tunhelper.DefaultHalfInUse {
+		return fmt.Errorf("the first account's tunnel wasn't left alone: %+v", *done)
+	}
+	say("with a helper and a tunnel of its own, it took neither the route, the name nor the internet from the first")
+	return nil
+}
+
+func tryAgain(args []string) error {
+	opened, err := open(args[0])
+	if err != nil {
+		return err
+	}
+	if done, err := opened.set(true); err != nil || done.DefaultTraffic != tunhelper.DefaultOn {
+		return fmt.Errorf("the helper could not take the internet traffic: %+v, %v", done, err)
+	}
+	giveUp := time.AfterFunc(2*time.Minute, func() {
+		fmt.Println("  NO   nothing came for two minutes, so it let the internet traffic go")
+		os.Exit(1)
+	})
+	bufio.NewReader(os.Stdin).ReadString('\n')
+	giveUp.Stop()
+	// a network that comes back takes a while to have its default route
+	for deadline := time.Now().Add(internetTimeout); ; time.Sleep(time.Second) {
+		done, err := opened.set(true)
+		if err != nil {
+			return err
+		}
+		if done.DefaultTraffic == tunhelper.DefaultOn && wayTo(nobody) == opened.name && wayTo(kept) != opened.name {
+			if err = reach(kept, ""); err == nil {
+				break
+			}
+		}
+		if deadline.Before(time.Now()) {
+			return fmt.Errorf("on the network that is there now: %+v, %v", *done, err)
+		}
+	}
+	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
+	if err := opened.end(); err != nil {
+		return err
+	}
+	if err := reach(public, ""); err != nil {
+		return fmt.Errorf("the internet after the end: %w", err)
+	}
+	say("the Mac has its internet back")
+	return nil
+}
+
+func tryClear(args []string) error {
+	_, _, err := call(args[0], false)
+	return err
+}
+
 // Reads until the ping comes, and answers it: the addresses change places and the request becomes a reply.
-func answerPing(device *os.File) error {
+func answerPing(device *os.File, host string) error {
 	device.SetDeadline(time.Now().Add(timeout))
 	buffer := make([]byte, 2048)
 	for {
@@ -175,7 +442,7 @@ func answerPing(device *os.File) error {
 			continue
 		}
 		message := packet[int(packet[0]&0xf)*4:]
-		if len(message) < 8 || message[0] != 8 || netip.AddrFrom4([4]byte(packet[16:20])) != netip.MustParseAddr(other) {
+		if len(message) < 8 || message[0] != 8 || netip.AddrFrom4([4]byte(packet[16:20])) != netip.MustParseAddr(host) {
 			continue
 		}
 		source, destination := [4]byte(packet[12:16]), [4]byte(packet[16:20])
