@@ -23733,7 +23733,8 @@ point       <state>/net/<network_id>/restore/<run_id>/, file class restore (§5.
             restore from HEAD's blobs; files over the cap are hash-only
             The daemon's git runs no program that a config names for the repository, a hook, a monitor, a filter or
             a submodule's among them, and fetches nothing: a file whose blob isn't here has an unknown base, a
-            submodule changes only as its commit does
+            submodule changes only as its commit does. So has a clean file under a filter, git-lfs's for one: its
+            bytes were never HEAD's blob, which a restore would put in their place
   start_ns  the baseline walk's start; a file whose ctime (Windows: ChangeTime) is later than start_ns when
             the walk reaches it has an unknown base (not exact)
   ledger    per path, a chain of observations: edit{run, hook event hash, before_sha256, after_sha256},
