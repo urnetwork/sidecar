@@ -85,6 +85,13 @@ func (self *attachedVault) askedBy(card *attachedCard, from AgentName) error {
 	return nil
 }
 
+// A repo whose first key this device can wait for, as EvsRepo is.
+type attachedRepoKeys interface {
+	awaitRepoKey(ctx context.Context) (waited bool, err error)
+}
+
+var _ attachedRepoKeys = (*EvsRepo)(nil)
+
 // An app action may only continue a thread initiated on this very device.
 func (self *attachedVault) postPerson(ctx context.Context, agent AgentName, card *attachedCard, run *AgentAttachedRun) (*AgentSendResult, error) {
 	return self.landPerson(ctx, agent, card, run, nil)
@@ -137,6 +144,21 @@ func (self *attachedVault) landPerson(ctx context.Context, agent AgentName, card
 	prepared, err := self.agents.prepareSend(ctx, args, false, AgentMessageKindRun)
 	if err != nil {
 		return nil, err
+	}
+	// The agent's card and its session show here as soon as they are written, and the key of the agent's own repo comes
+	// from the device that made it, seconds later where that device found no reader key of this one: the person's task
+	// waits for it (DESIGN 11.11's first key row).
+	if keys, ok := self.agents.args.Repo(prepared.repoId).(attachedRepoKeys); ok {
+		waited, err := keys.awaitRepoKey(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if waited {
+			// composed again, so all that follows judges the agent as it is now
+			if prepared, err = self.agents.prepareSend(ctx, args, false, AgentMessageKindRun); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if prepared.place.memberId != self.place.memberId || prepared.place.sidecarId != self.place.sidecarId ||
 		prepared.crossMember() || prepared.message.To == nil || prepared.message.To.MemberId != self.place.memberId ||
