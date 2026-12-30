@@ -2202,6 +2202,7 @@ parentheses.
 | [SKL-18](#skl-18) | The text in every session | P1 | third pass, on M13a | package tests |
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
+| [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2604,6 +2605,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
+| CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
+| CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -23750,6 +23753,16 @@ model that caches by itself.
 #### SHL. `ur bash`
 
 *From DESIGN-COMPUTE.md §61. They run on fakes and made-up skills: no model is called, and nothing is asked of a service of ours.*
+
+<a id="skl-21"></a>
+
+##### SKL-21. A tool shows what it did and what is near
+
+*P1 · third pass, on M13a · package tests · from CO-267, CO-269; §31.5, §61.7*
+
+**It holds when** — `edit`, `write`, `evs_write`, `evs_delete` and a script of `ur_bash` say in the same lines what each file held and holds, what a new file was made from, where a file moved, and which version is kept of one that was deleted or written over. A written table whose first row isn't a header, or that holds a header's words in a row, says so. A search that finds nothing names the files, the names or the words that are nearest, how many of the words they hold, and of how many files. Files of one name or the same columns that one script read or listed get a line each with their rows, first and last day and last change, and a line of a table that was printed without its header gets its columns. What the commands of a script print, their errors and exit codes stay the real ones to the byte. None of it names or counts a file that the caller may not read, or taints or marks a run; a stranger's text is left out of a run that isn't tainted, a credential of the daemon's never stands in it, and what the person hid is out of a text before a line of it is cut. Each stays within its lines and characters.
+
+*In* tool_table_test.go, harness_changed_test.go, harness_near_test.go: all. *In* harness_shell_notes_test.go: `TestShellNotesNeitherTaintNorMark`, `TestShellNotesLeaveOutACredential`, `TestShellSaysWhatItChanged`, `TestShellTellsFilesApart`, `TestShellSaysWhatIsNear`. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`.
 
 <a id="shl-1"></a>
 
