@@ -176,9 +176,10 @@ func enclaveUnapprovedStart(caller *ComputeCaller, check EnclaveBrokerCheck) err
 	return nil
 }
 
-// See EnclaveVerificationRefusal: a stop by the sponsor's device while it verifies the room refuses its evidence.
+// See EnclaveVerificationRefusal: a stop by the sponsor's device while it verifies the room refuses its evidence, and one
+// of a keeper's start that hasn't run gives that start up.
 func (self *ComputeEnclaveAuthority) RefusedEnclaveEvidence(ctx context.Context, caller *ComputeCaller, row *EnclaveRecord) bool {
-	return caller != nil && row != nil && row.Ref.NetworkId == caller.NetworkId && row.SponsorSidecarId == caller.SidecarId && row.State == enclaveAttesting
+	return caller != nil && row != nil && row.Ref.NetworkId == caller.NetworkId && row.SponsorSidecarId == caller.SidecarId && row.stopFailsStart()
 }
 
 // See EnclaveBrokerAuthority.
@@ -199,11 +200,9 @@ func (self *ComputeEnclaveAuthority) EnclaveOffer(ctx context.Context, caller *C
 		// "only on a machine whose chip identity an earlier incarnation of this enclave already used" (§11.7)
 		current := check.Current
 		offer.Kept, offer.KeeperMachineAllowed = true, current.ChipId != "" && current.ChipId == self.installation.chipId()
-		if current.State == enclaveStopped {
-			offer.SuspensionRecovered, err = self.installation.records.BalanceRestart(ctx, current.Ref)
-			if err != nil {
-				return nil, err
-			}
+		offer.LossConfirmed, offer.SuspensionRecovered, err = self.installation.records.KeeperCause(ctx, current.Ref)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return offer, nil
@@ -279,8 +278,8 @@ type enclaveOfferRecords interface {
 	CatalogVersion(ctx context.Context) (int64, error)
 	// What the network has paid.
 	PaidLots(ctx context.Context, networkId sidecar.Id) (*model.ComputePaidLots, error)
-	// Whether an incarnation the balance stopped may run again.
-	BalanceRestart(ctx context.Context, ref EnclaveIncarnation) (bool, error)
+	// Whether a keeper's start after an incarnation rests on a loss, or on a balance's stop that may resume.
+	KeeperCause(ctx context.Context, ref EnclaveIncarnation) (lost bool, balance bool, err error)
 }
 
 // See enclaveOfferRecords, over the engine's database.
@@ -324,8 +323,8 @@ func (self *enclaveOfferDbRecords) PaidLots(ctx context.Context, networkId sidec
 	return paid, err
 }
 
-func (self *enclaveOfferDbRecords) BalanceRestart(ctx context.Context, ref EnclaveIncarnation) (bool, error) {
-	return NewEnclaveStore(self.engine.Env()).balanceRestart(ctx, ref)
+func (self *enclaveOfferDbRecords) KeeperCause(ctx context.Context, ref EnclaveIncarnation) (bool, bool, error) {
+	return NewEnclaveStore(self.engine.Env()).keeperCause(ctx, ref)
 }
 
 // The seller's machine as it is offered now.

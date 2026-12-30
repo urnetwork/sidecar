@@ -58,6 +58,7 @@ type testEnclaveAuthorityRecords struct {
 	version int64
 	paid    model.ComputePaidLots
 	restart bool
+	lost    bool
 	readErr error
 }
 
@@ -73,8 +74,8 @@ func (self *testEnclaveAuthorityRecords) PaidLots(context.Context, sidecar.Id) (
 	return &self.paid, nil
 }
 
-func (self *testEnclaveAuthorityRecords) BalanceRestart(context.Context, EnclaveIncarnation) (bool, error) {
-	return self.restart, nil
+func (self *testEnclaveAuthorityRecords) KeeperCause(context.Context, EnclaveIncarnation) (bool, bool, error) {
+	return self.lost, self.restart, nil
 }
 
 type testEnclaveAuthorityFixture struct {
@@ -236,9 +237,15 @@ func TestEnclaveAuthorityKeeperChip(t *testing.T) {
 			t.Fatalf("the chip %q gave %+v", test.chipId, offer)
 		}
 	}
+	// what a failed start of the keeper's rests on
+	fixture.records.restart, fixture.records.lost = false, true
+	if offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check); err != nil || !offer.LossConfirmed || offer.SuspensionRecovered {
+		t.Fatalf("a start after a loss gave %+v, %v", offer, err)
+	}
+	fixture.records.restart = true
 	fixture.world.role = protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
 	offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, fixture.world.start(sidecar.EnclaveStartPerson))
-	if err != nil || offer.Kept || offer.KeeperMachineAllowed || offer.SuspensionRecovered {
+	if err != nil || offer.Kept || offer.KeeperMachineAllowed || offer.SuspensionRecovered || offer.LossConfirmed {
 		t.Fatalf("a person's start gave %+v, %v", offer, err)
 	}
 }

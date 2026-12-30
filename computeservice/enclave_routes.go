@@ -52,9 +52,11 @@ type EnclaveBrokerCheck struct {
 // does not hold the community's configuration.
 type EnclaveBrokerOffer struct {
 	// Only current independent policy may certify an explicitly designated
-	// keeper's placement and a suspension recovered by a top-up.
+	// keeper's placement, and a suspension recovered by a top-up or a loss
+	// the seller confirmed as what its start is made for.
 	KeeperMachineAllowed bool
 	SuspensionRecovered  bool
+	LossConfirmed        bool
 	Shape                *ComputeProviderShape
 	PricePerHourNanoUsd  int64
 	Tier                 string
@@ -351,8 +353,9 @@ func (self *EnclaveBroker) list(req *ComputeRequest) {
 	req.Reply(list)
 }
 
-// Only this separate trusted proof can classify a step-six refusal. It
-// must bind the same attesting incarnation and provisioning sponsor.
+// Only this separate trusted proof can classify a stop as a failed start
+// (stopFailsStart). It must bind the same incarnation and provisioning
+// sponsor.
 type EnclaveVerificationRefusal interface {
 	RefusedEnclaveEvidence(context.Context, *ComputeCaller, *EnclaveRecord) bool
 }
@@ -365,7 +368,7 @@ func (self *EnclaveBroker) end(req *ComputeRequest, row *EnclaveRecord) {
 	switch {
 	case req.route.Name == ComputeRouteEnclaveDelete:
 		updated, err = self.rooms.Delete(req.Ctx, row.Ref)
-	case row.State == enclaveAttesting && row.SponsorSidecarId == req.Caller.SidecarId && ok && check.RefusedEnclaveEvidence(req.Ctx, req.Caller, row):
+	case row.stopFailsStart() && row.SponsorSidecarId == req.Caller.SidecarId && ok && check.RefusedEnclaveEvidence(req.Ctx, req.Caller, row):
 		updated, err = self.rooms.Transition(req.Ctx, row.Ref, enclaveFailed)
 		if err == nil && (updated == nil || updated.State != enclaveFailed || !updated.VmGone) {
 			err = ErrEnclaveConflict
