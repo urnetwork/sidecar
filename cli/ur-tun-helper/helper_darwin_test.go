@@ -1059,6 +1059,20 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 }
 
 // What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
+// A person reads the log in the computer's own time, and sees which that is.
+func TestLogHasTheComputersTime(t *testing.T) {
+	before := time.Local
+	defer func() { time.Local = before }()
+	time.Local = time.FixedZone("", -6*60*60)
+	written := &bytes.Buffer{}
+	log.New(&dated{to: written}, "", 0).Print("a tunnel is open")
+	stamp, rest, _ := strings.Cut(written.String(), " [")
+	if at, err := time.Parse("2006-01-02 15:04:05 -07:00", stamp); err != nil || !strings.HasSuffix(stamp, " -06:00") ||
+		time.Minute < time.Since(at) || rest != fmt.Sprintf("%d] a tunnel is open\n", os.Getpid()) {
+		t.Fatalf("%q, %v", written, err)
+	}
+}
+
 func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
 		"bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "net", "net/netip", "os", "os/signal",
