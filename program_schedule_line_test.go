@@ -220,6 +220,10 @@ func TestProgramScheduleChangeBesideAnotherNeedsItsOwnApproval(t *testing.T) {
 			net := fixture.net
 			net.mustPost(fixture.sponsor, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(fixture.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 			fixture.auth = newConfigRecordAuth(net.log.State(), fixture.at)
+			for _, held := range answer.Copies {
+				// the state of that time is gone, as after the next base
+				held.AuthPin = nil
+			}
 		},
 		"its answer is by a device that this reader never judged": func(fixture *testTemplateHistory, version *RecordReadEntry, answer *RecordReadEntry) {
 			log := fixture.log
