@@ -186,7 +186,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 614 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 617 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -475,7 +475,7 @@ These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 |---|---|---|---|
 | T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence. The tip shards run it at every new tip (5.4) |
 | T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | The default-store scenarios (S1, S3, S4, S6, S8, S10) passed on 2026-12-16. Rows that add sidecars fail by design until the T3 sidecars seam lands (lane 47). No shard runs T3 |
-| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 614 cases has its test, and section 11 says which are scheduled (5.2) |
+| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 617 cases has its test, and section 11 says which are scheduled (5.2) |
 | T4 | Physical device cells | none | Not run; it needs the owner's devices |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
@@ -501,7 +501,7 @@ credentials are throwaway keys, never from vault; every knob is a settings field
 - **The shared close** (`case_close_test.go`, over `sidecartest.CaseClose`) makes 10.3's ten checks at the end of a
   case. `TestEveryScheduledUserTestMakesTheSharedClose` lets no scheduled user test go without it but those
   `scheduled_close_test.go` gives a reason for; `scheduled-close-owed.txt`, which named those still to do, is empty.
-- **Tests.** Each of the 614 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
+- **Tests.** Each of the 617 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
   for an "also" case that needs another world. `user-tests.tsv` lists the cases with their variants. A test that
   can't run yet skips and names what is missing. Section 11 has them all.
 - **The suite's own tests**: the baseline cases (hosts, evs, gkm, blogger, the IT bridge, mail, dns and certs, the
@@ -995,7 +995,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **614 tests** in 50 areas: 290 P0, 303 P1 and 21 P2. It assumes the first version is all of
+This section plans **617 tests** in 51 areas: 293 P0, 303 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -1127,8 +1127,9 @@ A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All a
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
-Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. They need the real apps, so 10.7's
-leg-runs and hours don't count them either.
+Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. WASM-1 is scheduled on the stack since
+2026-12-29, with a `ur` that has the compiler inside in the phone's place, and is counted. The others are package tests and
+what the real apps show, so 10.7's leg-runs and hours don't count them.
 
 The privacy tiers (DESIGN-COMPUTE.md §59) add PMT-1 to PMT-5, which gate this release. 10.7's leg-runs and hours don't count
 them yet.
@@ -1136,6 +1137,8 @@ them yet.
 The owner's design of 2026-12-24 (DESIGN-UI.md) adds SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2,
 LOGIN-DONE-1 and BOUNCE-1. BOUNCE-1 runs on the stack and is counted. The others are held by tests of the module, the sdk
 and the website, which 10.7 doesn't count.
+
+HOME-12 (UI-182) and SITE-11 (UI-194) came on 2026-12-25. Both are scheduled on the stack since 2026-12-29 and are counted.
 
 ### 10.1 What a test is, and is not
 
@@ -24303,8 +24306,9 @@ which could pass here, that owner decision 1599 took out (10.1).
   it leaves out), or for a further test by its name. Where the reason says that another test holds the rest, that test
   is among the further ones. Every live leg stands here too, since no live runner exists (10.8, item 8).
 - **Running one**: `sidecare2e/container/worker.py nightly <log-dir> --leg stack --test TEAM-1 --variant hosted --seed
-  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 40 of the scheduled
-  tests, 43 with their variants, need an input that `container/make-inputs.py` makes first and `--inputs` hands over.
+  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 67 of the scheduled
+  tests, 81 with their variants, take an input that `container/make-inputs.py` makes first and `--inputs` hands over. 23
+  of them run without it too: it is an older git or ripgrep.
 
 ### 11.2 The counts
 
@@ -24315,9 +24319,10 @@ which could pass here, that owner decision 1599 took out (10.1).
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | START | 7 | 4 | 3 | 0 | 13 | 13 | 28 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 12 | 1 | 0 |
-| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 54 | 0 | 0 |
+| HOME | 12 | 4 | 7 | 1 | 17 | 17 | 54 | 0 | 1 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
+| WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 1 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 15 | 0 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 12 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
@@ -24331,7 +24336,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
-| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 3 | 0 |
+| SITE | 8 | 2 | 4 | 2 | 10 | 8 | 4 | 3 | 0 |
 | LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
 | TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 4 | 3 |
@@ -24363,7 +24368,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
 | BOUNCE | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **614** | **290** | **303** | **21** | **704** | **690** | **627** | **43** | **51** |
+| **All** | **617** | **293** | **303** | **21** | **707** | **693** | **627** | **43** | **53** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24469,6 +24474,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [HOME-9](#home-9) | P1 | island, store | `IndexerAway` (store); `PhoneReceives`, `ReceiverMoves`, `TwoReceivers`, `Wake` (island) | — |
 | [HOME-10](#home-10) | P1 | store, island | — | — |
 | [HOME-11](#home-11) | P2 | island | — | — |
+| [HOME-12](#home-12) | P0 | default | — | live leg: the app on each system |
 <!-- /schedule -->
 
 #### 11.3.4 TEAM: Teams: people, roles, rules and removal
@@ -24683,6 +24689,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SITE-5](#site-5) | P1 | node | — | `OtherBrowser`: ur.io has no way yet to a browser that waits (DESIGN-UI.md TM3, owner decision 1476) |
 | [SITE-6](#site-6) | P2 | node | `Community` (node) | — |
 | [SITE-7](#site-7) | P2 | node, headless | — | — |
+| [SITE-11](#site-11) | P0 | headless | — | — |
 <!-- /schedule -->
 
 #### 11.3.20 LIFE: The long run: abuse, law, limits and disasters
@@ -25393,6 +25400,16 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
 | [BOUNCE-1](#bounce-1) | P0 | hosted | — | — |
+<!-- /schedule -->
+
+#### 11.4.14 WASM: Go apps, built and run on every app (DESIGN-COMPUTE.md §58)
+
+WASM-1 alone runs on the stack. What holds WASM-2 to WASM-18 stands with each of them in 10.10.
+
+<!-- schedule: WASM -->
+| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
+| --- | --- | --- | --- | --- |
+| [WASM-1](#wasm-1) | P0 | hosted | — | live leg: the phone apps |
 <!-- /schedule -->
 
 ## Appendix A: the compute end-to-end tasks handed to you
