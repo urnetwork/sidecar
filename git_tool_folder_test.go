@@ -241,8 +241,8 @@ func TestGitInitSaysWhoseItIs(t *testing.T) {
 	if text, err := world.answer("", "init"); err != nil || !strings.HasPrefix(text, "Initialized empty Git repository in ") || !strings.HasSuffix(text, "Only they make one, with ur repo create and its name. Tell them in your last message\n") {
 		t.Errorf("git init: %q, %v", text, err)
 	}
-	if text, err := world.answer("", "init", "/evs/garden"); !errors.Is(err, ErrGitInitNeedsPerson) || !strings.HasPrefix(err.Error(), `nothing was made: there is no repository "garden". There are `) ||
-		!strings.HasSuffix(err.Error(), "In your last message ask them to make it: ur repo create garden --git") {
+	if text, err := world.answer("", "init", "/evs/attic"); !errors.Is(err, ErrGitInitNeedsPerson) || !strings.HasPrefix(err.Error(), `nothing was made: there is no repository "attic". There are `) ||
+		!strings.HasSuffix(err.Error(), "Then ask them in your last message to make it: ur repo create attic --git") {
 		t.Errorf("a new repository: %q, %v", text, err)
 	}
 }

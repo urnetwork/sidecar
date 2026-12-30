@@ -344,6 +344,9 @@ type HarnessSettings struct {
 	ParkedCallCount int
 	// The most new repositories one run asks the person for (harness_tool_repository.go): 5. A request past it is refused.
 	RepositoryAskCount int
+	// The most new repositories that wait for the person's word at once, of every session. With so many, no session asks for
+	// another.
+	RepositoryOpenCount int
 	// The most cards one call puts to a person because what their yes rested on changed before it was used, the first
 	// included: 3. Past them the call is refused.
 	ChangedAskCount int
@@ -672,6 +675,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
 		RepositoryAskCount:      5,
+		RepositoryOpenCount:     10,
 		ChangedAskCount:         3,
 		ParkedResultByteCount:   50 * 1024,
 

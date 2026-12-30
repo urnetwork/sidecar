@@ -79,6 +79,17 @@ func harnessCopiesOf(workspace *harnessWorkspace) []Id {
 // Who writes a repository's commits, as EvsRepoRemotes says it, for one of files alone too. A repository that this device
 // hasn't opened yet is opened for it, and "" is one that has no commit and wasn't made for Git, or can't be reached now.
 func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
+	if held := harnessHeldRepoMode(ctx, network, repoId); held != "" {
+		return held
+	}
+	if harnessMadeForGit(ctx, network)[repoId] {
+		return scriptRefModeGit
+	}
+	return ""
+}
+
+// harnessRepoMode by what the repository holds alone: "" for one with no commit, whatever it was made for.
+func harnessHeldRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
 	kind := network.RepoKind(repoId)
 	if !EvsRepoKindHasRemote(kind) {
 		return scriptRefModeFile
@@ -91,13 +102,7 @@ func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId I
 		// only for what the client learns of it
 		_, _ = repo.List(ctx, &EvsReadArgs{})
 	}
-	if held := mode(); held != "" {
-		return held
-	}
-	if harnessMadeForGit(ctx, network)[repoId] {
-		return scriptRefModeGit
-	}
-	return ""
+	return mode()
 }
 
 // A network that knows which repositories their person made for Git, which one with nothing in it doesn't show.
@@ -132,6 +137,27 @@ var harnessMakeCopy func(ctx context.Context, call *HarnessCall, repoId Id) erro
 
 // A change in a Git repository by an agent that has no git to publish it with.
 var errHarnessCopyNoGit = errors.New("nothing was changed: this is a Git repository, and you have no git to commit with. evs_write saves one file there as a commit of its own")
+
+// The first file of a repository that was made for Git, by an agent that has no git. Saved as a file, it would make the
+// repository one of files for good.
+var errHarnessCopyFirst = errors.New("nothing was changed: this repository is for Git and still empty, and its first commit takes git, which you don't have. Say so in your last message")
+
+// Makes the working copy for an evs_write whose repository was made for Git and is still empty: a first file by itself
+// would make it one of files. Nothing for every other repository.
+func harnessFirstCopy(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, repoId Id) error {
+	if !harnessMadeForGit(ctx, network)[repoId] || harnessHeldRepoMode(ctx, network, repoId) != "" {
+		return nil
+	}
+	if harnessMakeCopy == nil || harnessCopyAway(call) {
+		return errHarnessCopyFirst
+	}
+	if err := harnessMakeCopy(ctx, call, repoId); errors.Is(err, errHarnessCopyNoGit) {
+		return errHarnessCopyFirst
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
 
 // One working copy, open. Its folder is a path of the workspace.
 type harnessCopy struct {

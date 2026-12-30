@@ -11,8 +11,12 @@
 //	otherwise the person may make it in their own way: under another name, for the other kind, or shown to their team. The
 //	          request then ends, and the agent hears what was made (MakeAskedRepository)
 //	no        nothing is made. The same call asks nobody a second time in that run
-//	nobody    the request waits like any other act that waits for the person (harness_wait_park.go), and nothing is made
-//	many      a run asks for RepositoryAskCount of them at most
+//	nobody    the request waits like any other act that waits for the person (harness_wait_park.go), and nothing is made. The
+//	          agent's last message says so first (harness_repository_waits.go)
+//	twice     a run has one card for a name, whatever it asked for or read meanwhile
+//	many      a run asks for RepositoryAskCount of them at most, and RepositoryOpenCount wait at once, of every run
+//	from      where the run had read from outside before it asked, the card says what
+//	rights    those that the person's agents have in any repository of theirs, and no others
 //
 // The requests for one name end together: once a repository of the name is made, whoever made it, the others are taken
 // back, and each agent hears that it is there.
@@ -25,8 +29,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const HarnessToolRepoCreate = "repo_create"
@@ -54,6 +62,8 @@ type harnessAskedRequest struct {
 type harnessRepositoriesAsked struct {
 	stateLock sync.Mutex
 	asked     map[string]bool
+	// The names whose wait the run's last message was held against (harness_repository_waits.go).
+	told map[string]bool
 }
 
 // Whether the run may ask for this one: it did before, or asked for fewer than limit.
@@ -72,6 +82,32 @@ func (self *harnessRepositoriesAsked) admits(create *RepositoryCreate, limit int
 	}
 	self.asked[key] = true
 	return true
+}
+
+// Notes that a last message was held against the wait for name, and answers whether one was before.
+func (self *harnessRepositoriesAsked) tell(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := gitRepositoryKey(name)
+	was := self.told[key]
+	if self.told == nil {
+		self.told = map[string]bool{}
+	}
+	self.told[key] = true
+	return was
+}
+
+// The approvals that say what this device's sessions asked for.
+type harnessAskedApprovals interface {
+	// The requests for actions of the kind, of every run, newest first, decided or not.
+	Asked(kind SidecarActionKind) []*StoredApprovalRequest
+}
+
+var _ harnessAskedApprovals = (*harnessGateApprovals)(nil)
+
+// See harnessAskedApprovals.
+func (self *harnessGateApprovals) Asked(kind SidecarActionKind) []*StoredApprovalRequest {
+	return self.gate.inbox.requestsOf(kind)
 }
 
 // ur repo create for one Harness.
@@ -148,7 +184,7 @@ func (self *harnessRepoCreateTool) Execute(ctx context.Context, callId string, a
 	if err != nil || self.harness.network == nil {
 		return nil, ErrHarnessToolOff
 	}
-	create := &RepositoryCreate{Name: harnessRepositoryName(in.Name), Git: in.Git}
+	create := &RepositoryCreate{Name: harnessRepositoryName(in.Name), Git: in.Git, Reasons: harnessRepositoryReasons(call)}
 	if create.check() != nil || !gitRepositoryNameValid(create.Name, setup.settings) || !evsNameStands(create.Name) {
 		return nil, fmt.Errorf("nothing was made: a repository can't be called %s. Its name is a word or a few, without a slash", harnessListedNames([]string{in.Name}))
 	}
@@ -163,6 +199,11 @@ func (self *harnessRepoCreateTool) Execute(ctx context.Context, callId string, a
 			return nil, err
 		} else if folder != "" {
 			return nil, fmt.Errorf("nothing was made: there is a repository %s already. It is %s", create.Name, folder)
+		}
+		if len(call.announcedApprovals) == 0 {
+			if err := self.askedBefore(call.Run().Id(), create); err != nil {
+				return nil, err
+			}
 		}
 		if limit := self.harness.settings.RepositoryAskCount; !call.Run().repositoriesAsked.admits(create, limit) {
 			return nil, fmt.Errorf("nobody was asked: this session has asked for %d new repositories, and that is the most. Use one of those that there are", limit)
@@ -206,6 +247,75 @@ func (self *harnessRepoCreateTool) Execute(ctx context.Context, callId string, a
 		return nil, fmt.Errorf("the repository %s isn't finished, though your person said yes. In your last message ask them to finish it: %s", create.Name, create.command())
 	}
 	return nil, fmt.Errorf("nobody was asked: this session asked for a repository %s too often", create.Name)
+}
+
+// What the run had read from outside as it asks. A call that is made again for its yes asks in the words of its card, unless
+// that said nothing and the run has read from outside since: then the gate asks again, and the new card says it (TS1).
+func harnessRepositoryReasons(call *HarnessCall) []RunTaintReason {
+	if call.parkedAction != nil {
+		if asked, err := parseRepositoryCreate(call.parkedAction.Action.GetDeviceAction()); err == nil && 0 < len(asked.Reasons) {
+			return asked.Reasons
+		}
+	}
+	if !call.Run().Tainted() {
+		return nil
+	}
+	reasons := repositoryCreateReasons(call.Run().TaintReasons())
+	if len(reasons) == 0 {
+		// marked, and nothing says why
+		reasons = []RunTaintReason{RunTaintFileMissing}
+	}
+	return reasons
+}
+
+// Why nobody is asked for the repository now: the run's own request for the name waits or had a no, or too many wait. Nil
+// for a request that can be made.
+func (self *harnessRepoCreateTool) askedBefore(runId Id, create *RepositoryCreate) error {
+	approvals, ok := self.harness.approvals.(harnessAskedApprovals)
+	if !ok {
+		return nil
+	}
+	waitingCount, isNewest := 0, true
+	for _, request := range approvals.Asked(SidecarActionRepositoryCreate) {
+		asked, err := parseRepositoryCreate(request.Action.Action.GetDeviceAction())
+		if err != nil {
+			continue
+		}
+		status, err := self.harness.approvals.Status(request.ApprovalId())
+		if err != nil {
+			continue
+		}
+		if status.State == ApprovalStatusPending {
+			waitingCount += 1
+		}
+		if recordIdOf(request.Request.GetRunId()) != runId || gitRepositoryKey(asked.Name) != gitRepositoryKey(create.Name) {
+			continue
+		}
+		switch status.State {
+		case ApprovalStatusPending:
+			text := "nobody was asked again. " + repositoryWaitsText(asked.Name)
+			if asked.Git != create.Git {
+				text += ". You asked for one " + asked.kindText() + ". Your person can still choose the other kind"
+			}
+			return errors.New(text)
+		case ApprovalStatusDenied, ApprovalStatusCancelled:
+			if isNewest {
+				return fmt.Errorf("%w: %s", ErrHarnessApprovalRefused, create.refusedText())
+			}
+		}
+		isNewest = false
+	}
+	if limit := self.harness.settings.RepositoryOpenCount; limit <= waitingCount {
+		return fmt.Errorf("nobody was asked: %d new repositories wait for your person's yes already, and that is the most. Do all the rest of the work without it, "+
+			"and say in your last message that %s isn't made", waitingCount, create.Name)
+	}
+	return nil
+}
+
+// What an agent hears of its person's no.
+func (self *RepositoryCreate) refusedText() string {
+	return "nothing was made: your person said no to a new repository " + self.Name + ". Don't ask for it again. Do all the rest of the work without it, and say in your last message what is left. " +
+		"If they want it after all, they make it: " + self.command()
 }
 
 // The command by which the person makes the repository themselves.
@@ -253,10 +363,23 @@ func (self *harnessRepoCreateTool) madeText(ctx context.Context, made *GitReposi
 	if gitRepositoryKey(made.Name) != gitRepositoryKey(asked) {
 		text = "Your person made it under another name than " + asked + ": " + text
 	}
+	if self.readOnly(made.RepoId, self.harness.clock.Now()) {
+		return text + "Your person's rules let you read there and not write. Say so in your last message"
+	}
 	if made.Git {
 		return text + "It is for Git: in that folder write files, then git add, git commit and git push."
 	}
 	return text + "It holds files: what you write in that folder is saved at once."
+}
+
+// Whether the network's rules keep this session from writing in a repository that it reads: a new one gives nobody a right
+// that they didn't have before.
+func (self *harnessRepoCreateTool) readOnly(repoId Id, now time.Time) bool {
+	if !slices.Contains(self.harness.network.RepoIds(), repoId) {
+		return false
+	}
+	check, installed := self.harness.network.Allow(protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
+	return installed && !check.Allowed
 }
 
 // See harnessAnsweredTool.
@@ -278,7 +401,7 @@ func (self *harnessRepoCreateTool) answered(ctx context.Context, approvalId Id, 
 			return self.madeText(ctx, made, create.Name), true
 		}
 	}
-	return "nothing was made: your person said no to a new repository " + create.Name + ". Don't ask for it again. Go on without it, and say in your last message what is left", false
+	return create.refusedText(), false
 }
 
 // Why the yes made nothing.

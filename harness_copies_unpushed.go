@@ -66,15 +66,24 @@ func (self *harnessAgent) withUnpushed(ctx context.Context, checks harnessOutcom
 	}
 	text := strings.Join(lines, "\n")
 	if self.run.copiesTold.checked() {
-		checks.detail = strings.TrimPrefix(checks.detail+"\n"+text, "\n")
-		return checks
+		return checks.noting(text)
 	}
-	text += "\nOr say in your last message that it isn't pushed, and why."
-	if checks.status != "failed" {
-		checks = harnessOutcome{}
+	return checks.failing(text + "\nOr say in your last message that it isn't pushed, and why.")
+}
+
+// The check with a line more for the person.
+func (self harnessOutcome) noting(text string) harnessOutcome {
+	self.detail = strings.TrimPrefix(self.detail+"\n"+text, "\n")
+	return self
+}
+
+// The check failed for what text says, in the Harness's own words, before what it failed for already.
+func (self harnessOutcome) failing(text string) harnessOutcome {
+	if self.status != "failed" {
+		self = harnessOutcome{}
 	}
-	checks.status = "failed"
-	checks.detail = strings.TrimSuffix(text+"\n"+checks.detail, "\n")
-	checks.claims = strings.TrimSuffix(text+"\n"+checks.claims, "\n")
-	return checks
+	self.status = "failed"
+	self.detail = strings.TrimSuffix(text+"\n"+self.detail, "\n")
+	self.claims = strings.TrimSuffix(text+"\n"+self.claims, "\n")
+	return self
 }

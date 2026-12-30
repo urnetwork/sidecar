@@ -33,7 +33,6 @@
 package sidecar
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,7 +129,7 @@ func (self *harnessParkedError) Error() string {
 	return fmt.Sprintf("the call is parked on approval %s", self.ApprovalId)
 }
 
-// What the call's answer says beside what it waits for, "" for what every such answer says.
+// What the call's answer says first, "" for what every such answer says beside what it waits for.
 func (self *harnessParkedError) notice() string {
 	if self.Kind != SidecarActionRepositoryCreate || self.Action == nil {
 		return ""
@@ -139,8 +138,7 @@ func (self *harnessParkedError) notice() string {
 	if err != nil {
 		return ""
 	}
-	return "There is no repository " + create.Name + " yet: your person was asked for it. Go on with what doesn't need it. You hear when they answer. " +
-		"If you end before that, say in your last message that " + create.Name + " waits for their yes"
+	return repositoryWaitsText(create.Name)
 }
 
 // What the call waits for, and of what.
@@ -183,7 +181,7 @@ type HarnessParkedCall struct {
 	Outcome     HarnessParkedOutcome `json:"outcome,omitempty"`
 	// it ended, and nothing says whether it ran
 	isUnknown bool
-	// what its answer says in the place of harnessParkedNotice, "" for that
+	// what its answer says first, in the place of harnessParkedNotice; "" for that
 	notice string
 }
 
@@ -411,6 +409,8 @@ func (self *Harness) ParkedCalls(runId Id) []*HarnessParkedCall {
 
 // What a parked call answers the model and records.
 type harnessParkedAnswer struct {
+	// Lines that stand before everything else, also before what a script printed; "" for none.
+	first   string
 	text    string
 	details json.RawMessage
 }
@@ -505,14 +505,18 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 
 // The parked call's own result, which the model reads until the message that ends it comes.
 func (self *HarnessParkedCall) answer() *harnessParkedAnswer {
-	answer := struct {
+	answer, first := struct {
 		Parked    Id     `json:"parked"`
 		WaitingOn string `json:"waiting_on"`
-		Notice    string `json:"notice"`
-	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: cmp.Or(self.notice, harnessParkedNotice)}
+		Notice    string `json:"notice,omitempty"`
+	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: harnessParkedNotice}, ""
+	if self.notice != "" {
+		// what an agent goes by isn't left to the end of a line
+		first, answer.Notice = self.notice+"\n", ""
+	}
 	text, _ := json.Marshal(answer)
 	details, _ := json.Marshal(self)
-	return &harnessParkedAnswer{text: string(text), details: details}
+	return &harnessParkedAnswer{first: first, text: string(text), details: details}
 }
 
 // What a parked call waits on, in words: the approval's kind as an approver's device shows it.

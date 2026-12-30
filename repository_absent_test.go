@@ -18,8 +18,8 @@ func TestRepoAbsentWords(t *testing.T) {
 	}{
 		{name: "attic", want: `there is no repository "attic"`},
 		{name: "attic", repos: []string{"boat"}, want: `there is no repository "attic". There is one: boat`},
-		{name: "baot", repos: []string{"attic", "boat", "club"}, want: `there is no repository "baot". There are 3: boat, attic, club`},
-		{name: "h", repos: []string{"a", "b", "c", "d", "e", "f", "h2"}, want: `there is no repository "h". There are 7, h2, a, b, c, d, e among them`},
+		{name: "boats", repos: []string{"attic", "boat", "club"}, want: `there is no repository "boats". There are 3: boat, attic, club`},
+		{name: "hut", repos: []string{"a", "b", "c", "d", "e", "f", "hut2"}, want: `there is no repository "hut". There are 7, hut2, a, b, c, d, e among them`},
 	} {
 		if got := RepoAbsentText(each.name, each.repos); got != each.want {
 			t.Errorf("%q among %q:\n got %s\nwant %s", each.name, each.repos, got, each.want)
@@ -27,9 +27,9 @@ func TestRepoAbsentWords(t *testing.T) {
 	}
 	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerSelf, false), "ur repo create attic makes it")
 	connect.AssertEqual(t, RepoAbsentNote("my notes", RepoMakerAsked, true),
-		"Your person makes a new repository, and ur repo create 'my notes' --git asks them for it. Go on with what doesn't need it: you hear when they answer")
+		"Your person makes a new repository, and ur repo create 'my notes' --git asks them for it. The request is kept, so do all the rest of the work now: you hear when they answer")
 	connect.AssertEqual(t, RepoAbsentNote("attic", RepoMakerPerson, false), "A new repository is made by your person alone. You can't make one, and no command of yours does. "+
-		"Go on with what doesn't need it. In your last message ask them to make it: ur repo create attic")
+		"Do all the rest of the work, everything that doesn't need it. Then ask them in your last message to make it: ur repo create attic")
 }
 
 // A write into a repository that isn't there says so with what the agent can do: ask its person where it has the command

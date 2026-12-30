@@ -1487,6 +1487,11 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		}
 		return nil, errHarnessEvsUncertain
 	}
+	if !plan.remove {
+		if err := harnessFirstCopy(ctx, call, network, plan.repoId); err != nil {
+			return nil, err
+		}
+	}
 	if copied, err = plan.intoCopy(ctx, tool, network); err != nil {
 		return nil, err
 	}

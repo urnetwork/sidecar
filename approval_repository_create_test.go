@@ -14,7 +14,7 @@ import (
 // A request for a new repository.
 func testRepositoryCreateAction(t *testing.T, git bool) *StoredCanonicalAction {
 	t.Helper()
-	stored, err := NewRepositoryCreateAction(&RepositoryCreate{Name: "garden", Git: git})
+	stored, err := NewRepositoryCreateAction(&RepositoryCreate{Name: "attic", Git: git})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,9 +27,9 @@ func TestRepositoryCreateReadsBack(t *testing.T) {
 		device := testRepositoryCreateAction(t, git).Action.GetDeviceAction()
 		create, err := parseRepositoryCreate(device)
 		connect.AssertEqual(t, err, nil)
-		connect.AssertEqual(t, *create, RepositoryCreate{Name: "garden", Git: git})
+		connect.AssertEqual(t, *create, RepositoryCreate{Name: "attic", Git: git})
 		connect.AssertEqual(t, device.GetTitle(), "Make a new repository")
-		connect.AssertEqual(t, device.GetTarget(), "garden")
+		connect.AssertEqual(t, device.GetTarget(), "attic")
 		connect.AssertEqual(t, strings.Contains(strings.Join(device.GetLines(), "\n"), "for Git"), git)
 		if kind := SidecarActionRepositoryCreate; !approvalPersonAlone(kind) || approvalAutoKind(kind) || !approvalComputeKind(kind) {
 			t.Error("somebody else than the person can decide")
@@ -39,7 +39,15 @@ func TestRepositoryCreateReadsBack(t *testing.T) {
 			t.Errorf("a card with other words: %v", err)
 		}
 	}
-	for _, name := range []string{"", " ", " garden", "garden ", ".", "..", ".git", "a/b", `a\b`, "a\nb", "<name>", "a\u202eb", strings.Repeat("a", 2000)} {
+	for _, reasons := range [][]RunTaintReason{{"made_up"}, {RunTaintWebTool, RunTaintUntrustedData}, {RunTaintWebTool, RunTaintWebTool}} {
+		if _, err := NewRepositoryCreateAction(&RepositoryCreate{Name: "attic", Reasons: reasons}); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%q: %v", reasons, err)
+		}
+		if _, err := NewRepositoryCreateAction(&RepositoryCreate{Name: "attic", Reasons: repositoryCreateReasons(reasons)}); err != nil {
+			t.Errorf("%q as a request holds them: %v", reasons, err)
+		}
+	}
+	for _, name := range []string{"", " ", " attic", "attic ", ".", "..", ".git", "a/b", `a\b`, "a\nb", "<name>", "a\u202eb", strings.Repeat("a", 2000)} {
 		if _, err := NewRepositoryCreateAction(&RepositoryCreate{Name: name}); !errors.Is(err, ErrCanonicalActionInvalid) {
 			t.Errorf("%q: %v", name, err)
 		}
@@ -55,7 +63,7 @@ func TestApprovalLinesOfARepository(t *testing.T) {
 		action *StoredCanonicalAction
 		want   []string
 	}{
-		{action: testRepositoryCreateAction(t, false), want: []string{"repository outside | content garden"}},
+		{action: testRepositoryCreateAction(t, false), want: []string{"repository outside | content attic"}},
 		{action: again, want: []string{"repository outside | content b\u00fccher", "(repository.attempt) support | "}},
 	} {
 		got := testApprovalLinesOfCompute(t, each.action)

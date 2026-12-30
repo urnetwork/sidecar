@@ -444,6 +444,10 @@ func (self *GitHostSetup) reserveRepository(ctx context.Context, memberId Id, na
 			if row.SidecarId == me.SidecarId {
 				// asked for again now, so no other device takes the name while this one goes on
 				row.AskedMs, row.Git, row.Request = now.UnixMilli(), args.Git, args.request
+				if args.request != "" {
+					// a card said the name, and what it said is made, to the letter
+					row.Name = name
+				}
 				reserved, resumed = row, true
 				return nil
 			}
