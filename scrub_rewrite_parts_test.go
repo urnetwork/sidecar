@@ -285,9 +285,10 @@ func TestRedactionRewriteShowsInTheRunsPages(t *testing.T) {
 	}
 	testShareAlarms(t, tablet)
 
-	if err := laptop.attempt(4); err != nil || !laptop.done() {
-		t.Fatalf("the redaction ends as %+v: %v", laptop.progress(), err)
+	if err := laptop.attempt(4); err != nil {
+		t.Fatalf("the redaction stands at %+v: %v", laptop.progress(), err)
 	}
+	session.world.requireGone(value, laptop)
 	phone, fresh, view := session.openOn(t, recorder.run.RunId)
 	marked := 0
 	for _, node := range view.Nodes {
