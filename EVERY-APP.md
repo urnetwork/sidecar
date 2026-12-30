@@ -351,7 +351,7 @@ The sdk's Sidecar calls that no page makes for the app, each at the row that nee
 
 ## The apps' own tests
 
-A journey proves that the call does it. That the app's own screen makes this call and shows its answer is proven by the app's own test: file and test. A name with "?" before it was found by the page's name and read by nobody: the cell counts as empty until somebody has read the test, seen that it is this call, and taken the "?" away. `ur` has no column: its journeys type at the real program's terminal and read what it prints.
+A journey proves that the call does it. That the app's own screen makes this call and shows its answer is proven by the app's own test: file and test. A name with "?" before it was found by the page's name and read by nobody: the cell counts as empty until somebody has read the test, seen that it is this call, and taken the "?" away. The main things need such a test in every app that can do them: start-community, start-pro, buy-pro, words, restart, unlock, who-reads, device-in, device-remove, words-back, keys-lost, sign-out, export, restore, mail-on, mail-address, mail-read, mail-search, mail-send, mail-block, bot-run, bot-question, bot-approve, bot-search, bot-attached, bot-left-open, compute-balance, compute-buy, compute-change-plan, paygo, compute-limit, storage-see, storage-cap, storage-move, storage-home, storage-bring-back, storage-copies. For any other row an empty cell is listed and fails nothing (owner decision 1724). `ur` has no column: its journeys type at the real program's terminal and read what it prints.
 
 | Row | iPhone, iPad and Mac | Android | Browser | Windows | Linux |
 |---|---|---|---|---|---|
