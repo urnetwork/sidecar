@@ -19862,6 +19862,10 @@ read        version 2 of git's own protocol, over the connection's egress and wi
             rules list: one commit with its trees, then the bytes of the files that are read. Every object is held to
             its id, so the head the host names fixes every file. An approved base counts while the default branch
             holds it. A run that reads history asks for `TemplateFetchCommitCount` commits at a time
+asked       a run asks the host before and after each thing it does which repository it is and where its default branch
+            stands. It sends the tag of the last answer (If-None-Match), of which the device keeps `HeldAnswerMaxCount`
+            in memory, and the host answers 304 where that one still stands: no answer is older than the question, and
+            a host with an hourly limit for a person, as GitHub's 5,000, counts only what changed
 kept        a run's branch nobody has answered for stays sealed on the runner, at most `TemplateKeptBranchMaxCount` for
             a repository; the repository's own host and evs never see it. An enclave that is gone takes it along, and
             the next run starts over
