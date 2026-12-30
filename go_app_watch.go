@@ -37,7 +37,7 @@ func goAppEvsWatchCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err := request.read(args); err != nil {
 		return err
 	}
-	place, err := run.evsPlace(&wire.EvsRequest{Repo: args.Repo, Folder: args.Folder}, false, true)
+	place, err := run.evsPlace(ctx, request, &wire.EvsRequest{Folder: args.Folder}, false, true)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func goAppEvsWatchCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	}
 	defer func() { watch.follower.Close() }()
 	run.recordRead(request.name(), place.need.name)
-	if err := request.answer(nil, nil); err != nil {
+	if err := request.answer(&wire.WatchResult{Folder: place.written}, nil); err != nil {
 		return err
 	}
 	return watch.serve(ctx, request.stream)

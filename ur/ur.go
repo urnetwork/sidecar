@@ -10,8 +10,9 @@
 //	}
 //
 // A Go app acts as itself, never as the person, and holds no key. The first use of a thing, a folder, a name or a
-// recipient, asks the person, and the call waits for the answer. A no is ErrRefused. The answer belongs to the exact
-// file: once it is built again, it asks again.
+// recipient, asks the person, and the call waits for the answer. A no is ErrRefused, or for a repository of the network
+// that the Go app was let into nowhere fs.ErrNotExist, as one that isn't there. The answer belongs to the exact file: once
+// it is built again, it asks again.
 //
 // Each process has a device and a sidecar of its own, which run outside of the file. This package holds two small remotes
 // for them and no engine. Every call has a stream on the pipe that joins the two (protocol/wire). An area opens its streams by
@@ -76,7 +77,8 @@ func codeError(code wire.Code) error {
 	return ErrFailed
 }
 
-// A call that the bridge answered with an error. Unwrap gives one of the errors above, fs.ErrNotExist or fs.ErrClosed.
+// A call that the bridge answered with an error. Unwrap gives one of the errors above, fs.ErrNotExist, fs.ErrExist or
+// fs.ErrClosed.
 type Error struct {
 	// the call, as "evs.read"
 	Call string

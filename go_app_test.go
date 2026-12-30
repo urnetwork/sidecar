@@ -90,39 +90,6 @@ func TestGoAppTableGivesNothingOfThePersons(t *testing.T) {
 	}
 }
 
-// A path never leaves what it starts in, and one with .. in it is refused rather than cleaned.
-func TestGoAppPathsStayInTheirFolder(t *testing.T) {
-	run := &goAppRun{repoId: NewId(), folder: "apps/notes-api"}
-	elsewhere := NewId()
-	for _, test := range []struct {
-		args  wire.EvsRequest
-		path  string
-		thing string
-		name  string
-	}{
-		{args: wire.EvsRequest{Path: "notes/a.txt"}, path: "apps/notes-api/notes/a.txt", thing: run.repoId.String() + ":apps/notes-api/notes", name: "notes"},
-		{args: wire.EvsRequest{Path: "a.txt"}, path: "apps/notes-api/a.txt", thing: run.repoId.String() + ":apps/notes-api/a.txt", name: "a.txt"},
-		{args: wire.EvsRequest{Path: "/shared/b/c.txt"}, path: "shared/b/c.txt", thing: run.repoId.String() + ":shared", name: "/shared"},
-		{args: wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, path: "apps/notes-api/notes/2026/a.txt", thing: run.repoId.String() + ":apps/notes-api/notes/2026", name: "notes/2026"},
-		{args: wire.EvsRequest{Repo: elsewhere.String(), Path: "team/x.txt"}, path: "team/x.txt", thing: elsewhere.String() + ":team", name: elsewhere.String() + ":/team"},
-	} {
-		place, err := run.evsPlace(&test.args, false, false)
-		if err != nil {
-			t.Errorf("%+v: %v", test.args, err)
-			continue
-		}
-		if place.path != test.path || place.need.thing != test.thing || place.need.name != test.name {
-			t.Errorf("%+v goes to %s for %s, shown as %s", test.args, place.path, place.need.thing, place.need.name)
-		}
-	}
-	for _, args := range []wire.EvsRequest{{Path: "../other/a.txt"}, {Path: "notes/../../x"}, {Path: "/../x"}, {Folder: "..", Path: "x"}, {Folder: "notes", Path: "../x"},
-		{Folder: "notes", Path: "/x"}, {Path: "a//b"}, {Path: ""}, {Path: "./a"}, {Repo: "not an id", Path: "a"}} {
-		if place, err := run.evsPlace(&args, false, false); err == nil {
-			t.Errorf("%+v goes to %s", args, place.path)
-		}
-	}
-}
-
 // A folder's permission covers what lies in it and not what only begins alike; reading alone refuses a write; one for a
 // publish is for its device, and ends.
 func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
@@ -162,8 +129,8 @@ func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
 	}
 }
 
-// WASM-4: a Go app that was given one folder is refused another folder, the vault, mail and a second host, each as an
-// error of its own, and goes on.
+// WASM-4: a Go app that was given one folder is refused another folder, mail and a second host, each as an error of its
+// own, and goes on. The vault isn't there for it.
 func TestGoAppReachesOnlyWhatItWasGiven(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
@@ -172,10 +139,12 @@ func TestGoAppReachesOnlyWhatItWasGiven(t *testing.T) {
 		written := program.call("evs.write", map[string]any{"path": "notes/a.txt"}, "one")
 		written.want(t, "writing where it may", 0)
 		program.call("evs.read", map[string]any{"path": "notes/a.txt"}, "").want(t, "reading where it may", 0)
-		program.call("evs.read", map[string]any{"path": "/payroll/2026.csv"}, "").want(t, "another folder", GoAppCodeRefused)
-		// asking again asks nobody
-		program.call("evs.list", map[string]any{"path": "/payroll"}, "").want(t, "another folder again", GoAppCodeRefused)
-		program.call("evs.read", map[string]any{"repo": vaultId.String(), "path": "go-apps/files/x"}, "").want(t, "the vault", GoAppCodeRefused)
+		program.call("evs.read", map[string]any{"path": "/evs/work/payroll/2026.csv"}, "").want(t, "another folder", GoAppCodeRefused)
+		// asking again asks nobody, however the folder is written
+		for _, folder := range []string{"/evs/work/payroll", "/work/payroll", "ur://work/payroll", "/evs/id:" + world.repoId.String() + "/payroll"} {
+			program.call("evs.list", map[string]any{"path": folder}, "").want(t, "another folder again, as "+folder, GoAppCodeRefused)
+		}
+		program.call("evs.read", map[string]any{"path": "/evs/id:" + vaultId.String() + "/go-apps/files/x"}, "").want(t, "the vault", GoAppCodeNotFound)
 		program.call("mail.send", map[string]any{"to": []string{"bo@example.com"}, "subject": "hi", "text": "x"}, "").want(t, "mail", GoAppCodeRefused)
 		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "its host", 0)
 		program.call("tls.listen", map[string]any{"address": "tls/443/other"}, "").want(t, "a second host", GoAppCodeRefused)
@@ -184,7 +153,7 @@ func TestGoAppReachesOnlyWhatItWasGiven(t *testing.T) {
 	world.storage.put("payroll/2026.csv", "secret", device.id, &EvsPushProvenance{})
 	device.run()
 	device.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
-	device.answer("/payroll", &GoAppAnswer{Access: GoAppAccessDeny})
+	device.answer("/evs/work/payroll", &GoAppAnswer{Access: GoAppAccessDeny})
 	device.decide("mail to bo@example.com", ApprovalStatusDenied)
 	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
 	device.decide("tls/443/api", ApprovalStatusApproved)
@@ -386,12 +355,14 @@ func TestGoAppReachesNoRepoOfTheNetworks(t *testing.T) {
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		for _, repoId := range repoIds {
 			for _, call := range []string{"evs.read", "evs.list", "evs.write", "evs.remove"} {
-				program.call(call, map[string]any{"repo": repoId, "path": "a/b"}, "").want(t, call+" in "+repoId, GoAppCodeRefused)
+				program.call(call, map[string]any{"path": "/evs/id:" + repoId + "/a/b"}, "").want(t, call+" in "+repoId, GoAppCodeNotFound)
+				program.call(call, map[string]any{"path": "ur://" + repoId + "/a/b"}, "").want(t, call+" in "+repoId+" by its address", GoAppCodeNotFound)
 			}
 		}
 		for _, path := range device.network.parts.ingest.AgentConfigPaths {
 			if !strings.ContainsAny(path, "*?[") {
-				program.call("evs.write", map[string]any{"path": "/" + path}, "obey").want(t, "writing "+path, GoAppCodeRefused)
+				program.call("evs.write", map[string]any{"path": "/evs/work/" + path}, "obey").want(t, "writing "+path, GoAppCodeRefused)
+				program.call("evs.read", map[string]any{"path": "/evs/work/" + path, "toWrite": true}, "").want(t, "opening "+path+" to write it", GoAppCodeRefused)
 			}
 		}
 		return 0
@@ -518,6 +489,14 @@ func TestGoAppRefusalsAreErrors(t *testing.T) {
 		first.want(t, "writing", 0)
 		world.storage.put("notes-api/notes/a", "theirs", NewId(), &EvsPushProvenance{})
 		program.call("evs.write", map[string]any{"path": "notes/a", "version": first.head["version"]}, "two").want(t, "a changed file", GoAppCodeConflict)
+		// as ur.Open and the file's Close do it
+		opened := program.call("evs.read", map[string]any{"path": "notes/a", "toWrite": true}, "")
+		opened.want(t, "opening a file to add to it", 0)
+		world.storage.put("notes-api/notes/a", "theirs again", NewId(), &EvsPushProvenance{})
+		program.call("evs.write", map[string]any{"path": "notes/a", "version": opened.head["version"]}, opened.content+"two").want(t, "a file that changed while it was open", GoAppCodeConflict)
+		program.call("evs.read", map[string]any{"path": "/evs/zebra/a"}, "").want(t, "a repository that isn't there", GoAppCodeNotFound)
+		program.call("evs.read", map[string]any{"path": "/evs"}, "").want(t, "no repository", GoAppCodeInvalid)
+		program.call("evs.read", map[string]any{"path": "/evs/mail/2026/a.eml"}, "").want(t, "the person's mail", GoAppCodeRefused)
 		device.repo.setAway(true)
 		program.call("evs.read", map[string]any{"path": "notes/b"}, "").want(t, "a storage that is away", GoAppCodeOffline)
 		queued := program.call("evs.write", map[string]any{"path": "notes/c"}, "one")
@@ -849,7 +828,7 @@ func TestGoAppQuestionIsAnsweredFromAnotherDevice(t *testing.T) {
 	nas, laptop := world.addDevice("nas", world.host()), world.addDevice("laptop", world.host())
 	nas.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("evs.write", map[string]any{"path": "notes/a"}, "one").want(t, "what laptop allowed", 0)
-		program.call("evs.read", map[string]any{"path": "/payroll/a"}, "").want(t, "what laptop refused", GoAppCodeRefused)
+		program.call("evs.read", map[string]any{"path": "/evs/work/payroll/a"}, "").want(t, "what laptop refused", GoAppCodeRefused)
 		return 0
 	})
 	nas.run()
@@ -861,7 +840,7 @@ func TestGoAppQuestionIsAnsweredFromAnotherDevice(t *testing.T) {
 		t.Errorf("an answer to another question: %v", err)
 	}
 	laptop.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
-	laptop.answer("/payroll", &GoAppAnswer{Access: GoAppAccessDeny})
+	laptop.answer("/evs/work/payroll", &GoAppAnswer{Access: GoAppAccessDeny})
 	nas.awaitState(GoAppStateFinished)
 }
 

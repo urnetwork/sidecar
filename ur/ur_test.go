@@ -337,9 +337,15 @@ func TestADialledConnection(t *testing.T) {
 func TestWatchTakesWhatChanged(t *testing.T) {
 	asked := make(chan string, 8)
 	next := make(chan *wire.WatchEvents)
+	// as the app writes the folder
+	written := "notes"
 	testApp(t, func(app *wire.Pipe, call *testCall) {
 		asked <- call.name + " " + call.args
-		wire.WriteMessage(call.stream, &wire.AnswerHead{}, nil)
+		resultBytes, err := json.Marshal(&wire.WatchResult{Folder: written})
+		if err != nil {
+			t.Error(err)
+		}
+		wire.WriteMessage(call.stream, &wire.AnswerHead{Result: resultBytes}, nil)
 		for {
 			if err := wire.ReadHead(call.stream, &wire.WatchNext{}); err != nil {
 				asked <- "over"
@@ -386,13 +392,30 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 		t.Errorf("after the permission was taken back: %+v, %v", event, watcher.Err())
 	}
 
+	// an evs path goes to the app as it is written, and the events have the app's own way of writing it
+	written = "/evs/family/2026"
+	if watcher, err = Watch(" ur://family//2026"); err != nil {
+		t.Fatal(err)
+	}
+	expect(`ur.evs watch {"folder":" ur://family//2026"}`)
+	expect("next")
+	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{{Op: wire.WatchCreated, Path: "may.txt", Version: "2"}}}
+	if event := <-watcher.Events; event.Path != "/evs/family/2026/may.txt" {
+		t.Errorf("%+v", event)
+	}
+	expect("next")
+	watcher.Close()
+	next <- &wire.WatchEvents{}
+	expect("over")
+
 	// in a folder that was opened its paths are below that folder
-	folder := OpenRepoFolder("0123", "team")
+	written = "/evs/plum/team"
+	folder := OpenRepoFolder("plum", "/team")
 	watcher, err = folder.Watch(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(`ur.evs watch {"repo":"0123","folder":"/team"}`)
+	expect(`ur.evs watch {"folder":"/evs/plum/team"}`)
 	expect("next")
 	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{{Op: wire.WatchWritten, Path: "plan.txt", Version: "3", Own: true}}}
 	if event := <-watcher.Events; *event != (Event{Path: "plan.txt", Op: Written, Version: "3", Own: true}) {
@@ -411,7 +434,7 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 	if watcher, err = folder.Watch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	expect(`ur.evs watch {"repo":"0123","folder":"/team"}`)
+	expect(`ur.evs watch {"folder":"/evs/plum/team"}`)
 	expect("next")
 	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{{Op: wire.WatchWritten, Path: "plan.txt", Version: "4"}}}
 	cancel()

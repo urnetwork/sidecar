@@ -88,18 +88,26 @@ const (
 )
 
 type EvsRequest struct {
-	// empty for the Go app's own storage
-	Repo string `json:"repo,omitempty"`
-	// the folder that is asked for, empty for the first one of the path
+	// the folder that is asked for, named as Path can be; empty for the first folder of the path
 	Folder string `json:"folder,omitempty"`
-	Path   string `json:"path"`
+	// as the program wrote it, since the host alone reads it: a path in the Go app's own source folder, or an evs path in any
+	// of its forms, as /evs/family/visits.md or ur://family/visits.md. Below a Folder, a path in it
+	Path string `json:"path"`
 	// what a write or a removal is made on, empty for a file that isn't there
 	Version string `json:"version,omitempty"`
+	// of CallRead: the file is opened to be written. The person is asked for writing now, and not once it is done, and a file
+	// that isn't there is an empty version and no error
+	ToWrite bool `json:"toWrite,omitempty"`
+	// of CallRead: its version alone, since all that it holds is written over
+	NoContent bool `json:"noContent,omitempty"`
 }
 
 // Of CallRead and CallWrite.
 type EvsVersionResult struct {
 	Version string `json:"version"`
+	// the file as every tool writes it, /evs/<repository>/<path>; one that was named by its path in the Go app's own source
+	// folder is written so
+	Path string `json:"path,omitempty"`
 }
 
 type EvsListResult struct {
@@ -111,17 +119,22 @@ type EvsEntry struct {
 	IsFolder bool   `json:"folder,omitempty"`
 }
 
-// The answer, an empty result, says that the person allowed it. From then on the file writes a WatchNext when it has
-// handled what it got, and the host answers each with one WatchEvents, once something has changed. Between two of them
-// the host merges what changes. A permission that is withdrawn closes the stream with CodeRefused.
+// The answer says that the person allowed it. From then on the file writes a WatchNext when it has handled what it got, and
+// the host answers each with one WatchEvents, once something has changed. Between two of them the host merges what
+// changes. A permission that is withdrawn closes the stream with CodeRefused.
 type WatchRequest struct {
-	Repo   string `json:"repo,omitempty"`
+	// named as EvsRequest.Path is
 	Folder string `json:"folder"`
 	// the version of the last event that the file handled, empty for from now on
 	Since string `json:"since,omitempty"`
 	// leaves out what this process writes itself. What somebody else changed is told even where an own change of the same
 	// path came after it
 	SkipOwn bool `json:"skipOwn,omitempty"`
+}
+
+type WatchResult struct {
+	// the folder as EvsVersionResult.Path writes a file, empty for the Go app's whole source folder
+	Folder string `json:"folder,omitempty"`
 }
 
 type WatchNext struct{}

@@ -53,7 +53,8 @@ const (
 	GoAppCodeNewerApp = wire.CodeNewerApp
 )
 
-// A call's error as the file gets it. Message is the core's own words: it names no path, key or host of the network.
+// A call's error as the file gets it. Message is the core's own words: it names no path, key or host of the network but
+// the Go app's own repository and what the program wrote itself.
 type GoAppError struct {
 	Code    GoAppCode
 	Message string

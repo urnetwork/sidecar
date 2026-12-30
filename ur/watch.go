@@ -50,7 +50,8 @@ const (
 
 // One changed file. A file that was renamed is a Removed and a Created.
 type Event struct {
-	// as ReadFile takes it, or of Folder.Watch as Folder.ReadFile does
+	// as ReadFile takes it: in the Go app's own source folder, or /evs/<repository>/<path> of a folder that was named by an evs
+	// path. Of Folder.Watch it is as Folder.ReadFile takes it
 	Path string
 	Op   Op
 	// where Since goes on after this event. It isn't the file's own version, which ReadFile gives
@@ -82,7 +83,7 @@ type Watcher struct {
 	Events <-chan *Event
 
 	call *call
-	// before each path
+	// the folder as the app writes it, which each path begins with
 	prefix string
 	events chan *Event
 
@@ -93,28 +94,33 @@ type Watcher struct {
 	err       error
 }
 
-// Follows a folder and everything under it, in the Go app's own source folder, or from its storage's root with a leading
-// slash. It asks for reading as the first use of the folder does, and waits for the answer. A Go app has at most 16.
+// Follows a folder and everything under it, one of the Go app's own source folder or an evs path. It asks for reading as
+// the first use of the folder does, and waits for the answer. A Go app has at most 16.
 func Watch(name string, options ...WatchOption) (*Watcher, error) {
-	return OpenFolder(name).watch(context.Background(), name, options)
+	return OpenFolder(name).watch(context.Background(), true, options)
 }
 
 // See Watch. ctx ends the wait for the person's answer, and the watch after it.
 func (self *Folder) Watch(ctx context.Context, options ...WatchOption) (*Watcher, error) {
-	return self.watch(ctx, "", options)
+	return self.watch(ctx, false, options)
 }
 
-func (self *Folder) watch(ctx context.Context, prefix string, options []WatchOption) (*Watcher, error) {
+// isWhole has each event's path begin with the folder's.
+func (self *Folder) watch(ctx context.Context, isWhole bool, options []WatchOption) (*Watcher, error) {
 	chosen := &watchOptions{}
 	for _, option := range options {
 		option(chosen)
 	}
-	request := &wire.WatchRequest{Repo: self.repo, Folder: self.path, Since: string(chosen.since), SkipOwn: chosen.skipOwn}
-	call, err := openHost(ctx, wire.AreaEvs, openEvs, wire.CallWatch, self.path, request, nil)
+	request := &wire.WatchRequest{Folder: self.path, Since: string(chosen.since), SkipOwn: chosen.skipOwn}
+	followed := &wire.WatchResult{}
+	call, err := openHost(ctx, wire.AreaEvs, openEvs, wire.CallWatch, self.path, request, followed)
 	if err != nil {
 		return nil, err
 	}
-	watcher := &Watcher{call: call, prefix: prefix, events: make(chan *Event), closed: make(chan struct{})}
+	watcher := &Watcher{call: call, events: make(chan *Event), closed: make(chan struct{})}
+	if isWhole {
+		watcher.prefix = followed.Folder
+	}
 	watcher.Events = watcher.events
 	go watcher.run(ctx)
 	return watcher, nil

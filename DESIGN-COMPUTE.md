@@ -267,6 +267,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
+| CO-277 | "the ur bridge in go apps should support a basic file read and file write using the evs path spec, e.g. open('/evs/blah/b', 'r') or open('ur://blah/b', 'r'). it should support all the standard evs path variants" (2026-12-30) | §58.5.2, §31.5; WASM-4, WASM-9 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -12812,6 +12813,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   | a time | RFC 3339, to the second, in UTC: `2026-12-29T15:12:00Z` | another zone, a date, milliseconds |
   | a size | bytes, as a number | |
 
+  - A Go app names a file of the network by the same forms in every call of its bridge (58.5.2). There, a path without any of them is one of the app's own source folder.
   - A member that means the same has the same name in every answer: `repo`, `path`, `id`, `time`, `size`, `version`, `url`. A second thing of the kind says what it is: `approval_id`, `push_id`, `not_before`, `expires`, `repo_version`. A number of seconds or milliseconds is never a time.
   - A date where the time is a beginning is the day's first second in UTC, and where it is an end its last. A time that names no zone is refused, and asked for one. An address of another network is refused, the session's own is named, and so is a repository of it that the address may have meant. A deletion, an access request and an approval take no beginning of an id. A write and a deletion name a file: a path that ends with `/` is refused, and so is the deletion of a folder, before a person is asked for it: it would take with it the files that an approval guards.
   - A test runs every tool that the Harness's registry and MCP's catalog have over made-up data, finds these things in what it answers, and holds them to this; another hands what each tool answers to each tool that takes such a thing. A new tool that no made-up data gives an answer fails, unless the reason stands there (SKL-20).
@@ -25710,7 +25712,7 @@ message GitHostSetUp {
 |---|---|
 | A | **The toolchain**: Go's own compiler and linker, copied under our import path, in every app (58.3) |
 | B | **Running**: wazero on desktops, the web engine on phones and ur.io (58.4) |
-| C | **The bridge**: a Go package, `ur`, with small remotes for the process's own device and sidecar (58.5), and `ur.Watch`, which follows a folder (58.5.1) |
+| C | **The bridge**: a Go package, `ur`, with small remotes for the process's own device and sidecar (58.5), `ur.Watch`, which follows a folder (58.5.1), and `ur.Open`, which opens a file by its path (58.5.2) |
 | D | **Its own identity**: permissions held by the file, asked for as it needs them (58.6) |
 
 "Program" already means a set of agent instructions (§29), so these are Go apps (Q-WASM-2).
@@ -25914,9 +25916,65 @@ limits      16 watches an app, each a subscription of its own sidecar, so they e
 bridge      one call, answered when something has changed: no new mechanism, and no work while it waits
 ```
 
+- **Any folder of the network** can be followed, by any form of its path (58.5.2). An event's path begins as the folder is written: `notes/a.txt`, or `/evs/family/2026/may.md`.
 - **On a phone** events stop when the app is suspended. On return the app gets what changed, merged. No wake push starts a Go app.
 - **On ur.io** it works while the page is open: a page can't listen, but it can follow.
 - **Two running copies both see each change.** "Keep running on" makes that common. An app that acts on a change, by sending mail say, first writes that it has taken it: the second copy's write is refused, since it was made on an older version (58.8).
+
+#### 58.5.2 Files by their path (CO-277)
+
+**`ur.Open` opens a file of EVS by its path,** as `open` does elsewhere, for reading or for writing. What it answers is an ordinary Go file: it reads, writes and seeks, and `csv.NewReader`, `io.Copy` and `fmt.Fprintf` take it.
+
+```go
+in, err := ur.Open("/evs/family/visits.csv", "r")
+if err != nil {
+	log.Fatal(err)
+}
+rows, err := csv.NewReader(in).ReadAll()
+// ...
+out, err := ur.Open("ur://family/count.txt", "w")
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Fprintf(out, "%d visits", len(rows)-1)
+if err := out.Close(); err != nil { // the write itself: ur.ErrConflict where somebody wrote it in between
+	log.Fatal(err)
+}
+```
+
+| Mode | What it does | Where the file isn't there |
+|---|---|---|
+| `"r"`, or none | reads | `fs.ErrNotExist` |
+| `"w"` | writes it anew | makes it |
+| `"a"` | adds to its end | makes it |
+| `"x"` | makes it; `fs.ErrExist` where it is there | makes it |
+| `"r+"` | reads and writes what is there | `fs.ErrNotExist` |
+| `"w+"`, `"a+"`, `"x+"` | as without the `+`, and reads as well | makes it |
+
+A `b` or a `t`, for bytes or text elsewhere, changes nothing. Any other mode is refused, and the answer has the ones there are.
+
+**Which file a path means.** `ReadFile`, `WriteFile`, `Remove`, `ReadDir`, `OpenFolder` and `Watch` read a path as `Open` does:
+
+| Path | What it means |
+|---|---|
+| `notes/a.txt`, `./notes/a.txt` | a file of the Go app's own source folder |
+| `/evs/blah/b` | the file `b` of the network's repository `blah`. Every answer writes it so |
+| `/blah/b`, `evs/blah/b` | the same. `evs/…` without a `/` before it is the Go app's own folder of that name, where it has one |
+| `ur://<network>/blah/b`, with the network's name or id, or `<net>` as it stands | the same. An address of another network answers as a repository that isn't there |
+| `ur://blah/b` | the same, unless `blah` is this network's own name: then the next part is the repository |
+| `/evs/id:<id>/b`, `/evs/<id>/b`, `ur://<network>/id:<id>/b`, and an id wherever a name stands above | the same, whatever the repository is called |
+| `/evs/blah@draft/b`, a branch | refused: a Go app works on a repository as it stands |
+| `/evs/mail/…` | refused: a Go app doesn't read mail |
+| `..` anywhere, and `/evs` alone | refused |
+
+- **The app outside reads the path,** with the reader that all tools share (31.5), and the file holds no part of it (D-WASM-17). Such a path costs a look at the network's names, and one in the own folder doesn't.
+- **A path that begins with `/` was one from the root of the app's own repository.** It is an evs path now, as everywhere else. Where no such repository is there for the app, the answer says how a path of its own is written: `/evs/<own>/shared/a.txt`. No released app had the old meaning.
+- **One read, one push.** `Open` reads the whole file, up to 16 MB. What is written stays in the app's memory until `Close`, which makes it one signed push on the version that `Open` read. Where somebody wrote the file in between, `Close` answers `ur.ErrConflict` and nothing of the app's is kept, in every mode, `"w"` and `"a"` too. A file that is never closed is never written. `ReadFile` and `WriteFile`, which hold the version in the program's hands, stay.
+- **What the person is asked** is what they were asked before: the first folder of the path, or the file itself where it lies in no folder, for reading, or for both where the mode writes. Opening to write asks at `Open`, and not after the work is done. In the app's own source folder the card says `notes`. Everywhere else it says the whole path, `/evs/family/2026`, whichever form the app wrote. The permission holds the repository's id, so a repository that takes over the name gets nothing from it.
+- **A repository that isn't the app's to see isn't there** (D-WASM-18). One that this device can't read, the vault, a mailbox, the settings, the record, and one in which the person said no and let the app into nothing else: all answer `fs.ErrNotExist`, in the same words as a name that nobody has. So a Go app can't try names until one is refused. Only the wait while the person is asked tells it more. In the app's own repository, and in one where it has a permission, a no is `ur.ErrRefused`.
+- **Two repositories with one name:** neither is meant. The app gets the same answer as for none, and the person's log says that the app has to name one by its id.
+- **An agent's Go app** opens what the agent's run may read and write, and nothing asks (58.6).
+- **Go's own `os.Open`** knows only the run's own files, in memory (Q-WASM-16).
 
 ### 58.6 Part D: acting as itself
 
@@ -25967,6 +26025,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - Offline, a Go app starts and computes, but its sidecar can't join, so calls answer `offline`. On Community, where this device holds the store, files still work.
 - No cgo, no subprocesses, no window of its own. A Go app's screen is a page it publishes (Q-WASM-6).
 - **EVS keeps files; it isn't a database.** Each write is one signed push, made on the version it read. When two devices change one file, the later write is refused and the app reads again. It suits notes and settings, not many small writes a second.
+- A file that a Go app opens or reads is at most 16 MB, and is in the app's memory as a whole (58.5.2).
 - On ur.io, `ListenTls` returns an error that says a page can't serve, and names the person's devices that can.
 - An app that strangers can reach can't call another service, and a Go app that an agent runs has no network (58.6; [owner decision 1395](DESIGN.md#od-1395)).
 - The log of another device is there while that device is on, and its end once it's off.
@@ -26014,6 +26073,10 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 | D-WASM-13 | An approved file has a Delegation and a tag, and each process's sidecar is an ephemeral child admitted by it, so a start or a stop changes no policy and no key |
 | D-WASM-14 | `ur`'s remotes are generated from the protocol the SDK's use, and link no network engine |
 | D-WASM-15 | The host's sidecar keeps the TLS key and signs handshakes for the process's |
+| D-WASM-16 | `ur.Open(path, mode)` opens a file as other languages' `open` does (**the function is decided**, CO-277). It reads once as it opens, and writes one signed push as it closes, on the version that it read |
+| D-WASM-17 | Every call of the bridge takes every form of an evs path (**decided**, CO-277). The app outside the sandbox reads it, with the reader that all tools share, so a file built today takes a form that is added later |
+| D-WASM-18 | A repository in which the person let the Go app into nothing answers as one that isn't there, before the question and after a no |
+| D-WASM-19 | Go's own `os.Open` stays with the run's own files in memory (Q-WASM-16) |
 
 ### 58.12 Questions
 
@@ -26032,6 +26095,12 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Q-WASM-13. May a Team member who isn't an admin approve a Go app?** *Answer:* yes, for a tag of the member's own that can be given only what the member could share themselves, and an admin can switch it off for the team. *Decider:* owner, decided 2026-12-24 (CO-201).
 - **Q-WASM-14. Do running Go apps show as devices?** *Options:* (a) as a line under the device they run on; (b) each as a device. *Answer:* (a). They come and go by the minute, and they don't count toward a plan's devices. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-15. Is App Review asked before the iPhone's part is built?** *Options:* (a) yes, by the owner with a drafted message; (b) yes, by the implementer; (c) no, build it and submit it. *Answer:* (c). (a) was recommended. *Decider:* owner, decided 2026-12-24 (CO-209; [owner decision 1193](DESIGN.md#od-1193)).
+- **Q-WASM-16. Does Go's own `os.Open` reach EVS too?** `http.Get` works in a Go app without a word of `ur`, since our copy of `net` dials by the bridge, so a person may expect `os.Open("/evs/family/visits.csv")` to work as well. *Options:* (a) no: `ur.Open` is the one way, and `os` keeps the run's own files, in memory; (b) yes, for a program that asks for it by an import of its own, such as `_ "github.com/urnetwork/sidecar/ur/osfiles"`; (c) yes, in every program. *Recommended:* (a). What it would take, and what it would cost:
+  - *The library or each engine changes.* Either our copy of `os` sends a path under `/evs` over the bridge, as our `net` does with a dial, or each engine's own files answer it. An engine's file calls answer at once, on the app's one thread, and here an answer may wait for the person or for another device. On a phone and on ur.io nothing may wait inside such a call. So only the copy of `os` can do it.
+  - *The import list would say less.* Nearly every Go program links `os`. With (c) each would have `ur.evs` in its list, and the first card would say "Reads and writes files in EVS" of a program that opens nothing (R-WASM-4). (b) keeps the list true.
+  - *`os` has no place for what EVS answers.* A write that fails only as the file closes, a version, `ErrConflict`, a question to the person in the middle of `os.Stat`: code written for a disk checks none of them. A program that writes a line at a time and never looks at what `Close` answers would lose its file without a word.
+
+  (b) can be added later without changing anything here. *Decider:* owner, open.
 
 ### 58.13 Risks
 
@@ -27548,6 +27617,10 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-WASM-13 | §58 | An approved file has a Delegation and a tag, and each process's sidecar is an ephemeral child admitted by it, so a start or a stop changes no policy and no key. *(proposed; being built)* |
 | D-WASM-14 | §58 | `ur`'s remotes are generated from the protocol the SDK's use, and link no network engine. *(proposed; being built)* |
 | D-WASM-15 | §58 | The host's sidecar keeps the TLS key and signs handshakes for the process's. *(proposed; being built)* |
+| D-WASM-16 | §58 | `ur.Open` takes a path and a mode: one read as it opens, one signed push as it closes, on the version that was read. *(being built, CO-277; the function is the owner's, what a mode and Close do is proposed)* |
+| D-WASM-17 | §58 | Every call of the bridge takes every form of an evs path. The app outside the sandbox reads it, with the one reader of all tools, and the file holds none. *(being built, CO-277)* |
+| D-WASM-18 | §58 | A repository in which the person let the Go app into nothing answers as one that isn't there, before the question and after a no. *(proposed; being built)* |
+| D-WASM-19 | §58 | Go's own `os.Open` stays with the run's own files in memory, and never reaches EVS by itself. *(proposed, Q-WASM-16)* |
 | D-PMT-1 | §59 | Three pills, Enterprise privacy, Privacy light and Not private; local models have the first. *(decided; CO-204 to CO-206; being built)* |
 | D-PMT-2 | §59 | Enterprise privacy off the person's devices takes full attestation and a named holder, checked by the device. *(decided; CO-205; being built)* |
 | D-PMT-3 | §59 | One page, shown once, is the only disclosure that asks about models and their providers. *(decided; CO-204, CO-205; being built)* |
@@ -28263,6 +28336,7 @@ Every Q- item, 723 in all, each answered (CO-14). An answer stands as the design
 | Q-WASM-13 | §58 | May a Team member who isn't an admin approve a Go app? | Yes, within what they could share themselves, and an admin can switch it off for the team. | owner, decided (CO-201) |
 | Q-WASM-14 | §58 | Do running Go apps show as devices? | (a): as a line under the device that they run on. | owner, decided (CO-209) |
 | Q-WASM-15 | §58 | Is App Review asked before the iPhone's part is built? | (c): no; it is built and submitted. | owner, decided (CO-209) |
+| Q-WASM-16 | §58 | Does Go's own `os.Open` reach EVS too? | (a): no. `ur.Open` is the one way, so that a file still says by its imports whether it uses EVS. | owner, open since 2026-12-30 |
 | Q-PMT-1 | §59 | Which pill has a model without a TEE? | (a): a third one, "Not private". | owner, decided (CO-205) |
 | Q-PMT-2 | §59 | What does the top tier take? | (a): full attestation and a named holder. | owner, decided (CO-205) |
 | Q-PMT-3 | §59 | Where are the tiers disclosed? | (a): on one page, shown once, and then in Settings. | owner, decided (CO-205) |
@@ -29334,6 +29408,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | supported |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | supported |
+| CO-277 | a Go app opens any file of the network by its path, as any tool names it; e.g. Dana's app counts the rows of `/evs/family/visits.csv` and writes the number to `ur://family/count.txt`, and her phone asks for each by its whole path | §58.5.2; WASM-4, WASM-9 | being built, 2026-12-30 |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

@@ -90,7 +90,7 @@ Nothing is open.
 |---|---|
 | The pipe: streams as `net.Conn`, frames of `[stream, length, bytes]` | new, about 150 lines in the prototype. The SDK's own mux does this for two streams over one connection (`device_rpc_transport.go:119` in sdk) |
 | The device remote | the messages of `DeviceRemote`'s protocol (`device_rpc.go`), moved to a package that links no engine |
-| The sidecar remote: `ur.ListenTls`, `ur.Listen`, `ur.Dial`, `ur.ReadFile` and the rest | the calls of `NewSidecarRemote`, `sidecar_remote.go:73` on sdk's `sidecar` branch, for the process's own sidecar. `Sidecar.ListenTls` is `tls_component.go:856`; `socket_listen.go:1459`; `socket_dial.go:861` |
+| The sidecar remote: `ur.ListenTls`, `ur.Listen`, `ur.Dial`, `ur.ReadFile`, `ur.Open` (§58.5.2) and the rest | the calls of `NewSidecarRemote`, `sidecar_remote.go:73` on sdk's `sidecar` branch, for the process's own sidecar. `Sidecar.ListenTls` is `tls_component.go:856`; `socket_listen.go:1459`; `socket_dial.go:861` |
 | `http.Get` and public addresses, in step 6 | the process's own device |
 
 ## Four things the prototypes had to solve

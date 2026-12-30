@@ -1,10 +1,11 @@
 // Every kind of wait on the bridge, by the ur package that the library carries: calls one after another and at once,
-// one that is given up, a folder that is followed, and a server whose connections come over it. host.mjs answers. The file isn't named .go since a
-// release would rewrite the path of ur, which Go apps import by this one.
+// one that is given up, files that are opened, a folder that is followed, and a server whose connections come over it.
+// host.mjs answers. The file isn't named .go since a release would rewrite the path of ur, which Go apps import by this one.
 package main
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -54,6 +55,33 @@ func main() {
 	waitGroup.Wait()
 	entries, err := ur.ReadDir("many")
 	fmt.Println("at once:", readCount.Load(), len(entries), err)
+
+	in, err := ur.Open("/evs/family/visits.csv", "r")
+	if err != nil {
+		panic(err)
+	}
+	rows, err := csv.NewReader(in).ReadAll()
+	fmt.Println("read:", len(rows)-1, err, in.Close())
+	out, err := ur.Open("ur://family/count.txt", "w")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintf(out, "%d visits", len(rows)-1)
+	fmt.Println("wrote:", out.Name(), out.Close(), out.Version())
+	content, _, err := ur.ReadFile("/evs/family/count.txt")
+	fmt.Println("holds:", string(content), err)
+	_, err = ur.Open("/evs/hidden/visits.csv")
+	fmt.Println("not for it:", errors.Is(err, fs.ErrNotExist))
+	added, err := ur.Open("changed/log.txt", "a")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprint(added, "ours")
+	err = added.Close()
+	content, _, _ = ur.ReadFile("changed/log.txt")
+	fmt.Println("somebody else wrote:", errors.Is(err, ur.ErrConflict), string(content))
+	_, err = added.Write([]byte("more"))
+	fmt.Println("closed:", errors.Is(err, fs.ErrClosed))
 
 	watcher, err := ur.Watch("notes", ur.Since("7"))
 	if err != nil {

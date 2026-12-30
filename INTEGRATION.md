@@ -2604,6 +2604,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
+| CO-277 | A Go app opens files by any form of an evs path | [WASM-4](#wasm-4), [WASM-9](#wasm-9), [WASM-15](#wasm-15) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -24515,9 +24516,11 @@ model that caches by itself.
 
 ##### WASM-4. Only what it was given
 
-*P0 · this release, on M13a · every app · from CO-197; §58.6*
+*P0 · this release, on M13a · every app · from CO-197, CO-277; §58.6, §58.5.2*
 
-**It holds when** — A Go app given one folder is refused another folder, the vault, mail and a second host. A file whose import list lacks mail can't call it, even with its bytes edited to try, since the edited file is another file.
+**It holds when** — A Go app given one folder is refused another folder, mail and a second host. The vault, and every repository that it was let into nowhere, answer as one that isn't there. A file whose import list lacks mail can't call it, even with its bytes edited to try, since the edited file is another file. Each form of an evs path, by name and by id, in each call that takes a path, means the one file that every other tool means by it, asks for the one folder by its whole path, and passes no check that another form doesn't. A repository that takes over another's name gets none of its permissions.
+
+*In* go_app_evs_test.go: `TestGoAppTakesEveryFormOfAPath`, `TestGoAppPathsStayInTheirFolder`, `TestGoAppCannotTellAHiddenRepositoryFromNone`, `TestGoAppsOwnFolderNamedEvsGoesFirst`, `TestGoAppOfAnAgentReadsByEvsPaths`, `TestGoAppPermissionGoesByTheRepositorysId`. *In* evs_repo_named_test.go: `TestAnEvsPathIsReadInEveryForm`. *In* go_app_engine_test.go, with a file that Go built: `TestGoAppReadsOneFileAndWritesAnother`.
 
 <a id="wasm-5"></a>
 
@@ -24555,9 +24558,11 @@ model that caches by itself.
 
 ##### WASM-9. Refusals are errors
 
-*P1 · this release, on M13a · every app · from CO-196; §58.5*
+*P1 · this release, on M13a · every app · from CO-196, CO-277; §58.5, §58.5.2*
 
-**It holds when** — A refused publish, a page that can't listen, an offline store and a changed file each reach the Go app as their own error, and none ends the app unasked.
+**It holds when** — A refused publish, a page that can't listen, an offline store and a changed file each reach the Go app as their own error, and none ends the app unasked. A file opened to be written answers a conflict as it closes, in every mode that writes, and what somebody else wrote stays. A mode that isn't one, a branch, `..` and a path of the old meaning are each told what to write instead.
+
+*In* ur/file_test.go: `TestOpenHasEachMode`, `TestAnOpenFileIsOneReadAndOneWrite`, `TestAnOpenFileConflictsAtClose`, `TestAnOpenFileWorksWithTheLibrary`. *In* go_app_evs_test.go: `TestGoAppOpensAFileToWriteIt`, `TestGoAppIsToldTheRightPathForAnOldOne`. *In* goapp/toolchain_test.go, with a file that our own toolchain built: `TestGoAppsUseTheBridge`.
 
 <a id="wasm-10"></a>
 

@@ -411,11 +411,15 @@ func parseGoAppKey(key string) (Id, string, error) {
 	if !ok || err != nil || repoId == (Id{}) {
 		return Id{}, "", ErrGoAppUnknown
 	}
-	joined, err := goAppEvsJoin("", folder)
-	if err != nil {
+	folder = strings.TrimSuffix(strings.TrimPrefix(folder, "/"), "/")
+	if folder == "" || folder == "." {
+		return repoId, "", nil
+	}
+	// a key is one text for one folder, so one that is written otherwise is none
+	if inside, err := evsPlacePath(folder); err != nil || inside != folder {
 		return Id{}, "", ErrGoAppUnknown
 	}
-	return repoId, joined, nil
+	return repoId, folder, nil
 }
 
 // The vault's file of one Go app.

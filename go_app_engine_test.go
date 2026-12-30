@@ -74,6 +74,46 @@ func answer(w http.ResponseWriter, r *http.Request) {
 }
 `
 
+// A program of CO-277: it reads one file of a repository and writes another, by two forms of an evs path.
+const goAppCountProgram = `package main
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	ur "UR_PACKAGE"
+)
+
+//go:wasmexport ur_start
+func urStart() { ur.StandinStart(count) }
+
+func main() {}
+
+func count() {
+	in, err := ur.Open("/evs/family/visits.csv", "r")
+	check(err)
+	rows, err := csv.NewReader(in).ReadAll()
+	check(err)
+	check(in.Close())
+
+	out, err := ur.Open("ur://family/count.txt", "w")
+	check(err)
+	fmt.Fprintf(out, "%d visits", len(rows)-1)
+	check(out.Close())
+	fmt.Println("wrote", out.Name())
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Println("not there:", errors.Is(err, fs.ErrNotExist))
+		os.Exit(1)
+	}
+}
+`
+
 // Builds source as a package of this module, for this build alone.
 func buildGoAppTestFile(t *testing.T, source string) []byte {
 	t.Helper()
@@ -131,6 +171,19 @@ func (self *refusingPipe) Write(frames []byte) {
 	self.pipe.Receive(frames)
 }
 
+// Leaves the compiled file to the engine's next runs, by one that is refused its first call. Compiling takes real seconds,
+// which a scene's clock would count as minutes.
+func compileGoAppTestFile(t *testing.T, engine *goappengine.Engine, file []byte) {
+	t.Helper()
+	refused := &bytes.Buffer{}
+	end, err := engine.RunGoApp(t.Context(), &sidecar.GoAppEngineRun{File: file, Args: []string{"notes"}, MaxMemoryByteCount: 256 * 1024 * 1024, MaxFileByteCount: 1024 * 1024,
+		Areas: sidecar.GoAppAreas(), Pipe: &refusingPipe{}, Started: func(areas []string) {},
+		Output: func(isErr bool, content []byte, droppedByteCount int64) { refused.Write(content) }})
+	if err != nil || end.Reason != sidecar.GoAppEndExited || end.ExitCode != 1 {
+		t.Fatalf("a run that is refused its first call: %+v, %v\n%s", end, err, refused)
+	}
+}
+
 // WASM-1 with a real file: an API that Go's own http.Serve answers keeps a visitor's note in the storage from a phone.
 // One yes starts the same file on the nas under the same name, and with the phone's app closed the note is still read
 // there. With the storage away it reads what the nas kept, and a save waits. The phone's engine here is the desktops'.
@@ -141,15 +194,7 @@ func TestGoAppServesAndGoesOnElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { engine.Close(context.Background()) })
-	// compiling takes real seconds, which the scene's clock would count as minutes: this run, which is refused its name,
-	// leaves the compiled file to the scene's
-	refused := &bytes.Buffer{}
-	end, err := engine.RunGoApp(t.Context(), &sidecar.GoAppEngineRun{File: file, Args: []string{"notes"}, MaxMemoryByteCount: 256 * 1024 * 1024, MaxFileByteCount: 1024 * 1024,
-		Areas: sidecar.GoAppAreas(), Pipe: &refusingPipe{}, Started: func(areas []string) {},
-		Output: func(isErr bool, content []byte, droppedByteCount int64) { refused.Write(content) }})
-	if err != nil || end.Reason != sidecar.GoAppEndExited || end.ExitCode != 1 {
-		t.Fatalf("a run that may not publish: %+v, %v\n%s", end, err, refused)
-	}
+	compileGoAppTestFile(t, engine, file)
 
 	scene := sidecar.NewGoAppTestScene(t, engine, file, []string{"ur.evs", "ur.tls"})
 	visit := func(onNas bool, method string, content string) <-chan string {
@@ -202,5 +247,38 @@ func TestGoAppServesAndGoesOnElsewhere(t *testing.T) {
 	want("reading what waits", visit(true, http.MethodGet, ""), "a second note")
 	if stored := scene.StoredNote(); stored != "the note" {
 		t.Errorf("the storage has %q before it is back", stored)
+	}
+}
+
+// CO-277, WASM-4 and WASM-9 with a real file: a Go app opens one file of a repository, and writes another. The person is
+// asked for each of the two by its whole path. Where they say no, the repository isn't there for it.
+func TestGoAppReadsOneFileAndWritesAnother(t *testing.T) {
+	file := buildGoAppTestFile(t, goAppCountProgram)
+	engine, err := goappengine.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { engine.Close(context.Background()) })
+	compileGoAppTestFile(t, engine, file)
+
+	const visits = "day,who\nmonday,ada\ntuesday,ben\n"
+	scene := sidecar.NewGoAppTestScene(t, engine, file, []string{"ur.evs"})
+	stored := scene.AddRepo("family", map[string]string{"visits.csv": visits})
+	scene.StartOnPhone()
+	scene.AnswerFolder("/evs/family/visits.csv", sidecar.GoAppAccessRead)
+	scene.AnswerFolder("/evs/family/count.txt", sidecar.GoAppAccessReadWrite)
+	if output := scene.EndOnPhone(sidecar.GoAppStateFinished); output != "wrote /evs/family/count.txt" {
+		t.Errorf("it printed %q", output)
+	}
+	if count, read := stored("count.txt"), stored("visits.csv"); count != "2 visits" || read != visits {
+		t.Errorf("the storage has %q, and what was read is %q", count, read)
+	}
+
+	refused := sidecar.NewGoAppTestScene(t, engine, file, []string{"ur.evs"})
+	stored = refused.AddRepo("family", map[string]string{"visits.csv": visits})
+	refused.StartOnPhone()
+	refused.AnswerFolder("/evs/family/visits.csv", sidecar.GoAppAccessDeny)
+	if output := refused.EndOnPhone(sidecar.GoAppStateFailed); output != "not there: true" || stored("count.txt") != "" {
+		t.Errorf("refused, it printed %q, and the storage has %q", output, stored("count.txt"))
 	}
 }

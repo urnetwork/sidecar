@@ -1,16 +1,19 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// A bridge for WASM-1's test with a real file and the desktops' engine (go_app_engine_test.go): the Go apps' test world
-// with a phone, whose app ends with its screen, and a nas. The engine is a package that imports this one, so the test
-// stands outside.
+// A bridge for the tests with a real file and the desktops' engine (go_app_engine_test.go): the Go apps' test world
+// with a phone, whose app ends with its screen, and a nas. The engine is a package that imports this one, so the tests
+// stand outside.
 
 package sidecar
 
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 type GoAppTestScene struct {
@@ -45,6 +48,47 @@ func (self *GoAppTestScene) RunOnPhone() {
 	self.phone.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudiencePublic, DurationMillis: (24 * time.Hour).Milliseconds()})
 	self.phone.decide("tls/443/api", ApprovalStatusApproved)
 	self.phone.awaitState(GoAppStateRunning)
+}
+
+// Gives the phone one more repository, which its person calls name, with those files. The answer reads one of them.
+func (self *GoAppTestScene) AddRepo(name string, pathContents map[string]string) func(path string) string {
+	_, storage := self.phone.addRepo(protocol.RepoKind_REPO_KIND_GENERAL, name)
+	for path, content := range pathContents {
+		storage.put(path, content, NewId(), &EvsPushProvenance{})
+	}
+	return func(path string) string {
+		content, _ := storage.newest(path)
+		return content
+	}
+}
+
+// The person runs it on the phone, and it asks for nothing first.
+func (self *GoAppTestScene) StartOnPhone() {
+	self.phone.run()
+}
+
+// The person answers the question about a folder or a file, once it is asked by that name.
+func (self *GoAppTestScene) AnswerFolder(name string, access string) {
+	self.world.t.Helper()
+	self.phone.answer(name, &GoAppAnswer{Access: access})
+}
+
+// Waits for its end on the phone, and answers what it printed.
+func (self *GoAppTestScene) EndOnPhone(state string) string {
+	t := self.world.t
+	t.Helper()
+	self.phone.awaitState(state)
+	lines, _, err := self.phone.apps.Log(t.Context(), self.world.key, nil, "", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{}
+	for _, line := range lines {
+		if !line.App {
+			texts = append(texts, line.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 // The person says yes to its folder, once it asks.

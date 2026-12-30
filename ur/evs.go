@@ -1,5 +1,20 @@
 // Files in EVS, the person's own storage, which every device of theirs reads and only they can decrypt (§58.5, §58.8).
 //
+// A path is one of the Go app's own source folder, as notes/a.txt, or an evs path, which names a file of any repository of
+// the network and which every tool of ur takes and writes alike:
+//
+//	/evs/family/visits.md           what each answer writes
+//	/family/visits.md               the same, and so is evs/family/visits.md
+//	ur://home/family/visits.md      an address, with the network's name or id
+//	ur://family/visits.md           an address without it
+//	/evs/id:<id>/visits.md          a repository's id stands wherever its name may
+//
+// The app outside reads it, and no part of this package does. evs/... without a / before it is the Go app's own folder of
+// that name where it has one. The first use of a folder asks the person, whichever way it is named, and a repository that
+// they don't let the Go app into answers fs.ErrNotExist, as one that isn't there.
+//
+// Open is the simple way to a file. ReadFile and WriteFile hold its version in the program's own hands.
+//
 // EVS keeps files and isn't a database. A write is one signed push on the version that was read, so two devices, or two
 // goroutines, never overwrite each other unseen: the later one gets ErrConflict, reads again and decides. On Community a
 // write waits on the device while the one that keeps the network's storage is away (Version.IsWaiting), and a read
@@ -10,7 +25,6 @@ package ur
 import (
 	"context"
 	"io/fs"
-	"path"
 	"strings"
 	"time"
 
@@ -28,19 +42,17 @@ func (self Version) IsWaiting() bool {
 
 // A folder of the person's files. The first use of it asks for the whole folder.
 type Folder struct {
-	repo string
 	path string
 }
 
-// The folder of that path, in the Go app's own source folder, or from the root of the same storage with a leading
-// slash. Nothing is asked before it is used.
+// The folder of that path, one of the Go app's own source folder or an evs path. Nothing is asked before it is used.
 func OpenFolder(name string) *Folder {
 	return &Folder{path: name}
 }
 
-// The folder of that path in another repo of the network, by the repo's id.
-func OpenRepoFolder(repoId string, name string) *Folder {
-	return &Folder{repo: repoId, path: "/" + strings.TrimPrefix(name, "/")}
+// The folder of that path in a repository of the network, which its name or its id says.
+func OpenRepoFolder(repo string, name string) *Folder {
+	return OpenFolder("/evs/" + repo + "/" + strings.TrimPrefix(name, "/"))
 }
 
 // Reads a file: its bytes and its version. One that isn't there answers fs.ErrNotExist and the zero Version, on which
@@ -84,7 +96,7 @@ func (self *Folder) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, er
 }
 
 func (self *Folder) request(name string, version Version) *wire.EvsRequest {
-	return &wire.EvsRequest{Repo: self.repo, Folder: self.path, Path: name, Version: string(version)}
+	return &wire.EvsRequest{Folder: self.path, Path: name, Version: string(version)}
 }
 
 // One name in a folder. EVS lists names and kinds alone, so Info has no size.
@@ -108,9 +120,9 @@ func (self *evsEntry) Mode() fs.FileMode {
 func (self *evsEntry) Type() fs.FileMode          { return self.Mode().Type() }
 func (self *evsEntry) Info() (fs.FileInfo, error) { return self, nil }
 
-// The four below take a path in the Go app's own source folder, or from its storage's root with a leading slash. The
-// first folder of the path is what the person is asked for, "notes" for "notes/2026/may.txt", and a file that lies in no
-// folder is asked for alone.
+// The four below take a path in the Go app's own source folder, or an evs path. The first folder of the path is what the
+// person is asked for, "notes" for "notes/2026/may.txt" and /evs/family/2026 for "/evs/family/2026/may.txt", and a file
+// that lies in no folder is asked for alone.
 
 // See Folder.ReadFile.
 func ReadFile(name string) ([]byte, Version, error) {
@@ -129,5 +141,5 @@ func Remove(name string, version Version) error {
 
 // See Folder.ReadDir.
 func ReadDir(name string) ([]fs.DirEntry, error) {
-	return (&Folder{}).ReadDir(context.Background(), path.Clean(name))
+	return (&Folder{}).ReadDir(context.Background(), name)
 }

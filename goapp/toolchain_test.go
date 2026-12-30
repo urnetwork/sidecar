@@ -286,6 +286,12 @@ written: 1 <nil>
 on an old version: true
 given up: true
 at once: 200 200 <nil>
+read: 2 <nil> <nil>
+wrote: /evs/family/count.txt <nil> 1
+holds: 2 visits <nil>
+not for it: true
+somebody else wrote: true theirs
+closed: true
 changed: notes/a.txt written 8 true
 taken back: true
 published: https://notes.home.example members

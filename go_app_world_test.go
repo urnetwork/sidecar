@@ -1021,7 +1021,7 @@ type goAppTestDevice struct {
 	off atomic.Bool
 }
 
-// The person's devices, their vault and one repo of theirs with a Go app's source in notes-api.
+// The person's devices, their vault and one repo of theirs, called work, with a Go app's source in notes-api.
 type goAppTestWorld struct {
 	t       *testing.T
 	clock   *tokenTestClock
@@ -1064,7 +1064,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 	device := &goAppTestDevice{world: self, id: id, name: name, runs: runs, approvals: newHarnessTestApprovals(), local: local, settings: DefaultGoAppSettings()}
 	parts := newHarnessTestNetwork()
 	parts.identity = &SidecarIdentity{NetworkId: testNetworkId, SidecarId: device.id}
-	parts.repoKinds[self.repoId] = protocol.RepoKind_REPO_KIND_GENERAL
+	parts.repoKinds[self.repoId], parts.names = protocol.RepoKind_REPO_KIND_GENERAL, map[Id]string{self.repoId: "work"}
 	device.repo, device.vault = newGoAppTestRepo(self.storage, device.id), newGoAppTestRepo(self.vault, device.id)
 	device.network = &goAppTestNetwork{world: self, device: device, host: host, parts: parts, repos: map[Id]*goAppTestRepo{self.repoId: device.repo},
 		nameServed: map[string]*goAppTestListener{}, thingApprovals: map[string]Id{}}
@@ -1120,6 +1120,19 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 	device.close = sync.OnceFunc(device.apps.close)
 	self.t.Cleanup(device.close)
 	return device
+}
+
+// Gives this device one more repo, which its person calls name.
+func (self *goAppTestDevice) addRepo(kind protocol.RepoKind, name string) (Id, *goAppTestStorage) {
+	storage := &goAppTestStorage{pathVersions: map[string][]*goAppTestVersion{}}
+	repoId, _ := self.network.parts.addRepo(kind)
+	self.network.parts.stateLock.Lock()
+	self.network.parts.names[repoId] = name
+	self.network.parts.stateLock.Unlock()
+	self.network.stateLock.Lock()
+	defer self.network.stateLock.Unlock()
+	self.network.repos[repoId] = newGoAppTestRepo(storage, self.id)
+	return repoId, storage
 }
 
 // The host of a device that stays up.

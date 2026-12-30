@@ -7,7 +7,9 @@
 // It holds the app's end of the pipe (protocol/wire has its form) and answers the calls of files, information, one published
 // name and public addresses, with files in memory, one visitor, whose answer it prints on stdout, and one web server that
 // says which path was asked. A read of a file named never.txt and a dial of never.example are never answered, and a watch
-// tells of one change and is then taken back.
+// tells of one change and is then taken back. Of the forms of a path it knows /evs/ and ur:// alone, since those are the
+// app's to read, and the tests of the app have them all. Paths under changed/ are written by somebody else between a read
+// that is to write and the write.
 //
 // It ends with the file's exit code, or 90 when every goroutine waits for nothing. HOST_STATS=1 prints a line of
 // numbers on stderr.
@@ -218,14 +220,20 @@ function deviceDial(args, stream) {
   };
 }
 
-const files = new Map();
-const filePath = (args) => (args.folder ? args.folder + '/' : '') + args.path;
+const files = new Map([['/evs/family/visits.csv', { version: 1, content: Buffer.from('day,who\nmonday,ada\ntuesday,ben\n') }]]);
+const filePath = (args) => ((args.folder ? args.folder + '/' : '') + args.path).replace(/^ur:\/\//, '/evs/');
 
 function evsRead(args, stream) {
-  const file = files.get(filePath(args));
-  if (filePath(args).endsWith('never.txt')) return;
+  const path = filePath(args);
+  const file = files.get(path);
+  if (path.endsWith('never.txt')) return;
+  if (path.startsWith('/evs/hidden/')) return answer(stream, NOT_FOUND);
   // in another turn than the call, as a store answers
-  setImmediate(() => (file ? answer(stream, 0, { version: String(file.version) }, file.content) : answer(stream, NOT_FOUND)));
+  setImmediate(() => {
+    if (!file && !args.toWrite) return answer(stream, NOT_FOUND);
+    answer(stream, 0, { version: String(file?.version ?? ''), path }, args.noContent ? undefined : file?.content);
+    if (args.toWrite && path.startsWith('changed/')) files.set(path, { version: (file?.version ?? 0) + 1, content: Buffer.from('theirs') });
+  });
 }
 
 function evsWrite(args, stream) {
@@ -234,7 +242,7 @@ function evsWrite(args, stream) {
     const version = files.get(filePath(args))?.version;
     if ((args.version ?? '') !== String(version ?? '')) return answer(stream, CONFLICT);
     files.set(filePath(args), { version: (version ?? 0) + 1, content: stream.received });
-    answer(stream, 0, { version: String((version ?? 0) + 1) });
+    answer(stream, 0, { version: String((version ?? 0) + 1), path: filePath(args) });
   };
   if (stream.fileEnded) written();
   else stream.onEnd = written;
@@ -259,7 +267,7 @@ function evsWatch(args, stream) {
       else stream.close(REFUSED);
     }, 20);
   };
-  stream.message({ code: 0 });
+  stream.message({ code: 0, result: { folder: args.folder } });
   stream.onContent = asked;
   asked();
 }

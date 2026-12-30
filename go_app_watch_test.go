@@ -416,7 +416,7 @@ func TestGoAppFollowsNoRepoOfTheNetworks(t *testing.T) {
 	device.network.parts.repoKinds[vaultId] = protocol.RepoKind_REPO_KIND_VAULT
 	device.network.repos[vaultId] = device.vault
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
-		program.call("evs.watch", map[string]any{"repo": vaultId.String(), "folder": "/"}, "").want(t, "following the vault", GoAppCodeRefused)
+		program.call("evs.watch", map[string]any{"folder": "/evs/id:" + vaultId.String()}, "").want(t, "following the vault", GoAppCodeNotFound)
 		program.call("evs.watch", map[string]any{"folder": "../others"}, "").want(t, "a folder above its own", GoAppCodeInvalid)
 		program.call("evs.watch", map[string]any{"folder": "notes", "filter": "*.md"}, "").want(t, "what a newer app has", GoAppCodeNewerApp)
 		return 0

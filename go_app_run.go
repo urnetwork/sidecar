@@ -217,13 +217,21 @@ func goAppInfoCall(ctx context.Context, run *goAppRun, request *goAppRequest) (a
 	return &wire.InfoResult{Name: run.name, Sha256: run.sha256, Device: run.deviceName, CanListen: run.network.canListen()}, nil, nil
 }
 
+// In an agent's run, whether that agent has the tool of a call itself, as "evs.read".
+func (self *goAppRun) agentMay(call string) error {
+	if self.agent == nil {
+		return nil
+	}
+	if tool := goAppAgentTools[call]; tool == "" || !slices.Contains(self.agent.tools, tool) {
+		return errGoAppAgentTool
+	}
+	return nil
+}
+
 // Whether the call may run, waiting for the person where nobody has said yet. A publish's permission comes with it.
 func (self *goAppRun) need(ctx context.Context, request *goAppRequest, need *goAppNeed) (*GoAppPermission, error) {
 	if self.agent != nil {
-		if tool := goAppAgentTools[request.name()]; tool == "" || !slices.Contains(self.agent.tools, tool) {
-			return nil, errGoAppAgentTool
-		}
-		return nil, nil
+		return nil, self.agentMay(request.name())
 	}
 	key := need.key()
 	for {
