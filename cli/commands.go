@@ -725,11 +725,24 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 		}
 		select {
 		case <-waitCtx.Done():
-			return false, fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
-				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())
+			return false, &urClosingDaemonError{err: fmt.Errorf("the last daemon of instance %s still has what it opened: it neither answers nor ends, and ur starts none beside it, "+
+				"since both would write the same files (lock %s): %w", self.instance, filepath.Join(stateDirectory, "lock"), waitCtx.Err())}
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
+}
+
+// The instance's last daemon still has its lock after the whole wait for it: err says so and names the lock.
+type urClosingDaemonError struct {
+	err error
+}
+
+func (self *urClosingDaemonError) Error() string {
+	return self.err.Error()
+}
+
+func (self *urClosingDaemonError) Unwrap() error {
+	return self.err
 }
 
 // No daemon of the instance runs, and none could be started: err says why, in its own words.
@@ -866,9 +879,11 @@ type urUntakenError struct {
 	err error
 }
 
-// err's text, and for a bare deadline what it means for the person.
+// err's text, and for a bare deadline what it means for the person. A wait for a daemon that doesn't close ends at a deadline
+// too, and to run this again helps nobody there: its own words name the lock that is held.
 func (self *urUntakenError) Error() string {
-	if errors.Is(self.err, context.DeadlineExceeded) {
+	_, closing := errors.AsType[*urClosingDaemonError](self.err)
+	if errors.Is(self.err, context.DeadlineExceeded) && !closing {
 		return "the daemon took no call in time, so nothing was asked of it: run this again"
 	}
 	return self.err.Error()
