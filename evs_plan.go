@@ -989,7 +989,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 		}
 	}
 	if evsNeedsRoot(planned, directories) && directories[""] == nil {
-		// a top-level creation or removal changes the root's table, read after the rest (DESIGN-DETAILS 9.2.8)
+		// a top-level creation, removal or repair changes the root's table, read after the rest (DESIGN-DETAILS 9.2.8)
 		if err := readBatch([]string{""}, true); err != nil {
 			return nil, err
 		}
@@ -1132,11 +1132,11 @@ func (self *EvsWritePlan) setRef(head *protocol.EvsHeadSummary, refName []byte, 
 	return nil
 }
 
-// Whether the plan's writes change the root's table: a top-level path created or removed, or a top-level directory
-// the plan creates, which a written path below it needs.
+// Whether the plan's writes change the root's table: a top-level path created, removed or repaired, or a top-level
+// directory the plan creates, which a written path below it needs.
 func evsNeedsRoot(planned map[string]*EvsPlannedPath, directories map[string]*evsDirectoryRead) bool {
 	for path, change := range planned {
-		if !strings.Contains(path, "/") && (change.Remove || change.BaseEntryVersion == 0) {
+		if !strings.Contains(path, "/") && change.changesParent() {
 			return true
 		}
 	}

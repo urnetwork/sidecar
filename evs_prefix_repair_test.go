@@ -680,6 +680,41 @@ func TestEvsPrefixRepairPathWritesBackUnderTheDepth(t *testing.T) {
 	}
 }
 
+// A file at the top of the repo is written back as one below a folder is, by the repair and by a person's own write
+// over the ignored version: its row is stated again in the root's table, which the plan reads for it.
+func TestEvsPrefixRepairOfATopLevelFile(t *testing.T) {
+	test := newEvsPrefixWriterTest(t)
+	writer := test.writer
+	ctx := context.Background()
+	test.enableRepairs(DefaultAclPrefixSettings())
+	test.mirrorRef()
+	reader := test.ruledReader("reader")
+	requireRead := func(after string, want []byte) {
+		t.Helper()
+		content, info, err := test.read(reader, "note.md")
+		if err != nil || content != string(want) || info.IgnoredAbove != 0 {
+			t.Fatalf("after %s: %q %+v %v", after, content, info, err)
+		}
+	}
+	good := []byte("the note")
+	if _, err := writer.write(t, "note.md", good); err != nil {
+		t.Fatal(err)
+	}
+	test.breach("note.md", []byte("a text written against the rules"))
+	result, err := writer.repo.RepairPath(ctx, nil, "note.md")
+	if err != nil || result.PushCount != 1 {
+		t.Fatalf("the repair: %+v %v", result, err)
+	}
+	requireRead("the repair", good)
+
+	test.breach("note.md", []byte("another text written against the rules"))
+	edited := []byte("the note, edited")
+	if _, err := writer.write(t, "note.md", edited); err != nil {
+		t.Fatalf("a write over an ignored version: %v", err)
+	}
+	requireRead("a write over an ignored version", edited)
+}
+
 // The planner's local refusal covers a rekey of a shared git-mode ref (8.2.10 as amended): a path outside the device's
 // prefixes is EVS_PREFIX_RULE before any request.
 func TestEvsPrefixRekeyOfAGitModeRefRefusedBeforeAnyRequest(t *testing.T) {

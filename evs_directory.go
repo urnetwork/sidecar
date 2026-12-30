@@ -12,7 +12,7 @@
 //
 // The root, path "" with the empty token path, takes the top-level names' rows as any directory takes its children's,
 // sealed under parent t_0 (question evs1-m2-24-root-directory-names, option 1; DESIGN-DETAILS 9.2.8): a top-level
-// creation or removal gives it a delta, the first one creating it, and nothing holds the root itself. A directory
+// creation, removal or repair gives it a delta, the first one creating it, and nothing holds the root itself. A directory
 // whose last child goes stays, empty, until it is removed itself.
 //
 // On every leg. Package-level functions are safe for concurrent use.
@@ -87,6 +87,12 @@ func evsSplitParent(path string) (string, []byte) {
 	return path[:index], []byte(path[index+1:])
 }
 
+// Whether the path's change gives its directory a delta: a removal, a creation's row, and a repair's row, which is
+// stated again (DESIGN-DETAILS 16.2.7).
+func (self *EvsPlannedPath) changesParent() bool {
+	return self.Remove || self.BaseEntryVersion == 0 || self.Repair
+}
+
 // The directory changes a plan's written paths need: see the file header.
 func evsDirectoryChanges(ctx context.Context, plan *EvsWritePlan, planned map[string]*EvsPlannedPath, directories map[string]*evsDirectoryRead) ([]*EvsPlannedPath, error) {
 	parentChildren := map[string][]*evsChildChange{}
@@ -111,11 +117,8 @@ func evsDirectoryChanges(ctx context.Context, plan *EvsWritePlan, planned map[st
 	for path, change := range planned {
 		switch {
 		case change.Remove && underRemoved(path):
-		case change.Remove:
-			note(path, change.Kind, true)
-		case change.BaseEntryVersion == 0, change.Repair:
-			// a creation's row, and a repair's stated again (DESIGN-DETAILS 16.2.7)
-			note(path, change.Kind, false)
+		case change.changesParent():
+			note(path, change.Kind, change.Remove)
 		}
 	}
 	changes := []*EvsPlannedPath{}
