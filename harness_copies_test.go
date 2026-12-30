@@ -145,6 +145,11 @@ func (self *testCopiesAgent) git(argv ...string) string {
 func RunCopiesScriptForTest(t *testing.T) func(script string) (answer string, version uint64) {
 	t.Helper()
 	world := newTestCopiesWorld(t, false)
+	for repoId, repo := range world.network.repos {
+		if world.network.names[repoId] == "house" {
+			repo.put("list.csv", "who,place\r\nrope,\"Pier 63\"\tl\u00f8s", world.network.identity.SidecarId, &EvsPushProvenance{})
+		}
+	}
 	agent := world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
 	return func(script string) (string, uint64) {
 		t.Helper()

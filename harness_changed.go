@@ -138,6 +138,7 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 	}
 	lineCount := max(settings.LineCount, settings.AllLineCount/max(1, len(changes)))
 	folders := map[string]bool{}
+	groups, rest := harnessChangedRest(groups, lineCount, settings)
 	for _, group := range groups {
 		lines := group[0].lines(group, lineCount, settings)
 		// each folder once
@@ -151,6 +152,9 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 		}
 		add(lines, len(group))
 	}
+	if len(rest) != 0 {
+		add([]string{harnessChangedRestText(rest, settings)}, len(rest))
+	}
 	switch {
 	case 1 < len(same):
 		add([]string{fmt.Sprintf("saved %d files as they were, and nothing in them changed: %s", len(same), harnessNoteNames(same, settings))}, len(same))
@@ -158,6 +162,51 @@ func harnessChangedText(changes []*harnessChange, readCount int, settings *Harne
 		add(append([]string{"saved " + same[0] + " again, and nothing in it changed"}, sameLines...), 1)
 	}
 	return harnessNoteText(blocks, fileCounts, settings)
+}
+
+// Of files that were changed in place, those whose lines have no room: the names say more than the lines of the first few.
+func harnessChangedRest(groups [][]*harnessChange, lineCount int, settings *HarnessNoteSettings) (told [][]*harnessChange, rest []*harnessChange) {
+	size := 0
+	for _, group := range groups {
+		for _, line := range group[0].lines(group, lineCount, settings) {
+			size += len(line) + 1
+		}
+	}
+	if size <= settings.ByteCount*3/4 {
+		return groups, nil
+	}
+	count := 0
+	for _, group := range groups {
+		one := group[0]
+		if isPlain := len(group) == 1 && one.stood && !one.removed && one.before != nil && one.after != nil && len(one.tableLines(settings)) == 0; isPlain {
+			if count += 1; settings.LineCount < count {
+				rest = append(rest, one)
+				continue
+			}
+		}
+		told = append(told, group)
+	}
+	if len(rest) == 1 {
+		return groups, nil
+	}
+	return told, rest
+}
+
+// "changed 8 more files, 1 line changed in each: a.md, b.md"
+func harnessChangedRestText(rest []*harnessChange, settings *HarnessNoteSettings) string {
+	names, how := []string{}, ""
+	for i, change := range rest {
+		names = append(names, change.path)
+		if counted := harnessCompare(*change.before, *change.after).counted(); i == 0 {
+			how = counted
+		} else if how != counted {
+			how = ""
+		}
+	}
+	if how != "" {
+		how = ", " + how + " in each"
+	}
+	return fmt.Sprintf("changed %d more files%s: %s", len(rest), how, harnessNoteNames(names, settings))
 }
 
 func harnessWasOrWere(count int) string {

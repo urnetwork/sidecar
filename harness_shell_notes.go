@@ -97,15 +97,6 @@ type harnessShellFailed struct {
 	reason  string
 }
 
-// What sed -i replaced one text by another in: whole words and numbers, or a part of longer ones.
-type harnessShellReplaced struct {
-	text                  string
-	wholeCount, partCount int
-	// The first place that was a part of a longer one: that one, and where it stands.
-	longer string
-	place  string
-}
-
 // What a script did to a path, all its saves together.
 type harnessShellSave struct {
 	place harnessShellPlace
@@ -316,49 +307,6 @@ func (self *harnessShellSeen) Moved(from string, to string) {
 	self.moves = append(self.moves, [2]string{from, to})
 }
 
-func (self *harnessShellSeen) Replaced(name string, number int, line []byte, start int, end int) {
-	from, to := start, end
-	if start < end {
-		first, _ := utf8.DecodeRune(line[start:end])
-		last, _ := utf8.DecodeLastRune(line[start:end])
-		for 0 < from {
-			before, size := utf8.DecodeLastRune(line[:from])
-			if !harnessGoesOn(before, first) {
-				break
-			}
-			from -= size
-		}
-		for to < len(line) {
-			after, size := utf8.DecodeRune(line[to:])
-			if !harnessGoesOn(last, after) {
-				break
-			}
-			to += size
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	at := slices.IndexFunc(self.replaced, func(replaced *harnessShellReplaced) bool { return replaced.text == string(line[start:end]) })
-	if at < 0 {
-		if self.settings.SearchCount <= len(self.replaced) {
-			return
-		}
-		at = len(self.replaced)
-		self.replaced = append(self.replaced, &harnessShellReplaced{text: string(line[start:end])})
-	}
-	replaced := self.replaced[at]
-	if from == start && to == end {
-		replaced.wholeCount += 1
-		return
-	}
-	if replaced.partCount += 1; replaced.partCount == 1 && isEvsPlaceText(name) {
-		// what the person hid may be longer than the word
-		if whole := string(line); self.check(whole) == whole {
-			replaced.longer, replaced.place = string(line[from:to]), fmt.Sprintf("%s:%d", name, number)
-		}
-	}
-}
-
 func (self *harnessShellSeen) Unchanged(name string, commands string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -430,23 +378,6 @@ func (self *harnessShellSeen) undoneWithLock(status int, stderr string, hasOwnCh
 		return append(lines, "Nothing was changed: sed left "+strings.TrimSuffix(which, ",")+" as it was")
 	}
 	return append(lines, "Nothing was changed: no line of "+which+" fits "+harnessNoteLine(commands, 0, self.settings.HarnessNoteSettings))
-}
-
-// Whether two letters, or two digits, stand in one word or number.
-func harnessGoesOn(a rune, b rune) bool {
-	return unicode.IsLetter(a) && unicode.IsLetter(b) || unicode.IsDigit(a) && unicode.IsDigit(b)
-}
-
-// Replacements of one text that are of two kinds, the odd ones a part of a longer word or number: seldom what was meant.
-func (self *harnessShellSeen) replacedWithLock() []string {
-	lines := []string{}
-	for _, replaced := range self.replaced {
-		if replaced.partCount != 0 && replaced.partCount <= replaced.wholeCount && replaced.longer != "" {
-			lines = append(lines, fmt.Sprintf("%d of %d replacements took a part of a longer one: %s in %s, %s", replaced.partCount, replaced.partCount+replaced.wholeCount,
-				strconv.Quote(harnessNoteLine(replaced.text, 0, self.settings.HarnessNoteSettings)), strconv.Quote(harnessNoteLine(replaced.longer, 0, self.settings.HarnessNoteSettings)), HarnessSanitizeLine(replaced.place)))
-		}
-	}
-	return lines[:min(len(lines), self.settings.VainCount)]
 }
 
 // Where what stood at a path is now, by the moves of the script in their order, the path itself for one that it moved
@@ -773,7 +704,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		shown = append(shown, &one)
 	}
 	self.memory.changed(changes)
-	lines := self.seen.replacedWithLock()
+	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
 	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
 		lines = append(lines, text)
 	}

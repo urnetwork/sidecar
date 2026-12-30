@@ -296,6 +296,18 @@ func (self *harnessAgent) openFacts(ctx context.Context) (failed []string, left 
 	return failed, left
 }
 
+// A file as it is now, nil for one that isn't there or isn't to be read here.
+func (self *harnessOpenLook) read(ctx context.Context, name string) *harnessShellRead {
+	if self.look == nil {
+		return nil
+	}
+	place, err := self.places.Place("", name)
+	if err != nil || place.Path == "" || place.Ref != "" {
+		return nil
+	}
+	return self.look.read(ctx, harnessShellPlace{repoId: place.RepoId, path: place.Path}, 0)
+}
+
 // Whether something stands at a whole name now, and whether that is known.
 func (self *harnessOpenLook) isThere(ctx context.Context, name string) (isThere bool, isKnown bool) {
 	if self.look == nil {

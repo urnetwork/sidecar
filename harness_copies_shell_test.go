@@ -32,6 +32,10 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		// what we say of git is no output of its own: no script takes it for some, and no reader for a program's
 		{script: `cd /evs/boat; [ -z "$(git add README.md 2>&1; git status -s 2>&1)" ] && echo clean`, version: 5,
 			says: []string{"clean\n[sidecar] Nothing was added: nothing in README.md has changed"}},
+		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
+		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
+			says: []string{"1\n[sidecar] The place held another number", `[sidecar]   to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv`}},
+		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
 		// each file of a repository of files is saved as it is written, so the same words end well there too
 		{script: `cd /evs/house && printf 'due\n' > rent.md && git add -A && git commit -m Rent && git push && echo all`, version: 5,
 			says: []string{"all\n", "\n[sidecar] /evs/house saves each file as it is written, so nothing is left to push"}},

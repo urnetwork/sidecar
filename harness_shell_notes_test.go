@@ -223,7 +223,11 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Content: []byte("x\n")})
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Remove: true, BaseVersion: 4})
 	})
-	want := `1 of 2 replacements took a part of a longer one: "pine" in "pineapple", /evs/shed/list.csv:3
+	want := `1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
+  /evs/shed/list.csv:3 (columns who,place)
+  3 - "Tamsin,pineapple"
+  3 + "Tamsin,ashapple"
+  the file as it was before this: ur evs read /evs/shed/list.csv --version 3
 5 files: 1 changed, 1 new, 2 moved, 1 deleted; 2 more were read and stay as they were
 what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 changed /evs/shed/list.csv: 2 lines changed
@@ -243,31 +247,6 @@ new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row
 /evs/shed now holds 2 files and 3 folders: 1/, 2/, attic/, list.csv, sums.csv`
 	if result.Changed != want {
 		t.Errorf("got\n%s\nwant\n%s", result.Changed, want)
-	}
-}
-
-// A replacement is told of only where it is the odd one among those of its text, and never with what the person hid.
-func TestShellTellsOddReplacements(t *testing.T) {
-	for _, one := range []struct {
-		lines []string
-		text  string
-		want  string
-	}{
-		{[]string{"a lamp", "lamp, blue", "two lamps"}, "lamp", `1 of 3 replacements took a part of a longer one: "lamp" in "lamps", /evs/shed/a.md:3`},
-		{[]string{"a lamp", "two lamps", "lamplight"}, "lamp", ""},
-		{[]string{"a lamp", "lamp2, blue"}, "lamp", ""},
-		{[]string{"1,5", "2,7"}, ",", ""},
-		{[]string{"5 kr", "15 kr"}, "5 kr", `1 of 2 replacements took a part of a longer one: "5 kr" in "15 kr", /evs/shed/a.md:2`},
-		{[]string{"a lamp", "hidden lamps"}, "lamp", ""},
-	} {
-		seen := &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: func(text string) string { return strings.ReplaceAll(text, "hidden lamps", "[hidden]") }}
-		for i, line := range one.lines {
-			start := strings.Index(line, one.text)
-			seen.Replaced("/evs/shed/a.md", i+1, []byte(line), start, start+len(one.text))
-		}
-		if got := strings.Join(seen.replacedWithLock(), "\n"); got != one.want {
-			t.Errorf("%q in %q: %s", one.text, one.lines, got)
-		}
 	}
 }
 
