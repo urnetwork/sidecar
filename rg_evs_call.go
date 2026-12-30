@@ -85,6 +85,9 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 		status = harnessRgQuietMatch
 	}
 	out.Text = strings.TrimSuffix(result.Text, status)
+	if found, ok := strings.CutSuffix(result.Text, result.near); ok {
+		out.Text = strings.TrimSuffix(found, status) + result.near
+	}
 	out.Errors = result.diagnostics
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
@@ -204,7 +207,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if err := self.withheld(ctx, access, out.Text+out.diagnostics, output); err != nil {
+	if err := self.withheld(ctx, access, out.Text+out.diagnostics+out.near, output); err != nil {
 		return nil, err
 	}
 	return out, nil

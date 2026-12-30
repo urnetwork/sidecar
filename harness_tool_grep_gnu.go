@@ -206,7 +206,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	}
 	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
 	if access != nil {
-		if err := self.withheld(ctx, access, result.Text+result.diagnostics, output); err != nil {
+		if err := self.withheld(ctx, access, result.Text+result.diagnostics+result.near, output); err != nil {
 			return nil, err
 		}
 	}

@@ -70,6 +70,8 @@ type HarnessToolResult struct {
 	answerKind string
 	// What a terminal's rg prints on its standard error, apart from Text and checked as Text is.
 	diagnostics string
+	// What is near a search that found nothing. It is checked by itself, and then stands last in Text too, after the status.
+	near string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.

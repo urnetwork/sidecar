@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -180,5 +181,25 @@ func TestRgNearShowsNoSecret(t *testing.T) {
 		if err != nil || strings.Contains(out.Text, "daemon") || strings.Contains(out.Text, "Nothing holds") != want {
 			t.Errorf("%q: %+v %v", pattern, out, err)
 		}
+	}
+}
+
+// What a search in vain costs over 200 files of 200 lines, with what is near and without.
+func BenchmarkRgInVain(b *testing.B) {
+	repo := &testNearRepo{id: NewId(), files: map[string]*testNearFile{}}
+	for i := range 200 {
+		repo.files[fmt.Sprintf("shelf-%03d.md", i)] = &testNearFile{content: strings.Repeat("- one lamp, blue, for the porch\n- rope and twine from Orin\n", 100), provenance: &EvsPushProvenance{}}
+	}
+	access := &RgAccess{Now: time.Unix(1000, 0), Repos: []*RgRepo{{Reader: repo, Remote: EvsRepoRemote{Url: "ur://example/repo"}, Allow: repo.allow}}}
+	for _, near := range []bool{false, true} {
+		b.Run(fmt.Sprintf("near=%t", near), func(b *testing.B) {
+			for b.Loop() {
+				repo.reads = nil
+				out, err := access.Search(b.Context(), &RgArgs{Args: []string{"blue ladder", "ur://example/repo@branch"}, Near: near})
+				if err != nil || out.ExitCode != 1 {
+					b.Fatalf("%+v %v", out, err)
+				}
+			}
+		})
 	}
 }

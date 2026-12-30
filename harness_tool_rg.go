@@ -597,13 +597,13 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	return result, nil
 }
 
-// Puts what is near last: after the status for a model, among the diagnostics at a terminal.
+// Puts what is near last: after the status for a model (projectResult), among the diagnostics at a terminal.
 func (self *harnessRgOutput) addNear(result *HarnessToolResult) {
 	if self.apart {
 		result.diagnostics += self.near
 		return
 	}
-	result.Text += self.near
+	result.near = self.near
 }
 
 // Formats the visible status line for a failed search or a search with no match.
@@ -673,6 +673,14 @@ func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToo
 			return nil, err
 		}
 		result.diagnostics = string(diagnostics)
+	}
+	if result.near != "" {
+		near, err := self.redact(ctx, []byte(result.near))
+		if err != nil {
+			return nil, err
+		}
+		result.near = string(near)
+		result.Text += result.near
 	}
 	shown := result.Text + result.diagnostics
 	visible := uint64(len(shown)) + harnessRgReplacementBytes(shown, utf8.DecodeRuneInString)
