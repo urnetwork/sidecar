@@ -1122,8 +1122,6 @@ type programScheduleVersion struct {
 	actionId []byte
 	// The log holds its own approval, asked only where versions replace the same one (programScheduleApprovals).
 	approved bool
-	// What it leaves its runs of the approval it stands under, nil where that wasn't asked or doesn't read.
-	terms *ProgramStandingApproval
 }
 
 // Whether only an act of the person's own starts the schedule again (§29.10): they turned it off or narrowed it, or it
