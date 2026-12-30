@@ -307,3 +307,23 @@ func TestAWokenPhoneSendsNoMail(t *testing.T) {
 		}
 	}
 }
+
+// A phone's app has no act of its own that enables mail, so the network's mail being on starts its sender, and mail off
+// for the network stops it. A daemon that never enabled mail waits for its own enable.
+func TestMailSenderRunsOnAPhoneWhereTheNetworkHasMail(t *testing.T) {
+	sender := newTestMailSenderRun(t, &mailComponentIdleProver{entered: make(chan struct{}, 1)}, (&testMailSenderResolvers{}).factory)
+	client, run := sender.client, sender.run
+	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos, MailHostProfileDaemon} {
+		client.settings.Profile = profile
+		setTestMailNetworkEnabled(client, true)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); status.Running != (profile != MailHostProfileDaemon) {
+			t.Fatalf("%s with the network's mail on: %+v", profile, status)
+		}
+		setTestMailNetworkEnabled(client, false)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running {
+			t.Fatalf("%s with the network's mail off: %+v", profile, status)
+		}
+	}
+}
