@@ -240,7 +240,7 @@ func TestStreamOpenGoesAgainWhereTheAcceptorHasTheNewEpochFirst(t *testing.T) {
 	var asked atomic.Int64
 	if _, err := acceptor.subprotocol.Listen(refusingTarget, func(ctx context.Context, incoming *StreamIncoming) error {
 		asked.Add(1)
-		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_INVALID, RetryAfter: streamMovedRetryAfterMs * time.Millisecond}
+		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_INVALID, RetryAfter: streamProofEndedRetryAfterMs * time.Millisecond}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +248,106 @@ func TestStreamOpenGoesAgainWhereTheAcceptorHasTheNewEpochFirst(t *testing.T) {
 	_, err := opener.subprotocol.OpenStream(t.Context(), Id(acceptor.clientId), &StreamOpenRequest{Target: refusingTarget})
 	if !errors.As(err, &rejectErr) || rejectErr.Code != protocol.StreamRejectCode_SR_INVALID || rejectErr.RetryAfter != 0 || asked.Load() != 1 {
 		t.Fatalf("a listener that refused was asked %d times: %v", asked.Load(), err)
+	}
+}
+
+// The acceptor's gate can end the proof of the opener's session for a reason that ends nothing at the opener: connect tells it that the
+// opener lost the session that the acceptor started, a send of its own has an ack error, its own Hello fails, HelloCacheTimeout passes
+// there first, or a session of each side moved. The opener's Hello stands, for HelloCacheTimeout, over a session that never moved, so the
+// refusal alone can tell it. The open goes once more under one fresh Hello, and the next one goes with none.
+func TestStreamOpenGoesAgainWhereTheAcceptorAloneEndedTheProof(t *testing.T) {
+	serverSlot := ownSessionSlot()
+	serverSlot.role = connectprotocol.SequenceRole_SequenceRoleServer
+	for _, c := range []struct {
+		name string
+		end  func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide)
+	}{
+		{name: "the opener lost the acceptor's session", end: func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide) {
+			acceptor.losePeerSession(opener.clientId)
+		}},
+		{name: "an ack error of the acceptor's send", end: func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide) {
+			acceptor.subprotocol.forgetPeerOnAckError(opener.clientId)(errors.New("synthetic ack timeout"))
+		}},
+		{name: "the acceptor's own Hello failed", end: func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide) {
+			setSessionEpoch := func(onSessionEpoch func(peerId connect.Id, epoch connect.Id) (connect.Id, error)) {
+				acceptor.stateLock.Lock()
+				defer acceptor.stateLock.Unlock()
+				acceptor.onSessionEpoch = onSessionEpoch
+			}
+			// connect names the session for the Hello's proof, and has none left at the HelloResult's
+			setSessionEpoch(func(peerId connect.Id, epoch connect.Id) (connect.Id, error) {
+				if epoch != (connect.Id{}) {
+					return connect.Id{}, connect.ErrSessionExporterUnavailable
+				}
+				return pair.viewEpochOf(acceptor.clientId, peerId), nil
+			})
+			defer setSessionEpoch(nil)
+			if err := acceptor.subprotocol.EnsureHello(t.Context(), Id(opener.clientId)); err == nil {
+				t.Fatal("the acceptor's own Hello verified")
+			}
+		}},
+		{name: "the opener's Hello ran out at the acceptor first", end: func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide) {
+			acceptor.clock.Advance(acceptor.settings.HelloCacheTimeout)
+		}},
+		{name: "the opener's session moved and then the acceptor's", end: func(pair *testRpcPair, opener *testRpcSide, acceptor *testRpcSide) {
+			if err := acceptor.subprotocol.EnsureHello(t.Context(), Id(opener.clientId)); err != nil {
+				t.Fatal(err)
+			}
+			for _, slot := range []subprotocolSessionSlot{serverSlot, ownSessionSlot()} {
+				acceptor.subprotocol.endMovedSession(opener.clientId, subprotocolSession{slot: slot, epoch: connect.NewId(), ok: true})
+			}
+		}},
+	} {
+		func() {
+			t.Log(c.name)
+			pair, opener, acceptor := newTestStreamSides(t, nil)
+			func() {
+				opener.stateLock.Lock()
+				defer opener.stateLock.Unlock()
+				opener.presentsServerSlot = true
+			}()
+			// each side's Hello and its answer ride the session that the side started
+			opener.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+				peer := testRpcPeerOnTheClientSlot(from, to, pair.epochOf(from.clientId, to.clientId))
+				switch {
+				case from == acceptor && envelope.Type == uint32(protocol.MessageType_HELLO):
+					peer.Principal += "/" + testRpcServerSlotText
+				case from == opener && envelope.Type == uint32(protocol.MessageType_HELLO_RESULT):
+				default:
+					return envelope
+				}
+				to.subprotocol.receive(connect.SourceId(from.clientId), envelope, peer)
+				return nil
+			})
+			incomings := testStreamAccepting(t, acceptor, testStreamTarget)
+			if err := opener.subprotocol.EnsureHello(t.Context(), Id(acceptor.clientId)); err != nil {
+				t.Fatal(err)
+			}
+			serial := opener.subprotocol.standingHelloSerial(acceptor.clientId)
+			c.end(pair, opener, acceptor)
+			if serial == 0 || opener.subprotocol.standingHelloSerial(acceptor.clientId) != serial || acceptor.subprotocol.peerVerified(opener.clientId) {
+				t.Fatal("the proof did not end at the acceptor alone")
+			}
+
+			hellos := len(testSentMessages(opener.sent(), protocol.MessageType_HELLO))
+			for _, data := range []string{"after the ending", "and once more"} {
+				stream, err := opener.subprotocol.OpenStream(t.Context(), Id(acceptor.clientId), &StreamOpenRequest{Target: testStreamTarget})
+				if err != nil {
+					t.Errorf("%s: an open %s: %v", c.name, data, err)
+					return
+				}
+				accepted := testAwait(t, incomings, "the accept").Stream
+				testStreamCarries(t, stream, accepted, data)
+				stream.Close()
+				accepted.Close()
+				if got := len(testSentMessages(opener.sent(), protocol.MessageType_HELLO)); got != hellos+1 {
+					t.Errorf("%s: %s: the opener sent %d Hellos, want 1", c.name, data, got-hellos)
+				}
+			}
+			if rejects := len(testSentMessages(acceptor.sent(), protocol.MessageType_STREAM_REJECT)); rejects != 1 {
+				t.Errorf("%s: the gate rejected %d opens, want 1", c.name, rejects)
+			}
+		}()
 	}
 }
 

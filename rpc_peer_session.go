@@ -9,6 +9,10 @@
 // A Hello still in flight waits for an answer the peer no longer has, and runs once more at once (rpc_hello.go).
 // An edge runs no Hello and keeps no subscription.
 //
+// The session connect reports is the one this client started. The peer can lack that one alone, with the session it started
+// itself, and its own Hello with this side over that one, as they were. This side's record holds the proofs of both, and
+// goes whole, so the gate tells the peer's next open that its proof ended here (sessionEndedUnproved, rpc_peer.go).
+//
 // A peer that restarted holds none of the streams this side had open with it either, and its answers to this side's other
 // calls count as its traffic, so the keepalive's silence never comes. Connect's report alone does not tell that peer from
 // one that kept its streams and let an idle session go, so it ends at once only the streams whose opener asked for that
