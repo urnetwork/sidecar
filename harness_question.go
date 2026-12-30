@@ -33,12 +33,14 @@ const (
 	// What it shows of an option: its label, and the line below that.
 	harnessQuestionLabelCharCount       = 60
 	harnessQuestionDescriptionCharCount = 200
-	harnessQuestionNoAnswer             = "no one to ask: decide, say why in your result, and go on"
-	// What an answer says that nobody gave. A model took the label of its own recommendation for what its person had said.
-	harnessQuestionOwnChoice = "nobody answered: this is the option that you recommended, and not your person's word. " +
-		"Hold it to what you find, and say in your result that you decided it"
-	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
-	harnessQuestionDecisionsMember = "decided_for_you"
+	// What a question that nobody answered comes back with, whatever it asked. A model took its own recommendation, given
+	// back to it, for its person's yes, and deleted a folder of theirs.
+	harnessQuestionNoAnswer = "Nobody is there to answer. Nothing was decided, and none of your options was chosen. " +
+		"Do what your person's own message asks. Whatever goes beyond it and can't be undone, or deletes, overwrites, sends, " +
+		"publishes, pays, shares or gives rights, stays undone: leave it, go on with the rest, and name the open question in your final message."
+	harnessQuestionStartsPrompt = "sidecarQuestionStartsPrompt"
+	// agent_end's member naming the questions that nobody answered.
+	harnessQuestionUnansweredMember = "unanswered"
 )
 
 var (
@@ -153,28 +155,31 @@ const (
 	HarnessQuestionWithdrawn  HarnessQuestionSource = "withdrawn"
 )
 
-// Names a recommendation the run took and carries its provenance.
+// Names a question that nobody answered and carries its provenance. Nothing was decided, so there is no choice: only a
+// record of an earlier release, which took the run's own recommendation, holds one.
 type HarnessQuestionDecision struct {
 	Question string                `json:"question"`
-	Choice   string                `json:"choice"`
+	Choice   string                `json:"choice,omitempty"`
 	Source   HarnessQuestionSource `json:"source"`
 	Tainted  bool                  `json:"tainted"`
 }
 
-// Formats the recommendation for the person's view.
+// Formats the open question for the person's view.
 func (self HarnessQuestionDecision) Text() string {
-	return "Decided for you: " + self.Question + ": " + self.Choice
+	return "Nobody answered, so nothing was decided: " + self.Question
 }
 
-// A question's recorded outcome, including its source and any automatic decisions.
+// A question's recorded outcome, including its source and what nobody answered.
 type HarnessQuestionResolution struct {
-	Id        Id                        `json:"id"`
-	AgentId   Id                        `json:"agent"`
-	RunId     Id                        `json:"run"`
-	Source    HarnessQuestionSource     `json:"source"`
-	At        time.Time                 `json:"at"`
-	Answers   []HarnessQuestionAnswer   `json:"answers,omitempty"`
-	Why       string                    `json:"why,omitempty"`
+	Id         Id                        `json:"id"`
+	AgentId    Id                        `json:"agent"`
+	RunId      Id                        `json:"run"`
+	Source     HarnessQuestionSource     `json:"source"`
+	At         time.Time                 `json:"at"`
+	Answers    []HarnessQuestionAnswer   `json:"answers,omitempty"`
+	Why        string                    `json:"why,omitempty"`
+	Unanswered []HarnessQuestionDecision `json:"unanswered,omitempty"`
+	// In a record of an earlier release alone (recommend).
 	Decisions []HarnessQuestionDecision `json:"decided_for_you,omitempty"`
 }
 
@@ -697,16 +702,17 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 		for _, i := range selection.Choices {
 			labels = append(labels, question.Options[i].Label)
 		}
-		if len(labels) == 0 {
-			labels = append(labels, harnessQuestionNoAnswer)
-		}
 		lines = append(lines, question.Question+": "+strings.Join(labels, ", "))
 	}
-	prefix := "[sidecar] The person answered: "
+	text := "[sidecar] The person answered: " + strings.Join(lines, "\n")
 	if answer.Source == HarnessQuestionTimeout {
-		prefix = "[sidecar] Nobody answered in time, so what you recommended yourself holds, which is not your person's word. Decided for you: "
+		lines = nil
+		for _, question := range wait.request.Questions {
+			lines = append(lines, question.Question)
+		}
+		text = "[sidecar] No answer came in time to: " + strings.Join(lines, "\n") + "\n" + harnessQuestionNoAnswer
 	}
-	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Source == HarnessQuestionPerson, answer.Decisions...); err != nil && ctx.Err() == nil {
+	if err := agent.deliverLater(ctx, text, answer.Source == HarnessQuestionPerson, answer.Unanswered...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
 	}
 }
@@ -787,7 +793,7 @@ func (self *harnessQuestions) stopRecovered(ctx context.Context, prompt harnessQ
 	_, _ = self.stopQuestion(ctx, wait, func() (*HarnessQuestionResolution, error) {
 		unlock := lockHarnessQuestionRun(wait.request.RunId)
 		defer unlock()
-		answer, _, err := self.commitResolution(wait, wait.request.recommend(self.harness.clock.Now().UTC(), HarnessQuestionCanceled))
+		answer, _, err := self.commitResolution(wait, wait.request.resolution(self.harness.clock.Now().UTC(), HarnessQuestionCanceled))
 		return answer, err
 	})
 }
@@ -873,9 +879,9 @@ func (self *harnessQuestions) emit(agentId Id, event *HarnessEvent) {
 	}
 }
 
-// Identifies question and decision metadata reserved for native publication.
+// Identifies question metadata reserved for native publication.
 func harnessOwnsQuestionEvent(event *HarnessEvent) bool {
-	return event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered || event.fields.has(harnessQuestionDecisionsMember))
+	return event != nil && (event.Type == HarnessEventQuestion || event.Type == HarnessEventQuestionAnswered || event.fields.has(harnessQuestionUnansweredMember))
 }
 
 // Starts an outcome with the request's identity and the source that settled it.
@@ -883,12 +889,19 @@ func (self *HarnessQuestionRequest) resolution(now time.Time, source HarnessQues
 	return &HarnessQuestionResolution{Id: self.Id, AgentId: self.AgentId, RunId: self.RunId, Source: source, At: now}
 }
 
-// Applies any recommended choices to an automatic outcome.
+// The outcome of a question that nobody answered: no choice, whatever the run recommended.
+func (self *HarnessQuestionRequest) unanswered(now time.Time, source HarnessQuestionSource) *HarnessQuestionResolution {
+	answer := self.resolution(now, source)
+	for _, question := range self.Questions {
+		answer.Unanswered = append(answer.Unanswered, HarnessQuestionDecision{Question: question.Question, Source: source, Tainted: self.Tainted})
+	}
+	return answer
+}
+
+// The outcome that an earlier release recorded where nobody answered, with each recommendation as the choice. It is made
+// only to know such a record.
 func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuestionSource) *HarnessQuestionResolution {
 	answer := self.resolution(now, source)
-	if source == HarnessQuestionCanceled {
-		return answer
-	}
 	for i, question := range self.Questions {
 		item := HarnessQuestionAnswer{Question: i}
 		if question.Recommended != nil {
@@ -903,20 +916,29 @@ func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuest
 	return answer
 }
 
-// Whether text is the answer that the model was given: this release's, or an earlier one's, which a record may hold and
-// which didn't say that nobody answered.
+// Whether text is the answer that the model was given: this release's, or an earlier one's, which a record may hold.
 func (self *HarnessQuestionResolution) answered(text string) bool {
-	return text == self.toolResult().Text || text == self.toolText("")
+	return text == self.toolResult().Text || text == self.earlierText()
 }
 
-// Produces the model-facing answer and the typed outcome for the journal.
+// Produces the model-facing answer and the typed outcome for the journal. Where nobody answered, it says so and holds no
+// choice, one that an earlier release recorded among them.
 func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	details, _ := json.Marshal(self)
-	return &HarnessToolResult{Text: self.toolText(harnessQuestionOwnChoice), Details: details, Trust: HarnessToolTrusted}
+	model := struct {
+		Source  HarnessQuestionSource   `json:"source"`
+		Answers []HarnessQuestionAnswer `json:"answers"`
+		Notice  string                  `json:"notice,omitempty"`
+	}{Source: self.Source, Answers: self.Answers}
+	if self.Source == HarnessQuestionUnattended || self.Source == HarnessQuestionTimeout {
+		model.Answers, model.Notice = []HarnessQuestionAnswer{}, harnessQuestionNoAnswer
+	}
+	text, _ := json.Marshal(model)
+	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
 }
 
-// The model-facing answer, with ownChoice said of each choice that is the model's own recommendation.
-func (self *HarnessQuestionResolution) toolText(ownChoice string) string {
+// The answer as an earlier release gave it to the model, with the recommendation as the choice.
+func (self *HarnessQuestionResolution) earlierText() string {
 	type modelAnswer struct {
 		HarnessQuestionAnswer
 		Notice string `json:"notice,omitempty"`
@@ -927,11 +949,8 @@ func (self *HarnessQuestionResolution) toolText(ownChoice string) string {
 	}{Source: self.Source}
 	for _, answer := range self.Answers {
 		item := modelAnswer{HarnessQuestionAnswer: answer}
-		switch {
-		case len(answer.Choices) == 0 && answer.Other == nil:
-			item.Notice = harnessQuestionNoAnswer
-		case self.Source == HarnessQuestionUnattended || self.Source == HarnessQuestionTimeout:
-			item.Notice = ownChoice
+		if len(answer.Choices) == 0 && answer.Other == nil {
+			item.Notice = "no one to ask: decide, say why in your result, and go on"
 		}
 		model.Answers = append(model.Answers, item)
 	}
@@ -939,12 +958,12 @@ func (self *HarnessQuestionResolution) toolText(ownChoice string) string {
 	return string(text)
 }
 
-// Collects each automatic decision once, from a question's own result or from the later message that brought it.
-func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDecision {
-	var decisions []HarnessQuestionDecision
+// Collects each question that nobody answered once, from its own result or from the later message that said so.
+func harnessQuestionsUnanswered(messages []*HarnessPiMessage) []HarnessQuestionDecision {
+	var unanswered []HarnessQuestionDecision
 	seen := map[Id]bool{}
 	for _, message := range messages {
-		decisions = append(decisions, message.decisions...)
+		unanswered = append(unanswered, message.decisions...)
 		if message.Role() != HarnessPiRoleToolResult || message.ToolName() != HarnessToolAskPerson {
 			continue
 		}
@@ -952,10 +971,10 @@ func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDec
 		if json.Unmarshal(message.Details(), &answer) == nil && answer.Id != (Id{}) && !seen[answer.Id] &&
 			(answer.Source == HarnessQuestionUnattended || answer.Source == HarnessQuestionTimeout) {
 			seen[answer.Id] = true
-			decisions = append(decisions, answer.Decisions...)
+			unanswered = append(unanswered, answer.Unanswered...)
 		}
 	}
-	return decisions
+	return unanswered
 }
 
 // Publish saved questions only after the run, its journal and its workspace

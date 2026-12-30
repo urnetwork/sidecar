@@ -47,8 +47,8 @@ const harnessAskPersonDescription = "The person's time is worth far more than an
 	"changes what happens next, and cannot be answered by their files, the repository, the record, or the person's instructions. " +
 	"Ask about their desired outcome before taking any action the answer would change. Never ask if a plan is ready. " +
 	"Put the recommended choice first. The Harness adds a free-text Other choice. Question and choice indices start at zero. " +
-	"Otherwise, take a sensible default and name it. When a recommendation is taken for an unattended or timed-out question, " +
-	"say what was decided in the result. Go on with what the answer won't change. Leave work it would change. " +
+	"Otherwise, take a sensible default and name it. If nobody answers, nothing is decided: your recommendation is not a yes. " +
+	"Go on with what the answer won't change. Leave work it would change. " +
 	"If you settle it yourself, withdraw the question with withdraw and why. " +
 	"An answer grants no approval or disclosure authority."
 

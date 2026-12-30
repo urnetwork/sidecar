@@ -35,7 +35,7 @@ func TestThreadJoinedCanceledCardUnderCurrentRedactions(t *testing.T) {
 		return harnessQuestionEntryIdentity{Key: "entry", NodeId: NewId(), ItemSha256: [32]byte{1}, ChainSha256: [32]byte{2}}
 	}
 	saved := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: harnessQuestionPromptPosition{Entry: entry(), Order: 1},
-		Records: []harnessQuestionRecord{{Turn: entry(), TurnCount: 1, CallId: "question", Request: req, Resolution: req.recommend(at, HarnessQuestionCanceled)}}}
+		Records: []harnessQuestionRecord{{Turn: entry(), TurnCount: 1, CallId: "question", Request: req, Resolution: req.resolution(at, HarnessQuestionCanceled)}}}
 	save := func() {
 		if err := h.questions.journal.save(run, saved); err != nil {
 			t.Fatal(err)

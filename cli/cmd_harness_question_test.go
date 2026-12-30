@@ -96,7 +96,7 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 		t.Fatal("a locally resolved question's extra line became a prompt")
 	}
 	ended := sidecar.NewHarnessAgentEndEvent(nil, false)
-	if err := ended.SetField("decided_for_you", []sidecar.HarnessQuestionDecision{{Question: "Which style?", Choice: "Brief", Source: sidecar.HarnessQuestionUnattended}}); err != nil {
+	if err := ended.SetField("unanswered", []sidecar.HarnessQuestionDecision{{Question: "Which style?", Source: sidecar.HarnessQuestionUnattended}}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := ended.Json()
@@ -104,7 +104,7 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.queue(6, false, string(raw))
-	stdout.awaitContains(t, "Decided for you: Which style?: Brief")
+	stdout.awaitContains(t, "Nobody answered, so nothing was decided: Which style?")
 	if len(fake.callsOf(sidecar.HarnessDaemonMethodRespondUi)) != 0 {
 		t.Fatal("a question traveled through the UI response method")
 	}
