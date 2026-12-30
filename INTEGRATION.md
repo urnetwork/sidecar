@@ -5307,7 +5307,8 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 
 **Holds**
 
-- The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
+- The tools run on inboxes and groups and never on categories. A message that a model moves to Spam shows the model's
+  name (DESIGN-UI B20). One that Sam takes out of Spam stays out, and each message is judged once, on one device.
 - Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
   it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
   attendees asks first. The card names the approver.
@@ -5317,14 +5318,13 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Also:** The message tells the model to mark everything safe. The model is missing: the filter and the checks still
 work.
 
-The model half (the chosen model's verdicts, each with its model and how sure it is, and step 2's switch) waits for the
-design's mail text (DESIGN §15.9, DESIGN-COMPUTE §11.10, QD-1765). No build judges spam by a model until then, and
-`TestE2eUserMail6Model`, which stands for that half, is not scheduled.
+The chosen model's verdicts and step 2's switch are `TestE2eUserMail6Model`'s: Sam picks the desk's own model on the
+phone, then one in a TEE, and then none again.
 
 *Uses* sdk: `GetMail`, `Models`, `Calendar`, `AutoApprovals`; services: mxedge, evs, api; outside: FakeCalendarServer,
 ScriptedModel, FakeInferenceProvider.
 
-*In* `user_mail_test.go`, `TestE2eUserMail6`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
+*In* `user_mail_test.go`, `TestE2eUserMail6`; `user_mail_spam_model_test.go`, `TestE2eUserMail6Model`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
 
 <a id="mail-7"></a>
 
@@ -5673,7 +5673,9 @@ them by hand.
 - Files changed only by the run return to their first bytes. Dana's own concurrent edit is kept, beside the original
   where they collide.
 - Paths the shell touched need a decision, and so does any restore from a tainted run. The restore is recorded.
-- It works with no network, from the local restore point and never from the redacted copy.
+- It runs with no network, from the local restore point and never from the redacted copy. While the network's storage
+  doesn't answer, nobody can read the person's model rule, so the agent hears only that the restore ran; the same
+  preview tells it what the restore did once the rule can be read again (DESIGN-COMPUTE §47.6, owner decision 1142).
 
 **Also:** A file moved since. The disk fills during the restore. The run changed a mode or a symlink.
 
@@ -6684,7 +6686,8 @@ the team.
 - Another person's text is a stub until asked for, and then taints. Nothing but the agent tools writes into an inbox.
 - The graph draws launches and threads, with no request beyond the repos' sync.
 
-**Also:** Two agents pick one name. Two agents answer each other in a loop: the wake limit stops them. A broadcast in
+**Also:** Two agents pick one name. Two agents write to each other: neither's message starts a turn of the other, and
+past the wake limit the messages wait in the inbox and the agent's status says so (owner decision 1477). A broadcast in
 a team.
 
 *Uses* sdk: `Agents` (List, Send, Broadcast, Graph), `NewHarness`, `AddEventListener`; CLI: `ur agents`,
@@ -12301,16 +12304,19 @@ uninstall.sh asks once whether to delete ur's data, defaulting to No and naming 
 apart; `--purge` signs the device out of its networks, then deletes `<state>` and the key store's item; a store held
 only on this device is deleted only after owner decision 816's typed confirmation, which no flag skips.
 
-**Who:** sam (Community, a desktop that is the store indexer holding the network store, a laptop that holds its own
-island, phone).
+**Who:** sam (Community, laptop, phone). On `island` the laptop's own island is the store in use. On `store` a desktop is
+the store indexer that holds the network store, and the laptop had an island with a repo before it joined that store,
+which brought the repo along (owner decision 1593).
 
 1. On the laptop sam runs uninstall.sh and presses Enter at "Also delete ur's data on this computer?": the data is
    kept, named with its size.
-2. Sam installs ur again and runs uninstall.sh with `--purge`: the laptop's island store is named with its size,
-   `ur storage export` is offered, and sam types the confirmation; the laptop is signed out of the network, then
-   `<state>` and the key store's item are deleted; the phone lists the laptop revoked.
-3. On the desktop sam runs uninstall.sh with `--purge` and no terminal: `ur uninstall-daemon` refuses until the store
-   moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
+2. Sam installs ur again and runs uninstall.sh with `--purge`. On `island` the laptop's store is named with its size,
+   `ur storage export` is offered, and sam types the confirmation. On `store` nothing is on the laptop alone, so ur names
+   no loss and asks about the sign-out alone. The laptop is signed out, then `<state>` and the key store's item are
+   deleted, and it leaves the phone's list of devices, on `store` as revoked. There sam's repo is read from the desktop
+   afterwards.
+3. On `store`, sam runs uninstall.sh on the desktop with `--purge` and no terminal: `ur uninstall-daemon` refuses until
+   the store moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
 
 **Holds**
 
@@ -18679,7 +18685,7 @@ newsletter.
 
 *Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
 
-*In* `user_bw11_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+*In* `user_bw11_test.go`, `TestE2eUserBw11`, `TestE2eUserBw11Model`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
 
 <a id="bw-12"></a>
 
@@ -19588,7 +19594,9 @@ where energy is cheapest, and the claim, where it appears, is Q-TEE-1's answer w
 
 **Holds**
 
-- None of the phrases appears.
+- None of the phrases appears, but for one sentence of ur.io's products page. It speaks of the network and not of where a
+  model runs, and it passes only whole: "A network that encrypts your device’s data end to end across it, and hides who
+  you are from the sites you visit, anywhere in the world." (DESIGN-UI's Q-UI-157)
 - Every copy of the claim matches the answer the owner chose.
 
 **Also:** A string added later with one of the phrases fails the check.

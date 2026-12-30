@@ -148,8 +148,9 @@ while the bridge is on (§5.8).
 ```text
 ur tun [--network=<name>]               bring the tun up over the network's bridge, and show what it carries
 ur tun down                             end it, removing its routes
-ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, once, by the
-                                        person's own command. auto is refused until browsers are checked (§22.9)
+ur tun ip [<ip> | auto] [--network=<name>]
+                                        show this host's overlay address and the block, or claim <ip>, or with auto a
+                                        free one, by the person's own command
 ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
                                         give another of the network's devices an address, an admin's
 ```
@@ -173,9 +174,10 @@ ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
   interface.
 - One network's tun an instance: `ur tun` for another network refuses until `ur tun down`. `down` is this file's
   spelling; §17.11 names none.
-- `ip <ip>` must lie in the block's lower /17, outside `<block>.0.0/24`, and not end in .0 or .255 (§17.4); the first
-  claim in the log wins. `ip auto` refuses until the check that no browser leaks an overlay address through WebRTC has
-  passed (QD-424).
+- `ip <ip>` must lie in the block's lower /17, outside `<block>.0.0/24`, and not end in .0 or .255 (§17.4). Of two
+  devices that claim one address the first in the log gets it, and the other's claim is refused. `ip auto` claims a free
+  address after a yes at the terminal, since web pages opened on the computer may see it, and says so again after every
+  claim (owner decision 1616). Nothing claims an address by itself, and no agent can.
 - `ip <ip> --device=<device>` is an admin's assignment (§17.4), confirmed on /dev/tty: the device by its private name, its
   address or its sidecar's id, to an address by the same rules, or with `auto` to a free one, in the range of the
   device's first role where it has one. A device that holds an address where it belongs keeps it, and the command says so.
