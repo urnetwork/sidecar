@@ -701,7 +701,9 @@ func (self *harnessAgent) persistActs(ctx context.Context, results []*harnessCal
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
-	if !result.isError && result.writtenPath != "" {
+	if result.isError {
+		self.noteRefusedChange(result)
+	} else if result.writtenPath != "" {
 		self.written.wroteHeld(result.writtenPath)
 	}
 	changes, isKnown := self.written.changes()

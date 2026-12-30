@@ -99,12 +99,16 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 	if err := ended.SetField("unanswered", []sidecar.HarnessQuestionDecision{{Question: "Which style?", Source: sidecar.HarnessQuestionUnattended}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := ended.SetField("changed", &sidecar.HarnessChangedFiles{Names: []string{"/evs/boat/oars.md"}, More: 2}); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := ended.Json()
 	if err != nil {
 		t.Fatal(err)
 	}
 	fake.queue(6, false, string(raw))
 	stdout.awaitContains(t, "Nobody answered, so nothing was decided: Which style?")
+	stdout.awaitContains(t, "Changed in this run: /evs/boat/oars.md, 2 more.")
 	if len(fake.callsOf(sidecar.HarnessDaemonMethodRespondUi)) != 0 {
 		t.Fatal("a question traveled through the UI response method")
 	}

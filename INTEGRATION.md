@@ -16237,6 +16237,9 @@ that sets the weak model's no-progress limit to 34 and a cost stop of 3 times th
 5. The strong run changes a second file, and a third whose name is a sentence: the line of each such turn reads `changed so
    far:` with the first two files and `1 more`, and the lines between have none of it. No line of the model's has tokens,
    the cache, a charge or the waits, which the person's meter all shows.
+6. A third run ends at its turn cap: the model gets one more message, told that no call runs any more, and says where the work
+   stands. A fourth ends with an empty message, and is asked once for a report. The terminal reads `Changed in this run:` with
+   the files after each.
 
 **Holds**
 

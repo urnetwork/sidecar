@@ -3274,7 +3274,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 | Event | From | Fields that matter | App component |
 |---|---|---|---|
-| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10), and `notesNotStored`, `{id, count}`, where notes of the run aren't in the person's memory as the prompt ends: `memory_not_read`, its versions couldn't be read to their end in time, or `memory_unavailable`. The run stores them with its next prompt's; the exit code of `ur harness` says nothing of them, a line on stderr does (decision 1189) | the run's status line; "Left open" after its result (DESIGN-UI.md T29); the notes in the app's own words |
+| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10), `changed`, `{names, more, unnamed}`, the files that the prompt changed, absent for none (§36.10), and `notesNotStored`, `{id, count}`, where notes of the run aren't in the person's memory as the prompt ends: `memory_not_read`, its versions couldn't be read to their end in time, or `memory_unavailable`. The run stores them with its next prompt's; the exit code of `ur harness` says nothing of them, a line on stderr does (decision 1189) | the run's status line; "Left open" after its result (DESIGN-UI.md T29); the notes in the app's own words |
 | `turn_start`, `turn_end` | Pi | turn number | — |
 | `message_start`, `message_update`, `message_end` | Pi | role; `assistantMessageEvent` deltas (text, thinking, tool call); `message_end` is authoritative | message bubble (markdown, streaming); a collapsible thinking block |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | Pi | tool, call id, args, partial and final result, `details` | tool card; `details` picks the view: a diff for `edit`, `write` and `git diff`, a terminal for `bash` and `ssh_exec`, a file list for `ls` and `find`, a results list with links for `web_search` (§21.6), a reader view for `web_fetch` (§22.3), a message list for `mail_list` and an agenda for `calendar_list` (§23.11), and the Listeners section's rows for `listeners_list` (§26.9) |
@@ -15688,6 +15688,21 @@ strong    in a strong harness a run can't report done with a found thread unfile
           anything for this.", and after the agent's next reply the Harness files whatever is still unfiled
           itself (Q-THR-5)
 weak      in a weak harness the Harness files them itself, with no follow-up (Q-HARN-33)
+facts     at both strengths, and for an agent without `thread_file`, the one follow-up also says what is open by
+          the record of the run's own calls (2026-12-30): "[sidecar] Before you end: your last message is
+          empty, and it is all that your person gets. Say what you did and what is open.", and a change of a
+          file that was refused last, with nothing changed since. Each is certain and is one for any task: what
+          a program can't know, such as whether the message names every file, is no fact here, and neither is a
+          change the person said no to. With nothing open there is no message. `EndFactsCount`, 1, turns it
+          off at zero
+guard     a run that its turn cap, a loop or turns without progress ended gets one more message, for its report
+          alone: "[sidecar] This run ends here: it has had its 30 turns. No call runs any more. Tell your
+          person now what is done, what isn't, and what is open." None of its calls runs, it is asked for once
+          and not again, and the stop reason stands. A cost stop and a deadline's end get none, nor does a
+          template's program, which reports by itself (`GuardAnswerCount`, 1)
+changed   whatever the model says, `agent_end` names the files that the prompt changed, up to 10 and how many
+          more, and the terminal shows them: "Changed in this run: /evs/boat/oars.md, /evs/boat/tides.md."
+          Where a command ran that may have changed files without naming them, the line says so
 never     the check files threads and never tells the agent to run a git action; it never loops: one follow-up
           at most, and a thread it can't decide, a repository it can't read or a remote it can't reach, is
           filed marked unverified, and the run ends

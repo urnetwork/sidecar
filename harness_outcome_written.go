@@ -46,6 +46,10 @@ type harnessWritten struct {
 	toldCount int
 	// The session goes on from its journal, which says nothing of what it changed before.
 	reopened bool
+	// The files that the prompt changed, for its end (harness_run_end.go), and the last change that was refused.
+	prompt   []harnessChange
+	isPrompt map[harnessChange]bool
+	refused  *harnessRefusedChange
 }
 
 // A file that a call of the session changed: one of the network, or at held in the workspace.
@@ -57,6 +61,13 @@ type harnessChange struct {
 // Counts a change of a file, and keeps the file once.
 func (self *harnessWritten) noteChangeWithLock(change harnessChange) {
 	self.changeCount += 1
+	if !self.isPrompt[change] {
+		if self.isPrompt == nil {
+			self.isPrompt = map[harnessChange]bool{}
+		}
+		self.isPrompt[change] = true
+		self.prompt = append(self.prompt, change)
+	}
 	if self.isChanged[change] {
 		return
 	}
@@ -110,20 +121,29 @@ func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, mor
 	if len(changed) == 0 {
 		return nil, 0, false
 	}
-	var places *EvsPlaces
-	if network := self.harness.network; network != nil {
-		places = harnessPlacesOf(ctx, network, self.harness.clock.Now())
-	}
-	for _, change := range changed[max(0, len(changed)-max(0, self.harness.settings.MeterChangedCount)):] {
-		name := change.held
-		if name == "" && places != nil {
-			name = places.Path(change.place.RepoId, change.place.Path)
-		}
+	for _, name := range self.changeNames(ctx, changed[max(0, len(changed)-max(0, self.harness.settings.MeterChangedCount)):]) {
 		if self.run.plainName(name) {
 			names = append(names, name)
 		}
 	}
 	return names, len(changed) - len(names), reopened
+}
+
+// The files of changed as tools and people name them, "" for one that has no name now.
+func (self *harnessAgent) changeNames(ctx context.Context, changed []harnessChange) []string {
+	var places *EvsPlaces
+	if network := self.harness.network; network != nil {
+		places = harnessPlacesOf(ctx, network, self.harness.clock.Now())
+	}
+	names := []string{}
+	for _, change := range changed {
+		name := change.held
+		if name == "" && places != nil {
+			name = places.Path(change.place.RepoId, change.place.Path)
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // The tools of sidecar's that write no file, or that say here which.

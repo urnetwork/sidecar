@@ -286,6 +286,8 @@ func newDaemonHarnessStrengthWorld(t *testing.T, maxTurns int) (*testUrFollowWor
 	t.Helper()
 	return newDaemonHarnessStrengthWorldWith(t, func(harness *sidecar.HarnessSettings) {
 		harness.MaxTurnCount = maxTurns
+		// the calls are counted, and a guard's last message would be one more
+		harness.GuardAnswerCount = 0
 	})
 }
 

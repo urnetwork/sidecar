@@ -96,6 +96,8 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 	world, engines, writer := newDaemonHarnessStrengthWorldWith(t, func(harness *sidecar.HarnessSettings) {
 		harness.MaxTurnCount = testHarnessRunBudgetStrongCap
 		harness.WeakMaxTurnCount = testHarnessRunBudgetBackstop
+		// the calls are counted, and a guard's last message would be one more
+		harness.GuardAnswerCount = 0
 	})
 	networkId := world.networks[0].NetworkId()
 	var harness *sidecar.Harness

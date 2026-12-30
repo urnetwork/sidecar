@@ -624,6 +624,7 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		self.trackApproval(event)
 	case sidecar.HarnessEventAgentEnd:
 		self.showQuestionDecisions(event)
+		self.showChangedFiles(event)
 		if event.Enclave == "" {
 			self.stateLock.Lock()
 			self.notesNotStored = event.NotesNotStored()

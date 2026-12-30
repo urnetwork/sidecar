@@ -128,6 +128,13 @@ type HarnessSettings struct {
 	WeakLoopRepeatCount int
 	// Continuations of a cut final answer per prompt. Non-positive allows none.
 	AnswerContinuationCount int
+	// How often a prompt's end is told what stands open by the run's own record (harness_run_end.go): 1. Zero never.
+	EndFactsCount int `settings:"zero"`
+	// The messages that a run gets once a guard has ended it, to say where it stands, with none of its calls run: 1. Zero
+	// ends it without a word.
+	GuardAnswerCount int `settings:"zero"`
+	// The changed files that a prompt's end names to its person: 10. Zero names none.
+	EndChangedCount int `settings:"zero"`
 	// Total verification attempts, including the first. Below one gives only the initial check.
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
@@ -600,6 +607,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 		NoProgressTurnCount:          10,
 		WeakNoProgressTurnCount:      30,
 		AnswerContinuationCount:      2,
+		EndFactsCount:                1,
+		GuardAnswerCount:             1,
+		EndChangedCount:              10,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
 		CheckParseCount:              8,
