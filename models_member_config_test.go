@@ -460,9 +460,9 @@ func TestHarnessConfigFirstChangeFilesTheVault(t *testing.T) {
 		{name: "no person", sidecarId: world.phone, act: &MemberHarnessConfigUpdateArgs{}, want: ErrHarnessConfigRefused},
 		{name: "read-only", sidecarId: world.readOnly, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
 		{name: "enclave", sidecarId: world.enclave, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
-		{name: "refused", sidecarId: world.phone, act: testMemberConfigConfirmed, file: func(context.Context) error { return refused }, filed: 1, want: refused},
-		{name: "phone", sidecarId: world.phone, act: testMemberConfigConfirmed, filed: 1},
-		{name: "laptop", sidecarId: world.laptop, act: testMemberConfigConfirmed},
+		{name: "refused", sidecarId: world.phone, act: testMemberConfigDeclared, file: func(context.Context) error { return refused }, filed: 1, want: refused},
+		{name: "phone", sidecarId: world.phone, act: testMemberConfigDeclared, filed: 1},
+		{name: "laptop", sidecarId: world.laptop, act: testMemberConfigDeclared},
 	} {
 		filed = 0
 		store := world.storeOf(t, row.sidecarId)

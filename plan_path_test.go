@@ -526,7 +526,7 @@ func TestPlanBrokenAnswerNamesItsExit(t *testing.T) {
 			failure = event.Error
 		}
 	}
-	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by device") || strings.Contains(failure.Error(), "private address") {
+	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by "+string(testPlanExit())) || strings.Contains(failure.Error(), "private address") {
 		t.Fatalf("a broken answer reads %v", failure)
 	}
 }
