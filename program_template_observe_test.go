@@ -234,6 +234,61 @@ func TestProgramRunProofReadsTheVaultOnce(t *testing.T) {
 	}
 }
 
+// A proof whose read of the vault was overtaken begins again, and goes by what the vault holds then: a schedule that the
+// person turned off meanwhile ends the run at this proof, not one step later.
+func TestProgramRunProofThatBeginsAgainSeesTheScheduleTurnedOff(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock := world.records.clock
+	clock.Advance(time.Hour)
+	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	overtaken := func() error { return nil }
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+			if err := overtaken(); err != nil {
+				return nil, err
+			}
+			return world.gate.decided[id], ctx.Err()
+		}}
+	steps := 0
+	result, err := sidecar.ProveProgramTemplateForTest(ctx, scheduler, installed.Schedule, func(prove func() error) error {
+		once := func(meanwhile func() error) func() error {
+			return func() error {
+				overtaken = func() error { return nil }
+				return errors.Join(sidecar.ErrEvsReadStale, meanwhile())
+			}
+		}
+		overtaken = once(func() error { return nil })
+		if err := prove(); err != nil {
+			t.Errorf("a proof that began again with nothing changed: %v", err)
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "the run's claim goes out with this"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			return err
+		}
+		overtaken = once(func() error {
+			_, err := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil).Unschedule(ctx, installed.Program)
+			if err := errors.Join(err, phone.record.Flush(ctx)); err != nil {
+				t.Error(err)
+			}
+			return nil
+		})
+		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+			t.Errorf("a proof that began again after the person turned the schedule off: %v", err)
+		}
+		steps++
+		return nil
+	})
+	if err != nil || steps != 1 {
+		t.Fatalf("the run took its steps %d times and ended %+v: %v", steps, result, err)
+	}
+}
+
 // A vault out of reach as a run asks whether it still stands says nothing against the run: its delivery asks again after the
 // settings' wait and goes on.
 func TestTemplateDeliveryAsksAgainWhetherItsRunStands(t *testing.T) {
