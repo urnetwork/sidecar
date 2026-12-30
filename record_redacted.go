@@ -12,6 +12,9 @@
 //	          of them leaves the part whole for the next. A piece whose own key is gone reads its replacement anyway,
 //	          where no device replaced the whole part
 //	gone      once its replacements' own keys are gone, by a person's erasure or by expiry, the entry reads erased
+//	ended     an erasure of the entry for any other reason than a redaction wins over every replacement of it, whichever of
+//	          the two a device reads first: a person erased it on one device while another, which had not read that,
+//	          replaced it. The entry reads erased, and each replacement that still stands is owed an erasure of its own
 //	who       the owner's own devices and their agents' enclave, which alone open kind 63 (opensRedactions). Any other
 //	          reader sees the entry erased. A private payload generation and a vault merge keep to the erasure too
 //	by        only a replacement whose writer could erase in the log at its push counts (recordPushedByAdmin): it hides
@@ -325,8 +328,34 @@ func (self *recordReadLog) noteEntryIdWithLock(entry *RecordReadEntry) {
 	self.entryIds[entry.EntryId] = entry
 }
 
+// Takes the entries that body, an erasure of logId, names as ended, unless a redaction made it. An expiry's are among
+// those that read expired already (erasedEntryWithLock).
+func (self *recordReadLog) endWithLock(logId Id, body *protocol.ErasureBody) {
+	if body.GetReason() == recordErasureReasonRedaction || body.GetReason() == recordErasureReasonExpiry {
+		return
+	}
+	for _, entryId := range recordErasureEntryIds(body) {
+		if self.endedEntryIds == nil {
+			self.endedEntryIds = map[recordMergedErased]bool{}
+		}
+		self.endedEntryIds[recordMergedErased{logId: logId, entryId: entryId}] = true
+	}
+}
+
+// Whether an erasure of any other reason than a redaction's named root: nothing stands for it any more.
+func (self *recordReadLog) endedWithLock(root *RecordReadEntry) bool {
+	if _, expired := self.erasedEntryWithLock(root); expired || self.endedEntryIds[recordMergedErased{logId: self.logId, entryId: root.EntryId}] {
+		return true
+	}
+	sourceLogId, merged := root.SourceLogId()
+	return merged && self.endedEntryIds[recordMergedErased{logId: sourceLogId, entryId: root.EntryId}]
+}
+
 // The replacement that stands for root now, nil for none.
 func (self *recordReadLog) redactedTipWithLock(root *RecordReadEntry) *recordRedactedRow {
+	if self.endedWithLock(root) {
+		return nil
+	}
 	rows := self.redactedRows[root.EntryId]
 	stands := self.redactedStandsWithLock(root, rows)
 	replaced := map[Id]bool{}
@@ -434,6 +463,7 @@ func (self *RecordReader) withReplacements(logId Id, entryIds []Id) []Id {
 
 // What a redaction still has to erase in one log: the entries its replacements stand for, under the erasure they name.
 type recordRedactedOwed struct {
+	// for a superseded one what it is told apart by, since it is made under an id of its own
 	erasureId Id
 	entryIds  []Id
 	source    RecordSource
@@ -441,8 +471,8 @@ type recordRedactedOwed struct {
 	writerId Id
 	// since when it is owed
 	sinceMillis int64
-	// an earlier or a second replacement that another took the place of, or an entry whose first replacement is gone: no
-	// replacement that stands names its erasure
+	// an earlier or a second replacement that another took the place of, one of an entry that ended, or an entry whose first
+	// replacement is gone: no replacement that stands names its erasure
 	superseded bool
 }
 
@@ -474,6 +504,16 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 	for rootId, rows := range log.redactedRows {
 		root := log.entryIds[rootId]
 		if root == nil {
+			continue
+		}
+		if log.endedWithLock(root) {
+			// whoever erased it had not read these, which hold the rest of its words: they go together, those of one writer
+			// under an erasure of their own
+			for _, row := range rows {
+				if row.standing() && row.of(root) {
+					owe(recordIdOf(row.entry.Header.Header.GetWriterSidecarId()), row, row.entry.EntryId, true)
+				}
+			}
 			continue
 		}
 		tip := log.redactedTipWithLock(root)

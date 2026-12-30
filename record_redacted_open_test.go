@@ -45,6 +45,50 @@ func TestRecordErasuresOpenAfterALateCopy(t *testing.T) {
 	}
 }
 
+// Which erasures end an entry, so that no replacement stands for it: a person's, or an expiry, of the entry's own log, and
+// for an entry a vault merge brought also one of the log it came from. A redaction's ends none, and an erasure of another
+// log that came with a merge says nothing of this log's own entries.
+func TestRecordErasureEndsAnEntry(t *testing.T) {
+	logId, sourceLogId, otherLogId := NewId(), NewId(), NewId()
+	person, redaction := uint32(RecordErasureReasonPerson), recordErasureReasonRedaction
+	for _, step := range []struct {
+		// the log that the entry was written in, and that of the erasure
+		entryLogId   Id
+		erasureLogId Id
+		reason       uint32
+		ended        bool
+	}{
+		{entryLogId: logId, erasureLogId: logId, reason: person, ended: true},
+		{entryLogId: logId, erasureLogId: logId, reason: recordErasureReasonExpiry, ended: true},
+		{entryLogId: logId, erasureLogId: logId, reason: redaction},
+		{entryLogId: logId, erasureLogId: sourceLogId, reason: person},
+		{entryLogId: sourceLogId, erasureLogId: logId, reason: person, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: person, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: recordErasureReasonExpiry, ended: true},
+		{entryLogId: sourceLogId, erasureLogId: sourceLogId, reason: redaction},
+		{entryLogId: sourceLogId, erasureLogId: otherLogId, reason: person},
+	} {
+		reader := NewRecordReader(&RecordReaderArgs{SidecarId: NewId(), Store: evsTestDiskStore(t)})
+		log := reader.readLog(logId)
+		read := func(kind RecordKind, writtenIn Id, body []byte) *RecordReadEntry {
+			return &RecordReadEntry{LogId: logId, EntryId: NewId(), State: RecordEntryLive, Body: body, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				Kind: uint32(kind), LogId: writtenIn.Bytes(), WriterSidecarId: NewId().Bytes(),
+			}}}
+		}
+		entry := read(RecordKindNote, step.entryLogId, []byte("a note"))
+		log.ordered = append(log.ordered, entry)
+		reader.applyErasureEntry(log, read(RecordKindErasure, step.erasureLogId, testConfigMarshal(t, &protocol.ErasureBody{
+			ErasureId: NewId().Bytes(), Reason: step.reason, EntryIds: [][]byte{entry.EntryId.Bytes()},
+		})))
+		reader.stateLock.Lock()
+		ended := log.endedWithLock(entry)
+		reader.stateLock.Unlock()
+		if ended != step.ended {
+			t.Errorf("an entry of %s, an erasure of %s for reason %d: ended %t", step.entryLogId, step.erasureLogId, step.reason, ended)
+		}
+	}
+}
+
 // Who goes on with the search index's part of an erasure, as the person reads it: its eraser while that one may erase, and
 // each device that may once the eraser is gone or may no more, on a device that goes on itself as on any other.
 func TestRedactionWaitsForWhoGoesOnWithAnErasure(t *testing.T) {

@@ -1624,6 +1624,7 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 	logId := journal.LogId
 	// from here no ingest of this device takes a named entry
 	mark := func() {
+		reader.noteEnded(logId, journal.body())
 		reader.noteErased(logId, journal.EntryIds, nil)
 		if RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
 			// expiry's erasure: its entries read expired (record_retention.go)

@@ -521,6 +521,67 @@ func TestProgramTemplateVaultAnswers(t *testing.T) {
 	}
 }
 
+// A template's run keeps its program's history by each kind of yes that approves a schedule, and by no other
+// (testScheduleYeses): an unlock on the asking computer starts the run, so what the run observed rests on it as well. A
+// key that is revoked once the run is over takes nothing away.
+func TestProgramTemplateVaultByEachKindOfYes(t *testing.T) {
+	for _, yes := range testScheduleYeses(t) {
+		fixture, give, revoke := yes.history(t)
+		request := fixture.ask(fixture.net.member, fixture.sponsor, fixture.terms)
+		give(request)
+		fixture.run(request.ApprovalId(), request.Request.GetActionId())
+		fixture.observe()
+		revoke()
+		history := fixture.history()
+		history.verifyHealth(fixture.log, fixture.log.pins, fixture.auth, fixture.settings)
+		if lost := history.unavailable[fixture.version.Program.Id]; lost == yes.counts {
+			t.Errorf("%q: the program's history is lost: %t", yes.name, lost)
+		}
+	}
+}
+
+// An unlock's yes under a network's policy, whose rows at the observation say whether it counted. The policy that a device
+// has compiled is today's, so the replay reads none, and a policy that names no list takes the yes as no policy does.
+func TestProgramTemplateVaultUnlockFollowsThePolicyOfItsTime(t *testing.T) {
+	device, presence, harness := uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)
+	unlock := uint32(ApprovalChannelUnlock)
+	for _, row := range []struct {
+		name string
+		// The default list's rows during the run, and after it where they change.
+		during, after []uint32
+		lost          bool
+	}{
+		{name: "a policy that names no list", during: []uint32{device, presence, harness}},
+		{name: "a policy that names unlock", during: []uint32{device, unlock}},
+		{name: "a policy that leaves unlock out", during: []uint32{device}, lost: true},
+		{name: "a policy that leaves unlock out later", during: []uint32{device, presence, harness}, after: []uint32{device}},
+		{name: "a policy that names unlock later", during: []uint32{device}, after: []uint32{device, unlock}, lost: true},
+	} {
+		func() {
+			defer nameTestCase(t, row.name)()
+			yes := &testScheduleYes{name: row.name, channel: ApprovalChannelUnlock, signer: func(fixture *testTemplateHistory) testConfigDevice { return fixture.sponsor }}
+			fixture, give, _ := yes.history(t)
+			policy := func(evidence []uint32) {
+				fixture.net.withAclRows(func(rows *protocol.AclRows) { rows.HasDocument, rows.EvidenceDefault = true, evidence })
+				fixture.auth = newConfigRecordAuth(fixture.net.log.State(), fixture.at)
+			}
+			policy(row.during)
+			request := fixture.ask(fixture.net.member, fixture.sponsor, fixture.terms)
+			give(request)
+			fixture.run(request.ApprovalId(), request.Request.GetActionId())
+			fixture.observe()
+			if row.after != nil {
+				policy(row.after)
+			}
+			history := fixture.history()
+			history.verifyHealth(fixture.log, fixture.log.pins, fixture.auth, fixture.settings)
+			if lost := history.unavailable[fixture.version.Program.Id]; lost != row.lost {
+				t.Fatalf("the program's history is lost: %t, want %t", lost, row.lost)
+			}
+		}()
+	}
+}
+
 // A fresh run id and unchanged due clock alone cannot prove a personal
 // request, including before a schedule has ever run.
 func TestProgramTemplateVaultManualNoProof(t *testing.T) {
