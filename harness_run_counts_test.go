@@ -221,3 +221,27 @@ func TestTheEntryAgentsCountsAreTheRuns(t *testing.T) {
 		t.Errorf("a run whose entry agent says nothing counts %s", testCountsText(view.Counts))
 	}
 }
+
+// A device that watches a run over a link has its counts as each turn settles, and none from a device that says nothing.
+func TestALinkTellsTheCountsOfItsRun(t *testing.T) {
+	agentId := NewId()
+	log := NewHarnessLinkLog(agentId, true, nil)
+	settled := func(seq uint64, counts *AgentWorkCounts) string {
+		event := newHarnessEventOf(HarnessEventUsage, harnessTurnMeterMember, &HarnessTurnMeter{Turn: seq, Counts: counts})
+		event.Agent, event.Seq = agentId.String(), seq
+		log.Add(event)
+		return testCountsText(log.Work().Counts)
+	}
+	if text := settled(1, nil); text != "null" {
+		t.Errorf("a run whose device says nothing counts %s", text)
+	}
+	counts := &AgentWorkCounts{V: AgentWorkCountsVersion, Files: &AgentWorkFileCounts{Read: 2}, ToolCalls: 3}
+	for seq, one := range []*AgentWorkCounts{counts, nil} {
+		if text := settled(uint64(seq)+2, one); text != testCountsText(counts) {
+			t.Errorf("after %s the linked run counts %s", testCountsText(one), text)
+		}
+	}
+	if log.Begin(9); log.Work().Counts != nil {
+		t.Error("a link that began anew has the counts of the one before it")
+	}
+}

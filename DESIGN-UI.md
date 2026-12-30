@@ -1000,7 +1000,7 @@ Every program shows two things wherever the Harness shows it: how far along it i
 
 - A count of nothing is left out, and "1 file read" is singular. The first count of files that shows says "files"; the next need not: "12 files read · 3 written". Before the first call only the state shows.
 - An agent whose device says nothing of its counts, as an older version, shows nothing in their place, and never "No goal".
-- They stand under the session's pill (T1), on an agent's card (T8), in a program's row (T13) and in the desktop menu (D4). With a plan the bar and its words stay as they are, and the counts stand on the run's page (T14), which adds how many approvals were given and refused.
+- They stand under the session's pill (T1), where a run without a goal showed no line before, on an agent's card (T8), in a program's row (T13) and in the desktop menu (D4). With a plan the bar and its words stay as they are, and the counts stand on the run's page (T14), which adds how many approvals were given and refused.
 - On a narrow phone the line keeps the state, approvals waiting and files written, in this order, and leaves out the rest from the end.
 - They are no progress: no filled bar, no "x of y" and no guess of the time.
 
