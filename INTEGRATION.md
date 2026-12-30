@@ -3432,7 +3432,9 @@ A person whose phone is stolen removes it from their laptop and knows what it he
 - Each connection's token is revoked at its provider, and the app passwords its calendar links hold are listed.
 
 **Also:** The server withholds the group Remove: writers alarm at 24 h and stop at 72 h. The phone belongs to an Admin
-of a team: the removal needs k of n signatures.
+of a team: the removal needs k of n signatures. Dana answers that she no longer has the phone and since when: a machine
+the thief let in on it after that time goes with it, and one she let in on it before stands
+(`TestE2eUserStart4LostOrStolen`).
 
 *Uses* sdk: `GetApprovals.PreviewRevokeDevice`, `GetApprovals.RevokeDevice`, `GetDevices`, `Connections`, `Calendar`;
 CLI: `ur devices revoke`; services: api, connect, evs, gkm, sockets, push, tlsedge.
@@ -23804,7 +23806,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 <!-- schedule: counts -->
 | Area | Cases | P0 | P1 | P2 | Variants planned | Variants scheduled | Further tests scheduled | Not scheduled | Live legs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
+| START | 7 | 4 | 3 | 0 | 13 | 13 | 28 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
 | HOME | 12 | 3 | 8 | 1 | 17 | 17 | 52 | 0 | 0 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 26 | 0 | 3 |
@@ -23854,7 +23856,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | WASM | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **629** | **30** | **51** |
+| **All** | **615** | **290** | **304** | **21** | **705** | **698** | **630** | **30** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -23926,7 +23928,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [START-1](#start-1) | P0 | hosted, island | `EnrollmentResumesAfterEachCut` (hosted, island); `RefusesAnotherGenesis` (hosted) | — |
 | [START-2](#start-2) | P0 | hosted, store | `RefusesASwappedKey` (hosted, store); `RefusesForgedKeys`, `SelfAdmitOffNeedsAnAdmin` (hosted) | — |
 | [START-3](#start-3) | P1 | hosted, store | `HostedTaggedRunner`, `ReapsASilentRunner`, `RefusesAKeyWhoseMakerLostTheRole` (hosted); `PreApprovedKeyAdmitsItsDevice` (hosted, store) | live leg: a CI provider |
-| [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
+| [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `LostOrStolen`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
 | [START-5](#start-5) | P0 | hosted, island | `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
 | [START-6](#start-6) | P1 | hosted, store | `OtherHardware`, `Removed` (hosted, store); `QueuedEdit` (hosted) | — |
 | [START-7](#start-7) | P1 | hosted | `Revoked` (hosted) | — |

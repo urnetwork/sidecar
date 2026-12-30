@@ -1127,6 +1127,11 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 // The person's models key for a model on this device: as ModelsKey reads it, or where the store doesn't answer as this device last read it
 // (models_member_held.go). Never for a remote model.
 func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	return self.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadOnDevice)
+}
+
+// The person's models key by one of the store's reads that this device's own copy may answer.
+func (self *Sidecar) modelsKeyHeld(ctx context.Context, read func(store *MemberHarnessConfig, ctx context.Context) (*MemberHarnessConfigRead, error)) (*HarnessModelsKeyRead, error) {
 	if self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
 		return self.ModelsKey(ctx)
 	}
@@ -1134,7 +1139,7 @@ func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRe
 	if err != nil {
 		return nil, err
 	}
-	config, err := models.store.ReadOnDevice(ctx)
+	config, err := read(models.store, ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -42,6 +42,9 @@ func TestDeviceFloorIsReadForEachReadAndEachAttachedTask(t *testing.T) {
 	if rule, err := core.McpModelFloor(ctx, networkId); rule != ComputeModelRuleTeeOnly || err != nil {
 		t.Fatalf("TEE only reads %q, %v", rule, err)
 	}
+	if rule, err := core.McpRestoreFloor(ctx, networkId); rule != ComputeModelRuleTeeOnly || err != nil {
+		t.Fatalf("TEE only reads %q for a restore, %v", rule, err)
+	}
 	var refusal *AttachedModelRefusal
 	if err := core.reviewAttached(ctx, choice, nil); !errors.As(err, &refusal) || refusal.rule != ComputeModelRuleTeeOnly {
 		t.Fatalf("a task under TEE only: %v", err)
@@ -59,6 +62,9 @@ func TestDeviceFloorIsReadForEachReadAndEachAttachedTask(t *testing.T) {
 	fixture.replica.follower.aclEngine = nil
 	if rule, err := core.McpModelFloor(ctx, networkId); rule != "" || !errors.Is(err, ErrHarnessConfigUnavailable) {
 		t.Fatalf("a device without a policy reads %q, %v", rule, err)
+	}
+	if rule, err := core.McpRestoreFloor(ctx, networkId); rule != "" || !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("a device without a policy reads %q for a restore, %v", rule, err)
 	}
 	if err := core.reviewAttached(ctx, choice, nil); err == nil || errors.Is(err, errAttachedDisclosure) {
 		t.Fatalf("a task on a device without a policy: %v", err)
