@@ -23,8 +23,9 @@
 //	Cancel          stops the generation in flight, which then ends with an error event
 //
 // Sidecar.SetLocalInferenceHost makes a host the router's local engine (infer_host_engine.go), and Sidecar.InferPull
-// pulls the models it loads into the app's state directory (infer_pull.go). Nothing here sends a request to a server
-// for inference (IC-5): a local call stays in the app's process.
+// pulls the models it loads into the app's state directory (infer_pull.go), or, where the host keeps its model files
+// itself, as ur.io's does in the browser (infer_host_worker.go), there. Nothing here sends a request to a server for
+// inference (IC-5): a local call stays in the app's process, or in the browser.
 
 package sidecar
 
@@ -105,7 +106,7 @@ func InferEngineDirectory(local string) string {
 }
 
 // No directory to keep model files in: this Sidecar's state is not on a disk, as the page Worker's and a test's
-// memory store are not.
+// memory store are not, and its host keeps no model files itself.
 var ErrInferNoModelDirectory = errors.New("this sidecar keeps no files on a disk, so it pulls and loads no local model")
 
 // The name the local half's component registers under: the app's host engine and the pull over the state directory.
@@ -118,15 +119,17 @@ func init() {
 	})
 }
 
-// A Sidecar's local half on an app's host: the host's engine while one is set, and the pull over <state>/models, made
-// at its first use. Safe for concurrent use.
+// A Sidecar's local half on an app's host: the host's engine while one is set, and the pull over <state>/models or the
+// host's own store, made at its first use. Safe for concurrent use.
 type sidecarInferLocal struct {
 	sidecar *Sidecar
 
 	stateLock sync.Mutex
 	engine    *inferHostEngine
-	pull      *InferPull
-	closed    bool
+	// where the host set last keeps the model files itself, nil for <state>/models
+	store  inferModelStore
+	pull   *InferPull
+	closed bool
 }
 
 // The component for sidecar; it reads the state directory and the api at use.
@@ -149,8 +152,20 @@ func (self *sidecarInferLocal) close() {
 	}
 }
 
-// The pull over the state directory's models, made at the first call: an app's, which has no engine directory, since
-// its engine is in its bundle. Its device is the router's local engine's.
+// Takes the store that host brings, where it keeps the model files itself, and none from any other host or nil. A pull
+// over another store than before is made anew.
+func (self *sidecarInferLocal) setHostStore(host SidecarLocalInferenceHost) {
+	store, _ := host.(inferModelStore)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if store != self.store {
+		self.store = store
+		self.pull = nil
+	}
+}
+
+// The pull over the host's own store, else over the state directory's models, made at the first call: an app's, which
+// has no engine directory, since its engine is in its bundle. Its device is the router's local engine's.
 func (self *sidecarInferLocal) inferPull() (*InferPull, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -160,27 +175,31 @@ func (self *sidecarInferLocal) inferPull() (*InferPull, error) {
 	if self.pull != nil {
 		return self.pull, nil
 	}
-	state, err := self.sidecar.inferStateDirectory()
-	if err != nil {
-		return nil, err
-	}
-	if self.sidecar.sidecarApi == nil {
-		return nil, errors.New("this sidecar has no api client to pull models through")
-	}
 	settings := self.sidecar.settings.Infer
 	if settings == nil {
 		settings = DefaultInferSettings()
 	}
-	pull, err := NewInferPull(&InferPullArgs{
-		ApiUrl:         self.sidecar.settings.ApiUrl,
-		Transport:      self.sidecar.sidecarApi.Transport(),
-		ModelDirectory: InferModelDirectory(state),
-		Device:         self.sidecar.inferLocalDevice,
-		Settings:       settings,
-		Clock:          self.sidecar.clock,
-		Log:            self.sidecar.log,
-		Installed:      self.sidecar.ReadSettingsAhead,
-	})
+	args := &InferPullArgs{
+		Device:    self.sidecar.inferLocalDevice,
+		Settings:  settings,
+		Clock:     self.sidecar.clock,
+		Log:       self.sidecar.log,
+		Installed: self.sidecar.ReadSettingsAhead,
+		store:     self.store,
+	}
+	if self.store == nil {
+		state, err := self.sidecar.inferStateDirectory()
+		if err != nil {
+			return nil, err
+		}
+		if self.sidecar.sidecarApi == nil {
+			return nil, errors.New("this sidecar has no api client to pull models through")
+		}
+		args.ApiUrl = self.sidecar.settings.ApiUrl
+		args.Transport = self.sidecar.sidecarApi.Transport()
+		args.ModelDirectory = InferModelDirectory(state)
+	}
+	pull, err := NewInferPull(args)
 	if err != nil {
 		return nil, err
 	}
@@ -201,9 +220,10 @@ func (self *Sidecar) inferLocalDevice(ctx context.Context) (*InferDeviceCapabili
 	return engine.Capabilities(ctx)
 }
 
-// This Sidecar's pull over its state directory's models (§6.5, CO-49): what an app's Models().Pull and Remove take,
-// and what the app's host engine finds a model's whole file through. ErrInferNoModelDirectory where its state is not
-// on a disk. ur's daemon keeps one pull of its own for the instance, beside its engine process, and never takes this.
+// This Sidecar's pull over its state directory's models (§6.5, CO-49), or its host's own: what an app's Models().Pull
+// and Remove take, and what the app's host engine finds a model's whole file through. ErrInferNoModelDirectory where
+// its state is not on a disk and no host with a store of its own is set. ur's daemon keeps one pull of its own for the
+// instance, beside its engine process, and never takes this.
 func (self *Sidecar) InferPull() (*InferPull, error) {
 	local, err := sidecarComputeComponent[sidecarInferLocal](self, computeInferLocalComponentName)
 	if err != nil {
@@ -221,6 +241,7 @@ func (self *Sidecar) SetLocalInferenceHost(host SidecarLocalInferenceHost) error
 	if err != nil {
 		return err
 	}
+	local.setHostStore(host)
 	var engine *inferHostEngine
 	if host != nil {
 		pull, err := local.inferPull()

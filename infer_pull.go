@@ -2,7 +2,7 @@
 
 // Pulling a local model (DESIGN-COMPUTE §6.5, CO-49, R-INFER-10, D-INFER-12, IC-5; INFER-M11-06): InferPull, what
 // `ur models pull`, an app's Models().Pull and their removals take, over one directory's InferModelDownload, the one
-// downloader of every Go host (INFER-M11-11; CONTRACTS C-44).
+// downloader of every Go host (INFER-M11-11; CONTRACTS C-44), or over the browser's storage on ur.io (infer_pull_store.go).
 //
 //   - A pull takes a local model by its canonical name or alias, as this device's local view resolves it: a model the
 //     device lacks the memory, a build or an accelerator for is refused with the catalog's reason, never pulled.
@@ -121,11 +121,15 @@ type InferPullArgs struct {
 	FreeByteCount func(directory string) (int64, error)
 	// Told each time a pull left a model's files whole. It returns promptly. Nil for nobody.
 	Installed func()
+
+	// what keeps the model files in place of ModelDirectory, where the app's engine keeps them itself
+	// (infer_host_worker.go): ApiUrl, Transport and ModelDirectory are not read then. Nil for ModelDirectory
+	store inferModelStore
 }
 
 // Pulls local models and removes them (see the file comment).
 type InferPull struct {
-	download        *InferModelDownload
+	store           inferModelStore
 	engineDirectory string
 	manifest        *InferManifest
 	device          func(ctx context.Context) (*InferDeviceCapabilities, error)
@@ -158,27 +162,32 @@ func NewInferPull(args *InferPullArgs) (*InferPull, error) {
 	if freeByteCount == nil {
 		freeByteCount = inferDownloadFreeByteCount
 	}
-	download, err := NewInferModelDownload(&InferModelDownloadArgs{
-		ApiUrl:        args.ApiUrl,
-		Transport:     args.Transport,
-		Directory:     args.ModelDirectory,
-		Settings:      settings,
-		Clock:         args.Clock,
-		Log:           args.Log,
-		FreeByteCount: freeByteCount,
-	})
-	if err != nil {
-		return nil, err
+	store := args.store
+	if store == nil {
+		download, err := NewInferModelDownload(&InferModelDownloadArgs{
+			ApiUrl:        args.ApiUrl,
+			Transport:     args.Transport,
+			Directory:     args.ModelDirectory,
+			Settings:      settings,
+			Clock:         args.Clock,
+			Log:           args.Log,
+			FreeByteCount: freeByteCount,
+		})
+		if err != nil {
+			return nil, err
+		}
+		store = &inferModelDirectory{download: download}
 	}
 	manifest := args.Manifest
 	if manifest == nil {
+		var err error
 		manifest, err = InferReleaseManifest(settings)
 		if err != nil {
 			return nil, err
 		}
 	}
 	self := &InferPull{
-		download:        download,
+		store:           store,
 		engineDirectory: args.EngineDirectory,
 		manifest:        manifest,
 		device:          args.Device,
@@ -334,7 +343,7 @@ func (self *InferPull) Pull(ctx context.Context, name string, listener func(*Inf
 			return err
 		}
 	}
-	_, err = self.download.Fetch(ctx, modelFile, func(progress *InferModelDownloadProgress) {
+	err = self.store.fetch(ctx, modelFile, func(progress *InferModelDownloadProgress) {
 		report(&InferPullProgress{
 			Phase:          InferPullPhaseModel,
 			File:           modelFile.Name,
@@ -365,48 +374,22 @@ func (self *InferPull) Remove(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: %s is no local model this build lists", ErrInferModelUnknown, parsed.String())
 	}
 	for _, file := range model.Files {
-		modelFile, err := self.download.File(file)
-		if err != nil {
-			return err
-		}
-		if err := modelFile.Remove(ctx); err != nil {
+		if err := self.store.remove(ctx, file); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// See InferModelFiles: the whole file's path, opened whole once to check it.
+// See InferModelFiles.
 func (self *InferPull) WholePath(ctx context.Context, file *InferManifestModelFile) (string, error) {
-	modelFile, err := self.download.File(file)
-	if err != nil {
-		return "", err
-	}
-	opened, err := modelFile.OpenWhole(ctx)
-	if err != nil {
-		return "", err
-	}
-	opened.Close()
-	return modelFile.Path(), nil
+	return self.store.WholePath(ctx, file)
 }
 
 // How far file is on this device, read without waiting or checking a chunk: whole where its whole mark matches it,
 // part where a download of it began, else absent. A listing's reading; only WholePath is a loader's.
 func (self *InferPull) FileState(file *InferManifestModelFile) InferPullFileState {
-	modelFile, err := self.download.File(file)
-	if err != nil {
-		return InferPullFileAbsent
-	}
-	if info, err := os.Stat(modelFile.paths.whole); err == nil {
-		if mark := modelFile.readMark(); mark != nil && mark.matches(modelFile.file, info) {
-			return InferPullFileWhole
-		}
-		return InferPullFilePart
-	}
-	if _, err := os.Stat(modelFile.paths.part); err == nil {
-		return InferPullFilePart
-	}
-	return InferPullFileAbsent
+	return self.store.fileState(file)
 }
 
 // How far name's model is on this device: its file for this device's backend, as FileState reads it, and the file.

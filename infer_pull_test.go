@@ -340,7 +340,7 @@ func TestPullRemoveDeletesEveryState(t *testing.T) {
 	if _, err := pull.WholePath(context.Background(), world.file); !errors.Is(err, ErrInferModelNotWhole) {
 		t.Errorf("a removed model opened: %v", err)
 	}
-	entries, err := os.ReadDir(pull.download.directory)
+	entries, err := os.ReadDir(pull.store.(*inferModelDirectory).download.directory)
 	if err != nil {
 		t.Fatal(err)
 	}

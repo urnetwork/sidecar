@@ -297,7 +297,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 					local.ByteCount = file.ByteCount
 					if pull != nil {
 						local.State = pull.FileState(file)
-						local.NoSpace = local.State != InferPullFileWhole && !pull.download.HasRoom(file)
+						local.NoSpace = local.State != InferPullFileWhole && !pull.store.hasRoom(file)
 					}
 				}
 			}
