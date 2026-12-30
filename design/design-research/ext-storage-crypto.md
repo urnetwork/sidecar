@@ -2,8 +2,8 @@
 
 Fact sheet for the sidecar design writers. Research date: 2026-11-03.
 
-- **Sources:** RFCs, IETF drafts, vendor docs, papers, upstream source read through the GitHub API, and read-only inspection of /Users/brien/urnetwork.
-- **Citations:** code facts are `repo/path:LINE`, relative to /Users/brien/urnetwork. `GOROOT/...` means the local Go 1.27.3 at /usr/local/go.
+- **Sources:** RFCs, IETF drafts, vendor docs, papers, upstream source read through the GitHub API, and read-only inspection of urnetwork.
+- **Citations:** code facts are `repo/path:LINE`, relative to urnetwork. `GOROOT/...` means the local Go 1.27.3 at /usr/local/go.
 - **Labels:** "inference:" marks my own conclusions. "[search excerpt]" marks a fact seen only in a search summary.
 - **Conflicts:** where PLAN.md disagrees with a spec or the code, the spec or code wins.
 - **Ignored as instructed:** the message repo and connect/MESSAGEREVIEW.md.

@@ -7,7 +7,7 @@ Conventions:
   - "First block" dates come from binary searches between block 9,520,000 and head 9,571,079 (18:03:36 UTC). A binary search assumes a value stayed set once set. For the SN28 flag, toggling was checked separately with 61 evenly spaced samples.
   - Storage layouts (`SubnetGammaEnabled`, `Services`, `GammaDeposits`, `GammaSpent`) are from [subtensor lib.rs](https://github.com/RaoFoundation/subtensor/blob/main/pallets/subtensor/src/lib.rs).
 - **[live call]**: a free, unauthenticated GET made by this researcher. No signed, paid or authenticated request was sent to SayGM or any provider.
-- **[earlier notes]**: from this folder's [all_inference_providers.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>), [gamma_payments_treasury.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>) or [chutes_sn64.md](</Users/brien/urnetwork/sidecar/research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>). Those files cite their own primary sources.
+- **[earlier notes]**: from this folder's [all_inference_providers.md](<../../research_notes/Bittensor TEE inference and enclaves/all_inference_providers.md>), [gamma_payments_treasury.md](<../../research_notes/Bittensor TEE inference and enclaves/gamma_payments_treasury.md>) or [chutes_sn64.md](<../../research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md>). Those files cite their own primary sources.
 - **[computed]**: computed by this researcher from the cited data.
 
 ## 0. Verdict: can SayGM meet N1–N5 and the per-hotkey model allowlist, and on what terms?

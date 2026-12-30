@@ -10,7 +10,7 @@
 **Conventions.**
 - Written 1 November 2026. Every claim comes from the five notes, and the links are the notes' own.
 - Labels carry over from the notes: "vendor claim" (a company about itself), "search excerpt" (a search-result summary of a page not opened), "secondary" (a third party's report), and "inference" (the researcher's reasoning, not a source).
-- Quotes from pitch4 come from [pitch4.html](/Users/brien/urnetwork/sidecar/pitch4.html). Pitch4 pages: 1 the idea, 2 for developers, 3 for security buyers, 4 open source and open weights, 5 market and pricing, 6 the plan.
+- Quotes from pitch4 come from [pitch4.html](../../pitch4.html). Pitch4 pages: 1 the idea, 2 for developers, 3 for security buyers, 4 open source and open weights, 5 market and pricing, 6 the plan.
 - Nothing here is legal advice; the notes say the same of their own readings.
 - Hacker News counts are of self-selected commenters. They show which arguments people make, not how common each view is.
 

@@ -1,6 +1,6 @@
 # DESIGN.md writing conventions (shared by every section writer)
 
-The document being written is `/Users/brien/urnetwork/sidecar/DESIGN.md`: the technical design of the **sidecar infrastructure**, which underlies the **sidecar** product (the private record of agent work, named recURd until owner decision 818) and the **burner email** product (consumer, in the URnetwork apps). It starts from the owner's `/Users/brien/urnetwork/sidecar/PLAN.md`. Nothing is implemented. The owner's goal is to settle **every architecture and design question before implementation**. Peer reviewers will read this document before any code is written. A section that hides an unresolved question has failed. A section that states a crisp question, with options and a recommendation, has succeeded.
+The document being written is `sidecar/DESIGN.md`: the technical design of the **sidecar infrastructure**, which underlies the **sidecar** product (the private record of agent work, named recURd until owner decision 818) and the **burner email** product (consumer, in the URnetwork apps). It starts from the owner's `sidecar/PLAN.md`. Nothing is implemented. The owner's goal is to settle **every architecture and design question before implementation**. Peer reviewers will read this document before any code is written. A section that hides an unresolved question has failed. A section that states a crisp question, with options and a recommendation, has succeeded.
 
 ## 0. OWNER DIRECTIVE (2026-11-03, overrides PLAN.md where they conflict): end-to-end encryption is a must
 
@@ -75,7 +75,7 @@ This is binding on every section. It is a requirement, not an open question. Con
 |---|---|
 | Sidecar repo / Go module / root package | `github.com/urnetwork/sidecar` / package `sidecar` |
 | Subpackages | `sidecar/protocol` (protobufs), `sidecar/mcp` (stdio MCP server), `sidecar/cli` (main) |
-| CLI binary | `ur` (command set sketched in `/Users/brien/urnetwork/cli/UI.md`) |
+| CLI binary | `ur` (command set sketched in `cli/UI.md`) |
 | Core type | `sidecar.Sidecar` in `sidecar.go`; SDK wrapper `Sidecar` in `sdk/sidecar.go` |
 | Zone | `ur.network` |
 | Per-network zone | `<net>.ur.network`. `<net>` is the network's DNS label. §12 defines how it derives from `network_name` |
@@ -93,7 +93,7 @@ This is binding on every section. It is a requirement, not an open question. Con
 
 ## 5. Style
 
-- Write like the owner's design docs (`connect/SUBPROTOCOL.md`, `server/IDP.md`): plain declarative sentences, specific numbers, cite code as `repo/path/file.go:LINE` (relative to `/Users/brien/urnetwork`). Say what is known, what is proposed, and what is unknown. No marketing language, no filler, no hedging adjectives.
+- Write like the owner's design docs (`connect/SUBPROTOCOL.md`, `server/IDP.md`): plain declarative sentences, specific numbers, cite code as `repo/path/file.go:LINE` (relative to `urnetwork`). Say what is known, what is proposed, and what is unknown. No marketing language, no filler, no hedging adjectives.
 - Go API sketches follow `connect/CODESTYLE.md`: acronyms as words (`Id`, `Api`, `Http`, `Tls`, `Smtp`, `Dns`, `Mcp`, `Evs`, `Mls`, `Jwt`), receiver `self`, usage+type field names (`activeClientIds`), `stateLock`. Proto sketches are proto3. SQL sketches are PostgreSQL. Diagrams are ASCII in fenced `text` blocks.
 - Server rules from CODESTYLE.md that bind designs: migrations apply before code deploys and must stay compatible with the running release; inline per-packet work never queries PostgreSQL (use bounded Redis projections or local state).
 - Tables over paragraphs for comparisons. Keep each section within its word budget (OUTLINE.md). Dense beats long.

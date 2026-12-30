@@ -82,7 +82,7 @@ Appendices are compiled by the assembler from the sections: A decision register;
 
 ## Research-driven scope notes (apply on top of the scopes above)
 
-- §4 REPO owns X9: compile the list of connect changes every section needs into one table, with a recommendation per change. It also owns the question of what happens to the current design docs in /Users/brien/urnetwork/sidecar when that path becomes the git checkout of github.com/urnetwork/sidecar.
+- §4 REPO owns X9: compile the list of connect changes every section needs into one table, with a recommendation per change. It also owns the question of what happens to the current design docs in sidecar when that path becomes the git checkout of github.com/urnetwork/sidecar.
 - §5 CORE owns X10 and the sidecar's handling of the AUTHZ1 client-token escalation. §7 TEAM owns the server fix: a sidecar-held client token must not be able to mint a network login, through /auth/code-create or otherwise, before any sidecar ships.
 - §6 PROTO owns X8. It sizes messages against the 16 KiB frame limit, not 8 KiB, and states the encryption mode the sidecar requires (EncryptionModeRequired or not).
 - §11 EVS owns X2 and X19. §19 OPS owns X13. Both must account for the 16 MiB lb body limit and stall timeouts, and for BlobStore lacking Delete and ranged reads.

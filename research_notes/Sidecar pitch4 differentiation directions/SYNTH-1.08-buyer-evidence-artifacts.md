@@ -919,7 +919,7 @@ Pitch4's pages: 1 the idea; 2 for developers; 3 for security buyers; 4 open sour
 
 ## 5. Notes synthesized
 
-All in `/Users/brien/urnetwork/sidecar/research_notes/Sidecar pitch4 differentiation directions/`:
+All in `sidecar/research_notes/Sidecar pitch4 differentiation directions/`:
 - `L1-1.08-buyer-evidence-artifacts.md`
 - `L2-2.01-how-common-are-at-t-style-supplier-ai-terms-amon.md`
 - `L2-2.09-do-current-rules-or-client-terms-require-supplie.md`
@@ -932,4 +932,4 @@ All in `/Users/brien/urnetwork/sidecar/research_notes/Sidecar pitch4 differentia
 - `L4-4.04-are-clients-writing-ai-use-mandates-and-producti.md`
 - `L4-4.08-which-harness-vendors-own-coding-models-are-buil.md`
 
-Pitch4's section names and quoted lines come from `/Users/brien/urnetwork/sidecar/pitch4.html`, read on 1 Nov 2026.
+Pitch4's section names and quoted lines come from `sidecar/pitch4.html`, read on 1 Nov 2026.

@@ -27,7 +27,7 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
   - The company's threat model says BringYour, Inc. is a "Delaware C corporation" and that the published terms state neither the incorporating state nor a registered agent.
   - Governing law is Texas, with venue in Harris County.
   - The terms say the operator "may monitor and disclose information where required to do so by law or government order".
-  - Source: [local THREAT-MODEL.md §10, dated 2026-09-17](file:///Users/brien/urnetwork/cure53/THREAT-MODEL.md). A newer version is public at [ur.io/docs/threat-model](https://ur.io/docs/threat-model); I spot-checked it but did not compare §10 line by line.
+  - Source: [local THREAT-MODEL.md §10, dated 2026-09-17](../../../cure53/THREAT-MODEL.md). A newer version is public at [ur.io/docs/threat-model](https://ur.io/docs/threat-model); I spot-checked it but did not compare §10 line by line.
 - **Founders [Third party, DePIN directory]:** DePIN Hub names Brien Colwell and Stuart Kuentzel as founders. It says BringYour is a "US C-Corp" and that the network "is moving to a Swiss foundation run by an independent board". — [DePIN Hub project page](https://depinhub.io/projects/urnetwork/)
 - **Contributors listed on ur.xyz [Company claim]:** Brien Colwell (engineering), Ryan Mello (development), "Lemz" (growth; background "across web3") and Jack Ai-Leung (advisor). My extraction of the list was truncated. — [ur.xyz/about](https://ur.xyz/about)
 - **Headcount and founding date:** a search summary of the AppSumo listing says the company was founded in January 2023, is headquartered in California, and has 1–10 employees. I did not fetch the page itself. — [AppSumo listing](https://appsumo.com/products/urnetwork/)
@@ -46,15 +46,15 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
   - The `urnetwork` GitHub organization itself was created 2024-08-29.
   - The legacy `bringyour` organization still hosts 4 small repositories from 2023–2024.
   - Sources: [GitHub API, urnetwork repos](https://api.github.com/orgs/urnetwork/repos); [GitHub API, bringyour repos](https://api.github.com/orgs/bringyour/repos)
-- **Launch phases [Internal, Company claim]:** the economic-model document describes a "public beta launch in H1 2024" and a "'v0' launch in H2 2024". — [local docs/economic-model/economic-model.md](file:///Users/brien/urnetwork/docs/economic-model/economic-model.md)
+- **Launch phases [Internal, Company claim]:** the economic-model document describes a "public beta launch in H1 2024" and a "'v0' launch in H2 2024". — [local docs/economic-model/economic-model.md](../../../docs/economic-model/economic-model.md)
 - **Rebrand (changelog "Update 1", dated 2024-10-31) [Company claim]:**
   - Key quotes: "We rebranded to URnetwork (https://ur.io) with a new look and app. URnetwork is now free, with a supporter subscription."
   - The same update introduced the subsidy payout, Android TV support, docs.ur.io, feedback.ur.io, support@ur.io and Discord.
-  - Sources: [local changelog](file:///Users/brien/urnetwork/docs/changelog/2024-10-31-update-1/update-1.md); a public changelog now lives at ur.io/changelog per [ur.io/llms.txt](https://ur.io/llms.txt)
+  - Sources: [local changelog](../../../docs/changelog/2024-10-31-update-1/update-1.md); a public changelog now lives at ur.io/changelog per [ur.io/llms.txt](https://ur.io/llms.txt)
 - **Early-2025 launch signals:**
   - The App Store app (id 6741000606) has its earliest visible reviews in February 2025. — [App Store](https://apps.apple.com/us/app/urnetwork/id6741000606)
   - A Show HN post, "URnetwork – Decentralized VPN Replacement", went up on 2025-02-24. — [HN item 43165027](https://news.ycombinator.com/item?id=43165027)
-  - The IETF 124 deck says "Launched URnetwork in 2025". — [local IETF 124 deck](file:///Users/brien/urnetwork/docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
+  - The IETF 124 deck says "Launched URnetwork in 2025". — [local IETF 124 deck](../../../docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
 - **2025 crypto phase [Internal transcripts, Company statements]:**
   - In June 2025 the company held AMAs on crypto-promotion channels and X Spaces: Block Chain Calls, BUFFULOGEMS, Coinsniper, "Crypto Clash Binance Live", Crystal Calls, Defi Eagle, Joshuwa, TEAONA and Zion.
   - Statements made there:
@@ -63,7 +63,7 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
     - "Our token is launching later this year"
     - a "special partnership with Solana mobile where you earn extra points"
     - the apps are also in "the Solana D app store"
-  - The transcripts were committed 2025-06-14. — [local docs/ama/](file:///Users/brien/urnetwork/docs/ama/)
+  - The transcripts were committed 2025-06-14. — [local docs/ama/](../../../docs/ama/)
 - **2026 subnet and foundation [Company claim; Observed]:**
   - ur.xyz is titled "UR | The decentralized privacy network on Bittensor SN25". It says "UR subnet is a privacy network built on Bittensor" and "Operators run servers and deposit alpha for the traffic they serve. Miners carry encrypted traffic and earn emissions. Validators re-measure the network". The footer reads "© 2026 UR Foundation". — [ur.xyz](https://ur.xyz/)
   - Taostats lists "SN25 · UR". — [taostats SN25](https://taostats.io/subnets/25)
@@ -117,7 +117,7 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
   - extscope.org labels it "High-risk permissions". I saw this only in a search-result title. — [extscope](https://extscope.org/extension/kpnklgbgjkihebbieiggfeokkddjbkfb)
 
 #### Network-size claims (all company-published)
-- **IETF 124 deck (November 2025):** "Running with zero known issues for users and participants. Learned key principles with 180k users around the world - 100 countries, 3000 cities." — [local IETF deck](file:///Users/brien/urnetwork/docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
+- **IETF 124 deck (November 2025):** "Running with zero known issues for users and participants. Learned key principles with 180k users around the world - 100 countries, 3000 cities." — [local IETF deck](../../../docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
 - **Homepage counters on 31 Oct 2026:** "83,555 providers 98 countries 1,195,691 networks". — [ur.io](https://ur.io/)
 - **llms.txt:** "residential egress in 90+ countries", plus per-country pages for 93 countries. — [ur.io/llms.txt](https://ur.io/llms.txt)
 - **Public stats feed** (generated 2026-10-31 18:15 UTC; all values in it are zero before 8–10 Aug 2026). — [api.bringyour.com/stats/last-90](https://api.bringyour.com/stats/last-90)
@@ -132,7 +132,7 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
   | Devices | 3,387,794 (peak) | rose from 175,119 on 10 Aug to 2,799,258 on 31 Oct |
   | Daily `all_transfer_data` | units not labelled | averages ≈2.41×10¹² (Aug), 1.74×10¹² (Sep), 2.72×10¹² (Oct); peak 7.26×10¹² (≈2.4 TB/day if the unit is bytes) |
 
-- **June 2025 AMAs [Company statement]:** a target of "at least 30 providers in every single country", and an aspiration of "5 million nodes". — [local AMA transcripts](file:///Users/brien/urnetwork/docs/ama/)
+- **June 2025 AMAs [Company statement]:** a target of "at least 30 providers in every single country", and an aspiration of "5 million nodes". — [local AMA transcripts](../../../docs/ama/)
 
 #### Open source [Observed]
 - **github.com/urnetwork:**
@@ -162,7 +162,7 @@ BringYour, Inc. runs a live, multi-platform decentralized VPN. It is based in Sa
   - It lists participant legal duties: "Computer Fraud and Abuse, DMCA, and Iran export".
   - It names "robust BitTorrent protocol detection" as an open problem and cites `github.com/urnetwork/arindb` and `ip_security.go`.
   - The deck was committed to the company docs repository on 2025-11-05.
-  - Source: [local deck](file:///Users/brien/urnetwork/docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
+  - Source: [local deck](../../../docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
 - **No IETF record found [Observed]:**
   - IETF 124's DINRG met on 4 Nov 2025. — [DINRG chairs' slides](https://datatracker.ietf.org/meeting/124/materials/slides-124-dinrg-ietf124-dinrg-chairs-presentation-00)
   - A datatracker API query for IETF 124 slide documents named "default-safe", "decentralized-networks" or "urnetwork" returned 0 results.
@@ -267,7 +267,7 @@ The x402 status is inconsistent. The documentation says x402 is "not switched on
 - **Earlier MCP and skill work in the docs repository:**
   - Commits on 2026-02-21 ("mcp: skill update") and 2026-03-03 ("mcp: update skill document").
   - The latest commit, on 2026-08-26, is "docs: update legal and MCP guidance".
-  - Source: [local docs/mcp/](file:///Users/brien/urnetwork/docs/mcp/), from the git log.
+  - Source: [local docs/mcp/](../../../docs/mcp/), from the git log.
 - **Third-party listing:** mcp.bringyour.com is listed on mcpservers.org. I could not extract listing details. — [mcpservers.org](https://mcpservers.org/pt-BR/servers/mcp-bringyour-com)
 
 ### Inferences
@@ -329,7 +329,7 @@ Public sentiment is thin and split.
 - **MalwareTips (HTTP 403 when fetched; from search summaries only):** the thread reportedly says URnetwork "fundamentally operates as a distributed residential proxy network", raises Web3 liquidity risk and discusses the Palantir background. — [MalwareTips](https://malwaretips.com/threads/ur-network.139711/)
 - **App Store negative review (3 Nov 2025):** the app "has tons of fake reviews that are 5 stars", and the reviewer's provided-data total was reset on the leaderboard. This is an unverified user claim. — [App Store](https://apps.apple.com/us/app/urnetwork/id6741000606)
 - **F-Droid:** flags the "network service" anti-feature, meaning the app depends on bringyour.com. — [F-Droid](https://f-droid.org/en/packages/com.bringyour.network/)
-- **Crypto-promotion footprint:** an "airdrop" listing [airdrops.io](https://airdrops.io/urnetwork/) and June 2025 AMAs on crypto "calls" channels [local AMA transcripts](file:///Users/brien/urnetwork/docs/ama/).
+- **Crypto-promotion footprint:** an "airdrop" listing [airdrops.io](https://airdrops.io/urnetwork/) and June 2025 AMAs on crypto "calls" channels [local AMA transcripts](../../../docs/ama/).
 
 ### Inferences
 - **Two audiences, two verdicts, and neither is the buyer:**
@@ -416,16 +416,16 @@ A sidecar from this company will therefore be pre-judged by security reviewers u
   - "payouts are subnet payouts".
   - Source: [PROVIDER_CONTRACT.md](https://github.com/urnetwork/examples/blob/main/PROVIDER_CONTRACT.md)
 - **The agent skill markets "many distinct egress IPs (distributed scraping)".** — [SKILL.md](https://github.com/urnetwork/skill/blob/main/SKILL.md)
-- **Android TV:** support launched in October 2024 [local changelog](file:///Users/brien/urnetwork/docs/changelog/2024-10-31-update-1/update-1.md). Compare the CSA's advice to treat Android TV devices as potential exit nodes [CSA](https://labs.cloudsecurityalliance.org/research/csa-research-note-residential-proxy-economy-systemic-risk-20/).
-- **Extenders [Internal]:** "N-TLS ... where each outer encryption uses a self-signed cert for any host name (SNI spoofing) to an intermediary IP". — [local protocol-research.md](file:///Users/brien/urnetwork/docs/protocol/protocol-research.md)
+- **Android TV:** support launched in October 2024 [local changelog](../../../docs/changelog/2024-10-31-update-1/update-1.md). Compare the CSA's advice to treat Android TV devices as potential exit nodes [CSA](https://labs.cloudsecurityalliance.org/research/csa-research-note-residential-proxy-economy-systemic-risk-20/).
+- **Extenders [Internal]:** "N-TLS ... where each outer encryption uses a self-signed cert for any host name (SNI spoofing) to an intermediary IP". — [local protocol-research.md](../../../docs/protocol/protocol-research.md)
 - **Abuse controls [Internal; not found publicly]:**
   - Blocked by default: plain DNS (53), HTTP (80), SMTP (25), IMAP (143), POP (110), BitTorrent (6881–6889) and IRC (6667).
   - Per-source connection-rate and parallel-connection limits apply.
   - A provider opt-in encrypted audit log is keyed by the SHA-256 hash of the TLS client random. It "is maintained for 24 months".
   - Abuse reports go to notice@bringyour.com.
-  - Source: [local trust-and-safety.md](file:///Users/brien/urnetwork/docs/trust-and-safety/trust-and-safety.md)
-  - The transparency report covers only January–March and April–June 2024 (0 abuse reports in both), despite a policy of "quarterly statistics". — [local transparency-report.md](file:///Users/brien/urnetwork/docs/trust-and-safety/transparency-report.md)
-  - The warrant canary text carries no date or signature. — [local warrant-canary.md](file:///Users/brien/urnetwork/docs/trust-and-safety/warrant-canary.md)
+  - Source: [local trust-and-safety.md](../../../docs/trust-and-safety/trust-and-safety.md)
+  - The transparency report covers only January–March and April–June 2024 (0 abuse reports in both), despite a policy of "quarterly statistics". — [local transparency-report.md](../../../docs/trust-and-safety/transparency-report.md)
+  - The warrant canary text carries no date or signature. — [local warrant-canary.md](../../../docs/trust-and-safety/warrant-canary.md)
   - None of these pages resolves publicly today (section 1).
 - **Marketing claims [Company claim]:**
   - "No single node sees the full path. No logs stored. Privacy by architecture, not promise."
@@ -440,9 +440,9 @@ A sidecar from this company will therefore be pre-judged by security reviewers u
     - "At the operator, everything links".
     - Connection rows, with per-connection city, are kept "8 hours", and audit rows "180 days".
     - The privacy policy "states no retention period at all".
-    - Source: [local THREAT-MODEL.md](file:///Users/brien/urnetwork/cure53/THREAT-MODEL.md)
+    - Source: [local THREAT-MODEL.md](../../../cure53/THREAT-MODEL.md)
 - **Sanctions optics:**
-  - The IETF deck lists "Iran export" among participants' US legal duties. — [local IETF deck](file:///Users/brien/urnetwork/docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
+  - The IETF deck lists "Iran export" among participants' US legal duties. — [local IETF deck](../../../docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
   - The homepage features the testimonial "I am in iran and working this app perfectly". — [ur.io](https://ur.io/)
   - I found no public statement of sanctions-compliance controls.
 
@@ -505,45 +505,45 @@ A sidecar from this company will therefore be pre-judged by security reviewers u
 
 #### Transfer candidates
 - **Topology:**
-  - The audit briefing describes four legs: "client → extender → operator → provider → internet". The operator "carries the relayed packets". — [local AUDIT.md §1.1](file:///Users/brien/urnetwork/cure53/AUDIT.md)
+  - The audit briefing describes four legs: "client → extender → operator → provider → internet". The operator "carries the relayed packets". — [local AUDIT.md §1.1](../../../cure53/AUDIT.md)
   - Protocol research says:
     - "Multi-hop routing is done via TCP transports through a central hop."
     - "UDP transports (H3, DNS) are supported but disabled".
     - A peer-to-peer "stream" upgrade "is supported but currently disabled".
     - The goal is "to integrate tried and true protocols (WebRTC, XRay, WireGuard) as the stream upgrade".
-    - The document is undated. — [local protocol-research.md](file:///Users/brien/urnetwork/docs/protocol/protocol-research.md)
+    - The document is undated. — [local protocol-research.md](../../../docs/protocol/protocol-research.md)
   - The Show HN said "users can directly connect to each other" [Company claim]. — [HN 43165027](https://news.ycombinator.com/item?id=43165027)
 - **Addressing and identity:**
-  - The threat model quotes server code: "client_ids are globally unique addressess tantamount to IPv6 / they are never revoked once allocated". — [local THREAT-MODEL.md §9.3](file:///Users/brien/urnetwork/cure53/THREAT-MODEL.md)
+  - The threat model quotes server code: "client_ids are globally unique addressess tantamount to IPv6 / they are never revoked once allocated". — [local THREAT-MODEL.md §9.3](../../../cure53/THREAT-MODEL.md)
   - The original whitepaper planned network identities of the form "you.bringyour.network", each a "globally unique IPv6 subnet".
   - It also planned a "super peer" that "exposes endpoints and subnets from a host to self, friends, and family", aimed at prosumer and small-business use cases.
-  - Source: [local llms-full.txt (whitepaper section)](file:///Users/brien/urnetwork/docs/llms-full.txt)
+  - Source: [local llms-full.txt (whitepaper section)](../../../docs/llms-full.txt)
 - **Extenders:**
-  - Design: "N-TLS (N>=2)" with SNI spoofing; "Anyone can host an extender"; extenders join a grant list. — [local protocol-research.md](file:///Users/brien/urnetwork/docs/protocol/protocol-research.md)
+  - Design: "N-TLS (N>=2)" with SNI spoofing; "Anyone can host an extender"; extenders join a grant list. — [local protocol-research.md](../../../docs/protocol/protocol-research.md)
   - There is a public Extenders documentation page. — [ur.io/docs](https://ur.io/docs)
   - The company claims URnetwork works where VPNs are blocked. — [HN 45057126](https://news.ycombinator.com/item?id=45057126)
 - **Userspace networking:**
   - `userwireguard` ("Wireguard-go with an integrated BringYour TAPTUN interface", created 2024-08-08) and a `gvisor` fork (created 2026-10-03). — [GitHub API](https://api.github.com/orgs/urnetwork/repos)
-  - The "tether" changelog of 31 Oct 2024 describes "integrating WireGuard into URnetwork with userspace implementation and CLI management". — [local llms.txt](file:///Users/brien/urnetwork/docs/llms.txt)
-  - UR-IP is "an implementation of an IP stack that runs in minimal memory". — [local protocol-research.md](file:///Users/brien/urnetwork/docs/protocol/protocol-research.md)
+  - The "tether" changelog of 31 Oct 2024 describes "integrating WireGuard into URnetwork with userspace implementation and CLI management". — [local llms.txt](../../../docs/llms.txt)
+  - UR-IP is "an implementation of an IP stack that runs in minimal memory". — [local protocol-research.md](../../../docs/protocol/protocol-research.md)
   - The skill already issues HTTPS proxy, SOCKS5 and WireGuard configurations. — [SKILL.md](https://github.com/urnetwork/skill/blob/main/SKILL.md)
 - **End-to-end encryption:**
-  - The network admits only encrypted protocols; plaintext ones are blocked. — [local trust-and-safety.md](file:///Users/brien/urnetwork/docs/trust-and-safety/trust-and-safety.md)
+  - The network admits only encrypted protocols; plaintext ones are blocked. — [local trust-and-safety.md](../../../docs/trust-and-safety/trust-and-safety.md)
   - The sealed client-to-provider session ("Post Quantum Encryption") runs on the native apps. It has been fail-closed since 2026-08-08/10, but the toggle ships off by default. — [ur.io/docs/threat-model](https://ur.io/docs/threat-model)
-  - Since 2026-09-17 there is signed, hash-chained registration of provider keys; a substituted key must now be signed by the operator and leaves an attributable record. — [local THREAT-MODEL.md](file:///Users/brien/urnetwork/cure53/THREAT-MODEL.md)
+  - Since 2026-09-17 there is signed, hash-chained registration of provider keys; a substituted key must now be signed by the operator and leaves an attributable record. — [local THREAT-MODEL.md](../../../cure53/THREAT-MODEL.md)
 - **Split knowledge:**
   - "the operator knows who you are; the provider knows where you go."
   - P1, provider blindness to identity, "Holds unconditionally".
   - P2, operator blindness to content, "Holds, conditionally".
-  - Source: [local AUDIT.md §1.1–1.2](file:///Users/brien/urnetwork/cure53/AUDIT.md)
+  - Source: [local AUDIT.md §1.1–1.2](../../../cure53/AUDIT.md)
 - **Trust and safety:**
-  - A two-tier "frontline/backline" process and the encrypted audit log described in section 4. — [local trust-and-safety.md](file:///Users/brien/urnetwork/docs/trust-and-safety/trust-and-safety.md)
-  - Principles from the IETF deck. — [local IETF deck](file:///Users/brien/urnetwork/docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
+  - A two-tier "frontline/backline" process and the encrypted audit log described in section 4. — [local trust-and-safety.md](../../../docs/trust-and-safety/trust-and-safety.md)
+  - Principles from the IETF deck. — [local IETF deck](../../../docs/presentations/Default%20Safe_%20Realizing%20the%20Potential%20of%20Decentralized%20Networks%20%28IETF%20124%29.pdf)
 - **Third-party assessments [Internal PDFs]:**
-  - Cobalt, "URnetwork Penetration Test Report - May 2025": test period 25 Apr–5 May 2025; report generated 12 May 2025; targets were https://ur.io and network ranges. The report says it is "intended for internal use by BringYour, Inc. only". — [local Cobalt PDF](file:///Users/brien/urnetwork/docs/audits/automatedReport_urnetwork-april-2025-pt30328.pdf)
-  - Leviathan Security Group, "Mobile Application Security Assessment": completed 23 May 2025 against product version 2025.5.18-play. — [local Leviathan PDF](file:///Users/brien/urnetwork/docs/audits/mpc_com.bringyour.network_2025.pdf)
+  - Cobalt, "URnetwork Penetration Test Report - May 2025": test period 25 Apr–5 May 2025; report generated 12 May 2025; targets were https://ur.io and network ranges. The report says it is "intended for internal use by BringYour, Inc. only". — [local Cobalt PDF](../../../docs/audits/automatedReport_urnetwork-april-2025-pt30328.pdf)
+  - Leviathan Security Group, "Mobile Application Security Assessment": completed 23 May 2025 against product version 2025.5.18-play. — [local Leviathan PDF](../../../docs/audits/mpc_com.bringyour.network_2025.pdf)
   - The public threat model says neither assessment "examined logging, retention, the data path, or the protocol". — [ur.io/docs/threat-model](https://ur.io/docs/threat-model)
-  - A Cure53 audit briefing dated 2026-09-17 is internal, and I found no public Cure53 report. — [local AUDIT.md](file:///Users/brien/urnetwork/cure53/AUDIT.md)
+  - A Cure53 audit briefing dated 2026-09-17 is internal, and I found no public Cure53 report. — [local AUDIT.md](../../../cure53/AUDIT.md)
 - **Supply-chain and operational transparency:**
   - A "Reproducible builds" repository with 57 stars. — [GitHub API](https://api.github.com/orgs/urnetwork/repos)
   - F-Droid publishes a reproducibility status section for the app. — [F-Droid](https://f-droid.org/en/packages/com.bringyour.network/)
@@ -563,7 +563,7 @@ A sidecar from this company will therefore be pre-judged by security reviewers u
   - "Audit rows" are kept 180 days.
   - `audit_contract_event` records client and provider identity per contract.
   - This data is operational and held by the operator; it is not a customer-facing audit trail.
-  - Source: [local THREAT-MODEL.md §5.1 and §9.3](file:///Users/brien/urnetwork/cure53/THREAT-MODEL.md)
+  - Source: [local THREAT-MODEL.md §5.1 and §9.3](../../../cure53/THREAT-MODEL.md)
 
 #### New to build (design-only today; source is the internal `cli/UI.md`)
 - **The `ur` CLI:**
@@ -582,7 +582,7 @@ A sidecar from this company will therefore be pre-judged by security reviewers u
   - `forward`, `expose`, `invite` and `accept-invite`.
 - **Infrastructure list:** "Encrypted storage", "TLS forwarder", "Cert issuer", "DNS records", "Shared SMTP".
 - **Not in the sketch:** team RBAC, SSO/SCIM, and an admin audit-trail design.
-- Source: [local cli/UI.md](file:///Users/brien/urnetwork/cli/UI.md)
+- Source: [local cli/UI.md](../../../cli/UI.md)
 - **Pricing constraint:** the current Free plan allows "2 concurrent clients". — [ur.io/llms.txt](https://ur.io/llms.txt)
 
 ### Inferences

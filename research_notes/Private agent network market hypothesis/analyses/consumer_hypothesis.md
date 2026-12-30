@@ -20,14 +20,14 @@
 
 | Key | File |
 |---|---|
-| CR | /Users/brien/urnetwork/sidecar/research_notes/Private agent network market hypothesis/customer_reviews.md (IDs C, A, N) |
-| CC | /Users/brien/urnetwork/sidecar/research_notes/Private agent network market hypothesis/community_complaints.md (threads T54-T90, section 4) |
-| SO | /Users/brien/urnetwork/sidecar/research_notes/Private agent network market hypothesis/sites_observability_privacy.md (key questions KQ2-KQ5) |
-| RE | /Users/brien/urnetwork/mmm/reengagement/RESEARCH.md; RE-PLAN: /Users/brien/urnetwork/mmm/reengagement/PLAN.md |
-| ORM | /Users/brien/urnetwork/mmm/ONBOARDING-RETENTION.md |
-| PLAN | /Users/brien/urnetwork/mmm/outbound/PLAN.md; the emails: /Users/brien/urnetwork/mmm/outbound/templates/relaunch_1_burner, relaunch_2_bot, strings/email_ob_rl1_*, email_ob_rl2_* |
-| D, C, UI | /Users/brien/urnetwork/sidecar/DESIGN.md, DESIGN-COMPUTE.md, DESIGN-UI.md |
-| SITE | /Users/brien/urnetwork/sidecar/design/mocks/ui-site.html (the Burner and Bot page mockups, visible text) |
+| CR | sidecar/research_notes/Private agent network market hypothesis/customer_reviews.md (IDs C, A, N) |
+| CC | sidecar/research_notes/Private agent network market hypothesis/community_complaints.md (threads T54-T90, section 4) |
+| SO | sidecar/research_notes/Private agent network market hypothesis/sites_observability_privacy.md (key questions KQ2-KQ5) |
+| RE | mmm/reengagement/RESEARCH.md; RE-PLAN: mmm/reengagement/PLAN.md |
+| ORM | mmm/ONBOARDING-RETENTION.md |
+| PLAN | mmm/outbound/PLAN.md; the emails: mmm/outbound/templates/relaunch_1_burner, relaunch_2_bot, strings/email_ob_rl1_*, email_ob_rl2_* |
+| D, C, UI | sidecar/DESIGN.md, DESIGN-COMPUTE.md, DESIGN-UI.md |
+| SITE | sidecar/design/mocks/ui-site.html (the Burner and Bot page mockups, visible text) |
 
 A quote followed by a source is verbatim from the file named, typos included; a script checked every one against the files above. Quoted lines without a source, in the hypotheses and in section 6, are proposed copy. My own phrases are in italics. Caveats carried over from the notes:
 

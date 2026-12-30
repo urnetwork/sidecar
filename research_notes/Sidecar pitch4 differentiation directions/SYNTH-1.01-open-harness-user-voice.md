@@ -9,7 +9,7 @@ Synthesized 1 November 2026. This file draws only on the branch's five notes and
 - (2.14) level 2, opened by 1.1: `L2-2.14-would-local-model-developers-and-their-security.md`. Local-only proof versus OS firewalls and sandboxes.
 - (3.11) level 3, opened by 2.11 and 2.04: `L3-3.11-are-gateways-hosts-and-model-providers-starting.md`. Whether gateways, hosts and providers give per-request proof of what served a call.
 
-**Pitch4 pages named below** ([pitch4.html](/Users/brien/urnetwork/sidecar/pitch4.html)): 1 the idea ("One write, three readers"), 2 for developers ("Never lose a session or an edit"), 3 for security buyers ("Govern every way out"), 4 open source and open weights ("Open all the way down"), 5 market and pricing ("What's ours, and who pays"), 6 the plan ("Proof before scale").
+**Pitch4 pages named below** ([pitch4.html](../../pitch4.html)): 1 the idea ("One write, three readers"), 2 for developers ("Never lose a session or an edit"), 3 for security buyers ("Govern every way out"), 4 open source and open weights ("Open all the way down"), 5 market and pricing ("What's ours, and who pays"), 6 the plan ("Proof before scale").
 
 ---
 
@@ -177,7 +177,7 @@ Taken together, the directions describe one pattern. The free, single-person too
 
 **Counter-evidence.**
 - The narrower lines read as weaker.
-- Page 3 already concedes that "a hosted model sees what the harness sends, unless you run the model" ([pitch4.html](/Users/brien/urnetwork/sidecar/pitch4.html)), so part of this fix is making page 4 consistent with page 3 rather than new information.
+- Page 3 already concedes that "a hosted model sees what the harness sends, unless you run the model" ([pitch4.html](../../pitch4.html)), so part of this fix is making page 4 consistent with page 3 rather than new information.
 - "Nothing leaves except what your run report lists" is only as strong as the local-only feature behind it (direction 9), and direct demand for that report is thin (2.14).
 
 **Cost and risk.** Text only. The risk is losing a vivid anecdote, OpenCode's title leak, if a runtime check shows it is fixed.

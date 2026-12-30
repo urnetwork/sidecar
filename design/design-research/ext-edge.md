@@ -1,6 +1,6 @@
 # Fact sheet: public edge, DNS, certificates, tunnels (ext-edge)
 
-Research date 2026-11-03. Scope: PLAN.md "DNS and TLS edge" and "Abstract socket listener". Code paths are relative to `/Users/brien/urnetwork`. "inference:" marks my reasoning. Where a design note and the code disagree, the code wins. `<edge>` is whichever registrable domain carries user names, `<label>` is a network's DNS label, and `<name>` is a listener name.
+Research date 2026-11-03. Scope: PLAN.md "DNS and TLS edge" and "Abstract socket listener". Code paths are relative to `urnetwork`. "inference:" marks my reasoning. Where a design note and the code disagree, the code wins. `<edge>` is whichever registrable domain carries user names, `<label>` is a network's DNS label, and `<name>` is a listener name.
 
 ## 1. Summary
 

@@ -1,6 +1,6 @@
 # Fact sheet: connect's client/transfer layer as the sidecar substrate
 
-Research for the sidecar design writers, 2026-11-03. Read-only survey of the working trees under `/Users/brien/urnetwork` (connect HEAD `49f285f1`). Code citations are `repo/path:LINE` relative to `/Users/brien/urnetwork`. Anything marked **inference:** is my reading, not a statement in code. Where a design note and the code disagree, the code is treated as correct and the disagreement is noted. The message repo and `connect/MESSAGEREVIEW.md` were left out as instructed.
+Research for the sidecar design writers, 2026-11-03. Read-only survey of the working trees under `urnetwork` (connect HEAD `49f285f1`). Code citations are `repo/path:LINE` relative to `urnetwork`. Anything marked **inference:** is my reading, not a statement in code. Where a design note and the code disagree, the code is treated as correct and the disagreement is noted. The message repo and `connect/MESSAGEREVIEW.md` were left out as instructed.
 
 ---
 
