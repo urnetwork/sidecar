@@ -2463,9 +2463,12 @@ func TestStorageExportWaitsForItsOwnStoreToOpenAgain(t *testing.T) {
 		{name: "failed on a store that stands", closed: true, again: errDisk, want: errDisk, exports: 1},
 	} {
 		t.Log(c.name)
-		net := newStorageJoinTestNet(t, "network of a store that opens again", "owner")
-		device := newStorageExportTestDevice(t, net, net.owner, newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{status: http.StatusNotFound}))
-		storageCurrentTestDesignate(device, net.owner.sidecarId, "desk")
+		device, deviceId := newStorageCurrentTestSidecar(t)
+		device.RefreshCurrentStore()
+		storageCurrentTestDesignate(device, deviceId, "desk")
+		if ref := device.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &deviceId) {
+			t.Fatalf("the device named the network's holder uses %+v", ref)
+		}
 		component, exports, made := &storageComponent{sidecar: device}, 0, &StorageExportResult{}
 		opened := &storageExportTestStoreOwn{export: func() (*StorageExportResult, error) {
 			exports += 1
