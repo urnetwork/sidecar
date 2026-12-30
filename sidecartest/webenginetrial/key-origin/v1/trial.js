@@ -4,9 +4,11 @@
 //   ?run=<name>            the folder of the results
 //   &cases=policy,load,..  only these, in this order (all by default)
 //   &file=general          the apps' file on Backend.GPU in place of the web's own
+//   &activations=FLOAT32   in full precision, which is slower: only to see what a wrong digit comes from
 //   &build=asyncify        the build for browsers without JSPI
 //   &forget                and at the end, the model's file is taken out of the browser
 
+import {copied, digitAsks, digitTexts} from "./digits.js";
 import {broken, callsOf, right, textOf} from "./judge.js";
 import {limits} from "./limits.js";
 
@@ -86,7 +88,7 @@ async function start(tokens = 8192, more = {}) {
   engine?.end();
   engine = new EngineWorker();
   const runtime = await engine.ask("runtime", {folder: engineFolder, sums: setup.sums, asyncify}, 120);
-  const loaded = await engine.ask("load", {sha256: model.sha256, tokens, ...more}, 300);
+  const loaded = await engine.ask("load", {sha256: model.sha256, tokens, activations: query.get("activations") ?? undefined, ...more}, 300);
   loadedTokens = tokens;
   return {runtime, loaded};
 }
@@ -142,6 +144,39 @@ const cases = {
     const again = await start();
     return {pass: first.loaded.milliseconds <= limits.secondsToLoad * 1000 && again.loaded.milliseconds <= limits.secondsToLoad * 1000
       && after.bytes - before.bytes <= limits.bytesAfterLoad, first, again, before, after};
+  },
+
+  // ids and amounts copied out of long texts: a file that gets one digit wrong is no good for tools, however fast it is
+  async digits() {
+    const round = async (more, wanted) => {
+      await start(8192, more);
+      // tokens a word, by the engine's own count
+      const share = (await engine.ask("create", {key: "digits", system: digitTexts(1000)[0].text}, 120)).tokens / 1000;
+      await engine.ask("close", {key: "digits"});
+      const answers = [];
+      for (const tokens of limits.digitTokens) {
+        for (const [n, {text, values}] of digitTexts(Math.ceil(tokens * 1.03 / share)).entries()) {
+          for (const [what, value] of Object.entries(values)) {
+            if (wanted !== undefined && !wanted(tokens, n, what)) continue;
+            const created = await engine.ask("create", {key: "digits", system: text, most: 64}, 120);
+            if (created.tokens < tokens || tokens * 1.15 < created.tokens) throw new Failed(`a text of ${tokens} tokens has ${created.tokens}`);
+            const said = textOf((await engine.ask("send", {key: "digits", message: person(digitAsks[what])}, 120)).answer);
+            await engine.ask("close", {key: "digits"});
+            answers.push({tokens, n, what, counted: created.tokens, value, said, right: copied(value, said)});
+          }
+        }
+      }
+      return answers;
+    };
+    const answers = await round();
+    const wrong = answers.filter((one) => !one.right);
+    for (const one of wrong) show(`  ${one.tokens} tokens, ${one.what}: ${one.value} became ${one.said.slice(0, 80)}`);
+    // only written down: what was wrong, asked again in full precision, which says whether the precision was the reason
+    const inFullPrecision = wrong.length === 0 ? undefined
+      : await attempt(round({activations: "FLOAT32"}, (tokens, n, what) => wrong.some((one) => one.tokens === tokens && one.n === n && one.what === what)));
+    if (wrong.length !== 0) { engine.end(); engine = undefined; }
+    return {pass: answers.length === limits.digitTokens.length * 8 && wrong.length === 0,
+      right: Object.fromEntries(limits.digitTokens.map((tokens) => [tokens, answers.filter((one) => one.tokens === tokens && one.right).length + " of 8"])), answers, inFullPrecision};
   },
 
   async speed() {

@@ -2,6 +2,7 @@
 // case has to pass here: one that fails is the trial's own fault, not the engine's. It says nothing about the engine.
 //
 //   node standin.mjs ["&cases=context,traces"]
+//   node standin.mjs "&cases=digits&faulty"       a stand-in that doubles digits in long texts as #3913 has it: digits has to FAIL
 
 import {readFileSync} from "node:fs";
 
@@ -33,12 +34,13 @@ globalThis.Worker = class {
   control() { this.say({kind: "violation", directive: "connect-src"}); return {fetch: true, eval: true, importScripts: true}; }
   runtime() { return {instantiatedOurs: true}; }
   download({stopAfter = Infinity}) { const before = part.size; let fetched = 0; for (let n = 0; n < 143 && fetched < stopAfter; n++) if (!part.has(n)) { part.add(n); fetched++; } const again = damaged ? 0 : 1; damaged = true; return {before, fetched, again, whole: part.size === 143, chunkCount: 143}; }
-  load() { this.lost = false; return {milliseconds: 5, heap: 1}; }
+  load({activations}) { this.lost = false; this.whole = activations === "FLOAT32"; return {milliseconds: 5, heap: 1}; }
   create({key, system = "", messages = []}) { this.talks.set(key, {system, said: messages.map(({content}) => content)}); return {milliseconds: 1, tokens: system.split(" ").length}; }
   clone({key, to}) { const t = this.talks.get(key); if (!t) throw new Error("no conversation " + key); this.talks.set(to, {system: t.system, said: [...t.said]}); return {}; }
   close({key}) { if (!this.talks.delete(key)) throw new Error("no conversation " + key); return {}; }
   cancel({key}) { this.talks.get(key).cut = true; return {}; }
   tokens() { return {tokens: 1}; }
+  copy(text, line) { const value = text.match(line)[1]; return query.includes("&faulty") && !this.whole && 2048 < text.split(" ").length ? value.replace(/(\d)$/, "$1$1") : value; }
   benchmark() { return {lastDecodeTokensPerSecond: 50}; }
   unload() { this.talks.clear(); return {}; }
   forget() { return {}; }
@@ -59,6 +61,8 @@ globalThis.Worker = class {
     else if (text.includes("my boat called")) answer.content = all.match(/heliotrope-\d+/)?.[0] ?? "none";
     else if (text.includes("What is my secret word")) answer.content = all.match(/zinnia-\d+/g)?.at(-1) ?? "none";
     else if (text.includes("17 and 25")) answer.content = "42";
+    else if (text.includes("the payment id")) answer.content = this.copy(all, /Payment id: (\S+)/);
+    else if (text.includes("the amount due")) answer.content = this.copy(all, /Amount due: (\S+)/);
     else if (/^What is (.*)\? Only that/.test(text)) answer.content = all.match(new RegExp(text.match(/^What is (.*)\? Only that/)[1] + " is ([A-Za-z0-9]+)"))?.[1] ?? "?";
     // a kept opening is read; one of its own is read at the first word
     const first = key === "alone" ? 40 : 2;

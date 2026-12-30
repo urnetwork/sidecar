@@ -11,6 +11,7 @@ export const limits = {
   tokensASecond: 8,              // the design's floor (6.5, probe), on a turn of 32 tokens
   secondsToFirstWord: 3,         // from a kept opening
   keptOpeningShare: 0.5,         // of the first word's time without a kept opening
+  digitTokens: [1000, 2500, 4000], // the texts' lengths, 8 values in each: every one of the 24 has to be right
   wholeOf40: 40,
   rightOf40: 34,
   sameAsAlone: 8,                // of the 8 questions that are asked in a conversation of their own as well

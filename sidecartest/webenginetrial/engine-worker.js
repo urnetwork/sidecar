@@ -4,7 +4,7 @@
 //
 // It is the trial's, not the product's: the product's adapter is written once the trial has passed.
 
-import {Backend, Engine, loadLiteRtLm, SamplerType, SpeculativeDecodingMode} from "@litert-lm/core";
+import {ActivationDataType, Backend, Engine, loadLiteRtLm, SamplerType, SpeculativeDecodingMode} from "@litert-lm/core";
 
 const chunkRetries = 2;
 const parallelChunks = 4;
@@ -162,12 +162,12 @@ const modelFile = async (name) => (await (await modelFolder()).getFileHandle(nam
 
 const drafterModes = {off: SpeculativeDecodingMode.OFF, on: SpeculativeDecodingMode.ON, adaptive: SpeculativeDecodingMode.ADAPTIVE};
 
-async function load({sha256: name, tokens, drafter = "off", backend}) {
+async function load({sha256: name, tokens, drafter = "off", backend, activations}) {
   const model = await modelFile(name);
   const start = performance.now();
   engine = await Engine.create({
     model, maxNumTokens: tokens, benchmarkEnabled: true, modelCache: false,
-    ...(backend && {backend: Backend[backend]}),
+    ...(backend && {backend: Backend[backend]}), ...(activations && {activationDataType: ActivationDataType[activations]}),
     speculativeDecodingConfig: {mode: drafterModes[drafter]},
   });
   const settled = engine.settings;

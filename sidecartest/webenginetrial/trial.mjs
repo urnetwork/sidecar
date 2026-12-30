@@ -17,6 +17,7 @@ import {createServer} from "node:http";
 import {dirname, extname, join, normalize, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {promisify} from "node:util";
+import {copied, digitTexts} from "./key-origin/v1/digits.js";
 import {broken, right} from "./key-origin/v1/judge.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -253,7 +254,7 @@ async function runBrowser(name, query = "") {
 
 // ---- what was fetched: the servers' own list, and Chromium's log of every request that it made
 
-const mayAsk = [/^http:\/\/localhost:4801 GET \/(page\.js|favicon\.ico|\?\S*)? /, /^http:\/\/localhost:4802 GET \/v1\/(\?\S*|setup|trial\.js|judge\.js|limits\.js|toolset\.json|engine\/0\.21\.0\/(engine-worker|litertlm_wasm(_compat)?(_asyncify)?_internal)\.(js|wasm))? /,
+const mayAsk = [/^http:\/\/localhost:4801 GET \/(page\.js|favicon\.ico|\?\S*)? /, /^http:\/\/localhost:4802 GET \/v1\/(\?\S*|setup|trial\.js|judge\.js|digits\.js|limits\.js|toolset\.json|engine\/0\.21\.0\/(engine-worker|litertlm_wasm(_compat)?(_asyncify)?_internal)\.(js|wasm))? /,
   /^http:\/\/localhost:4802 POST \/v1\/(begin|memory|result|end) /, /^http:\/\/localhost:4803 GET \/compute\/models\/[0-9a-f]{64}\/(index|chunks\/\d+) /];
 
 function strangeRequests(lines, net) {
@@ -307,6 +308,14 @@ async function selftest() {
   check("the judge sees a wrong kind, a lost argument, a mark and an empty answer", broken(bad, toolset) !== undefined
     && broken({content: "", tool_calls: [{function: {name: "search", arguments: {pattern: "x"}}}]}, toolset) !== undefined
     && broken({content: "a <|tool_call"}, toolset) !== undefined && broken({content: " "}, toolset) === "empty");
+  const notes = [1000, 2500, 4000].flatMap(digitTexts);
+  const values = notes.flatMap((one) => Object.values(one.values));
+  const digitsOf = (text) => text.replace(/\D/g, "");
+  check("the texts hold their two values and no other digit", notes.every(({text, values: {id, amount}}) => text.split(id).length === 2 && text.split(amount).length === 2
+    && digitsOf(text.replace(id, "").replace(amount, "")) === "") && values.every((value) => 12 <= digitsOf(value).length && digitsOf(value).length <= 26) && new Set(values).size === 24);
+  check("a copy is right as it stands alone or in a sentence, and wrong with a digit doubled, lost, changed or taken from the other", values.every((value, n) =>
+    copied(value, value) && copied(value, `The value is ${value}.`) && !copied(value, value.replace(/(\d)$/, "$1$1")) && !copied(value, value.slice(1))
+    && !copied(value, value.replace(/^./, (one) => String((Number(one) + 1) % 10))) && !copied(value, values[(n + 1) % values.length])));
   const stop = await serve();
   const get = async (url, options) => { const answer = await fetch(url, options); return {status: answer.status, policy: answer.headers.get("content-security-policy"), type: answer.headers.get("content-type"), text: await answer.text()}; };
   const worker = await get(key + "/v1/engine/0.21.0/engine-worker.js"), frame = await get(key + "/v1/");
