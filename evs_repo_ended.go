@@ -8,8 +8,10 @@
 //	          nobody asks for stays named, and is in nobody's way
 //	proof     that answer alone, given again right before each statement. One that is moved, unknown, not finished,
 //	          arriving or deleted for 7 days, a token refused, or no answer at all proves nothing, and the repo stays
-//	only      while the network's store in use is the hosted one, its plan keeps storage there now, as api last said, so
-//	          that somebody pays again, and no storage moves or comes back on this device
+//	only      while the network's store in use is the hosted one, its plan keeps storage there now, so that somebody pays
+//	          again, and no storage moves or comes back on this device. What api said last may be from before the plan
+//	          ended, as on a device that slept through it, so api is asked anew before anything is filed; while it doesn't
+//	          answer, the repo stays
 //	who       a device that administers the repo. One of a member's own (vault, mailbox, saved passwords, an agent's) may
 //	          have lost its admins since, so another consented device of the member adds itself first, as it does for a vault
 //	          that was never finished. Any other whose admins are all gone stays named: taking it over is a person's act
@@ -28,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -58,21 +61,23 @@ func (self *Sidecar) wakeEndedRepos() {
 // to be gone.
 func (self *Sidecar) takeEndedRepos() {
 	ended := &self.storage.ended
-	taker := &evsEndedRepoTaker{
-		state: func() (*AclState, error) {
-			state, err := self.verifiedConfigState()
-			if err != nil {
-				return nil, err
-			}
-			return state.Acl()
-		},
-		client: self.EvsClient,
-		stands: self.endedRepoStorageStands,
-	}
 	for {
 		repoIds, more := ended.next(self.clock.Now())
 		if !more {
 			return
+		}
+		taker := &evsEndedRepoTaker{
+			state: func() (*AclState, error) {
+				state, err := self.verifiedConfigState()
+				if err != nil {
+					return nil, err
+				}
+				return state.Acl()
+			},
+			client: self.EvsClient,
+			stands: self.endedRepoStorageStands,
+			// one answer does for the repos of one look
+			ask: sync.OnceValue(func() error { return self.refreshStorageLimits(self.ctx, self.sidecarApi) }),
 		}
 		for _, repoId := range repoIds {
 			if self.ctx == nil || self.ctx.Err() != nil {
@@ -158,8 +163,10 @@ type evsEndedRepoTaker struct {
 	state func() (*AclState, error)
 	// the network's client, nil for none
 	client func() *EvsClient
-	// nil while the network's storage is one that a deletion may be believed of
+	// nil while the network's storage is one that a deletion may be believed of, by what api said last
 	stands func() error
+	// has api say anew what the network's plan keeps, which stands reads
+	ask func() error
 }
 
 // Files RepoDelete as sidecarId for repoId where evs has it deleted for good, once more proven right before. Nil also
@@ -172,6 +179,12 @@ func (self *evsEndedRepoTaker) take(ctx context.Context, sidecarId Id, repoId Id
 	client := self.client()
 	if client == nil || client.args.FileStatement == nil {
 		return errEvsEndedRepoWaits
+	}
+	if err := self.stands(); err != nil {
+		return err
+	}
+	if err := self.ask(); err != nil {
+		return fmt.Errorf("%w: %w", errEvsEndedRepoWaits, err)
 	}
 	if err := self.ended(ctx, client, repoId); err != nil {
 		return err
