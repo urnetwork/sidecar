@@ -300,7 +300,7 @@ func (self *harnessAgent) urHint(ctx context.Context, name string) string {
 		return ""
 	}
 	for _, command := range harnessUrCommands() {
-		if command.tool != name || command.name == "models show" {
+		if command.tool != name || command.name == "models show" || command.isPart {
 			continue
 		}
 		if _, _, allowed := self.urTool(ctx, command); allowed {
