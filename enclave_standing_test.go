@@ -251,7 +251,7 @@ func TestEnclaveKeptStartIsAskedForAgain(t *testing.T) {
 	held.State, held.Failure = protocol.EnclaveState_ENCLAVE_STATE_FAILED, EnclaveFailureLost
 	controls, host := room.controls(), &daemonEnclaveKeeper{}
 	provisioner := room.launch.host.(*EnclaveProvisioner)
-	provisioner.EnclaveProvisionSource = &testKeptSource{provisioner.EnclaveProvisionSource.(*testStandingSource)}
+	provisioner.EnclaveProvisionSource = &testKeptSource{testStandingSource: provisioner.EnclaveProvisionSource.(*testStandingSource)}
 	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
 	room.does = testFirstShowsFailed
 	for _, want := range []uint64{2, 3} {
