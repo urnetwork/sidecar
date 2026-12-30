@@ -14,11 +14,15 @@
 //     above, is refused too. Git refuses less than this; refusing more costs a model nothing it needs.
 //
 // A config an agent wrote there, core.fsmonitor among them, would run on the person's computer once their shell or
-// editor opened the worktree (D-HARN-13), so a refusal here is a security check, never a convenience.
+// editor opened the worktree (D-HARN-13), so a refusal here is a security check, never a convenience. A link leads there
+// by another name, one that a script made or a repository brought, so what is written is judged by where it lands.
 
 package sidecar
 
 import (
+	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -75,4 +79,48 @@ func harnessGitFold(name string) string {
 // Whether component, one path component, is a spelling of .git a file tool refuses.
 func harnessGitPathComponent(component string) bool {
 	return harnessDotGitNtfs(component) || harnessDotGitNtfs(harnessGitFold(component))
+}
+
+// Whether any part of name is a spelling of .git.
+func harnessInGit(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), harnessGitPathComponent)
+}
+
+// The most links on the way to one file: no system that opens it follows more.
+const harnessLinkCount = 255
+
+// Where name, from a folder and with / between its parts, lands once each link on its way is followed, the last too.
+// readlink fails for what is no link. A name that leads out of the folder, or through too many links, stays as it is given:
+// the folder opens none of those.
+func harnessLinkedName(name string, readlink func(name string) (string, error)) string {
+	landed, rest, links := "", strings.Split(name, "/"), 0
+	for len(rest) != 0 {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if landed == "" {
+				return name
+			}
+			if landed = path.Dir(landed); landed == "." {
+				landed = ""
+			}
+			continue
+		}
+		next := path.Join(landed, part)
+		target, err := readlink(next)
+		if err != nil {
+			landed = next
+			continue
+		}
+		links += 1
+		target = filepath.ToSlash(target)
+		if harnessLinkCount < links || strings.HasPrefix(target, "/") {
+			return name
+		}
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return landed
 }
