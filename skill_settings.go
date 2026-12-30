@@ -211,6 +211,11 @@ type SkillSettings struct {
 	WatchRetryWait time.Duration
 	// How many messages one take of untaken threads hands over at once: 1,024, the rest at the next. Positive.
 	UntakenMaxCount int
+	// How long agent_prompt waits to see what an idle agent elsewhere does with it: 10 seconds, enough for a host that hears
+	// of the message at once, so the caller mostly reads that it started. 0 looks once.
+	PromptStartTimeout time.Duration
+	// The time between two of those looks at its status: 2 seconds. Positive.
+	PromptStartPollInterval time.Duration
 
 	// The agent_* tools (§20.8, §20.10; SKILL-M11-07).
 
@@ -378,6 +383,9 @@ func DefaultSkillSettings() *SkillSettings {
 		WatchPassMinInterval: time.Second,
 		WatchRetryWait:       30 * time.Second,
 		UntakenMaxCount:      1024,
+
+		PromptStartTimeout:      10 * time.Second,
+		PromptStartPollInterval: 2 * time.Second,
 
 		FindTermMaxCount:        16,
 		FindTermMinCharCount:    2,

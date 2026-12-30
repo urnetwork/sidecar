@@ -193,6 +193,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		return
 	}
 	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
+	self.deliverInboxNote(ctx, input.note, &newMessages)
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})

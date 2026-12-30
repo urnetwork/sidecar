@@ -128,3 +128,5 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 23c4c681034b02f25d618e3e9cf64e3510f508e0e02afb41371c078248127311: The core skill's list names the skill for Go apps. Each run on this head rewrites its cache once.
 - `local-strong` 53b56dff3a0359696e04de5692515ba67fe17ad336652b3367ac82213c21c0ad: The core skill's list names the skill for Go apps. Each run on this head rewrites its cache once.
 - `local-weak` f3cc113c946773fa075d86a7b1b87cac61b9ed10856304bf634eff17a3371b60: The core skill's list names the skill for Go apps. Each run on this head rewrites its cache once.
+- `local-strong` 4e4a89cd58d7374f1d31c17f76bd52062dc7e8e255f3563d9ead96ec73ea9a27: The core skill says that agent_wait and agent_stop reach elsewhere only an agent the caller launched. Each run on this head rewrites its cache once.
+- `local-weak` 4bbda10b39cd74d87dbfb25df5a36e0e8e0cbeded7b771d3f4c02928e6940301: The core skill says that agent_wait and agent_stop reach elsewhere only an agent the caller launched. Each run on this head rewrites its cache once.

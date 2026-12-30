@@ -496,6 +496,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, origin: input.origin, inbox: input.inbox}
 	// tells the inbox that the record has the message a run of the person's inbox starts with (startInboxRun)
 	delivered := input.delivered
+	note := input.note
 	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
 	// (runPrompt)
 	var taken *harnessQueued
@@ -506,7 +507,12 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		}
 		agent.emit(NewHarnessTurnStartEvent())
 		agent.hooks(func(hook HarnessTurnHook) { hook.TurnStart(agent) })
+		noted := agent.deliverInboxNote(ctx, note, newMessages)
 		entryId, text, err := self.deliver(ctx, agent, item, newMessages)
+		if noted {
+			text = note + "\n\n" + text
+		}
+		note = ""
 		if err == nil {
 			taken = nil
 			if delivered != nil {

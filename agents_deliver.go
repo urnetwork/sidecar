@@ -89,6 +89,12 @@ type AgentDelivery struct {
 	// (agentsPlace.personsPrompt): it starts a turn of an idle agent too, within the wake limits, and is not the person's
 	// word.
 	Prompt bool
+	// It says that an approval sent it to this agent, by a tainted run of the member's (agentsPlace.claimsApproval). Where
+	// the person's own yes to it is proven (agents_prompt_approved.go) it starts a turn as Prompt does, tainted from its
+	// start.
+	Claimed bool
+	// The agent's id as its card gives it, which an approval's card names.
+	agentId Id
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
 	// What the run that queues the message takes or releases, nil outside a watch.
@@ -754,8 +760,9 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 			_, repoId := self.client.personRepo(ctx, place, self.client.cardReader(ctx, place))
 			return repoId
 		})
+		claimed := place.claimsApproval(message)
 		holder, isHolder := self.args.Delivery.(agentInboxHolder)
-		if isHolder && holder.Holds(target.name, message, person || prompt) {
+		if isHolder && holder.Holds(target.name, message, person || prompt || claimed) {
 			self.hold(key, agentBusyWait(target.name))
 			continue
 		}
@@ -784,7 +791,7 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		}
 		receipt := self.handReceipt(key)
 		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
-			Prompt: prompt && wake, Taints: message.Trust.Taints(), receipt: receipt})
+			Prompt: prompt && wake, Claimed: claimed && wake, agentId: target.card.AgentId, Taints: message.Trust.Taints(), receipt: receipt})
 		if err != nil {
 			receipt.release()
 			return err

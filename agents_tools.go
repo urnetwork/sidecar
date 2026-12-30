@@ -1769,7 +1769,9 @@ func init() {
 		sources.Skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 			Client: sidecar.AgentsClient, StatusWriter: sidecar.AgentStatus, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
 		})
-		sources.Untaken = newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
+		inbox := newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
+		inbox.approved = sidecar.agentPromptApproved
+		sources.Untaken = inbox
 		return nil
 	})
 }
@@ -2026,7 +2028,7 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
 		} else if self.spec.Name == HarnessToolAgentPrompt {
-			answer = agentPromptAnswer(sent)
+			answer = self.tools.promptAnswer(ctx, self.caller(call, callId), sent, call.Outcome().automatic != nil)
 		} else {
 			result := agentSendToolResultOf(sent)
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}

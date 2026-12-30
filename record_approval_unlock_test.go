@@ -656,7 +656,7 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 			t.Errorf("%q, want %q", act, want)
 		}
 	}
-	if approvalUnlockLaunchTool != HarnessToolAgentLaunch || approvalUnlockToAll != agentMessageToAll {
+	if approvalUnlockLaunchTool != HarnessToolAgentLaunch || approvalUnlockPromptTool != HarnessToolAgentPrompt || approvalUnlockToAll != agentMessageToAll {
 		t.Error("a send's tool or target has another name now")
 	}
 	for want, send := range map[string]*protocol.CanonicalAction{

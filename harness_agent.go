@@ -2548,7 +2548,9 @@ type harnessInput struct {
 	// Told once the journal has the text, which came to the agent's inbox from its person (harness_inbox.go). Nil for
 	// every other.
 	delivered func()
-	inbox     *agentInboxReceipt
+	// What the Harness itself says of the text, journaled before it and outside its fence (harness_inbox.go); "" for nothing.
+	note  string
+	inbox *agentInboxReceipt
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

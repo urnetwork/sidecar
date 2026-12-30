@@ -834,6 +834,11 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) {
 			action.Tool, action.Enclave = HarnessToolAgentLaunch, &protocol.EnclaveFields{Name: "builder"}
 		}), want: []string{ApprovalNoteDoesStartEnclave}},
+		// the yes to a prompt starts the agent there that it goes to, and to one on a device it starts nothing
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) {
+			action.Tool, action.Enclave = HarnessToolAgentPrompt, &protocol.EnclaveFields{Name: "builder"}
+		}), want: []string{ApprovalNoteDoesStartEnclave}},
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.Tool = HarnessToolAgentPrompt }), want: []string{ApprovalNoteDoesSendDevice}},
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.DeviceAction = &protocol.DeviceActionFields{} }), want: []string{ApprovalNoteDoesAttachedTask}},
 		{action: kind(SidecarActionServiceWrite, nil), want: []string{ApprovalNoteDoesCallService}},
 		{action: kind(SidecarActionDeliveryReview, nil), want: []string{ApprovalNoteDoesSendReviewed}},

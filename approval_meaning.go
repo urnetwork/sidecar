@@ -305,7 +305,8 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		case action.GetDeviceAction() != nil:
 			add(ApprovalNoteDoesAttachedTask, true)
 		case action.GetEnclave() != nil:
-			starts := action.GetTool() == approvalUnlockLaunchTool
+			// a prompt too: the person's yes to it starts the agent there that it goes to (agents_prompt_approved.go)
+			starts := action.GetTool() == approvalUnlockLaunchTool || action.GetTool() == approvalUnlockPromptTool
 			add(ApprovalNoteDoesStartEnclave, starts)
 			add(ApprovalNoteDoesSendEnclave, !starts)
 		case len(action.GetSend().GetTargetMemberId()) != 0:

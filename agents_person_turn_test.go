@@ -2,8 +2,8 @@
 
 // The person's own message to an agent by its name starts a turn of it where it is idle (owner decision 1477): from this
 // device and from another of theirs, several at once one turn, one that comes during a run no second one where the run
-// reads it. So does, within the wake limits, what an untainted run that they started asks of it for them (CO-23), and
-// nothing else. No message of the person to every agent starts any, and none of an agent, a tool, an agent's shell, another
+// reads it. So does, within the wake limits, what an untainted run that they started asks of it for them (CO-23), and what
+// they approved on its card (agents_prompt_approved_test.go), and nothing else. No message of the person to every agent starts any, and none of an agent, a tool, an agent's shell, another
 // member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped, after a restart too, is
 // paused or has ended stays as it is, and so does one that hears of an old message. No message is tried twice. The daemon as
 // ur starts it is in cli/agents_inbox_daemon_test.go.
@@ -31,6 +31,8 @@ type testPersonTurns struct {
 	// what each start of the harness is made with
 	args  *HarnessArgs
 	inbox *agentsHarnessInbox
+	// what each inbox asks of the person's approvals, nil for one that proves none
+	approved func(ctx context.Context, message *AgentMessageRead, agentId Id) error
 	// the watch's passes that have ended, with what they started
 	passes atomic.Int64
 	watch  *AgentInboxWatch
@@ -53,8 +55,10 @@ func newTestPersonTurns(t *testing.T) *testPersonTurns {
 }
 
 func (self *testPersonTurns) newInbox() *agentsHarnessInbox {
-	return newAgentsHarnessInbox(func() (*AgentsClient, error) { return self.laptop, nil },
+	inbox := newAgentsHarnessInbox(func() (*AgentsClient, error) { return self.laptop, nil },
 		func() *Harness { return self.harness.harness }, self.env.world.settings)
+	inbox.approved = self.approved
+	return inbox
 }
 
 // The next start of the app or daemon on the same stores: its one agent, opened again.
@@ -83,7 +87,7 @@ func (self *testPersonTurns) listen() {
 	self.t.Helper()
 	watch, err := self.laptop.Watch(context.Background(), &AgentWatchArgs{AgentNames: self.inbox.names, MemberRepos: true, Delivery: self.inbox,
 		Limiter: self.inbox.limiter, Passed: func(err error) {
-			self.inbox.startTurns()
+			self.inbox.startTurns(context.Background())
 			self.passes.Add(1)
 		}})
 	if err != nil {
