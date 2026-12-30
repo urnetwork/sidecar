@@ -1275,14 +1275,14 @@ The dependency rule holds: these pieces import `connect` and the sidecar root, n
 | CF-2 Remote inference | router → evidence over the device's own TLS (tunnel) → keys via the broker → verify → seal → broker (worst-case hold) → provider E2E → TEE → stream back → settle → check usage → record | §6.6, §9.7, §5 |
 | CF-3 Gateway call | harness → loopback (Host, token, grant) → translate → CF-1, CF-2 or CF-15, a hosted search tool dropped or answered `unavailable` (§21.7) → translate back → `model_call` and the call's new session entries (§24.8) | §8, §21.7 |
 | CF-4 Buy credits | app or `ur compute buy` → Stripe Checkout, or a store purchase whose account token names the network, or one bound as Pro's are → webhook, notification or the app's report (`Compute().StorePurchase`) → lot, credited once by its transaction or order id, a Play consumable then consumed | §9.5, §14.3 |
-| CF-5 Threshold top-up | balance under T → `compute_auto_renew` → off-session PaymentIntent → lot, or email and retry | §9.8 |
+| CF-5 Threshold top-up | balance under T, whatever the state → `compute_auto_renew` → off-session PaymentIntent → lot, or email and retry | §9.8 |
 | CF-6 Pay a provider | treasury buys TAO → `mint_gamma` into D_P → `spend_gamma` at S_P → provider credits URnetwork → reconcile | §10.4 |
 | CF-7 Create an enclave | approval → keys → broker → provider VM → evidence → verify → sealed bundle → enroll, an agents' enclave as one of its sponsor's devices (§11.4) → `ur tun`, then its role's services, SSH and the Harness or the indexer's mail and search daemon → running, where its charge starts (§11.6) | §11.7 |
 | CF-8 Attach | local Harness → SSH to overlay address → `ur harness rpc` → events both ways | §7.10 |
 | CF-9 SSH | client → overlay → server checks key, flow principal, rule → session → receipt | §12.5 |
 | CF-10 An agent thread | `agent_send` → create-only write in the recipient's inbox → lease fires → Harness queues → reply in the thread → sender's lease fires → again | §20.7 |
 | CF-11 Stop, start, remove an enclave | orchestrator and a member device; new incarnations through CF-7 | §11.11 |
-| CF-12 Low balance | the balance, holds left out, under 24 h of burn → `compute_low` → threshold renew → grace → suspended → enclaves stopped but the indexer, which runs on its reserve and grace (§9.9), each card naming the balance → a top-up → their keepers start them again, else their sponsors (§11.7) | §9.9 |
+| CF-12 Low balance | the balance, holds left out, under 24 h of burn or under $1 → `compute_low` → grace → suspended → enclaves stopped but the indexer, which runs on its reserve and grace (§9.9), each card naming the balance → a top-up → their keepers start them again, else their sponsors (§11.7) | §9.9 |
 | CF-13 Web search | tool → disclosure check → query check → request → `402` from the engine's gateway → authorize (broker: asset, ceiling, budgets, daily and search caps, rate, hold; then the signer, apart: screen, sign) → paid retry → results → settle on Base → untrusted result; the outcome class with the next authorization | §21.5, §21.6, §21.8 |
 | CF-14 Web fetch | tool → listed-URL rule, or approval → address checks → `GET` through the egress → extract → untrusted result | §22.4, §22.5 |
 | CF-15 Remote inference without a TEE | router → floor and providers → hash the request → broker: the declared model's hold under the exposure rule, sign btauth/1 → egress → provider → stream back → settle from the provider's usage, looked up in three states → record | §6.6, §9.7 |
@@ -4614,9 +4614,8 @@ An open account blocks network deletion. Close it under §9.12 first. Preserve t
 ```text
 state      enters when                                   effect
 active     balance >= 24 h of the network's burn          none
-low        balance < 24 h of burn, or < T                SidecarEvent compute_low on every member device
-                                                         and an email to billing contacts; pay as you
-                                                         go adds a block once the balance < T (9.8)
+low        balance < 24 h of burn, or < $1               SidecarEvent compute_low on every member device
+                                                         and an email to billing contacts
 grace      balance <= 0                                  new remote inference and searches refused (402 COMPUTE_BALANCE);
                                                          running enclaves keep running down to the floor
 suspended  balance <= -floor, or grace older than 1 h    uncovered enclaves stopped (11.6), keeping only what is
@@ -4624,6 +4623,8 @@ suspended  balance <= -floor, or grace older than 1 h    uncovered enclaves stop
                                                          storage read-only; when it goes, §48.11
 closed     the network is deleted                        enclaves removed; lots refunded where 9.12 allows
 ```
+
+**The $1** (owner decision 1715, "Under $1"). It is an amount of its own, not T. It was T, whose $5 is also the smallest purchase (9.5) and all that Compute Mini's month leaves to spend (48.5), so the billing contacts were told of a low balance after the first cent. A network that spends much is still told a day ahead, by its burn. Pay as you go doesn't wait for `low`: it adds its block once the balance is below T (9.8), while the account may still be `active`.
 
 Local inference runs in every state, since it writes no charge and asks no server (CO-9, IC-5). The states read the balance (9.7), which leaves open holds out, so a call that costs a cent neither fires a top-up nor moves a state. The floor is the smaller of $5 and one hour of the network's running enclaves' rates, and only enclave intervals reach into it, each cut to what is left above it and stopped when that runs out (9.7), so a network owes at most the floor, which is never more than $5, plus up to 72 hours of its indexer enclave's price in that enclave's grace (below), and up to $5 more only where a direct call's provider billed a costlier model than the one declared, by a device's lie or its own substitution, which the network owes like the rest (§6.6, §44.4). Burn is the trailing 24 h of charges, or the running enclaves' hourly rates × 24 if larger. A top-up that lifts the balance above zero returns the account to `active` or `low` at once. A balance stop requires a separate new start (§11.7). A person’s or run’s stop keeps the enclave stopped (§11.11). Each state change raises `compute_low` with the new state on every member device, and grace and suspension email the billing contacts again; from `low` on, the notice on a member's device names the enclaves a suspension would stop that it holds names for, and the email, whose sender knows no enclave's name (§48.13), counts them, both with the days the network's indexer enclave's reserve and grace leave before its mail waits on senders' retries (DESIGN §15.6; below), and each stopped enclave's card says the balance stopped it (§7.6).
 

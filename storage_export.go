@@ -999,14 +999,28 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	ctx, release := self.holdOpen(ctx)
 	defer release()
 	if storage := self.storageComponent(); storage != nil && !self.storageHeldByAnother() {
-		if service := storage.held(); service != nil {
+		service, err := storage.heldSettled(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for again := true; service != nil; again = false {
 			result, err := service.Export(ctx, &StorageHeldExportArgs{
 				Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,
 			})
 			if err == nil {
 				self.nameStorageLeftOut(result.LeftOut)
+				return result, nil
 			}
-			return result, err
+			if !again || ctx.Err() != nil || storage.held() == service || self.storageHeldByAnother() {
+				return nil, err
+			}
+			// the store closed under the export to open again, as it does where this device is named the network's holder:
+			// the one open now goes on in the same directory
+			next, settledErr := storage.heldSettled(ctx)
+			if settledErr != nil || next == nil {
+				return nil, err
+			}
+			service = next
 		}
 	}
 	snapshot, err := self.remoteExportSnapshot(ctx)

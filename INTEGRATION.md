@@ -23534,6 +23534,10 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — On ur.io and on phones, a hostile file finds no key origin storage, cookie, network connection or app file.
 
+*In* sdk's goapp/test/programs.test.mjs: `a hostile Go app finds nothing that isn't its own`, which `TestGoAppEnginePage` runs; ur.io's tests/sidecar/go-app-engines.browser.test.mjs: `the engine's frame has no origin, no storage, no cookie, no connection and no way to the page`; for phones the measuring app in sdk's goapp/measure, whose hostile page (probe.mjs) stands in the engine's place and counts the connections that reach the app.
+
+*Only a real phone proves* that WebKit's web content process on an iPhone refuses the same, since no test here runs that engine, and that a maker's web view on an Android phone does as the emulator's.
+
 <a id="wasm-9"></a>
 
 ##### WASM-9. Refusals are errors
@@ -23611,6 +23615,8 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 *P0 · this release, on M13a · a desktop and the phone apps · from CO-200; §58.5*
 
 **It holds when** — 50 Go apps run at once on a desktop, each with its own address and sidecar. They end in five ways: `main` returns, the person stops them, an endless loop is ended, a permission is withdrawn, the engine crashes. Each time that process's device and sidecar are closed, its names stop answering, api no longer lists its client, and no goroutine, stream, key or file of it is left. The others don't notice. When the app itself is killed, api has removed all of them within 36 minutes.
+
+*In* cli/daemon_go_apps_fifty_test.go: `TestDaemonFiftyGoAppsLeaveNothing`; cli/daemon_go_apps_join_test.go: `TestDaemonGoAppLeavesApiWhileTheLogIsSlow`; socket_listen_races_test.go: `TestSocketListenCloseLeavesNoGoroutineOnItsGeneration`; go_app_delegation_test.go: `TestGoAppRunsLeasesEndWithIt`, `TestGoAppRunSignsItsPushesAlone` (its keys); the server's model/network_client_ephemeral_child_test.go: `TestGoAppsOfAKilledAppAreReapedWithinThirtySixMinutes`; a phone's lost engine in sdk's sidecar_go_app_engine_test.go: `TestGoAppEngineEnds`.
 
 <a id="wasm-17"></a>
 

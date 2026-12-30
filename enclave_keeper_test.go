@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -280,7 +281,12 @@ func TestEnclaveLaunchHostReturnsAnUnkeptMonth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}; !slices.Equal(asked, want) {
+	want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}
+	if runtime.GOOS == "js" {
+		// a page asks for no month: it leaves that to the member's native devices (enclave_keeper_month_js.go)
+		want = []string{}
+	}
+	if !slices.Equal(asked, want) {
 		t.Fatalf("the passes over the lost enclave asked %q of its month, want %q", asked, want)
 	}
 }

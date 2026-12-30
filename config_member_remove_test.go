@@ -215,6 +215,20 @@ func (self *testMemberRemoveAuthority) Settings() *bridge.ProjectionSettings {
 	return self.State().Settings()
 }
 
+// The check that a removal here is signed with. None in an app and in ur, whose person confirmed it before it reached the
+// core and whose log asks for none. A page's device holds its person's key, so the log asks for that one, and they answer.
+func (self *testMemberRemoveAuthority) person(t *testing.T) SidecarPresenceCheck {
+	t.Helper()
+	if !harnessSavesInBrowser {
+		return nil
+	}
+	key, keyId := addTestPresenceKey(t, self.testActAuthority)
+	self.edit(func() {
+		self.covered[bridge.SignedType_SIGNED_MEMBER_REVOKE], self.covered[bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL] = true, true
+	})
+	return testPresenceCheck(t, key, keyId, &[]byte{})
+}
+
 // The act harness's sidecar with the member-removal authority over the test network, and its effects installed.
 func newTestMemberRemoveSidecar(t *testing.T, net *testConfigNet) (*Sidecar, *testMemberRemoveAuthority, *testDeltaApi, *revokeTestEffects) {
 	t.Helper()
@@ -258,7 +272,7 @@ func TestSignMemberRevokeSignsOnlyThePlanThatWasShown(t *testing.T) {
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
 		t.Fatalf("%d statements posted for a plan that changed", len(posts))
 	}
-	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, authority.person(t))
 	if err != nil || !slices.Contains(revocation.Plan.DeviceIds, second.sidecarId) {
 		t.Fatalf("the plan as it is now: %+v, %v", revocation, err)
 	}
@@ -288,7 +302,7 @@ func TestSignMemberRevokeBesideAnotherAdminsRemoval(t *testing.T) {
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
 		t.Fatalf("%d statements posted", len(posts))
 	}
-	if _, err := sidecar.SignMemberRevoke(ctx, member, shownMember, SidecarActConfirmed, nil); err != nil {
+	if _, err := sidecar.SignMemberRevoke(ctx, member, shownMember, SidecarActConfirmed, authority.person(t)); err != nil {
 		t.Errorf("the removal of somebody else: %v", err)
 	}
 	if posts := deltaApi.postsSoFar(); len(posts) != 1 {
@@ -347,7 +361,7 @@ func TestSignMemberRevokePostsOneMemberRevoke(t *testing.T) {
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
 		t.Fatalf("%d statements posted before the confirmed call", len(posts))
 	}
-	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, authority.person(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +408,7 @@ func TestSignMemberRevokeAtK2WaitsForItsCompletion(t *testing.T) {
 	member := team.adminC.memberId
 	sidecar, authority, deltaApi, effects := newTestMemberRemoveSidecar(t, team.testConfigNet)
 	ctx := context.Background()
-	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil)
+	revocation, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, authority.person(t))
 	if err != nil {
 		t.Fatal(err)
 	}

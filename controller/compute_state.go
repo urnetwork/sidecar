@@ -2,8 +2,8 @@
 // which compute_suspend sets each minute and a credit sets at once, from the balance holds leave out, so one open hold
 // moves no state (R1-33):
 //
-//	active     the balance at least 24 h of the network's burn, and at least T
-//	low        under 24 h of burn, or under T: the billing contacts emailed
+//	active     the balance at least 24 h of the network's burn, and at least the settings' $1
+//	low        under 24 h of burn, or under that $1 (owner decision 1715): the billing contacts emailed
 //	grace      at or under zero: new remote calls and searches refused (402 COMPUTE_BALANCE), which the projection's
 //	           state makes the hold script do; running enclaves keep running down to the floor
 //	suspended  at or under minus the floor (R1-46: at -floor, never at the floor), or grace older than the settings'
@@ -16,6 +16,10 @@
 // larger, those rates ENC's (ComputeEnclaveRates, C§11.6), zero until it registers, so the M12 floor is zero and a
 // balance at zero is suspended. A balance lifted above zero returns the account to active or low at once and asks the
 // listener to restart what suspension stopped (ComputeSuspendListener.Resumed, C§11.11).
+//
+// Low reads neither pay as you go's threshold nor a retired threshold row's: their $5 is also the smallest purchase
+// (§9.5), so an account that had just bought it would be low after its first cent. Pay as you go adds its block when the
+// balance falls below its own threshold, whatever the state (§9.8, compute_paygo.go).
 //
 // Each change happens in one transaction under the network's fence with its account locked, so two workers never set
 // one change twice; it raises the account's version, owes the notice of a move into low, grace or suspended to the
@@ -203,16 +207,16 @@ func ComputeAccountStateOf(env operator.Env, ctx context.Context, networkId oper
 	return account.State, nil
 }
 
-// The state an account moves to (see the file header): from current, its balance, the balance under which it is low
-// (24 h of burn), T, the floor, when it entered current, and whether a chargeback suspended it.
-func computeStateTarget(settings *model.ComputeLedgerSettings, current model.ComputeAccountState, balance int64, lowBelow int64, below int64, floor int64, stateTime *time.Time, now time.Time, chargeback bool) model.ComputeAccountState {
+// The state an account moves to (see the file header): from current, its balance, the balance under which its burn
+// makes it low (24 h of it), the floor, when it entered current, and whether a chargeback suspended it.
+func computeStateTarget(settings *model.ComputeLedgerSettings, current model.ComputeAccountState, balance int64, lowBelow int64, floor int64, stateTime *time.Time, now time.Time, chargeback bool) model.ComputeAccountState {
 	switch {
 	case current == model.ComputeAccountStateClosed:
 		return model.ComputeAccountStateClosed
 	case chargeback:
 		return model.ComputeAccountStateSuspended
 	case 0 < balance:
-		if balance < lowBelow || balance < below {
+		if balance < lowBelow || balance < settings.LowNanoUsd {
 			return model.ComputeAccountStateLow
 		}
 		return model.ComputeAccountStateActive
@@ -296,10 +300,6 @@ func ComputeSuspendEvaluate(env operator.Env, ctx context.Context, settings *mod
 		if err != nil {
 			return err
 		}
-		threshold, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, networkId, model.ComputeAutoRenewModeThreshold, false)
-		if err != nil {
-			return err
-		}
 		chargeback, err := model.ComputeChargebackSuspendedInTx(env, ctx, tx, networkId)
 		if err != nil {
 			return err
@@ -308,8 +308,7 @@ func ComputeSuspendEvaluate(env operator.Env, ctx context.Context, settings *mod
 		change.BurnNanoUsd = computeBurnOf(settings, charged, rates.HourlyNanoUsd)
 		change.FloorNanoUsd = computeFloorOf(settings, rates.HourlyNanoUsd)
 		lowBelow := computeScaleNanoUsd(change.BurnNanoUsd, settings.LowBurnTime, settings.BurnWindow)
-		below := computeThresholdFiguresOfRow(settings, threshold).belowNanoUsd
-		change.To = computeStateTarget(settings, account.State, balance.BalanceNanoUsd, lowBelow, below, change.FloorNanoUsd, review.StateTime, now, chargeback)
+		change.To = computeStateTarget(settings, account.State, balance.BalanceNanoUsd, lowBelow, change.FloorNanoUsd, review.StateTime, now, chargeback)
 		if change.To == account.State && change.FloorNanoUsd == account.NegativeFloorNanoUsd {
 			return nil
 		}

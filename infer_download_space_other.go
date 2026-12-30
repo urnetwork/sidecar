@@ -9,6 +9,7 @@ package sidecar
 import (
 	"errors"
 	"runtime"
+	"syscall"
 )
 
 // Refuses: this platform reports no room.
@@ -16,7 +17,7 @@ func inferDownloadFreeByteCount(directory string) (int64, error) {
 	return 0, errors.New("no free space is read on " + runtime.GOOS)
 }
 
-// Never: this platform's file errors name no full volume.
+// Whether err says directory's volume has no room.
 func inferDownloadDiskFull(err error) bool {
-	return false
+	return errors.Is(err, syscall.ENOSPC)
 }
