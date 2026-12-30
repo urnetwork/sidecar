@@ -27,6 +27,9 @@ type testRun struct {
 	last    any
 	made    sidecar.HarnessScriptFolders
 	watch   *testWatch
+	// Hears what replacements left, nil for nobody.
+	left      func(left *sidecar.HarnessLeftNumber)
+	inNumbers func(text string)
 	// What was said beside the output.
 	said []string
 	// Whether a git notes is a working copy by now, and why it can't be made one, "" where it can.
@@ -98,6 +101,7 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	if self.watch != nil {
 		script.Watch = self.watch
 	}
+	script.Left, script.InNumbers = self.left, self.inNumbers
 	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
 		self.last, self.made = end.Temporary, end.Folders
@@ -266,6 +270,26 @@ func TestShellTellsWhatDidntHappen(t *testing.T) {
 		if got := strings.Join(watch.heard, "\n"); got != want {
 			t.Errorf("%s: heard\n%s\nwant\n%s", script, got, want)
 		}
+	}
+}
+
+// A script of an agent replaces whole numbers in its own commands, and tells the Harness of each place that it left.
+func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
+	watch, left := &testWatch{}, []string{}
+	run := &testRun{t: t, notesId: sidecar.NewId(), watch: watch, left: func(one *sidecar.HarnessLeftNumber) {
+		left = append(left, fmt.Sprintf("%s:%d %q %q at %d, %q: %s", one.Name, one.Number, one.Line, one.Text, one.Start, one.Instead, one.Command))
+	}}
+	_, err := run.run("cd /evs/notes; printf 'oar 41\noar 4\n' > oars; sed -i 's/oar 4/net 9/' oars; echo \"sed -i 's/oar 4/net 9/' oars\" > /tmp/p; bash /tmp/p")
+	if want := `/evs/notes/oars:1 "oar 41" "oar 4" at 0, "net 91": sed -i 's/oar [4]/net 9/'`; err != nil || strings.Join(left, "\n") != want {
+		t.Errorf("left\n%s\nwant\n%s, %v", strings.Join(left, "\n"), want, err)
+	}
+	run.inNumbers = func(text string) { left = append(left, text) }
+	left = nil
+	if _, err := run.run("printf 'oar 41\\noar 4\\n' > /tmp/a; grep 'oar 4' /tmp/a"); err != nil || strings.Join(left, "\n") != "1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'oar 4' /tmp/a" {
+		t.Errorf("a search: %q, %v", left, err)
+	}
+	if want := []string{"/evs/notes/oars:2 oar 4 for oar 4", "/evs/notes/oars:1 oar 4 for oar 4"}; !slices.Equal(watch.heard, want) {
+		t.Errorf("heard %q", watch.heard)
 	}
 }
 

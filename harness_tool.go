@@ -162,7 +162,9 @@ type HarnessCall struct {
 	guidanceBytes int64
 	// how many of a repository's skills its guidance names
 	guidanceSkillCount int
-	run                *HarnessRun
+	// the places that an edit of a file of the network left, for the answer of its write (harness_whole_numbers.go)
+	leftNumbers []*HarnessLeftNumber
+	run         *HarnessRun
 	// whom the agent worked for as the call began, nil for whom it works for now (harness_guest_tools.go)
 	work      *harnessWork
 	agentId   Id

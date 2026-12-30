@@ -36,6 +36,16 @@ type harnessPlaceWrite struct {
 	diff map[string]any
 	// what of the edit was read another way than it was written
 	readSo []string
+	// the places that the edit left (harness_whole_numbers.go)
+	left []*HarnessLeftNumber
+}
+
+// What the edit left, nil for a call that is no such edit.
+func (self *harnessPlaceWrite) leftNumbers() []*HarnessLeftNumber {
+	if self == nil {
+		return nil
+	}
+	return self.left
 }
 
 // The place that a call of write or of edit names, with the edit; "" for one of any other tool, for a place of the
@@ -161,7 +171,13 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		}
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		next.Content, placed.diff = string(edited), map[string]any{"diff": diff, "firstChangedLine": firstChangedLine}
-		placed.readSo = edit.readSo
+		placed.readSo, placed.left = edit.readSo, edit.left
+		if looked.result.Trust == HarnessToolUntrusted {
+			// nothing of a file that others wrote stands outside its marks
+			for _, left := range placed.left {
+				left.Line, left.Instead, left.Edit = "", "", nil
+			}
+		}
 	}
 	if placed.args, err = json.Marshal(next); err != nil {
 		return nil, err

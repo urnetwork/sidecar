@@ -214,6 +214,58 @@ func TestUrBashHere(t *testing.T) {
 	}
 }
 
+// SHL-23. A script that an agent started replaces whole numbers and says so with the sign it went by; a person's has the real
+// sed, and so has one whose starters don't read.
+func TestUrBashReplacesWholeNumbersForAnAgent(t *testing.T) {
+	const script = "printf 'oar 4\\noar 41\\n' > /tmp/a; sed -i 's/oar 4/net 9/' /tmp/a; cat /tmp/a"
+	const left = "bash: 1 place was left as it was, since the number in \"oar 4\" is part of a longer one there:\n  /tmp/a:2  \"oar 41\"\n" +
+		"  if it was meant too, this makes \"net 91\" of it: sed -i 's/oar [4]/net 9/' /tmp/a\nbash: a number is replaced whole here, since "
+	for name, one := range map[string]struct {
+		mark      string
+		processes []string
+		sign      string
+	}{
+		"a person":       {processes: []string{"ur", "zsh", "terminal", "init"}},
+		"nobody can say": {},
+		"a mark":         {mark: "CODEX_THREAD_ID", processes: []string{"ur", "zsh", "init"}, sign: "CODEX_THREAD_ID is set, so an agent started what this command runs in"},
+		"a program":      {processes: []string{"ur", "zsh", "claude", "terminal", "init"}, sign: "claude started what this command runs in"},
+	} {
+		_, socketPath := startTestScriptDaemon(t)
+		cli, stdout, stderr := newTestUrCli(socketPath)
+		cli.settings.ScriptTemporary = t.TempDir()
+		cli.settings.ScriptProcesses = testRootedProcesses{&testCallerProcesses{pid: cli.pid, names: one.processes}}
+		cli.getenv = func(name string) string {
+			if name == one.mark {
+				return "1"
+			}
+			return ""
+		}
+		wantOut, wantErr := "net 9\nnet 91\n", ""
+		if one.sign != "" {
+			wantOut, wantErr = "net 9\noar 41\n", left+one.sign+"; if you typed it yourself, run it in a terminal you opened yourself\n"
+		}
+		if code := cli.main(t.Context(), []string{"ur", "bash", script}); code != 0 || stdout.String() != wantOut || stderr.String() != wantErr {
+			t.Errorf("%s: exit %d, %q\n%s\nwant\n%s", name, code, stdout, stderr, wantErr)
+		}
+		stderr.Reset()
+		code := cli.main(t.Context(), []string{"ur", "bash", "printf 'oar 4\\noar 41\\n' > /tmp/b; grep 'oar 4' /tmp/b"})
+		if said := strings.Contains(stderr.String(), "bash: 1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'oar 4' /tmp/b\n"); code != 0 || said != (one.sign != "") {
+			t.Errorf("%s: a search said %q", name, stderr)
+		}
+	}
+}
+
+// A chain that ends at a process without a parent.
+type testRootedProcesses struct{ *testCallerProcesses }
+
+func (self testRootedProcesses) Process(pid int) (*sidecar.ProcessInfo, error) {
+	info, err := self.testCallerProcesses.Process(pid)
+	if err == nil && pid == self.pid+len(self.names)-1 {
+		info.ParentPid = 0
+	}
+	return info, err
+}
+
 // git works in a repository's folder: the first change or git command makes it a working copy, whose changes stay there
 // until git pushes them. A folder that saves each change says so of a commit, and shows its history.
 func TestUrBashGitInAFolder(t *testing.T) {

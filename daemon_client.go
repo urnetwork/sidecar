@@ -306,11 +306,8 @@ func (self *DaemonRpcError) Unwrap() error {
 // The code and message, as the daemon wrote them, and what a person can do who was taken for an agent.
 func (self *DaemonRpcError) Error() string {
 	text := fmt.Sprintf("daemon rpc %d: %s", self.Code, self.Message)
-	switch {
-	case self.AgentProgram != "":
-		text += fmt.Sprintf(" (%s started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentProgram)
-	case self.AgentMark != "":
-		text += fmt.Sprintf(" (%s is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentMark)
+	if sign := agentSignText(self.AgentMark, self.AgentProgram); sign != "" {
+		text += " (" + sign + "; if you typed it yourself, run it in a terminal you opened yourself)"
 	}
 	return text
 }

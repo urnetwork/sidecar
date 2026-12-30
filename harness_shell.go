@@ -71,6 +71,10 @@ type HarnessScript struct {
 	OutputByteCount int
 	// Hears what its commands look for and move.
 	Watch HarnessScriptWatch
+	// Hears each place that a replacement of the agent's own commands left, since its number is part of a longer one there.
+	Left func(left *HarnessLeftNumber)
+	// Hears what is to be said of a search of those commands that found a number also inside longer ones.
+	InNumbers func(text string)
 	// Hears what we say of its changes, which is no part of its output.
 	Say func(text string)
 }
@@ -217,7 +221,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Left: seen.left.Add, InNumbers: seen.noteInNumbers, Say: seen.noteSaid,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {

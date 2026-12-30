@@ -234,7 +234,9 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	}
 	shown.sources = memory.tablesRead()
 	memory.changed([]*harnessChange{change})
-	text := harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
+	check := look.guard.call.run.checkedText
+	text := strings.Join(append(harnessLeftNumbersOf(look.guard.call.leftNumbers, check, settings.HarnessNoteSettings),
+		harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, check)), "\n")
 	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
 		text += "\n" + stands
 	}

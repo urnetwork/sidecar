@@ -171,6 +171,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	nearTool.nearAccess, nearArgs.Quiet = access, args.Quiet || args.NoMessages
 	hasBar := args.PatternMode == rgGnuBasic && slices.ContainsFunc(patterns, func(pattern string) bool { return strings.Contains(strings.ReplaceAll(pattern, `\|`, ""), "|") })
 	near := nearTool.nearOf(ctx, patterns, args.PatternMode == rgGnuFixed, hasBar, &nearArgs, plan)
+	numbers := nearTool.numbersOf(patterns, args.PatternMode == rgGnuFixed, &nearArgs)
 	pipe := &output.harnessRgPipeOutput
 	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv), gnu,
 		func(text []byte) ([]byte, error) { return self.redact(ctx, text) },
@@ -185,6 +186,9 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 				return rgPrintLineReject
 			}
 			output.keepLine(record.content, record.read, record.shown)
+			if record.Kind == rgPrintGnuMatch {
+				numbers.found(string(record.content))
+			}
 			pipe.stdout = record.appendTo(pipe.stdout)
 			if output.stop != "" {
 				return rgPrintLineAcceptAndStop
@@ -198,6 +202,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	if printer.exitCode(output.failed) == 1 {
 		nearTool.sayNear(ctx, near, output)
 	}
+	nearTool.sayNumbers(numbers, argv, output)
 	if plan != nil {
 		if err := plan.usable(ctx); err != nil {
 			return nil, err

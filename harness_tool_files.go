@@ -475,6 +475,8 @@ type harnessEditArgs struct {
 	Edits     []*harnessEditReplacement
 	// What of the edits apply read another way than it was written.
 	readSo []string
+	// The places that they left, since their numbers are parts of longer ones there.
+	left []*HarnessLeftNumber
 }
 
 // The arguments of an edit call.
@@ -617,7 +619,7 @@ func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte
 	if err != nil {
 		return nil, "", "", err
 	}
-	self.readSo = readSo
+	self.readSo, self.left = readSo, harnessEditLeft(original, self.Edits, name)
 	if appendNewline {
 		edited = strings.TrimSuffix(edited, "\n")
 	}
@@ -672,6 +674,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
 		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, 0, settings, harnessRunOf(ctx).checkedText)
+		changed = strings.Join(append(harnessLeftNumbersOf(edit.left, harnessRunOf(ctx).checkedText, settings), changed), "\n")
 		return nil
 	})
 	if err != nil {
