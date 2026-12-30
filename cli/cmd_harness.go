@@ -557,11 +557,13 @@ const urHarnessGapNotice = "(some of the run's events are no longer kept, so the
 func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.HarnessEventsReply, after uint64) {
 	if self.work != nil {
 		self.work.setActivity(reply.Activity, reply.Closed)
+		self.work.setCounts(reply.RunActivity)
 	}
 	if reply.Gap {
 		self.notice(urHarnessGapNotice)
 		self.questions.clear(sidecar.Id{})
 	}
+	settledSeq := self.settledAt()
 	for _, raw := range reply.Events {
 		self.show(ctx, raw)
 	}
@@ -574,6 +576,9 @@ func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.Har
 		}
 		self.work.sampleEstimate(reply.WorkEstimate, self.notice)
 		self.work.showStatus(self.notice)
+		if settledSeq < self.settledAt() {
+			self.work.showCounts(self.notice)
+		}
 	}
 	if after == 0 || reply.Gap {
 		// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
@@ -598,6 +603,13 @@ func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.Har
 		default:
 		}
 	}
+}
+
+// The seq of the last prompt's end that this view has seen, 0 for none.
+func (self *urHarnessView) settledAt() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.settledSeq
 }
 
 // One event: printed raw with --json, rendered otherwise; agent_start and agent_settled tracked either way.
