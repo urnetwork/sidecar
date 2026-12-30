@@ -318,11 +318,13 @@ func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramSto
 	return previous, nil
 }
 
-// The versions the schedules' lines are proved over, and those that can only stop their own schedule.
+// The versions the schedules' lines are proved over, and those that can only stop their own schedule. A person's change and
+// what the runner wrote at the same time are one line (programScheduleOneLine).
 func (self *programScheduleCatalog) lines() (line []*programScheduleVersion, loose []*programScheduleVersion) {
-	return recordVersionLines(self.versions, func(version *programScheduleVersion) recordVersionLink {
+	line, loose = recordVersionLines(self.versions, func(version *programScheduleVersion) recordVersionLink {
 		return recordVersionLink{entryId: version.entryId, replaces: recordIdOf(version.body.GetReplaces()), unchecked: version.unchecked}
 	})
+	return programScheduleOneLine(line), loose
 }
 
 // This version as the head of a schedule that writerId's unchecked entry stops: off, until a person approves it again.

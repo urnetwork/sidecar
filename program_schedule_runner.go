@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -60,6 +61,90 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	default:
 		return false
 	}
+}
+
+// Whether version is what its schedule's runner wrote after previous. A run that was turned off still gets its end.
+func programRunnerWrote(previous, version *programScheduleVersion) bool {
+	if previous.body.GetState() == version.body.GetState() && version.body.GetState() != programScheduleStateActive {
+		was, is := *previous, proto.Clone(version.body).(*protocol.ProgramScheduleBody)
+		was.body = proto.Clone(previous.body).(*protocol.ProgramScheduleBody)
+		was.body.State, is.State = programScheduleStateActive, programScheduleStateActive
+		return programRunnerTransition(version.writer, &was, is)
+	}
+	return programRunnerTransition(version.writer, previous, version.body)
+}
+
+// Whether both say the same of the schedule's last run, as a person's change does of the version it replaces.
+func programSameRun(a, b *protocol.ProgramScheduleBody) bool {
+	return a.GetLastTimeMillis() == b.GetLastTimeMillis() && bytes.Equal(a.GetLastRunId(), b.GetLastRunId()) &&
+		a.GetLastOutcome() == b.GetLastOutcome() && bytes.Equal(a.GetLastResultJson(), b.GetLastResultJson())
+}
+
+// This change as its device would have written it had it read previous.
+func (self *programScheduleVersion) changedAfter(previous *programScheduleVersion) *programScheduleVersion {
+	changed := *self
+	changed.body = proto.Clone(self.body).(*protocol.ProgramScheduleBody)
+	changed.body.Replaces = previous.entryId.Bytes()
+	changed.body.LastTimeMillis = previous.body.GetLastTimeMillis()
+	changed.body.LastRunId = bytes.Clone(previous.body.GetLastRunId())
+	changed.body.LastOutcome = previous.body.GetLastOutcome()
+	changed.body.LastResultJson = bytes.Clone(previous.body.GetLastResultJson())
+	return &changed
+}
+
+// Puts a person's change after what the runner wrote at the same time. Each device writes after the version that it has
+// read, so a schedule turned off on a phone as its next run starts elsewhere has two versions that replace the same one.
+// The change stands, over that run too, and the last run is the one the runner wrote of. Two changes, or two of the
+// runner's, stay a branch, which proves nothing.
+func programScheduleOneLine(line []*programScheduleVersion) []*programScheduleVersion {
+	followers := map[Id][]*programScheduleVersion{}
+	branches := false
+	for _, version := range line {
+		if version.body == nil {
+			return line
+		}
+		replaced := recordIdOf(version.body.GetReplaces())
+		followers[replaced] = append(followers[replaced], version)
+		branches = branches || replaced != (Id{}) && 1 < len(followers[replaced])
+	}
+	if !branches {
+		return line
+	}
+	ordered := slices.Clone(followers[Id{}])
+	// what a change said that now stands after a run its device hadn't read
+	said := map[Id]*protocol.ProgramScheduleBody{}
+	for i := 0; i < len(ordered); i++ {
+		previous := ordered[i]
+		next := slices.Clone(followers[previous.entryId])
+		if before := said[previous.entryId]; before != nil {
+			for j, version := range next {
+				if programSameRun(before, version.body) {
+					said[version.entryId], next[j] = version.body, version.changedAfter(previous)
+				}
+			}
+		}
+		if len(next) == 2 {
+			if !programRunnerWrote(previous, next[0]) {
+				slices.Reverse(next)
+			}
+			if ran, change := next[0], next[1]; programRunnerWrote(previous, ran) && programSameRun(previous.body, change.body) {
+				if said[change.entryId] == nil {
+					said[change.entryId] = change.body
+				}
+				followers[ran.entryId] = append(slices.Clone(followers[ran.entryId]), change.changedAfter(ran))
+				next = next[:1]
+			}
+		}
+		if len(line) < len(ordered)+len(next) {
+			return line
+		}
+		ordered = append(ordered, next...)
+	}
+	if len(ordered) != len(line) {
+		// a version whose predecessor is missing, or a circle
+		return line
+	}
+	return ordered
 }
 
 // Walk from oldest to newest after the chain check. Each runner row
