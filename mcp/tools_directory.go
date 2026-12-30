@@ -103,7 +103,7 @@ func mcpDirectoryPage(cursor string, count int, settings *McpDirectorySettings) 
 	if cursor != "" {
 		offset, err := strconv.Atoi(cursor)
 		if err != nil || offset < 0 || count < offset || strconv.Itoa(offset) != cursor {
-			return 0, 0, "", errMcpDirectoryArguments
+			return 0, 0, "", mcpRefusalOfMember(errMcpDirectoryArguments, "cursor", "an earlier page's next_cursor")
 		}
 		first = offset
 	}
@@ -123,7 +123,7 @@ func mcpDirectoryInclude(untrusted string) (bool, error) {
 	case "include":
 		return true, nil
 	}
-	return false, errMcpDirectoryArguments
+	return false, mcpRefusalOfMember(errMcpDirectoryArguments, "untrusted", "include, or is left out")
 }
 
 // Fences each withheld value of a stub.
@@ -323,19 +323,19 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		case "repo":
 			filter.Kind = sidecar.DirectoryAnnouncementKindRepo
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "kind", "run, worker or repo")
 		}
 		if in.Member != "" {
 			memberId, err := sidecar.ParseToolId(in.Member)
 			if err != nil {
-				return nil, errMcpDirectoryArguments
+				return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "member", sidecar.ToolTakesId)
 			}
 			filter.MemberId = &memberId
 		}
 		if in.Repo != "" {
 			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
-				return nil, err
+				return nil, mcpRefusalNaming(err, errMcpDirectoryArguments, "repo", "a repository that evs_repos lists")
 			}
 			filter.RepoId = &repoId
 		}
@@ -364,7 +364,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		for _, item := range items[first:end] {
 			stub, err := sidecar.DirectoryStubOf(item, include)
 			if err != nil {
-				return nil, errMcpFailed
+				return nil, errMcpAnswerFailed
 			}
 			mcpDirectoryFence(result, stub.Untrusted)
 			out.UntrustedWithheld += stub.UntrustedWithheld
@@ -393,7 +393,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		case "incoming":
 			filter.Decidable = true
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "view", "mine or incoming")
 		}
 		switch state := sidecar.DirectoryRequestState(in.State); state {
 		case "":
@@ -401,7 +401,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 			sidecar.DirectoryRequestCancelled, sidecar.DirectoryRequestExpired:
 			filter.States = []sidecar.DirectoryRequestState{state}
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "state", "pending, approved, denied, cancelled or expired")
 		}
 		directory, err := mcpDirectoryOf(call)
 		if err != nil {
@@ -427,7 +427,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		for _, view := range views[first:end] {
 			stub, err := sidecar.DirectoryRequestStubOf(view, include)
 			if err != nil {
-				return nil, errMcpFailed
+				return nil, errMcpAnswerFailed
 			}
 			mcpDirectoryFence(result, stub.Untrusted)
 			for _, decision := range stub.Decisions {

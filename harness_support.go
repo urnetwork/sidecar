@@ -287,7 +287,7 @@ func harnessSupportSend(ctx context.Context, tool *harnessSupportTool, call *Har
 	if err != nil {
 		return nil, tool.error(err)
 	}
-	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: answer.ClientRef, Entry: answer.Entry, Manifest: SupportToolManifestOf(answer.Manifest)}
+	out := &harnessSupportSendAnswer{Outcome: answer.Outcome, ClientRef: ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: SupportToolManifestOf(answer.Manifest)}
 	if answer.ApprovalId != nil {
 		out.ApprovalId = answer.ApprovalId.String()
 		// the request's card in the run's view; the message waits in the outbox for the decision, and the run goes on

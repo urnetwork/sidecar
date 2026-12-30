@@ -287,7 +287,7 @@ func (self *McpResources) read(ctx context.Context, family *mcpResourceFamily, r
 	}
 	text, err := mcpReadResource(ctx, family, call, uri, variables)
 	if err != nil {
-		return nil, mcpWireError(mcpCheckedError(call, err))
+		return nil, mcpTierError(mcpCheckedError(call, err), McpTierRead)
 	}
 	return &gomcp.ReadResourceResult{Contents: []*gomcp.ResourceContents{{URI: uri, MIMEType: mcpResourceMimeType, Text: text}}}, nil
 }
@@ -349,7 +349,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return "", errMcpFailed
+		return "", errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -364,7 +364,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	}
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
-		return "", errMcpFailed
+		return "", errMcpAnswerFailed
 	}
 	return string(encoded), nil
 }
@@ -379,7 +379,7 @@ func (self *McpResources) subscribe(ctx context.Context, session *McpSession, ur
 		return nil
 	}
 	if err := family.spec.Subscribe(ctx, session, uri, variables); err != nil {
-		return mcpWireError(err)
+		return mcpTierError(err, McpTierRead)
 	}
 	return nil
 }

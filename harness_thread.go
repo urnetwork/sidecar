@@ -337,7 +337,8 @@ func init() {
 
 const harnessThreadFileDescription = `File what you leave open, a question for the person or unmerged work, so the person sees it and decides. Up to 20 a call, each with a title (at most 120 characters), why it's left (at most 300), the next step in a few words, where it is (a repository, branch, paths, a pull request or a message), and for a question the choice you take meanwhile. A filing meets the check's finding of the same branch, stash or question in one thread. It never closes or drops a thread: the person decides with Finish or Drop.`
 
-const harnessThreadFileSchema = `{"type":"object","properties":{"threads":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["question","work"]},"title":{"type":"string","maxLength":120},"why":{"type":"string","maxLength":300},"next":{"type":"string","maxLength":120},"where":{"type":"object","properties":{"repository":{"type":"string"},"branch":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"pull_request":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false},"default":{"type":"string","maxLength":300}},"required":["kind","title","why"],"additionalProperties":false}}},"required":["threads"],"additionalProperties":false}`
+// The texts' bounds are the description's alone, since a longer text is fitted and not refused (harnessThreadFileForms).
+const harnessThreadFileSchema = `{"type":"object","properties":{"threads":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["question","work"]},"title":{"type":"string"},"why":{"type":"string"},"next":{"type":"string"},"where":{"type":"object","properties":{"repository":{"type":"string"},"branch":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"pull_request":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false},"default":{"type":"string"}},"required":["kind","title","why"],"additionalProperties":false}}},"required":["threads"],"additionalProperties":false}`
 
 // §7.5's thread_file.
 type harnessThreadFileTool struct {
@@ -460,7 +461,7 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 // The call's filings, each held to §7.5's bounds: the whole call refused where one breaks them.
 func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harnessThreadFiling, error) {
 	refused := func(what string) error {
-		return fmt.Errorf("%w: %s", ErrThreadInvalid, what)
+		return refusalSaying(ErrThreadInvalid, "nothing was filed: "+what)
 	}
 	if 256*1024 < len(args) || !utf8.Valid(args) {
 		return nil, refused("arguments past 256 KiB or not UTF-8")
@@ -471,7 +472,7 @@ func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harne
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return nil, errors.Join(ErrThreadInvalid, err)
+		return nil, harnessArgumentsRefused(refused("threads is a list, each with kind, title and why, and with next, where or default where it has them"), err, request)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, refused("more than one object")
@@ -481,10 +482,10 @@ func harnessDecodeThreadFilings(args []byte, settings *ThreadSettings) ([]*harne
 	}
 	for _, filing := range request.Threads {
 		if filing == nil || (filing.Kind != "question" && filing.Kind != "work") {
-			return nil, refused("a kind that is neither question nor work")
+			return nil, refused("a thread's kind is question or work")
 		}
 		if strings.TrimSpace(filing.Title) == "" || strings.TrimSpace(filing.Why) == "" {
-			return nil, refused("a thread without its title or why")
+			return nil, refused("a thread needs a title and a why")
 		}
 		if !threadTextValid(filing.Title, settings.TitleMaxCharCount) || !threadTextValid(filing.Why, settings.WhyMaxCharCount) ||
 			!threadTextValid(filing.Next, settings.NextMaxCharCount) || !threadTextValid(filing.Default, settings.DefaultMaxCharCount) {

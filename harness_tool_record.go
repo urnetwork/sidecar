@@ -86,7 +86,7 @@ var (
 	errHarnessRecordLog         = errors.New("this sidecar does not read that log: name vault, team, directory or the id of a log it reads")
 	errHarnessRecordUnread      = errors.New("this sidecar has not read the network's config yet, so it cannot say which logs there are: try again in a moment")
 	errHarnessRecordCursor      = errors.New("the cursor is not one this tool gave for that log")
-	errHarnessRecordArgument    = errors.New("an id is 32 hexadecimal digits, with dashes or without (64 for an action), a time like 2026-12-29T15:12:00Z, kind a record kind's name and untrusted withhold or include")
+	errHarnessRecordArgument    = errors.New("an id is one a tool wrote, a time has its zone, kind is a record kind's name, and untrusted is withhold or include")
 	errHarnessRecordTargets     = errors.New("the targets do not fit the kind's grammar (RECORD.md section 6.4), or the text or expires does not fit the kind")
 	errHarnessRecordRoute       = errors.New("in a team network a claim or a handoff changes the calling run's announcement, which this device cannot file for the run now")
 	errHarnessRecordClaimsOff   = errors.New("claims is off for this run's project, so it announces nothing and takes no claim or handoff")
@@ -389,27 +389,27 @@ func harnessRecordQueryCall(ctx context.Context, tool *harnessDesignTool, call *
 		return nil, err
 	}
 	if query.RunId, err = harnessRecordId(in.Run); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "run", ToolTakesId)
 	}
 	if query.EntryId, err = harnessRecordId(in.Entry); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "entry", ToolTakesId)
 	}
 	if query.ActionId, err = harnessRecordActionId(in.Action); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "action", ToolTakesActionId)
 	}
 	if query.Since, err = ParseToolTime(in.Since, false); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "since", ToolTakesTime)
 	}
 	if query.Until, err = ParseToolTime(in.Until, true); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "until", ToolTakesTime)
 	}
 	if query.Untrusted, err = harnessRecordInclude(in.Untrusted); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "untrusted", ToolTakesUntrusted)
 	}
 	if in.Kind != "" {
 		kind, ok := RecordKindNamed(in.Kind)
 		if !ok {
-			return nil, errHarnessRecordArgument
+			return nil, refusalSaying(errHarnessRecordArgument, RecordKindTakes(in.Kind))
 		}
 		query.Kinds = []RecordKind{kind}
 	}
@@ -490,11 +490,11 @@ func harnessRecordAppendCall(ctx context.Context, tool *harnessDesignTool, call 
 	appendArgs := &RecordAppendArgs{Kind: kind, Targets: ToolRecordTargets(in.Targets), Text: in.Text}
 	appendArgs.RunId, _ = call.Run().commandOrigin()
 	if appendArgs.ActionId, err = harnessRecordActionId(in.ActionId); err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "action_id", ToolTakesActionId)
 	}
 	expires, err := ParseToolTime(in.Expires, true)
 	if err != nil {
-		return nil, err
+		return nil, refusalNaming(errHarnessRecordArgument, err, "expires", ToolTakesTime)
 	}
 	if !expires.IsZero() {
 		appendArgs.ExpiresMillis = expires.UnixMilli()

@@ -222,11 +222,15 @@ const mcpEvsIndexName = ".ur-index"
 var (
 	errMcpEvsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no evs client for the network yet: run ur status in your own terminal", true)
 	errMcpEvsRepo        = NewMcpError(McpCodeInvalidArguments, "repo is a repo's id", false)
-	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path is names joined by /, with no empty name", false)
+	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is", false)
 	errMcpEvsHeld        = NewMcpError(McpCodeRefused, sidecar.ErrHarnessVersionHeld.Error(), false)
 	errMcpEvsHoldUnknown = NewMcpError(McpCodeUnavailable, "this enclave cannot check now which files its sponsor has released to it, so it reads none: send the same call again later", true)
 	errMcpEvsErased      = NewMcpError(McpCodeFailedPrecondition, "this version was erased", false)
 	errMcpEvsAbsent      = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path", false)
+	errMcpEvsNoVersion   = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path in that version: evs_history lists its versions", false)
+	errMcpEvsFile        = NewMcpError(McpCodeInvalidArguments, "a file stands at that path: evs_read reads it", false)
+	errMcpEvsFolder      = NewMcpError(McpCodeInvalidArguments, "a folder stands at that path: evs_list lists it", false)
+	errMcpEvsNoFolder    = NewMcpError(McpCodeInvalidArguments, sidecar.ErrEvsDeleteFolder.Error(), false)
 	errMcpEvsConflict    = NewMcpError(McpCodeFailedPrecondition, "the path moved past base_version: read it again and write on its version", false)
 	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
@@ -333,8 +337,15 @@ func mcpEvsError(err error) error {
 		// on Community, what the store's holder alone answers while it is away (the header's community row)
 		return mcpHolderOfflineError(offline)
 	}
+	if isFile, isDirectory := sidecar.EvsOtherKind(err); isFile {
+		return errMcpEvsFile
+	} else if isDirectory {
+		return errMcpEvsFolder
+	}
 	var conflict *sidecar.EvsPathConflictError
 	switch {
+	case errors.Is(err, sidecar.ErrEvsDeleteFolder):
+		return errMcpEvsNoFolder
 	case errors.Is(err, sidecar.ErrHarnessVersionHeld):
 		return errMcpEvsHeld
 	case errors.Is(err, sidecar.ErrHarnessHoldUnavailable):
@@ -452,8 +463,10 @@ var (
 	}
 )
 
-// evs_repos takes nothing but the network.
-type mcpEvsReposIn struct{}
+// evs_repos lists nothing but the network, and takes a word of a repository's name too (sidecar.ToolArgumentsUndeclared).
+type mcpEvsReposIn struct {
+	Query string `json:"query,omitempty"`
+}
 
 // One repo this sidecar may read.
 type mcpEvsRepoOut struct {
@@ -475,6 +488,8 @@ type mcpEvsRepoOut struct {
 // evs_repos' data.
 type mcpEvsReposOut struct {
 	Repos []*mcpEvsRepoOut `json:"repos"`
+	// What a query picked of them.
+	Note string `json:"note,omitempty"`
 	// Where the network's store lives, read-only (D-MCP-37); absent where the network reports none.
 	Store *mcpEvsStoreOut `json:"store,omitempty"`
 }
@@ -936,7 +951,13 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 			// EVS_DROPPED, naming the drop by its id and signer in the answer's data (§16.5)
 			return nil, mcpEvsDroppedError(&dropped.Drop)
 		}
-		return nil, mcpEvsError(err)
+		switch {
+		case hit != "":
+			return nil, mcpEvsError(err)
+		case ref.Version != 0 && errors.Is(err, sidecar.ErrEvsPathAbsent):
+			return nil, errMcpEvsNoVersion
+		}
+		return nil, mcpEvsAbsentError(ctx, call, repo, &sidecar.EvsPlace{RepoId: repoId, Ref: ref.RefName, Path: path}, err)
 	}
 	if hit != "" {
 		current, err := mcpHitOfKind(call, hit, sidecar.IndexDocFile)
@@ -1102,6 +1123,11 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 			if 0 < len(matches) {
 				return nil, errMcpEvsSecret
 			}
+		}
+	}
+	if remove {
+		if err := sidecar.EvsRemovesFile(ctx, repo, path); err != nil {
+			return nil, mcpEvsError(err)
 		}
 	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {
@@ -1289,7 +1315,8 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		out := &mcpEvsReposOut{Repos: repos}
+		out := &mcpEvsReposOut{}
+		out.Repos, out.Note = sidecar.PickRepos(repos, in.Query, func(row *mcpEvsRepoOut) (string, string) { return row.Id, row.Repo })
 		if state := mcpStorageStatus(call); state != nil {
 			out.Store = mcpEvsStoreOf(state)
 		}
@@ -1335,7 +1362,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		listed.Settings, listed.IndexFiles = true, in.IncludeIndex
 		listing, err := repo.List(ctx, listed)
 		if err != nil {
-			return nil, mcpEvsError(err)
+			return nil, mcpEvsAbsentError(ctx, call, repo, place, err)
 		}
 		entries := McpGuardOmit(listing.Entries, func(entry *sidecar.EvsListEntry) McpTarget {
 			child := *place
@@ -1390,7 +1417,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		result.SetSource("evs:" + repoId.String())
 		history, err := repo.History(ctx, mcpEvsReadArgs(place))
 		if err != nil {
-			return nil, mcpEvsError(err)
+			return nil, mcpEvsAbsentError(ctx, call, repo, place, err)
 		}
 		places := call.evsPlaces()
 		out := &mcpEvsHistoryOut{Held: history.Held, Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: history.HeadVersion,
@@ -1554,7 +1581,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		switch in.Versioning {
 		case sidecar.EvsVersioningKeepSetting, sidecar.EvsVersioningOn, sidecar.EvsVersioningOff:
 		default:
-			return nil, errMcpInvalidArguments
+			return nil, mcpArgumentsRefused(`"versioning" is on or off, or left out.`)
 		}
 		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
 		if err != nil {

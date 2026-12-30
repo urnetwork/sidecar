@@ -109,7 +109,7 @@ func newTestHitToolEnv(t *testing.T) *testHitToolEnv {
 			env.search.giveHit(searchEnv.Session, hitId, ref)
 			// every hit a stub here: its id and its open, no path, field or name
 			result.Hits = append(result.Hits, &sidecar.SearchToolHit{
-				HitId: hitId, RepoId: ref.RepoId.String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"}, Version: ref.Version,
+				HitId: hitId, Repo: "id:" + ref.RepoId.String(), Doc: sidecar.SearchToolDoc{Type: "file", Key: "00"}, Version: ref.Version,
 				Match: "possible", Partition: "current", Trust: "untrusted", Source: "index", Stub: true,
 				Open: &sidecar.SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"hit": hitId}},
 			})
@@ -268,7 +268,8 @@ func TestHitToRefusedRepoRefused(t *testing.T) {
 		if named.Error == nil || byHit.Error == nil {
 			t.Fatalf("case %d: named %+v, by hit %+v", index, named.Error, byHit.Error)
 		}
-		if byHit.Error.Code != named.Error.Code || byHit.Error.Message != named.Error.Message {
+		// a path that the caller gave is answered with what stands near it too, which a hit's isn't
+		if byHit.Error.Code != named.Error.Code || !strings.HasPrefix(named.Error.Message, byHit.Error.Message) || 3 != index && named.Error.Message != byHit.Error.Message {
 			t.Errorf("case %d: by hit %d %q, named %d %q", index, byHit.Error.Code, byHit.Error.Message, named.Error.Code, named.Error.Message)
 		}
 	}

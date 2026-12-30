@@ -170,8 +170,11 @@ func (self *Harness) addMentorTool(worker *InferCatalogResolution, set *harnessT
 			var input struct {
 				Question string `json:"question"`
 			}
-			if harnessDesignArgs(args, &input) != nil || strings.TrimSpace(input.Question) == "" {
-				return nil, errHarnessAgentArguments
+			if err := harnessDesignArgs(args, &input); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(input.Question) == "" {
+				return nil, refusalSaying(errHarnessAgentArguments, "mentor_ask takes a question")
 			}
 			advice, err := caller.mentorAdvice(ctx, "Question from the worker:\n"+HarnessUntrustedText("worker", input.Question), false)
 			if err != nil {

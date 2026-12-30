@@ -315,11 +315,16 @@ func (self *EvsFiles) find(ctx context.Context, operation string, name string) (
 	return place, kind, nil
 }
 
-// Finds a name that something is to be made at. Nothing is made beside the repositories.
+// Finds a name that something is to be made at. Nothing is made beside the repositories, and in one that isn't there only
+// once the person made it.
 func (self *EvsFiles) findNew(ctx context.Context, operation string, name string) (*Place, placeKind, error) {
 	place, kind, err := self.find(ctx, operation, name)
-	if errors.Is(err, fs.ErrNotExist) && !strings.Contains(strings.Trim(name, "/"), "/") {
-		err = pathError(operation, name, fs.ErrPermission)
+	if errors.Is(err, fs.ErrNotExist) {
+		if strings.Contains(strings.Trim(name, "/"), "/") {
+			err = pathError(operation, name, self.writable(&Place{}))
+		} else {
+			err = pathError(operation, name, fs.ErrPermission)
+		}
 	}
 	return place, kind, err
 }
@@ -1302,7 +1307,7 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 
 func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	place, kind, err := self.find(ctx, "mkdir", name)
-	if errors.Is(err, fs.ErrNotExist) && !strings.Contains(strings.Trim(name, "/"), "/") {
+	if errors.Is(err, fs.ErrNotExist) {
 		return pathError("mkdir", name, self.writable(&Place{}))
 	}
 	if err != nil {

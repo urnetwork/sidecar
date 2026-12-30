@@ -81,7 +81,7 @@ var (
 		"this daemon has not read the network's config yet, so it cannot say which logs there are: try again in a moment", true)
 	errMcpRecordCursor   = NewMcpError(McpCodeInvalidArguments, "the cursor is not one this tool gave for that log", false)
 	errMcpRecordArgument = NewMcpError(McpCodeInvalidArguments,
-		"an id is 32 hexadecimal digits, with dashes or without (64 for an action), a time like 2026-12-29T15:12:00Z, kind a record kind's name and untrusted withhold or include", false)
+		"an id is one a tool wrote, a time has its zone, kind is a record kind's name, and untrusted is withhold or include", false)
 	errMcpRecordTargets = NewMcpError(McpCodeInvalidArguments,
 		"the targets do not fit the kind's grammar (RECORD.md section 6.4), or the text or expires does not fit the kind", false)
 	errMcpRecordAnnouncement = NewMcpError(McpCodeFailedPrecondition,
@@ -573,27 +573,27 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 			args.Log, args.Copy = hit.log, hit.copy
 		}
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "run", sidecar.ToolTakesId)
 		}
 		if args.EntryId, err = mcpRecordId(in.Entry); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "entry", sidecar.ToolTakesId)
 		}
 		if args.ActionId, err = mcpRecordActionId(in.Action); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "action", sidecar.ToolTakesActionId)
 		}
 		if args.Since, err = mcpRecordTime(in.Since, false); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}
 		if args.Until, err = mcpRecordTime(in.Until, true); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "until", sidecar.ToolTakesTime)
 		}
 		if args.Untrusted, err = mcpRecordInclude(in.Untrusted); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "untrusted", sidecar.ToolTakesUntrusted)
 		}
 		if in.Kind != "" {
 			kind, ok := sidecar.RecordKindNamed(in.Kind)
 			if !ok {
-				return nil, errMcpRecordArgument
+				return nil, NewMcpError(McpCodeInvalidArguments, sidecar.RecordKindTakes(in.Kind), false)
 			}
 			args.Kinds = []sidecar.RecordKind{kind}
 		}
@@ -629,13 +629,13 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		}
 		args := &sidecar.RecordCoverageArgs{Logs: logs, GapsOnly: in.GapsOnly, Cursor: in.Cursor}
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "run", sidecar.ToolTakesId)
 		}
 		if args.Since, err = mcpRecordTime(in.Since, false); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}
 		if args.Untrusted, err = mcpRecordInclude(in.Untrusted); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "untrusted", sidecar.ToolTakesUntrusted)
 		}
 		args.Taint = func() error { return result.Untrusted(ctx) }
 		page, err := record.Coverage(ctx, args)
@@ -697,10 +697,10 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		}
 		args := &sidecar.RecordApprovalArgs{Logs: logs, LedgerOnly: len(logs) == 0, Cursor: in.Cursor}
 		if args.ApprovalId, err = mcpRecordId(in.Approval); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "approval", "the whole id of one, as a tool wrote it")
 		}
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "run", sidecar.ToolTakesId)
 		}
 		if in.Cursor != "" {
 			if _, err := mcpRecordId(in.Cursor); err != nil {
@@ -788,11 +788,11 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		runId := call.RunId
 		args.RunId = &runId
 		if args.ActionId, err = mcpRecordActionId(in.ActionId); err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "action_id", sidecar.ToolTakesActionId)
 		}
 		expires, err := mcpRecordTime(in.Expires, true)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "expires", sidecar.ToolTakesTime)
 		}
 		if !expires.IsZero() {
 			args.ExpiresMillis = expires.UnixMilli()

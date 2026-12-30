@@ -441,6 +441,7 @@ func TestThreadsListShowsDroppedAndFlagsUntrustedTitles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testHarnessAnswer(HarnessToolThreadsList, result)
 	lines := strings.Split(result.Text, "\n")
 	if len(lines) != 2 || !slices.ContainsFunc(lines, func(line string) bool {
 		return strings.Contains(line, "Which name?") && strings.HasSuffix(line, "[dropped]")

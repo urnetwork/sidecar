@@ -70,6 +70,8 @@ func TestARepositoryIsMeantByItsNameOrId(t *testing.T) {
 		// as ur bash shows one of two, and a name that a path can't hold
 		"plum~22": world.plum, "/evs/plum~3333": world.otherPlum, "print/press": world.press, "print-press~4444": world.press, "/evs/print-press~4444": world.press,
 		"a@b": world.drawings, "/evs/a@b": world.drawings, "vault": world.vault,
+		// without its first /, and as an address that has no network
+		"evs/notes": world.notes, "./evs/garden plan": world.garden, "ur://notes": world.notes,
 		// the start of one that the caller reads
 		"22220000": world.plum, "id:4444000000": world.press, "/evs/66660000-0000": world.vault,
 	} {
@@ -97,12 +99,36 @@ func TestARepositoryIsMeantByItsNameOrId(t *testing.T) {
 
 func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
 	world := newTestEvsPlaces(t)
-	for _, text := range []string{"ur://fig-home/notes", "ur://" + NewId().String() + "/id:" + world.notes.String(), "ur://notes"} {
+	for _, text := range []string{"ur://fig-home/notes", "ur://" + NewId().String() + "/id:" + world.notes.String(), "ur://zebra", "ur://notes/a.md"} {
 		_, err := world.places(world.kinds()).Place("", text)
 		network := (*EvsPlaceNetworkError)(nil)
 		if !errors.As(err, &network) || network.Own != "ur://"+world.networkId.String() || !strings.Contains(err.Error(), network.Own) || !IsEvsPlaceError(err) {
 			t.Errorf("%s: %v", text, err)
 		}
+	}
+	// the repository here that it may have meant is said, and not taken
+	for text, want := range map[string]string{
+		"ur://net/notes": "/evs/notes", "ur://net/id:notes": "/evs/notes", "ur://notes/a.md": "/evs/notes", "ur://zebra/zebra": "", "ur://" + NewId().String() + "/notes": "",
+	} {
+		_, err := world.places(world.kinds()).Place("", text)
+		if network := (*EvsPlaceNetworkError)(nil); !errors.As(err, &network) || network.Here != want || want != "" && !strings.Contains(err.Error(), want+" is a repository of it") {
+			t.Errorf("%s: %v; want %q", text, err, want)
+		}
+	}
+	// a usage line's own words mean the session's network, and a name behind id: the repository
+	for _, text := range []string{"ur://<net>/id:notes/a.md", "ur://<net>/notes/a.md", "ur://plum-home/id:notes/a.md", "/evs/id:notes/a.md"} {
+		if place, err := world.places(world.kinds()).Place("", text); err != nil || *place != (EvsPlace{RepoId: world.notes, Path: "a.md"}) {
+			t.Errorf("%s: %+v, %v", text, place, err)
+		}
+	}
+	for _, text := range []string{"ur://<net>/id:<repo>", "ur://<net>/id:zebra", "ur://<net>/id:710cf990", "ur://<net>/id:plum"} {
+		if place, err := world.places(world.kinds()).Place("", text); err == nil {
+			t.Errorf("%s: %+v", text, place)
+		}
+	}
+	network := (*EvsPlaceNetworkError)(nil)
+	if _, err := world.places(nil).Place("", "ur://net/notes"); !errors.As(err, &network) || network.Here != "" {
+		t.Errorf("a repository that the caller can't read is told of: %v", err)
 	}
 }
 
@@ -126,7 +152,12 @@ func TestAFileIsMeantByOneTextOrTwo(t *testing.T) {
 		{path: "/evs/a@b@draft/a.md", want: EvsPlace{RepoId: world.drawings, Ref: "draft", Path: "a.md"}},
 		{path: "/evs/print/press/a.md", want: EvsPlace{RepoId: world.press, Path: "a.md"}},
 		{path: "/evs/garden plan/a b.md", want: EvsPlace{RepoId: world.garden, Path: "a b.md"}},
-		{path: "/evs"}, {path: "/evs/"}, {repo: "/evs"}, {},
+		{path: "evs/notes/2026/visits.md", want: EvsPlace{RepoId: world.notes, Path: "2026/visits.md"}},
+		{path: "././evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}}, {path: "//evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}},
+		{path: " /evs/notes/a.md", want: EvsPlace{RepoId: world.notes, Path: "a.md"}},
+		// a folder called evs in the repository that is named beside it
+		{repo: "notes", path: "evs/plum/a.md", want: EvsPlace{RepoId: world.notes, Path: "evs/plum/a.md"}},
+		{path: "/evs"}, {path: "/evs/"}, {repo: "/evs"}, {path: "evs"}, {},
 	} {
 		place, err := places.Place(one.repo, one.path)
 		if err != nil || *place != one.want {
@@ -148,6 +179,48 @@ func TestAFileIsMeantByOneTextOrTwo(t *testing.T) {
 	} {
 		if place, err := places.Place(one.repo, one.path); !errors.Is(err, one.want) || !IsEvsPlaceError(err) {
 			t.Errorf("%q %q: %+v, %v; want %v", one.repo, one.path, place, err, one.want)
+		}
+	}
+}
+
+// What ur bash shows for a name with a / in it may be another's name, or what it shows for another: then each is written by
+// its id, and the text means neither.
+func TestAShownNameThatTwoHaveIsNeithers(t *testing.T) {
+	world := newTestEvsPlaces(t)
+	shown := evsShownName(world.press, "print/press")
+	for _, name := range []string{shown, "print/press"} {
+		world.names[world.notes] = name
+		id := world.press
+		if name != shown {
+			// two names that are shown alike, by ids that begin alike
+			copy(id[4:], world.notes[4:])
+			delete(world.names, world.press)
+			world.names[id], world.names[world.notes] = "print/press/old", "notes"
+			other := id
+			other[15] += 1
+			world.names[other] = "print/press-old"
+			shown = evsShownName(id, world.names[id])
+		}
+		places := world.places(world.kinds())
+		if repoId, err := places.RepoId(shown); !errors.Is(err, ErrRepoNameShared) {
+			t.Errorf("%s means %s, %v", shown, repoId, err)
+		}
+		for repoId := range world.names {
+			if again, err := places.RepoId(places.Repo(repoId)); err != nil || again != repoId {
+				t.Errorf("%s is written %q, which means %s, %v", repoId, places.Repo(repoId), again, err)
+			}
+		}
+	}
+}
+
+// A branch of one repository is never written as another repository is called.
+func TestABranchIsWrittenAsNoOtherRepository(t *testing.T) {
+	world := newTestEvsPlaces(t)
+	world.names[world.garden] = "a"
+	places := world.places(world.kinds())
+	for _, want := range []EvsPlace{{RepoId: world.garden, Ref: "b", Path: "a.md"}, {RepoId: world.garden, Ref: "draft", Path: "a.md"}, {RepoId: world.drawings, Path: "a.md"}} {
+		if place, err := places.Place("", places.File(want)); err != nil || *place != want {
+			t.Errorf("%s: %+v, %v; want %+v", places.File(want), place, err, want)
 		}
 	}
 }

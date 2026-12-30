@@ -35,6 +35,8 @@ func init() {
 	})
 }
 
+var errMcpSkillsNone = NewMcpError(McpCodeUnavailable, "this device has no skills to search: go on without one", false)
+
 // The network of a call that has a person's skills: a *sidecar.Sidecar.
 type mcpSkillsNetwork interface {
 	Skills() (*sidecar.Skills, error)
@@ -43,18 +45,20 @@ type mcpSkillsNetwork interface {
 func mcpSkillFind(ctx context.Context, call *McpCall, in *sidecar.SkillFindArgs, result *McpResult) (*mcpSkillFindOut, error) {
 	network, ok := call.Network.(mcpSkillsNetwork)
 	if !ok {
-		return nil, errMcpFailed
+		return nil, errMcpSkillsNone
 	}
 	skills, err := network.Skills()
 	if err != nil {
-		return nil, errMcpFailed
+		return nil, err
 	}
 	text, untrusted, err := skills.Answer(ctx, call.RunId, in)
 	switch {
 	case errors.Is(err, sidecar.ErrSkillAbsent), errors.Is(err, sidecar.ErrSkillFileAbsent), errors.Is(err, sidecar.ErrSkillFindArguments):
 		return nil, NewMcpError(McpCodeInvalidArguments, err.Error(), false)
+	case errors.Is(err, sidecar.ErrSkillsUnavailable):
+		return nil, errMcpSkillsNone
 	case err != nil:
-		return nil, errMcpFailed
+		return nil, err
 	}
 	result.SetSource(mcpSkillFindSourceName)
 	if untrusted {

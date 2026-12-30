@@ -368,7 +368,7 @@ func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action pro
 			PortsLimited: grant.PortsLimited,
 		}
 		if 0 < len(grant.SourceRuleId) {
-			listed.SourceRuleId = hex.EncodeToString(grant.SourceRuleId)
+			listed.SourceRuleId = sidecar.ToolIdTextOf(hex.EncodeToString(grant.SourceRuleId))
 		}
 		for _, granted := range grant.Actions {
 			listed.Actions = append(listed.Actions, sidecar.AclActionName(granted))
@@ -447,7 +447,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamMembersIn, result *McpResult) (*mcpTeamMembersOut, error) {
 		memberFilter, err := mcpIdFilter(in.Member)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "member", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {
@@ -467,7 +467,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamAgentsIn, result *McpResult) (*mcpTeamAgentsOut, error) {
 		sponsorFilter, err := mcpIdFilter(in.Sponsor)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "sponsor", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {

@@ -29,6 +29,9 @@
 // holder_id, since_millis} (§16.5's offline row, D-MCP-36): SetOffline, which the evs tools call from the read's own
 // EvsFileInfo.Offline, so the agent reads that the data is the cache's as of its fetch, and its holder's to refresh.
 //
+// call_read says what of the call was read another way than it was written (sidecar.ToolReading), in the schema's names
+// and fixed words, so that the agent knows what was done.
+//
 // done_before says that an approved action of the call was done at that time, before the call, and not done again
 // (McpCall.noteUse): the data is then its answer from the approval's record. A handler that passes the gate notes its
 // outcome, so no agent reads "written" or "sent" as done now, and every tool that can act declares the field. Not
@@ -131,6 +134,8 @@ type McpResult struct {
 	readFloorRan *McpError
 	// the bytes behind each value the data holds encoded (Encoded)
 	encoded [][]byte
+	// what of the call was read another way than it was written
+	callRead string
 }
 
 // The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config
@@ -154,6 +159,13 @@ func mcpHolderOffline(holderId sidecar.Id, holder string, since time.Time) *McpH
 // A fresh result of call, its trust own.
 func newMcpResult(call *McpCall) *McpResult {
 	return &McpResult{call: call, trust: McpTrustOwn}
+}
+
+// Notes how the call was read, for the envelope.
+func (self *McpResult) setCallRead(note string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.callRead = note
 }
 
 // Names where the data came from, ids only (I-13).
@@ -452,6 +464,8 @@ type mcpEnvelope[Count int64 | *int64] struct {
 	MarkerBroken bool     `json:"marker_broken,omitempty"`
 	// When an approved action of the call was done, where that was before the call, RFC 3339 (McpCall.noteUse)
 	DoneBefore string `json:"done_before,omitempty"`
+	// What of the call was read another way than it was written
+	CallRead string `json:"call_read,omitempty"`
 	// Community data read from the cache while the store's holder is away (SetOffline)
 	Offline *McpHolderOffline `json:"offline,omitempty"`
 	Data    json.RawMessage   `json:"data,omitempty"`
@@ -485,6 +499,7 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpW
 			MeteredBytes: count,
 			MarkerBroken: self.markerBroken,
 			DoneBefore:   self.call.doneBefore(),
+			CallRead:     self.callRead,
 			Offline:      self.offline,
 			Data:         data,
 		}, self.trust == McpTrustUntrusted, self.stubbed, nil
@@ -566,7 +581,16 @@ func mcpProtocolVersion(request *gomcp.CallToolRequest) string {
 func mcpShapeResult(envelope *mcpWireEnvelope, version string, byteLimit int, resource string) (*gomcp.CallToolResult, []byte, error) {
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
-		return nil, nil, errMcpFailed
+		return nil, nil, errMcpAnswerFailed
+	}
+	if byteLimit < len(encoded) && envelope.CallRead != "" {
+		// a page that was cut to just fit keeps its data, and the note goes
+		unnoted := *envelope
+		unnoted.CallRead = ""
+		envelope = &unnoted
+		if encoded, err = json.Marshal(envelope); err != nil {
+			return nil, nil, errMcpFailed
+		}
 	}
 	if len(encoded) <= byteLimit {
 		return &gomcp.CallToolResult{
@@ -583,7 +607,7 @@ func mcpShapeResult(envelope *mcpWireEnvelope, version string, byteLimit int, re
 	truncated.Resource = resource
 	truncatedEncoded, err := json.Marshal(&truncated)
 	if err != nil {
-		return nil, nil, errMcpFailed
+		return nil, nil, errMcpAnswerFailed
 	}
 	result := &gomcp.CallToolResult{StructuredContent: json.RawMessage(truncatedEncoded)}
 	if mcpResourceLinkVersion <= version {

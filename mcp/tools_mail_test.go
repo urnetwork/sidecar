@@ -869,6 +869,14 @@ func TestMailReadOpensAMailHit(t *testing.T) {
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "mail-1", "id": testMailIdOf(read)}), McpCodeInvalidArguments, "a hit names what it opens")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "moved-1"}), McpCodeInvalidArguments, "the hit is none a live search of this session gave")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "forged"}), McpCodeInvalidArguments, "the hit is none a live search of this session gave")
+
+	// the repository that mail_list has beside the id may stand with it, and has to be the message's
+	beside, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read), "repo": opened.Repo}))
+	if beside.Id != opened.Id {
+		t.Errorf("a message with its repository opened %+v", beside)
+	}
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read), "repo": sidecar.NewId().String()}), McpCodeInvalidArguments, "repo takes the repository that mail_list has")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "mail-1", "repo": opened.Repo}), McpCodeInvalidArguments, "a hit names what it opens")
 }
 
 // Mail to members alone, in an untainted run, goes at once (W): each recipient delivered, no action handed to the

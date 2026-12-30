@@ -54,13 +54,39 @@ const (
 )
 
 var (
-	// A remote whose repo evs_repos does not list for this sidecar.
-	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
+	// A remote whose repo evs_repos does not list for this sidecar. An agent may have git without evs_repos.
+	errGitToolRepoUnlisted = errors.New("this session can't reach that repository: it isn't there, or it isn't open to agents")
 	// A call with no workspace to hold its worktree.
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
-	// A command naming no worktree where the workspace holds several or none.
+	// A command naming no worktree where the workspace holds several or none. What an agent reads names them, or what it can
+	// clone (gitWhichWorktreeError).
 	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
 )
+
+// errGitToolWhichWorktree with the worktrees of the workspace.
+type gitWhichWorktreeError struct {
+	worktrees []string
+	// The repositories that the call could clone, where there is no worktree, and the folders of all there are, where none can
+	// be cloned.
+	repos   []string
+	folders []string
+}
+
+func (self *gitWhichWorktreeError) Error() string {
+	switch {
+	case 0 < len(self.worktrees):
+		return "fatal: not a git repository: name the worktree with -C, which is one of " + harnessPlainNames(self.worktrees)
+	case 0 < len(self.repos):
+		return "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are " +
+			harnessPlainNames(self.repos)
+	case 0 < len(self.folders):
+		return "fatal: not a git repository, and the workspace holds none. Your person's files are in no Git repository: read and write them in " +
+			harnessPlainNames(self.folders)
+	}
+	return errGitToolWhichWorktree.Error()
+}
+
+func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.
 var gitGuestTool func(*GitTool) HarnessTool
@@ -201,7 +227,15 @@ func (self *GitTool) fetches(args []byte) bool {
 	if err != nil {
 		return false
 	}
+	if 2 < len(argv) && argv[0] == "-C" {
+		// a folder that isn't the workspace's may be read as one that is (git_tool_folder.go)
+		argv = argv[2:]
+	}
 	parsed, err := gitParseFront(self.jj, argv)
+	if unsupported := (*GitUnsupportedError)(nil); errors.As(err, &unsupported) {
+		// it opens nothing, and its answer is the commands or flags there are
+		return true
+	}
 	return err == nil && (parsed.Command == "clone" || parsed.Command == "fetch")
 }
 
@@ -322,7 +356,7 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 		}
 	}
 	if len(worktrees) != 1 {
-		return "", errGitToolWhichWorktree
+		return "", &gitWhichWorktreeError{worktrees: worktrees}
 	}
 	return worktrees[0], nil
 }
@@ -412,6 +446,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	argv, err := self.argv(call, args)
 	if err != nil {
+		if self.harness != nil && self.harness.network != nil {
+			err = harnessDesignCheckedError(self.harness.network, err)
+		}
 		return nil, err
 	}
 	parsed, err := gitParseFront(self.jj, argv)
@@ -435,6 +472,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		return nil, errGitToolNoWorkspace
 	}
 	worktree, err := self.worktreeOf(workspace, parsed)
+	if which := (*gitWhichWorktreeError)(nil); self.harness != nil && errors.As(err, &which) && len(which.worktrees) == 0 {
+		if which.repos = harnessClonableRepoNames(ctx, self.harness.network, self.harness.clock.Now()); len(which.repos) == 0 {
+			which.folders = harnessEvsFolders(ctx, self.harness)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -501,8 +543,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		fileSystem = activity
 	}
 	result := GitRun(ctx, &GitRunArgs{
-		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		observedBranch: func(repository *GitRepository, commit *GitCommitResult, push *GitPushResult) {
+			call.run.noteProgramGit(repository, commit, push)
+			call.wrotePushed(ctx, repository, push)
+		},
+		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
@@ -514,10 +559,15 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			}
 		}
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, run.checkedText)
+	if result.ExitCode == 0 && (parsed.jj && !parsed.Reads || harnessGitBringsFiles[parsed.Command]) {
+		call.wroteUnnamed()
+	}
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	} else {
+		text += self.placeNote(ctx, workspace, parsed, worktree)
 	}
 	if personWanted {
 		text += gitHostPersonWantedText

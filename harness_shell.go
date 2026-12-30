@@ -5,8 +5,8 @@
 // package can't import: a build that links it has the tool, by RegisterHarnessShell.
 //
 //	files     /evs/<name>, each repository that the agent's own file tools may read or write, under the same guard and
-//	          grants, and /tmp, which is the agent's own and in no EVS. A Git repository is read here and changed in the
-//	          agent's workspace, with git
+//	          grants, and /tmp, which is the agent's workspace and in no EVS (harness_shell_workspace.go). A Git repository is
+//	          read here and changed in a clone there, with git
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
@@ -37,11 +37,11 @@ import (
 
 const HarnessToolUrBash = "ur_bash"
 
-const harnessShellDescription = "Runs a bash script inside sidecar, over the network's files: /evs/<name> is a repository, and /tmp is yours alone. " +
+const harnessShellDescription = "Runs a bash script inside sidecar, over the network's files: /evs/<name> is a repository, and " + harnessShellFolderWords +
 	"It is the cheapest and fastest way to look through your person's files or change them: one script does many steps in one call. " +
 	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more) and ur's commands by name, and starts no " +
 	"program. A change under /evs is saved when its command ends; between buffer and sync, all of them are saved together. " +
-	"A Git repository is read there and changed in your workspace. The script stops at the first command that your person has to allow."
+	"A Git repository is read there and changed in a clone, with git. The script stops at the first command that your person has to allow."
 
 var harnessShellSchema = []byte(`{"type":"object","properties":{` +
 	`"command":{"type":"string","minLength":1,"description":"The script, as after bash -c."}},` +
@@ -52,10 +52,13 @@ type HarnessScript struct {
 	Text string
 	// Asks for the network's files: a method of script_files.go with its params and its result.
 	Files func(ctx context.Context, method string, params any, result any) error
-	// Runs one of ur's commands, by its words. An error ends the script.
+	// Runs one of ur's commands, by its words, with the folder that the script runs it from in ctx
+	// (WithHarnessScriptFolder). An error ends the script.
 	Command func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error)
 	// The first words of those commands.
 	CommandNames []string
+	// The agent's workspace, which scripts have as /tmp. Nil where it is on no disk, and /tmp is then Temporary.
+	Workspace *HarnessScriptWorkspace
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
 	Temporary any
 	Now       func() time.Time
@@ -162,12 +165,19 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		}
 		files.names = names
 	}
+	workspace := harnessScriptWorkspace(ctx, call.Workspace())
+	defer workspace.changed()
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
-		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Workspace: workspace,
+		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount,
 		Files: func(ctx context.Context, method string, params any, result any) error {
-			return files.serve(withEvsContentGuard(ctx, guard), method, params, result)
+			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
+			if err == nil {
+				call.wroteSaved(params, result)
+			}
+			return err
 		},
 		Command: func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error) {
 			answer, untrusted, err := call.agent.shellCommand(ctx, call, words, stdin)
@@ -216,7 +226,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the
 // daemon's own credentials.
 func (self *harnessShellTool) text(result *harnessShellResult, guard *harnessShellGuard) (string, error) {
-	encoded, err := json.Marshal(result)
+	encoded, err := harnessPiMarshal(result)
 	if err != nil {
 		return "", err
 	}
@@ -376,7 +386,8 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	if err := harnessUrRefusal(words); err != nil {
 		return refuse(err.Error())
 	}
-	if words[0] == "help" {
+	words = harnessScriptGitWords(ctx, words)
+	if harnessUrIsHelp(words[0]) {
 		lines := []string{}
 		for _, command := range harnessUrCommands() {
 			if _, _, ok := self.commandTool(ctx, command); ok {
@@ -405,7 +416,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			// a pipe into a command that reads none is no mistake in a shell
 			stdin = nil
 		}
-		args, err := command.arguments(ctx, self.harness, words[len(prefix):], stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
+		args, err := command.arguments(ctx, self.harness, words[len(prefix):], stdin, compileHarnessToolSchema(shape).taking(command.tool), self.harness.settings.ToolRefusalByteCount)
 		if err != nil {
 			return refuse(err.Error())
 		}
@@ -433,11 +444,31 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 				return refuse(err.Error())
 			}
 		}
+		if call.tier != HarnessToolTierRead && !(spec.BuiltIn && harnessWritesNamed[spec.Name]) {
+			outer.wroteUnnamed()
+		}
 		text := strings.TrimSuffix(strings.TrimPrefix(ran.result.Text, HarnessUntrustedBegin+"\n"), "\n"+HarnessUntrustedEnd)
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		return &HarnessScriptAnswer{Stdout: text}, ran.result.Trust != HarnessToolTrusted, nil
+		answer := &HarnessScriptAnswer{Stdout: text}
+		if command.tool == HarnessToolGit || command.tool == HarnessToolJj {
+			// a script goes on by what git ended with
+			ended := struct {
+				ExitCode    int    `json:"exit_code"`
+				Unsupported string `json:"unsupported"`
+			}{}
+			if json.Unmarshal(ran.result.Details, &ended) == nil {
+				answer.Status = ended.ExitCode
+			}
+			if ended.Unsupported != "" {
+				answer.Stdout, answer.Stderr = "", text
+			}
+		}
+		return answer, ran.result.Trust != HarnessToolTrusted, nil
 	}
-	return refuse("No such command in this run. Try ur help.")
+	return refuse(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {
+		_, _, ok := self.commandTool(ctx, command)
+		return ok
+	}))
 }

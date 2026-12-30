@@ -9,7 +9,7 @@
 | their files and past work | `find`, `locate`, `history` | `search`; `ur find <words>` for a file by description; `search_agents` for who worked on it |
 | exact text in their files | `grep -r`, `rg` | `evs_rg`, or `ur rg` with rg's own arguments |
 | a file in a repository | `ls`, `cat`, `cp`, `rm` | `evs_repos` for what there is; the tools take a repository's name or id. Then `evs_list`, `evs_read`, `evs_history`, `evs_write`, `evs_delete` |
-| Git | GitHub, `git init --bare` | `git clone ur://<net>/id:<id>`, then plain git. `ur evs import <id> <dir>` brings a project in. Making a repository is the person's: `ur repo create <name>`. `ur jj setup` for jj |
+| Git | GitHub, `git init --bare` | `git clone ur://<net>/id:<id>`, then plain git. `ur evs import <name> <dir>` brings a project in. Making a repository is the person's: `ur repo create <name>`. `ur jj setup` for jj |
 | the web | `curl`, `wget` | `ur fetch <url>` for a page, `web_search` to search, which costs money |
 | a page or app from here on the web | `python -m http.server`, `ngrok`, `certbot` | `tls_publish`. Audience: `members`, `accounts`, `invited`, `link` for a signed link, `public` for anyone. `ur bridge public-tls --status` says what is up, and `tls_unpublish` ends it |
 | giving someone a file | `scp`, `rsync`, an upload site | `ur share add <path>`, where the path may be a `ur://` address, so a file of the network needs no copy. `ur share` lists what is out |

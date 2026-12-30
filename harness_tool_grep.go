@@ -300,7 +300,8 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 		return nil, harnessWorkspaceError(err)
 	}
 	if matchCount == 0 {
-		return &HarnessToolResult{Text: "No matches found", Trust: HarnessToolTrusted}, nil
+		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: held}
+		return &HarnessToolResult{Text: strings.Join(append([]string{"No matches found"}, nothing.lines(ctx)...), "\n"), Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(outputLines, len(outputLines), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
@@ -322,13 +323,15 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 
 // find's arguments.
 type harnessFindArgs struct {
-	Query      string   `json:"query"`
-	Everywhere bool     `json:"everywhere"`
-	Untrusted  string   `json:"untrusted"`
-	Sort       string   `json:"sort"`
-	Pattern    string   `json:"pattern"`
-	Path       string   `json:"path"`
-	Limit      *float64 `json:"limit"`
+	Query      string `json:"query"`
+	Everywhere bool   `json:"everywhere"`
+	Untrusted  string `json:"untrusted"`
+	Sort       string `json:"sort"`
+	Pattern    string `json:"pattern"`
+	Path       string `json:"path"`
+	// taken and not declared (harnessToolTaken)
+	Repo  string   `json:"repo"`
+	Limit *float64 `json:"limit"`
 }
 
 // Pi's find, in Go.
@@ -374,7 +377,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	settings := DefaultFileFindSettings()
 	settings.MaxResultCount = self.settings.FindResultCount
-	options := FileFindArgs{Query: find.Query, Pattern: find.Pattern, Path: find.Path, Sort: find.Sort, Untrusted: find.Untrusted, Everywhere: find.Everywhere}
+	options := FileFindArgs{Query: find.Query, Pattern: find.Pattern, Path: find.Path, Repo: find.Repo, Sort: find.Sort, Untrusted: find.Untrusted, Everywhere: find.Everywhere}
 	if find.Limit != nil {
 		options.Limit = max(1, int(*find.Limit))
 	}
@@ -394,7 +397,9 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	var sets []*fileNameSet
 	var turns []*fileTurn
-	onNetwork := isEvsPlaceText(find.Path)
+	// what is searched, for an answer that finds nothing in it
+	searched, everywhere := "", false
+	onNetwork := find.Repo != "" || isEvsPlaceText(find.Path)
 	if onNetwork && (self.harness == nil || self.harness.network == nil) {
 		return nil, errHarnessNetworkPath
 	}
@@ -415,6 +420,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			set.prefix = held + "/"
 		}
 		set.own = true
+		searched = held
 		sets = append(sets, set)
 		turns = workspace.names.heldTurns()
 	}
@@ -431,6 +437,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err != nil {
 			return nil, err
 		}
+		everywhere = true
 		workspace.names.rememberRepos(remote)
 		sets = append(sets, remote...)
 		coverage = missing
@@ -470,7 +477,8 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	}
 	results := found.Lines()
 	if len(results) == 0 {
-		results = append(results, "No files found matching pattern")
+		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: searched, network: everywhere, names: true, query: find.Query}
+		results = append([]string{"No files found matching pattern"}, nothing.lines(ctx)...)
 	}
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))

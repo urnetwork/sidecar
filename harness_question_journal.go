@@ -1512,7 +1512,7 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 			}
 			var ordinary HarnessQuestionResolution
 			if json.Unmarshal(result.Details(), &ordinary) != nil || !reflect.DeepEqual(record.Resolution, &ordinary) ||
-				result.Text() != record.Resolution.toolResult().Text {
+				!record.Resolution.answered(result.Text()) {
 				return ErrHarnessQuestionInvalid
 			}
 		}

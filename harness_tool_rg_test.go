@@ -179,6 +179,8 @@ func TestHarnessRgWorkspaceNoFilesDiagnostic(t *testing.T) {
 	}
 	const noFiles = "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n" +
 		"Running with --debug will show why files are being skipped.\n"
+	// the workspace is what is wrong here, and no filter (SKL-19)
+	const emptied = noFiles + "[sidecar] Looked only in the workspace, which is empty.\n"
 	const badIgnore = "rg: ./.rgignore: line 1: error parsing glob '{bad': unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)\n"
 	for _, cell := range []struct {
 		fixture string
@@ -187,19 +189,19 @@ func TestHarnessRgWorkspaceNoFilesDiagnostic(t *testing.T) {
 		stderr  string
 		exit    int
 	}{
-		{fixture: "empty", argv: []string{"needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"-n", "needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"-o", "needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"-v", "needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"-U", "one\nneedle"}, stderr: noFiles, exit: 2},
+		{fixture: "empty", argv: []string{"needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"-n", "needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"-o", "needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"-v", "needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"-U", "one\nneedle"}, stderr: emptied, exit: 2},
 		{fixture: "empty_dir", argv: []string{"needle"}, stderr: noFiles, exit: 2},
 		{fixture: "empty", argv: []string{"needle", "."}, exit: 1},
 		{fixture: "empty_dir", argv: []string{"needle", "dir"}, exit: 1},
 		{fixture: "empty", argv: []string{"--files"}, exit: 1},
 		{fixture: "empty", argv: []string{"--files", "."}, exit: 1},
-		{fixture: "empty", argv: []string{"-l", "needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"--files-without-match", "needle"}, stderr: noFiles, exit: 2},
-		{fixture: "empty", argv: []string{"-c", "needle"}, stderr: noFiles, exit: 2},
+		{fixture: "empty", argv: []string{"-l", "needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"--files-without-match", "needle"}, stderr: emptied, exit: 2},
+		{fixture: "empty", argv: []string{"-c", "needle"}, stderr: emptied, exit: 2},
 		{fixture: "empty", argv: []string{"-m0", "needle", "."}, exit: 1},
 		{fixture: "empty", argv: []string{"-m0", "needle"}, exit: 1},
 		{fixture: "hidden", argv: []string{"needle"}, stderr: noFiles, exit: 2},
@@ -302,7 +304,7 @@ func TestHarnessRgWorkspaceNameSummaries(t *testing.T) {
 
 	empty := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, nil), nil)
 	const noFiles = "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n" +
-		"Running with --debug will show why files are being skipped.\nexit 2\n"
+		"Running with --debug will show why files are being skipped.\n[sidecar] Looked only in the workspace, which is empty.\nexit 2\n"
 	noWorkspace := harnessRgTestAgent(t, nil, nil)
 	for _, flag := range []string{"-l", "--files-without-match"} {
 		zero := harnessRgTestCall(t, noWorkspace, flag, "-m0", "[", "absent")
@@ -1331,6 +1333,9 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 		{argv: []string{"-a", "needle", "a.txt"}, text: `not supported by ur rg workspace: "-a"`},
 		{argv: []string{"--text", "needle", "a.txt"}, text: `not supported by ur rg workspace: "--text"`},
 		{argv: []string{"--binary", "needle", "a.txt"}, text: `not supported by ur rg workspace: "--binary"`},
+		// the nearest option there is, or all of them where it is near none (SKL-19)
+		{argv: []string{"--iglob=*.go", "x"}, text: `not supported by ur rg workspace: "--iglob". The nearest it takes is --glob, and --help lists them all.`},
+		{argv: []string{"--name", "washing machine warranty contact"}, text: `not supported by ur rg workspace: "--name". It takes --regexp, --fixed-strings, `},
 		{argv: []string{"["}, text: "regex parse error"},
 	} {
 		result := harnessRgTestCall(t, agent, fixture.argv...)

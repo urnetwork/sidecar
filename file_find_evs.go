@@ -583,6 +583,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 	return sets, coverage, nil
 }
 
+// Whether err says that a caller may not read what it searches, for one that has its own words for that.
+func IsFileFindRefused(err error) bool {
+	return errors.Is(err, errHarnessDesignNotAllowed)
+}
+
 // Shared terminal, device and external-harness entry point.
 func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo, now time.Time, tainted bool) (*FileFindResult, error) {
 	if args.Untrusted == "include" && !tainted {

@@ -189,7 +189,9 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	// /tmp of its scripts, as its shell keeps it (harness_shell.go), nil before the first.
+	// What its calls wrote, for the check of its reports.
+	written harnessWritten
+	// /tmp of its scripts where that isn't the workspace, as its shell keeps it (harness_shell.go), nil before the first.
 	shellFiles any
 	// Whether it started on a model that runs on this device (harness_local_text.go).
 	onDevice   bool
@@ -964,6 +966,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		parentId = continuation.ParentNodeId
 		continuedRunId := continuation.ParentRunId
 		parentRunId = &continuedRunId
+		self.written.hide()
 		for _, entry := range continuation.Nodes {
 			self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 		}

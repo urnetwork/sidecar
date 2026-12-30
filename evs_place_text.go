@@ -19,6 +19,19 @@ func isEvsPlaceText(text string) bool {
 	return text == evsPlaceRoot || strings.HasPrefix(text, evsPlaceRoot+"/") || strings.HasPrefix(text, evsAddressScheme)
 }
 
+// text as a path of /evs where it is one but for its first /, or for spaces, ./ or a second / before it. Any other text
+// stays.
+func evsPlaceRooted(text string) string {
+	rest := strings.TrimLeft(text, " \t\r\n")
+	for before := ""; before != rest; {
+		before, rest = rest, strings.TrimPrefix(strings.TrimPrefix(rest, "./"), "/")
+	}
+	if rooted := "/" + rest; isEvsPlaceText(rooted) {
+		return rooted
+	}
+	return text
+}
+
 // The part of a path of /evs or of an address behind its repo, "" for none.
 func evsPlaceInside(name string) string {
 	inside, ok := strings.CutPrefix(name, evsPlaceRoot+"/")

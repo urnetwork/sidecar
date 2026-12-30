@@ -71,6 +71,9 @@ var (
 	ErrSearchToolUnbuilt = errors.New("search: one network at a time here; a person can search all of them with ur search --scope all")
 )
 
+// What repos takes, in every search tool.
+const searchTakesRepos = "repositories that evs_repos lists"
+
 // What a search tool call holds to (§16.10's search in row).
 type SearchToolSettings struct {
 	// Hits a call returns where it names no limit: 20, and at most 100. Positive, the default within the most.
@@ -590,7 +593,7 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Regex: args.Regex, Scope: SearchCached, PageSize: pageSize}
 	switch {
 	case args.Latest && args.More:
-		return nil, ErrSearchToolArguments
+		return nil, refusalSaying(ErrSearchToolArguments, "search takes latest or more, not both")
 	case args.Latest:
 		request.Scope = SearchLatest
 	case args.More:
@@ -601,17 +604,20 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		return nil, err
 	}
 	if request.Repos, err = searchToolRepoIds(args.Repos, places); err != nil {
-		return nil, err
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
-	if args.Ref == string(EvsIndexRefName) || (args.Scope == "repo" || args.Ref != "") && len(request.Repos) == 0 {
-		return nil, ErrSearchToolArguments
+	if args.Ref == string(EvsIndexRefName) {
+		return nil, refusalOfMember(ErrSearchToolArguments, "ref", "a branch's name")
+	}
+	if (args.Scope == "repo" || args.Ref != "") && len(request.Repos) == 0 {
+		return nil, refusalSaying(ErrSearchToolArguments, "scope repo and ref need repos")
 	}
 	if filters := args.Filters; filters != nil {
 		if request.Since, err = ParseToolTime(filters.Since, false); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrSearchToolArguments, err)
+			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.since", ToolTakesTime)
 		}
 		if request.Until, err = ParseToolTime(filters.Until, true); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrSearchToolArguments, err)
+			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.until", ToolTakesTime)
 		}
 		add := func(name string, value string) {
 			if value != "" {
@@ -625,20 +631,20 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		if filters.Sidecar != "" {
 			sidecarId, err := ParseId(filters.Sidecar)
 			if err != nil {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.sidecar", ToolTakesId)
 			}
 			add("sidecar", sidecarId.String())
 		}
 		for _, kind := range filters.Kind {
 			if kind == "" {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.kind", "record kinds' names, none of them empty")
 			}
 			add("kind", kind)
 		}
 		if filters.Member != "" {
 			memberId, err := ParseId(filters.Member)
 			if err != nil {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.member", ToolTakesId)
 			}
 			// the member's sidecars, one of which wrote the row; a member the state names no sidecar of matches none
 			request.Filters = append(request.Filters, SearchFieldFilter{Name: "member", Value: memberId.String()})
@@ -650,13 +656,13 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		slices.Sort(names)
 		for _, name := range names {
 			if !slices.Contains([]string{"subject", "from", "to", "title"}, name) || filters.Fields[name] == "" {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.fields", "subject, from, to and title, each with its words")
 			}
 			add(name, filters.Fields[name])
 		}
 	}
 	if strings.TrimSpace(request.Text) == "" && !request.hasFilters() {
-		return nil, ErrSearchToolArguments
+		return nil, refusalSaying(ErrSearchToolArguments, "search needs a query, or filters")
 	}
 	return request, nil
 }
@@ -667,7 +673,7 @@ func searchToolCount(value int, defaultCount int, maxCount int) (int, error) {
 		return defaultCount, nil
 	}
 	if value < 1 || maxCount < value {
-		return 0, ErrSearchToolArguments
+		return 0, refusalOfMember(ErrSearchToolArguments, "limit", fmt.Sprintf("1 to %d", maxCount))
 	}
 	return value, nil
 }
@@ -679,7 +685,7 @@ func (self *SearchTools) wait(waitMs *int) (time.Duration, error) {
 	}
 	wait := time.Duration(*waitMs) * time.Millisecond
 	if *waitMs < 0 || self.settings.WaitMax < wait {
-		return 0, ErrSearchToolArguments
+		return 0, refusalOfMember(ErrSearchToolArguments, "wait_ms", fmt.Sprintf("0 to %d", self.settings.WaitMax.Milliseconds()))
 	}
 	return wait, nil
 }
@@ -698,7 +704,7 @@ func searchToolInclude(untrusted string) (bool, error) {
 	case "include":
 		return true, nil
 	}
-	return false, ErrSearchToolArguments
+	return false, refusalOfMember(ErrSearchToolArguments, "untrusted", ToolTakesUntrusted)
 }
 
 // The doc type a hit shows: file, message, entry, run or announcement.
@@ -994,9 +1000,18 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains([]string{"", "none", "agent", "run", "repo"}, args.GroupBy) || !slices.Contains([]string{"", "time", "path"}, args.Sort) ||
-		!slices.Contains([]string{"", "local", "none"}, args.Verify) || !slices.Contains([]string{"", "repo", "network", "all"}, args.Scope) {
-		return nil, ErrSearchToolArguments
+	for _, choice := range []struct {
+		member, value string
+		takes         []string
+	}{
+		{member: "group_by", value: args.GroupBy, takes: []string{"none", "agent", "run", "repo"}},
+		{member: "sort", value: args.Sort, takes: []string{"time", "path"}},
+		{member: "verify", value: args.Verify, takes: []string{"local", "none"}},
+		{member: "scope", value: args.Scope, takes: []string{"repo", "network", "all"}},
+	} {
+		if choice.value != "" && !slices.Contains(choice.takes, choice.value) {
+			return nil, refusalOfMember(ErrSearchToolArguments, choice.member, strings.Join(choice.takes, ", "))
+		}
 	}
 	if args.Scope == "all" {
 		return nil, ErrSearchToolUnbuilt
@@ -1168,13 +1183,13 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 		More: args.More,
 	}
 	if request.Since, err = ParseToolTime(args.Since, false); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSearchToolArguments, err)
+		return nil, refusalNaming(ErrSearchToolArguments, err, "since", ToolTakesTime)
 	}
 	if request.Until, err = ParseToolTime(args.Until, true); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSearchToolArguments, err)
+		return nil, refusalNaming(ErrSearchToolArguments, err, "until", ToolTakesTime)
 	}
 	if request.Repos, err = searchToolRepoIds(args.Repos, env.Places); err != nil {
-		return nil, err
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
 	agents, err := self.engine.Agents(self.syncWait(ctx, wait), env.Session, self.networkId, request)
 	if err != nil {
@@ -1221,7 +1236,7 @@ func (self *SearchTools) StatusIn(args *SearchStatusToolArgs, places *EvsPlaces)
 	}
 	repoIds, err := searchToolRepoIds(args.Repos, places)
 	if err != nil {
-		return nil, err
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
 	result := &SearchStatusToolResult{Repos: []*SearchToolRepoStatus{}}
 	read := func(repoId *Id) error {

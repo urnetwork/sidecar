@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,8 +107,9 @@ func TestHarnessIntentGatePlanContent(t *testing.T) {
 		}},
 	}
 	for _, test := range cases {
-		if got := harnessWorkPlanHasIntent(test.goal, test.intent); got != test.want {
-			t.Errorf("%s: got %t, want %t", test.name, got, test.want)
+		missing := harnessFirstPlanMissing(&AgentWorkPlan{Goal: test.goal}, test.intent)
+		if got := !slices.Contains(missing, "goal") && !slices.Contains(missing, "done"); got != test.want {
+			t.Errorf("%s lacks %q, want them given: %t", test.name, missing, test.want)
 		}
 	}
 }

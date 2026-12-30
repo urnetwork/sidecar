@@ -177,6 +177,7 @@ func (self *testWebFetchWorld) call(args string) (*HarnessToolResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	testHarnessAnswer(WebFetchToolName, ran.result)
 	return ran.result, nil
 }
 

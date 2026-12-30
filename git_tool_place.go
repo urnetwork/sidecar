@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The repository that a clone or an init of the git tool names, however the call writes it, as its address (CO-253): read
 // right after the arguments and before anything is judged by them, so that the tier, the gate and what the person reads see
@@ -8,20 +8,36 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The call's argv, with the repository that it names as its address.
+// A clone of a repository whose files are saved as they are written, which Git has none of.
+var errGitToolFiles = errors.New("a repository of files has no clone")
+
+// The call's argv, with the repository that it names as its address, or as the folder of its clone (git_tool_folder.go).
 func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	argv, err := gitToolArgv(args)
-	if err != nil || self.jj || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
+	if err != nil || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
 		return argv, err
 	}
-	command, at := gitRemoteWord(argv)
-	if at < 0 || gitOutsideText(argv[at]) || command == "init" && !gitPlaceText(argv[at]) {
+	if argv, err = self.inClone(call, argv); err != nil || self.jj {
+		return argv, err
+	}
+	if _, err := gitParseArgs(argv); errors.As(err, new(*GitUnsupportedError)) {
+		// a flag that isn't there is what is wrong, and not what stands after it
 		return argv, nil
+	}
+	command, at := gitRemoteWord(argv)
+	if at < 0 || gitOutsideText(argv[at]) {
+		return argv, nil
+	}
+	if command == "init" && !gitPlaceText(argv[at]) {
+		return gitInitFolder(call, argv, at), nil
 	}
 	if strings.HasPrefix(argv[at], gitRemoteScheme) && command == "init" && !strings.Contains(strings.TrimPrefix(argv[at], gitRemoteScheme), "/") {
 		// a new repository on the network
@@ -30,10 +46,19 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	network := self.harness.network
 	places := harnessPlacesOf(context.Background(), network, self.harness.clock.Now())
 	repoId, err := places.RepoId(argv[at])
+	if command == "init" && errors.Is(err, ErrRepoNameUnknown) {
+		return nil, ErrGitInitNeedsPerson
+	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ParseGitRemoteUrl(argv[at]); err == nil {
+	if kind, readable := places.kinds()[repoId]; command == "clone" && readable && EvsRepoKindHasRemote(kind) {
+		if remote := network.EvsRepoRemotes(map[Id]protocol.RepoKind{repoId: kind})[repoId]; remote.RefMode == scriptRefModeFile {
+			folder := places.Path(repoId, "")
+			return nil, refusalSaying(errGitToolFiles, folder+" is a repository of files and has no clone: read and write its files as "+folder+"/<path>")
+		}
+	}
+	if remote, err := ParseGitRemoteUrl(argv[at]); err == nil && !strings.HasPrefix(remote.Network, "<") {
 		// an address as it is, whose clone has the folder it always had
 		return argv, nil
 	}
@@ -45,6 +70,25 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 		}
 	}
 	return argv, nil
+}
+
+// argv of an init whose folder stands at at, as git takes one, with that folder as its -C.
+func gitInitFolder(call *HarnessCall, argv []string, at int) []string {
+	folder, rest := argv[at], slices.Delete(slices.Clone(argv), at, at+1)
+	held, isWhole := "", false
+	if call != nil {
+		held, isWhole = harnessShellPath(call.Workspace(), folder)
+	}
+	if isWhole {
+		folder = held
+	}
+	if rest[0] == "-C" {
+		if !isWhole {
+			folder = path.Join(rest[1], folder)
+		}
+		rest = rest[2:]
+	}
+	return append([]string{"-C", folder}, rest...)
 }
 
 // The folder of a clone by name: the repository's name, or "" where it has none that a folder may have or the folder is
@@ -105,10 +149,10 @@ func gitRemoteWord(argv []string) (command string, at int) {
 
 // Where the words of a clone or an init stand that are neither its options nor their values. The command is argv's first.
 func gitPositionals(argv []string) []int {
+	clone := gitArgsCommands["clone"]
 	positionals := []int{}
 	for at := 1; at < len(argv); at += 1 {
-		switch argv[at] {
-		case "--branch", "-b", "--sparse":
+		if slices.ContainsFunc(slices.Concat(clone.flags, clone.passed), func(flag gitArgsFlag) bool { return flag.value && slices.Contains(flag.names, argv[at]) }) {
 			at += 1
 			continue
 		}

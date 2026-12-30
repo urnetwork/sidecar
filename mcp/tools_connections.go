@@ -132,7 +132,7 @@ func mcpServiceError(err error) error {
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrServiceToolArgs):
-		return errMcpServiceArguments
+		return mcpRefusalSaid(err, errMcpServiceArguments)
 	case errors.Is(err, sidecar.ErrHumanInputUnavailable):
 		// this device cannot ask the person: the agent reads which can, and sending it again here changes nothing
 		return NewMcpError(McpCodeUnavailable, err.Error(), false)
@@ -252,7 +252,7 @@ func addConnectionsTools(catalog *McpCatalog) {
 		}
 		listed := &sidecar.ServiceConnectionsList{}
 		if err := json.Unmarshal(answer.Details, listed); err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		return listed, nil
 	})
