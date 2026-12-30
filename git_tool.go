@@ -556,12 +556,15 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			}
 		}
 	}
+	if result.ExitCode == 0 && (parsed.jj && !parsed.Reads || harnessGitBringsFiles[parsed.Command]) {
+		call.wroteUnnamed()
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
 	} else {
-		text += self.placeNote(ctx, parsed, worktree)
+		text += self.placeNote(ctx, workspace, parsed, worktree)
 	}
 	if personWanted {
 		text += gitHostPersonWantedText

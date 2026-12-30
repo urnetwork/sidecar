@@ -1,8 +1,9 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// The folder that a call or a script has git run in, where it is a place of the network or of ur_bash's own (DESIGN-COMPUTE
-// §31.5). Git works in the clones of the agent's workspace, so it never works in such a folder. Run all the same, it would
-// commit, or begin a history, in another place than the one that was named.
+// The folder that a call or a script has git run in, where it is a place of the network or is written as scripts name the
+// workspace, /tmp (DESIGN-COMPUTE §31.5, harness_shell_workspace.go). Git works in the clones of the agent's workspace, so
+// it never works in a folder of the network. Run all the same, it would commit, or begin a history, in another place than
+// the one that was named.
 
 package sidecar
 
@@ -10,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -18,49 +20,25 @@ import (
 // A folder that is none of the workspace's.
 var errGitToolFolder = errors.New("git works in the clones of your workspace")
 
-// The folder that a script runs a command from.
-type harnessScriptFolder struct{}
-
-// ctx for a command that a script runs from folder, as the shell names it.
-func WithHarnessScriptFolder(ctx context.Context, folder string) context.Context {
-	return context.WithValue(ctx, harnessScriptFolder{}, folder)
-}
-
-// The folder that ctx's command is run from, "" for a command that no script runs.
-func HarnessScriptFolder(ctx context.Context) string {
-	folder, _ := ctx.Value(harnessScriptFolder{}).(string)
-	return folder
-}
-
-// The words of a git or a jj that a script runs, with the folder that the script went to as their -C. One that names its
-// folder itself stays, and so does a clone, whose words say what it is of.
-func harnessScriptGitWords(ctx context.Context, words []string) []string {
-	folder := HarnessScriptFolder(ctx)
-	if len(words) < 2 || words[0] != HarnessToolGit && words[0] != HarnessToolJj || folder == "" || folder == harnessShellFolder {
-		return words
-	}
-	at := 1
-	for ; at < len(words) && strings.HasPrefix(words[at], "-"); at += 1 {
-		if words[at] != "--no-pager" && words[at] != "-P" {
-			return words
-		}
-	}
-	if words[0] == HarnessToolJj && at+1 < len(words) && words[at] == "git" {
-		at += 1
-	}
-	if len(words) <= at || words[at] == "clone" {
-		return words
-	}
-	return append([]string{words[0], "-C", folder}, words[1:]...)
-}
-
-// argv with a -C that names a repository of the network as the workspace's one clone of it. With no such clone, or more
-// than one, it is refused with the call that works, and so is any other folder that isn't the workspace's.
+// argv with its folders as the workspace's: one of /tmp as the workspace's own, and a -C that names a repository of the
+// network as the workspace's one clone of it. With no such clone, or more than one, it is refused with the call that works,
+// and so is any other folder that isn't the workspace's.
 func (self *GitTool) inClone(call *HarnessCall, argv []string) ([]string, error) {
-	if call == nil || call.Workspace() == nil || call.Workspace().inContainer() || len(argv) < 2 || argv[0] != "-C" {
+	if call == nil || call.Workspace() == nil || call.Workspace().inContainer() {
 		return argv, nil
 	}
-	folder, workspace := argv[1], call.Workspace()
+	workspace := call.Workspace()
+	argv = harnessCloneDirectory(workspace, argv)
+	if len(argv) < 2 || argv[0] != "-C" {
+		return argv, nil
+	}
+	if held, ok := harnessShellPath(workspace, argv[1]); ok {
+		if held == "." {
+			return argv[2:], nil
+		}
+		argv = append([]string{"-C", held}, argv[2:]...)
+	}
+	folder := argv[1]
 	rooted := folder
 	if held, err := harnessWorkspacePath(folder); err != nil {
 		rooted = evsPlaceRooted(folder)
@@ -69,7 +47,7 @@ func (self *GitTool) inClone(call *HarnessCall, argv []string) ([]string, error)
 	}
 	if !isEvsPlaceText(rooted) {
 		if !path.IsAbs(folder) {
-			return argv, nil
+			return argv, self.aboveFolder(workspace, argv)
 		}
 		return nil, self.noClone(workspace, folder)
 	}
@@ -103,6 +81,42 @@ func (self *GitTool) inClone(call *HarnessCall, argv []string) ([]string, error)
 		return nil, refusalSaying(errGitToolFolder, "git works on "+repo+" in a clone of your workspace: git -C "+strings.Join(clones, " or -C ")+", with paths from there")
 	}
 	return append([]string{"-C", clones[0]}, argv[2:]...), nil
+}
+
+// argv of a clone whose directory is written as one of /tmp, with the workspace's. Such a path is whole, so no -C stands
+// before it.
+func harnessCloneDirectory(workspace *harnessWorkspace, argv []string) []string {
+	command, at := gitRemoteWord(argv)
+	if command != "clone" || at < 0 {
+		return argv
+	}
+	for _, one := range gitPositionals(argv[at:]) {
+		held, ok := harnessShellPath(workspace, argv[at+one])
+		if !ok {
+			continue
+		}
+		argv = slices.Clone(argv)
+		argv[at+one] = held
+		if argv[0] == "-C" {
+			return argv[2:]
+		}
+		return argv
+	}
+	return argv
+}
+
+// The refusal of a folder within a clone, where git's own paths begin at the clone's folder. Nil for any other.
+func (self *GitTool) aboveFolder(workspace *harnessWorkspace, argv []string) error {
+	held, err := harnessWorkspacePath(argv[1])
+	if command, _ := gitRemoteWord(argv); err != nil || command != "" || gitWorkspaceHasMetadata(workspace, held) {
+		return nil
+	}
+	for above := path.Dir(held); above != "."; above = path.Dir(above) {
+		if gitWorkspaceHasMetadata(workspace, above) {
+			return refusalSaying(errGitToolFolder, argv[1]+" is a folder of the clone "+above+": git -C "+above+", with paths from there")
+		}
+	}
+	return nil
 }
 
 // The refusal of a folder that no clone can stand in, with the clones that there are.
@@ -154,17 +168,24 @@ func (self *GitTool) remoteOf(workspace *harnessWorkspace, name string) *GitRemo
 	return remote
 }
 
-// What a clone or an init is answered with beside git's own words: where it is for a script, which doesn't see the
-// workspace, and that a history begun there is no repository of the person's.
-func (self *GitTool) placeNote(ctx context.Context, parsed *GitParsedArgs, worktree string) string {
+// What a clone or an init is answered with beside git's own words: where a clone is for a script that ran it from another
+// folder, and that a history begun in the workspace is no repository of the person's.
+func (self *GitTool) placeNote(ctx context.Context, workspace *harnessWorkspace, parsed *GitParsedArgs, worktree string) string {
 	if self.harness == nil || self.harness.network == nil || parsed.jj {
 		return ""
 	}
+	folder := HarnessScriptFolder(ctx)
 	switch {
-	case parsed.Command == "clone" && HarnessScriptFolder(ctx) != "":
+	case parsed.Command == "clone" && folder != "" && !harnessShellHolds(workspace):
 		return worktree + " is in your workspace, which a script sees through git alone: git -C " + worktree + " <command>\n"
+	case parsed.Command == "clone" && folder != "" && !harnessInShellFolder(folder):
+		return "The clone is at " + harnessScriptPath(worktree) + "\n"
 	case parsed.Command == "init" && len(gitPositionals(parsed.Args)) == 0:
-		return "It is in your workspace alone, and no repository of your person's. A new one of theirs is made by them, with ur repo create.\n"
+		return gitInitNote
 	}
 	return ""
 }
+
+// A history begun in the workspace isn't what a person means by a new repository.
+const gitInitNote = "This is in your workspace alone: your person has no new repository. Only they make one, in the app under Storage, " +
+	"New repository, or with ur repo create <name>. Ask them for it\n"

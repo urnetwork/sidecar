@@ -33,8 +33,11 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 		return argv, nil
 	}
 	command, at := gitRemoteWord(argv)
-	if at < 0 || gitOutsideText(argv[at]) || command == "init" && !gitPlaceText(argv[at]) {
+	if at < 0 || gitOutsideText(argv[at]) {
 		return argv, nil
+	}
+	if command == "init" && !gitPlaceText(argv[at]) {
+		return gitInitFolder(call, argv, at), nil
 	}
 	if strings.HasPrefix(argv[at], gitRemoteScheme) && command == "init" && !strings.Contains(strings.TrimPrefix(argv[at], gitRemoteScheme), "/") {
 		// a new repository on the network
@@ -43,6 +46,9 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	network := self.harness.network
 	places := harnessPlacesOf(context.Background(), network, self.harness.clock.Now())
 	repoId, err := places.RepoId(argv[at])
+	if command == "init" && errors.Is(err, ErrRepoNameUnknown) {
+		return nil, ErrGitInitNeedsPerson
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +70,25 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 		}
 	}
 	return argv, nil
+}
+
+// argv of an init whose folder stands at at, as git takes one, with that folder as its -C.
+func gitInitFolder(call *HarnessCall, argv []string, at int) []string {
+	folder, rest := argv[at], slices.Delete(slices.Clone(argv), at, at+1)
+	held, isWhole := "", false
+	if call != nil {
+		held, isWhole = harnessShellPath(call.Workspace(), folder)
+	}
+	if isWhole {
+		folder = held
+	}
+	if rest[0] == "-C" {
+		if !isWhole {
+			folder = path.Join(rest[1], folder)
+		}
+		rest = rest[2:]
+	}
+	return append([]string{"-C", folder}, rest...)
 }
 
 // The folder of a clone by name: the repository's name, or "" where it has none that a folder may have or the folder is
