@@ -71,10 +71,7 @@ func storeDidNotAnswer(err error) bool {
 
 // Whether err holds an answer of the store, the api or a peer, whatever else it holds.
 func storeAnswered(err error) bool {
-	var refusal *EvsError
-	var apiRefusal *SidecarApiError
-	return errors.As(err, &refusal) || errors.As(err, &apiRefusal) || errors.Is(err, ErrEvsUnauthorized) ||
-		errors.Is(err, ErrSocketDenied) || storeConnectionUnsafe(err)
+	return storeRefused(err) || errors.Is(err, ErrSocketDenied) || storeConnectionUnsafe(err)
 }
 
 // Whether the other end isn't the store by its certificate: someone between, or a network that wants a sign-in first.
