@@ -354,6 +354,37 @@ func (self *preparer) hiddenCommand(statement *syntax.Stmt, name string, words .
 	return call
 }
 
+// What stands around a word of a hidden command that has to stay one, as in [[ "$@" ]]: the shell makes none or several of a
+// list. Its command joins them again, see joinedWords.
+const oneWordMark = "\x01\x02"
+
+func oneWord(word *syntax.Word) *syntax.Word {
+	if !expands(word) {
+		return word
+	}
+	return &syntax.Word{Parts: slices.Concat([]syntax.WordPart{quotedPart(oneWordMark)}, word.Parts, []syntax.WordPart{quotedPart(oneWordMark)})}
+}
+
+// The words of a hidden command with each that oneWord marked as one again, its parts with a space between them as bash
+// has them.
+func joinedWords(words []string) []string {
+	joined := []string{}
+	for i := 0; i < len(words); i += 1 {
+		begun, ok := strings.CutPrefix(words[i], oneWordMark)
+		if !ok {
+			joined = append(joined, words[i])
+			continue
+		}
+		parts := []string{begun}
+		for !strings.HasSuffix(parts[len(parts)-1], oneWordMark) && i+1 < len(words) {
+			i += 1
+			parts = append(parts, words[i])
+		}
+		joined = append(joined, strings.TrimSuffix(strings.Join(parts, " "), oneWordMark))
+	}
+	return joined
+}
+
 // Puts a note's number into a command's position, and its mark before the words where they are expanded.
 func (self *preparer) place(call *syntax.CallExpr, made *note, expands bool) {
 	if expands || self.printed {
@@ -903,8 +934,9 @@ func (self *preparer) substitution(part *syntax.CmdSubst) {
 			return
 		}
 		// $(<file), whose failure is the status of the substitution
+		text := self.textOf(redirect.Word)
 		self.word(redirect.Word)
-		part.Stmts[0].Cmd = self.hiddenCommand(part.Stmts[0], readFileName, redirect.Word)
+		part.Stmts[0].Cmd = self.hiddenCommand(part.Stmts[0], readFileName, quotedWord(text), redirect.Word)
 		part.Stmts[0].Redirs = nil
 		return
 	}
@@ -1441,7 +1473,7 @@ func (self *preparer) arithmeticCommand(statement *syntax.Stmt, command *syntax.
 		command.X = &syntax.BinaryArithm{Op: syntax.Comma, X: &syntax.Word{Parts: []syntax.WordPart{self.mark(made)}}, Y: command.X}
 		return
 	}
-	statement.Cmd = self.hiddenCommand(statement, "((", &syntax.Word{Parts: []syntax.WordPart{self.expressionPart(text, command.Pos().Line())}})
+	statement.Cmd = self.hiddenCommand(statement, "((", oneWord(&syntax.Word{Parts: []syntax.WordPart{self.expressionPart(text, command.Pos().Line())}}))
 }
 
 // One word of let.
