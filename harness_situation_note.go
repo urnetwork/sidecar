@@ -29,6 +29,9 @@ func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 	return limits
 }
 
+// What the note says where nobody could answer a question. Models asked, and took the silence for a yes.
+const harnessSituationNobody = "Nobody is there to answer questions now. What stays open goes in your last message."
+
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {
 	agentId              Id
@@ -39,7 +42,9 @@ type harnessSituationSnapshot struct {
 	deviceScope          *harnessSituationDeviceScope
 	work                 *harnessSituationWork
 	waitingQuestionCount int
-	worktreeLines        []string
+	// Whether somebody could answer a question now, as ask_person finds it.
+	attended      bool
+	worktreeLines []string
 	// Where the person's files are, "" but for a model of this device.
 	repoLine string
 	// A template's program, nil for any other agent.
@@ -74,6 +79,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		work:     agent.run.situationWork(),
 		template: agent.template,
 		repoLine: agent.localRepoLine(ctx, self.settings.Situation),
+		attended: self.ui.Attached(runId),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
@@ -246,7 +252,7 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 	if err != nil {
 		return ""
 	}
-	lines := []string{"Situation", "Local time " + string(at), "Profile " + string(self.profile)}
+	lines := []string{"Situation", "Local time " + string(at)}
 	var deviceScope *harnessSituationDeviceScope
 	if label := self.deviceLabel; 0 < len(label) && len(label) <= limits.DeviceLabelByteCount && isDnsLowerBytes(label, "-") &&
 		label[0] != '-' && label[len(label)-1] != '-' {
@@ -267,6 +273,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 		// the goal, its reasons and its done have a bound of their own, whole or not at all
 		note += "\n" + program
 		limits.ByteCount += 1 + len(program)
+	}
+	if !self.attended {
+		// a fixed line, which takes no room from the others
+		note += "\n" + harnessSituationNobody
+		limits.ByteCount += 1 + len(harnessSituationNobody)
 	}
 	for _, line := range self.worktreeLines {
 		if len(note)+1+len(line) <= limits.ByteCount {

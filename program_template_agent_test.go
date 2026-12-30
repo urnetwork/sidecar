@@ -185,7 +185,7 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 	if note < 0 {
 		t.Fatalf("no situation note among %q", first)
 	}
-	for _, line := range []string{"Profile enclave", "Program Guardrails", "Goal Fix findings", "Why No new ones", "Done Pass the suite"} {
+	for _, line := range []string{harnessSituationNobody, "Program Guardrails", "Goal Fix findings", "Why No new ones", "Done Pass the suite"} {
 		if !slices.Contains(strings.Split(first[note], "\n"), line) {
 			t.Errorf("the situation note %q lacks %q", first[note], line)
 		}

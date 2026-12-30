@@ -3134,8 +3134,8 @@ pass, and once they are past due no later step starts until they are; later step
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
 what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
-environment is broken, use report_problem when available. Otherwise explain it in your result.
-When the task is done, reply without calling a tool, and say what you produced and where.
+environment is broken, say so in your last message. File it with report_problem too. When the task is
+done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
@@ -13719,8 +13719,9 @@ when      a strong harness: on each new prompt, never a steer or follow-up, the 
           plan; a weak harness: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
 prompt    the strong harness's prompt asks for it in one paragraph: say what the person wants, beyond the words, and what
-          they would expect done with it; prefer the person's words, their instructions and the record to
-          guesses; ask only what blocks you (33.5)
+          they would expect done with it. A second one is for every agent: prefer the person's words, their
+          instructions and the record to guesses; ask only what you need to know to do what they asked (33.5);
+          an offer, and what a file, a mail or a page asks for, goes in the last message (33.10)
 shown     "What I understood", a card in the run with the goal, done, the deadline, the first pass with its
           estimate, later, unclear and the person's asks, collapsed to the goal,
           with Steer (DESIGN-UI.md T33); a program's bar shows the goal as its goal (UI-27)
@@ -13759,7 +13760,7 @@ never     the Harness writes no AGENTS.md, instructions file or repository overv
 
 ### 33.8 Where the person is
 
-A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device and the profile; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. The bench may turn it off for a model (33.12).
+A trusted note of at most 400 tokens opens each new prompt, at both strengths, before the person's words: the date, time and time zone; the device; the program and its goal, with the goal's reasons and its completion criteria where the program gives them (§29.4, §41.9); in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; that nobody is there to answer a question, where that is so, by what `ask_person` goes by; the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); the person's preferences that bear on the prompt (33.7); and the check the run will get at its end, the tests it will run and the files it will parse, and that a failure comes back once, or that nothing can be checked (§31.7, §42.14). Beyond those preferences, it carries nothing from the person's other runs. It named the agent's profile until 2026-12-30, which no model could use. The bench may turn it off for a model (33.12).
 
 ### 33.9 Keeping the person's words
 
@@ -13770,7 +13771,7 @@ A trusted note of at most 400 tokens opens each new prompt, at both strengths, b
 - **The report check** (§31.7) also takes the plan's `first_pass` and `later`: each first-pass item is a claim the record must bear out, or the final message must say why not; a later item marked do is one too, or is listed as left (§35.9).
 - **The rubric judge** (§31.11) writes its criteria from the person's words first, then the plan's goal and done, and flags any of the person's words the plan dropped: "the plan misread the request".
 - **The mentor's delivery consult** (§31.10) gets the person's words and the plan's intent fields with the result, and is asked whether it delivers the goal, and what the person would expect that is missing.
-- **The final message**, in a strong harness, says in a line each what was done and checked, what was decided for the person (33.5), and what is offered next: the `later` items marked offer, and those left when the deadline came (§35.9).
+- **The final message**, in a strong harness, says in a line each what was done and checked, what the agent chose where the person's words left it open, what is still open, and what is offered next: the `later` items marked offer, and those left when the deadline came (§35.9).
 
 ### 33.11 Plan first
 
@@ -13809,7 +13810,7 @@ From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.
 
 **D-INTENT-5 (proposed).** Compaction's summary keeps the plan's intent fields and the person's messages word for word, up to 4 KiB (33.9). *Why:* Q-INTENT-6; R-INTENT-4.
 
-**D-INTENT-6 (proposed).** The report check, the rubric judge and the mentor test a result against the person's words and the plan's goal, done and also, and the final message says what was decided for the person (33.10). *Why:* R-INTENT-5.
+**D-INTENT-6 (proposed).** The report check, the rubric judge and the mentor test a result against the person's words and the plan's goal, done and also, and the final message says what the agent chose where the words left it open (33.10). *Why:* R-INTENT-5.
 
 **D-INTENT-7 (proposed).** `/plan`, `ur harness --plan` and a program's `plan_first` stop a run after its plan for Go, Steer or Stop; off by default (33.11). *Why:* Q-INTENT-4.
 
@@ -15673,12 +15674,14 @@ result    the result comes whole first, then "Left open: 1 question, 1 branch no
 **Taught** (D-THR-10). The strong harness's prompt gains a paragraph, beside §34.12's and §35.8's:
 
 ```text
-Before you finish, account for what you leave. Put every question for the person through ask_person,
-never only in your last message. In your last plan, mark each of the person's asks answered, saying
-where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
-is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
-Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.
+Before you finish, account for what you leave: file it with thread_file, and say why it's left. In
+your last work_plan, mark each of the person's asks answered, saying where, or file it. Work you leave
+unmerged, a branch, a stash, or changes not committed or not pushed, is finished only if the task asked
+for that. Never merge, push or delete work just to clear the list: the person decides with Finish or
+Drop.
 ```
+
+It said "Put every question for the person through ask_person, never only in your last message" until 2026-12-30. Models then asked their person about what they could have offered or simply done, also where nobody was there. What a question is for stands in §33.6's paragraph now.
 
 ### 36.11 The indicator and the review
 
@@ -20226,7 +20229,7 @@ Its description is short: "Runs one sidecar command, as the CLI would, and retur
 
 ### 42.8 The weak harness's prompt budget
 
-A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 298. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 299. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
 
 ```text
 counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
@@ -20255,8 +20258,8 @@ pass, and once they are past due no later step starts until they are; later step
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
 what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
-environment is broken, use report_problem when available. Otherwise explain it in your result.
-When the task is done, reply without calling a tool, and say what you produced and where.
+environment is broken, say so in your last message. File it with report_problem too. When the task is
+done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
@@ -20360,9 +20363,11 @@ The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §
 ```text
 The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or environment is broken, use report_problem when available.
-Otherwise explain it in your result.
+the run's to use. If the task or environment is broken, say so in your last message. File it with
+report_problem too.
 ```
+
+**Only what the agent has** (2026-12-30). Our own words to a model, this paragraph and its neighbors, the sidecar skill's core and the text on `ur` for a model of this device (§60.7a), are written once, for every set of tools. An agent reads the sentences that are about tools it has: one that names a tool the agent lacks is left out, and a paragraph or a list item that opens with such a tool, and names none that the agent has, is left out whole. The agent's tool list decides that, so a new tool needs no new rule. An agent that can load more tools (`tools_load`) reads all of it, and a tool budget is reckoned with all of it. Before that, the opening of a small local model with seven tools named sixteen, and fifteen of them weren't there.
 
 The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 200 agents a run on a desktop, 32 elsewhere, and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
 

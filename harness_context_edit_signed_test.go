@@ -195,7 +195,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 		if call.Policy != measured || call.Name != harnessStrengthTestWeakModel || call.Entry.HarnessStrength != HarnessStrengthWeak ||
 			r.RunId == nil || *r.RunId != runId || r.AgentId == nil || *r.AgentId != agentId ||
 			r.Budget == nil || r.Budget.Id != budget.Id || r.Budget.Kind != InferBudgetHarness ||
-			system != agent.(*harnessAgent).saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText ||
+			system != testHarnessSystem(agent.(*harnessAgent), harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText) ||
 			!slices.Equal(declared, names) || !reflect.DeepEqual(r.Tools, calls[0].Request.Tools) {
 			t.Fatalf("wrong signed selection or declarations on request %d", i+1)
 		}

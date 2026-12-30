@@ -3,7 +3,7 @@
 // What an agent gets where its model runs on this device (DESIGN-COMPUTE §60.7a, §61.7). Such a model has a small window and
 // so the small set of tools, which gains ur_bash and evs_repos there (HarnessSettings.LocalToolNames), and a small one opens no skill to
 // learn ur, so its system text says how (HarnessSettings.LocalStandingText, skill_standing_local.md). The text goes with
-// ur_bash: an agent that may not call it isn't told of it. An agent on any other model has neither, and its requests stay
+// ur_bash: an agent that may not call it isn't told of it, nor of any other tool that it lacks (harness_own_text.go). An agent on any other model has neither, and its requests stay
 // as they were. A small model also looks around with scripts, so those may read before the run's first plan, and only their
 // first change waits for it (harnessAgent.onDevice; harness_deadline_plan.go).
 
@@ -113,7 +113,7 @@ func (self *harnessToolSet) localText(settings *HarnessSettings, entry *InferCat
 	if entry == nil || entry.Kind != InferCatalogKindLocal || settings.LocalStandingText == "" || !slices.Contains(self.names, HarnessToolUrBash) {
 		return
 	}
-	self.skills = append(slices.Clone(self.skills), &HarnessToolSkill{Name: harnessLocalTextSection, Text: settings.LocalStandingText})
+	self.skills = append(slices.Clone(self.skills), &HarnessToolSkill{Name: harnessLocalTextSection, Text: self.ownText(settings.LocalStandingText)})
 }
 
 // Empties the text for a run that continues one that had it and has none itself.

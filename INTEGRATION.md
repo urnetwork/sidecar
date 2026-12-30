@@ -23723,9 +23723,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
 
-**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added. In our own Harness, what opens a run names only tools that the agent has (§42.11), says what a question is for and what goes in the last message, and says that nobody is there to answer only while that is so (§33.8)
 
-*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. *In* harness_own_text_test.go: `TestOwnTextNamesOnlyToolsTheAgentHas`, `TestOwnTextsNameToolsAsTheyAreRegistered`, `TestOpeningOfAFewTools`. *In* harness_local_text_test.go: `TestLocalModelStartsWithTheTextOnUr`, `TestLocalTextNamesOnlyWhatIsThere`. *In* harness_situation_note_test.go: `TestHarnessSituationNoteSaysTheTimeAndWhetherAnybodyIsThere`. It was measured on Codex with two models: 60.7a.
 
 <a id="skl-19"></a>
 

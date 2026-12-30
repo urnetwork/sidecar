@@ -22,8 +22,8 @@ func harnessSituationTestTokens(note string) (int64, error) {
 	return int64(len(note)), nil
 }
 
-// The real Harness clock and normalized local profile give the note its time and profile.
-func TestHarnessSituationNoteUsesNativeClockAndProfile(t *testing.T) {
+// The note opens with the Harness's own time, and says that nobody is there to answer only while it is so.
+func TestHarnessSituationNoteSaysTheTimeAndWhetherAnybodyIsThere(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil)
 	world.clock.stateLock.Lock()
@@ -32,9 +32,15 @@ func TestHarnessSituationNoteUsesNativeClockAndProfile(t *testing.T) {
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
 	note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
-	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45\nProfile local"
-	if note != want {
-		t.Fatalf("situation note %q, want %q", note, want)
+	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45"
+	if alone := want + "\nNobody is there to answer questions now. What stays open goes in your last message."; note != alone {
+		t.Fatalf("situation note %q, want %q", note, alone)
+	}
+	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+	defer detach()
+	snapshot = world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
+	if note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens); note != want {
+		t.Fatalf("with a person there, the note is %q, want %q", note, want)
 	}
 }
 
@@ -76,7 +82,7 @@ func TestHarnessSituationNoteUsesOnlyCurrentDeviceLabel(t *testing.T) {
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agentId, runId)
 	note := snapshot.render(agentId, runId, nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(note, "\nDevice fixture-device") || strings.Contains(note, "fixture-peer") ||
+	if !strings.Contains(note, "\nDevice fixture-device\n") || strings.Contains(note, "fixture-peer") ||
 		strings.Contains(note, ownId.String()) || strings.Contains(note, networkId.String()) {
 		t.Fatalf("unexpected device projection %q", note)
 	}

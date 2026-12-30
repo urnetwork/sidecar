@@ -174,7 +174,7 @@ func TestHarnessSystemMessagesNeedNoBlob(t *testing.T) {
 				tools = append(tools, &HarnessPiTool{Name: fmt.Sprintf("rehearsal_check_%02d", i), Description: strings.Repeat("d", descriptionByteCount),
 					Parameters: json.RawMessage(`{"type":"object"}`)})
 			}
-			sections := harnessStrengthSections(strength, "", harnessThreadsTaught+"\n\n"+skillText, &harnessToolSet{skills: []*HarnessToolSkill{list}}, "", false)
+			sections := harnessStrengthSections(strength, "", harnessThreadsTaught+"\n\n"+skillText, &harnessToolSet{names: []string{harnessToolToolsLoad}, skills: []*HarnessToolSkill{list}}, "", false)
 			entries := harnessPiSystemEntries("", sections, harnessPiSystemToolRuns(sections, tools, settings.SystemToolByteCount), time.UnixMilli(1_700_000_000_000))
 			names := []string{}
 			for i, entry := range entries {

@@ -306,7 +306,7 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 			if !isNote(note) {
 				t.Fatalf("%s call %d: no note before the person's words: %q", strength.agent, i+1, note.Text())
 			}
-			if !strings.Contains(note.Text(), "\nProfile local") || strings.Contains(note.Text(), sidecar.HarnessUntrustedBegin) {
+			if !strings.Contains(note.Text(), "\nLocal time ") || strings.Contains(note.Text(), sidecar.HarnessUntrustedBegin) {
 				t.Fatalf("%s call %d's note: %q", strength.agent, i+1, note.Text())
 			}
 			if len(note.Text()) > sidecar.DefaultHarnessSituationSettings().ByteCount {

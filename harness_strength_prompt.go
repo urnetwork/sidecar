@@ -32,11 +32,12 @@ const harnessDelegation = "Give a part of the work to a child only when it needs
 // Instructions for delayed results are also visible in tool descriptions at either strength.
 const harnessParallelGuidance = "Give the child what it needs. While something waits on the person or a job, go on with what doesn't need it. Its result comes as a message. Never poll. A job's end and a child's answer come by themselves."
 
-// The strong prompt's limits paragraph (§42.11), then what it teaches of delegation, intent and the deadline.
+// The strong prompt's limits paragraph (§42.11), then what it teaches of delegation, intent and the deadline. Each
+// paragraph that is about a tool opens with its name, so that an agent without it isn't told (harness_own_text.go).
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or environment is broken, use report_problem when available.
-Otherwise explain it in your result.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessIntentGuidance + "\n\n" + harnessDeadlineGuidance
+the run's to use. If the task or environment is broken, say so in your last message. File it with
+report_problem too.` + "\n\n" + harnessBatchReminder + "\n\nA child starts with agent_launch. " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessIntentGuidance + "\n\n" + harnessDeadlineGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -53,8 +54,8 @@ pass, and once they are past due no later step starts until they are; later step
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
 what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
-environment is broken, use report_problem when available. Otherwise explain it in your result.
-When the task is done, reply without calling a tool, and say what you produced and where.`
+environment is broken, say so in your last message. File it with report_problem too. When the task is
+done, reply without calling a tool, and say what you produced and where.`
 
 // The tools weak harness declares beside the small set, each where the agent's profile serves it (§7.4): bash only in
 // an enclave's profile, context_edit and tools_load once their tracks register them.
@@ -145,11 +146,12 @@ func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolR
 // and the person's standing instructions (§33.7, at both strengths). The person's section is written where it holds text or
 // where continued, since a continuation's system message patches the continued run's and an empty section clears what
 // that run started with. Nothing in them varies from one agent, call, clock or host to the next (entry 25 §50.4 rule
-// 4): the spec's instructions open the first message instead (harness_prefix.go). A continuation also writes the
+// 4): the spec's instructions open the first message instead (harness_prefix.go). The first section names only what toolSet
+// has (harness_own_text.go). A continuation also writes the
 // instructions section empty, so a run recorded before they moved, whose system text still ends with them, sends them
 // only where its opening now puts them.
 func harnessStrengthSections(strength HarnessStrength, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool) []*HarnessPiSection {
-	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessStrengthSkillText(strength, skillText))}}
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, toolSet.ownText(harnessStrengthSkillText(strength, skillText)))}}
 	for _, skill := range toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
 	}

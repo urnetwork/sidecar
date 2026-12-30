@@ -277,7 +277,7 @@ func TestHarnessContinuationReplacesTheSkillList(t *testing.T) {
 	}
 	for _, withReader := range []bool{false, true} {
 		set := &harnessToolSet{}
-		want := inferCacheSaltText(saltLine, "current core"+"\n\n"+harnessStrongLimits)
+		want := inferCacheSaltText(saltLine, set.ownText("current core\n\n"+harnessStrongLimits))
 		if withReader {
 			set.skills = []*HarnessToolSkill{list}
 			want += "\n\n" + list.Text
