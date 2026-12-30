@@ -37,7 +37,8 @@
 // the vault has not moved (evs_look.go). Each call asks which version is newest, and fetches its content only where it is
 // not the one last read (contentOf). Between calls it keeps which versions it alarmed on, how far it walked, and each
 // file as the vault last gave it, for ReadKept alone: what a prompt goes on with while the store is away or slow, its
-// notes among them (R-HARN-13, D-PAR-10). A model on this device goes on with the sealed copy (models_member_held.go).
+// notes among them (R-HARN-13, D-PAR-10). A model on this device goes on with the sealed copy, and so does an agent's
+// restore of what a run changed on it, which needs no network (models_member_held.go).
 // Every other read, a remote model's check among them, and every write, is the vault's answer or an error (owner
 // decision 1142). A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member
 // disclosures of the member compute. Nothing here creates, derives or unwraps a key. Safe for concurrent use.

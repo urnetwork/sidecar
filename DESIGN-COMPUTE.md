@@ -22331,6 +22331,10 @@ others    model_refused, naming the rule and the fix: run the harness through ur
           `codex --profile ur` or `ur gateway run`, or turn TEE only off; `ur status` names each such
           session with the same; a harness that has no gateway form yet (§8.8) gets none of it while the
           floor holds
+restore   run_restore's preview names the files that a run changed on this device, and its apply repeats it:
+          both stand under the same rule. A restore needs no network (DESIGN §16.7), so while the store
+          can't be reached the person's settings as this device last verified them decide, for a restore
+          alone; a device that never read them refuses it, and a refusal of the store's own stands
 unknown   a device an Admin admitted in the person's name reads no `tee_only` before the person consents to
           it (DESIGN §8.5), so its sessions get model_refused in the words of that wait, at once, and
           `ur status` and the last lines of `ur login` add the safety number to compare
