@@ -90,6 +90,7 @@ func init() { harnessToolForms["grep"] = harnessGrepForms }
 // more, nobody can say which was meant, and the call is refused with both named. Words alone, and members alone, stay as
 // they are, and so do quotes inside a word that nothing else explains.
 func harnessGrepForms(reader *harnessToolReader, object map[string]any) {
+	harnessLineForms(reader, object)
 	member := func(name string) string {
 		text, _ := object[name].(string)
 		return text
@@ -165,7 +166,7 @@ func harnessGrepJoined(words []string, pattern, path string, limits rgArgsSettin
 					// the quotes that a shell takes off, which the member says are none of the pattern
 					at := slices.Index(joined, source.Value)
 					if at < 0 || harnessGrepUnquoted(source.Value) != pattern {
-						if start == nil && !pathless {
+						if start == nil && (!pathless || !harnessGrepNamesPath(source.Value)) {
 							// the words are a whole search by themselves, for something else
 							return nil, "pattern"
 						}
@@ -191,6 +192,12 @@ func harnessGrepJoined(words []string, pattern, path string, limits rgArgsSettin
 		}
 	}
 	return nil, differs
+}
+
+// Whether a word alone among grep's, beside a pattern of another member, can be the path of that search: a name with a / or a
+// dot, and nothing that a pattern is written with.
+func harnessGrepNamesPath(word string) bool {
+	return isEvsPlaceText(word) || strings.ContainsAny(word, "/.") && !strings.ContainsAny(word, " \\[](){}*+?|^$")
 }
 
 // The words as the members of Pi's grep, for a grep that takes no words. Only what the members can say is taken.

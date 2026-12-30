@@ -1555,7 +1555,7 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 		if errors.Is(err, ErrToolIdShared) {
 			return nil, err
 		} else if err != nil {
-			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread+". For your person's mail, use mail_list")
+			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread+agentToolPersonsMail)
 		}
 		_, read, err := agentsThreadRepo(ctx, client, name, thread)
 		if err != nil {
@@ -1618,7 +1618,7 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 // labeled with its verified sender; a support notice's enumerated fields alone.
 func (self *AgentInboxResult) ModelText(fence func(sender string, text string) string) string {
 	if len(self.Messages) == 0 {
-		text := "No messages from other agents. For your person's mail, use mail_list."
+		text := "No messages from other agents" + agentToolPersonsMail + "."
 		if self.Closed {
 			text += " The thread is closed."
 		}

@@ -133,6 +133,8 @@ func TestHarnessAskPersonValidation(t *testing.T) {
 	} {
 		if _, err := decodeHarnessQuestions(input); !errors.Is(err, ErrHarnessQuestionInvalid) {
 			t.Errorf("%s: invalid question: %v", name, err)
+		} else if want := map[string]string{"other": "leave out Other", "fullwidth": "no label is Approve", "duplicate": "options 1 and 2 have the same label"}[name]; !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", name, err, want)
 		}
 	}
 	if _, err := checkHarnessQuestionAnswers(questions, []HarnessQuestionAnswer{{Question: 0, Choices: []int{1, 0}}}); err != nil {

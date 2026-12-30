@@ -132,6 +132,9 @@ func (self *AgentsTools) threadRead(ctx context.Context, client *AgentsClient, n
 	return AgentThreadId(id), nil
 }
 
+// Where a model that looks for the person's mail in its own inbox finds it, by the tool and by the command that ur_bash has.
+const agentToolPersonsMail = ". For your person's mail, use mail_list or ur mail list"
+
 // What refs takes.
 const agentToolTakesRefs = "refs is a list of files, each with repo and path, and with version for an older one"
 

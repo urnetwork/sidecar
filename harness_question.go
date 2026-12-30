@@ -301,8 +301,15 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 			if issue != "" {
 				return fmt.Errorf("%w: question %d option %d%s", ErrHarnessQuestionInvalid, i+1, j+1, issue)
 			}
-			if label == "" || slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
-				return fmt.Errorf("%w: question %d needs distinct labels and reserves Other and Approve", ErrHarnessQuestionInvalid, i+1)
+			switch at := slices.IndexFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }); {
+			case label == "":
+				return fmt.Errorf("%w: question %d option %d has a label with no letter in it", ErrHarnessQuestionInvalid, i+1, j+1)
+			case at == 0:
+				return fmt.Errorf("%w: question %d option %d: leave out Other, since your person can always write an answer of their own", ErrHarnessQuestionInvalid, i+1, j+1)
+			case at == 1:
+				return fmt.Errorf("%w: question %d option %d: no label is Approve, which is an approval's. Say what is chosen", ErrHarnessQuestionInvalid, i+1, j+1)
+			case 1 < at:
+				return fmt.Errorf("%w: question %d options %d and %d have the same label", ErrHarnessQuestionInvalid, i+1, at-1, j+1)
 			}
 			labels = append(labels, label)
 		}

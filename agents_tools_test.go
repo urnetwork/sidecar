@@ -299,11 +299,11 @@ func TestAgentSendRepliesByProvenance(t *testing.T) {
 	// what a model took for the person's mail (SKL-19)
 	for _, thread := range []string{"710cf990", "[ur:fc9f31dc]"} {
 		_, err := env.tools.Inbox(ctx, fix.caller("fix"), &AgentInboxToolArgs{Thread: thread}, HarnessUntrustedText)
-		if want := "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it. For your person's mail, use mail_list"; !errors.Is(err, ErrAgentToolArguments) || err.Error() != want {
+		if want := "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it. For your person's mail, use mail_list or ur mail list"; !errors.Is(err, ErrAgentToolArguments) || err.Error() != want {
 			t.Errorf("the inbox answered %v, not %q", err, want)
 		}
 	}
-	if text := (&AgentInboxResult{}).ModelText(HarnessUntrustedText); text != "No messages from other agents. For your person's mail, use mail_list." {
+	if text := (&AgentInboxResult{}).ModelText(HarnessUntrustedText); text != "No messages from other agents. For your person's mail, use mail_list or ur mail list." {
 		t.Errorf("an empty inbox reads %q", text)
 	}
 	if _, err := env.tools.Send(ctx, fix.caller("fix"), &AgentSendToolArgs{To: "*", Body: "No thread."}); !errors.Is(err, ErrAgentToolArguments) {

@@ -39,6 +39,8 @@ var harnessToolForms = map[string]func(reader *harnessToolReader, object map[str
 	"read":                harnessPathForms,
 	"write":               harnessPathForms,
 	"edit":                harnessEditForms,
+	"rg":                  harnessLineForms,
+	"evs_rg":              harnessLineForms,
 	harnessToolBash:       harnessCommandForms,
 	HarnessToolUrBash:     harnessCommandForms,
 	HarnessToolThreadFile: harnessThreadFileForms,
@@ -259,6 +261,26 @@ func harnessGitForms(reader *harnessToolReader, object map[string]any) {
 		object["args"] = slices.Delete(words, 0, 1)
 		reader.note(`"args" without the program's name`)
 	}
+}
+
+// rg and grep: a text that begins with a dash is a command line and no pattern, which rg would take for an option. Any other
+// text may be a pattern with a space in it, and stays one, and so does one with a backslash, which a pattern and a shell
+// each have their own meaning for.
+func harnessLineForms(reader *harnessToolReader, object map[string]any) {
+	line, _ := object["args"].(string)
+	if !strings.HasPrefix(strings.TrimSpace(line), "-") || strings.Contains(line, "\\") {
+		return
+	}
+	words, err := harnessUrWords(line)
+	if err != nil {
+		return
+	}
+	list := make([]any, len(words))
+	for i, word := range words {
+		list[i] = word
+	}
+	object["args"] = list
+	reader.note(`"args" as the words of its line`)
 }
 
 // A file by the name that other harnesses give its member, and without the description of the call that they ask for.
