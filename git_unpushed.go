@@ -50,6 +50,17 @@ func (self *gitUnpushed) words() string {
 // What git leaves unsaid of a command that ended well, as a line of ours.
 type gitUnsaid struct {
 	line string
+	// The worktree as the call names it.
+	folder string
+	// The run's own changes there that weren't made, " Your change of a.md at turn 3 wasn't made", "" for none.
+	unmade func(repository *GitRepository) string
+}
+
+func (self *gitUnsaid) say(repository *GitRepository, text string) {
+	if self.unmade != nil {
+		text += self.unmade(repository)
+	}
+	self.line = "[sidecar] " + text + "\n"
 }
 
 // An add that staged nothing. git ends it like any other.
@@ -78,11 +89,21 @@ func (self *gitUnsaid) added(ctx context.Context, repository *GitRepository, pat
 	if slices.ContainsFunc(status.Files, func(file *GitStatusFile) bool { return isChanged(file.Path) }) || slices.ContainsFunc(status.Untracked, isChanged) {
 		return
 	}
-	where := ""
-	if len(named) != 0 {
-		where = " in " + harnessPlainNames(named)
+	switch len(named) {
+	case 0:
+		self.say(repository, "Nothing was added: no file in "+self.folder+" has changed.")
+	case 1:
+		self.say(repository, "Nothing was added: "+gitNoteName(named[0])+" is as it was.")
+	default:
+		self.say(repository, "Nothing was added: "+harnessPlainNames(named)+" are as they were.")
 	}
-	self.line = "[sidecar] Nothing was added: nothing" + where + " has changed\n"
+}
+
+// A commit that found nothing. Where files have changed and none was added, git says so itself.
+func (self *gitUnsaid) idle(repository *GitRepository, status *GitStatus) {
+	if len(status.Files) == 0 && len(status.Untracked) == 0 {
+		self.say(repository, "Nothing was committed: no file in "+self.folder+" has changed.")
+	}
 }
 
 // A commit that no push takes anywhere, and a push that left changes behind.
@@ -99,6 +120,8 @@ func (self *gitUnsaid) published(ctx context.Context, repository *GitRepository,
 	}
 	left := &gitUnpushed{files: len(status.Files) + len(status.Untracked)}
 	switch {
+	case left.files == 0 && push.UpToDate:
+		self.say(repository, "Nothing was pushed: "+self.folder+" has no commit that isn't there already, and no file in it has changed.")
 	case left.files == 0:
 	case push.UpToDate:
 		self.line = "[sidecar] Nothing was pushed: no new commit, and " + left.words() + "\n"

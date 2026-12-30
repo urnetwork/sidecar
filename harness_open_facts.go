@@ -90,6 +90,13 @@ func (self *harnessRunMemory) stands(key string, now func(ctx context.Context, l
 	}
 }
 
+// The changes in a folder that weren't made, oldest first.
+func (self *harnessRunMemory) openIn(folder string) []*harnessOpenChange {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.DeleteFunc(slices.Clone(self.open), func(change *harnessOpenChange) bool { return !harnessIsWithin(change.file, folder) })
+}
+
 // The turn at which the next call of the run is made, as its status line numbers it.
 func (self *harnessRunMemory) atTurn() int {
 	if self == nil || self.turn == nil {

@@ -14,7 +14,7 @@ import (
 // commit and push, with no clone and no other path.
 func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 	run := sidecar.RunCopiesScriptForTest(t)
-	const told = "\n[sidecar] /evs/boat is a Git repository, so its changes stay on this device until git commit and git push\n"
+	const told = "\n[sidecar] /evs/boat is a Git repository: its changes stay on this device until git -C /evs/boat add -A, git -C /evs/boat commit -m \"...\" and git -C /evs/boat push\n"
 	for _, step := range []struct {
 		script  string
 		version uint64
@@ -31,7 +31,7 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 			says: []string{"1\nRead me first.\n 3 files changed"}},
 		// what we say of git is no output of its own: no script takes it for some, and no reader for a program's
 		{script: `cd /evs/boat; [ -z "$(git add README.md 2>&1; git status -s 2>&1)" ] && echo clean`, version: 5,
-			says: []string{"clean\n[sidecar] Nothing was added: nothing in README.md has changed"}},
+			says: []string{"clean\n[sidecar] Nothing was added: README.md is as it was."}},
 		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
 		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
 			says: []string{"1\n[sidecar] The place held another number", `[sidecar]   to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv`}},

@@ -62,10 +62,14 @@ func init() {
 		new  func(harness *Harness) HarnessTool
 	}{
 		{name: "read", new: func(harness *Harness) HarnessTool {
-			return &harnessReadTool{settings: harness.settings, documents: harness.documents}
+			return &harnessReadTool{settings: harness.settings, documents: harness.documents, takesPlaces: harness.takesPlaces()}
 		}},
-		{name: "write", new: func(harness *Harness) HarnessTool { return &harnessWriteTool{documents: harness.documents} }},
-		{name: "edit", new: func(harness *Harness) HarnessTool { return &harnessEditTool{documents: harness.documents} }},
+		{name: "write", new: func(harness *Harness) HarnessTool {
+			return &harnessWriteTool{documents: harness.documents, takesPlaces: harness.takesPlaces()}
+		}},
+		{name: "edit", new: func(harness *Harness) HarnessTool {
+			return &harnessEditTool{documents: harness.documents, takesPlaces: harness.takesPlaces()}
+		}},
 		{name: "ls", new: func(harness *Harness) HarnessTool { return &harnessLsTool{settings: harness.settings} }},
 	} {
 		construct := tool.new
@@ -81,6 +85,19 @@ func init() {
 			},
 		})
 	}
+}
+
+// Whether the file tools take the network's files by /evs, which an enclave's don't.
+func (self *Harness) takesPlaces() bool {
+	return self.network != nil && self.profile() == HarnessProfileLocal
+}
+
+// A file tool's arguments, which say that it takes the network's files where it does.
+func harnessFileSchema(schema string, takesPlaces bool) []byte {
+	if takesPlaces {
+		schema = strings.Replace(schema, ", relative to your workspace\"", ": in your workspace, or /evs/<name>/<file>\"", 1)
+	}
+	return []byte(schema)
 }
 
 // The workspace of the call ctx carries, or an error where it has none: no file tool runs outside one.
@@ -154,8 +171,9 @@ type harnessReadArgs struct {
 
 // Pi's read.
 type harnessReadTool struct {
-	settings  *HarnessSettings
-	documents FileDocuments
+	settings    *HarnessSettings
+	documents   FileDocuments
+	takesPlaces bool
 }
 
 // read.
@@ -170,7 +188,7 @@ func (self *harnessReadTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessReadTool) Schema() []byte {
-	return []byte(harnessReadSchema)
+	return harnessFileSchema(harnessReadSchema, self.takesPlaces)
 }
 
 // Reads run beside each other.
@@ -340,7 +358,10 @@ type harnessWriteArgs struct {
 }
 
 // Pi's write.
-type harnessWriteTool struct{ documents FileDocuments }
+type harnessWriteTool struct {
+	documents   FileDocuments
+	takesPlaces bool
+}
 
 // write.
 func (self *harnessWriteTool) Name() string {
@@ -354,7 +375,7 @@ func (self *harnessWriteTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessWriteTool) Schema() []byte {
-	return []byte(harnessWriteSchema)
+	return harnessFileSchema(harnessWriteSchema, self.takesPlaces)
 }
 
 // Writes run beside each other, each path's in order through the workspace's mutation queue.
@@ -518,7 +539,10 @@ func harnessEditDiff(before string, after string) (string, int) {
 }
 
 // Pi's edit.
-type harnessEditTool struct{ documents FileDocuments }
+type harnessEditTool struct {
+	documents   FileDocuments
+	takesPlaces bool
+}
 
 // edit.
 func (self *harnessEditTool) Name() string {
@@ -532,7 +556,7 @@ func (self *harnessEditTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessEditTool) Schema() []byte {
-	return []byte(harnessEditSchema)
+	return harnessFileSchema(harnessEditSchema, self.takesPlaces)
 }
 
 // Edits run beside each other, each path's in order through the workspace's mutation queue.

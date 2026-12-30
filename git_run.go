@@ -42,6 +42,8 @@ type GitRunArgs struct {
 	// Told of an add that ended well, with its paths from the worktree's top, none for the whole of it. Installed only by the
 	// local Harness.
 	added func(repository *GitRepository, paths []string)
+	// Told of a commit that found nothing to commit. Installed only by the local Harness.
+	idle func(repository *GitRepository, status *GitStatus)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
@@ -613,6 +615,9 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		}
 		out.out(args.statusFromFolder(status).LongLines(repository.objects, settings)...)
 		out.exitCode = 1
+		if args.idle != nil {
+			args.idle(repository, status)
+		}
 		return nil
 	case errors.Is(err, ErrGitCommitEmptyMessage):
 		out.err("Aborting commit due to empty commit message.")

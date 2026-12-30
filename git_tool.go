@@ -8,8 +8,9 @@
 //	           (GitUnsupportedCounts) in the network's local state
 //	worktrees  in the agent's workspace (§7.5), counted against its cap (newGitWorkspaceFileSystem): -C names one or a
 //	           folder in one, and /evs/<repository> is the run's own copy of that repository (git_tool_folder.go). With
-//	           none, the workspace's root where it is a worktree, else its one clone where the run has no such copy, else
-//	           the answer names the folders that there are; clone makes one and init takes -C's directory
+//	           none, the workspace's root where it is a worktree, else the one worktree that the run has, clone or copy, or
+//	           of several the one with changes that aren't pushed, which the answer names; else the answer names the
+//	           folders that there are, with the whole call. clone makes one and init takes -C's directory
 //	evs        a remote's repo must be one evs_repos lists for this sidecar (held by the network's state, readable by
 //	           §8's local allow, never a repo the guard keeps from agents), through the network's evs client; a push
 //	           the agent's grants do not cover is refused by evs as any write is
@@ -30,6 +31,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,7 +68,7 @@ var (
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
 	// A command naming no worktree where the workspace holds several or none. What an agent reads names them, or what it can
 	// clone (gitWhichWorktreeError).
-	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
+	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>")
 )
 
 // errGitToolWhichWorktree with the folders that git works in, as the call writes them.
@@ -80,6 +82,8 @@ type gitWhichWorktreeError struct {
 	// The call that works, without its folder: "git" and "status".
 	program string
 	command string
+	// The folder that is meant most likely, "" for the first of all.
+	first string
 }
 
 func (self *gitWhichWorktreeError) Error() string {
@@ -103,7 +107,7 @@ func (self *gitWhichWorktreeError) Error() string {
 	switch {
 	case len(held) != 0:
 		listed := strings.Join(held, ", and ")
-		return text + ". " + strings.ToUpper(listed[:1]) + listed[1:] + ": " + self.program + " -C " + gitWord(slices.Concat(self.clones, self.repos)[0]) + " " + self.command
+		return text + ". " + strings.ToUpper(listed[:1]) + listed[1:] + ": " + self.program + " -C " + gitWord(cmp.Or(self.first, slices.Concat(self.clones, self.repos)[0])) + " " + self.command
 	case len(self.folders) != 0:
 		return text + ". Your person's files are in no Git repository: read and write them in " + harnessPlainNames(self.folders)
 	case self.folder != "":
@@ -522,6 +526,12 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		return nil, errGitToolNoWorkspace
 	}
 	worktree, prefix, err := self.worktreeOf(workspace, parsed)
+	isTaken := false
+	if errors.Is(err, errGitToolWhichWorktree) && parsed.Dir == "" {
+		if worktree = self.oneWorktree(ctx, workspace); worktree != "" {
+			prefix, err, isTaken = "", nil, true
+		}
+	}
 	if err != nil {
 		return nil, self.whichWorktree(ctx, call, args, err)
 	}
@@ -610,10 +620,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
 		fileSystem = activity
 	}
-	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{}
+	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{folder: gitNoteName(cmp.Or(root, dir)), unmade: func(repository *GitRepository) string { return call.unmadeIn(ctx, repository) }}
 	result := GitRun(ctx, &GitRunArgs{
 		cloned: func(made *gitCloned) { cloned = made },
 		added:  func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
+		idle:   unsaid.idle,
 		removes: func(repository *GitRepository, paths []string) error {
 			return call.heldGitDeletion(ctx, repository, paths)
 		},
@@ -639,13 +650,19 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, run.checkedText)
 	// ours, after all that is git's
-	notes := self.cloneNote(ctx, workspace, worktree, cloned)
-	if result.ExitCode == 0 && !parsed.jj {
+	notes := ""
+	if isTaken {
+		notes = "[sidecar] in " + gitNoteName(cmp.Or(root, dir)) + "\n"
+	}
+	notes += self.cloneNote(ctx, workspace, worktree, cloned)
+	if !parsed.jj {
 		notes += unsaid.line
+	}
+	if result.ExitCode == 0 && !parsed.jj {
 		if !isCopy {
 			notes += self.placeNote(parsed, worktree)
 		}
-		if parsed.Command == "status" {
+		if parsed.Command == "status" || parsed.Command == "clone" && worktree != "." {
 			notes += self.besideNote(ctx, workspace, worktree)
 		}
 	}

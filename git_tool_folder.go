@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -155,7 +156,15 @@ func (self *GitTool) whichWorktree(ctx context.Context, call *HarnessCall, args 
 	}
 	if argv, err := gitToolArgv(args); err == nil {
 		if _, rest := gitFolderOf(argv); len(rest) != 0 && gitArgsCommands[rest[0]] != nil && rest[0] != "clone" && rest[0] != "init" {
+			// the whole call, so that it can be made as it stands
 			which.command = rest[0]
+			words := []string{}
+			for _, word := range rest {
+				words = append(words, gitWord(word))
+			}
+			if whole := strings.Join(words, " "); len(whole) <= gitWhichCallLength && !strings.Contains(whole, "\n") {
+				which.command = whole
+			}
 		}
 	}
 	workspace, from := call.Workspace(), HarnessScriptFolder(ctx)
@@ -165,10 +174,65 @@ func (self *GitTool) whichWorktree(ctx context.Context, call *HarnessCall, args 
 		}
 		which.clones = append(which.clones, name)
 	}
+	for _, repoId := range harnessCopiesOf(workspace) {
+		if held, err := gitUnpushedOf(ctx, workspace, harnessCopyFolder(repoId), self.settings); err == nil && !held.isNone() {
+			which.first = harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()).Path(repoId, "")
+			break
+		}
+	}
 	if which.repos = harnessGitFolders(ctx, self.harness.network, self.harness.clock.Now()); len(which.repos) == 0 && len(which.clones) == 0 {
 		which.folders = harnessEvsFolders(ctx, self.harness)
 	}
 	return which
+}
+
+// How long a call may be that a refusal repeats.
+const gitWhichCallLength = 200
+
+// The worktree that a call without a folder means: the only one of the run, clone or working copy of a repository of the
+// network, or of several the only one with changes that nobody else has. "" where that doesn't tell.
+func (self *GitTool) oneWorktree(ctx context.Context, workspace *harnessWorkspace) string {
+	worktrees := self.clones(workspace, nil)
+	for _, repoId := range harnessCopiesOf(workspace) {
+		worktrees = append(worktrees, harnessCopyFolder(repoId))
+	}
+	if len(worktrees) == 1 {
+		return worktrees[0]
+	}
+	changed := []string{}
+	for _, worktree := range worktrees {
+		if held, err := gitUnpushedOf(ctx, workspace, worktree, self.settings); err != nil || !held.isNone() {
+			changed = append(changed, worktree)
+		}
+	}
+	if len(changed) != 1 {
+		return ""
+	}
+	return changed[0]
+}
+
+// What the run tried to change in a repository of the network and couldn't (harness_open_facts.go), " Your change of a.md at
+// turn 3 wasn't made", "" for nothing: git finds no change there, and doesn't know why.
+func (self *HarnessCall) unmadeIn(ctx context.Context, repository *GitRepository) string {
+	if self == nil || self.agent == nil || self.agent.harness.network == nil {
+		return ""
+	}
+	remote, err := ParseGitRemoteUrl(repository.Remote())
+	if err != nil {
+		return ""
+	}
+	folder := harnessPlacesOf(ctx, self.agent.harness.network, self.agent.harness.clock.Now()).Path(remote.RepoId, "")
+	changes := self.agent.runMemory(self.run.runId).openIn(folder)
+	if len(changes) == 0 {
+		return ""
+	}
+	last := changes[len(changes)-1]
+	name := strings.TrimPrefix(last.file, folder+"/")
+	if len(changes) == 1 && self.run.plainName(name) {
+		return fmt.Sprintf(" Your change of %s at turn %d wasn't made", name, last.turn)
+	}
+	return fmt.Sprintf(" %s that you tried there %s made, the last at turn %d", harnessCounted(len(changes), "change", "changes"),
+		map[bool]string{true: "wasn't", false: "weren't"}[len(changes) == 1], last.turn)
 }
 
 // The folders at the workspace's root that hold a clone, of any repository where isOne is nil.
