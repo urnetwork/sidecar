@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io/fs"
 	"maps"
@@ -424,6 +425,54 @@ func TestAnAgentsWalletIsWholeInItsFileWithoutAKeyStore(t *testing.T) {
 		if err != nil || !stored || !sameKey.Equal(key) || again.WalletAddress != wallet.WalletAddress {
 			t.Errorf("%s: the next run goes on with another wallet: %t, %v", c.name, stored, err)
 		}
+	}
+}
+
+// A wallet whose key an earlier `ur` put into its own key file, with the item's name alone in wallet.json, still opens
+// and is left as it is, on a desktop too.
+func TestAnAgentsWalletWithItsKeyInTheKeyFileStillOpens(t *testing.T) {
+	for _, away := range []bool{true, false} {
+		state := newTestLinuxState(t)
+		state.bus.away = true
+		_, key, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := urAgentAddress(key)
+		if status := state.keyStore().PutSecret(urAgentWalletItemPrefix+address, key); status != sidecar.SidecarKeyStoreOk {
+			t.Fatal(status)
+		}
+		files := urAgentFiles(state.directory)
+		content := `{"blockchain":"solana","wallet_address":"` + address + `","key_store_item":"` + urAgentWalletItemPrefix + address + `"}`
+		if err := files.write(urAgentWalletName, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		before := state.files(t)
+		state.bus.away = away
+		wallet, opened, stored, err := urAgentWalletKey(files, state.keyStore())
+		if err != nil || !stored || !opened.Equal(key) || wallet.WalletAddress != address {
+			t.Errorf("no desktop %t: the wallet does not open: stored %t, %v", away, stored, err)
+		}
+		if after := state.files(t); !maps.Equal(after, before) {
+			t.Errorf("no desktop %t: the wallet's files changed", away)
+		}
+	}
+}
+
+// A closed keyring refuses an agent's wallet, and no file stands in for it.
+func TestAClosedKeyringPutsNoAgentsWalletInAFile(t *testing.T) {
+	state := newTestLinuxState(t)
+	state.bus.locked = true
+	files := urAgentFiles(state.directory)
+	if err := files.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	before := state.files(t)
+	if wallet, _, _, err := urAgentWalletKey(files, state.keyStore()); err == nil || wallet != nil {
+		t.Errorf("a closed keyring took the wallet %+v, %v", wallet, err)
+	}
+	if after := state.files(t); !maps.Equal(after, before) {
+		t.Errorf("a closed keyring left %d files, not %d", len(after), len(before))
 	}
 }
 
