@@ -304,8 +304,8 @@ func (self *ComputePolicyGate) Ticket() []byte {
 
 // Starts the fetcher's schedule, once: for remote work, for work that needs a current policy and no ticket, a person's
 // plan (§30.7), which a newer policy turns off (§30.4), for somebody who turned to support, whose address and readers
-// the policy names (support_component.go), and for a request to approve whose disclosure no policy held here has
-// (approval_compute_disclosure.go).
+// the policy names (support_component.go), for a request to approve whose disclosure no policy held here has
+// (approval_compute_disclosure.go), and for a person who looks at the services they can connect (oauth_daemon.go).
 func (self *ComputePolicyGate) Want() {
 	self.wantedOnce.Do(func() {
 		close(self.wanted)
