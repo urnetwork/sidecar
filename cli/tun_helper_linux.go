@@ -62,7 +62,7 @@ type urTunHelperSystem struct {
 	mayBind func(index int) bool
 }
 
-var _ urTunSystem = (*urTunHelperSystem)(nil)
+var _ urTunExitsWatchSystem = (*urTunHelperSystem)(nil)
 var _ urTunPastEndSystem = (*urTunHelperSystem)(nil)
 
 func newUrTunHelperSystem(settings *urTunSettings, log sidecar.Logger) urTunSystem {

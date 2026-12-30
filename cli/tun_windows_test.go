@@ -53,6 +53,10 @@ type testWindowsIpHelper struct {
 	// what AddHostRoute and DeleteHostRoute answer for an address, nil for success
 	hostAddErrs    map[netip.Addr]error
 	hostDeleteErrs map[netip.Addr]error
+	// the routes through an adapter that AddRoute put on, which Routes lists beside the table
+	added []urTunWindowsRoute
+	// what Routes answers beside the routes, nil where they read
+	unreadable error
 }
 
 var _ urTunWindowsIpHelper = (*testWindowsIpHelper)(nil)
@@ -79,6 +83,9 @@ func (self *testWindowsIpHelper) AddRoute(luid uint64, prefix netip.Prefix, metr
 	if prefixErr := self.addErrs[prefix]; prefixErr != nil {
 		err = prefixErr
 	}
+	if err == nil {
+		self.added = append(self.added, urTunWindowsRoute{dst: prefix, luid: luid, protocol: windows.MIB_IPPROTO_NETMGMT})
+	}
 	self.stateLock.Unlock()
 	if err != nil {
 		return err
@@ -90,6 +97,9 @@ func (self *testWindowsIpHelper) AddRoute(luid uint64, prefix netip.Prefix, metr
 func (self *testWindowsIpHelper) DeleteRoute(luid uint64, prefix netip.Prefix) error {
 	self.stateLock.Lock()
 	err := self.deleteErrs[prefix]
+	if err == nil {
+		self.added = slices.DeleteFunc(self.added, func(held urTunWindowsRoute) bool { return held.dst == prefix && held.luid == luid })
+	}
 	self.stateLock.Unlock()
 	if err != nil {
 		return err
@@ -154,7 +164,7 @@ func (self *testWindowsIpHelper) replaceRoutes(match func(held urTunWindowsRoute
 func (self *testWindowsIpHelper) Routes() ([]urTunWindowsRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Clone(self.table), nil
+	return slices.Concat(self.table, self.added), self.unreadable
 }
 
 func (self *testWindowsIpHelper) Adapters() ([]urTunWindowsAdapter, error) {
@@ -470,6 +480,50 @@ func TestTunWindowsExitsHoldWhatTheHostRefuses(t *testing.T) {
 	if 0 < len(world.bindings) || 0 < len(world.ipHelper.take()) {
 		t.Fatal("something went on")
 	}
+}
+
+// The root cause of traffic beside the tun each time a computer changes its network: between the two it has no default
+// route, the halves came off for that, and the next network carried the host's traffic until a sync. They stay on, the
+// sockets stay bound as they are, and follow to the next network's interface. A table that doesn't read takes nothing off
+// either, and a half that another program took off goes on again.
+func TestTunWindowsExitsHoldBetweenTwoNetworks(t *testing.T) {
+	world := newTestWindowsWorld(t)
+	iface := world.open(t)
+	set := func(when string, calls ...string) {
+		t.Helper()
+		if on, err := iface.SetExits(true); !on || err != nil {
+			t.Fatalf("%s: %v, %v", when, on, err)
+		}
+		if got := world.ipHelper.take(); !slices.Equal(got, calls) || !testWindowsHalvesHeld(t, iface) {
+			t.Fatalf("%s: %v", when, got)
+		}
+	}
+	set("on the first network", testWindowsHalvesCalls("add")...)
+	<-world.bindings
+	<-world.kicks
+	world.ipHelper.replaceRoutes(func(urTunWindowsRoute) bool { return true })
+	set("with no network")
+	if 0 < len(world.bindings)+len(world.kicks) {
+		t.Fatal("the sockets were bound anew with no network")
+	}
+	// Wi-Fi alone, whose route for IPv4 was the worse one
+	world.ipHelper.replaceRoutes(func(urTunWindowsRoute) bool { return false },
+		urTunWindowsRoute{dst: netip.MustParsePrefix("0.0.0.0/0"), luid: 0x20, index: 20}, urTunWindowsRoute{dst: netip.MustParsePrefix("::/0"), luid: 0x20, index: 21})
+	set("on the next network")
+	if binding := <-world.bindings; binding != [2]uint32{20, 21} {
+		t.Fatalf("bound to %v", binding)
+	}
+	<-world.kicks
+	world.ipHelper.unreadable = windows.ERROR_NOT_ENOUGH_MEMORY
+	if on, err := iface.SetExits(true); !on || err == nil || !testWindowsHalvesHeld(t, iface) {
+		t.Fatalf("with a table that doesn't read: %v, %v", on, err)
+	}
+	world.ipHelper.unreadable = nil
+	lost := urTunExitsHalves()[1]
+	world.ipHelper.stateLock.Lock()
+	world.ipHelper.added = slices.DeleteFunc(world.ipHelper.added, func(held urTunWindowsRoute) bool { return held.dst == lost })
+	world.ipHelper.stateLock.Unlock()
+	set("after a half was taken off", "add route "+lost.String())
 }
 
 // IPv6's halves under exits (QD-881). Where the host has an IPv6 default route, a refusal of an IPv6 half holds the

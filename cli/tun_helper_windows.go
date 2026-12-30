@@ -33,7 +33,7 @@ var (
 	errUrTunHelperOff     = errors.New("Windows' list of services has ur's tunnel helper turned off")
 )
 
-var _ urTunSystem = (*urTunHelperSystem)(nil)
+var _ urTunExitsWatchSystem = (*urTunHelperSystem)(nil)
 var _ urTunPastEndSystem = (*urTunHelperSystem)(nil)
 
 // Windows' half of ur tun, whichever way its tunnel opens. All that only reads is urTunWindowsSystem's own.

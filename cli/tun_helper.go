@@ -8,6 +8,8 @@
 //	         said, and never ends the tunnel
 //	sockets  the daemon's own go round the tunnel while it carries default traffic, bound to the default route's
 //	         interface, which takes no right: bound before it is asked for, let go once it is off
+//	hold     once default traffic is on the tunnel it stays there until it is asked off: between two networks the host has
+//	         no default route, and the next one finds the host's traffic held
 //	lost     a helper that ends takes the tunnel with it: the device closes, and the daemon brings the tunnel back
 //	         (bridge_wire.go's returnLostTun)
 
@@ -284,22 +286,29 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		if !exits {
 			return off(nil)
 		}
-		index4, index6, err := self.host.defaultInterfaces(self.name)
-		if err != nil {
-			return off(fmt.Errorf("the routes did not read (%v)", err))
+		index4, index6, readErr := self.host.defaultInterfaces(self.name)
+		if readErr != nil {
+			index4, readErr = 0, fmt.Errorf("the routes did not read (%v)", readErr)
 		}
-		if index4 == 0 {
+		rebound := false
+		if index4 != 0 {
+			if index6 == 0 {
+				index6 = index4
+			}
+			if self.host.hold != nil {
+				if err := self.host.hold(index4); err != nil {
+					return off(err)
+				}
+			}
+			rebound = self.bind(index4, index6)
+		} else if !wasOn {
+			if readErr != nil {
+				return off(readErr)
+			}
 			return off(errUrTunExitsNoDefault)
 		}
-		if index6 == 0 {
-			index6 = index4
-		}
-		if self.host.hold != nil {
-			if err := self.host.hold(index4); err != nil {
-				return off(err)
-			}
-		}
-		rebound := self.bind(index4, index6)
+		// with no way out of the host now, what is on stays, and the sockets stay bound as they are: taken off, the next
+		// network would carry the host's traffic beside the tunnel until the next sync
 		self.wanted.DefaultTraffic = true
 		done, err := self.askWithLock()
 		if done == nil {
@@ -308,7 +317,7 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		switch done.DefaultTraffic {
 		case tunhelper.DefaultOn:
 			// what else was refused, SetCarved asks for again and answers
-			return rebound || !wasOn, true, nil
+			return rebound || !wasOn, true, readErr
 		case tunhelper.DefaultNoDefaultRoute:
 			return off(errUrTunExitsNoDefault)
 		case tunhelper.DefaultHalfInUse:

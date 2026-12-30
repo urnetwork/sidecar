@@ -26,7 +26,7 @@ func urTunHelperSocketPath(uid int) string {
 	return fmt.Sprintf("/var/run/%s.%d.sock", urTunHelperLabel, uid)
 }
 
-var _ urTunSystem = (*urTunHelperSystem)(nil)
+var _ urTunExitsWatchSystem = (*urTunHelperSystem)(nil)
 var _ urTunPastEndSystem = (*urTunHelperSystem)(nil)
 
 // macOS' half of ur tun, whichever way its tunnel opens. All that only reads is urTunDarwinSystem's own.

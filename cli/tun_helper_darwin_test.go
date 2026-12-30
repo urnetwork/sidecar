@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/connect"
@@ -142,6 +143,39 @@ func TestTunHelperBindsBeforeDefaultTraffic(t *testing.T) {
 	if bound != 0 || <-world.bindings != [2]uint32{0, 0} {
 		t.Fatal("the binding went before default traffic did")
 	}
+}
+
+// Between two networks the Mac has no default route. Default traffic stays asked for and the sockets stay bound, so that the
+// next network finds the Mac's traffic held, and the sockets follow to its interface.
+func TestTunHelperHoldsBetweenTwoNetworks(t *testing.T) {
+	world, helper, iface := openTestTunHelper(t)
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			return &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}
+		}
+		return &tunhelper.Done{Names: true}
+	}
+	sync := func(when string) {
+		t.Helper()
+		if on, err := iface.SetExits(true); !on || err != nil || !helper.last(t).DefaultTraffic {
+			t.Fatalf("%s: %v, %v, asked for %+v", when, on, err, helper.last(t))
+		}
+	}
+	sync("on the first network")
+	<-world.bindings
+	<-world.kicks
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return true })
+	sync("with no network")
+	if 0 < len(world.bindings)+len(world.kicks) {
+		t.Fatal("the sockets were bound anew with no network")
+	}
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return false },
+		urTunDarwinRoute{dst: netip.MustParsePrefix("0.0.0.0/0"), index: 5, gateway: netip.MustParseAddr("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY})
+	sync("on the next network")
+	if binding := <-world.bindings; binding != [2]uint32{5, 5} {
+		t.Fatalf("bound to %v", binding)
+	}
+	<-world.kicks
 }
 
 // Where the helper holds default traffic, ur tun says why and the sockets are free again.

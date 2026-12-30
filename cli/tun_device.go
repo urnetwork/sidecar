@@ -192,6 +192,8 @@ type urTunSettings struct {
 	SyncDelay time.Duration
 	// How long after a sync that failed the tun syncs again: 5 s.
 	SyncRetryInterval time.Duration
+	// How many syncs in a row wait for no more changes, since something that keeps default traffic on the tun was gone: 16.
+	SyncAtOnceCount int
 	// How long after a build of a network's bridge that failed as its follower stood the next one comes: 5 s, each wait
 	// twice the one before, up to 5 min.
 	FollowRetryInterval    time.Duration
@@ -262,6 +264,7 @@ func defaultUrTunSettings() *urTunSettings {
 		SendTimeout:             5 * time.Second,
 		SyncDelay:               100 * time.Millisecond,
 		SyncRetryInterval:       5 * time.Second,
+		SyncAtOnceCount:         16,
 		FollowRetryInterval:     5 * time.Second,
 		FollowRetryMaxInterval:  5 * time.Minute,
 		LocalPollInterval:       30 * time.Second,
@@ -357,6 +360,15 @@ type urTunSystem interface {
 	LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error)
 	// Calls changed on each change of addresses or routes the platform reports, until ctx ends. changed never blocks.
 	WatchLocal(ctx context.Context, changed func()) error
+}
+
+// A platform that tells at once when anybody takes off what keeps the host's default traffic on the tun, a route or a rule,
+// so that it goes on again before much leaves beside the tun. It may tell of others' too, or of the tun's own change: the
+// sync that follows then finds nothing to do.
+type urTunExitsWatchSystem interface {
+	urTunSystem
+	// Calls lost as soon as such a one goes, and whenever one may have gone unheard, until ctx ends. lost never blocks.
+	WatchExits(ctx context.Context, lost func()) error
 }
 
 // A platform whose resolver keeps the zones outside the tun's device, so that they outlive a tun whose daemon was killed
@@ -522,6 +534,8 @@ type urTun struct {
 	// wakes sync, and the local read; one pending wake each
 	syncWake  chan struct{}
 	localWake chan struct{}
+	// wakes a sync that waits for no more changes
+	lostWake chan struct{}
 	// removes the bridge's change callback, and the destination's
 	removeChange            func()
 	removeDestinationChange func()
@@ -637,6 +651,7 @@ func startUrTun(ctx context.Context, args *urTunArgs) (*urTun, error) {
 		localDone:  make(chan struct{}),
 		syncWake:   make(chan struct{}, 1),
 		localWake:  make(chan struct{}, 1),
+		lostWake:   make(chan struct{}, 1),
 		writeBufs:  make([][]byte, 1),
 		// before the read loop hands the bridge a packet
 		ipv6RejectedBase: args.Bridge.Status().Ipv6RejectedCount,
@@ -722,6 +737,31 @@ func (self *urTun) wantSync() {
 	select {
 	case self.syncWake <- struct{}{}:
 	default:
+	}
+}
+
+// Wakes a sync at once, as wantSync does: something that keeps default traffic on the tun may be gone.
+func (self *urTun) exitsLost() {
+	select {
+	case self.lostWake <- struct{}{}:
+	default:
+	}
+}
+
+// Watches for that until the tun ends, on a platform that tells.
+func (self *urTun) watchExits() {
+	system, ok := self.system.(urTunExitsWatchSystem)
+	if !ok {
+		return
+	}
+	for self.ctx.Err() == nil {
+		if err := system.WatchExits(self.ctx, self.exitsLost); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[tun]%s no watch of what keeps default traffic on the tun, tried again: %v", self.networkId, err)
+		}
+		select {
+		case <-self.ctx.Done():
+		case <-time.After(self.settings.SyncRetryInterval):
+		}
 	}
 }
 
@@ -990,21 +1030,47 @@ func (self *urTun) writeDevice(packet []byte) error {
 }
 
 // Syncs on each wake, after SyncDelay's coalescing, and again SyncRetryInterval after one that failed, until the tun
-// ends.
+// ends. Where something that keeps default traffic on the tun is gone it syncs at once, SyncAtOnceCount times in a row at
+// most: another program that takes off whatever goes on would have it sync without an end, and is met at SyncDelay's pace
+// from there.
 func (self *urTun) runSync() {
 	defer close(self.syncDone)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		self.watchExits()
+	}()
+	defer func() {
+		<-watchDone
+	}()
+	atOnceCount, atOnceTime := 0, time.Time{}
 	var retry <-chan time.Time
 	for {
+		delay := self.settings.SyncDelay
 		select {
 		case <-self.ctx.Done():
 			return
+		case <-self.lostWake:
+			if self.settings.SyncRetryInterval < time.Since(atOnceTime) {
+				atOnceCount = 0
+			}
+			if atOnceCount += 1; atOnceCount <= self.settings.SyncAtOnceCount {
+				atOnceTime, delay = time.Now(), 0
+			}
 		case <-self.syncWake:
 		case <-retry:
 		}
-		select {
-		case <-self.ctx.Done():
-			return
-		case <-time.After(self.settings.SyncDelay):
+		if 0 < delay {
+			lostWake := self.lostWake
+			if self.settings.SyncAtOnceCount < atOnceCount {
+				lostWake = nil
+			}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-lostWake:
+			case <-time.After(delay):
+			}
 		}
 		// the delay's changes are in this sync
 		select {

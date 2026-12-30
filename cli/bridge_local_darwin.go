@@ -11,12 +11,13 @@
 //	            /etc/resolver but the tun's own
 //
 // The watch is a routing socket, each address, route or link message a change; a resolver file that changes with no
-// route or address is the tun's LocalPollInterval's to see.
+// route or address is the tun's LocalPollInterval's to see. A second one hears of routes that go away (WatchExits).
 
 package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
@@ -83,6 +84,29 @@ func (self *urTunDarwinSystem) LocalAddresses(name string, exclude []netip.Addr)
 // Calls changed on each address, route or link message of the routing socket until ctx ends, and once as soon as it
 // watches, for whatever changed before. A receive queue that overflowed lost changes, so it counts as one.
 func (self *urTunDarwinSystem) WatchLocal(ctx context.Context, changed func()) error {
+	return urTunDarwinNotices(ctx, urTunDarwinLocalChange, changed)
+}
+
+// Calls lost as soon as a route goes that anybody may have taken off the utun, until ctx ends (urTunExitsWatchSystem). The
+// message needn't name the interface, so one of another's counts too.
+func (self *urTunDarwinSystem) WatchExits(ctx context.Context, lost func()) error {
+	return urTunDarwinNotices(ctx, urTunDarwinRouteGone, lost)
+}
+
+// Whether a routing message says that a route went, but a cached one or a neighbor's, which come and go all the time.
+func urTunDarwinRouteGone(message []byte) bool {
+	// rt_msghdr: its length, version and type, the interface, and at 8 the route's flags
+	const typeOffset, flagsOffset = 3, 8
+	if len(message) < flagsOffset+4 {
+		return true
+	}
+	return message[typeOffset] == unix.RTM_DELETE &&
+		binary.NativeEndian.Uint32(message[flagsOffset:])&urTunDarwinCachedRouteFlags == 0
+}
+
+// Calls changed on each message of the routing socket that matters until ctx ends, and once as soon as it listens and after
+// a receive queue that overflowed, for what went unheard.
+func urTunDarwinNotices(ctx context.Context, matters func(message []byte) bool, changed func()) error {
 	fd, err := urTunDarwinSocket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
 	if err != nil {
 		return err
@@ -110,7 +134,7 @@ func (self *urTunDarwinSystem) WatchLocal(ctx context.Context, changed func()) e
 			changed()
 		case err != nil:
 			return err
-		case urTunDarwinLocalChange(message[:n]):
+		case matters(message[:n]):
 			changed()
 		}
 	}

@@ -81,6 +81,36 @@ func TestTunHelperLinuxBindsBeforeDefaultTraffic(t *testing.T) {
 	}
 }
 
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, and the daemon asked for default traffic to go off, so that the next network carried it until a sync. It stays
+// asked for, the sockets stay bound, and they follow to the next network's interface.
+func TestTunHelperLinuxHoldsBetweenTwoNetworks(t *testing.T) {
+	var netlink *testTunNetlink
+	iface, helper, bound := openTestTunHelperLinux(t, func(system *urTunHelperSystem) { netlink = system.netlink.(*testTunNetlink) })
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			return &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}
+		}
+		return &tunhelper.Done{Names: true}
+	}
+	sync := func(when string, want ...[2]uint32) {
+		t.Helper()
+		if on, err := iface.SetExits(true); !on || err != nil || !helper.last(t).DefaultTraffic || !slices.Equal(*bound, want) {
+			t.Fatalf("%s: %v, %v, asked for %+v, bound %v", when, on, err, helper.last(t), *bound)
+		}
+	}
+	sync("on the first network", [2]uint32{2, 2})
+	defaultRoute := testTunLinuxIpv6DefaultRoute()
+	defaultRoute.family, defaultRoute.dst, defaultRoute.oifs = unix.AF_INET, netip.MustParsePrefix("0.0.0.0/0"), []int{2}
+	netlink.replaceRoutes(func(route urTunLinuxRoute) bool { return route.dst.Bits() == 0 })
+	sync("with no network", [2]uint32{2, 2})
+	netlink.replaceRoutes(func(urTunLinuxRoute) bool { return false }, defaultRoute)
+	sync("on the same network again", [2]uint32{2, 2})
+	if on, err := iface.SetExits(false); on || err != nil || helper.last(t).DefaultTraffic {
+		t.Fatalf("off: %v, %v", on, err)
+	}
+}
+
 // What holds default traffic says so, and nothing is asked of the helper but to leave it off.
 func TestTunHelperLinuxHoldsDefaultTraffic(t *testing.T) {
 	for name, c := range map[string]struct {

@@ -959,7 +959,8 @@ func (self *urTunWindowsInterface) SetResolver(resolver netip.Addr, zones []stri
 // the carved addresses SetCarved last gave, of both families, by the default routes as they are now, so one that moved
 // takes them with it, then puts IPv4's halves on the adapter and IPv6's after them (QD-881), and has connect's
 // transports dial again where the binding is new or moved or a half went on, so no socket made before it stays in the
-// tun's way. It refuses, and leaves nothing on, where no default route leaves by another interface, another program's
+// tun's way. Once on they stay on while the host has no default route, as between two networks. It refuses, and leaves
+// nothing on, where they are not on yet and no default route leaves by another interface, where another program's
 // route holds a half of either family, or the host has an IPv6 default route and IPv6's halves will not go on; where it
 // has none, IPv4's halves stand alone, and no IPv6 address takes a host route. A host route that will not go on
 // refuses nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides
@@ -976,16 +977,26 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 			return false, 0 < len(self.exitsHalves), err
 		}
 		table, err := self.system.ipHelper.Routes()
-		if err != nil {
-			return false, false, errors.Join(fmt.Errorf("the routes did not read (%v)", err), self.clearExitsWithLock())
+		var adapters []urTunWindowsAdapter
+		if err == nil {
+			adapters, err = self.system.ipHelper.Adapters()
 		}
-		adapters, err := self.system.ipHelper.Adapters()
 		if err != nil {
-			return false, false, errors.Join(fmt.Errorf("the routes did not read (%v)", err), self.clearExitsWithLock())
+			err = fmt.Errorf("the routes did not read (%v)", err)
+			if self.ridesWithLock() {
+				// what is on stays, for the next sync
+				return false, true, err
+			}
+			return false, false, errors.Join(err, self.clearExitsWithLock())
 		}
+		self.restoreHalvesWithLock(table)
 		_, index4 := urTunWindowsDefaultRoute(table, adapters, self.luid, true)
 		_, index6 := urTunWindowsDefaultRoute(table, adapters, self.luid, false)
 		if index4 == 0 {
+			if self.ridesWithLock() {
+				// between two networks: what is on stays, so that the next one finds the host's traffic held
+				return false, true, nil
+			}
 			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
 		}
 		for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
@@ -1043,6 +1054,22 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 		self.system.networkChanged()
 	}
 	return defaultRoute, err
+}
+
+// Whether the host's IPv4 default traffic rides the adapter: each of IPv4's halves is on.
+func (self *urTunWindowsInterface) ridesWithLock() bool {
+	return !slices.ContainsFunc(urTunExitsHalves(), func(half netip.Prefix) bool { return !slices.Contains(self.exitsHalves, half) })
+}
+
+// Puts each half on again that table no longer has, since another program took it off. One that will not go on is off.
+func (self *urTunWindowsInterface) restoreHalvesWithLock(table []urTunWindowsRoute) {
+	self.exitsHalves = slices.DeleteFunc(self.exitsHalves, func(half netip.Prefix) bool {
+		if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool { return held.dst == half && held.luid == self.luid }) {
+			return false
+		}
+		err := self.system.ipHelper.AddRoute(self.luid, half, self.system.settings.RouteMetric)
+		return err != nil && !errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS)
+	})
 }
 
 // Sets the addresses the bridge carves (§17.4), of both families (QD-869, QD-971): while a half of a family is on, that

@@ -39,10 +39,14 @@
 //	           on a host with no IPv6 default route, which each SetCarved reads again; they go on and come off with
 //	           IPv6's half as IPv4's do with IPv4's
 //
-// Only what this interface added is removed: routes and rules by ur's protocol, routes by the device or as throws too,
-// addresses by the device. Close takes the exits and their throws off, removes the routes and addresses, reverts the
-// resolver and closes the device, which the kernel deletes with whatever was left on it but the throws, which name no
-// device.
+//	hold       the rules say that they are the kernel's (urTunRuleProtocol), which systemd-networkd leaves on where it
+//	           takes every other program's off, and a removal by anybody else is heard at once (WatchExits,
+//	           bridge_local_linux.go): the host's traffic never leaves beside a tun that is said to carry it
+//
+// Only what this interface added is removed: routes by ur's protocol, by the device or as throws too, rules by their
+// places and what they say, addresses by the device. Close takes the exits and their throws off, removes the routes and
+// addresses, reverts the resolver and closes the device, which the kernel deletes with whatever was left on it but the
+// throws, which name no device.
 
 package cli
 
@@ -77,6 +81,12 @@ func init() {
 // rtnetlink's protocol byte on the tun's routes: an otherwise unused value, 'u', so ur's routes read as such and a
 // delete matches only them.
 const urTunRouteProtocol = 0x75
+
+// The protocol byte on the exits' rules: the kernel's own. systemd-networkd removes, each time it sets an interface up, as
+// it does when it starts, every rule that isn't in its files, "except for rules with protocol kernel" (networkd.conf,
+// ManageForeignRoutingPolicyRules). With another byte here the host's traffic would leave beside the tun until the next
+// sync. The kernel gives the byte no meaning.
+const urTunRuleProtocol = unix.RTPROT_KERNEL
 
 // rtattr's and nlmsghdr's alignment (RTA_ALIGNTO, NLMSG_ALIGNTO).
 const urNetlinkAlignment = 4
@@ -553,10 +563,10 @@ func urTunLinuxParseRule(data []byte) urTunLinuxRule {
 	return rule
 }
 
-// The rule message of one of the exits' two rules of family, AF_INET or AF_INET6, at priority and of ur's protocol, so
-// a delete matches only ur's (wg-quick's rules): with suppress, `lookup main suppress_prefixlength 0`, which keeps every
-// route of the main table but its default ahead of the tun; without, `not fwmark <mark> lookup <table>`, which sends
-// everything but the daemon's own marked sockets to the exits table, whose default route is the tun.
+// The rule message of one of the exits' two rules of family, AF_INET or AF_INET6, at priority, whole, so that a delete
+// matches no other (wg-quick's rules): with suppress, `lookup main suppress_prefixlength 0`, which keeps every route of
+// the main table but its default ahead of the tun; without, `not fwmark <mark> lookup <table>`, which sends everything but
+// the daemon's own marked sockets to the exits table, whose default route is the tun.
 func urTunLinuxRuleBody(family uint8, priority uint32, suppress bool, table uint32, mark uint32) []byte {
 	body := make([]byte, urTunLinuxRuleHeaderByteCount)
 	body[0] = family
@@ -579,7 +589,7 @@ func urTunLinuxRuleBody(family uint8, priority uint32, suppress bool, table uint
 		body = append(body, urNetlinkAttribute(unix.FRA_FWMARK, urNetlinkUint32(mark))...)
 		body = append(body, urNetlinkAttribute(unix.FRA_FWMASK, urNetlinkUint32(math.MaxUint32))...)
 	}
-	body = append(body, urNetlinkAttribute(unix.FRA_PROTOCOL, []byte{urTunRouteProtocol})...)
+	body = append(body, urNetlinkAttribute(unix.FRA_PROTOCOL, []byte{urTunRuleProtocol})...)
 	return body
 }
 
@@ -1037,9 +1047,19 @@ func (self *urTunLinuxInterface) SetExits(exits bool) (bool, error) {
 	return defaultRoute, err
 }
 
-// Takes what the exits put on for off where the host no longer has it, so that this sync puts it on again. When it starts,
-// systemd-networkd removes every policy rule that isn't its own, and the host's traffic then leaves beside the tun while
-// ur tun says that it rides it. Rules or routes that do not read leave everything as it is, for the next sync.
+// Whether a rule is one of the exits' two, of either family, which no other program has: by its place and what it says.
+func (self *urTunLinuxSystem) exitsRule(rule urTunLinuxRule) bool {
+	settings := self.settings
+	if rule.protocol != urTunRuleProtocol {
+		return false
+	}
+	return rule.priority == settings.ExitsRulePriority && rule.table == unix.RT_TABLE_MAIN && rule.suppressPrefixLength == 0 ||
+		rule.priority == settings.ExitsRulePriority+1 && rule.table == settings.ExitsTable && rule.markSet && rule.mark == settings.ExitsMark
+}
+
+// Takes what the exits put on for off where the host no longer has it, so that this sync puts it on again: an administrator
+// or another program may take off what is ur's, and systemd-networkd takes the throws when it starts. Rules or routes that
+// do not read leave everything as it is, for the next sync.
 func (self *urTunLinuxInterface) forgetLostExitsWithLock() {
 	if !self.exitsMark {
 		// nothing went on
@@ -1056,14 +1076,7 @@ func (self *urTunLinuxInterface) forgetLostExitsWithLock() {
 	}
 	hasRule := func(family uint8, suppress bool) bool {
 		return slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool {
-			if rule.family != family || rule.protocol != urTunRouteProtocol {
-				return false
-			}
-			if suppress {
-				return rule.priority == settings.ExitsRulePriority && rule.table == unix.RT_TABLE_MAIN && rule.suppressPrefixLength == 0
-			}
-			return rule.priority == settings.ExitsRulePriority+1 && rule.table == settings.ExitsTable && rule.markSet &&
-				rule.mark == settings.ExitsMark
+			return rule.family == family && self.system.exitsRule(rule) && suppress == (rule.table == unix.RT_TABLE_MAIN)
 		})
 	}
 	hasRoute := func(family uint8) bool {
@@ -1251,8 +1264,8 @@ func (self *urTunLinuxInterface) requestExitsRouteWithLock(family int, on bool) 
 
 // Puts one of the exits' two rules of family, AF_INET or AF_INET6, on or takes it off (urTunLinuxRuleBody): with
 // suppress the rule that keeps the main table's routes ahead, at ExitsRulePriority, and without it the rule that sends
-// unmarked traffic to the exits table, at the priority after. A rule already there at the same priority, ur's protocol
-// on it, is this daemon's from an end it did not see, and counts as on; one already gone counts as off.
+// unmarked traffic to the exits table, at the priority after. The very same rule already there is this daemon's from an
+// end it did not see, and counts as on; one already gone counts as off.
 func (self *urTunLinuxInterface) requestExitsRuleWithLock(family int, suppress bool, on bool) error {
 	settings := self.system.settings
 	priority := settings.ExitsRulePriority
@@ -1422,7 +1435,7 @@ func (self *urTunLinuxSystem) exitsRefusal(index int) (*urTunLinuxExitsHost, err
 		if rule.family != unix.AF_INET && rule.family != unix.AF_INET6 {
 			continue
 		}
-		if rule.protocol != urTunRouteProtocol && ((rule.markSet && rule.mark == settings.ExitsMark) || rule.table == settings.ExitsTable) {
+		if !self.exitsRule(rule) && ((rule.markSet && rule.mark == settings.ExitsMark) || rule.table == settings.ExitsTable) {
 			return nil, fmt.Errorf("%w, mark %#x and table %d", errUrTunExitsMarkInUse, settings.ExitsMark, settings.ExitsTable)
 		}
 	}

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -794,6 +795,68 @@ func TestTunCarriesTheDefaultRouteUnderExits(t *testing.T) {
 	if system.iface.exits || system.iface.exitsSets[len(system.iface.exitsSets)-1] {
 		t.Fatalf("the default route stayed: %v", system.iface.exitsSets)
 	}
+}
+
+// A platform that tells when what keeps default traffic on the tun is gone, at the test's word.
+type testTunWatchingSystem struct {
+	urTunSystem
+	lost func()
+}
+
+func (self *testTunWatchingSystem) WatchExits(ctx context.Context, lost func()) error {
+	self.lost = lost
+	<-ctx.Done()
+	return nil
+}
+
+// The root cause of default traffic beside the tun for as long as nothing else changed: a rule that another program took
+// off woke no sync, since only a change of the host's addresses did. It is a sync now, with no wait, SyncAtOnceCount times
+// in a row, so that a program that takes off whatever goes on is met at SyncDelay's pace.
+func TestTunSyncsAtOnceWhereTheExitsAreLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fakes := newTestTunSystem()
+		system := &testTunWatchingSystem{urTunSystem: fakes}
+		settings := defaultUrTunSettings()
+		tunBridge := newTestTunBridge()
+		tunBridge.status.EgressMode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS
+		tun, err := startUrTun(context.Background(), &urTunArgs{
+			Name: "ur-test", NetworkId: sidecar.NewId(), System: system, Bridge: tunBridge, Links: &testTunLinks{}, Settings: settings,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tun.close()
+		syncCount := func() int {
+			synctest.Wait()
+			fakes.iface.stateLock.Lock()
+			defer fakes.iface.stateLock.Unlock()
+			return len(fakes.iface.exitsSets)
+		}
+		time.Sleep(time.Second)
+		if count := syncCount(); count == 0 {
+			t.Fatal("no sync at the start")
+		}
+		for range 2 {
+			count := syncCount()
+			for i := range settings.SyncAtOnceCount {
+				system.lost()
+				if after := syncCount(); after != count+i+1 {
+					t.Fatalf("loss %d: %d syncs at once, not %d", i, after-count, i+1)
+				}
+			}
+			count += settings.SyncAtOnceCount
+			system.lost()
+			if after := syncCount(); after != count {
+				t.Fatalf("one loss more: %d syncs at once", after-count)
+			}
+			time.Sleep(settings.SyncDelay)
+			if after := syncCount(); after != count+1 {
+				t.Fatalf("one loss more: %d syncs after the delay", after-count)
+			}
+			// after a while with none it is at once again
+			time.Sleep(settings.SyncRetryInterval)
+		}
+	})
 }
 
 // A platform that will not put the default route on holds the exits: the status names why, the tun stays up with

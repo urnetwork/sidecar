@@ -21,6 +21,7 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -150,6 +151,8 @@ type testDarwinKernel struct {
 	// what AddHostRoute and DeleteHostRoute answer for an address, nil for success
 	hostAddErrs    map[netip.Addr]error
 	hostDeleteErrs map[netip.Addr]error
+	// what Routes answers beside the routes, nil where they read
+	unreadable error
 }
 
 var _ urTunDarwinKernel = (*testDarwinKernel)(nil)
@@ -329,7 +332,11 @@ func (self *testDarwinKernel) replaceRoutes(match func(held urTunDarwinRoute) bo
 func (self *testDarwinKernel) Routes() ([]urTunDarwinRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Clone(self.table), nil
+	table := slices.Clone(self.table)
+	for prefix := range self.leans {
+		table = append(table, urTunDarwinRoute{dst: prefix, index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
+	}
+	return table, self.unreadable
 }
 
 // Takes the calls so far.
@@ -564,6 +571,81 @@ func TestTunDarwinBoundSocketsKeepTheHostsRoute(t *testing.T) {
 		if way, err := world.kernel.way(address, 4); way != 4 {
 			t.Errorf("a socket bound to 4 reaches %s by %d, %v", text, way, err)
 		}
+	}
+}
+
+// The root cause of traffic beside the tun each time a Mac changes its network: between the two it has no default route,
+// the parts came off for that, and the next network carried the host's traffic until a sync. They stay on, the sockets
+// stay bound as they are, and follow to the next network's interface. A table that doesn't read takes nothing off either.
+func TestTunDarwinExitsHoldBetweenTwoNetworks(t *testing.T) {
+	world := newTestDarwinDualWorld(t)
+	iface := world.open(t)
+	requireInside := func(when string) {
+		t.Helper()
+		for _, text := range []string{"203.0.113.9", "2001:db8:9::9"} {
+			if way, err := world.kernel.way(netip.MustParseAddr(text), 0); way != 99 {
+				t.Errorf("%s, a program reaches %s by %d, %v", when, text, way, err)
+			}
+		}
+	}
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	<-world.bindings
+	<-world.kicks
+	world.kernel.take()
+	// an interface that goes down takes every route by it along
+	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return true })
+	requireInside("with no network")
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("with no network: %v, %v", on, err)
+	}
+	if calls := world.kernel.take(); 0 < len(calls)+len(world.bindings)+len(world.kicks) {
+		t.Fatalf("with no network: %v, %d bindings", calls, len(world.bindings))
+	}
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return false },
+		urTunDarwinRoute{dst: netip.MustParsePrefix("0.0.0.0/0"), index: 5, gateway: netip.MustParseAddr("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY},
+		urTunDarwinRoute{dst: netip.MustParsePrefix("::/0"), index: 5, gateway: netip.MustParseAddr("fe80::1"), flags: unix.RTF_UP | unix.RTF_GATEWAY})
+	requireInside("with the next network, before a sync")
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("on the next network: %v, %v", on, err)
+	}
+	if binding := <-world.bindings; binding != [2]uint32{5, 5} {
+		t.Fatalf("bound to %v", binding)
+	}
+	<-world.kicks
+	world.kernel.unreadable = unix.ENOBUFS
+	if on, err := iface.SetExits(true); !on || err == nil {
+		t.Fatalf("with a table that doesn't read: %v, %v", on, err)
+	}
+	world.kernel.unreadable = nil
+	if calls := world.kernel.take(); 0 < len(calls) {
+		t.Fatalf("nothing of ours was gone: %v", calls)
+	}
+	requireInside("after it")
+}
+
+// A part that another program took off goes on again, and nothing else.
+func TestTunDarwinExitsPutBackWhatIsTakenOff(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	iface := world.open(t)
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	<-world.bindings
+	<-world.kicks
+	world.kernel.take()
+	lost := urTunDarwinExitsParts()[3]
+	func() {
+		world.kernel.stateLock.Lock()
+		defer world.kernel.stateLock.Unlock()
+		delete(world.kernel.leans, lost)
+	}()
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add route " + lost.String()}) || 0 < len(world.bindings)+len(world.kicks) {
+		t.Fatalf("%v, %d bindings, %d kicks", calls, len(world.bindings), len(world.kicks))
 	}
 }
 
@@ -1725,6 +1807,16 @@ func TestTunDarwinWatchesTheRoutingSocket(t *testing.T) {
 	}
 	if !urTunDarwinLocalChange([]byte{0, 0, 0, unix.RTM_NEWADDR}) || urTunDarwinLocalChange([]byte{0, 0, 0, unix.RTM_MISS}) {
 		t.Fatal("the change filter")
+	}
+	routeMessage := func(messageType byte, flags uint32) []byte {
+		message := make([]byte, unix.SizeofRtMsghdr)
+		message[3] = messageType
+		binary.NativeEndian.PutUint32(message[8:12], flags)
+		return message
+	}
+	if !urTunDarwinRouteGone(routeMessage(unix.RTM_DELETE, unix.RTF_STATIC)) || urTunDarwinRouteGone(routeMessage(unix.RTM_ADD, unix.RTF_STATIC)) ||
+		urTunDarwinRouteGone(routeMessage(unix.RTM_DELETE, unix.RTF_WASCLONED|unix.RTF_LLINFO)) {
+		t.Fatal("the filter for what goes")
 	}
 }
 
