@@ -226,6 +226,8 @@ func (self *harnessAgent) approveProgramWork() {
 	approved := &harnessApprovedWork{plan: programStartingWork(plan)}
 	keeper, ok := self.harness.programs.(harnessProgramWork)
 	if approved.plan != nil && ok && !self.run.Tainted() && keeper.asksProgramWork() {
+		// an earlier plan's question ends first: answered after this one was asked, it would be kept in this one's place
+		self.takeAskedWork(nil).end()
 		approved.ask(self.harness, keeper, *self.spec.Program)
 	}
 	self.takeApprovedWork(approved).end()
@@ -240,8 +242,18 @@ func (self *harnessAgent) takeApprovedWork(next *harnessApprovedWork) *harnessAp
 	return approved
 }
 
+// Puts next, nil for none, in the place of the plan that a settled run still asks about, which it answers.
+func (self *harnessAgent) takeAskedWork(next *harnessApprovedWork) *harnessApprovedWork {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	asked := self.askedWork
+	self.askedWork = next
+	return asked
+}
+
 // Keeps the run's approved plan with its program. A write that does not land leaves the program as it stood, and the
-// person's next Go tries again. Where they have yet to answer, it is written once they did.
+// person's next Go tries again. Where they have yet to answer, it is written once they did, unless a later Go's plan is
+// asked about in its place.
 func (self *harnessAgent) keepProgramWork(ctx context.Context) {
 	approved := self.takeApprovedWork(nil)
 	keeper, ok := self.harness.programs.(harnessProgramWork)
@@ -258,6 +270,7 @@ func (self *harnessAgent) keepProgramWork(ctx context.Context) {
 		kept(keeper.KeepProgramWork(context.WithoutCancel(ctx), *self.spec.Program, approved.plan))
 		return
 	}
+	self.takeAskedWork(approved)
 	self.harness.beside(func(ctx context.Context) {
 		defer approved.end()
 		select {

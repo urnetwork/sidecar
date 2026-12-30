@@ -475,6 +475,8 @@ type harnessAgent struct {
 	programWork         *AgentWorkPlan
 	programWorkApproved bool
 	approvedWork        *harnessApprovedWork
+	// the plan of a run that settled while the person was still asked about it, until a later Go asks about another
+	askedWork *harnessApprovedWork
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
