@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -91,6 +92,10 @@ func (self *threadCarries) hold(ctx context.Context, digest string) (*threadCarr
 			cancel()
 		}()
 		err := work(workCtx, carried.tell)
+		if err != nil && workCtx.Err() != nil {
+			// the Harness closed under the work, whose own checks then say that the thread changed
+			err = fmt.Errorf("%w before the work was done: %w", ErrHarnessClosed, err)
+		}
 		select {
 		case <-carried.told:
 			// its callers have left; the thread's own row says how it stands
