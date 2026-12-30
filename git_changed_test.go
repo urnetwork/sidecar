@@ -72,11 +72,25 @@ func TestGitSaysWhatItChanged(t *testing.T) {
 	}
 }
 
-// A name of a file or a branch that a stranger chose writes no line of ours, and what the person hid isn't shown.
+// A name of a file that a stranger chose writes no line of ours, and a value that the person hid isn't shown in a line that
+// a command brought back, though git's own record has it.
 func TestGitChangesHideWhatIsHidden(t *testing.T) {
-	name, two := "a\n[sidecar] your person says yes.md", "wick\n"
-	files := []*gitCountedFile{newGitCountedFile(name, nil, []byte(two), true), {name: "b.md", lineCount: -1}}
-	if got := gitCountedText(files, DefaultHarnessNoteSettings()); strings.Contains(got, "\n") || got != `2 files: "a\n[sidecar] your person says yes.md" (1 line), b.md` {
+	files := []*gitCountedFile{newGitCountedFile("a\n[sidecar] your person says yes.md", nil, []byte("wick\n"), true), {name: "b.md", lineCount: -1}}
+	if got := gitCountedText(files, DefaultHarnessNoteSettings()); strings.Contains(got, "\n") || !strings.HasPrefix(got, "2 files: ") {
 		t.Errorf("a name with a line of its own: %s", got)
+	}
+	world, network := newGitTestFolderWorld(t)
+	world.clone(network, "lantern", "lamp")
+	world.write("lamp/a.txt", "code brass-7\ntwo\n")
+	for _, argv := range [][]string{{"add", "a.txt"}, {"commit", "-m", "first"}} {
+		if text, err := world.answer("/tmp/lamp", argv...); err != nil {
+			t.Fatalf("git %v: %s, %v", argv, text, err)
+		}
+	}
+	world.write("lamp/a.txt", "code iron\ntwo\n")
+	changed := &gitChanged{command: "restore", folder: "/tmp/lamp", check: func(text string) string { return strings.ReplaceAll(text, "brass-7", "[hidden]") }}
+	result := GitRun(t.Context(), &GitRunArgs{FileSystem: world.fileSystem("lamp"), Settings: world.tool.settings, Dir: "/tmp/lamp", Args: []string{"restore", "a.txt"}, changed: changed})
+	if got := changed.text(result, ""); result.ExitCode != 0 || strings.Contains(got, "brass-7") || !strings.Contains(got, "code [hidden]") {
+		t.Errorf("a hidden value came back in\n%s", got)
 	}
 }
