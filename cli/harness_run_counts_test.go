@@ -37,7 +37,7 @@ func TestUrHarnessCountsText(t *testing.T) {
 func TestUrHarnessShowsTheCountsOfARunWithoutAPlan(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
 	seq := uint64(0)
-	say := func(event string, activity string, counts string, isClosed bool) {
+	say := func(event sidecar.HarnessEventType, activity string, counts string, isClosed bool) {
 		reply := &sidecar.HarnessEventsReply{Closed: isClosed}
 		if event != "" {
 			seq += 1
