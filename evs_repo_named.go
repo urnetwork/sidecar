@@ -11,6 +11,8 @@
 // alone, what ur bash calls a repository (<name>~<start of the id>, or its kind), and the start of an id of one that the
 // caller can read.
 //
+// A Go app, whose paths have no repository beside them, has /<name>/<path> and ur://<name>/<path> too (PathPlace).
+//
 // It opens nothing. Every caller's own checks go by the id that comes out.
 
 package sidecar
@@ -515,6 +517,81 @@ func (self *EvsPlaces) place(repo string, path string, isWhole bool) (*EvsPlace,
 		return nil, ErrEvsPlaceRepo
 	}
 	return &EvsPlace{}, nil
+}
+
+// How a text of a caller that has files of its own beside the network's says which of them it means (CO-261).
+type evsPathForm int
+
+const (
+	// One of the caller's own files.
+	evsPathOwn evsPathForm = iota
+	// evs/... without a / before it, which can be a folder of the caller's own too.
+	evsPathEither
+	evsPathNetwork
+)
+
+// The form of a path. An evs path begins with a /, with ur:// or with a repository's whole id behind id:.
+func evsPathFormOf(text string) evsPathForm {
+	text = strings.TrimLeft(text, " \t\r\n")
+	if strings.HasPrefix(text, "/") || strings.HasPrefix(text, evsAddressScheme) {
+		return evsPathNetwork
+	}
+	first, _, _ := strings.Cut(text, "/")
+	if id, ok := strings.CutPrefix(first, repoIdPrefix); ok {
+		if _, err := ParseId(id); err == nil {
+			return evsPathNetwork
+		}
+	}
+	if inside, ok := strings.CutPrefix(evsPlaceRooted(text), evsPlaceRoot+"/"); ok && strings.Trim(inside, "/") != "" {
+		return evsPathEither
+	}
+	return evsPathOwn
+}
+
+// The place that an evs path names, in every form that one has (CO-261, CO-277): /evs/<repository>/<path>, the same without
+// its first / or without /evs, and an address with this network's name or id or with none. An address that begins with
+// what this network and a repository are both called is the network's. isWhole refuses the start of an id. Its errors
+// aren't Explained, for a caller that may not hear which repositories there are.
+func (self *EvsPlaces) PathPlace(text string, isWhole bool) (*EvsPlace, error) {
+	place, err := self.pathPlace(strings.TrimLeft(text, " \t\r\n"), isWhole)
+	if err != nil {
+		return nil, err
+	}
+	if place.Path, err = evsPlacePath(place.Path); err != nil {
+		return nil, err
+	}
+	return place, nil
+}
+
+func (self *EvsPlaces) pathPlace(text string, isWhole bool) (*EvsPlace, error) {
+	if address, ok := strings.CutPrefix(text, evsAddressScheme); ok {
+		place, err := self.placeOf(text, isWhole)
+		if network := (*EvsPlaceNetworkError)(nil); !errors.As(err, &network) {
+			return place, err
+		}
+		place, repoErr := self.placeNamed(address, isWhole)
+		if repoErr != nil {
+			if errors.Is(repoErr, ErrRepoNameUnknown) {
+				// neither a network nor a repository
+				return nil, err
+			}
+			return nil, repoErr
+		}
+		if called, calledErr := self.called(); calledErr != nil {
+			return nil, calledErr
+		} else if _, ok := called[place.RepoId]; !ok {
+			// an id that is no repository's here can be another network's
+			return nil, err
+		}
+		return place, nil
+	}
+	if rooted := evsPlaceRooted(text); isEvsPlaceText(rooted) {
+		return self.placeOf(rooted, isWhole)
+	}
+	if evsPathFormOf(text) != evsPathNetwork {
+		return nil, ErrEvsPlaceRepo
+	}
+	return self.placeOf(evsPlaceRoot+"/"+strings.TrimLeft(text, "/"), isWhole)
 }
 
 // Whether a call's repo and path name a folder by a / at their end, which is no place for a write or a deletion: it could

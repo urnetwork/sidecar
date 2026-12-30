@@ -132,6 +132,66 @@ func TestAnAddressOfAnotherNetworkIsRefused(t *testing.T) {
 	}
 }
 
+// CO-261, CO-277: every form of an evs path is one place, and what is no evs path, or names nothing here, is an error of its
+// own that says nothing of what there is.
+func TestAnEvsPathIsReadInEveryForm(t *testing.T) {
+	world := newTestEvsPlaces(t)
+	places := world.places(world.kinds())
+	id, network := world.notes.String(), world.networkId.String()
+	bare := strings.ReplaceAll(id, "-", "")
+	for _, start := range []string{"/evs/notes", "evs/notes", "./evs/notes", "//evs//notes", " /evs/notes", "/notes", "//notes/.", "\t/notes", "ur://plum-home/notes", "ur://" + network + "/notes",
+		"ur://<net>/notes", "ur://notes", "ur:///notes", " ur://notes", "/evs/id:" + id, "/evs/" + id, "/evs/" + bare, "/id:" + id, "/" + bare, "id:" + id, "id:" + bare, "ur://plum-home/id:" + id,
+		"ur://id:" + id, "ur://" + id, "ur://" + bare} {
+		place, err := places.PathPlace(start+"/2026//a b.md", false)
+		if err != nil || *place != (EvsPlace{RepoId: world.notes, Path: "2026/a b.md"}) {
+			t.Errorf("%q: %+v, %v", start, place, err)
+		}
+		want := evsPathNetwork
+		if strings.HasPrefix(start, "evs/") || strings.HasPrefix(start, "./evs/") {
+			want = evsPathEither
+		}
+		if form := evsPathFormOf(start + "/2026/a.md"); form != want {
+			t.Errorf("%q has the form %d, not %d", start, form, want)
+		}
+	}
+	for _, text := range []string{"notes/a.md", "a.md", "", "evs", "evs/", "./evs", "id:notes/a.md", "id:710cf990/a.md", "evsnotes/a.md", "ur:/notes/a.md"} {
+		if form := evsPathFormOf(text); form != evsPathOwn {
+			t.Errorf("%q has the form %d", text, form)
+		}
+	}
+	for text, want := range map[string]EvsPlace{
+		"/garden plan/a.md": {RepoId: world.garden, Path: "a.md"}, "ur://garden plan": {RepoId: world.garden}, "/print/press/a.md": {RepoId: world.press, Path: "a.md"},
+		"/plum~2222/a.md": {RepoId: world.plum, Path: "a.md"}, "/22220000/a.md": {RepoId: world.plum, Path: "a.md"}, "/notes@draft/a.md": {RepoId: world.notes, Ref: "draft", Path: "a.md"},
+		"/evs": {}, "/": {}, "ur://plum-home/": {},
+	} {
+		if place, err := places.PathPlace(text, false); err != nil || *place != want {
+			t.Errorf("%q: %+v, %v; want %+v", text, place, err, want)
+		}
+	}
+	for text, want := range map[string]error{
+		"visits.md": ErrEvsPlaceRepo, "id:notes/a.md": ErrEvsPlaceRepo, "/evs/notes/../plum/a.md": ErrEvsPlacePath, "ur://notes/../a.md": ErrEvsPlacePath, "/mail/a.eml": ErrEvsPlaceMail,
+		"/evs/mail/a.eml": ErrEvsPlaceMail, "/plum/a.md": ErrRepoNameShared, "ur://plum/a.md": ErrRepoNameShared, "/zebra/a.md": ErrRepoNameUnknown, "ur://plum-home/zebra/a.md": ErrRepoNameUnknown,
+	} {
+		if place, err := places.PathPlace(text, false); !errors.Is(err, want) || !IsEvsPlaceError(err) || err.Error() != want.Error() {
+			t.Errorf("%q: %+v, %v; want %v", text, place, err, want)
+		}
+	}
+	for _, text := range []string{"ur://zebra/a.md", "ur://" + NewId().String() + "/notes/a.md", "ur://id:" + NewId().String() + "/a.md"} {
+		network := (*EvsPlaceNetworkError)(nil)
+		if place, err := places.PathPlace(text, false); !errors.As(err, &network) {
+			t.Errorf("%q: %+v, %v", text, place, err)
+		}
+	}
+	if _, err := places.PathPlace("/22220000/a.md", true); !errors.Is(err, ErrRepoIdStart) {
+		t.Errorf("a deletion by the start of an id: %v", err)
+	}
+	// what the network and a repository are both called is the network, as addresses are read
+	world.names[world.garden] = "plum-home"
+	if place, err := world.places(world.kinds()).PathPlace("ur://plum-home/notes/a.md", false); err != nil || place.RepoId != world.notes {
+		t.Errorf("an address of a network that a repository is called like: %+v, %v", place, err)
+	}
+}
+
 func TestAFileIsMeantByOneTextOrTwo(t *testing.T) {
 	world := newTestEvsPlaces(t)
 	places := world.places(world.kinds())
