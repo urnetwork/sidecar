@@ -170,10 +170,14 @@ func (self *CalendarFlowWorldForTest) Prompt(text string) {
 	harnessPromptIdle(self.t, self.agent, text)
 }
 
-// The agent's events up to and with the next of eventType, every event since the world began kept.
+// The agent's events up to and with the next of eventType that is its own, every event since the world began kept: those
+// of an agent that it launched come here too.
 func (self *CalendarFlowWorldForTest) Until(eventType HarnessEventType) []*HarnessEvent {
 	self.t.Helper()
-	events := self.log.until(self.t, eventType)
+	events, id := []*HarnessEvent{}, self.agent.Id().String()
+	for len(events) == 0 || events[len(events)-1].Agent != id {
+		events = append(events, self.log.until(self.t, eventType)...)
+	}
 	self.events = append(self.events, events...)
 	return events
 }
