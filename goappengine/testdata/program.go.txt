@@ -50,13 +50,13 @@ var ways = map[string]func(){
 	"return":    func() {},
 	"exit":      func() { os.Exit(3) },
 	"panic":     func() { panic("on purpose") },
-	"endless":   func() { fmt.Println("begun"); for i := 0; ; i += 1 { spin += i } },
+	"endless":   endless,
 	"wait":      func() { fmt.Println("begun"); time.Sleep(time.Hour) },
 	"memory":    func() { for { kept = append(kept, make([]byte, 16*1024*1024)) } },
 	"print":     func() { line := []byte(strings.Repeat("x", 1023) + "\n"); for range 8 * 1024 { os.Stdout.Write(line) } },
 	"no stream": func() { echoOpen(0) },
 	"old one":   func() { echoOpen(7); echoOpen(7) },
-	"outside":   func() { pipeWrite(0xffff0000, 1024) },
+	"outside":   outside,
 	"unopened":  func() { frame := []byte{9, 0, 0, 0, 1, 0, 0, 0, 'x'}; pipeWrite(uint32(uintptr(unsafe.Pointer(&frame[0]))), 9) },
 	"unwaiting": func() { for stream := uint32(1); ; stream += 2 { echoOpen(stream) } },
 	"place":     place,
@@ -66,6 +66,17 @@ var ways = map[string]func(){
 
 var spin int
 var kept [][]byte
+
+// Never waits.
+func endless() {
+	fmt.Println("begun")
+	for i := 0; ; i += 1 {
+		spin += i
+	}
+}
+
+// Names bytes to the app that aren't the file's own.
+func outside() { pipeWrite(0xffff0000, 1024) }
 
 // What a file finds around it: arguments, files of its own, and nothing of the computer's.
 func place() {
@@ -162,8 +173,8 @@ func bridge() {
 	fmt.Println("stopped:", errors.Is(err, http.ErrServerClosed))
 }
 
-// Serves a file of its own to whoever comes, until it is stopped. At /much it sends more than a visitor takes who doesn't
-// read.
+// Serves a file of its own to whoever comes, until it is stopped. A path has it do something else: send more than a visitor
+// takes who doesn't read, return from main, compute without an end, or break a rule of the bridge.
 func serve() {
 	must(os.WriteFile("/tmp/page.txt", []byte("page"), 0o600))
 	page, err := os.Open("/tmp/page.txt")
@@ -171,16 +182,32 @@ func serve() {
 	defer page.Close()
 	listener, err := ur.ListenTls("tls/443/notes")
 	must(err)
-	must(http.Serve(listener, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/much" {
+	leave := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/much":
 			writer.Write(make([]byte, 4*1024*1024))
 			return
+		case "/return":
+			close(leave)
+			return
+		case "/endless":
+			endless()
+		case "/broken":
+			outside()
 		}
 		content := make([]byte, 4)
 		_, err := page.ReadAt(content, 0)
 		must(err)
 		writer.Write(content)
-	})))
+	})}
+	go func() {
+		<-leave
+		must(server.Close())
+	}()
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		must(err)
+	}
 }
 
 func must(err error) {

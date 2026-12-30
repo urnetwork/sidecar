@@ -18,7 +18,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | start-pro | The same with Pro | A1 T68 | START-1 | SetUp SidecarShell |  |  | StartOnPro |
 | buy-pro | Choose Pro in the app and pay for it | A6 | PAY-6 | ProFeatures PlanChange CryptoInvoice |  |  | BuysPro RenewsAndEndsPro |
 | words | See the 12 recovery words and write them down |  | START-1 START-5 | SetUp |  | recovery_code | StartOnPro MakesANewRecoveryCode |
-| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro |
+| restart | Quit and open the app again, in the middle of the set-up and after it: nothing is lost |  | START-1 START-6 HOME-12 | SetUp SidecarShell |  |  | StartOnCommunity StartOnPro AsksForTheAccountOnceAStart |
 | unlock | Open the app again with the device's own unlock |  | HOME-12 SITE-11 | Waiting |  |  | UnlocksAfterAWhile UnlocksAtItsStart |
 | who-reads | Be told once, plainly, who can read what leaves the device, and agree or not | T86 T12 T22 S3 T59 | SAFE-2 | Disclosures RunPrivacy |  | disclosures | KeepsADisclosure ReadsWhoReadsAlong |
 
