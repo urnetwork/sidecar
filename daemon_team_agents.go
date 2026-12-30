@@ -7,6 +7,10 @@
 // refused in any mode but control and under an agent of a network that the daemon hosts: what a teammate asked, what their
 // session answered and who may use one are not for an agent. A read taints the runs above its caller besides, since names,
 // tasks and answers are other people's text.
+//
+// A teammate's session that this person was allowed is asked whether it works, given a task and stopped with no unlock of
+// this computer (owner decision 1718): the four methods that do so hand teamAgentWay down, after the check of the person,
+// since a daemon has no member replica whose scope would open the link. It is written into this computer's record.
 
 package sidecar
 
@@ -21,6 +25,21 @@ var errDaemonTeamAgentParams = errors.New("name what of the team's sessions this
 
 // The methods, each on its call's network's Sidecar. hosted lists the daemon's networks.
 func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
+	return daemonTeamAgentsMethods(hosted, harnessDaemonLinkRecord)
+}
+
+// DaemonTeamAgentsMethods, with each Sidecar's links to teammates' devices recorded where linkRecord says.
+func daemonTeamAgentsMethods(hosted func() []DaemonNetwork, linkRecord func(sidecar *Sidecar) (RecordWriter, error)) []*DaemonMethod {
+	// for a method whose person is checked, and that asks a teammate's device
+	using := func(ctx context.Context, sidecar *Sidecar) context.Context {
+		return withTeamAgentWay(ctx, &teamAgentWay{
+			capture:   sidecar.captureDaemonMemberTeamScope,
+			whileOpen: func(ctx context.Context) (context.Context, context.CancelFunc) { return harnessWhileOpen(ctx, sidecar) },
+			record: func(session *HarnessRemoteSession) error {
+				return recordHarnessLink(sidecar, func() (RecordWriter, error) { return linkRecord(sidecar) }, session)
+			},
+		})
+	}
 	person := func(ctx context.Context, call *DaemonCall) error {
 		if call.Hello == nil || call.Hello.Mode != DaemonModeControl || harnessDaemonHostedAncestor(ctx, call, hosted, (*Sidecar).HarnessAncestor) {
 			return ErrTeamAgentPerson
@@ -44,7 +63,7 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 	}
 	return []*DaemonMethod{
 		read(DaemonMethodTeamAgents, func(ctx context.Context, sidecar *Sidecar, _ *DaemonTeamAgentParams) (any, error) {
-			return sidecar.TeamAgents(ctx)
+			return sidecar.TeamAgents(using(ctx, sidecar))
 		}),
 		read(DaemonMethodTeamAgentPage, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error) {
 			if params.Name == "" {
@@ -63,7 +82,7 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			if params.Ref == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return sidecar.TeamAgentUse(ctx, *params.Ref)
+			return sidecar.TeamAgentUse(using(ctx, sidecar), *params.Ref)
 		}),
 		daemonTeamAgentAct(DaemonMethodTeamAgentAsk, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentAskParams) (any, error) {
 			requestId, err := sidecar.AskTeamAgent(ctx, &TeamAgentAskArgs{
@@ -88,13 +107,13 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			return nil, sidecar.EndTeamAgentAccess(ctx, &TeamAgentEndArgs{GrantKey: params.GrantKey, Confirmed: true})
 		}),
 		daemonTeamAgentAct(DaemonMethodTeamAgentTask, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentTaskParams) (any, error) {
-			return nil, sidecar.SendTeamAgentTask(ctx, &TeamAgentTaskArgs{Ref: params.Ref, TaskId: params.TaskId, Text: params.Text, Confirmed: true})
+			return nil, sidecar.SendTeamAgentTask(using(ctx, sidecar), &TeamAgentTaskArgs{Ref: params.Ref, TaskId: params.TaskId, Text: params.Text, Confirmed: true})
 		}),
 		daemonTeamAgentAct(DaemonMethodTeamAgentStop, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error) {
 			if params.Ref == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return nil, sidecar.StopTeamAgent(ctx, *params.Ref, true)
+			return nil, sidecar.StopTeamAgent(using(ctx, sidecar), *params.Ref, true)
 		}),
 		daemonTeamAgentAct(DaemonMethodTeamAgentAnswer, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentAnswerParams) (any, error) {
 			return nil, sidecar.DecideTeamAgentAnswer(ctx, &TeamAgentAnswerArgs{AnswerId: params.AnswerId, Send: params.Send, Digest: params.Digest, Confirmed: true})

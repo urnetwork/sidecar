@@ -9,7 +9,8 @@
 //	          That is done as soon as the decision is read here, and at each start for one that came while the device was
 //	          off
 //	answers   what is kept for an access that ended goes (harness_guest_answer.go)
-//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle
+//	links     one management link to each device whose session this person uses, closed after teamAgentLinkIdle. On a
+//	          computer that runs ur daemon it opens by teamAgentWay, for the person that the daemon checked
 //
 // A device that shows nothing and waits for nothing asks the clock for nothing. Safe for concurrent use.
 
@@ -76,6 +77,35 @@ type teamAgentLink struct {
 	session *HarnessRemoteSession
 	close   context.CancelFunc
 	idle    func() bool
+	// opened by teamAgentWay, so no caller without one may use it
+	byWay bool
+}
+
+// How ur daemon, which has no member replica, opens the link to a teammate's device for the person at this computer (owner
+// decision 1718): with no unlock, since the teammate's approval is the limit, which each use asks for again. It opens the
+// sessions that another member's person allowed one by one, and nothing else (requestedDeviceManagementBy). The daemon's
+// team methods alone hand one down, once they checked that a person asks (daemon_team_agents.go).
+type teamAgentWay struct {
+	// the member's scope over the daemon's own follower
+	capture memberTeamScopeCapture
+	// a context of ctx's life that ends too once this computer's keys are locked
+	whileOpen func(ctx context.Context) (open context.Context, end context.CancelFunc)
+	// writes the link into this device's record: one that can't be written is refused
+	record func(session *HarnessRemoteSession) error
+}
+
+// The key of the way that a ctx's caller may take.
+type teamAgentWayKey struct{}
+
+// ctx for a daemon's team method that checked its person.
+func withTeamAgentWay(ctx context.Context, way *teamAgentWay) context.Context {
+	return context.WithValue(ctx, teamAgentWayKey{}, way)
+}
+
+// The way that ctx's caller may take, nil for the member replica's alone.
+func teamAgentWayOf(ctx context.Context) *teamAgentWay {
+	way, _ := ctx.Value(teamAgentWayKey{}).(*teamAgentWay)
+	return way
 }
 
 // Gives every Sidecar the keeper of the team's sessions, and has it told of new log entries and approvals.
@@ -260,6 +290,11 @@ func (self *Sidecar) teamAgentRunStart(agentId Id) *DirectoryRunStart {
 // Runs call on the management link to device, opened where none stands. A call that fails ends the link; it isn't tried
 // again, since the other side may have taken it.
 func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx context.Context, session *HarnessRemoteSession) error) error {
+	// the link's own context is the keeper's, which doesn't say who asks
+	if _, agent := HarnessCallFromContext(ctx); agent {
+		return ErrHarnessRpcRefused
+	}
+	way := teamAgentWayOf(ctx)
 	link := func() *teamAgentLink {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -282,11 +317,23 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 		link.idle()
 		link.idle = nil
 	}
+	if link.session != nil && link.byWay != (way != nil) {
+		link.endWithLock()
+	}
 	if link.session == nil {
 		// the link outlives this call, and its opening doesn't
-		opened, closeLink := context.WithCancel(self.ctx)
+		life := context.WithCancel
+		if way != nil {
+			life = way.whileOpen
+		}
+		opened, closeLink := life(self.ctx)
 		stop := context.AfterFunc(ctx, closeLink)
-		session, requested, err := self.sidecar.requestedDeviceManagement(opened, "device:"+device.String())
+		session, requested, err := self.sidecar.requestedDeviceManagementBy(opened, way, "device:"+device.String())
+		if way != nil && err == nil && session != nil {
+			if err = way.record(session); err != nil {
+				session.Close()
+			}
+		}
 		if !stop() && err == nil && session != nil {
 			session.Close()
 			err = ctx.Err()
@@ -298,7 +345,7 @@ func (self *teamAgents) withLink(ctx context.Context, device Id, call func(ctx c
 			closeLink()
 			return err
 		}
-		link.session, link.close = session, closeLink
+		link.session, link.close, link.byWay = session, closeLink, way != nil
 	}
 	if err := call(ctx, link.session); err != nil {
 		link.endWithLock()
