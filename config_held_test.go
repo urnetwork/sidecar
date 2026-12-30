@@ -195,8 +195,17 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 	world.projection.withhold(world.baseAt)
 	again := world.client(world.settings)
 	world.checkHeld(again, gone, false)
-	if restarted, _ := testUpgradeHoldSidecar(again); !restarted.UpdateRequired() {
+	restarted, restartedTold := testUpgradeHoldSidecar(again)
+	if !restarted.UpdateRequired() {
 		t.Fatal("a restart asks for no update")
+	}
+	select {
+	case required := <-restartedTold:
+		if !required {
+			t.Fatal("a restart told of the update before it could be asked for")
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("a restart told nobody of the update")
 	}
 	world.projection.withhold(0)
 	world.follow(again)
