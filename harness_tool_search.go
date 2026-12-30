@@ -240,6 +240,7 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	result := newHarnessDesignResult(call)
 	env := harnessSearchEnv(ctx, call, network, result, matches)
 	env.Places = places
+	env.Near = &SearchNearEnv{Places: places, Repo: func(repoId Id) bool { return network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_GENERAL }}
 	out, err := tools.Search(ctx, env, in)
 	if err != nil {
 		return nil, harnessSearchError(err)

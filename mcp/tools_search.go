@@ -192,7 +192,10 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		visible = host.Sidecar.AgentSearchVisible()
 	}
 	return &sidecar.SearchToolEnv{
-		Places:      call.evsPlaces(),
+		Places: call.evsPlaces(),
+		Near: &sidecar.SearchNearEnv{Places: call.evsPlaces(), Repo: func(repoId sidecar.Id) bool {
+			return network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_GENERAL
+		}},
 		Visible:     visible,
 		Session:     call.Session.SearchSessionId(),
 		ExcludeMail: mailOff,
