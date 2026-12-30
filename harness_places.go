@@ -20,6 +20,7 @@ type harnessNetworkNamed interface {
 	isNetworkName(text string) bool
 }
 
+// See harnessNetworkNamed.
 func (self *harnessSidecarNetwork) isNetworkName(text string) bool {
 	return self.sidecar.IsNetworkName(text)
 }

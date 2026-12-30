@@ -86,6 +86,7 @@ type gitWhichWorktreeError struct {
 	first string
 }
 
+// Git's own words, then the folders where it works.
 func (self *gitWhichWorktreeError) Error() string {
 	text := "fatal: not a git repository"
 	if self.folder != "" {
@@ -124,6 +125,7 @@ func gitWord(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
+// Counts as errGitToolWhichWorktree.
 func (self *gitWhichWorktreeError) Is(target error) bool { return target == errGitToolWhichWorktree }
 
 // The measured Linux profile supplies its private per-call transport.

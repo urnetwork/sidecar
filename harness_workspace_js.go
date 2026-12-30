@@ -150,6 +150,7 @@ func (self *harnessMemoryWorkspace) copyNames() []string {
 	return names
 }
 
+// Git makes no clone in a workspace that is in memory.
 func (self *harnessMemoryWorkspace) holdsClone() (bool, error) {
 	return false, nil
 }

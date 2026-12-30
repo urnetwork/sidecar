@@ -27,6 +27,7 @@ type SupportToolItem struct {
 	Hold     SupportHold `json:"hold,omitempty"`
 }
 
+// The items as support_list shows them.
 func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
 	items := []*SupportToolItem{}
 	for _, stub := range stubs {
@@ -39,6 +40,7 @@ func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
 	return items
 }
 
+// Ids in the form that every tool shows.
 func supportToolIds(texts []string) []string {
 	ids := []string{}
 	for _, text := range texts {
@@ -66,6 +68,7 @@ type SupportToolRead struct {
 	Messages []*SupportToolMessage `json:"messages"`
 }
 
+// An item with its messages as support_read shows it.
 func SupportToolReadOf(read *SupportReadResult) *SupportToolRead {
 	out := &SupportToolRead{Entry: read.Entry, Status: read.Status, FixedIn: read.FixedIn, Final: read.Final, Messages: []*SupportToolMessage{}}
 	for _, message := range read.Messages {

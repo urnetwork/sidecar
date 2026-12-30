@@ -52,6 +52,7 @@ type harnessEditRefusal struct {
 	reasons []*harnessEditReason
 }
 
+// Every reason, each with the file's lines where it has some, as far as there is room.
 func (self *harnessEditRefusal) Error() string {
 	text := "Nothing was changed"
 	for i, reason := range self.reasons {
@@ -169,6 +170,7 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	return "", nil, refusal
 }
 
+// text with \n at the end of each line, whichever end it had.
 func harnessEditLineEnds(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
