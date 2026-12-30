@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -14,8 +15,8 @@ import (
 )
 
 // A program proves before and after each thing it does that its repository is still the one approved: two questions to the
-// host each time. The host counts the first two and those whose answer changed, and is asked all the same, so a new commit,
-// another name and a refusal are seen by the very next proof.
+// host each time, three once the default branch went on. The host counts the first of each and those whose answer changed,
+// and is asked all the same, so a new commit, another name and a refusal are seen by the very next proof.
 func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 	world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
 	asked := len(world.host.Requests())
@@ -26,7 +27,7 @@ func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 		requests, counted := world.host.Requests()[asked:], 0
 		asked += len(requests)
 		for _, request := range requests {
-			if request.Method != http.MethodGet || request.Operation != "repository" && request.Operation != "branches" {
+			if request.Method != http.MethodGet || !slices.Contains([]string{"repository", "branches", "compare"}, request.Operation) {
 				t.Fatalf("a proof asked %s %s", request.Method, request.Path)
 			}
 			if request.Status != http.StatusNotModified {
@@ -35,9 +36,10 @@ func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 		}
 		return len(requests), counted
 	}
+	approved := ""
 	look := func() string {
 		t.Helper()
-		name, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository)
+		name, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository, approved)
 		if err != nil || name != testImportHostRepository {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -46,6 +48,7 @@ func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 
 	const proofs = 100
 	first := look()
+	approved = first
 	for range proofs - 1 {
 		if tip := look(); tip != first {
 			t.Fatalf("a quiet branch moved from %s to %s", first, tip)
@@ -63,16 +66,19 @@ func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 	if tip := look(); tip != commit || tip == first {
 		t.Errorf("the proof after a push reads %s, not %s", tip, commit)
 	}
-	look()
-	if all, counted := count(); all != 4 || counted < 1 || 2 < counted {
-		t.Errorf("two proofs after a push asked the host %d times, of which it counts %d", all, counted)
+	// the branch went on, so each proof asks a third thing: whether it still holds the approved commit
+	for range proofs - 1 {
+		look()
+	}
+	if all, counted := count(); all != 3*proofs || counted < 2 || 3 < counted {
+		t.Errorf("%d proofs after a push asked the host %d times, of which it counts %d, not 3 at most", proofs, all, counted)
 	}
 
 	// the host's refusal counts, whatever it answered before, and so does its next word
 	if _, err := world.host.AddFault(&computetest.FakeGitFault{Kind: computetest.FakeGitFaultRefuse, Operation: "branches", Status: http.StatusForbidden, Message: "synthetic refusal"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository); err == nil {
+	if _, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository, approved); err == nil {
 		t.Errorf("a refused read of the branch answered %s", tip)
 	}
 	if tip := look(); tip != commit {
@@ -81,7 +87,7 @@ func TestAProgramsProofsCostTheGitHostOnlyWhatChanged(t *testing.T) {
 	if err := world.host.RenameRepository(testImportHostRepository, "acme/api-old"); err != nil {
 		t.Fatal(err)
 	}
-	if name, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository); err == nil {
+	if name, tip, err := sidecar.TemplateHostLookForTest(t.Context(), world.services, testImportHostRepository, approved); err == nil {
 		t.Errorf("a renamed repository still answers as %s at %s", name, tip)
 	}
 }
