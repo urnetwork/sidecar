@@ -18,8 +18,10 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 	for _, step := range []struct {
 		script  string
 		version uint64
-		says    []string
-		never   string
+		// Whether it ends with exit 1.
+		fails bool
+		says  []string
+		never string
 	}{
 		{script: `cd /evs/boat && sed -i 's/wick/glass/' src/lamp.txt && git commit -am "Glass" && git push`, version: 3,
 			says: []string{"1 file changed, 1 insertion(+), 1 deletion(-)", "main -> main", told}},
@@ -34,12 +36,12 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 			says: []string{"clean\n[sidecar] Nothing was added: README.md is as it was."}},
 		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
 		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
-			says: []string{"1\n[sidecar] The place held another number", `[sidecar]   to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv`}},
+			says: []string{"1\n[sidecar] The place held another number", "\n  to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv\n"}},
 		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
 		// a repository that nobody made takes no file, and says so with a / at its end too
-		{script: `mv /evs/house/list.csv /evs/attic/`, version: 5, says: []string{"mv: cannot move '/evs/house/list.csv' to '/evs/attic/': there is no repository \"attic\". There are 2: boat, house\n",
+		{script: `mv /evs/house/list.csv /evs/attic/`, version: 5, fails: true, says: []string{"mv: cannot move '/evs/house/list.csv' to '/evs/attic/': there is no repository \"attic\". There are 2: boat, house\n",
 			"\n[sidecar] Nothing was moved: /evs/house/list.csv is where it was, and can be changed there\n[sidecar] A new repository is made by your person alone. Do all the rest of what they asked now. Then ask them in your last message to run: ur repo create attic"}},
-		{script: `cat /evs/attic/list.csv`, version: 5, says: []string{"[sidecar] /evs/attic/list.csv isn't there. There is /evs/house/list.csv"}},
+		{script: `cat /evs/attic/list.csv`, version: 5, fails: true, says: []string{"[sidecar] /evs/attic/list.csv isn't there. There is /evs/house/list.csv"}},
 		// each file of a repository of files is saved as it is written, so the same words end well there too
 		{script: `cd /evs/house && printf 'due\n' > rent.md && git add -A && git commit -m Rent && git push && echo all`, version: 5,
 			says: []string{"all\n", "\n[sidecar] /evs/house saves each file as it is written, so nothing is left to push"}},
@@ -48,7 +50,7 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		if version != step.version {
 			t.Errorf("%s: boat stands at version %d, not %d: %s", step.script, version, step.version, answer)
 		}
-		if strings.Contains(answer, "> [sidecar]") || strings.Contains(answer, "[sidecar] exit 1") {
+		if strings.Contains(answer, "> [sidecar]") || strings.Contains(answer, "[sidecar] exit 1") != step.fails {
 			t.Errorf("%s: %s", step.script, answer)
 		}
 		for _, want := range step.says {

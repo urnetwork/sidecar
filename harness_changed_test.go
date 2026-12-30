@@ -103,6 +103,7 @@ func TestChangedTextKnowsATableWithoutItsHeader(t *testing.T) {
 			readPaths: []string{"/evs/shed/1/a.csv", "/evs/shed/2/a.csv"}, isGiven: func(string) bool { return true }}}, 0, DefaultHarnessNoteSettings(), testUnchecked)
 	}
 	const first = "new /evs/shed/sums.csv, 3 lines, after reading 2 files: /evs/shed/1/a.csv, /evs/shed/2/a.csv"
+	firstOfTwo := strings.Replace(first, "3 lines", "2 lines", 1)
 	for content, want := range map[string]string{
 		// among the values, before them all, and after them all
 		"Oren,12.5\nwho,0\nTamsin,8\n": first + "\n  it has no header: line 1 is a row already, \"Oren,12.5\". /evs/shed/1/a.csv has one: day,who,sum\n  line 2 is the header of a file that was read, counted as a row: \"who,0\"",
@@ -112,8 +113,8 @@ func TestChangedTextKnowsATableWithoutItsHeader(t *testing.T) {
 		"who,all\nOren,12.5\nwho,0\n":  first + " (columns who,all)\n  line 3 is the header once more, counted as a row: \"who,0\"",
 		"who,all\nOren,12.5\nsum,20\n": first + " (columns who,all)",
 		// a summary, whose rows are called after columns
-		"rows,3\nsum,21.5\n":    first,
-		"Oren,13.5\nTamsin,8\n": first + "\n  it has no header: line 1 is a row already, \"Oren,13.5\". /evs/shed/1/a.csv has one: day,who,sum",
+		"rows,3\nsum,21.5\n":    firstOfTwo,
+		"Oren,13.5\nTamsin,8\n": firstOfTwo + "\n  it has no header: line 1 is a row already, \"Oren,13.5\". /evs/shed/1/a.csv has one: day,who,sum",
 	} {
 		if got := made(content); got != want {
 			t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -121,11 +122,11 @@ func TestChangedTextKnowsATableWithoutItsHeader(t *testing.T) {
 	}
 	// made from a list that has none itself, and from nothing
 	sources = []*harnessRememberedTable{table("/evs/shed/plain.csv", "Oren,1\nWren,2\n")}
-	if got := made("Oren,3\nWren,5\n"); got != strings.Replace(first, "3 lines", "2 lines", 1) {
+	if got := made("Oren,3\nWren,5\n"); got != firstOfTwo {
 		t.Errorf("a list that wants none:\n%s", got)
 	}
 	sources = nil
-	if got := made("Oren,3\nWren,5\n"); got != strings.Replace(first, "3 lines", "2 lines", 1)+"\n  it has no header: line 1 is a row already, \"Oren,3\"" {
+	if got := made("Oren,3\nWren,5\n"); got != firstOfTwo+"\n  it has no header: line 1 is a row already, \"Oren,3\"" {
 		t.Errorf("made from nothing:\n%s", got)
 	}
 	// one too large to be kept whole is known by some of its values

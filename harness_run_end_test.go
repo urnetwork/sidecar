@@ -229,8 +229,12 @@ func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
 	log := harnessCollect(t, world.agent)
 	world.router.script(harnessToolsCall(shellCall("m1", "mv")), harnessToolsCall(shellCall("m2", "rm")), harnessTextCall("Done."))
 	harnessPromptIdle(t, world.agent, "Tidy the shed.")
-	changed := &HarnessChangedFiles{}
+	changed, status := &HarnessChangedFiles{}, ""
 	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		// the tests' own journal shows a request without the status line
+		if meter := event.TurnMeter(); meter != nil {
+			status += meter.ModelText() + "\n"
+		}
 		if event.Type == HarnessEventAgentEnd {
 			event.Decode(harnessChangedFilesMember, changed)
 		}
@@ -241,8 +245,11 @@ func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	made := world.router.made()
-	if line := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(line, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted") || !strings.Contains(line, "which was /evs/shed/b.md before this run") {
-		t.Errorf("the model reads %s", line)
+	if text := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(text, "which was /evs/shed/b.md before this run") {
+		t.Errorf("the model reads %s", text)
+	}
+	if !strings.Contains(status, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted\n") {
+		t.Errorf("the status lines say %s", status)
 	}
 }
 

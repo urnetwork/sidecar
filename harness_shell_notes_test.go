@@ -234,7 +234,7 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Remove: true, BaseVersion: 4})
 	})
 	want := `1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
-  /evs/shed/list.csv:3 (columns who,place)
+  /evs/shed/list.csv:3
   3 - "Tamsin,pineapple"
   3 + "Tamsin,ashapple"
   the file as it was before this: ur evs read /evs/shed/list.csv --version 3
