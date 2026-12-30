@@ -142,9 +142,8 @@ func (self *MailClient) Vault() (*MailVault, error) {
 			return nil, err
 		}
 	}
-	if api, ok := binding.Api.(mailMovedAddresses); ok && binding.Network != nil {
-		vault.fillMoved = newMailFillMoved(func() string { return binding.Network().Root }, api.movedNameAddresses, self.clock)
-	}
+	// both asked at each fill: a vault that a cold fill builds, before the first pass bound the api, is kept
+	vault.fillMoved = newMailFillMoved(self.fillMovedRoot, self.movedNameAddresses, self.clock)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if winner := self.vaults[mailboxId]; winner != nil {

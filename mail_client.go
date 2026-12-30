@@ -733,8 +733,8 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 			filled := self.binding
 			self.binding = &copied
 			if !self.standsWithLock(filled) {
-				// a fill binds its readers alone (bindForegroundFill), and a mailcfg reader built over them knows no label
-				// and no gate for as long as it is kept
+				// a fill binds its readers alone (bindForegroundFill), and a mailcfg reader built over them knows no gate for as
+				// long as it is kept
 				closeConfig = self.config
 				self.config = nil
 				self.configRepoId = Id{}

@@ -52,7 +52,7 @@ func TestMailFillSkipsAnAddressThatCameToAnotherNetwork(t *testing.T) {
 		for origin, fills := range want {
 			logins, err := device.vault.fillLogins(t.Context(), &MailFillQuery{Origin: origin, Max: 1})
 			if err != nil || len(logins.Logins) == 1 != fills {
-				t.Fatalf("%s: %s lists %d logins, %v", step, origin, len(logins.Logins), err)
+				t.Fatalf("%s: %s lists %+v, %v", step, origin, logins, err)
 			}
 			_, err = device.vault.fillCredential(t.Context(), &MailFillSelection{EntryId: id, Origin: origin})
 			if fills && err != nil || !fills && !errors.Is(err, ErrMailVaultEntryAbsent) {
@@ -60,8 +60,21 @@ func TestMailFillSkipsAnAddressThatCameToAnotherNetwork(t *testing.T) {
 			}
 		}
 	}
+	// what can't be checked is neither filled nor said to be missing
+	unchecked := func(step string, origins ...string) {
+		t.Helper()
+		for _, origin := range origins {
+			if logins, err := device.vault.fillLogins(t.Context(), &MailFillQuery{Origin: origin, Max: 1}); !errors.Is(err, ErrMailFillUnchecked) || logins != nil {
+				t.Fatalf("%s: %s lists %+v, %v", step, origin, logins, err)
+			}
+			if credential, err := device.vault.fillCredential(t.Context(), &MailFillSelection{EntryId: id, Origin: origin}); !errors.Is(err, ErrMailFillUnchecked) || credential != nil {
+				t.Fatalf("%s: %s by its id: %v", step, origin, err)
+			}
+		}
+	}
 	const moved, below, other, outside = "https://ravenwood.root.example", "https://shop.ravenwood.root.example", "https://ravens.root.example", "https://shop.example"
-	check("without a list", map[string]bool{moved: false, below: false, other: false, outside: true})
+	unchecked("without a list", moved, below, other)
+	check("without a list", map[string]bool{outside: true})
 	if reads != 1 {
 		t.Fatalf("a server that can't be read was asked %d times at once", reads)
 	}
@@ -75,7 +88,8 @@ func TestMailFillSkipsAnAddressThatCameToAnotherNetwork(t *testing.T) {
 		t.Fatalf("read %d times", reads)
 	}
 	clock.current = clock.current.Add(mailFillMovedMaxAge)
-	check("the server is away for a day", map[string]bool{moved: false, below: false, other: false, outside: true})
+	unchecked("the server is away for a day", moved, below, other)
+	check("the server is away for a day", map[string]bool{outside: true})
 	since, readErr = updated.Add(-time.Hour), nil
 	clock.current = clock.current.Add(mailFillMovedRetry)
 	check("saved again since", map[string]bool{moved: true, below: true, other: true, outside: true})

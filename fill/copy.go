@@ -31,6 +31,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
+	"time"
 )
 
 var (
@@ -146,8 +148,52 @@ type Copy struct {
 	// The current addresses of the member's categories, newest first.
 	Addresses []string `json:"addresses,omitempty"`
 	Logins    []*Login `json:"logins"`
+	// The root that networks' names are below, "" while it isn't known.
+	Root string `json:"root,omitempty"`
+	// When the app read which addresses below Root came to another network, ms since the epoch, 0 where no login is below it.
+	Checked int64 `json:"checked,omitempty"`
 	// The vault has more logins than a copy holds.
 	More bool `json:"more,omitempty"`
+}
+
+// How long a helper fills below Root by one check: a day, as the vault does.
+const CheckedMaxAge = 24 * time.Hour
+
+// How far ahead of a helper's clock the device that sealed the copy may be.
+const checkedMaxAhead = time.Hour
+
+// Whether the login has a site or a passkey below root, which has no dot at its end.
+func (self *Login) Below(root string) bool {
+	return root != "" && (self.Passkey != nil && isBelow(self.Passkey.RpId, root) ||
+		slices.ContainsFunc(self.Origins, func(origin string) bool { return isBelow(Host(origin), root) }))
+}
+
+func isBelow(host string, root string) bool {
+	return strings.HasSuffix(host, "."+root)
+}
+
+// Takes the sites and the passkeys below Root from each login that was neither checked nor saved within CheckedMaxAge of now:
+// an address there may be another network's by now, whose site must not get the password. The app checks again as it opens.
+func (self *Copy) LeaveOutUnchecked(now time.Time) {
+	if self.Root == "" {
+		return
+	}
+	recent := func(millis int64) bool {
+		age := now.Sub(time.UnixMilli(millis))
+		return -checkedMaxAhead <= age && age < CheckedMaxAge
+	}
+	if recent(self.Checked) {
+		return
+	}
+	for _, login := range self.Logins {
+		if recent(login.Updated) {
+			continue
+		}
+		login.Origins = slices.DeleteFunc(login.Origins, func(origin string) bool { return isBelow(Host(origin), self.Root) })
+		if login.Passkey != nil && isBelow(login.Passkey.RpId, self.Root) {
+			login.Passkey = nil
+		}
+	}
 }
 
 // The public halves that a copy names, each SEC 1's uncompressed P-256 point.

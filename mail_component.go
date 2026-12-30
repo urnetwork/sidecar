@@ -420,6 +420,11 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	}
 	binding.Evs, binding.Engine = evs, engine
 	binding.Gkm, binding.FileStatement = evs.args.Gkm, evs.args.FileStatement
+	if binding.Network == nil {
+		// the mailcfg reader spells the member's own addresses by the label that the last start kept, while the first pass
+		// still reads the zone
+		binding.Network = self.networkRow
+	}
 	self.binding = &binding
 	run.fillBinding = &binding
 	return &binding
@@ -438,14 +443,7 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 		if self.enabledNetworkRead {
 			return nil
 		}
-		if self.binding != nil && self.binding.Api != nil {
-			return self.binding.Api
-		}
-		// a fill binds its readers alone, and the generation it runs in has the api
-		if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil && run.env != nil && run.env.SidecarApi != nil {
-			return run.env.SidecarApi
-		}
-		return nil
+		return self.readApiWithLock()
 	}()
 	if api == nil {
 		return false
@@ -457,6 +455,14 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	}
 	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
+}
+
+// The generation's api, nil for none.
+func (self *mailComponentRun) mailApi() MailApi {
+	if self == nil || self.env == nil || self.env.SidecarApi == nil {
+		return nil
+	}
+	return self.env.SidecarApi
 }
 
 // Ends the component for good: the running generation's parts, then what the client built.
