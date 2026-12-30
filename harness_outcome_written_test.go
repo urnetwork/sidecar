@@ -41,6 +41,11 @@ func newTestReportWorld(t *testing.T) *testReportWorld {
 				}
 				return evsOf(ctx, call, remote)
 			}
+			// its commits are this client's, which pushes them
+			tool.clientOf = func() *Id {
+				clientId := writer.test.client.args.Identity().ClientId
+				return &clientId
+			}
 		}
 		return tool, err
 	}
@@ -113,11 +118,14 @@ func TestReportOfAWriteThatStandsHolds(t *testing.T) {
 // A push is how a file of a Git repository is written, so what its commits changed is, and what a push that failed held isn't.
 func TestReportOfAPushedFileHolds(t *testing.T) {
 	world := newTestReportWorld(t)
-	world.writer.server.know("config.json", "src/README.md")
+	world.writer.server.know("notes.md", "config.json", "src/README.md")
+	if _, err := world.writer.repo.WriteAtTip(t.Context(), &EvsWriteAtTipArgs{Path: "notes.md", Content: strings.NewReader("Read me first.\n"), AgentLabel: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
 	git := func(id string, argv string) [3]string {
 		return [3]string{id, HarnessToolGit, `{"args":[` + argv + `]}`}
 	}
-	world.run("Done.", git("i", `"-C","lamp","init","/evs/lantern"`), [3]string{"w", "write", `{"path":"lamp/config.json","content":"{}"}`},
+	world.run("Done.", git("i", `"clone","lantern","lamp"`), [3]string{"w", "write", `{"path":"lamp/config.json","content":"{}"}`},
 		[3]string{"r", "write", `{"path":"lamp/src/README.md","content":"one"}`})
 	world.run("Done.", git("a", `"-C","lamp","add","-A"`), git("c", `"-C","lamp","commit","-m","first"`))
 	pushed := []string{"/evs/lantern/config.json", "evs/lantern/config.json", "lantern/config.json", "/evs/lantern/src/README.md"}
@@ -130,16 +138,19 @@ func TestReportOfAPushedFileHolds(t *testing.T) {
 	}
 	world.away.Store(false)
 	world.run("Done.", git("q", `"-C","lamp","push","-u","origin","main"`))
-	if version, _ := world.writer.world.head(); version != 1 {
-		t.Fatalf("lantern stands at version %d after its first push", version)
+	if version, _ := world.writer.world.head(); version != 2 {
+		made := world.router.made()
+		t.Fatalf("lantern stands at version %d after the push, which was answered with %q", version, testHarnessAskToolText(t, made[len(made)-1], "q"))
 	}
 	for _, name := range append(pushed, "ur://"+world.network.identity.NetworkId.String()+"/lantern/config.json") {
 		if found := world.finds("I updated " + name + " (2 bytes)."); found != "" && !(strings.HasSuffix(name, "README.md") && strings.Contains(found, "has 3 bytes")) {
 			t.Errorf("%s, once it is pushed: %s", name, found)
 		}
 	}
-	if found := world.finds("I updated /evs/lantern/other.json."); found != "no recorded write to /evs/lantern/other.json" {
-		t.Errorf("a file that no commit has: %q", found)
+	for _, name := range []string{"/evs/lantern/other.json", "/evs/lantern/notes.md"} {
+		if found := world.finds("I updated " + name + "."); found != "no recorded write to "+name {
+			t.Errorf("%s, which no commit of the push has: %q", name, found)
+		}
 	}
 }
 
