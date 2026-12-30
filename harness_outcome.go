@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +47,9 @@ const harnessGuestUntested = "the repository's test was not run, since this work
 func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 	if result == nil {
 		return
+	}
+	if result.hidesWrites() {
+		self.written.hide()
 	}
 	if result.isError {
 		if result.commandStarted {
@@ -300,12 +302,9 @@ func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessW
 			}
 			continue
 		}
-		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
-		if err != nil || !guard.files[name] {
-			finding.failures = append(finding.failures, "no recorded write to "+name)
-		} else if claim[2] != "" && claim[2] != strconv.Itoa(len(data)) {
-			finding.failures = append(finding.failures, fmt.Sprintf("%s has %d bytes", name, len(data)))
-		} else {
+		if isKnown, failure := self.fileClaim(workspace, name, claim[2]); failure != "" {
+			finding.failures = append(finding.failures, failure)
+		} else if isKnown {
 			finding.checked = append(finding.checked, "confirmed "+name)
 		}
 	}

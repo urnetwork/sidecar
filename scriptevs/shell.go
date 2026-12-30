@@ -17,8 +17,8 @@ func init() {
 	sidecar.RegisterHarnessShell(shell{})
 }
 
-// The Harness's shell (sidecar's harness_shell.go): each script by itself, but for its agent's /tmp, which is in memory and
-// goes with the agent.
+// The Harness's shell (sidecar's harness_shell.go): each script by itself, but for its agent's /tmp, which is the agent's
+// workspace (workspace.go), or in memory where that is on no disk.
 type shell struct{}
 
 // Unix names that a command of ur has too. In a script they are Unix's, and ur's come with ur before them.
@@ -28,8 +28,20 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	settings := bash.DefaultSettings()
 	settings.RunTimeout = script.Timeout
 	temporary, ok := script.Temporary.(bash.Files)
-	if !ok {
+	if !ok && script.Workspace == nil {
 		temporary = bash.NewMemoryFiles(settings, script.Now)
+	}
+	// what the agent keeps from one script to the next: the workspace stays by itself
+	kept := script.Temporary
+	if script.Workspace == nil {
+		kept = temporary
+	} else {
+		files, err := openWorkspaceFiles(script.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		defer files.Close()
+		temporary = files
 	}
 	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -77,7 +89,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		},
 		Temporary: temporary, Commands: commands, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
-	end := &sidecar.HarnessScriptEnd{Temporary: temporary, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	end.Status = status
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause

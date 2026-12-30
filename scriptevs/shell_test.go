@@ -24,6 +24,8 @@ type testRun struct {
 	git     bool
 	last    any
 	watch   *testWatch
+	// The agent's workspace, nil for none on a disk.
+	workspace *sidecar.HarnessScriptWorkspace
 }
 
 func (self *testRun) files(_ context.Context, method string, params any, result any) error {
@@ -68,7 +70,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
 	script := &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "rg", "skillhub"}, Temporary: self.last,
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
 			self.commands, self.folders = append(self.commands, strings.Join(words, " ")), append(self.folders, sidecar.HarnessScriptFolder(ctx))

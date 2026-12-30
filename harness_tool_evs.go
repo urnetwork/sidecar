@@ -1440,11 +1440,16 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 }
 
 // evs_write and evs_delete: the W push, or for the outward case what the gate's effect came to.
-func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
+func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (answer *HarnessToolResult, err error) {
 	plan, err := harnessEvsWritePlanOf(ctx, tool, network, args)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err == nil {
+			call.wrotePlace(EvsPlace{RepoId: plan.repoId, Path: plan.path}, int64(len(plan.content)), plan.remove)
+		}
+	}()
 	result := newHarnessDesignResult(call)
 	result.SetSource("evs:" + plan.repoId.String())
 	if plan.outward {

@@ -1293,7 +1293,7 @@ Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name>
 | our Harness in an enclave | real bash, as now, with EVS at `/evs` |
 | Claude Code, Codex and others | their own bash, from which `ur bash` can be called |
 
-**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; a `/tmp` in memory that lives as long as the agent; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
+**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; the agent's workspace as `/tmp`, so that what one tool makes the next one finds (on ur.io's page a folder in its memory); and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already. `/evs/mail` isn't there: the agent reads mail with its mail tools.
 
 **When a command needs the person** (found while building). It waits by itself, the script ends there, and what it had printed is kept. A yes runs that one command and not the rest of the script, which nobody was shown.
 

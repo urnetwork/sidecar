@@ -246,11 +246,11 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 		{argv: []string{"clone", "/evs/family"}, want: []string{"clone", address, "family"}},
 		{argv: []string{"clone", "id:" + strings.ReplaceAll(family, "-", "")}, want: []string{"clone", address, "family"}},
 		{argv: []string{"-C", "src", "clone", "family"}, want: []string{"-C", "src", "clone", address, "family"}},
-		// what stays as it is: an address, an outside host's, a folder for an init and every other command
+		{argv: []string{"init", "family"}, want: []string{"-C", "family", "init"}},
+		// what stays as it is: an address, an outside host's and every other command
 		{argv: []string{"clone", address}, want: []string{"clone", address}},
 		{argv: []string{"clone", "https://git.plum.example/family"}, want: []string{"clone", "https://git.plum.example/family"}},
 		{argv: []string{"clone", "git@git.plum.example:family"}, want: []string{"clone", "git@git.plum.example:family"}},
-		{argv: []string{"init", "family"}, want: []string{"init", "family"}},
 		{argv: []string{"log", "family"}, want: []string{"log", "family"}},
 	} {
 		encoded, _ := json.Marshal(map[string][]string{"args": one.argv})
