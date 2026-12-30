@@ -634,6 +634,8 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 	// a day of its own, with hours left in it
 	const day = 24 * time.Hour
 	clock.Advance(clock.Now().Truncate(day).Add(day + 6*time.Hour).Sub(clock.Now()))
+	// so many hours at once end every token, and what a call then tries again after a wait moves only while time passes
+	defer passTestTime(ctx, daemon.world.net)()
 	first := uint32(clock.Now().Unix() / int64(day/time.Second))
 	daemon.prompt(agents["fix"], "Look after the limiter.")
 	daemon.prompt(agents["fix"], "And its tests.")
@@ -788,9 +790,13 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	}
 	defer release()
 	sent := members.ask("may I use your limiter?")
+	// the agents' repos were made by their own devices, which the network's own readers have not read yet
+	world.networks[0].Sync()
 	lose(members)
 	members.follow(members.owner)
 	release()
+	// the reading that was held may have begun before fix's card stood, and then the next one, a moment later, finds it
+	defer passTestTime(world.ctx, world.net)()
 
 	if err := barriers.AwaitHeld(world.ctx, consumeSite, ""); err != nil {
 		t.Fatalf("the daemon did not take the message off the repo: %v", err)
@@ -843,6 +849,8 @@ func TestAMessageOfARemovedMembersAgentIsNotRead(t *testing.T) {
 		if row == nil {
 			t.Fatal("the other member's device is not in the network")
 		}
+		// a daemon reads what others left only while somebody else is in the network (agents_deposit.go's watch)
+		network.ConsentedMember("a member who stays")
 		network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_MEMBER_REVOKE, network.MemberRevoke(row.MemberId)))
 		if network.State().SidecarRow(sender).GetRevokedAt() == 0 {
 			t.Fatal("the member's removal left their device in the network")

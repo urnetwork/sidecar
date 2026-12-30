@@ -422,9 +422,15 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 // only the scope obtained by checking the signed decision, never a caller's
 // edited scope, and never launch on a narrowed or changed head unseen here.
 // A read of the vault that its other writers overtook is made again (evsReadAgain): the claim is written by then, so an
-// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused.
+// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused. Each time takes a
+// look of its own, also inside a longer proof: what the person took back meanwhile counts.
 func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
+	isAgain := false
 	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (start *ProgramScheduledStart, err error) {
+		if isAgain {
+			recordSyncOnceOf(ctx).again()
+		}
+		isAgain = true
 		err = programProved(ctx, func(ctx context.Context) error {
 			start, err = self.checkedOnce(ctx, scheduleId, result, activation)
 			return err

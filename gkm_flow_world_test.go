@@ -158,7 +158,7 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return privateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return self.readerKeySha256 },
+		ReaderKeySha256: func(sidecar.Id) []byte { return self.readerKeySha256 },
 		CheckReaderKey:  func() { self.readerKeyCheckCount += 1 },
 		DelegationPrivateKey: func() (hpke.PrivateKey, error) {
 			if self.delegationPrivateKey == nil {

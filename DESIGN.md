@@ -17006,7 +17006,8 @@ copy      per repo, the source's committed history in version order through the 
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
           by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
           that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
-          one that is off for longer than a key lasts keeps no device from the repos that have moved. While both
+          one that is off for longer than a key lasts keeps no device from the repos that have moved, and a device
+          that lacks a key of one of them asks for it late by the reader key it has at the hosted store. While both
           stores are in use a device that seals something of a repo to another device reads that one's key where the
           repo is, and then at the other store: a device let in during the move has published its key at one of them
           alone;
@@ -17869,7 +17870,10 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           device), so the merge of a device whose Owner agreed to it becomes a later device's there, joined or not
           yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
           named before it, and the island stays open beside the hosted store until then. Where the storage goes
-          home before anything was entered, the merge waits for the store at home again
+          home before anything was entered, the merge waits for the store at home again, and the move home takes the
+          device's name off the log, or the storage could go to no other place and that device couldn't be removed.
+          So it does with the first device, which only cleans up by then, but not where our servers never held one of
+          the network's folders: it may be on that device alone, whose name then stays
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.

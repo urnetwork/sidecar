@@ -38,7 +38,7 @@ func clockSweepLaterGkmClient(t *testing.T, flow *gkmFlowDevice, clock sidecar.C
 			}
 			return privateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return flow.readerKeySha256 },
+		ReaderKeySha256: func(sidecar.Id) []byte { return flow.readerKeySha256 },
 		RecoveryKey: func(memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			return world.recoveryKeys[memberId], nil
 		},

@@ -1664,6 +1664,68 @@ func TestParseLogPageRefusesTamperedPages(t *testing.T) {
 	}
 }
 
+// Puts each version of the ref's log page 0, as before has it, in another batch, which the page now names, as a repo has
+// them that moved away and came back. The parts of a push in parts go too, and its seal names them where they are then.
+func (self *pushFixture) moveLogPageAwayAndBack(before *LogPage) {
+	self.t.Helper()
+	var move func(place *protocol.EvsPlace) *protocol.EvsPlace
+	move = func(place *protocol.EvsPlace) *protocol.EvsPlace {
+		object, err := self.cluster.Get(self.ctx, PlaceBatchKey(place))
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		batchBytes, err := io.ReadAll(object.Body)
+		object.Body.Close()
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		recordBytes := batchBytes[place.GetOffset() : place.GetOffset()+place.GetLength()]
+		record, err := self.engine.records.parseRecord(recordBytes)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if record.Type == protocol.EvsBatchRecordType_EVS_BATCH_SEAL {
+			statementBytes, sealParts, err := sidecar.ParseEvsSealRecordBody(record.Body)
+			if err != nil {
+				self.t.Fatal(err)
+			}
+			for _, sealPart := range sealParts {
+				sealPart.Place = move(sealPart.Place)
+			}
+			record.Body = sidecar.EvsSealRecordBody(statementBytes, sealParts)
+			if copy(recordBytes, record.Bytes(nil)) != len(recordBytes) {
+				self.t.Fatal("a seal that names other places has another length")
+			}
+		}
+		if err := self.cluster.Delete(self.ctx, PlaceBatchKey(place)); err != nil {
+			self.t.Fatal(err)
+		}
+		now := proto.Clone(place).(*protocol.EvsPlace)
+		now.Seq += 1000
+		if _, err := self.cluster.PutIfNoneMatch(self.ctx, PlaceBatchKey(now), batchBytes, nil); err != nil {
+			self.t.Fatal(err)
+		}
+		return now
+	}
+	window := []byte{}
+	for _, entry := range before.Entries {
+		now := *entry
+		now.Place = move(entry.Place)
+		window = append(window, now.Encode()...)
+	}
+	repoId, refId := self.check.repoId, self.check.refId
+	after, err := BuildLogPage(repoId, refId, 0, before.FirstChain, window, before.Statements)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.cluster.Delete(self.ctx, LogPageKey(repoId, refId, 0)); err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := self.cluster.PutIfNoneMatch(self.ctx, LogPageKey(repoId, refId, 0), after.Bytes, nil); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // A repo that moved away and came back has its versions in other batches. A process that kept a log page from before finds
 // nothing where that page puts a version, and then reads it by the page as it is now.
 func TestReadTakesALogPageAnewOnceItsRecordIsFoundNowhere(t *testing.T) {
@@ -1690,40 +1752,7 @@ func TestReadTakesALogPageAnewOnceItsRecordIsFoundNowhere(t *testing.T) {
 		engines[i] = engine
 	}
 	engine, cancels := engines[0], engines[1]
-
-	// away and back: each version of the page in another batch, which the page now names
-	window := []byte{}
-	for _, entry := range before.Entries {
-		object, err := fixture.cluster.Get(fixture.ctx, PlaceBatchKey(entry.Place))
-		if err != nil {
-			t.Fatal(err)
-		}
-		batchBytes, err := io.ReadAll(object.Body)
-		object.Body.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := fixture.cluster.Delete(fixture.ctx, PlaceBatchKey(entry.Place)); err != nil {
-			t.Fatal(err)
-		}
-		now := *entry
-		now.Place = proto.Clone(entry.Place).(*protocol.EvsPlace)
-		now.Place.Seq += 1000
-		if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, PlaceBatchKey(now.Place), batchBytes, nil); err != nil {
-			t.Fatal(err)
-		}
-		window = append(window, now.Encode()...)
-	}
-	after, err := BuildLogPage(repoId, refId, 0, before.FirstChain, window, before.Statements)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.cluster.Delete(fixture.ctx, LogPageKey(repoId, refId, 0)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, LogPageKey(repoId, refId, 0), after.Bytes, nil); err != nil {
-		t.Fatal(err)
-	}
+	fixture.moveLogPageAwayAndBack(before)
 
 	// a reader takes a record that is said to be missing for one that never comes
 	body, err := proto.Marshal(&protocol.EvsReadRequest{
@@ -1758,6 +1787,148 @@ func TestReadTakesALogPageAnewOnceItsRecordIsFoundNowhere(t *testing.T) {
 	if page, err := cancels.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0); err != nil || placesEqual(page.Entries[1].Place, before.Entries[1].Place) {
 		t.Errorf("after a DROP whose record was found nowhere the process still goes by the page it kept: %v", err)
 	}
+}
+
+// A push in parts committed at version 1, then enough pushes that log page 0 holds it.
+func (self *pushFixture) pageOutPushInParts() *sidecar.EvsBuiltPush {
+	self.t.Helper()
+	token := self.token(self.check.signerId)
+	built := self.built(self.partsPlan(protocol.EvsRefMode_EVS_REF_FILE, 1100))
+	self.requireCommitted(self.seal(token, built, self.postParts(token, built)), 1)
+	self.awaitStepEights()
+	for version := uint64(2); version <= EvsWindowPageOutEntryCount+1; version += 1 {
+		self.commitOne(protocol.EvsRefMode_EVS_REF_FILE, fmt.Sprintf("after %d", version))
+	}
+	return built
+}
+
+// A push in parts names them in its seal. A process that kept that record too from before the repo moved away and came
+// back finds nothing where it puts a part, and then reads the part where the seal as it is now has it.
+func TestReadTakesASealAnewOnceItsPartIsFoundNowhere(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	built := fixture.pageOutPushInParts()
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	readsOf := func(engine *EvsEngine) (*readPushes, *readPush) {
+		t.Helper()
+		pushes := newReadPushes(engine, fixture.ctx, fixture.cluster, repoId, refId, fixture.head().Head)
+		push, err := pushes.at(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pushes, push
+	}
+	var before *LogPage
+	engines := [2]*EvsEngine{}
+	for i := range engines {
+		engine, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		if before, err = engine.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0); err != nil {
+			t.Fatal(err)
+		}
+		// the seal alone, as a look for a path that the push does not hold leaves it
+		pushes, push := readsOf(engine)
+		if err := pushes.readRecord(push); err != nil || len(push.sealParts) != len(built.Parts) {
+			t.Fatalf("the seal names %d parts of %d: %v", len(push.sealParts), len(built.Parts), err)
+		}
+		engines[i] = engine
+	}
+	fixture.moveLogPageAwayAndBack(before)
+
+	request := &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fixture.head().Version()}
+	for part := range built.Parts {
+		request.Pushes = append(request.Pushes, &protocol.EvsReadPush{PushId: built.Statement.Push.GetPushId(), Version: 1, Part: uint32(part + 1)})
+	}
+	body, err := proto.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := decodeReadFrames(t, fixture.requestOn(engines[0], http.MethodPost, "/read", fixture.token(fixture.check.signerId), body).Body.Bytes())
+	if !reply.ended || len(reply.objects) != len(built.Parts) {
+		t.Fatalf("a read of %d parts: %d, ended %v", len(built.Parts), len(reply.objects), reply.ended)
+	}
+	for _, object := range reply.objects {
+		if object.GetMissing() {
+			t.Errorf("part %d of the push is said to be missing", object.GetNumber())
+		}
+	}
+	pushes, push := readsOf(engines[1])
+	for part := range built.Parts {
+		if changes, err := pushes.changesOf(push, part); err != nil || len(changes) == 0 {
+			t.Errorf("part %d has %d changes: %v", part+1, len(changes), err)
+		}
+	}
+}
+
+// A reader settles on a record that is said to be missing: it never asks for it again. A log page or a seal that the store
+// did not answer for says nothing of the record, so the reply ends as any that evs could not finish, and the next has it.
+func TestReadSaysNoRecordMissingWhileTheStoreDoesNotAnswer(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.pageOutPushInParts()
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	newEngine := func() *EvsEngine {
+		t.Helper()
+		engine, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		return engine
+	}
+	kept := newEngine()
+	before, err := kept.readLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageKey := LogPageKey(repoId, refId, 0)
+	requireAskedAgain := func(label string, engine *EvsEngine, unansweredKey string, version uint64, part uint32) {
+		t.Helper()
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+			Op: sidecartest.FaultOpGet, KeyPrefix: unansweredKey, Result: sidecartest.FailBeforeApply,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		body, err := proto.Marshal(&protocol.EvsReadRequest{
+			RefId: refId.Bytes(), PinVersion: fixture.head().Version(),
+			Pushes: []*protocol.EvsReadPush{{PushId: before.Entries[version-1].PushId.Bytes(), Version: version, Part: part}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func() *bytes.Reader {
+			return bytes.NewReader(fixture.requestOn(engine, http.MethodPost, "/read", fixture.token(fixture.check.signerId), body).Body.Bytes())
+		}
+		frames := sidecar.NewEvsReadFrames(read())
+		for {
+			frame, err := frames.Next()
+			if err == nil {
+				if frame.GetObject().GetMissing() {
+					t.Errorf("%s: the record is said to be missing", label)
+				}
+				continue
+			}
+			var refusal *sidecar.EvsError
+			if !errors.As(err, &refusal) || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE {
+				t.Errorf("%s: the reply ended with %v", label, err)
+			}
+			break
+		}
+		again, err := io.ReadAll(read())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := decodeReadFrames(t, again); len(reply.objects) != 1 || reply.objects[0].GetMissing() {
+			t.Errorf("%s: the next read has %d records", label, len(reply.objects))
+		}
+	}
+	requireAskedAgain("the log page", newEngine(), pageKey, 2, 0)
+	requireAskedAgain("the seal", newEngine(), PlaceBatchKey(before.Entries[0].Place), 1, 1)
+	fixture.moveLogPageAwayAndBack(before)
+	requireAskedAgain("the log page read anew", kept, pageKey, 2, 0)
 }
 
 // DESIGN-DETAILS 9.2.2's leaf row: a fold records where each folded change sits in its statement's list, and the read

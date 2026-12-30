@@ -1,6 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
-// What the page says of a move to the hosted store before the person's yes (storage_upgrade.go's look).
+// What the page says of a move to the hosted store before the person's yes (storage_upgrade.go's look), and what the move makes of
+// a repo that the store here says nothing of (storage_upgrade_repo.go).
 
 package sidecar
 
@@ -93,5 +94,91 @@ func TestStorageUpgradeCountsWhatAnotherDeviceMade(t *testing.T) {
 	}
 	if look.ByteCount != 2*folderByteCount+1 || largest != folderByteCount+1 {
 		t.Errorf("the page says that %d bytes move, the largest folder %d, and this device holds %d of the person's", look.ByteCount, largest, 2*folderByteCount+1)
+	}
+}
+
+// The store here refuses its own device a repo that its log gives it no right to: another member's own, and one that was made
+// with our servers since the log went there. The move goes on. What is in use here stays for its member's own device to bring,
+// also where that device has just closed it, and what isn't here is none of this move's.
+func TestStorageUpgradeGoesOnPastReposThatTheStoreRefusesIt(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageMergeHomeWorld(t)
+	net := world.home
+	theirMemberId, theirs := net.consentedMember("another member")
+	// a general folder of theirs this device administers too, as every member does where the network has no policy document
+	create := func(label string) Id {
+		repoId := testConfigId(label)
+		net.mustPost(theirs, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+		})
+		return repoId
+	}
+	usedId, closedId := create("a vault in use"), create("a vault that its member's device brings")
+	unwrittenId, thereId := create("a vault that nobody has written to"), create("a vault made with our servers")
+
+	home := world.atHome()
+	mover := home.sidecar
+	mover.setAuthority(&storageJoinTestAuthority{testActAuthority: &testActAuthority{}, state: net.log.State()})
+	cluster, err := home.service().Backend().BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for repoId, state := range map[Id]protocol.EvsRepoState{
+		usedId: protocol.EvsRepoState_EVS_REPO_ACTIVE, closedId: protocol.EvsRepoState_EVS_REPO_MOVING, unwrittenId: protocol.EvsRepoState_EVS_REPO_KEYING,
+	} {
+		object := evsTestRepoObject(state, "")
+		object.RepoId, object.NetworkId = repoId.Bytes(), net.networkId.Bytes()
+		if state == protocol.EvsRepoState_EVS_REPO_MOVING {
+			object.MigrationId = NewId().Bytes()
+		}
+		content, err := MarshalEvsRepoObject(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.PutIfNoneMatch(ctx, EvsRepoObjectKey(repoId), content, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuses := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		status, _ := EvsRefusalStatus(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		evsTestRefuse(writer, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+	})
+	engine := mover.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	migration := testStorageMove(StorageMoveStageFiles)
+	migration.Upgrade, migration.Repos = &SidecarMigrationToHosted{LogMoveId: NewId()}, nil
+	migration.Source = StorageStoreRef{Mode: StorageModeNetwork, HolderId: &net.owner.sidecarId, GenesisSha256: net.chain0()}
+	run := &storageUpgradeRun{
+		mover: &storageTeamMover{sidecar: mover}, engine: engine, migration: migration,
+		held: &storageUpgradeSource{
+			service: home.service(), ref: migration.Source, state: net.log.State(),
+			identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()},
+		},
+		source: evsTestPipeClient(t, refuses, evsTestDiskStore(t), nil), destination: evsTestPipeClient(t, http.NotFoundHandler(), evsTestDiskStore(t), nil),
+	}
+	// a second look finds what the first one wrote down
+	for look := range 2 {
+		if look == 1 {
+			// as this device recorded it while it still administered the repo
+			migration.repo(closedId).Closed = &SidecarMigrationClosed{AtMillis: 1}
+		}
+		if err := run.takeRepos(ctx); err != nil {
+			t.Fatalf("look %d: a repo that the store refuses this device ended the move: %v", look+1, err)
+		}
+		stay := map[Id]bool{}
+		for _, repo := range migration.Repos {
+			stay[repo.RepoId] = repo.Stays != nil && *repo.Stays == theirMemberId && !repo.Admin
+		}
+		if len(stay) != 2 || !stay[usedId] || !stay[closedId] {
+			t.Errorf("look %d: the move has %v, want what is in use here, the vault %s and the closed one %s, each left to its member. Not here is %s", look+1, stay, usedId, closedId, thereId)
+		}
+		if closed := migration.closedRepo(); closed != nil {
+			t.Fatalf("look %d: the move takes the repo that another member's device closed for one of its own, and tries for ever to bring it: %+v", look+1, closed)
+		}
+	}
+	if err := run.moveFiles(ctx); err != nil || !migration.Upgrade.Closed {
+		t.Errorf("with nothing of its own left the move ended with %v, the store here closed to new repos: %t", err, migration.Upgrade.Closed)
 	}
 }
