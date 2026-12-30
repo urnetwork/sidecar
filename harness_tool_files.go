@@ -438,6 +438,8 @@ type harnessEditArgs struct {
 	documents FileDocuments
 	Path      string
 	Edits     []*harnessEditReplacement
+	// What of the edits apply read another way than it was written.
+	readSo []string
 }
 
 // The arguments of an edit call.
@@ -475,73 +477,6 @@ func harnessParseEditArgs(args []byte) (*harnessEditArgs, error) {
 		return nil, errors.New("Edit tool input is invalid. edits must contain at least one replacement.")
 	}
 	return parsed, nil
-}
-
-// A matched replacement.
-type harnessEditMatch struct {
-	editIndex int
-	at        int
-	length    int
-	newText   string
-}
-
-// content with edits applied, each matched exactly and once against content as it was, never overlapping, refused
-// with Pi's errors otherwise (edit-diff.js's applyEditsToNormalizedContent without its fuzzy fallback).
-func harnessApplyEdits(content string, edits []*harnessEditReplacement, path string) (string, error) {
-	total := len(edits)
-	label := func(index int) string {
-		if total == 1 {
-			return "the text"
-		}
-		return fmt.Sprintf("edits[%d]", index)
-	}
-	matches := []*harnessEditMatch{}
-	for i, edit := range edits {
-		oldText := strings.ReplaceAll(strings.ReplaceAll(edit.OldText, "\r\n", "\n"), "\r", "\n")
-		newText := strings.ReplaceAll(strings.ReplaceAll(edit.NewText, "\r\n", "\n"), "\r", "\n")
-		if oldText == "" {
-			if total == 1 {
-				return "", fmt.Errorf("oldText must not be empty in %s.", path)
-			}
-			return "", fmt.Errorf("edits[%d].oldText must not be empty in %s.", i, path)
-		}
-		count := strings.Count(content, oldText)
-		switch {
-		case count == 0 && total == 1:
-			return "", fmt.Errorf("Could not find the exact text in %s. The old text must match exactly including all whitespace and newlines.", path)
-		case count == 0:
-			return "", fmt.Errorf("Could not find edits[%d] in %s. The oldText must match exactly including all whitespace and newlines.", i, path)
-		case 1 < count && total == 1:
-			return "", fmt.Errorf("Found %d occurrences of the text in %s. The text must be unique. Please provide more context to make it unique.", count, path)
-		case 1 < count:
-			return "", fmt.Errorf("Found %d occurrences of %s in %s. Each oldText must be unique. Please provide more context to make it unique.", count, label(i), path)
-		}
-		matches = append(matches, &harnessEditMatch{editIndex: i, at: strings.Index(content, oldText), length: len(oldText), newText: newText})
-	}
-	slices.SortFunc(matches, func(a *harnessEditMatch, b *harnessEditMatch) int { return a.at - b.at })
-	for i := 1; i < len(matches); i += 1 {
-		previous, current := matches[i-1], matches[i]
-		if current.at < previous.at+previous.length {
-			return "", fmt.Errorf("edits[%d] and edits[%d] overlap in %s. Merge them into one edit or target disjoint regions.",
-				previous.editIndex, current.editIndex, path)
-		}
-	}
-	builder := strings.Builder{}
-	last := 0
-	for _, match := range matches {
-		builder.WriteString(content[last:match.at])
-		builder.WriteString(match.newText)
-		last = match.at + match.length
-	}
-	builder.WriteString(content[last:])
-	edited := builder.String()
-	if edited == content {
-		if total == 1 {
-			return "", fmt.Errorf("No changes made to %s. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.", path)
-		}
-		return "", fmt.Errorf("No changes made to %s. The replacements produced identical content.", path)
-	}
-	return edited, nil
 }
 
 // A line diff of before and after for the edit card: each changed line, its number, - for before and + for after,
@@ -609,6 +544,7 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 
 // The bytes of the file named so with the edits applied, and its text before and after them, as the edit's diff has both.
 func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte) (content []byte, before string, after string, err error) {
+	self.readSo = nil
 	lines, isDocument, err := harnessDocumentLines(self.documents, name, data)
 	if err != nil {
 		return nil, "", "", err
@@ -639,10 +575,11 @@ func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte
 			}
 		}
 	}
-	edited, err := harnessApplyEdits(original, self.Edits, name)
+	edited, readSo, err := harnessApplyEdits(original, self.Edits, name)
 	if err != nil {
 		return nil, "", "", err
 	}
+	self.readSo = readSo
 	if appendNewline {
 		edited = strings.TrimSuffix(edited, "\n")
 	}
@@ -702,6 +639,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	}
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
+		readSo:      edit.readSo,
 		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
 		Details:     details,
 		Trust:       HarnessToolTrusted,

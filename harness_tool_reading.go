@@ -133,6 +133,19 @@ func (self *ToolReading) Note() string {
 	return "The call was read so: " + strings.Join(self.notes, "; ") + "."
 }
 
+// The reading with what the tool itself read another way, as it ran.
+func (self *ToolReading) with(notes []string) *ToolReading {
+	if len(notes) == 0 {
+		return self
+	}
+	with := &ToolReading{}
+	if self != nil {
+		*with = *self
+	}
+	with.notes = append(slices.Clone(with.notes), notes...)
+	return with
+}
+
 // Whether the reading is of these very words. A call whose arguments were replaced since has none.
 func (self *ToolReading) of(name string, raw []byte) bool {
 	return self != nil && self.refusal == "" && self.name == name && bytes.Equal(self.raw, raw)
