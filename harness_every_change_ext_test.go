@@ -15,7 +15,7 @@ import (
 )
 
 // The first line of ours that says what a call changed, or that it changed nothing.
-var everyChangeLine = regexp.MustCompile(`^(changed|new|moved|deleted|emptied|wrote over|made|set the (mode|time)|staged|unstaged|committed|pushed|fetched|on the branch|\S+ is your clone of|\S+ (is back at|has [0-9]+ commits? more)) `)
+var everyChangeLine = regexp.MustCompile(`^(changed|new|moved|deleted|emptied|wrote over|made|set the (mode|time)|saved|staged|unstaged|committed|pushed|fetched|on the branch|\S+ is your clone of|\S+ (is back at|has [0-9]+ commits? more)) `)
 
 var everyNothingLine = regexp.MustCompile(`^(Nothing was (changed|added|committed|pushed|cloned|deleted|moved)|No file was changed|Nothing of the script ran)`)
 
@@ -56,11 +56,11 @@ var everyChanging = map[string]*everyChange{
 	"mkdir":  {change: `mkdir -p in/it`, nothing: `mkdir -p "$PWD"`},
 	"mktemp": {change: `mktemp c.XXXXXX`, nothing: `mktemp -d none/c.XXXXXX`},
 	"mv":     {change: `mv a.md c.md`, nothing: `mv -n a.md b.md`},
-	"patch":  {setup: `sed 's/one/four/' a.md > c.md; diff -u a.md c.md > c.diff`, change: `patch a.md c.diff`, nothing: `patch b.md c.diff`},
+	"patch":  {setup: `sed 's/one/four/' a.md > c.md; diff -u a.md c.md > c.diff`, change: `patch a.md c.diff`, nothing: `patch a.md none.diff`},
 	"rm":     {change: `rm a.md`, nothing: `rm -f none.md`}, "rmdir": {setup: `mkdir /tmp/in`, change: `rmdir /tmp/in`, nothing: `rmdir none`},
 	"sed":   {change: `sed -i 's/one/four/' a.md`, nothing: `sed -i 's/nine/four/' a.md`},
 	"sh":    {change: `sh -c 'echo three > c.md'`, nothing: `sh -c 'rm -f none.md'`},
-	"shred": {change: `shred -u a.md`, nothing: `shred none.md`},
+	"shred": {change: `shred -u a.md`, nothing: `shred none.md`, isTemporary: true},
 	"sort":  {change: `sort -r -o a.md a.md`, nothing: `sort -o b.md b.md`},
 	"split": {change: `split -l 1 a.md`, nothing: `split -l 1 none.md`},
 	"tar":   {change: `tar cf c.tar a.md`, nothing: `tar xf none.tar`},
@@ -83,7 +83,15 @@ var everyReading = strings.Fields(`[ arch b2sum base32 base64 basename basenc bc
 
 // The tools that may change something and change no file: what they change, their own answers tell. A tool that writes files
 // belongs in the test below with a call of it.
-var everyOtherTool = map[string]string{}
+var everyOtherTool = map[string]string{
+	"folder_write": "a file on the person's phone, told in the same words (TestGivenFolderChangesAreTold)", "folder_delete": "the same",
+	"agent_launch": "starts an agent", "agent_prompt": "gives an agent its next work", "agent_stop": "stops an agent", "job_stop": "stops a command that runs behind the turn",
+	"context_edit": "what the agent itself still reads", "work_plan": "the run's plan", "work_items": "the items of that plan",
+	"thread_file": "what waits for the person", "report_problem": "a report, once the person sends it", "record_append": "one record, whose id it answers",
+	"enclave_create": "an enclave", "enclave_delete": "the same", "enclave_start": "the same", "enclave_stop": "the same",
+	// no command of ours, and nobody sees which files it touched
+	"bash": "whatever the shell of an enclave's container does", "ssh_exec": "whatever another computer's shell does",
+}
 
 // SKL-22. Every tool and every command of ur bash that can change something says what it changed, or first that it changed
 // nothing. One that is new and is in none of the lists fails here.

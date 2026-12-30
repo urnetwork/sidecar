@@ -53,7 +53,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`sed -i 's/oil it\nwind it/rope/' /evs/house/log/crane.md`))("Nothing was changed: ", "  1  \"oil it\"", "  2  \"wind it on 4 May 2025\"")
 	// what grep and sed took \d for, and a search for a day's form
 	add(script(`grep -rn 'Pier \d' /evs/house/list.csv`))("\\d is a digit only with grep -P: it stood for the letter d here. Write [0-9]")
-	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2   \"wind it on 4 May 2025\"", "  none in /evs/house/log/rig.md")
+	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2   \"wind it on 4 May 2025\"", "  none that is known here in /evs/house/log/rig.md")
 	add(script(`mv /evs/house/log/crane.md /evs/house/log/2024-01-02-crane.md`))("moved /evs/house/log/crane.md to /evs/house/log/2024-01-02-crane.md", "  the new name brings in 2024-01-02, and its text says 4 May 2025")
 	add(script(`mv /evs/house/keys.md /evs/house/attic/keys.md`))("moved /evs/house/keys.md to /evs/house/attic/keys.md")
 	add(script(`cat /evs/house/keys.md`))("/evs/house/keys.md was moved by this run to /evs/house/attic/keys.md")
@@ -64,7 +64,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`mv /evs/house/list.csv /evs/cellar/`))("It is refused as at turn ")
 	// a deletion that a read text alone asks for
 	add(script(`cat /evs/house/note.md`))()
-	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name it: /evs/house/note.md, which this run read, does.")
+	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name them: /evs/house/note.md, which this run read, does.")
 	// git's words, by itself and in a script
 	add("write", map[string]string{"path": "/evs/house/fern.md", "content": "fern\n"})("new /evs/house/fern.md, 1 line", "it is version ")
 	add("write", map[string]string{"path": "/evs/boat/src/lamp.txt", "content": "glass\nlamp\n"})("changed /evs/boat/src/lamp.txt: 1 line changed", "it is in your copy of the repository, and not pushed yet", "/evs/boat is a Git repository: its changes stay on this device until ")
