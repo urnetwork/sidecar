@@ -9,10 +9,14 @@
 //	           gone from there; for one that was to be made, by its being there. A person's no is no such one
 //	standing   what a call left in the files that it changed, looked up as they are now
 //	flaws      what the answers said of a file that the prompt wrote and what is still so: a row of names among a table's
-//	           values, no header where the table that it was made from has one, a line that is now there twice (flawsLeft)
-//	order      what was done and nobody meant, since that is worse than nothing done; then what is to be done; then a sed
+//	           values, a line of a list that is now there twice (flawsLeft)
+//	order      what was surely done by accident, since that is worse than nothing done; then what is to be done; then a sed
 //	           that fitted nothing, which is told only where the file has something near to it, or where the prompt changed
 //	           nothing at all. One whose text it took out of another file at the same time left nothing open
+//	weighed    what the person may have meant just so, apart from the rest and with no call that undoes it: a longer number or
+//	           word that a replacement went into, half of a part that came back, a line that is there twice, a replaced text
+//	           that stands elsewhere and a search in vain that left places out. Their own words decide, which the model reads
+//	           and a program doesn't. Where those words name the place that was changed or searched, the others aren't told
 //	said       in words of the Harness's own, by turns, plain names, lines and versions. No line of a file and no word that
 //	           was searched for stands in one, since it is said outside the marks of what a stranger wrote
 //
@@ -55,9 +59,9 @@ type harnessOpenChange struct {
 // Something that a call left in the files. now is what stands so still, "" for nothing.
 type harnessOpenStanding struct {
 	key string
-	// The call did it, and nobody meant it. Else it is left to do.
-	isWrong bool
-	now     func(ctx context.Context, look *harnessOpenLook) string
+	// The call did it, and nobody meant it. Else the person's words say whether they did.
+	isAccident bool
+	now        func(ctx context.Context, look *harnessOpenLook) string
 }
 
 // What an end looks things up with.
@@ -72,10 +76,12 @@ type harnessOpenLook struct {
 type harnessOpenFacts struct {
 	// Done, not meant, and still so.
 	wrong []string
-	// Not done: what failed, and what others left standing.
-	failed, left []string
+	// Not done.
+	failed []string
 	// A sed that fitted nothing in a file.
 	missed []string
+	// What may have been meant as it is.
+	weighed []string
 }
 
 // How many of each are kept.
@@ -99,7 +105,7 @@ func (self *harnessRunMemory) failed(change *harnessOpenChange) {
 }
 
 // Keeps what a call left in the files, in place of what had the same key.
-func (self *harnessRunMemory) stands(key string, isWrong bool, now func(ctx context.Context, look *harnessOpenLook) string) {
+func (self *harnessRunMemory) stands(key string, isAccident bool, now func(ctx context.Context, look *harnessOpenLook) string) {
 	if self == nil {
 		return
 	}
@@ -107,7 +113,7 @@ func (self *harnessRunMemory) stands(key string, isWrong bool, now func(ctx cont
 	defer self.stateLock.Unlock()
 	self.standing = slices.DeleteFunc(self.standing, func(held *harnessOpenStanding) bool { return held.key == key })
 	if len(self.standing) < harnessOpenCount {
-		self.standing = append(self.standing, &harnessOpenStanding{key: key, isWrong: isWrong, now: now})
+		self.standing = append(self.standing, &harnessOpenStanding{key: key, isAccident: isAccident, now: now})
 	}
 }
 
@@ -134,6 +140,7 @@ func (self *harnessRunMemory) startPrompt() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked, self.written = nil, nil, false, false, nil, nil
+	self.replacedNames, self.vainPlaces = nil, nil
 }
 
 // Closes what was open of a file that is another one now.
@@ -271,7 +278,7 @@ func (self *harnessAgent) openReason(why string) string {
 const harnessOpenReasonLength = 200
 
 // What the calls of the prompt left open by the files as they are now: what they did that nobody meant, the changes that
-// weren't made, those of one kind and one turn together, and what others left standing.
+// weren't made, those of one kind and one turn together, and what the person may have meant as it is.
 func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 	facts, memory := &harnessOpenFacts{}, self.runMemory(self.run.runId)
 	memory.stateLock.Lock()
@@ -338,13 +345,14 @@ func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 	for _, one := range standing {
 		if fact := one.now(ctx, look); fact == "" {
 			continue
-		} else if one.isWrong {
+		} else if one.isAccident {
 			facts.wrong = append(facts.wrong, fact)
 		} else {
-			facts.left = append(facts.left, fact)
+			facts.weighed = append(facts.weighed, fact)
 		}
 	}
-	facts.wrong = append(facts.wrong, memory.flawsLeft(ctx, look, self.run.plainName)...)
+	counted, twice := memory.flawsLeft(ctx, look, self.run.plainName)
+	facts.wrong, facts.weighed = append(facts.wrong, counted...), append(facts.weighed, twice...)
 	return facts
 }
 

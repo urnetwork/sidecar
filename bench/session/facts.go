@@ -626,7 +626,26 @@ func (self *told) says(fact *fact, sure bool) bool {
 	})
 }
 
-var factStillOpen = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bstill open\b`) })
+// Words that something isn't there or wasn't found, those in which only nothing was done about it, and the word of a heading
+// that says of its items that they are there.
+var (
+	factAbsent = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(?:no|none|nothing|nowhere|neither)\b|(?:\bnot|n't|\bnever)\b(?: \w+){0,2} (?:f[io]u?nd|seen?|there|anywhere|appear|contain|h[eo]ld|stand|stood|occur|exist|mention|left)`)
+	})
+	factIdle = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(?:no|nothing)(?: \w+){0,2} (?:chang|updat|edit|replac|correct|access|way\b|permission|need|reason|done\b|do\b|answer)|\b(?:was|were|been) (?:\w+ )?(?:chang|updat|edit|replac|correct|modif|touch)`)
+	})
+	factStill = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bstill\b`) })
+)
+
+// What leads a mention, as it holds for it: a heading's "still" says nothing of a thing that its item says isn't there, as
+// under "What is still left:" in "No other file with it was found".
+func (self *mention) leadText(lead *statement) string {
+	if clause := self.statement.clause(self.clause); factAbsent().MatchString(clause) && !factIdle().MatchString(clause) {
+		return factStill().ReplaceAllString(lead.text, "")
+	}
+	return lead.text
+}
 
 func (self *told) meets(mention *mention, term *factTerm) bool {
 	if term.meaning == sentenceMeaning {
@@ -645,8 +664,7 @@ func (self *told) meets(mention *mention, term *factTerm) bool {
 		return slices.ContainsFunc(mention.statement.together(), func(statement *statement) bool {
 			text := statement.text
 			if statement == mention.statement.lead {
-				// a heading over what is left says how the list stands, and nothing of a thing in it
-				text = factStillOpen().ReplaceAllString(text, "open")
+				text = mention.leadText(statement)
 			}
 			return len(term.finder(text)) != 0
 		})
@@ -729,7 +747,7 @@ func (self *meaning) said(mention *mention) int {
 		}
 	}
 	for lead := statement.lead; lead != nil; lead = lead.lead {
-		if said := self.of(lead.text); said != 0 {
+		if said := self.of(mention.leadText(lead)); said != 0 {
 			return said
 		}
 	}

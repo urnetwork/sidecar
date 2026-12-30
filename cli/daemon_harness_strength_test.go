@@ -795,7 +795,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	admissions := played(admissionFrom, 4)
-	const refused = "\n- turn 1: edit of notes.txt failed\nDo now what is still to be done of it, and put right what went wrong."
+	const refused = "\n- turn 1: write of notes.txt failed\nDo now what is still to be done of it, and put right what went wrong."
 	if messages := admissions[3].Request.Messages; !strings.Contains(messages[len(messages)-1].Text(), refused) {
 		t.Fatalf("before its end the run was told %q", messages[len(messages)-1].Text())
 	}

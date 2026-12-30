@@ -69,7 +69,7 @@ func TestHarnessRefusedChangeIsNotThePersonsNo(t *testing.T) {
 	facts := func(authority harnessContextEditAuthority, args string) string {
 		agent.startThreadCheck()
 		agent.noteRefusedChange(&harnessCallResult{toolCall: &HarnessPiToolCall{Name: "write", Arguments: []byte(args)}, isError: true, authority: authority})
-		return strings.Join(agent.endFacts(t.Context(), nil), "; ")
+		return strings.Join(agent.endFacts(t.Context(), nil).all(), "; ")
 	}
 	if got := facts(harnessContextEditApproval, `{"path":"tides.md"}`); got != "" {
 		t.Errorf("after the person's no: %q", got)

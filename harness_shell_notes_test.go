@@ -238,11 +238,8 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Content: []byte("x\n")})
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Remove: true, BaseVersion: 4})
 	})
-	want := `1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
-  /evs/shed/list.csv:3
-  3 - "Tamsin,pineapple"
-  3 + "Tamsin,ashapple"
-  the file as it was before this: ur evs read /evs/shed/list.csv --version 3
+	want := `1 of the 2 places held a longer word, "pineapple" and not "pine", and says "ashapple" now: /evs/shed/list.csv:3
+  to put that line back: ur evs undo /evs/shed/list.csv --version 4 --line 3
 5 files: 1 changed, 1 new, 2 moved, 1 deleted; 2 more were read and stay as they were
 what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 changed /evs/shed/list.csv: 2 lines changed

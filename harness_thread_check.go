@@ -94,7 +94,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if !self.threadCheck.followUpSent && (self.threadCheck.factsCount == 0 || len(facts) != 0) {
+	if !self.threadCheck.followUpSent && (self.threadCheck.factsCount == 0 || facts != nil) {
 		var named []string
 		if self.controls.RequireAsks.enabled(!self.weakHarness()) && self.filesThreads() {
 			named = self.threadsUnfiled(checkCtx, gathered)

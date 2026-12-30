@@ -124,7 +124,7 @@ func (self *harnessHalfBack) pair(older *harnessFileVersion, newer *harnessFileV
 		text += fmt.Sprintf(". %s, which went for it, stood there too, as line %d", quoted(wentAt), wentAt+1)
 	}
 	word, made := harnessNoteWord(self.name), self.base+1
-	self.memory.stands("half\x00"+self.name, true, harnessHalfStands(self.name, came, older.version, harnessTexts(then, missing), self.memory.atTurn()))
+	self.memory.stands("half\x00"+self.name, false, harnessHalfStands(self.name, came, older.version, harnessTexts(then, missing), self.memory.atTurn()))
 	return []string{text, fmt.Sprintf("to undo this and put back what version %d took out: ur evs undo %s --version %d, then ur evs undo %s --version %d", newer.version, word, made, word, newer.version)}
 }
 

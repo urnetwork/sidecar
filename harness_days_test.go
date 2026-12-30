@@ -38,14 +38,14 @@ func TestASearchForADaysFormIsAnsweredWithDays(t *testing.T) {
 	const want = ` A day or a year stands in 2:
   /evs/shed/rope.md:2   "Bought on 4 June 2026, 20 m"
   /evs/shed/tar.md:1   "Tar, 1/2/26"
-  none in /evs/shed/oars.md`
+  none that is known here in /evs/shed/oars.md`
 	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"YYYY-MM-DD"}}, files); got != `Nothing holds "YYYY-MM-DD", in 3 files searched. The letters stand for themselves.`+want {
 		t.Error(got)
 	}
 	if got := testNearText(&HarnessScriptSearch{Patterns: []string{`\d{4}-\d{2}`}}, files); got != `Nothing holds "\\d{4}-\\d{2}", in 3 files searched.`+want {
 		t.Error(got)
 	}
-	if got := testNearText(&HarnessScriptSearch{Patterns: []string{`\d{4}-\d{2}`}}, files[2:]); got != `Nothing holds "\\d{4}-\\d{2}", in 1 file searched. No day and no year stands in what the files hold.` {
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{`\d{4}-\d{2}`}}, files[2:]); got != `Nothing holds "\\d{4}-\\d{2}", in 1 file searched. No day and no year that is known here stands in what the files hold.` {
 		t.Error(got)
 	}
 	// what the person hid is told as neither
@@ -54,6 +54,19 @@ func TestASearchForADaysFormIsAnsweredWithDays(t *testing.T) {
 	near.Line(1, []byte("Bought on 4 June 2026"))
 	if got := near.dayText(DefaultHarnessNoteSettings(), nil); got != "" {
 		t.Error(got)
+	}
+}
+
+// A text has a day or a year in every form that people write one in.
+func TestADayIsKnownInItsForms(t *testing.T) {
+	for text, want := range map[string]bool{
+		"4 June": true, "June 4": true, "the 4th of June": true, "on 4. June 2026": true, "2026/06/04": true, "20260604": true, "2026.06.04": true, "06/2026": true, "2026-06": true, "May 3rd": true,
+		"4/6/26": true, "summer of 2026": true,
+		"2026/oars.md": false, "3000": false, "20260": false, "20261350": false, "you may 3 times": false, "40 june bugs": false, "June": false, "4 juniper": false, "1.25": false, "a/2026/06/oars": false,
+	} {
+		if got := harnessHasDay(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
 	}
 }
 
@@ -69,6 +82,12 @@ func TestAMoveSaysWhatItsNewDayIsFrom(t *testing.T) {
 		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "4/6/26\n", ""},
 		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "on 20260604, not 3 May 2025\n", ""},
 		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "the summer of 2025\n", ""},
+		// it may agree in a form that isn't known
+		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "4. Juni 2026, valid until 1 March 2028\n", ""},
+		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "4 June '26, valid until 1 March 2028\n", ""},
+		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "4 June, valid until 1 March 2028\n", ""},
+		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "2026/06/04, valid until 1 March 2028\n", ""},
+		{"/evs/shed/a.md", "/evs/shed/2026-06-04.md", "5 June, valid until 1 March 2028\n", "the new name brings in 2026-06-04, and its text says 1 March 2028"},
 		{"/evs/shed/2026-06-04.md", "/evs/shed/2026/2026-06-04.md", "Rope\n", ""},
 		{"/evs/shed/a.md", "/evs/shed/old/a.md", "Rope\n", ""},
 		{"/evs/shed/a.md", "/evs/shed/20267.md", "Rope\n", ""},
@@ -86,7 +105,7 @@ func TestAMoveSaysWhatItsNewDayIsFrom(t *testing.T) {
 func TestAScriptIsToldOfDaysInNames(t *testing.T) {
 	world := newTestNoteWorld(t)
 	own := world.network.identity.SidecarId
-	for name, text := range map[string]string{"a.md": "Rope\n", "b.md": "Tar\n", "c.md": "Oars, 2 July 2026\n", "2026/2026-03-21-mast.md": "Mast\n"} {
+	for name, text := range map[string]string{"a.md": "Rope\n", "b.md": "Tar\n", "c.md": "Oars, 2 July 2026\n", "d.md": "Nails, 2 July 2025\n", "2025/2025-03-21-mast.md": "Mast\n", "2026/2026-03-21-mast.md": "Mast\n", "2026/2026-04-02-sail.md": "Sail\n"} {
 		world.repo.put(name, text, own, &EvsPushProvenance{})
 	}
 	move := func(from string, to string) string {
@@ -101,10 +120,14 @@ func TestAScriptIsToldOfDaysInNames(t *testing.T) {
 	if got := move("a.md", "2026/2026-06-04-rope.md"); !strings.Contains(got, "2026-06-04-rope.md\n  the new name brings in 2026-06-04, and no year stands in its text\n") || strings.Contains(got, "begin") {
 		t.Errorf("a day of its own: %q", got)
 	}
-	if got := move("c.md", "2026/c.md"); strings.Contains(got, "brings in") || !strings.Contains(got, "\nThe one that was there before this run begins with a day, and c.md doesn't") {
+	if got := move("c.md", "2026/c.md"); strings.Contains(got, "brings in") || !strings.Contains(got, "\nThe 2 that were there before this run begin with a day, and c.md doesn't") {
 		t.Errorf("another form: %q", got)
 	}
-	if got := move("b.md", "2026/b.md"); strings.Contains(got, "begins with a day") || !strings.Contains(got, "brings in 2026, and no year") {
+	// one alone is no form of a folder's names
+	if got := move("d.md", "2025/d.md"); strings.Contains(got, "with a day") {
+		t.Errorf("beside a single one: %q", got)
+	}
+	if got := move("b.md", "2026/b.md"); strings.Contains(got, "with a day") || !strings.Contains(got, "brings in 2026, and no year") {
 		t.Errorf("a second time: %q", got)
 	}
 }

@@ -39,13 +39,14 @@ func TestShippedTextsKnowNoScenario(t *testing.T) {
 			}
 		}
 	}
-	shipped := []string{"../../skill_standing_local.md", "../../harness_tool_evs.go", "../../harness_shell.go", "../../mcp/tools_evs.go"}
-	for _, folder := range []string{"calc", "urbash", "bash", "scriptevs"} {
-		sources, err := filepath.Glob("../../" + folder + "/*.go")
-		if err != nil {
-			t.Fatal(err)
+	shipped := []string{"../../skill_standing_local.md", "../../mcp/tools_evs.go"}
+	// every answer of the Harness's own is made in one of its files at the root
+	for _, sources := range []string{"harness_*.go", "calc/*.go", "urbash/*.go", "bash/*.go", "scriptevs/*.go"} {
+		names, err := filepath.Glob("../../" + sources)
+		if err != nil || len(names) == 0 {
+			t.Fatalf("no sources %s: %v", sources, err)
 		}
-		shipped = append(shipped, sources...)
+		shipped = append(shipped, names...)
 	}
 	for _, source := range shipped {
 		if strings.HasSuffix(source, "_test.go") {
