@@ -608,9 +608,13 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 		self.log.Infof("[gkm] ReaderKey upkeep: %v", err)
 	}
 	if self.readerKeyUnconfirmed() || self.storeMoved() {
-		// the store did not answer: nothing goes there until a try between passes reads it
+		// the store did not answer: nothing goes there until a try between passes reads it. The hosted one beside it gets both
+		// keys all the same
 		self.tryHostedReaderKey(ctx, now)
 		self.noteReaderKeyUpload(ctx, err)
+		if hosted, ok := self.args.Api.(gkmUpkeepHosted); ok && hosted.hostedBeside() {
+			self.tryForwardingKey(ctx, now)
+		}
 		return
 	}
 	retries, checkErr := self.checkReaderKeyStep(ctx, now)
@@ -625,6 +629,11 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
+	self.tryForwardingKey(ctx, now)
+}
+
+// forwardingKeyStep, its failure logged.
+func (self *GkmUpkeep) tryForwardingKey(ctx context.Context, now time.Time) {
 	if err := self.forwardingKeyStep(ctx, now); err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] the forwarding key's upkeep: %v", err)
 	}
@@ -679,7 +688,31 @@ func (self *GkmUpkeep) hostedReaderKeyStep(ctx context.Context, now time.Time) e
 	if !ok || !hosted.hostedBeside() {
 		return nil
 	}
+	if self.readerKeyUnconfirmed() || self.storeMoved() {
+		if err := self.renewReaderKey(now); err != nil {
+			return err
+		}
+	}
 	return self.keepHostedReaderKey(context.WithValue(ctx, gkmHostedKey{}, true), now)
+}
+
+// Signs the pair that is due, and sends it nowhere: the step of the store in use, which does so as a rule (keepReaderKey),
+// waits there for the answer that this store still owes.
+func (self *GkmUpkeep) renewReaderKey(now time.Time) error {
+	records, err := self.readerKeyRecords()
+	if err != nil {
+		return err
+	}
+	defer clearGkmReaderKeySeeds(records)
+	if current := self.currentReaderKey(records, now); current != nil && now.Before(current.signedAt.Add(self.settings.ReaderKeyReplaceAge)) {
+		return nil
+	}
+	renewed, err := self.newReaderKey(now)
+	if err != nil {
+		return err
+	}
+	clear(renewed.seed)
+	return nil
 }
 
 // Every ReaderKey record, oldest signing first. A record that does not decode is erased: it can open nothing.
