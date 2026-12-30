@@ -706,12 +706,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			saveChanges[target] = &harnessChange{path: change.movedTo, stood: true, before: before, after: settings.text(target.content)}
 		}
 	}
-	columns := []string{}
-	for _, read := range self.seen.reads {
-		if table := ToolTableOf(read.place.path, read.content); table != nil {
-			columns = append(columns, table.Columns...)
-		}
-	}
+	sources := self.sourceTables()
 	shown := []*harnessChange{}
 	for _, save := range self.seen.saves {
 		if change := saveChanges[save]; change != nil {
@@ -722,12 +717,12 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			// a file that the script itself made and took away is nobody's news
 			continue
 		}
-		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.keptVersion(), after: settings.text(save.content), columns: columns,
+		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.keptVersion(), after: settings.text(save.content), sources: sources,
 			isGiven: func(line string) bool { return strings.Contains(self.script, strings.TrimSpace(line)) }}
 		if change.stood {
 			change.before = self.text(self.read(ctx, save.place, save.base))
 		} else {
-			change.beside, change.readPaths = self.beside(ctx, save.place), self.readBefore(save)
+			change.beside, change.readPaths, change.shared = self.beside(ctx, save.place), self.readBefore(save), self.sharedBefore(save)
 			if len(change.readPaths) == 0 && ToolTableOf(save.place.path, save.content) != nil {
 				change.tables = self.tablesBefore()
 			}
@@ -798,7 +793,9 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		return arrived[change]
 	})
 	self.memory.changed(changes)
+	sources := self.sourceTables()
 	for _, change := range changes {
+		change.sources = sources
 		if held, ok := harnessShellPath(self.workspace.workspace, change.path); ok {
 			self.memory.closeCloned(harnessPathInClone(self.workspace.workspace, held))
 		}
@@ -811,7 +808,7 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		lines = append(lines, HarnessSanitizeLine(clone)+" was a clone, and what wasn't pushed from it is gone with it")
 	}
 	if isNew && !self.memory.isTold("own folder") {
-		lines = append(lines, harnessShellFolder+" is your own folder, which your person doesn't see")
+		lines = append(lines, harnessShellFolder+" is your own folder. Your person never sees it: what they asked for goes under "+evsPlaceRoot)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1012,7 +1009,11 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	hereCount := len(files)
 	for _, table := range self.memory.tablesRead() {
 		if !slices.ContainsFunc(files, func(file *toldFile) bool { return file.name == table.name }) {
-			files = append(files, &toldFile{name: table.name, header: table.header, facts: table.facts})
+			file := &toldFile{name: table.name, header: table.header, facts: table.facts}
+			if table.isWhole {
+				file.table = &ToolTable{Header: table.header, Columns: table.columns, Rows: table.rows}
+			}
+			files = append(files, file)
 		}
 	}
 	printed := map[string]bool{}
@@ -1039,7 +1040,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		}
 	}
 	wantsColumns := func(file *toldFile) bool {
-		if file.table == nil || file.header == "" || printed[file.header] || self.stdout == "" {
+		if file.read == nil || file.table == nil || file.header == "" || printed[file.header] || self.stdout == "" {
 			return false
 		}
 		return tableCount <= settings.ReadCount && !isNamed(file) || slices.ContainsFunc(harnessTextLines(string(file.read.content)), func(line string) bool {
@@ -1122,7 +1123,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		if held := self.memory.file(file.name); held != nil {
 			// a draft of the run's own, whose oddities it may not have seen
 			content := settings.text(file.read.content)
-			odd := (&harnessChange{path: file.name, after: content}).tableLines(settings.HarnessNoteSettings)
+			odd := (&harnessChange{path: file.name, after: content, sources: self.sourceTables()}).tableLines(settings.HarnessNoteSettings)
 			if len(odd) != 0 && !self.memory.isTold(fmt.Sprintf("own\x00%s\x00%d", file.name, file.read.version.Version)) {
 				lines = append([]string{HarnessSanitizeLine(file.name) + ", which this run wrote:"}, odd...)
 			}
@@ -1137,7 +1138,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	}
 	for _, file := range files[:hereCount] {
 		if file.table != nil && self.memory.file(file.name) == nil {
-			self.memory.read(&harnessRememberedTable{name: file.name, header: file.header, facts: file.facts})
+			self.memory.read(harnessTableToRemember(file.name, file.table, file.facts))
 		}
 	}
 	return harnessNoteText(blocks, counts, settings.HarnessNoteSettings)

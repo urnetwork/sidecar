@@ -249,9 +249,9 @@ moved /evs/shed/old.md to /evs/shed/attic/old.md
 /evs/shed/attic holds nothing else
 deleted /evs/shed/gone.md
 moved /evs/shed/away.md to /tmp/away.md, out of your person's files
-new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row, 2025-05-04), /evs/shed/2/a.csv (1 row, 2026-05-04)
-  its first row isn't a header: Orin,5
-  line 2 holds a header's words, not a row's: who,0
+new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row, 2025-05-04), /evs/shed/2/a.csv (1 row, 2026-05-04); no row stands in both
+  it has no header: line 1 is a row already, "Orin,5". /evs/shed/1/a.csv has one: day,who,sum
+  line 2 is the header of a file that was read, counted as a row: "who,0"
   1 + "Orin,5"
   2 + "who,0"
 /evs/shed now holds 2 files and 3 folders: 1/, 2/, attic/, list.csv, sums.csv`
@@ -492,7 +492,7 @@ func TestShellTellsWhatTheRunItselfDid(t *testing.T) {
 		{run: func(script *testNoteScript) {
 			script.end.Status, script.end.Stderr = 1, "cat: more-b.md: No such file or directory\n"
 		}},
-		{run: func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, "sums.csv") }, files: "/evs/shed/sums.csv, which this run wrote:\n  its first row isn't a header: Orin,5"},
+		{run: func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, "sums.csv") }, files: "/evs/shed/sums.csv, which this run wrote:\n  it has no header: line 1 is a row already, \"Orin,5\""},
 	} {
 		_, result := world.answer(t, "a script", one.run)
 		if result.Near != one.near || result.Files != one.files {
@@ -528,7 +528,7 @@ func TestShellSaysWhatItChangedInItsOwnFolder(t *testing.T) {
 			change(script, "c.md", "rope\ntwine\n")
 			change(script, "boat/.git/HEAD", "x")
 			change(script, "boat/d.md", "tar\n")
-		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder, which your person doesn't see"},
+		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder. Your person never sees it: what they asked for goes under /evs"},
 		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - \"twine\"\n  2 + \"yarn\""},
 		{"a saved one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, ""},
 		{"a moved one", func(script *testNoteScript) {

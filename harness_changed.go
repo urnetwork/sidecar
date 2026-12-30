@@ -88,8 +88,10 @@ type harnessChange struct {
 	readPaths []string
 	// The tables that earlier calls of the run read, for a table that was written without a look at any.
 	tables []string
-	// The names of columns of tables that the call read.
-	columns []string
+	// The tables that the run read before it, the call's own first (harness_source_tables.go), and what the two that a table
+	// was made from share.
+	sources []*harnessRememberedTable
+	shared  string
 	// Whether the caller wrote a line itself, so that it needn't read it again. Nil for no line.
 	isGiven func(line string) bool
 	// It holds what it held.
@@ -101,6 +103,12 @@ func (self *harnessChange) checked(check func(text string) string) *harnessChang
 	checked := *self
 	checked.path, checked.movedTo = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo)
 	checked.isSame = self.before != nil && self.after != nil && *self.before == *self.after
+	checked.sources = []*harnessRememberedTable{}
+	for _, source := range self.sources {
+		held := *source
+		held.header = check(source.header)
+		checked.sources = append(checked.sources, &held)
+	}
 	for _, text := range []**string{&checked.before, &checked.after} {
 		if *text != nil && utf8.ValidString(**text) {
 			shown := check(**text)
@@ -463,24 +471,37 @@ func (self *harnessChange) newLines(lineCount int, settings *HarnessNoteSettings
 	first += ", " + harnessCountedLines(*self.after)
 	if 1 < len(self.readPaths) {
 		first += ", after reading " + harnessCounted(len(self.readPaths), "file", "files") + ": " + harnessNoteNames(self.readPaths, settings)
+		if self.shared != "" {
+			first += "; " + self.shared
+		}
 	}
 	if len(self.tables) != 0 {
 		first += "; this run had read " + harnessCounted(len(self.tables), "table", "tables") + ": " + harnessNoteNames(self.tables, settings)
 	}
-	lines, shown, isHeaderShown := append([]string{""}, self.tableLines(settings)...), 0, false
+	lines, isHeaderShown := append([]string{""}, self.tableLines(settings)...), false
 	if order := harnessTableOrder(ToolTableOf(self.path, []byte(*self.after))); order != "" {
 		lines = append(lines, "  "+order)
 	}
 	if utf8.ValidString(*self.after) {
-		// what a caller spelled out isn't shown to it again
+		// what a caller spelled out isn't shown to it again. The rest whole where there is room, since the line that was left
+		// out may be the one that the person asks about
+		made := []int{}
 		for i, line := range harnessTextLines(*self.after) {
-			if shown == min(settings.LineCount, lineCount) {
-				break
-			}
 			if self.isGiven != nil && !self.isGiven(line) {
-				lines, shown = append(lines, fmt.Sprintf("  %d + %s", i+1, strconv.Quote(harnessNoteLine(line, 0, settings)))), shown+1
-				isHeaderShown = isHeaderShown || i == 0
+				made = append(made, i)
 			}
+		}
+		more := 0
+		if lineCount < len(made) {
+			shown := min(settings.LineCount, lineCount)
+			made, more = made[:shown], len(made)-shown
+		}
+		for _, i := range made {
+			lines = append(lines, fmt.Sprintf("  %d + %s", i+1, strconv.Quote(harnessNoteLine(harnessTextLines(*self.after)[i], 0, settings))))
+			isHeaderShown = isHeaderShown || i == 0
+		}
+		if 0 < more {
+			lines = append(lines, "  and "+harnessCounted(more, "more line", "more lines"))
 		}
 	}
 	if !isHeaderShown {
@@ -697,33 +718,6 @@ func (self *harnessChange) columnWords(content string) string {
 		return " (columns " + HarnessSanitizeLine(table.Header) + ")"
 	}
 	return ""
-}
-
-// What a table that was written has that a table seldom means to have: no names over its columns, or a row of names among
-// the others, its own or those of a table that it was made from.
-func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
-	if self.after == nil {
-		return []string{}
-	}
-	table := ToolTableOf(self.path, []byte(*self.after))
-	if table == nil {
-		return []string{}
-	}
-	lines := []string{}
-	if table.Headless && 0 < len(table.Rows) {
-		lines = append(lines, "  its first row isn't a header: "+harnessNoteLine(strings.Join(table.Rows[0], ","), 0, settings))
-	}
-	for i, row := range table.Rows {
-		// a table without names has nothing but those of the tables before it to know one by
-		isNames := slices.Contains(table.Repeated, i) || table.Header == "" && 0 < i && slices.ContainsFunc(row, func(cell string) bool {
-			return cell != "" && slices.ContainsFunc(self.columns, func(column string) bool { return strings.EqualFold(column, cell) })
-		})
-		if isNames {
-			lines = append(lines, fmt.Sprintf("  line %d holds a header's words, not a row's: %s", table.Lines[i], harnessNoteLine(strings.Join(row, ","), 0, settings)))
-			break
-		}
-	}
-	return lines
 }
 
 func harnessIsSameAsNext(lines [][]byte, at int) bool {

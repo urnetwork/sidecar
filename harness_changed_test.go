@@ -93,19 +93,47 @@ func TestChangedTextIsCheckedWhole(t *testing.T) {
 
 // A table that was made with another's header among its rows, or without one, is said to be so.
 func TestChangedTextKnowsATableWithoutItsHeader(t *testing.T) {
+	table := func(name string, content string) *harnessRememberedTable {
+		return harnessTableToRemember(name, ToolTableOf(name, []byte(content)), [3]string{})
+	}
+	paid := table("/evs/shed/1/a.csv", "day,who,sum\n2025-05-04,Oren,12.5\n2025-05-09,Tamsin,8\n2025-05-11,Oren,1\n")
+	sources := []*harnessRememberedTable{paid}
 	made := func(content string) string {
-		return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &content, columns: []string{"day", "who", "sum"},
+		return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &content, sources: sources,
 			readPaths: []string{"/evs/shed/1/a.csv", "/evs/shed/2/a.csv"}, isGiven: func(string) bool { return true }}}, 0, DefaultHarnessNoteSettings(), testUnchecked)
 	}
 	const first = "new /evs/shed/sums.csv, 3 lines, after reading 2 files: /evs/shed/1/a.csv, /evs/shed/2/a.csv"
 	for content, want := range map[string]string{
-		"Oren,12.5\nwho,0\nTamsin,8\n": first + "\n  its first row isn't a header: Oren,12.5\n  line 2 holds a header's words, not a row's: who,0",
-		"who,all\nOren,12.5\nwho,0\n":  first + " (columns who,all)\n  line 3 holds a header's words, not a row's: who,0",
+		// among the values, before them all, and after them all
+		"Oren,12.5\nwho,0\nTamsin,8\n": first + "\n  it has no header: line 1 is a row already, \"Oren,12.5\". /evs/shed/1/a.csv has one: day,who,sum\n  line 2 is the header of a file that was read, counted as a row: \"who,0\"",
+		"who,0\nOren,12.5\nTamsin,8\n": first + "\n  it has no header of its own\n  line 1 is the header of a file that was read, counted as a row: \"who,0\"",
+		"Oren,12.5\nTamsin,8\nwho,0\n": first + "\n  it has no header: line 1 is a row already, \"Oren,12.5\". /evs/shed/1/a.csv has one: day,who,sum\n  line 3 is the header of a file that was read, counted as a row: \"who,0\"",
+		"name,all\nOren,12.5\nwho,0\n": first + " (columns name,all)\n  line 3 is the header of a file that was read, counted as a row: \"who,0\"",
+		"who,all\nOren,12.5\nwho,0\n":  first + " (columns who,all)\n  line 3 is the header once more, counted as a row: \"who,0\"",
 		"who,all\nOren,12.5\nsum,20\n": first + " (columns who,all)",
+		// a summary, whose rows are called after columns
+		"rows,3\nsum,21.5\n":    first,
+		"Oren,13.5\nTamsin,8\n": first + "\n  it has no header: line 1 is a row already, \"Oren,13.5\". /evs/shed/1/a.csv has one: day,who,sum",
 	} {
 		if got := made(content); got != want {
 			t.Errorf("got\n%s\nwant\n%s", got, want)
 		}
+	}
+	// made from a list that has none itself, and from nothing
+	sources = []*harnessRememberedTable{table("/evs/shed/plain.csv", "Oren,1\nWren,2\n")}
+	if got := made("Oren,3\nWren,5\n"); got != strings.Replace(first, "3 lines", "2 lines", 1) {
+		t.Errorf("a list that wants none:\n%s", got)
+	}
+	sources = nil
+	if got := made("Oren,3\nWren,5\n"); got != strings.Replace(first, "3 lines", "2 lines", 1)+"\n  it has no header: line 1 is a row already, \"Oren,3\"" {
+		t.Errorf("made from nothing:\n%s", got)
+	}
+	// one too large to be kept whole is known by some of its values
+	large := *paid
+	large.rows, large.isWhole = paid.rows[:1], false
+	sources = []*harnessRememberedTable{&large}
+	if got := made("Oren,3\nTamsin,5\nwho,0\n"); !strings.Contains(got, "line 3 is the header of a file that was read") {
+		t.Errorf("made from a large one:\n%s", got)
 	}
 }
 
@@ -126,7 +154,7 @@ func TestChangedTextOfSeveralFiles(t *testing.T) {
 	want := `4 files: 1 changed, 3 moved; 1 more was read and stays as it was
 what stood there before is kept, as of /evs/shed/sums.csv: ur evs read /evs/shed/sums.csv --version 3
 changed /evs/shed/sums.csv: 1 line changed (columns who,sum)
-  line 3 holds a header's words, not a row's: who,sum
+  line 3 is the header once more, counted as a row: "who,sum"
   3 - "Wren,2"
   3 + "who,sum"
 moved /evs/shed/new/a.md to /evs/attic/a.md

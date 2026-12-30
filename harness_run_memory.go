@@ -66,6 +66,10 @@ type harnessRemembered struct {
 type harnessRememberedTable struct {
 	name   string
 	header string
+	// What it holds, as far as that is kept (harness_source_tables.go).
+	columns []string
+	rows    [][]string
+	isWhole bool
 	// Its rows, its days and its last change.
 	facts [3]string
 }

@@ -391,7 +391,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		return nil, fmt.Errorf("%w: the workspace itself is no file", ErrHarnessWorkspacePath)
 	}
 	note := harnessNewFolderNote(ctx, workspace, held)
-	change := &harnessChange{path: held}
+	change := &harnessChange{path: held, sources: harnessTablesRead(ctx)}
 	settings := DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
 		// Classify the file that actually stands at the front of the
