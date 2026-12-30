@@ -162,7 +162,7 @@ func (self *recordWriter) tellPlan(ctx context.Context, plan *recordPushPlan) er
 	}
 	asked, answers := withStoreAnswers(ctx)
 	if _, err := self.boundStreams().Streams(asked, plan.LogId); err != nil &&
-		(ctx.Err() != nil || errors.Is(err, ErrRecordStreamsUnavailable) || storeWasSilent(asked, answers, err)) {
+		(ctx.Err() != nil || errors.Is(err, ErrRecordStreamsUnavailable) || storeMayBeSilent(asked, answers, err)) {
 		return err
 	}
 	return self.untold.tell(runIds...)

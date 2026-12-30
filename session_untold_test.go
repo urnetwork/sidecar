@@ -21,7 +21,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-var errTestUntoldNoRoute = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+// No network, as the store's client says it.
+var errTestUntoldNoRoute = sidecar.StoreUnreachedForTest(&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")})
 
 // A store that a test can cut off, which says what reaches it.
 type testUntoldStreams struct {

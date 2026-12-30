@@ -44,18 +44,27 @@ func storeWasSilent(operation context.Context, answers *storeAnswers, err error)
 }
 
 // Whether err may have ended operation without an answer, for a question that then waits and lets nothing go on. A build that can't tell a
-// call without an answer from every other failure (storeTellsNoAnswer) counts each call that failed on its way.
+// call without an answer from every other failure (storeTellsNoAnswer) counts each call that failed on its way, to the store or to the api
+// for the store's token. It notes each such failure too, so of what was noted only a refusal counts.
 func storeMayBeSilent(operation context.Context, answers *storeAnswers, err error) bool {
 	if storeTellsNoAnswer {
 		return storeWasSilent(operation, answers, err)
 	}
-	if _, refused := EvsErrorOf(err); refused || answers.refused() != nil {
+	if storeRefused(err) || storeRefused(answers.refused()) {
 		return false
 	}
 	if operation.Err() != nil {
 		return errors.Is(context.Cause(operation), errStoreLate)
 	}
-	return storeSilent(err)
+	var unanswered sidecarApiUnanswered
+	return storeSilent(err) || errors.As(err, &unanswered)
+}
+
+// Whether err holds a refusal of the store or the api, which every build can tell.
+func storeRefused(err error) bool {
+	var refusal *EvsError
+	var apiRefusal *SidecarApiError
+	return errors.As(err, &refusal) || errors.As(err, &apiRefusal) || errors.Is(err, ErrEvsUnauthorized)
 }
 
 // That the store lately gave no answer, which the steps of a start and of a turn share, so that only one of them waits for it. A nil one
