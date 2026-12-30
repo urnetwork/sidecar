@@ -33,6 +33,8 @@ const (
 	harnessAnswerFolder  = "folder"
 	harnessAnswerHistory = "history"
 	harnessAnswerCommand = "command"
+	// A write or an edit on a path of /evs.
+	harnessAnswerChange = "change"
 )
 
 // A result for the model that called for it, after everything that a result goes through.
@@ -59,6 +61,16 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 	}
 	envelope := &harnessDesignEnvelope{}
 	if json.Unmarshal([]byte(result.Text[at:]), envelope) != nil || envelope.MarkerBroken {
+		return result.Text
+	}
+	if result.answerKind == harnessAnswerChange {
+		out := &harnessEvsWriteOut{}
+		if json.Unmarshal(envelope.Data, out) != nil {
+			return result.Text
+		}
+		if text := out.changeText(); text != "" {
+			return result.Text[:at] + harnessOwnLines(text)
+		}
 		return result.Text
 	}
 	text, notes, guidance := "", "", ""
@@ -128,6 +140,22 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 		return files
 	}
 	return strings.TrimSuffix(first+"\n"+files, "\n")
+}
+
+// What a write or an edit did, "" for one that waits, which the answer's members tell of.
+func (self *harnessEvsWriteOut) changeText() string {
+	switch name := HarnessSanitizeLine(self.Path); {
+	case self.QueueId != "" || name == "":
+		return ""
+	case self.Status == harnessEvsUnpushedState:
+		return "saved " + name + " in your copy of the repository, and not pushed yet"
+	case self.Status != "written" || self.Version == 0:
+		return ""
+	case self.Changed == "":
+		return "saved " + name + ", version " + strconv.FormatUint(self.Version, 10)
+	default:
+		return self.Changed + "\nit is version " + strconv.FormatUint(self.Version, 10) + " now"
+	}
 }
 
 func (self *harnessBashResult) text() string {

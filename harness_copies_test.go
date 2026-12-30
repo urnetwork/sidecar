@@ -171,11 +171,11 @@ func TestAgentChangesAGitRepositoryInItsFolder(t *testing.T) {
 		t.Errorf("the first status: %q", status)
 	}
 	edited := first.call("edit", map[string]any{"path": "/evs/boat/README.md", "edits": []map[string]string{{"oldText": "first", "newText": "twice"}}})
-	if !strings.Contains(edited, `"status":"unpushed"`) || !strings.Contains(edited, "[sidecar] "+ScriptUnpushedText("/evs/boat")) {
+	if !strings.Contains(edited, "in your copy of the repository, and not pushed yet") || !strings.Contains(edited, "[sidecar] "+ScriptUnpushedText("/evs/boat")) {
 		t.Errorf("the first change is answered with %q", edited)
 	}
 	written := first.call("write", map[string]any{"path": "/evs/boat/src/new.txt", "content": "glass\n"})
-	if !strings.Contains(written, `"status":"unpushed"`) || strings.Contains(written, "[sidecar]") {
+	if written != "[sidecar] saved /evs/boat/src/new.txt in your copy of the repository, and not pushed yet" {
 		t.Errorf("the second change is answered with %q", written)
 	}
 	for tool, want := range map[string][2]string{
@@ -488,7 +488,7 @@ func TestLaterItemChangesTheRunsCopy(t *testing.T) {
 	agent.deadline.lock.Lock()
 	agent.deadline.slice, agent.deadline.base = slice, base
 	agent.deadline.lock.Unlock()
-	if written := worker.call("write", map[string]any{"path": "/evs/boat/b.txt", "content": "b\n"}); !strings.Contains(written, `"status":"unpushed"`) {
+	if written := worker.call("write", map[string]any{"path": "/evs/boat/b.txt", "content": "b\n"}); !strings.Contains(written, "in your copy of the repository, and not pushed yet") {
 		t.Errorf("a change in a later item: %q", written)
 	}
 	if status := worker.git("-C", "/evs/boat", "status", "-s"); status != "?? b.txt\n?? config.json\n" {
