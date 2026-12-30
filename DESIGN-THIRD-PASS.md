@@ -635,6 +635,8 @@ DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is
 
 > CO-253: "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29)
 
+> CO-265: "the time should always be in the network's time zone, not utc. people find utc very hard to understand" (2026-12-29)
+
 > CO-267: "go ahead with all of these. the search offering nearby matches with stats on how much they match would be very useful given we likely have that data from the search pass" (2026-12-30), on three proposals: show what just changed; never answer for the person; suggest the next step
 
 > CO-268: "i want our first goal to be to get bolt to 100% success on the tasks with general tool fixes, and then we can do the brnchmarks with gemma. using broken tools for the benchmarks is just a waste of time" (2026-12-30)

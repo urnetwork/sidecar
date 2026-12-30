@@ -36,7 +36,7 @@ type fakeEvs struct {
 	lastPush   uint64
 	asked      []int
 	refuses    error
-	// Why nobody can say which repositories there are.
+	// Why nobody can say which repositories there are, as where this device has no network to ask.
 	reposErr  error
 	statCount int
 	listCount int

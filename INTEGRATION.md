@@ -528,7 +528,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22 and SKL-24, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-22 and SHL-24. All are the
 repository's own Go tests too.
 
@@ -1619,6 +1619,8 @@ parentheses.
 | [SKL-19](#skl-19) | A tool does what it can | P1 | third pass, on M13a | package tests |
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
+| [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
+| [SKL-24](#skl-24) | The network's time zone | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2048,8 +2050,10 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-258 | A root helper opens the tunnel, and `ur setup` installs it | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | CO-267 | A tool shows what it changed, and a search in vain what is near | [SKL-21](#skl-21) |
 | CO-269 | A line of a table has its columns, and files that look alike say what sets them apart | [SKL-21](#skl-21) |
+| CO-265 | Times are in the network's time zone, never in UTC | [SKL-24](#skl-24) |
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
+| CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
 | CO-292 | An agent writes the file that its command reads | [SHL-24](#shl-24) |
 
 **DESIGN-UI, the owner's statements.**
@@ -3087,7 +3091,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-20, SHL-1 to SHL-22 and SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-22, SKL-24, SHL-1 to SHL-22 and SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23308,7 +23312,27 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — `edit`, `write`, `evs_write`, `evs_delete` and a script of `ur_bash` say in the same lines what each file held and holds, what a new file was made from, where a file moved, and which version is kept of one that was deleted or written over. A replacement says first where it hit a longer number or word than the one that was meant, with what stands there now and the one call that puts back just that line, says of a text that stood alone nowhere only what it was a part of, and then in which files that the caller may read the old text still stands, and what wasn't searched. `ur evs history` says of each version what it changed, line by line, and ends with the call that undoes the one that took out what is gone; an older version that is read says that it is one. `ur evs undo` puts back what one version took out, all of it or what stood at one line, and keeps what came since, or changes nothing and shows the lines. A replacement that fits nothing is answered with the nearest line. A search for a day's form is answered with the days that the texts have, and with none only as "none that is known here"; a move that brings a day into a name is answered with what its text says, and with nothing where the text may say the same in a form that isn't known. A name that isn't there is answered with the files of that name, and a repository that isn't with what can still be done: the command for a new one only where the person's words have its name or ask for one, else the one that has nearly that name or those that there are. A written table says that it has no header, or that a row of it is the header of one that was read, and nothing of a summary. Where nobody is there, a deletion of a file that stood before the run, and that a read text names more closely than the person's words, isn't made, by whatever command. Their words name a file without its ending too, a plain list of all that a folder holds names none, and where they named the text itself the answer says so. At the end of a run an order goes only with what is certain: a change that failed, work that isn't pushed, an empty message, a header counted as a row, another number of a name that stood alone elsewhere. The rest is held against the person's words, and what these leave out isn't told. A change that brings back a line of an older version without the rest of its part says what isn't back and what went for it. A written table whose first row isn't a header, or that holds a header's words in a row, says so. A search that finds nothing says once what it didn't search, other files, repositories and the mail, and names the files, the names or the words that are nearest, how many of the words they hold, and of how many files. Files of one name or the same columns that one script read or listed get a line each with their rows, first and last day and last change, and a line of a table that was printed without its header gets its columns. What the commands of a script print, their errors and exit codes stay the real ones to the byte. None of it names or counts a file that the caller may not read, or taints or marks a run; a stranger's text is left out of a run that isn't tainted, a credential of the daemon's never stands in it, and what the person hid is out of a text before a line of it is cut. Each stays within its lines and characters. A file that a script saves as it was gets no new version and counts towards no limit. An answer is text, what was printed first and as it is, and no line of a program, a file, a mail, a commit or another agent can pass for one of ours, whichever tool shows it, while a script and a pipe have it to the byte. `ur evs read` in a script prints the file's own bytes, so that an older version can be put back. What an earlier call of the run did is said where a later one looks for what was there, and nothing of another run's. Mail that isn't there or isn't ready is never taken for a mailbox without news.
 
-*In* tool_table_test.go, harness_changed_test.go, harness_replaced_test.go, harness_near_test.go, harness_quiet_look_test.go, harness_shell_notes_test.go, harness_shell_text_test.go, harness_own_lines_test.go, harness_own_lines_ext_test.go, harness_read_text_test.go, harness_versions_test.go, harness_half_back_test.go, harness_run_memory_test.go, harness_unsearched_test.go, harness_held_deletion_test.go, harness_source_tables_test.go, harness_absent_test.go, harness_missed_test.go, harness_days_test.go, bash/hints_test.go, harness_rg_near_test.go, file_find_near_test.go, search_near_test.go: all. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`, `TestShellNamesACommandOnce`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestManyAtOnceAsksThePerson`. *In* urbash/undo_test.go: all. *In* harness_mail_test.go: `TestHarnessMailSaysWhyThereIsNone`. *In* cli/cmd_near_test.go: `TestUrSearchesSayWhatIsNearAtATerminalAlone`.
+*In* tool_table_test.go, harness_changed_test.go, harness_replaced_test.go, harness_near_test.go, harness_quiet_look_test.go, harness_shell_notes_test.go, tool_calc_notes_test.go, harness_shell_text_test.go, harness_own_lines_test.go, harness_own_lines_ext_test.go, harness_read_text_test.go, harness_versions_test.go, harness_half_back_test.go, harness_run_memory_test.go, harness_unsearched_test.go, harness_held_deletion_test.go, harness_source_tables_test.go, harness_absent_test.go, harness_missed_test.go, harness_days_test.go, bash/hints_test.go, harness_rg_near_test.go, file_find_near_test.go, search_near_test.go: all. *In* bash/watch_test.go: all. *In* scriptevs/shell_test.go: `TestShellIsHeard`, `TestShellNamesACommandOnce`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestManyAtOnceAsksThePerson`. *In* urbash/undo_test.go: all. *In* harness_mail_test.go: `TestHarnessMailSaysWhyThereIsNone`. *In* cli/cmd_near_test.go: `TestUrSearchesSayWhatIsNearAtATerminalAlone`.
+
+<a id="skl-22"></a>
+
+##### SKL-22. Every change is said, and that there was none
+
+*P1 · third pass, on M13a · package tests · from CO-280; §31.5, §61.7*
+
+**It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. What waited for the person, or was refused, isn't told as done. A file in a folder that the person gave is told in the same words, and that one of theirs stood there isn't. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
+
+*In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`. *In* harness_tool_folder_test.go: `TestGivenFolderChangesAreTold`.
+
+<a id="skl-24"></a>
+
+##### SKL-24. The network's time zone
+
+*P1 · third pass, on M13a · package tests · from CO-265; §31.5, §33.8, §61.4*
+
+**It holds when** — The device that makes a network gives it its zone. A network without one gets it from an owner's device alone, and where two give theirs at once both devices, and a third, have the same one. No server's row and no request has it, and a device from before the setting carries it on. A note that opens a prompt, a tool's answer, what a model gives a tool, a script's `date` and `today()` have the network's clocks, and an evening in America is no tomorrow there. An hour that comes twice is asked for, with both times. A network without a zone, one that this release doesn't know and an enclave each say whose zone stands in. `TZ` in a script is stronger, and `date -u` is UTC to the byte. `ur timezone` sets a zone after a person's yes alone, and a name that is none gets the near ones. All of it holds on a system without zone files
+
+*In* timezone: all. *In* config_time_zone_test.go, config_time_zone_follow_test.go, harness_time_zone_test.go: all. *In* tool_forms_test.go: `TestATimeIsWrittenOneWayAndReadInEach`. *In* calendar_tools_test.go: `TestCalendarListDayIsTheCalendars`. *In* mcp/time_zone_test.go: `TestAToolReadsAndWritesTheNetworksTimes`. *In* scriptevs/shell_test.go: `TestShellHasTheNetworksZone`. *In* urbash/zone_test.go: all. *In* cli/cmd_timezone_test.go: all.
 
 <a id="shl-1"></a>
 

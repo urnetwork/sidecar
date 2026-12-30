@@ -175,7 +175,7 @@ func addTlsTools(catalog *McpCatalog, now func() time.Time) {
 			return nil, errMcpTlsArguments
 		}
 		if in.Expires != "" {
-			expires, err := time.Parse(time.RFC3339, in.Expires)
+			expires, err := call.timeZone().Parse(in.Expires, true)
 			if err != nil || !now().Before(expires) {
 				return nil, errMcpTlsExpires
 			}
@@ -210,7 +210,7 @@ func addTlsTools(catalog *McpCatalog, now func() time.Time) {
 			Serving:     published.Serving,
 		}
 		if !published.Expires.IsZero() {
-			out.Expires = published.Expires.UTC().Format(time.RFC3339)
+			out.Expires = call.timeZone().TimeText(published.Expires)
 		}
 		switch published.Audience {
 		case sidecar.TlsPublishAudienceMembers, sidecar.TlsPublishAudienceMembersDevice, sidecar.TlsPublishAudienceAccounts, sidecar.TlsPublishAudienceInvited:

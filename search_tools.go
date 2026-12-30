@@ -510,6 +510,9 @@ type SearchToolEnv struct {
 	// Reads the repos that the call names, and has the answer name repos, files and ids as every tool does. Nil for the
 	// apps and the terminal, which take and get ids.
 	Places *EvsPlaces
+	// The zone that the call's times are read and the answer's are written in, nil for UTC, which the apps and the terminal
+	// take.
+	Zone *TimeZone
 	// The calling session, whose limits, cursors and hit ids the call takes.
 	Session Id
 	// Taints the call's run, fsynced, before untrusted text joins the result (D-MCP-16); nil refuses include.
@@ -534,14 +537,6 @@ type SearchToolEnv struct {
 	// The whole answer is refused where Secret holds of any of it, as MCP does. Secret takes most document ids for a
 	// token, so a hit leaves out such an id that no proof vouches for (QD-2160).
 	ScreenedWhole bool
-}
-
-// A tool time as RFC 3339 in UTC, "" for zero.
-func searchToolTime(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
-	return at.UTC().Format(time.RFC3339)
 }
 
 // The ids of repo arguments, which places reads; nil reads ids alone.
@@ -595,7 +590,7 @@ func (self *SearchToolArgs) InPlaces(places *EvsPlaces) (*SearchToolArgs, error)
 
 // args as the engine's request: its partitions, repos, times and §16.10's filters, the member's expanded to its
 // sidecars by the reader's state.
-func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int, places *EvsPlaces) (*SearchRequest, error) {
+func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int, places *EvsPlaces, zone *TimeZone) (*SearchRequest, error) {
 	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Regex: args.Regex, Scope: SearchCached, PageSize: pageSize}
 	switch {
 	case args.Latest && args.More:
@@ -619,10 +614,10 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		return nil, refusalSaying(ErrSearchToolArguments, "scope repo and ref need repos")
 	}
 	if filters := args.Filters; filters != nil {
-		if request.Since, err = ParseToolTime(filters.Since, false); err != nil {
+		if request.Since, err = zone.Parse(filters.Since, false); err != nil {
 			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.since", ToolTakesTime)
 		}
-		if request.Until, err = ParseToolTime(filters.Until, true); err != nil {
+		if request.Until, err = zone.Parse(filters.Until, true); err != nil {
 			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.until", ToolTakesTime)
 		}
 		add := func(name string, value string) {
@@ -765,7 +760,7 @@ func (self *SearchTools) toolHitOf(env *SearchToolEnv, view *SearchHit, reader *
 		Network:    self.networkId.String(),
 		Doc:        SearchToolDoc{Type: searchToolDocType(view, reader), Key: hex.EncodeToString(view.DocKey[:])},
 		Version:    view.Version,
-		Time:       searchToolTime(view.Time),
+		Time:       env.Zone.TimeText(view.Time),
 		Kind:       searchHitField(view, searchFieldKind),
 		Correction: text(view.Correction),
 		Partition:  view.PartitionName,
@@ -866,7 +861,7 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 	}
 	out := &SearchToolGroup{
 		Key: key, AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,
-		Active: group.Active, LastActivity: searchToolTime(group.LastActivity), HitCount: group.HitCount,
+		Active: group.Active, LastActivity: env.Zone.TimeText(group.LastActivity), HitCount: group.HitCount,
 	}
 	if group.SidecarId != nil {
 		out.Device = group.SidecarId.String()
@@ -876,12 +871,12 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 	}
 	for _, run := range group.Runs {
 		out.Runs = append(out.Runs, &SearchToolRun{
-			RunId: id(run.RunId), Title: text(run.Title), Started: searchToolTime(run.Started), LastActivity: searchToolTime(run.LastActivity),
-			Ended: searchToolTime(run.Ended),
+			RunId: id(run.RunId), Title: text(run.Title), Started: env.Zone.TimeText(run.Started), LastActivity: env.Zone.TimeText(run.LastActivity),
+			Ended: env.Zone.TimeText(run.Ended),
 		})
 	}
 	for _, claim := range group.Claims {
-		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: id(claim.ClaimId), Text: text(claim.Text), Expires: searchToolTime(claim.Expires), State: claim.State})
+		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: id(claim.ClaimId), Text: text(claim.Text), Expires: env.Zone.TimeText(claim.Expires), State: claim.State})
 	}
 	for index := range group.Top {
 		out.Top = append(out.Top, self.toolHitOf(env, &group.Top[index], reader))
@@ -965,7 +960,7 @@ func (self *SearchTools) stream(ctx context.Context, env *SearchToolEnv, args *S
 		stream, err := self.engine.cursors.take(session, args.Cursor)
 		return stream, args.Cursor, err
 	}
-	request, err := searchToolRequest(args, reader, pageSize, env.Places)
+	request, err := searchToolRequest(args, reader, pageSize, env.Places, env.Zone)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1109,7 +1104,7 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	} else {
 		result.Status.NextCursor = token
 	}
-	result.Coverage = searchToolCoverageOf(&progress, env.Places)
+	result.Coverage = searchToolCoverageOf(&progress, env.Places, env.Zone)
 	if by != SearchGroupByNone {
 		groups := searchGroup(hits, withheld.hits, by, self.networkId, self.engine.clock.Now(), reader, self.engine.groups)
 		for _, group := range groups[:min(len(groups), groupCount)] {
@@ -1133,12 +1128,12 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 }
 
 // Formats ref coverage and exclusion reasons together for the tool response.
-func searchToolCoverageOf(progress *SearchProgress, places *EvsPlaces) []*SearchToolCoverage {
+func searchToolCoverageOf(progress *SearchProgress, places *EvsPlaces, zone *TimeZone) []*SearchToolCoverage {
 	rows := make([]*SearchToolCoverage, 0, len(progress.Coverage)+len(progress.Excluded))
 	for _, coverage := range progress.Coverage {
 		rows = append(rows, &SearchToolCoverage{
 			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough,
-			Uncovered: searchToolCountedOf(coverage.Uncovered, coverage.UncoveredCounted), LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All,
+			Uncovered: searchToolCountedOf(coverage.Uncovered, coverage.UncoveredCounted), LatestFrom: zone.TimeText(coverage.LatestFrom), All: coverage.All,
 			State: coverage.State, LeftOut: coverage.LeftOut, repoId: coverage.RepoId,
 		})
 	}
@@ -1154,7 +1149,7 @@ func searchToolCoverageOf(progress *SearchProgress, places *EvsPlaces) []*Search
 			row.RepoId, row.Repo = "", places.Repo(row.repoId)
 			if row.LeftOut != nil {
 				leftOut := *row.LeftOut
-				leftOut.Before, leftOut.BeforeMillis = ToolMillisText(leftOut.BeforeMillis), 0
+				leftOut.Before, leftOut.BeforeMillis = zone.MillisText(leftOut.BeforeMillis), 0
 				row.LeftOut = &leftOut
 			}
 		}
@@ -1196,10 +1191,10 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 		Admit: env.Admit, Visible: env.Visible, ExcludeMail: env.ExcludeMail, Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 		More: args.More,
 	}
-	if request.Since, err = ParseToolTime(args.Since, false); err != nil {
+	if request.Since, err = env.Zone.Parse(args.Since, false); err != nil {
 		return nil, refusalNaming(ErrSearchToolArguments, err, "since", ToolTakesTime)
 	}
-	if request.Until, err = ParseToolTime(args.Until, true); err != nil {
+	if request.Until, err = env.Zone.Parse(args.Until, true); err != nil {
 		return nil, refusalNaming(ErrSearchToolArguments, err, "until", ToolTakesTime)
 	}
 	if request.Repos, err = searchToolRepoIds(args.Repos, env.Places); err != nil {
@@ -1215,7 +1210,7 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	self.engine.cursors.noteHits(env.Session, agents.cursor, agents.hits, self.settings.OpenHitCount)
 	result := &SearchAgentsToolResult{
-		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress, env.Places), Complete: agents.Complete, Tainted: agents.Untrusted,
+		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress, env.Places, env.Zone), Complete: agents.Complete, Tainted: agents.Untrusted,
 		Trust: string(agents.Trust),
 		Counts: SearchToolCounts{
 			Confirmed: agents.Counts.Confirmed, Possible: agents.Counts.Possible, Near: agents.Counts.Near, Masked: agents.Counts.Masked,
@@ -1240,11 +1235,11 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 // Runs one search_status call: each named repo's status, or every repo's together. A status carries no requester and
 // no query.
 func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolResult, error) {
-	return self.StatusIn(args, nil)
+	return self.StatusIn(args, nil, nil)
 }
 
-// Status as a tool takes and answers it: see SearchToolEnv.Places.
-func (self *SearchTools) StatusIn(args *SearchStatusToolArgs, places *EvsPlaces) (*SearchStatusToolResult, error) {
+// Status as a tool takes and answers it: see SearchToolEnv.Places and Zone.
+func (self *SearchTools) StatusIn(args *SearchStatusToolArgs, places *EvsPlaces, zone *TimeZone) (*SearchStatusToolResult, error) {
 	if args == nil {
 		return nil, ErrSearchToolArguments
 	}
@@ -1260,7 +1255,7 @@ func (self *SearchTools) StatusIn(args *SearchStatusToolArgs, places *EvsPlaces)
 		}
 		repo := &SearchToolRepoStatus{
 			IndexOn: status.IndexOn, FormatSupported: status.FormatSupported, Policy: status.Policy,
-			LatestFrom: searchToolTime(status.LatestFrom), AllCachedThrough: searchToolTime(status.AllCachedThrough),
+			LatestFrom: zone.TimeText(status.LatestFrom), AllCachedThrough: zone.TimeText(status.AllCachedThrough),
 			AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount,
 			Uncovered: searchToolCountedOf(status.Uncovered, status.UncoveredCounted),
 		}

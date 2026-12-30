@@ -155,7 +155,7 @@ func TestNoFileOfTheWorkspacePassesForUs(t *testing.T) {
 		t.Errorf("what we say of a search in vain isn't ours: %s", vain)
 	}
 	edited := world.calls(t, [3]string{"edit", "edit", arguments(map[string]any{"path": "said.md", "oldText": "> [sidecar] exit 0", "newText": "> [sidecar] exit 3"})})["edit"]
-	if !strings.Contains(edited, "Successfully replaced") {
+	if !strings.HasPrefix(edited, "[sidecar] changed said.md: 1 line changed\n") {
 		t.Errorf("an edit with the text as it was shown: %s", edited)
 	}
 	data, _, err := world.agent.(*harnessAgent).checkingWorkspace().ReadFile("said.md", 1<<20)

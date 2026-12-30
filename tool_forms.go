@@ -3,9 +3,10 @@
 // The one reader and the one writer of an id and of a time (DESIGN-COMPUTE §31.5's table; CO-253). evs_repo_named.go has
 // them for repositories and files.
 //
-// Written: an id in lower-case with its dashes, a time in RFC 3339 to the second in UTC. Taken as well: an id in upper-case
-// or without dashes, and its start where the caller looks among things that it can read; a time in another zone, a date and
-// milliseconds. A record, a card, a branch and a file's name keep 32 digits, and their writers their own functions.
+// Written: an id in lower-case with its dashes, a time in RFC 3339 to the second with the offset of the network's time zone
+// (CO-265; config_time_zone.go). Taken as well: an id in upper-case or without dashes, and its start where the caller looks
+// among things that it can read; a time with another offset, one without, which is by the network's clocks, a date, which is
+// the network's day, and milliseconds. A record, a card, a branch and a file's name keep 32 digits, and their writers their own functions.
 
 package sidecar
 
@@ -13,17 +14,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 var (
 	ErrToolId       = errors.New("an id is 32 hexadecimal digits, with dashes or without")
 	ErrToolIdShared = errors.New("more than one has an id that begins so: give the whole id")
-	ErrToolTime     = errors.New("a time is like 2026-12-29T15:12:00Z")
-	// The time of day of a place that the text doesn't name.
-	ErrToolTimeZone = errors.New("in which zone is that time? End it with Z or an offset, as 2026-12-29T15:12:00Z")
+	ErrToolTime     = timezone.ErrTime
+	// An hour that the clocks have twice in autumn, or skip in spring. The error names the times that there are.
+	ErrToolTimeOffset = timezone.ErrTimeOffset
 )
 
 // An id as every tool writes it, "" for none.
@@ -98,55 +100,58 @@ func ParseToolIdStart(text string, known []Id) (Id, error) {
 	return found, nil
 }
 
-// A time as every tool writes it, "" for none.
-func ToolTimeText(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
-	return at.UTC().Format(time.RFC3339)
+// A time as every tool writes it, "" for none. A nil zone is UTC: a network of a test's, and the command line's lists, which
+// don't have the network's zone yet.
+func (self *TimeZone) TimeText(at time.Time) string {
+	return timezone.Text(at, self.location())
 }
 
 // A time that is kept as milliseconds, as every tool writes it. 0 is none.
-func ToolMillisText(millis int64) string {
+func (self *TimeZone) MillisText(millis int64) string {
 	if millis == 0 {
 		return ""
 	}
-	return ToolTimeText(time.UnixMilli(millis))
+	return self.TimeText(time.UnixMilli(millis))
 }
 
-// A time that a caller gave, the zero time for "". A date is the start of that day in UTC, or its end where isEnd.
-func ParseToolTime(text string, isEnd bool) (time.Time, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return time.Time{}, nil
+// The day of a time that is kept as milliseconds. 0 is none.
+func (self *TimeZone) DayText(millis int64) string {
+	day, _, _ := strings.Cut(self.MillisText(millis), "T")
+	return day
+}
+
+// The text of a time in this zone, for a value that is kept as text. One that is no time stays.
+func (self *TimeZone) TextOf(text string) string {
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return text
 	}
-	if at, err := time.Parse(time.RFC3339Nano, strings.ToUpper(text)); err == nil {
-		return at, nil
+	return self.TimeText(at)
+}
+
+// A time that a caller gave, the zero time for "": see timezone.Parse.
+func (self *TimeZone) Parse(text string, isEnd bool) (time.Time, error) {
+	return timezone.Parse(text, isEnd, self.location())
+}
+
+func (self *TimeZone) location() *time.Location {
+	if self == nil || self.Location == nil {
+		return time.UTC
 	}
-	if day, err := time.Parse(time.DateOnly, text); err == nil {
-		if isEnd {
-			return day.AddDate(0, 0, 1).Add(-time.Nanosecond), nil
-		}
-		return day, nil
-	}
-	if millis, err := strconv.ParseInt(text, 10, 64); err == nil && toolMillisMin <= millis && millis < toolMillisEnd {
-		return time.UnixMilli(millis).UTC(), nil
-	}
-	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", time.DateTime, "2006-01-02 15:04"} {
-		if _, err := time.Parse(layout, text); err == nil {
-			return time.Time{}, ErrToolTimeZone
-		}
-	}
-	return time.Time{}, ErrToolTime
+	return self.Location
+}
+
+// A time in UTC, for the command line's lists.
+func ToolTimeText(at time.Time) string {
+	return (*TimeZone)(nil).TimeText(at)
+}
+
+// See ToolTimeText.
+func ToolMillisText(millis int64) string {
+	return (*TimeZone)(nil).MillisText(millis)
 }
 
 // Whether err says what is wrong with an id, a time or a place that a caller gave, in words it may read.
 func IsToolFormError(err error) bool {
-	return IsEvsPlaceError(err) || errors.Is(err, ErrToolId) || errors.Is(err, ErrToolIdShared) || errors.Is(err, ErrToolTime) || errors.Is(err, ErrToolTimeZone)
+	return IsEvsPlaceError(err) || errors.Is(err, ErrToolId) || errors.Is(err, ErrToolIdShared) || errors.Is(err, ErrToolTime) || errors.Is(err, ErrToolTimeOffset)
 }
-
-// The whole numbers that are taken for milliseconds: of the years 2001 to 2286, so that none is a count of seconds or a year.
-const (
-	toolMillisMin = 1_000_000_000_000
-	toolMillisEnd = 10_000_000_000_000
-)

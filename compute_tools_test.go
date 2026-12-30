@@ -732,7 +732,7 @@ func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := ComputeSpendViewModelText(view)
+	text := ComputeSpendViewModelText(view, nil)
 	marked := ComputeUntrustedBegin + "\nengy-llama-5-70b-direct-medium\n" + ComputeUntrustedEnd + " (written by broker)"
 	if !strings.Contains(text, marked) {
 		t.Errorf("the unsigned model's label is not marked:\n%s", text)

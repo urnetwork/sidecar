@@ -231,6 +231,7 @@ func (self *remover) remove(ctx context.Context, name string, depth int) (ok boo
 	info, err := call.look(ctx, name, false)
 	if err != nil {
 		if self.force && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNotDirectory)) {
+			call.kept(name, "isn't there")
 			return true, true
 		}
 		return self.fail(name, err)
@@ -731,7 +732,7 @@ func truncate(ctx context.Context, call *Call) int {
 func (self *Call) zone() *time.Location {
 	name := self.Env("TZ")
 	if name == "" {
-		return self.shell.zone
+		return self.shell.zone()
 	}
 	return namedZone(name)
 }

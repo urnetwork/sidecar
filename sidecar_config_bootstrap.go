@@ -400,6 +400,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return running.Sign(purpose, signedType, body, nil)
 		},
+		TimeZone:  running.timeZoneToGive(),
 		Publisher: logClient, Projection: logClient,
 		// an island's first head takes the network's derived block (bridge_address_policy.go)
 		Community: island,

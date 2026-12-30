@@ -33,6 +33,9 @@ import (
 type GitRunArgs struct {
 	// Told of each repository the command opens or makes, GitRun's own, which settles and closes it.
 	opened func(repository *GitRepository)
+	// What the command changes: its repository before it, as soon as it is open, and once more after it. Installed only by
+	// the local Harness.
+	changed *gitChanged
 	// Installed only by the local Harness, never by the command parser.
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
 	// Why files may not be removed now, asked by rm before it removes any. nil asks nobody.
@@ -206,8 +209,18 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	opened := []*GitRepository{}
 	held := *args
 	held.givenPaths = map[string]string{}
-	held.opened = func(repository *GitRepository) { opened = append(opened, repository) }
+	held.opened = func(repository *GitRepository) {
+		opened = append(opened, repository)
+		if args.changed != nil {
+			args.changed.opened(ctx, repository)
+		}
+	}
 	err := run(ctx, &held, settings, rest, out)
+	if args.changed != nil {
+		for _, repository := range opened {
+			args.changed.ended(ctx, repository)
+		}
+	}
 	if args.Quiet && err == nil && out.exitCode == 0 {
 		out.stdout.Reset()
 		warnings := []string{}

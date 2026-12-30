@@ -69,6 +69,8 @@ type HarnessScript struct {
 	// first.
 	Folders HarnessScriptFolders
 	Now     func() time.Time
+	// The zone of the script's clocks where it names none in TZ, and whose it is. Nil for UTC.
+	Zone    *TimeZone
 	Timeout time.Duration
 	// The most bytes that standard output and standard error keep, each: its first and last half.
 	OutputByteCount int
@@ -82,8 +84,10 @@ type HarnessScriptAnswer struct {
 	Stdout string
 	Stderr string
 	Status int
-	// What the Harness says of the command, which the script doesn't see.
-	said string
+	// What the Harness says of the command, which the script doesn't see, and what the command changed.
+	said, changed string
+	// It changed something that is no file, and its own answer says what.
+	isOther bool
 	// The older version of a file that it read, nil for none.
 	older *harnessOlderRead
 	// What it gave to read, for a later call that deletes what it speaks of.
@@ -224,7 +228,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
-		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now, Zone: self.harness.timeZone(),
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
 		// one line, whatever a name in it holds
 		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
@@ -245,6 +249,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 			}
 			if answer != nil {
 				seen.noteSaid(answer.said)
+				if answer.changed != "" || answer.isOther {
+					seen.noteTold(answer.changed)
+				}
 				seen.noteOlder(answer.older)
 				seen.noteText(answer.read)
 			}
@@ -374,7 +381,9 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 		reply, err = serve(in, func() (any, error) {
 			if self.held != nil {
 				if refusal := self.held(ctx, in); refusal != nil {
-					return &ScriptSaveReply{Refusal: refusal}, nil
+					reply := &ScriptSaveReply{Refusal: refusal}
+					self.seen.noteSave(in, reply)
+					return reply, nil
 				}
 			}
 			reply, err := self.save(ctx, in)
@@ -506,6 +515,29 @@ func harnessScriptFile(result *HarnessToolResult) (content string, guidance stri
 		guidance += "\n"
 	}
 	return content, guidance, true
+}
+
+// The answer of a tool that writes one file, as a script's program reads it, and what it changed as a line of ours says it: in
+// the answer that stands with its line breaks written out.
+func harnessScriptWritten(result *HarnessToolResult, stdout string) (text string, changed string, ok bool) {
+	envelope, out := &harnessDesignEnvelope{}, &harnessEvsWriteOut{}
+	if result.Trust != HarnessToolTrusted || json.Unmarshal([]byte(stdout), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil || out.Status == "" || out.Path == "" {
+		return "", "", false
+	}
+	if changed = out.changeText(); changed == "" {
+		return "", "", false
+	}
+	out.Changed = ""
+	data, err := json.Marshal(out)
+	if err != nil {
+		return "", "", false
+	}
+	envelope.Data = data
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return "", "", false
+	}
+	return string(encoded) + "\n", changed, true
 }
 
 // A file's text without the marks that its tool put around a stranger's.
@@ -651,6 +683,11 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			if list, note, ok := harnessMailListText(ran.result); ok {
 				answer.Stdout, answer.said = list, strings.TrimSpace(answer.said+"\n"+note)
 			}
+		}
+		if text, changed, ok := harnessScriptWritten(ran.result, answer.Stdout); ok {
+			answer.Stdout, answer.changed = text, changed
+		} else if call.tier != HarnessToolTierRead {
+			answer.isOther = true
 		}
 		answer.read = harnessTextRead(command.name, words[len(prefix):], answer.Stdout, ran.result.Trust != HarnessToolTrusted)
 		if command.tool == HarnessToolEvsHistory {

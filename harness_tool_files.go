@@ -452,12 +452,12 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	if change.stood {
-		note += "\n" + harnessChangedText([]*harnessChange{change}, 0, settings, harnessRunOf(ctx).checkedText)
-	} else if lines := change.checked(harnessRunOf(ctx).checkedText).tableLines(settings); 0 < len(lines) {
-		note += "\n" + strings.Join(lines, "\n")
+	text := harnessChangedText([]*harnessChange{change}, 0, settings, harnessRunOf(ctx).checkedText)
+	if note != "" {
+		text += "\n" + note
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
+	text = harnessOwnLines(text)
+	return &HarnessToolResult{Text: text, own: []string{text}, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
 // One replacement.
@@ -677,10 +677,12 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	if err != nil {
 		return nil, err
 	}
+	changed = harnessOwnLines(changed)
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
 		readSo:      edit.readSo,
-		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edit.Edits), edit.Path, changed),
+		Text:        changed,
+		own:         []string{changed},
 		Details:     details,
 		Trust:       HarnessToolTrusted,
 	}, nil

@@ -280,6 +280,15 @@ func (self *harnessAgent) replayRefusal(calls map[string]*HarnessPiToolCall, mes
 	}
 }
 
+// Whether a recorded answer of write or edit is that of one that landed: a line of ours that begins as those of
+// harness_changed.go do, and in a record of an earlier release its own words.
+func harnessSaysWritten(text string) bool {
+	text, isOurs := strings.CutPrefix(text, harnessOwnLinePrefix+" ")
+	return strings.HasPrefix(text, "Successfully ") || isOurs && slices.ContainsFunc([]string{"changed ", "new ", "emptied ", "wrote over ", "Nothing was changed: "}, func(start string) bool {
+		return strings.HasPrefix(text, start)
+	})
+}
+
 // Takes the recorded answer of a write or an edit: that it was refused, or that it landed. A gate's refusal is the
 // parser's error, which starts with the file's name as no other error of these tools does. The agents above have both on
 // their own records.
@@ -291,7 +300,7 @@ func (self *harnessAgent) replayWrite(call *HarnessPiToolCall, text string, isEr
 	}
 	if !isError {
 		// a call that waits for the person answers without an error too, and has written nothing
-		if strings.HasPrefix(text, "Successfully ") {
+		if harnessSaysWritten(text) {
 			self.keepWritten(held)
 		}
 		return

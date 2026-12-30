@@ -430,7 +430,11 @@ func (self *shell) settle(ctx context.Context, held *secondFile, failure string)
 	if use.isChanged && len(content) == 0 {
 		return nil, nil
 	}
-	file, err := self.files.Files.Open(ctx, held.name, writeNew)
+	var file File
+	err = self.files.ask(ctx, &Change{Kind: ChangeWrite, Name: held.name}, func() (err error) {
+		file, err = self.files.Files.Open(ctx, held.name, writeNew)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

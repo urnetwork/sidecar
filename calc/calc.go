@@ -57,6 +57,9 @@ type Args struct {
 	HasHeader func(rows [][]string) (named bool, told bool)
 	// The time now in the zone whose day TODAY is, nil for the device's own.
 	Now func() time.Time
+	// That zone as a sentence has it, with whose it is: "America/Chicago, the network's time zone". Nil, or "", for its name
+	// alone.
+	ZoneText func() string
 	// What the answers call it, "ur calc" for "".
 	Name string
 	// Nil for the defaults.

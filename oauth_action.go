@@ -456,7 +456,11 @@ func (self *ServiceComponent) unauthorized(ctx context.Context, access *Connecti
 func (self *ServiceComponent) keptResult(outcome *SidecarOutcome) *ServiceWriteResult {
 	sentTime := ""
 	if at, before := outcome.DoneBefore(); before {
-		sentTime = approvalRecordedTimeText(at)
+		zone := (*TimeZone)(nil)
+		if self.zone != nil {
+			zone = self.zone()
+		}
+		sentTime = zone.TimeText(at)
 	}
 	if 0 < len(outcome.effectKey) {
 		if kept, err := self.entries.Find(outcome.effectKey); err == nil && kept != nil && kept.Result != nil {

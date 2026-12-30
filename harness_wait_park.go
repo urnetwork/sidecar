@@ -685,7 +685,7 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		movedLock.Unlock()
 		switch {
 		case errors.Is(err, expired):
-			self.settle(ctx, entry, HarnessParkedExpired, "no decision came by "+entry.view.Expires.UTC().Format(time.RFC3339)+
+			self.settle(ctx, entry, HarnessParkedExpired, "no decision came by "+self.harness.timeZone().TimeText(entry.view.Expires)+
 				", so it did not run")
 			return
 		case ctx.Err() != nil:
@@ -831,6 +831,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.files = ran.files
 			// what the run's check reads of the write, as of one that never waited
 			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
+			ran.result.tellChange(entry.toolCall.Name)
 			result.text = entry.agent.answerText(ctx, call, ran.result)
 			result.note = ran.result.note
 			result.keep = ran.keep

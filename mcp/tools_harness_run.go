@@ -822,7 +822,7 @@ func (self *mcpHarnessRunTools) granted(ctx context.Context, call *McpCall, mode
 		models = append(models, &McpHarnessModel{
 			Model: share.Model, Efforts: slices.Clone(share.Efforts), Harness: share.Harness, Device: share.Device, Label: share.Label,
 			Grant: &McpHarnessModelGrant{GrantId: share.GrantId.String(), Member: share.OwnerName, Kind: share.Kind,
-				LoginKind: share.LoginKind, Expires: sidecar.ToolTimeText(share.Expires)},
+				LoginKind: share.LoginKind, Expires: call.timeZone().TimeText(share.Expires)},
 		})
 	}
 	return mcpHarnessModelsNamed(models, model), nil

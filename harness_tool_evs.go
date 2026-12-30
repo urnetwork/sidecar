@@ -862,6 +862,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err != nil {
 		return nil, err
 	}
+	zone := harnessTimeZoneOf(network)
 	for _, version := range history.Versions {
 		state := version.State
 		if state == "" {
@@ -872,14 +873,14 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 			CommitVersion: version.CommitVersion,
 			PushId:        version.PushId.String(),
 			SignerId:      version.SignerSidecarId.String(),
-			Time:          ToolTimeText(version.Time),
+			Time:          zone.TimeText(version.Time),
 			Removed:       version.Removed,
 			Versioning:    harnessEvsVersioningName(version.Versioning),
 			State:         state,
 		}
 		if version.DropId != (Id{}) {
 			shown.DropId, shown.DropSignerId = version.DropId.String(), version.DropSignerId.String()
-			shown.NotBefore = ToolTimeText(version.DropNotBefore)
+			shown.NotBefore = zone.TimeText(version.DropNotBefore)
 		}
 		out.Versions = append(out.Versions, shown)
 	}
@@ -1125,14 +1126,14 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
-	places := tool.places(ctx, network)
+	places, zone := tool.places(ctx, network), harnessTimeZoneOf(network)
 	out := &harnessEvsReadOut{Held: info.Held,
 		Repo:          places.Repo(ref.RepoId),
 		Path:          places.File(EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}),
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
 		SignerId:      info.SignerSidecarId.String(),
-		Time:          ToolTimeText(info.Time),
+		Time:          zone.TimeText(info.Time),
 		Size:          info.Size,
 		Encoding:      "utf-8",
 		Versioning:    harnessEvsVersioningName(info.Versioning),
@@ -1144,7 +1145,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	if drop := info.Drop; drop != nil {
 		out.State = EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
-		out.NotBefore = ToolTimeText(drop.NotBefore)
+		out.NotBefore = zone.TimeText(drop.NotBefore)
 		out.Warning = harnessEvsDropPendingWarning
 	}
 	if queued := info.Queued; queued != nil {
@@ -1224,6 +1225,8 @@ type harnessEvsWritePlan struct {
 	versioning string
 	// a shared repo's agent-config file: O, through HarnessRun.Authorize (§16.5)
 	outward bool
+	// what stood in the run's working copy before the write, set where it went there
+	standing *harnessCopyStanding
 }
 
 // The call's plan: its arguments read, the guard and §8's write allow passed, versioning off refused where §11.7
@@ -1499,6 +1502,10 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			if pushId, pathVersion, err := ParseEvsEffectRef(outcome.EffectRef); err == nil {
 				out.Version, out.PushId = pathVersion, pushId.String()
 				result.Meter(int64(len(plan.content)))
+				if pathVersion == plan.base+1 {
+					// else the person approved it over a newer version than the call read
+					out.Changed = harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)
+				}
 			}
 			written, err := result.toolResult(network, out, nil)
 			if copied, copyErr := harnessCopyOf(ctx, network, plan.repoId); err == nil && copyErr == nil && copied != nil {
@@ -1517,12 +1524,13 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			return nil, err
 		}
 	}
-	if copied, err = plan.intoCopy(ctx, tool, network); err != nil {
+	look := newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call})
+	if copied, err = plan.intoCopy(ctx, tool, network, look); err != nil {
 		return nil, err
 	}
 	if copied {
-		call.agent.runMemory(call.Run().runId).changed([]*harnessChange{{path: plan.file, stood: plan.base != 0, removed: plan.remove}})
-		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file}, nil)
+		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file,
+			Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 		if err == nil && call.Run().copiesTold.first(plan.repoId) {
 			written.note = ScriptUnpushedText(strings.TrimSuffix(plan.file, "/"+plan.path))
 		}
@@ -1546,7 +1554,8 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err == nil {
 		if queued := written.Queued; queued != nil {
 			// nothing has reached the store's holder, so nothing is metered and no version is there to link
-			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, Repo: plan.repo, Path: plan.file, QueueId: queued.QueueId.String(), QueueCount: queued.Count}, nil)
+			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, Repo: plan.repo, Path: plan.file, QueueId: queued.QueueId.String(), QueueCount: queued.Count,
+				Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 		}
 		if !plan.remove {
 			kind := uint32(3)
@@ -1557,7 +1566,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		}
 		result.Meter(int64(len(plan.content)))
 		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String(),
-			Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
+			Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, harnessEvsError(err)
@@ -1586,5 +1595,5 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	result.Meter(int64(len(plan.content)))
 	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String(),
-		Changed: harnessEvsChangedText(ctx, newHarnessQuietLook(network, tool.clock(), &harnessShellGuard{network: network, call: call}), plan)}, nil)
+		Changed: harnessEvsChangedText(ctx, look, plan)}, nil)
 }

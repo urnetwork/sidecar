@@ -32,7 +32,7 @@ type shell struct {
 	user     string
 	host     string
 	now      func() time.Time
-	zone     *time.Location
+	zone     func() *time.Location
 	started  time.Time
 	// What ifconfig shows, nil for nothing.
 	interfaces func(ctx context.Context) ([]*Interface, error)

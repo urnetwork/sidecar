@@ -280,6 +280,28 @@ func TestGivenFolderChangesAskThePerson(t *testing.T) {
 	connect.AssertEqual(t, world.phone.files["theirs.txt"], "")
 }
 
+// Each change of a folder is told as every other change is. That a file of the person's was there, or held the same, isn't: this
+// run never looked.
+func TestGivenFolderChangesAreTold(t *testing.T) {
+	world := newTestGivenFolderWorld(t)
+	connect.AssertEqual(t, world.sidecar.SetGivenFolderCanWrite(world.folder.Id, true), nil)
+	world.phone.files["theirs.txt"] = "one\n"
+	for _, one := range []struct{ name, content, want string }{
+		{"own.txt", "one\n", "[sidecar] saved own.txt in Taxes, 1 line"},
+		{"own.txt", "one\ntwo\n", "[sidecar] changed own.txt in Taxes, 2 lines now"},
+		{"own.txt", "one\ntwo\n", "[sidecar] Nothing was changed: own.txt in Taxes held that already"},
+		{"theirs.txt", "one\n", "[sidecar] saved theirs.txt in Taxes, 1 line"},
+		{"theirs.txt", "two\n", "[sidecar] saved theirs.txt in Taxes, 1 line"},
+	} {
+		if text, err := world.call(HarnessToolFolderWrite, map[string]any{"folder": "Taxes", "path": one.name, "content": one.content}); err != nil || text != one.want {
+			t.Errorf("%s of %q: %q, %v", one.name, one.content, text, err)
+		}
+	}
+	if text, err := world.call(HarnessToolFolderDelete, map[string]any{"folder": "Taxes", "path": "own.txt"}); err != nil || text != "[sidecar] deleted own.txt in Taxes" {
+		t.Errorf("a deletion: %q, %v", text, err)
+	}
+}
+
 // A write that the phone calls failed is judged by the file, and so is one that the app was killed in.
 func TestGivenFolderChangeIsSettledByTheFile(t *testing.T) {
 	world := newTestGivenFolderWorld(t)

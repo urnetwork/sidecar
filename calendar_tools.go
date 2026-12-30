@@ -110,6 +110,8 @@ type CalendarToolsArgs struct {
 	// Where the person's yes to a session's first change is looked for, on a service that asks for one
 	// (calendar_session_yes.go). Nil, or an error, has every change there ask for itself.
 	SessionYeses func() (*CalendarSessionYeses, error)
+	// The network's time zone, whose hour stands beside an event's own; nil shows the event's alone.
+	TimeZone func() *TimeZone
 }
 
 // See the file header.
@@ -126,6 +128,7 @@ type CalendarTools struct {
 	component func() (*CalendarComponent, error)
 	// CalendarToolsArgs.SessionYeses
 	sessionYeses func() (*CalendarSessionYeses, error)
+	timeZone     func() *TimeZone
 
 	stateLock sync.Mutex
 	// each agent's W writes within AgentWriteWindow, oldest first, one per event written
@@ -157,6 +160,7 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 		clock:         clockOrReal(args.Clock),
 		component:     args.Component,
 		sessionYeses:  args.SessionYeses,
+		timeZone:      args.TimeZone,
 		agentIdWrites: map[Id][]time.Time{},
 	}, nil
 }
@@ -396,6 +400,7 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 			}
 			return &CalendarSessionYeses{Inbox: gate.Inbox(), Runs: runs}, nil
 		},
+		TimeZone:  sidecar.TimeZone,
 		MailReads: &calendarSidecarMailReads{sidecar: sidecar},
 	})
 }

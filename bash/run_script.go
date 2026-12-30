@@ -968,6 +968,7 @@ func (self *script) runCommand(ctx context.Context, call *Call, command Command)
 	defer self.runningCount.Add(-1)
 	files, save := self.files.forCommand(call)
 	call.Files = files
+	call.watchChanging()
 	if _, ok := call.Stdout.(*closedStream); ok && call.Name == "cat" {
 		// it looks at its output first
 		return statusError(call.Fail("standard output: %s", errBadStream))

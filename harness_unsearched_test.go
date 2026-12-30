@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -210,6 +211,20 @@ func TestTheMailboxIsCounted(t *testing.T) {
 	day, _, _ := strings.Cut(listed.Messages[0].Time, "T")
 	if box, err := mail.tools.mailbox(t.Context()); err != nil || box.words() != "2 messages, the newest of "+day {
 		t.Errorf("%+v, %v, the newest is of %s", box, err, day)
+	}
+	// its day is the network's, half a day from UTC the one before or after
+	at, err := time.Parse(time.RFC3339, listed.Messages[0].Time)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset := 12 * 3600
+	if at.Hour() < 12 {
+		offset = -offset
+	}
+	zone := &TimeZone{Location: time.FixedZone("", offset)}
+	mail.tools.zone = func() *TimeZone { return zone }
+	if box, err := mail.tools.mailbox(t.Context()); err != nil || box.newest == day || box.newest != zone.DayText(at.UnixMilli()) {
+		t.Errorf("in the network's zone %+v, %v, the newest is of %s", box, err, zone.DayText(at.UnixMilli()))
 	}
 	// a script reads a line for each, without the mark of who it is from
 	lines, note, ok := harnessMailListText(result)

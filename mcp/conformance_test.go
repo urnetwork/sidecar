@@ -532,6 +532,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// the zone of a network that has none, so that no answer has this computer's
+	time.Local = time.UTC
 	os.Exit(m.Run())
 }
 

@@ -423,7 +423,7 @@ func (self *HarnessCall) usedBeforeNote() string {
 	if millis == 0 {
 		return ""
 	}
-	at := approvalRecordedTimeText(time.UnixMilli(millis))
+	at := self.timeZone().MillisText(millis)
 	if self.usedNow.Load() {
 		return "Not all done now: one of this call's actions was already done at " + at + " and was not done again.\n"
 	}

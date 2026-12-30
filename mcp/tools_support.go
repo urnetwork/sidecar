@@ -170,7 +170,7 @@ func addSupportResource(resources *McpResources, server *McpServer) {
 			if err != nil {
 				return nil, mcpSupportError(err)
 			}
-			return &mcpSupportListOut{Items: sidecar.SupportToolItems(items)}, nil
+			return &mcpSupportListOut{Items: sidecar.SupportToolItems(items, call.timeZone())}, nil
 		},
 		Subscribe: func(ctx context.Context, session *McpSession, uri string, variables map[string]string) error {
 			_, network, err := server.sessionNetwork(session, "")
@@ -282,7 +282,7 @@ func addSupportTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpSupportError(err)
 		}
-		out := &mcpSupportSendOut{Outcome: answer.Outcome, ClientRef: sidecar.ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: sidecar.SupportToolManifestOf(answer.Manifest)}
+		out := &mcpSupportSendOut{Outcome: answer.Outcome, ClientRef: sidecar.ToolIdTextOf(answer.ClientRef), Entry: answer.Entry, Manifest: sidecar.SupportToolManifestOf(answer.Manifest, call.timeZone())}
 		if answer.ApprovalId != nil {
 			out.ApprovalId = answer.ApprovalId.String()
 		}
@@ -309,7 +309,7 @@ func addSupportTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpSupportError(err)
 		}
-		return &mcpSupportListOut{Items: sidecar.SupportToolItems(items)}, nil
+		return &mcpSupportListOut{Items: sidecar.SupportToolItems(items, call.timeZone())}, nil
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpSupportReadIn]{
@@ -344,6 +344,6 @@ func addSupportTools(catalog *McpCatalog) {
 				message.Text = result.Fence(message.Text)
 			}
 		}
-		return sidecar.SupportToolReadOf(read), nil
+		return sidecar.SupportToolReadOf(read, call.timeZone()), nil
 	})
 }

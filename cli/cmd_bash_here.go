@@ -116,7 +116,7 @@ type urScriptPlace struct {
 
 // Runs a script's text.
 func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
-	session, args := self.scriptArgs(place)
+	session, args := self.scriptArgs(ctx, place)
 	// a script is an agent's or a person's from its start to its end
 	sign, isReadFirst := self.agentSign(ctx), false
 	if sign != "" {
@@ -139,11 +139,8 @@ func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script s
 }
 
 // The network's files, ur's commands and this command line's streams, as a script has them.
-func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
-	clock := self.settings.ScriptClock
-	if clock == nil {
-		clock = sidecar.RealClock{}
-	}
+func (self *urCli) scriptArgs(ctx context.Context, place *urScriptPlace) (*urScript, *urbash.Args) {
+	clock := self.scriptClock()
 	session := &urScript{cli: self, network: place.network, folder: place.folder}
 	say := func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) }
 	evs := &scriptevs.Evs{
@@ -164,8 +161,9 @@ func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 	}
 	return session, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: place.network}, Temporary: place.temporary, Dir: place.dir, Env: environment,
-		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
-		Say: say, Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
+		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, BashSettings: settings,
+		OwnZone: func() (*time.Location, string) { return self.scriptZone(ctx, place.network) },
+		Say:     say, Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}
 }
 

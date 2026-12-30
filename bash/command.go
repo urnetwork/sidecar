@@ -163,6 +163,7 @@ func (self *Call) run(ctx context.Context, args []string, change func(call *Call
 		}
 		return status
 	}
+	call.watchChanging()
 	status := command(ctx, &call)
 	if call.sayClosed() {
 		return max(status, 1)
