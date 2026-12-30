@@ -326,7 +326,7 @@ func (self *urHarnessPromptRun) openRenderer(network string) {
 func (self *urCli) runHarnessPrompt(ctx context.Context, params *sidecar.HarnessAgentParams, asked *urHarnessAsked, planFirst bool, isJson bool) error {
 	agent := &sidecar.HarnessAgentReply{}
 	view := &urHarnessView{planFirst: planFirst, cli: self, network: params.Network, person: asked.attended, agent: agent, settled: make(chan struct{}, 1), held: make(chan struct{}, 1)}
-	params.Watch = asked.attended
+	params.Watch, params.TellTunedEnd = asked.attended, asked.attended && !isJson
 	if params.Name == "" && asked.person {
 		params.FirstWords = asked.prompt
 	}
@@ -359,6 +359,7 @@ func (self *urCli) runHarnessPrompt(ctx context.Context, params *sidecar.Harness
 	if self.stderrIsTerminal() {
 		view.notice(agent.Name + " on " + agent.Model)
 	}
+	view.tellTunedEnd()
 	if err := run.send(ctx); err != nil {
 		return err
 	}
