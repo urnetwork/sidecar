@@ -133,8 +133,9 @@ func TestToolReadingRefusesTheRest(t *testing.T) {
 		{args: `["name"]`, refused: harnessToolNotOneObject},
 		{args: `"name"`, refused: harnessToolNotOneObject},
 		{args: `{"name":"a"} {"name":"b"}`, refused: harnessToolNotOneObject},
-		// a member that stands twice is read as neither
-		{args: `{"name":"a","count":"1","count":"2"}`, refused: `Arguments member "count" must have type integer.`},
+		// a member that stands twice, where one reader would take the first and another the last
+		{args: `{"name":"a","count":1,"count":2}`, refused: harnessToolNamedTwice},
+		{args: `{"name":"a","filter":{"since":"1","since":"1"}}`, refused: harnessToolNamedTwice},
 		{args: `{"name":"a","filter":"{\"since\":\"1\",\"since\":\"2\"}"}`, refused: `Arguments member "filter" must have type object.`},
 	})
 	for _, secret := range []string{"private-word"} {
@@ -209,6 +210,8 @@ func TestToolReadingStaysStrict(t *testing.T) {
 			{args: `{"name":"a","reason":"x"}`, refused: "accepts only"},
 			{args: `{"name":["a"]}`, refused: "must have type string"},
 			{args: `"{\"name\":\"a\"}"`, refused: harnessToolNotOneObject},
+			{args: `{"name":"a","name":"b"}`, refused: harnessToolNamedTwice},
+			{args: `"{\"name\":\"a\",\"name\":\"b\"}"`, refused: harnessToolNamedTwice},
 		})
 	}
 }
@@ -339,6 +342,34 @@ func TestHarnessReadsACallBeforeItsTool(t *testing.T) {
 	}
 	at := slices.IndexFunc(messages, func(message *InferMessage) bool { return len(message.ToolCalls) != 0 })
 	if at < 0 || testToolJson(t, []byte(messages[at].ToolCalls[0].Arguments)) != testToolJson(t, []byte(written)) {
+		t.Errorf("the record's call: %+v", messages)
+	}
+}
+
+// A call that names a member twice does nothing, and its record keeps both values, where an object would have kept the last.
+func TestHarnessRefusesACallThatNamesAMemberTwice(t *testing.T) {
+	const written = `{"path":"plum.md","path":"pear.md"}`
+	ran := 0
+	tool := &harnessTestTool{name: "count", tier: HarnessToolTierWrite,
+		schema: []byte(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
+		execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			ran += 1
+			return &HarnessToolResult{Text: "counted", Trust: HarnessToolTrusted}, nil
+		}}
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, false, HarnessProfileLocal)})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "counter"})
+	log := harnessCollect(t, agent)
+	router.script(harnessToolsCall([3]string{"one", tool.name, written}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "count")
+	events := log.until(t, HarnessEventAgentSettled)
+	if result := harnessToolResultOf(t, events, "one"); ran != 0 || !strings.Contains(result.Text(), harnessToolNamedTwice) {
+		t.Errorf("the tool ran %d times, and the answer is %q", ran, result.Text())
+	}
+	calls := router.made()
+	messages := calls[len(calls)-1].Messages
+	at := slices.IndexFunc(messages, func(message *InferMessage) bool { return len(message.ToolCalls) != 0 })
+	if at < 0 || !strings.Contains(messages[at].ToolCalls[0].Arguments, "plum.md") || !strings.Contains(messages[at].ToolCalls[0].Arguments, "pear.md") {
 		t.Errorf("the record's call: %+v", messages)
 	}
 }

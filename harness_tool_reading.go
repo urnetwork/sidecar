@@ -13,9 +13,9 @@
 //	comments  a member of the call that only says why it is made, which is left out and named in the answer
 //
 // Text where the declaration takes text, and anything where it declares no type, is never touched, so an edit's texts, a
-// question's words and a service's body stay to the byte. Nor is a call read that names a member twice or whose text is
-// no Unicode: nobody can say which was meant. A tool that a person's yes hangs on takes its call as it is written
-// (harnessToolStrict).
+// question's words and a service's body stay to the byte. Nor is a call read whose text is no Unicode. One that names a
+// member twice is refused, whatever the tool: nobody can say which was meant, and one reader would take the first and
+// another the last. A tool that a person's yes hangs on takes its call as it is written (harnessToolStrict).
 //
 // The call stays as the model made it: the record, its events and the count of repeats keep those words, and the reading
 // lies beside them. A line in the answer says what was read another way, by the names of the declaration and in fixed
@@ -173,6 +173,10 @@ func (self *ToolArguments) Read(raw []byte) *ToolReading {
 			}
 		}
 	}
+	if harnessToolTwice(given) {
+		reading.refusal = harnessToolNamedTwice
+		return reading
+	}
 	object, isObject := value.(map[string]any)
 	if !ok || !isObject {
 		reading.refusal = harnessToolNotOneObject
@@ -224,7 +228,7 @@ func harnessToolTexts(raw []byte, names ...string) (map[string]string, bool) {
 		value, ok = harnessToolJsonText(text)
 	}
 	object, isObject := value.(map[string]any)
-	if !ok || !isObject {
+	if !ok || !isObject || harnessToolTwice(raw) {
 		return nil, false
 	}
 	reader := &harnessToolReader{tool: &ToolArguments{schema: schema, own: true, reads: func() bool { return false }}}
@@ -245,6 +249,20 @@ func harnessToolTexts(raw []byte, names ...string) (map[string]string, bool) {
 		texts[name] = text
 	}
 	return texts, reader.refusal == ""
+}
+
+// Why a call that names a member twice isn't taken.
+const harnessToolNamedTwice = "The arguments name a member twice. Give each member once."
+
+// Whether an object in the JSON of raw, or in the JSON that raw's text holds, names a member twice.
+func harnessToolTwice(raw []byte) bool {
+	if value, ok := readHarnessToolSchemaJSON(raw); ok {
+		if text, isText := value.(string); isText {
+			raw = []byte(text)
+		}
+	}
+	anyText := jsontext.AllowInvalidUTF8(true)
+	return !jsontext.Value(raw).IsValid(anyText) && jsontext.Value(raw).IsValid(anyText, jsontext.AllowDuplicateNames(true))
 }
 
 // The value as JSON, its texts written as they are.
