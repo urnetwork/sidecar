@@ -271,6 +271,9 @@ func TestUrDaemonHostsTheOldDeviceAgain(t *testing.T) {
 		}
 		for _, row := range status.Networks {
 			kept := row.KeptDevices
+			if row.StartedOver != (0 < want && row.NetworkId == networkId) {
+				t.Errorf("%s: status says that network %s started over: %t", when, row.NetworkId, row.StartedOver)
+			}
 			switch {
 			case row.NetworkId == networkId && len(kept) == want &&
 				(want == 0 || kept[0].SidecarId == sidecarIds[networkId] && kept[0].CodeOpens && !kept[0].PassOpens && 0 < kept[0].RetainedAtMillis):

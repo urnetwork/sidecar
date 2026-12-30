@@ -179,6 +179,11 @@ func (self *Sidecar) DaemonKeptDevices() []DaemonKeptDevice {
 	return kept
 }
 
+// Whether a start over in this network still waits for its new device, whatever is kept of the old one.
+func (self *Sidecar) DaemonStartedOver() bool {
+	return self.instance != nil && self.isStartingOver(self.enrolledNetworkId())
+}
+
 // Why none of the kept devices can come back now, by SidecarTakeBackRefusalReason's ids, "" where nothing stands in the way or
 // nothing is kept.
 func (self *Sidecar) DaemonTakeBackState() string {

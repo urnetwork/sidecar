@@ -748,6 +748,27 @@ func TestDoctorReadsTheOtherNetworks(t *testing.T) {
 	}
 }
 
+// After a start over ur doctor names the sign-in that is left, and the way back only where something still opens the old
+// device: with its key file gone from the disk nothing does.
+func TestDoctorNamesTheSignInAfterAStartOver(t *testing.T) {
+	doctor, _, _ := testUrDoctor(t)
+	networkId := sidecar.Id{0x11}
+	started := "This computer started over in network " + networkId.String() + " and isn't in it yet. Run ur login --network=" + networkId.String()
+	for name, testCase := range map[string]struct {
+		network urNetworkStatus
+		says    string
+	}{
+		"the old device can come back": {network: testUrKeptNetwork(true, false), says: started + ", or ur keychain start-over --undo to bring the old device back."},
+		"nothing opens the old device": {network: urNetworkStatus{NetworkId: networkId, State: "unenrolled", StartedOver: true}, says: started + "."},
+		"it was never started over": {network: urNetworkStatus{NetworkId: networkId, State: "unenrolled", Reason: "refused"},
+			says: "This device is no longer enrolled in network " + networkId.String() + " (refused). Run ur setup."},
+	} {
+		if findings := doctor.identities(&urStatusReply{Networks: []urNetworkStatus{testCase.network}}); len(findings) != 1 || !findings[0].failure || findings[0].message != testCase.says {
+			t.Errorf("%s: %+v, want %q", name, findings, testCase.says)
+		}
+	}
+}
+
 // The actual dispatcher must honor the explicit instance, display all repairs and leave a dry run untouched.
 func TestDoctorCommandDryRun(t *testing.T) {
 	doctor, output, calls := testUrDoctor(t)
