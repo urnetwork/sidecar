@@ -20,6 +20,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,6 +68,9 @@ type Args struct {
 	// The time date and touch take, and the zone they write it in. Nil for the system's.
 	Now  func() time.Time
 	Zone *time.Location
+	// Answers that zone where Zone is nil, once, when the script first needs it: for a caller that has to ask for it. Nil,
+	// and a nil answer, for the system's.
+	ZoneOf func() *time.Location
 	// Nil is empty.
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -103,14 +107,17 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		user:     cmp.Or(args.User, "user"),
 		host:     cmp.Or(args.Host, "ur"),
 		now:      args.Now,
-		zone:     args.Zone,
 	}
 	if shell.now == nil {
 		shell.now = time.Now
 	}
-	if shell.zone == nil {
-		shell.zone = time.Local
-	}
+	shell.zone = sync.OnceValue(func() *time.Location {
+		zone := args.Zone
+		if zone == nil && args.ZoneOf != nil {
+			zone = args.ZoneOf()
+		}
+		return cmp.Or(zone, time.Local)
+	})
 	shell.started = shell.now()
 	shell.pid = int(shellPids().Add(100)) - 100
 	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)

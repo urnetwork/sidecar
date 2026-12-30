@@ -52,6 +52,8 @@ type evaluator struct {
 	facts     *facts
 	// The time now, in the zone whose day it is.
 	now func() time.Time
+	// Args.ZoneText.
+	zoneText func() string
 	// It asks which rows count.
 	inWhere bool
 }

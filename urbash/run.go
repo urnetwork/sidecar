@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
@@ -37,7 +38,11 @@ type Args struct {
 	User string
 	Host string
 	Now  func() time.Time
+	// The zone of a script that names none in TZ, nil for that of OwnZone.
 	Zone *time.Location
+	// Answers that zone and the words for whose it is, as calc.Args.ZoneText has them. It is asked once, by the first
+	// command that needs a zone. Nil for the system's.
+	OwnZone func() (zone *time.Location, text string)
 	// Nil for the defaults.
 	Settings     *Settings
 	BashSettings *bash.Settings
@@ -71,7 +76,16 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
-	calc := calcCommand(args.HasHeader)
+	ownZone := sync.OnceValues(func() (*time.Location, string) {
+		if args.Zone != nil || args.OwnZone == nil {
+			return args.Zone, ""
+		}
+		return args.OwnZone()
+	})
+	calc := calcCommand(args.HasHeader, func() string {
+		_, text := ownZone()
+		return text
+	})
 	commands := map[string]bash.Command{"calc": calc}
 	for name, command := range args.Commands {
 		if name == "calc" {
@@ -106,7 +120,11 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, User: args.User, Host: args.Host, Now: args.Now,
+		ZoneOf: func() *time.Location {
+			zone, _ := ownZone()
+			return zone
+		},
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
 	if status == bash.StatusUsage && err == nil {

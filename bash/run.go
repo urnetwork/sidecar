@@ -30,7 +30,7 @@ type shell struct {
 	user     string
 	host     string
 	now      func() time.Time
-	zone     *time.Location
+	zone     func() *time.Location
 	started  time.Time
 	// The number of the first script's process.
 	pid int
