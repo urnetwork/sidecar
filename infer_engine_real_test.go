@@ -39,16 +39,23 @@ const testInferRealModel = "local-gemma-4-e2b-off"
 // The engine over the named files, and a router that offers the release's models on it.
 func newTestInferRealRouter(t *testing.T) *inferRouter {
 	t.Helper()
-	helper, files := os.Getenv("UR_TEST_LOCAL_ENGINE"), os.Getenv("UR_TEST_LOCAL_FILES")
-	if helper == "" || files == "" {
-		t.Skip("UR_TEST_LOCAL_ENGINE and UR_TEST_LOCAL_FILES name no engine and no files")
-	}
 	settings := DefaultInferSettings()
 	manifest, err := InferReleaseManifest(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	modelFile := manifest.Model("gemma-4-e2b").Files[0]
+	router, _ := newTestInferRealRouterOf(t, settings, manifest, "gemma-4-e2b")
+	return router
+}
+
+// The same with manifest's model name, and the engine's process.
+func newTestInferRealRouterOf(t *testing.T, settings *InferSettings, manifest *InferManifest, name string) (*inferRouter, *InferEngineProcess) {
+	t.Helper()
+	helper, files := os.Getenv("UR_TEST_LOCAL_ENGINE"), os.Getenv("UR_TEST_LOCAL_FILES")
+	if helper == "" || files == "" {
+		t.Skip("UR_TEST_LOCAL_ENGINE and UR_TEST_LOCAL_FILES name no engine and no files")
+	}
+	modelFile := manifest.Model(name).Files[0]
 	modelDirectory := filepath.Join(files, "models")
 	process, err := NewInferEngineProcess(&InferEngineProcessArgs{
 		HelperPath:      helper,
@@ -70,7 +77,7 @@ func newTestInferRealRouter(t *testing.T) *inferRouter {
 		t.Fatal(err)
 	}
 	router.setLocalEngine(process)
-	return router
+	return router, process
 }
 
 // The answer to text, which must end well.
