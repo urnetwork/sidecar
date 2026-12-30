@@ -31,7 +31,10 @@ type testEnclaveTagWorld struct {
 func newTestEnclaveTagWorld(t *testing.T) *testEnclaveTagWorld {
 	t.Helper()
 	admission, _, notAfter := newImplicitTagAdmissionNet(t)
-	admission.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureEnclaves)})
+	if !admission.State().AuthFeatureOn(sidecar.AuthFeatureEnclaves) {
+		// a first head turns it on, and settings that change nothing are no new head
+		admission.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureEnclaves)})
+	}
 	sponsorId, sponsor := admission.ConsentedMember("enclave tag sponsor")
 	return &testEnclaveTagWorld{AdmissionNet: admission, notAfter: notAfter, sponsorId: sponsorId, sponsor: sponsor, enclaveId: admission.Id("policy's enclave")}
 }
