@@ -1629,6 +1629,49 @@ func TestUnaskedHelloResultRunsAFreshHello(t *testing.T) {
 	stream.Close()
 }
 
+// A callee that restarts between its check of a Hello and its answer takes the answer along: every envelope of the Hello
+// was acknowledged, so no ack error ends it, as sidecartest's
+// TestWaitingRestartedSidecarAnswersACallAtOnceUnderItsKeptGeneration met it over connect. Connect's report that the
+// callee lost its session with this client ends the wait, and the Hello runs once more, toward the restarted callee. A
+// call that joined it is answered then, with no time passing. Before, the Hello waited out DefaultCallTimeout, and each
+// call and open to the callee with it.
+func TestAHelloWhoseAnswerWentWithItsPeerRunsAgainAtOnce(t *testing.T) {
+	pair := newTestRpcPair(t)
+	calleeIdentity := newTestRpcIdentity()
+	callee := pair.addClient(connect.NewId(), calleeIdentity, nil)
+	caller := pair.add(nil, nil)
+	answered := make(chan struct{}, 1)
+	caller.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		if from == callee && envelope.Type == uint32(protocol.MessageType_HELLO_RESULT) {
+			answered <- struct{}{}
+			return nil
+		}
+		return envelope
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), testSubprotocolAwaitTimeout)
+	defer cancel()
+	ensured := make(chan error, 1)
+	go func() {
+		ensured <- caller.subprotocol.EnsureHello(ctx, Id(callee.clientId))
+	}()
+	testAwait(t, answered, "answer to the Hello")
+
+	restarted := testRestartRpcSide(pair, callee, calleeIdentity)
+	testEchoHandler(t, restarted, nil)
+	// connect starts a new session as it reports the loss of the one before
+	pair.rekey(caller.clientId, restarted.clientId)
+	caller.losePeerSession(restarted.clientId)
+	if response, err := caller.subprotocol.Call(ctx, Id(restarted.clientId), testCallType, []byte("x"), nil); err != nil || string(response) != "x!" {
+		t.Errorf("the call that joined the Hello: %q, %v", response, err)
+	}
+	if err := testAwait(t, ensured, "end of the Hello"); err != nil {
+		t.Errorf("the Hello: %v", err)
+	}
+	if hellos := len(testSentMessages(caller.sent(), protocol.MessageType_HELLO)); hellos != 2 {
+		t.Errorf("%d Hellos, want the one whose answer was lost and one more", hellos)
+	}
+}
+
 // Two HelloResults no Hello of this side's awaits come from a peer restarted under its identity before the fresh Hello
 // the first starts has its answer, as the replay's answer and a late one from before the restart can (QD-1197).
 // Finding no Hello standing or in flight and starting one are one step on this side's worker for the peer, so the
