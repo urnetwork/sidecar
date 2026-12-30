@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
 // Messages to an agent's inbox in its run (DESIGN-COMPUTE §20.7): what waits is put before the next request the run makes
-// anyway. Only the person's own message to the agent by its name (owner decision 1477), what a run they started asks of
-// it for them with agent_prompt (CO-23) and an agent_prompt that they approved on its card (agents_prompt_approved.go) start
-// a run where it is idle (startInboxRun). No other wakes an idle agent or keeps a finishing one at work.
+// anyway, and goes to a driven harness with the run's next message to it (harness_driven.go). Only the person's own
+// message to the agent by its name (owner decision 1477), what a run they started asks of it for them with agent_prompt
+// (CO-23) and an agent_prompt that they approved on its card (agents_prompt_approved.go) start a run where it is idle
+// (startInboxRun). No other wakes an idle agent or keeps a finishing one at work.
 
 package sidecar
 
@@ -25,6 +26,8 @@ type harnessInbox interface {
 
 // One message as the model reads it.
 type harnessInboxMessage struct {
+	// Which one it is, the same each time it is offered.
+	key  agentInboxReceiptKey
 	text string
 	// Its text taints the run, and is fenced with its sender.
 	untrusted bool
@@ -33,7 +36,7 @@ type harnessInboxMessage struct {
 	approved bool
 	// What the Harness itself says of the message, journaled before it and outside its fence; "" for nothing.
 	note string
-	// The run's journal has it.
+	// Takes it: the run's journal has it, and so has the harness of an agent that runs in its own.
 	delivered func()
 }
 
@@ -88,7 +91,7 @@ func (self *harnessAgent) startInboxRun(message *harnessInboxMessage, claim func
 		if err != nil {
 			return nil, nil
 		}
-		return runCtx, &harnessInput{text: message.text, note: message.note, origin: origin, delivered: message.delivered}
+		return runCtx, &harnessInput{text: message.text, origin: origin, waiting: message}
 	}()
 	if input == nil {
 		return false
@@ -117,35 +120,37 @@ func (self *harnessAgent) deliverInboxNote(ctx context.Context, note string, new
 	return true
 }
 
-// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist, and
-// answers them as a model reads them, for an agent whose model another harness calls (harness_driven.go). A journal that
-// fails ends the run, as for any message.
-func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) ([]string, error) {
+// Puts the waiting messages before the request the run is about to make, none for a run whose taint did not persist. A
+// journal that fails ends the run, as for any message.
+func (self *harnessAgent) deliverInbox(ctx context.Context, newMessages *[]*HarnessPiMessage) error {
 	if !self.hearsInbox() {
-		return nil, nil
+		return nil
 	}
-	texts := []string{}
 	for _, waiting := range self.harness.inbox.next(self) {
-		text := waiting.text
-		if waiting.untrusted {
-			text = self.run.Untrusted(waiting.sender, waiting.text)
-			// an input that the safety check scores, as the model reads it: a read that it never saw ends the run's
-			// automatic approvals
-			if err := self.run.taintReading(ctx, text); err != nil {
-				self.harness.log.Warningf("[harness]the run's taint did not persist, so a message stays in the inbox: %v", err)
-				continue
-			}
+		if !self.admitsInbox(ctx, waiting) {
+			continue
 		}
-		if self.deliverInboxNote(ctx, waiting.note, newMessages) {
-			texts = append(texts, waiting.note)
-		}
+		self.deliverInboxNote(ctx, waiting.note, newMessages)
 		message := self.userMessage(&harnessInput{text: waiting.text})
 		if _, err := self.journalMessage(ctx, message, waiting.untrusted, waiting.sender); err != nil {
-			return texts, err
+			return err
 		}
 		waiting.delivered()
 		self.emitDeliveredMessage(message, newMessages)
-		texts = append(texts, text)
 	}
-	return texts, nil
+	return nil
+}
+
+// Whether the run may read waiting: what isn't trusted taints it first, and waits on where that did not persist. It is one
+// of the inputs that the automatic check reads (§27.6), as the model reads it: a read that the check never saw ends the
+// run's automatic approvals.
+func (self *harnessAgent) admitsInbox(ctx context.Context, waiting *harnessInboxMessage) bool {
+	if !waiting.untrusted {
+		return true
+	}
+	if err := self.run.taintReading(ctx, self.run.Untrusted(waiting.sender, waiting.text)); err != nil {
+		self.harness.log.Warningf("[harness]the run's taint did not persist, so a message stays in the inbox: %v", err)
+		return false
+	}
+	return true
 }

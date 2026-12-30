@@ -181,32 +181,42 @@ func (self *FsKeysWorld) receiverDropKey(receiver *FsKeysDevice) (*sidecar.GkmDr
 	return dropKey, err
 }
 
-// The device comes back online: it takes the newest state, as its log applier catches up on reconnecting, and runs
-// its resync's work on the repo with nothing of its own to write: catch-up and the drop key's renewal
-// (GkmGroupClient.AttachHints' resync).
+// The device comes back online after weeks: it takes the newest state, as its log applier catches up on reconnecting, its
+// upkeep publishes a ReaderKey in the place of the one that lapsed (D-KEYS-25), and it runs its resync's work on the repo
+// with nothing of its own to write: catch-up and the drop key's renewal (GkmGroupClient.AttachHints' resync). A
+// generation claimed while it was away found its ReaderKey lapsed and staged it no delivery, so its catch-up asks for one
+// (§10.6's late wraps); each holder online that gkm hinted delivers, as its hint intake does, and the device catches up
+// again, as gkm's wake for that delivery has it.
 func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 	self.t.Helper()
 	device.Offline = false
 	device.Take(self.Log.Tip())
-	self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
-	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
-}
-
-// The device comes back online after its ReaderKey ran out, so no generation claimed meanwhile was wrapped to it: it
-// publishes a fresh ReaderKey, writer answers the ask for the newest generation that gkm hints it with a late delivery,
-// and the device comes back by that delivery.
-func (self *FsKeysWorld) BackOnlineWithAFreshReaderKey(device *FsKeysDevice, writer *FsKeysDevice) {
-	self.t.Helper()
-	if self.WrapRecipients(uint64(self.GenerationCount()))[device.SidecarId()] {
-		self.t.Errorf("the newest generation was wrapped to %s's lapsed ReaderKey", device.Label)
-	}
-	device.Offline = false
-	device.Take(self.Log.Tip())
 	device.PublishReaderKey()
-	self.Again(writer.Label+"'s late delivery to "+device.Label, func() error {
-		return writer.Client.DeliverLate(self.Ctx, self.RepoId, fsKeysRecipient(device.SidecarId()))
-	})
-	self.BackOnline(device)
+	catchUp := func() {
+		self.t.Helper()
+		self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
+	}
+	asked := fsKeysWrapPendingFor(device)
+	hinted := map[*FsKeysDevice]int{}
+	for _, holder := range self.Devices {
+		hinted[holder] = self.HintCount(holder, asked)
+	}
+	catchUp()
+	self.awaitHintsSent()
+	delivered := false
+	for _, holder := range self.Devices {
+		if holder == device || holder.Offline || self.HintCount(holder, asked) <= hinted[holder] {
+			continue
+		}
+		self.Again(holder.Label+"'s late delivery", func() error {
+			return holder.Client.DeliverLate(self.Ctx, self.RepoId, fsKeysRecipient(device.SidecarId()))
+		})
+		delivered = true
+	}
+	if delivered {
+		catchUp()
+	}
+	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
 }
 
 // Fails the schedule unless generation is a SCHEDULE rotation signed by signer, whose drop key lives DropKeyLifetime
@@ -402,7 +412,10 @@ func FsKeysScheduleMailboxRenewal(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !world.OpensMailboxDeposit(a, 2, second) || !world.OpensMailboxDeposit(a, 1, first) {
 		t.Errorf("a does not open the deposits")
 	}
-	world.BackOnlineWithAFreshReaderKey(b, a)
+	if world.WrapRecipients(2)[b.SidecarId()] {
+		t.Errorf("generation 2 was wrapped to b's lapsed ReaderKey")
+	}
+	world.BackOnline(b)
 	if key, err := b.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("b's newest generation once back: %v", err)
 	}
@@ -464,7 +477,10 @@ func FsKeysScheduleMailboxReadersOffline(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !world.OpensMailboxDeposit(a, 2, deposit) {
 		t.Errorf("a does not open the deposit after the renewal")
 	}
-	world.BackOnlineWithAFreshReaderKey(b, a)
+	if world.WrapRecipients(2)[b.SidecarId()] {
+		t.Errorf("generation 2 was wrapped to b's lapsed ReaderKey")
+	}
+	world.BackOnline(b)
 	if !world.OpensMailboxDeposit(b, 2, deposit) {
 		t.Errorf("b does not open the deposit after the renewal")
 	}

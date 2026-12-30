@@ -166,6 +166,18 @@ func urFileChanged(when string, by string, writer string, device string) string 
 	return "Changed " + line
 }
 
+// What a save that conflicts says of who changed the file meanwhile. The person's own change is named as a merge names it
+// (HarnessFile.Line): by the device it was made on, and as theirs where that is this one or has no name.
+func urFileConflicted(result *sidecar.FileEditorResult) string {
+	if result.ChangedBy != sidecar.FileChangedByYou {
+		return urFileChanged("while you edited", result.ChangedBy, result.Writer, result.WriterDevice)
+	}
+	if result.WriterDevice == "" {
+		return "Changed while you edited · your change"
+	}
+	return "Changed while you edited · " + result.WriterDevice + "'s change"
+}
+
 // The console presents the card and waits for Enter. At the shell the
 // person's explicit selection is already the request to open it.
 func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) string, card *sidecar.FileCard, selection sidecar.FileOpenArgs, confirm bool) error {
@@ -260,7 +272,7 @@ func (self *urFileEditor) askNumber(ctx context.Context, question string, count 
 // enrollment, membership in the names index and current access.
 func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*sidecar.FileCard, error) {
 	candidate := words
-	uri := strings.HasPrefix(words, "ur://")
+	uri := strings.HasPrefix(words, urUrlScheme) || words == "/evs" || strings.HasPrefix(words, "/evs/")
 	if !uri && self.host == "" {
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(cwd, words)
@@ -652,7 +664,7 @@ func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
 		}
 		return self.save(ctx, "", decision)
 	}
-	fmt.Fprintln(self.tty, urSearchSafe(urFileChanged("while you edited", answer.Editor.ChangedBy, answer.Editor.Writer, answer.Editor.WriterDevice)))
+	fmt.Fprintln(self.tty, urSearchSafe(urFileConflicted(answer.Editor)))
 	for _, row := range strings.Split(answer.Editor.Text, "\n") {
 		fmt.Fprintln(self.tty, urSearchSafe(row))
 	}

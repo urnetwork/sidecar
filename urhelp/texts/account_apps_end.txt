@@ -1,0 +1,20 @@
+ur account apps end: forget a site, or end an application's access
+
+A site loses its saved sign-in and every payment you allowed it. An application
+can't get into your network until you let it in again. ur shows which and asks
+for your yes. You sign in on the terminal for this command alone.
+
+Options:
+  <app>      a site's address or an application's id, as ur account apps shows
+      it first on each line; https:// may be left out
+  --payment  stop only what your data balance pays for at this site, and keep its
+      sign-in
+
+Examples:
+  ur account apps end https://notes.example
+      forgets the site, its sign-in and its payments
+  ur account apps end notes.example --payment
+      stops paying for it, and leaves you signed in there
+
+See also:
+  ur account apps

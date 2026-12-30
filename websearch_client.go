@@ -15,8 +15,9 @@
 //     search_off, naming the clause where that is missing, its pause, or capacity where it does not answer. Before both
 //     pass nothing goes to the gateway, not even to ask the price, since the request for the price carries the question,
 //     and what the broker can refuse without an offer it refuses before that. The broker's yes stands for
-//     AdmissionCheckRetention, or until an authorization is refused search_off, paused or payee_refused; what depends on
-//     the offer, the balance and the caps is step 8's, and a query refused there has reached the gateway unpaid
+//     AdmissionCheckRetention, or until an authorization is refused paused, payee_refused or search_off for more than its
+//     engine; what depends on the offer, the balance and the caps is step 8's, and a query refused there has reached the
+//     gateway unpaid
 //  3. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger):
 //     insufficient_quota
 //  4. pace      at most DevicePaceCount searches a DevicePaceWindow from this device, taken before the budget's hold: a
@@ -1030,7 +1031,7 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 		if refusal, ok := webSearchBrokerRefusal(err); ok {
 			var serviceError *ComputeServiceError
 			if errors.As(err, &serviceError) && refusal.Code == WebSearchCodeSearchOff && serviceError.Reason == WebSearchReasonEngine {
-				// this engine alone is closed at the broker or the signer
+				// this engine alone is closed at the broker or the signer, which still takes the device's searches
 				client.rest(self.entry, WebSearchPassedClosed, false, settings.EngineOutageRest)
 				if attempt == 1 {
 					refusal.over(WebSearchPassedClosed)

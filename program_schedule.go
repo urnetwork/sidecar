@@ -60,15 +60,17 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 // programScheduleVersions, and where away is true and the store's holder cannot be reached, what this device last
 // verified of the vault, marked cached (programCommunitySync). Only a runner's read takes the cache: a write's limit
 // check never does. A read whose journal this device wrote past shows that entry as a gap in its own chain, and is
-// taken again: a run reads with no writer lock held while other schedules of its minute write.
+// taken again: a run reads with no writer lock held while other schedules of its minute write. So is one within a check
+// whose one look at the store came before the journal (record_sync_once.go).
 func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vaultId Id, away bool) (*programScheduleCatalog, error) {
 	for {
 		catalog, err := programScheduleVersionsOnce(ctx, record, vaultId, away)
-		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil || !record.writer.wrotePast(vaultId, catalog.head) {
+		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil ||
+			recordSyncOnceOf(ctx) == nil && !record.writer.wrotePast(vaultId, catalog.head) {
 			return catalog, err
 		}
-		// a check that reads each log once has to see that entry too (withRecordSyncOnce)
-		recordSyncOnceOf(ctx).forget(record.Reader().readLog(vaultId))
+		// a check's one look may be from before an entry that this device's journal holds no more
+		ctx = withoutRecordSyncOnce(ctx)
 	}
 }
 
@@ -147,6 +149,7 @@ func programScheduleVersionsOnce(ctx context.Context, record *SidecarRecord, vau
 				catalog.versions = append(catalog.versions, version)
 			}
 		}
+		programScheduleApprovals(auth, log, catalog.versions)
 		for _, session := range journal.sessions {
 			if !disputed[session.leaf] && log.leafEntries[session.leaf] == nil {
 				if log.erasedEntryIds[session.entryId] {
@@ -316,14 +319,18 @@ func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramSto
 	return previous, nil
 }
 
-// The versions the schedules' lines are proved over, and those that can only stop their own schedule.
-func (self *programScheduleCatalog) lines() (line []*programScheduleVersion, loose []*programScheduleVersion) {
-	return recordVersionLines(self.versions, func(version *programScheduleVersion) recordVersionLink {
+// The versions the schedules' lines are proved over, those that can only stop their own schedule, and those that a version
+// written at the same time overtook (programScheduleOneLine).
+func (self *programScheduleCatalog) lines() (line []*programScheduleVersion, loose []*programScheduleVersion, overtaken []*programScheduleVersion) {
+	line, loose = recordVersionLines(self.versions, func(version *programScheduleVersion) recordVersionLink {
 		return recordVersionLink{entryId: version.entryId, replaces: recordIdOf(version.body.GetReplaces()), unchecked: version.unchecked}
 	})
+	line, overtaken = programScheduleOneLine(line)
+	return line, loose, overtaken
 }
 
-// This version as the head of a schedule that writerId's unchecked entry stops: off, until a person approves it again.
+// This version as the head of a schedule that writerId's unchecked entry stops, zero for a judged one that was overtaken:
+// off, until a person approves it again.
 func (self *programScheduleVersion) stoppedBy(writerId Id) *programScheduleVersion {
 	stopped := *self
 	stopped.body = proto.Clone(self.body).(*protocol.ProgramScheduleBody)
@@ -332,12 +339,13 @@ func (self *programScheduleVersion) stoppedBy(writerId Id) *programScheduleVersi
 }
 
 // Each schedule must have one unbroken line of versions of the same program, in any
-// arrival order. A branch or missing body could hide a different state or last fire.
+// arrival order. A branch that programScheduleOneLine can't settle, or a missing body,
+// could hide a different state or last fire.
 // A schedule that a version or an approval not judged stops is off and names its writer; it stops no other.
 func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, error) {
 	entries := map[Id]*programScheduleVersion{}
 	replaced := map[Id]bool{}
-	line, loose := self.lines()
+	line, loose, overtaken := self.lines()
 	for _, version := range line {
 		body := version.body
 		if version.entryId == (Id{}) || entries[version.entryId] != nil || body == nil ||
@@ -412,6 +420,17 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 			heads[schedule] = version.stoppedBy(version.writer)
 		} else if activations[schedule].pushTimeMillis <= version.pushTimeMillis && head.body.GetState() != programScheduleStateOff {
 			heads[schedule] = head.stoppedBy(version.writer)
+		}
+	}
+	for _, version := range overtaken {
+		replaced[recordIdOf(version.body.GetReplaces())] = true
+	}
+	for _, version := range overtaken {
+		schedule := recordIdOf(version.body.GetScheduleId())
+		if head := heads[schedule]; head != nil && !replaced[version.entryId] && version.body.GetState() == programScheduleStateOff &&
+			head.body.GetState() != programScheduleStateOff && activations[schedule].pushTimeMillis <= version.pushTimeMillis {
+			// the person's last act on that device, which nothing they approved since takes back
+			heads[schedule] = head.stoppedBy(Id{})
 		}
 	}
 	return heads, nil

@@ -204,6 +204,15 @@ func TestAgentsAnswerDecidesATeammatesRequest(t *testing.T) {
 	if code, _, _ := shared.run("y", "answer", otherId.String(), "--yes"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("a request of another kind was answered here")
 	}
+	// a daemon that couldn't read the requests has none in its answer, which isn't that none waits
+	waiting := shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests]
+	shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests] = &sidecar.DaemonApprovalsAppReply{Items: []*sidecar.DaemonApprovalsAppItem{}, Unread: true}
+	for _, args := range [][]string{{"asked"}, {"answer", approvalId.String(), "--yes"}} {
+		if code, _, printed := shared.run("y", args...); code == urExitOk || !strings.Contains(printed, errUrAgentsTeamUnread.Error()) || shared.daemon.take(t, nil) != "" {
+			t.Errorf("%v while the requests can't be read: exit %d, %s", args, code, printed)
+		}
+	}
+	shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests] = waiting
 	// ur approve decides the same request, and says the same before its question
 	for _, command := range []struct {
 		yes []string

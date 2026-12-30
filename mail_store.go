@@ -1048,10 +1048,11 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 
 // What a reserved writer's write asks of its version (§11.7's choose and refused rows). s/model's setting is 1 whatever
 // stands there, so its write says "off" outright: a writer changes an existing path's setting only explicitly.
-// EvsVersioningFor still writes 0 in a locked mailbox. Any other reserved writer keeps EvsVersioningFor's rule.
+// EvsVersioningFor still writes 0 in a locked mailbox. A client held to format 1, where every version is 0 and "off" is
+// refused, asks nothing. Any other reserved writer keeps EvsVersioningFor's rule.
 func (self *mailEvsStore) reservedOptions(reserved EvsReservedWriter) *EvsWriteOptions {
 	options := &EvsWriteOptions{Reserved: reserved}
-	if reserved == EvsReservedMailModel {
+	if reserved == EvsReservedMailModel && self.repo.client.WritesFormat2() {
 		options.Versioning = EvsVersioningOff
 	}
 	return options

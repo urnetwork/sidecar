@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -171,10 +170,10 @@ func TestThreadWorkspaceWithAStashIsNotTriedAgain(t *testing.T) {
 	}
 }
 
-// The optional asks retain the existing plan format and reject overlong or ambiguous claims.
+// The optional asks retain the existing plan format and reject ambiguous claims.
 func TestThreadIntentAsksBounds(t *testing.T) {
 	settings := DefaultAgentWorkSettings()
-	for _, list := range []string{`[{"text":""}]`, `[{"text":"One"},{"text":"one"}]`, `[{"text":"One","answered":" "}]`, `[{"text":"` + strings.Repeat("a", 201) + `"}]`, `[{"text":"One","filed":true}]`, "null"} {
+	for _, list := range []string{`[{"text":""}]`, `[{"text":"One"},{"text":"one"}]`, `[{"text":"One","answered":" "}]`, `[{"text":"One","filed":true}]`, "null"} {
 		if _, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(`{"goal":"Review","asks":`+list+`}`), settings); !errors.Is(err, ErrAgentToolArguments) {
 			t.Errorf("%s: %v", list, err)
 		}

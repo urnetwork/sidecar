@@ -1,0 +1,19 @@
+ur harness instructions: what every new run of yours is told first
+
+Your standing instructions, such as how you like results written. New runs on
+all your devices follow them. They are shown only in a terminal.
+
+Options:
+  <show_or_edit>
+      show prints them, which it also does if left out; edit opens them in your
+      editor, $EDITOR, and asks you before it saves them
+
+Examples:
+  ur harness instructions
+      what they say now
+  ur harness instructions edit
+      changes them in your editor
+
+See also:
+  ur harness settings
+  ur memory

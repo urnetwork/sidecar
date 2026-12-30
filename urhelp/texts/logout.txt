@@ -1,0 +1,27 @@
+ur logout: sign this computer out of a network
+
+Ends this computer's place in the network and erases what it keeps of it, its
+keys first. Other networks here stay, and so do folders that you opened from
+your repositories. ur first says what only this computer has, such as storage,
+unsaved work or the last copy of a repository, and asks you. While others use
+the storage here it changes nothing, and where the network can't be reached it
+changes nothing either: run it again later.
+
+Options:
+  --delete-storage           say yes to deleting the storage that only this
+      computer uses, and to signing out, without being asked
+  --keep-unreadable-storage  sign out although the storage here can't be read,
+      and leave it on this computer; ur storage kept lists it
+  --json                     the answer as JSON. Storage that would be lost then
+      needs one of the two options above, since ur doesn't ask about it
+
+Examples:
+  ur logout
+      shows what would be lost, and signs out after your yes
+  ur logout --network=plum-home
+      leaves one network and stays in the others
+
+See also:
+  ur storage move
+  ur account sessions
+  ur erase

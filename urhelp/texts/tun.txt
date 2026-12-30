@@ -1,0 +1,33 @@
+ur tun: reach your network's private addresses from any program here
+
+Adds a network interface to this computer, so that every program on it, and not
+only ur, reaches the addresses and names of your network. It stays up until ur
+tun down, and running ur tun again shows what it carries. ur bash ifconfig shows
+all that is known of it, up or down, and never starts it; with -v its long lists
+are whole. Only root may make an interface: on a Mac ur asks once to install a
+small helper that does it, and sudo asks for your password. On Linux ur has to
+run as root, on Windows as administrator; it says so where it may not.
+
+Options:
+  --default-egress=<on_off>
+      on sends this computer's other traffic through the network's exits, where
+      the network has any; off leaves it as it is. It stays as you last set it,
+      and is on at first
+  --route-local=<on_off>
+      what other traffic does while no exit is there: on lets it out as usual,
+      off blocks it. It stays as you last set it, and is on at first
+
+Examples:
+  ur tun
+      brings it up, or shows its state, addresses and routes if it is
+  ur tun --network=plum-home --default-egress=off
+      reaches plum-home, and leaves all other traffic alone
+  ur tun ip auto
+      gives this computer an address, so that others can reach it
+  ur tun down
+      ends it and takes its routes away
+
+See also:
+  ur devices
+  ur listeners
+  ur bridge

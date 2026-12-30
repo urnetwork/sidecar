@@ -1,0 +1,25 @@
+ur git diff: what changed, line by line
+
+By itself it shows what you changed and haven't staged. With one commit it shows
+what differs from it here, and with two what differs between them. Files in a
+conflict aren't shown; see ur git status.
+
+Options:
+  --staged | --cached  what is staged for the next commit; both mean the same
+  --stat | --name-only | --name-status  a count for each file, only names, or
+      names with a letter for what happened
+  -U<n>  how many lines to show around each change; 3 if left out
+  <rev>  a commit, branch or tag; main..draft is from the first to the second
+  <path>  only this file or folder
+
+Examples:
+  ur git diff
+      your changes that aren't staged
+  ur git diff --staged --stat
+      how much the next commit changes in each file
+  ur git diff main..draft -- docs
+      what differs in docs between two branches
+
+See also:
+  ur git status
+  ur git show

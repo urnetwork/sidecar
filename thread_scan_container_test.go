@@ -277,6 +277,38 @@ func TestThreadContainerScanReadsTheContainersStore(t *testing.T) {
 	}
 }
 
+// THR-16. A clone of a repository in EVS borrows its objects from the store git keeps in the container (git_borrow.go), which
+// it names by its place there. The scan reads it, wherever the worker finds the container's root.
+func TestThreadContainerScanReadsABorrowedStore(t *testing.T) {
+	const store = "/var/lib/ur/git/garden.git/objects"
+	container := newTestThreadContainer(t)
+	source := container.repository(t, "var/lib/ur/source")
+	held := filepath.Join(container.root, store)
+	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(source, ".git", "objects"), held); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(container.root, "workspace/garden")
+	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(source, clone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(clone, ".git/objects/info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, clone, ".git/objects/info/alternates", store+"\n")
+	threadTestWrite(t, clone, "keys.env", "loose\n")
+	scans := container.scans(t, "/workspace", DefaultThreadSettings())
+	if len(scans) != 1 || scans[0].Unverified != nil || scans[0].Repository != "/workspace/garden" || len(scans[0].Findings) != 1 ||
+		scans[0].Findings[0].What != ThreadWhatUncommitted || !slices.Equal(scans[0].Findings[0].Where.Paths, []string{"keys.env"}) {
+		t.Fatalf("the scan of a clone that borrows its objects: %+v", scans)
+	}
+}
+
 // An answer that no scan would make closes nothing and is filed as a repository the check could not read.
 func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 	container := newTestThreadContainer(t, "workspace")

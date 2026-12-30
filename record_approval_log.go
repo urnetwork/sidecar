@@ -616,7 +616,7 @@ type recordApprovalAnswers struct {
 	// each approval's denials and cancels: one closes its request where recordAnswerStops says so
 	closings map[Id][]*RecordReadEntry
 	// each approval that a sidecar filed a use of, with that sidecar: a used approval asks nobody again, whether or not
-	// its decision is here
+	// its decision is here. That nobody waits for one any more is no use (approvalUseTaken)
 	used map[[2]Id]bool
 	// each approval's Signed as stored, in the logs' order, the same bytes in two logs once
 	approvals map[Id][][]byte

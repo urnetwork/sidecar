@@ -163,6 +163,41 @@ func TestRepoKeysLeaveOnlyInTheirOwnLog(t *testing.T) {
 	}
 }
 
+// The new store's log names a repo before the keys come that its own device brings there, and with that store full the
+// keys may not come for days. The device uses the repo no more than any other of another log, and raises no alarm about
+// its own move. Records that are still of the other log once the move is over are alarmed.
+func TestARepoOnItsWayRaisesNoAlarm(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	a := world.flows[world.a]
+	world.stateFor()
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	a.ownMove = true
+	world.followOtherLog(6, 1)
+	for _, c := range []struct {
+		moving bool
+		alarms int
+	}{{moving: true, alarms: 0}, {moving: false, alarms: 1}} {
+		a.ownMove = c.moving
+		for range 2 {
+			if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a rotation, on its way %t: %v", c.moving, err)
+			}
+			if _, err := a.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a write, on its way %t: %v", c.moving, err)
+			}
+		}
+		if count := otherLogAlarms(a); count != c.alarms || len(a.alarms) != count {
+			t.Errorf("on its way %t: %d alarms for records of another log: %+v", c.moving, count, a.alarms)
+		}
+	}
+	if count := len(world.store.groupGenerations[world.groupId]); count != 2 {
+		t.Errorf("gkm holds %d generations", count)
+	}
+}
+
 // The alarms a device raised for records of another log than its state's.
 func otherLogAlarms(device *gkmFlowDevice) int {
 	count := 0

@@ -76,6 +76,8 @@ var mcpOutsideRights = func() map[string]*mcpOutsideRight {
 	return map[string]*mcpOutsideRight{
 		// the release's own text
 		"skill_read": mcpOutsideIn(),
+		// the person's own skills are theirs, and this computer's
+		"skill_find": here,
 
 		"evs_delete": files, "evs_drop_preview": files, "evs_find": files, "evs_history": files, "evs_list": files,
 		"evs_read": files, "evs_repos": files, "evs_rg": files, "evs_write": files,

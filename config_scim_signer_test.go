@@ -1,10 +1,8 @@
-//go:build !ios_extension && !sidecar_http
-
 // TEAM-M6-07's scim_signer: the verifier takes a MemberRevoke of a member outside the AdminSet signed by the standing
 // sidecar ServiceSettings.scim_signer names, at every reader and api alike, and refuses it for an AdminSet member, from
-// a sidecar it does not name, before the setting and once the indexer is suspended (D-TEAM-25); ConfigScimSigner signs
-// the queued removals it may and leaves the rest; and what api serves GET /sidecar/scim-changes by (QD-829) is that
-// same rule: the standing scim_signer, and the members outside the AdminSet.
+// a sidecar it does not name, before the setting and once the indexer is suspended (D-TEAM-25); and what
+// api serves GET /sidecar/scim-changes by (QD-829) is that same rule: the standing scim_signer, and the members outside
+// the AdminSet. The queue that a signer works off is config_scim_signer_sign_test.go's.
 
 package sidecar
 

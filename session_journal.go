@@ -857,20 +857,33 @@ func (self *SessionJournal) writeBlobs(state *sessionJournalRun, run *SessionRun
 			}
 		}
 		refs, _, _, err := self.append(state, write)
-		if errors.Is(err, ErrRecordDraftUnspoolable) {
+		if errors.Is(err, ErrRecordDraftUnspoolable) || errors.Is(err, ErrSessionJournalSpooled) {
 			// a piece that could not seal now goes as a spooled one does: it cannot be named, and the node waits
-			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+			return nil, self.partSpooled(cut)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if len(refs) != 1 || refs[0].Spooled {
-			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+			return nil, self.partSpooled(cut)
 		}
 		blobIds = append(blobIds, refs[0].EntryId.Bytes())
 	}
 	state.partBlobs[partSha256] = blobIds
 	return blobIds, nil
+}
+
+// That the blobs of cut's part wait in the spool, and why where the person's vault is only not ready yet: a chat's first
+// message has such parts, so this is what the person reads who begins one while their storage is still being set up.
+// Called outside the writer's locks.
+func (self *SessionJournal) partSpooled(cut *sessionPartCut) error {
+	err := fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+	if record, ok := self.record.(interface{ VaultReady() error }); ok {
+		if waits := record.VaultReady(); RecordVaultWaitingReason(waits) != "" {
+			return fmt.Errorf("%w: %w", waits, err)
+		}
+	}
+	return err
 }
 
 // Counts a response lost before it was journaled, a kill between the response and its journal: the run's coverage

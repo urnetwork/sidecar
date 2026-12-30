@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -896,6 +897,76 @@ func TestAFailedPassKeepsNoOtherRepoWaiting(t *testing.T) {
 	}
 	if wait := retry.passed(settings, now, 6, time.Minute, false); wait != time.Minute || retry.left(now, 6) != 0 {
 		t.Errorf("a pass that did not fail waits %s", wait)
+	}
+}
+
+// A repo that its store has yet to open as a device looks, as while a merge brings it, is looked at again until it opens,
+// with nothing moving in the log. So the device can sign once whoever moved it in is gone: what it has never looked at it
+// can prove nothing of. A repo that the store refuses for good is left alone.
+func TestARepoOnItsWayInIsLookedAtUntilItOpens(t *testing.T) {
+	errUnproven := errors.New("nothing this device verified proves the merged history")
+	for name, unopened := range map[string]error{
+		"on its way in":  &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+		"not placed yet": &EvsError{Status: http.StatusNotFound, Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+		"at a cut-over":  ErrEvsMovedNotActive,
+	} {
+		t.Log(name)
+		net := newTestConfigNet(t)
+		phone := net.admitAdmin("the phone that moves it in")
+		stores := net.movedReposOfPhone(phone, 1)
+		client, ownId := stores.client(net.owner.sidecarId), net.owner.sidecarId
+		settings, start := client.settings, time.UnixMilli(net.log.State().TimeMs())
+		opensAt, now, lookTimes, proven := start.Add(3*time.Minute), start, []time.Duration{}, false
+		stores.look = func(ctx context.Context, repoId Id) error {
+			lookTimes = append(lookTimes, now.Sub(start))
+			if now.Before(opensAt) {
+				return unopened
+			}
+			proven = proven || EvsRepoAdminStands(net.log.State(), repoId, phone.sidecarId)
+			return nil
+		}
+		stores.sign = func(ctx context.Context, repoId Id) error {
+			if !proven {
+				return errUnproven
+			}
+			return nil
+		}
+		pass := func() time.Duration {
+			t.Helper()
+			wait, err := client.signMovedAgainPass(t.Context(), net.log.State(), ownId, now, false)
+			if err != nil {
+				t.Fatalf("after %s: %v", now.Sub(start), err)
+			}
+			return wait
+		}
+		// a move of the log right after the first look puts off no later one
+		pass()
+		for wait := pass(); 0 < wait; wait = pass() {
+			if len(lookTimes) == 32 {
+				t.Fatalf("no end of the looks: %s", lookTimes)
+			}
+			now = now.Add(wait)
+		}
+		wait := settings.MovedAgainRetryWait
+		if want := []time.Duration{0, 0, wait, 2 * wait, 4 * wait, 8 * wait, 16 * wait, 32 * wait}; !slices.Equal(lookTimes, want) {
+			t.Errorf("looked at after %s, want %s", lookTimes, want)
+		}
+		net.revokeLost(net.owner, phone.sidecarId)
+		pass()
+		if _, signedIds := stores.take(); len(signedIds) != 1 {
+			t.Errorf("signed for %d repos once the phone is gone", len(signedIds))
+		}
+	}
+
+	net := newTestConfigNet(t)
+	_, phone := net.consentedMember("a member")
+	stores := net.movedReposOfPhone(phone, 1)
+	client, state := stores.client(net.owner.sidecarId), net.log.State()
+	stores.look = func(ctx context.Context, repoId Id) error {
+		return &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED}
+	}
+	if wait, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false); wait != 0 || err != nil {
+		t.Errorf("a deleted repo is looked at again in %s, %v", wait, err)
 	}
 }
 

@@ -90,10 +90,13 @@ func testSocketApiBodies() []any {
 			ServerTimeMillis: 1,
 			TicketKeys:       []*SocketTicketKey{key},
 			LeaseTicketKeys:  [][]byte{bytes.Repeat([]byte{0x06}, SocketTicketKeyByteCount), {}},
-			QuotaRefusals:    []*QuotaRefusal{{LimitKey: "sockets", Limit: 3, Used: 3, RetryAfterMs: 4, Upgrade: true, CaseId: "a hold's", UntilMs: 5}},
-			UrnetworkEdge:    &testSocketApiOtherId,
-			StreamsStopped:   true,
-			Error:            failure,
+			QuotaRefusals: []*QuotaRefusal{{
+				LimitKey: "tls_endpoints", Limit: 5, Used: 5, RetryAfterMs: 1000, Upgrade: true,
+				CaseId: "00000000-0000-4000-8000-000000000001", UntilMs: 1_800_000_000_000,
+			}, nil},
+			UrnetworkEdge:  &testSocketApiOtherId,
+			StreamsStopped: true,
+			Error:          failure,
 		},
 		&SocketFindArgs{
 			Name:          "tls/443/blog",

@@ -22,6 +22,8 @@ const (
 	ProgramTemplateChangeDraft = "draft"
 	// The first skill for a library, which its report says helps (§54.6).
 	ProgramTemplateChangeAdd = "add"
+	// A practice task for one of the repository's skills, which counts once it is merged (§60.5).
+	ProgramTemplateChangePractice = "practice"
 	// What sets the branch of these changes apart: ur/evals/rules-20261214.
 	templateEvalMark = "rules-"
 )
@@ -51,6 +53,9 @@ func (self *templateChangesList) measured(proposal *templateEvalProposal, limit 
 	if proposal.change == ProgramTemplateChangeAdd {
 		return self.added(proposal, finding)
 	}
+	if proposal.change == ProgramTemplateChangePractice {
+		return self.practiced(proposal, finding)
+	}
 	rule, _ := templateEvalRuleOf(self.files, proposal.rule.name(), limit)
 	if rule == nil || rule.text != proposal.rule.text {
 		return false
@@ -70,12 +75,21 @@ func (self *templateDelivery) measured(ctx context.Context, work ProgramTemplate
 		return nil
 	}
 	self.words.evals, self.mark = true, templateEvalMark
+	practice := func(finding ProgramTemplateDeliveredFinding) bool {
+		return finding.Change == ProgramTemplateChangePractice
+	}
+	self.words.practices = slices.ContainsFunc(proposals, func(proposal templateEvalProposal) bool { return practice(proposal.finding()) }) &&
+		(self.prior == nil || !slices.ContainsFunc(self.prior.Findings, func(finding ProgramTemplateDeliveredFinding) bool { return !practice(finding) }))
 	self.words.sealed = slices.ContainsFunc(outcome.Reports, func(report ProgramTemplateEvalRef) bool { return report.Commit == "" })
-	return self.offer(ctx, work, files, outcome, len(proposals) != 0, templateEvalRuleFile, func(tree map[string]string, room int) *templateChangesList {
+	return self.offer(ctx, work, files, outcome, len(proposals) != 0, func(name string) bool { return templateEvalRuleFile(name) || templateOwnTaskFile(name) }, func(tree map[string]string, room int) *templateChangesList {
 		list := &templateChangesList{files: maps.Clone(tree), refused: self.refused, room: room}
 		left := settings.templateEval().QuoteMaxByteCount
 		for i := range proposals {
 			if !list.measured(&proposals[i], settings.EvalDraftByteCount) {
+				continue
+			}
+			if proposals[i].report == "" {
+				// a practice task rests on no report
 				continue
 			}
 			if left < len(proposals[i].report) {
@@ -100,6 +114,9 @@ func (self *ProgramTemplateDeliveredFinding) evalLine() string {
 	}
 	if self.Change == ProgramTemplateChangeAdd {
 		return "add the skill `" + place + "`"
+	}
+	if self.Change == ProgramTemplateChangePractice {
+		return "add the practice task `" + place + "`"
 	}
 	return "edit `" + place + "` for " + self.Rule
 }

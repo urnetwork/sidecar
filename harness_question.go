@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,9 +28,17 @@ const (
 	HarnessQuestionOtherByteCount = 2 * 1024
 	// What a card shows whole beside one option.
 	harnessQuestionPreviewByteCount = 2 * 1024
-	harnessQuestionNoAnswer         = "no one to ask: decide, say why in your result, and go on"
-	harnessQuestionStartsPrompt     = "sidecarQuestionStartsPrompt"
-	harnessQuestionDecisionsMember  = "decided_for_you"
+	// The room a card has for a question's title.
+	harnessQuestionHeaderCharCount = 12
+	// What it shows of an option: its label, and the line below that.
+	harnessQuestionLabelCharCount       = 60
+	harnessQuestionDescriptionCharCount = 200
+	harnessQuestionNoAnswer             = "no one to ask: decide, say why in your result, and go on"
+	// What an answer says that nobody gave. A model took the label of its own recommendation for what its person had said.
+	harnessQuestionOwnChoice = "nobody answered: this is the option that you recommended, and not your person's word. " +
+		"Hold it to what you find, and say in your result that you decided it"
+	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
+	harnessQuestionDecisionsMember = "decided_for_you"
 )
 
 var (
@@ -269,8 +278,9 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		return fmt.Errorf("%w: give one to four questions", ErrHarnessQuestionInvalid)
 	}
 	for i, question := range questions {
-		if !validHarnessQuestionText(question.Question, 300, false) || !validHarnessQuestionText(question.Header, 12, false) {
-			return fmt.Errorf("%w: question %d needs a question of up to 300 characters and a header of up to 12", ErrHarnessQuestionInvalid, i+1)
+		if issue := harnessQuestionTextIssue("question", question.Question, 300, false) +
+			harnessQuestionTextIssue("header", question.Header, harnessQuestionHeaderCharCount, false); issue != "" {
+			return fmt.Errorf("%w: question %d%s", ErrHarnessQuestionInvalid, i+1, issue)
 		}
 		if len(question.Options) < 2 || len(question.Options) > 4 ||
 			question.Recommended != nil && (*question.Recommended < 0 || *question.Recommended >= len(question.Options)) {
@@ -279,17 +289,79 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		labels := []string{"Other", "Approve"}
 		for j, option := range question.Options {
 			label := harnessQuestionLabelKey(option.Label)
-			if !validHarnessQuestionText(option.Label, 60, false) || !validHarnessQuestionText(option.Description, 200, false) ||
-				option.Preview != "" && (len(option.Preview) > harnessQuestionPreviewByteCount || !validHarnessQuestionText(option.Preview, harnessQuestionPreviewByteCount, true)) {
-				return fmt.Errorf("%w: question %d option %d needs a label of up to 60 characters, a description of up to 200, and an optional plain-text preview of up to 2 KiB", ErrHarnessQuestionInvalid, i+1, j+1)
+			issue := harnessQuestionTextIssue("label", option.Label, harnessQuestionLabelCharCount, false) +
+				harnessQuestionTextIssue("description", option.Description, harnessQuestionDescriptionCharCount, false)
+			switch {
+			case option.Preview == "":
+			case harnessQuestionPreviewByteCount < len(option.Preview):
+				issue += fmt.Sprintf(`: "preview" has %d bytes, and at most %d fit`, len(option.Preview), harnessQuestionPreviewByteCount)
+			default:
+				issue += harnessQuestionTextIssue("preview", option.Preview, harnessQuestionPreviewByteCount, true)
 			}
-			if label == "" || slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
-				return fmt.Errorf("%w: question %d needs distinct labels and reserves Other and Approve", ErrHarnessQuestionInvalid, i+1)
+			if issue != "" {
+				return fmt.Errorf("%w: question %d option %d%s", ErrHarnessQuestionInvalid, i+1, j+1, issue)
+			}
+			switch at := slices.IndexFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }); {
+			case label == "":
+				return fmt.Errorf("%w: question %d option %d has a label with no letter in it", ErrHarnessQuestionInvalid, i+1, j+1)
+			case at == 0:
+				return fmt.Errorf("%w: question %d option %d: leave out Other, since your person can always write an answer of their own", ErrHarnessQuestionInvalid, i+1, j+1)
+			case at == 1:
+				return fmt.Errorf("%w: question %d option %d: no label is Approve, which is an approval's. Say what is chosen", ErrHarnessQuestionInvalid, i+1, j+1)
+			case 1 < at:
+				return fmt.Errorf("%w: question %d options %d and %d have the same label", ErrHarnessQuestionInvalid, i+1, at-1, j+1)
 			}
 			labels = append(labels, label)
 		}
 	}
 	return nil
+}
+
+// A title as a card has room for it: its first whole words that fit, or the start of a first word that is longer. The
+// question beside it says everything, so a long title is no reason to refuse the call.
+func harnessQuestionHeader(header string) string {
+	return harnessWholeWords(header, harnessQuestionHeaderCharCount)
+}
+
+// The first whole words of text that fit in count characters, or the start of a first word that is longer.
+func harnessWholeWords(text string, count int) string {
+	fits := ""
+	for _, word := range strings.Fields(text) {
+		longer := strings.TrimSpace(fits + " " + word)
+		if count < utf8.RuneCountInString(longer) {
+			if fits == "" {
+				return harnessCut(word, count)
+			}
+			break
+		}
+		fits = longer
+	}
+	return fits
+}
+
+// An option whose label is longer than a card has room for: the label's first words, with the whole of it at the start of
+// the line below, so that the person reads all of it before they choose. False where that has no room for it either.
+func harnessQuestionLongLabel(label string, description string) (string, string, bool) {
+	label = strings.TrimSpace(label)
+	below := label
+	if description = strings.TrimSpace(description); description != "" {
+		if !strings.ContainsAny(label[len(label)-1:], ".:;!?") {
+			below += "."
+		}
+		below += " " + description
+	}
+	if !validHarnessQuestionText(below, harnessQuestionDescriptionCharCount, false) {
+		return "", "", false
+	}
+	return strings.TrimSuffix(harnessWholeWords(label, harnessQuestionLabelCharCount-1), "…") + "…", below, true
+}
+
+// text cut to count characters, a cut shown by its last one.
+func harnessCut(text string, count int) string {
+	if utf8.RuneCountInString(text) <= count {
+		return text
+	}
+	return string([]rune(text)[:max(count-1, 0)]) + "…"
 }
 
 // Normalizes decorative formatting before comparing choice labels.
@@ -305,6 +377,23 @@ func harnessQuestionLabelKey(label string) string {
 		return strings.TrimSpace(plain)
 	}
 	return label
+}
+
+// Why the member's text can't stand on a card, as the end of a sentence that names the question, or empty. What the person
+// reads is never cut, so it says by how much the text is too long.
+func harnessQuestionTextIssue(member, text string, maxChars int, multiline bool) string {
+	name := ": " + strconv.Quote(member)
+	switch count := utf8.RuneCountInString(text); {
+	case validHarnessQuestionText(text, maxChars, multiline):
+		return ""
+	case strings.TrimSpace(text) == "":
+		return name + " needs text"
+	case maxChars < count:
+		return name + " has " + strconv.Itoa(count) + " characters, and at most " + strconv.Itoa(maxChars) + " fit"
+	case multiline:
+		return name + " holds a character that isn't plain text"
+	}
+	return name + " holds a line break or a character that isn't plain text"
 }
 
 // Checks nonblank UTF-8 text against its character limit and permitted line breaks.
@@ -615,7 +704,7 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	}
 	prefix := "[sidecar] The person answered: "
 	if answer.Source == HarnessQuestionTimeout {
-		prefix = "[sidecar] Question timed out. Decided for you: "
+		prefix = "[sidecar] Nobody answered in time, so what you recommended yourself holds, which is not your person's word. Decided for you: "
 	}
 	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Source == HarnessQuestionPerson, answer.Decisions...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
@@ -814,8 +903,20 @@ func (self *HarnessQuestionRequest) recommend(now time.Time, source HarnessQuest
 	return answer
 }
 
+// Whether text is the answer that the model was given: this release's, or an earlier one's, which a record may hold and
+// which didn't say that nobody answered.
+func (self *HarnessQuestionResolution) answered(text string) bool {
+	return text == self.toolResult().Text || text == self.toolText("")
+}
+
 // Produces the model-facing answer and the typed outcome for the journal.
 func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
+	details, _ := json.Marshal(self)
+	return &HarnessToolResult{Text: self.toolText(harnessQuestionOwnChoice), Details: details, Trust: HarnessToolTrusted}
+}
+
+// The model-facing answer, with ownChoice said of each choice that is the model's own recommendation.
+func (self *HarnessQuestionResolution) toolText(ownChoice string) string {
 	type modelAnswer struct {
 		HarnessQuestionAnswer
 		Notice string `json:"notice,omitempty"`
@@ -826,14 +927,16 @@ func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	}{Source: self.Source}
 	for _, answer := range self.Answers {
 		item := modelAnswer{HarnessQuestionAnswer: answer}
-		if len(answer.Choices) == 0 && answer.Other == nil {
+		switch {
+		case len(answer.Choices) == 0 && answer.Other == nil:
 			item.Notice = harnessQuestionNoAnswer
+		case self.Source == HarnessQuestionUnattended || self.Source == HarnessQuestionTimeout:
+			item.Notice = ownChoice
 		}
 		model.Answers = append(model.Answers, item)
 	}
 	text, _ := json.Marshal(model)
-	details, _ := json.Marshal(self)
-	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
+	return string(text)
 }
 
 // Collects each automatic decision once, from a question's own result or from the later message that brought it.

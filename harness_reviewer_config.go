@@ -101,6 +101,8 @@ type harnessReviewChoice struct {
 type harnessReviewSettings struct {
 	defaultChoice harnessReviewChoice
 	agents        map[string]harnessReviewChoice
+	// reads the settings from the vault, where these are the copy that this device keeps, and nil where the vault gave them
+	now func(ctx context.Context) (*harnessReviewSettings, error)
 }
 
 // Current member's choices. No other part of the config is returned.

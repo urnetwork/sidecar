@@ -111,7 +111,8 @@ func readConnectionRecords[T any](self *Sidecar, ctx context.Context, project fu
 
 // Runs one of this file's reads for a person, again while only what it read under moved: each read refuses whole where
 // the network's log, its policy or a lock of theirs moves under it, as one does for a moment after every statement, the
-// member's own last connection's among them, and that moment is no answer about the person. A refusal of the device
+// member's own last connection's among them, and that moment is no answer about the person. So does one that meets a
+// secret repo which another of their devices makes or deletes just then (connectionRepoUnsettled). A refusal of the device
 // itself is answered at once, and what still moves after ConnectionReadMovedTimeout as it stands. What a read takes itself
 // is not held against it: one longer than that, as a busy phone's can be, is made again all the same where it began within
 // it, so their number stays bounded by the pause between two.
@@ -125,7 +126,7 @@ func SettledConnectionRead[T any](ctx context.Context, sidecar *Sidecar, read fu
 	first := clock.Now()
 	for began := first; ; began = clock.Now() {
 		result, err := read(ctx)
-		if !errors.Is(err, errConnectionReadMoved) && !errors.Is(err, ErrComputePolicyUnread) ||
+		if !errors.Is(err, errConnectionReadMoved) && !errors.Is(err, ErrComputePolicyUnread) && !connectionRepoUnsettled(err) ||
 			store.settings.ConnectionReadMovedTimeout <= began.Sub(first) {
 			return result, err
 		}

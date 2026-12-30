@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -26,9 +27,41 @@ type storageRepoRoute interface {
 	ask(ctx context.Context)
 	// Takes out a repo that home served while the hosted store didn't.
 	remove(repoId Id)
+	// Whether err, the hosted store's own answer, says that the storage went on from there to a device.
+	wentOn(err error) bool
 	// The hosted store's endpoints.
 	hostedEvs() (StorageEndpoint, error)
 	hostedGkm() (StorageEndpoint, error)
+}
+
+// How often repos came to the hosted store while the network's storage moves there. The zero value is ready. Safe for
+// concurrent use.
+type storageReposCame struct {
+	stateLock sync.Mutex
+	count     int
+	// Closes at the next one, nil while nobody waits.
+	changed chan struct{}
+}
+
+// Repos came.
+func (self *storageReposCame) add() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.count += 1
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
+}
+
+// The count, and a channel that closes at the next one.
+func (self *storageReposCame) get() (count int, changed <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.changed == nil {
+		self.changed = make(chan struct{})
+	}
+	return self.count, self.changed
 }
 
 // Sends one repo's call where the repo is. Where that isn't known the store at home is asked first. A store never takes a

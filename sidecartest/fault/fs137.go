@@ -12,8 +12,8 @@
 //	Fs137OfflineReceiver   D, the device that first enabled mail and whose island holds the mail repos, is offline
 //	                       and E, another device of the network, is online: E's receiver refuses to listen, its island
 //	                       holding no mail repos, and a sender's STARTTLS closes in the handshake, the router finding
-//	                       no receiver: a temporary failure, nothing opened, the edge holding nothing and nothing
-//	                       deposited. D comes online, its key goes live, and the sender's next retry is 250, the
+//	                       no receiver at any find of its wake hold (§15.6): a temporary failure, nothing opened, the
+//	                       edge holding nothing and nothing deposited. D comes online, its key goes live, and the sender's next retry is 250, the
 //	                       message deposited by D; no open reached E
 //	Fs137DurableDeposit    with D serving, its island's store fails every commit of a deposit's head: the receiver's
 //	                       client waits to retry, and the sender has no reply while nothing stands; the store back, the
@@ -54,8 +54,9 @@
 //     store's admission of its config's sidecars (FS-129's evs/store peer check, not on this world), past the fake
 //     host's per-network gate, which stands for Pro's hosted one; D-KEYS-17's depositor that reads its destination's
 //     config first is the depositor's own test.
-//   - §15.6's wake before the temporary failure is FS-36's forced miss (sidecartest's
-//     TestMailM8Fs36ForcedRouterMissWakesTheReceiverOnceAtOnce); the router here holds no wake. The world's Find
+//   - The router holds the handshake before the temporary failure, as it ships (§15.6's step 5), and D stays offline
+//     through the hold; the wake its hint gives a receiver is FS-36's forced miss (sidecartest's
+//     TestMailM8Fs36ForcedRouterMissWakesTheReceiverOnceAtOnce). The world's Find
 //     dials the first serving registration in the list's order, so which listener sockets' own Find dials when a
 //     modified client serves beside D, an accepted loss of owner decision 816's, is not shown; D's alarm is.
 //   - Not composed here, each run in its owner's tests: E's mail settings naming D and offering pairing (FS-148), the
@@ -233,10 +234,11 @@ func Fs137OfflineReceiver(t testing.TB, tier *mailworld.MailCommunityWorldSettin
 	// E online, its island holding no mail repos: it never listens
 	fs137ExpectRefused(t, world, e, e.Start(), "holds no mail repos")
 
-	// D offline: the router finds no receiver and closes the sender's handshake, a temporary failure, holding nothing
+	// D offline: the router finds no receiver until its wake hold ends and closes the sender's handshake, a temporary
+	// failure, holding nothing
 	mta := world.Mail.Connect(fs137Sender)
 	world.Mail.Greet(mta, "relay.sender.example")
-	if _, err := world.Mail.StartTls(mta, sidecartest.MailMtaTlsConfig(settings.MxHost(), tls.VersionTLS13)); err == nil {
+	if err := world.StartTlsHeld(mta, sidecartest.MailMtaTlsConfig(settings.MxHost(), tls.VersionTLS13)); err == nil {
 		t.Fatal("the handshake with no receiver online went through")
 	}
 	mta.Close()

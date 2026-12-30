@@ -195,7 +195,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if points == nil {
 		return nil, errMcpRestoreUnavailable
 	}
-	runId, err := sidecar.ParseId(in.RunId)
+	runId, err := sidecar.ParseToolId(in.RunId)
 	if err != nil {
 		return nil, errMcpRestoreRunId
 	}
@@ -213,7 +213,8 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
-		// before it, that tool's own change would be somebody else's (changed-since)
+		// before it, that tool's own change would be left out, or be somebody else's (changed-since). A run restored by
+		// another session has no hook of its own before this call that waits for it
 		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
 			return nil, err
 		}
@@ -241,7 +242,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 		}
 		return out, nil
 	}
-	previewId, err := hex.DecodeString(in.PreviewId)
+	previewId, err := hex.DecodeString(sidecar.ToolIdDigits(in.PreviewId))
 	if err != nil || len(previewId) != restorePreviewIdByteCount {
 		return nil, errMcpRestorePreviewId
 	}
@@ -368,7 +369,7 @@ func mcpRestoreStateOutOf(state *RestoreFileState) *mcpRestoreStateOut {
 // A plan's preview_id and diff, with empty lists to fill.
 func mcpRestorePlanOut(plan *RestorePlan) *mcpRunRestoreOut {
 	out := &mcpRunRestoreOut{
-		PreviewId: hex.EncodeToString(plan.PreviewId),
+		PreviewId: sidecar.ToolIdTextOf(hex.EncodeToString(plan.PreviewId)),
 		Diff:      []*mcpRestoreDiffOut{},
 		Restored:  []string{},
 		Conflicts: []*mcpRestoreConflictOut{},

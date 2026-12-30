@@ -144,12 +144,17 @@ type GkmGroupClientArgs struct {
 	// (gkm_log.go). Nil takes no carried form over generations this sidecar holds, but one it signed itself.
 	// Sidecar.GkmSourceAuth answers it from what the sidecar kept of that log.
 	SourceAuth func(genesisSha256 []byte) GkmAuthView
+	// Whether the newest move of this sidecar's between two stores that names the repo has not brought it over yet, or
+	// was told to leave it out: records of another log are then what the move left, and raise no alarm (gkm_log.go).
+	// Nil knows of no move.
+	OwnMove func(repoId Id) bool
 	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
 	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
 	// is kept. Nil reads by ReaderWraps alone.
 	DelegationPrivateKey func() (hpke.PrivateKey, error)
-	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
-	ReaderKeySha256 func() []byte
+	// The digest of this sidecar's current ReaderKey at the store that repoId is in, which a late ask wants a delivery to
+	// (GkmUpkeep.RepoReaderKeySha256). Nil asks for none.
+	ReaderKeySha256 func(repoId Id) []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
 	// not hold it yet, and whose upload resyncs the hint intake: what a late ask that finds no current ReaderKey calls
 	// instead of asking, at most once a LateAskInterval, since no holder can seal a delivery to a sidecar gkm serves
@@ -169,6 +174,8 @@ type GkmGroupClientArgs struct {
 	RecoveryKeyAt          func(state GkmAuthView, memberId Id) (*GkmRecoveryKey, error)
 	OwnRecoveryKey         func(*GkmRecoveryKey) error
 	AwaitingRecoveryAnchor func() bool
+	// Told where RecoveryCodeOpens may answer otherwise than before. It must not call back into a rebind. Nil tells nobody.
+	RecoveryOpensChanged func()
 	// The repos this sidecar reads at its newest state, the list its token scopes come from: what each resync takes
 	// keys of. Nil follows only the repos this device already holds.
 	ReaderRepoIds func() []Id
@@ -242,6 +249,9 @@ type GkmGroupClient struct {
 	// the groups commit hints named that this device holds none of, each with the looks it has had for the repo a
 	// re-form gave it, waiting for the next (gkm_sync.go's followHintedGroups)
 	hintedGroupIdLooks map[Id]int
+	// the entry above this device's state that a repo's last sync ended at, by repo, until the state reaches it
+	// (gkm_pin_wait.go's followAheadPin)
+	repoIdAheadPins map[Id]uint64
 	// what HeadCheck reads from memory: each held repo's pins (gkm_pins.go)
 	repoIdHeads map[Id]*gkmRepoPins
 	// the forks alarmed at each pin, each once (gkm_pins.go); its own lock
@@ -307,6 +317,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		repoIdManagers:     map[Id]*gkmGroupManager{},
 		hintWorkKeys:       map[string]bool{},
 		hintedGroupIdLooks: map[Id]int{},
+		repoIdAheadPins:    map[Id]uint64{},
 		rebindWake:         make(chan struct{}, 1),
 		repoIdHeads:        map[Id]*gkmRepoPins{},
 		forks:              newEvsForkAlarms(),
@@ -328,7 +339,8 @@ func GkmAuthNewer(state GkmAuthView, held GkmAuthView) bool {
 // §7.9's applier, after each entry it applies. It never blocks, and a state that isn't newer than one already given changes
 // nothing (GkmAuthNewer; I-16). The flows a new state makes due, a delivery and a rotation, run when their
 // driver calls RunPending: at a pending hint, at EnsureWritable (KEYS-M2-22) and at the hint intake's resync. Once
-// hints are attached, it also takes the first wrap of each repo the new state lets it read, and
+// hints are attached, it also takes the first wrap of each repo the new state lets it read, syncs each repo whose last
+// sync ended at an entry the new state reaches (followAheadPin), and
 // writes the first wraps of the admissions it signed that the new state holds (deliverAdmittedFirstWraps).
 func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	if state == nil {
@@ -347,10 +359,20 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 		self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
 	}
 	ctx := self.hintsCtx
+	reachedRepoIds := []Id{}
+	for repoId, pin := range self.repoIdAheadPins {
+		if pin <= state.Pin().GetVersion() {
+			reachedRepoIds = append(reachedRepoIds, repoId)
+			delete(self.repoIdAheadPins, repoId)
+		}
+	}
 	self.stateLock.Unlock()
 	select {
 	case self.rebindWake <- struct{}{}:
 	default:
+	}
+	for _, repoId := range reachedRepoIds {
+		self.syncReached(ctx, repoId)
 	}
 	if ctx != nil && self.args.ReaderRepoIds != nil {
 		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before, state) })
@@ -904,8 +926,11 @@ func (self *gkmRepoPins) encode() []byte {
 	return append(encoded, self.commitment...)
 }
 
-// A pins record's fields.
+// A pins record's fields, an earlier build's too (gkm_records_earlier.go).
 func decodeGkmRepoPins(encoded []byte) (*gkmRepoPins, error) {
+	if pins, earlier := earlierGkmRepoPins(encoded); earlier {
+		return pins, nil
+	}
 	malformed := fmt.Errorf("%w: a pins record", ErrGkmMalformed)
 	remaining := encoded
 	failed := false
@@ -1031,13 +1056,16 @@ func (self *gkmPendingRecord) encode() []byte {
 	return encoded
 }
 
-// A pending record's fields.
+// A pending record's fields, an earlier build's too (gkm_records_earlier.go).
 func decodeGkmPendingRecord(encoded []byte) (*gkmPendingRecord, error) {
 	malformed := fmt.Errorf("%w: a pending record", ErrGkmMalformed)
 	if len(encoded) == 0 || encoded[0] != gkmRecordVersion {
 		return nil, malformed
 	}
-	create := encoded[1:]
+	create, earlier := earlierGkmPendingCreate(encoded)
+	if !earlier {
+		create = encoded[1:]
+	}
 	if len(create) == 0 {
 		return &gkmPendingRecord{}, nil
 	}
@@ -1148,7 +1176,8 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		if self.args.ReaderRepoIds == nil {
 			return
 		}
-		// an agent repo its member's enclave created and no device has formed yet (DESIGN-COMPUTE §16.6)
+		// a repo a tagged sidecar or its member's enclave created and no device has formed yet (QD-638, DESIGN-COMPUTE
+		// §16.6)
 		self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
 			self.logFlowError("form", self.FormAgentRepos(ctx))
 		})
@@ -1220,13 +1249,14 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	})
 }
 
-// QD-638's member step: for each repo this device reads and holds no group of, made by an agents' enclave for this
-// device's member, which signs no GroupForm (DESIGN-COMPUTE §16.6; a tagged creator forms its own repo's group), the
-// device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it may form the group and gkm holds no
-// form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the owner marker, the form, generation 1 and
-// its deliveries, the agent's ReaderWrap among them. The agent activates the repo once it holds generation 1, and every
-// other holder is the late delivery's, as for any repo. A RepoCreate this device refuses is alarmed once per state and
-// left keying; a race another device won ends this one's creation (ErrGkmGroupFormed), which is no error here. A
+// QD-638's member step: for each repo this device reads and holds no group of, made by a tagged or ephemeral sidecar
+// (owner decision 365), or by an agents' enclave for this device's member, which signs no GroupForm (DESIGN-COMPUTE
+// §16.6), the device judges the repo's RepoCreate at its state (GkmFormsAgentRepo) and, when it may form the group and
+// gkm holds no form of the repo yet, runs KF1's steps 2 to 4 as the group's creator: the owner marker, the form,
+// generation 1 and its deliveries, the agent's ReaderWrap among them. The agent activates the repo once it holds
+// generation 1, and every other holder is the late delivery's, as for any repo. A RepoCreate this device refuses, of a
+// repo gkm holds no form of, is alarmed once per state and left keying: a creator that left after its repo's group was
+// formed is no fault. A race another device won ends this one's creation (ErrGkmGroupFormed), which is no error here. A
 // creation of its own that a kill or a lost answer cut short is finished here too, though its group stands: no other
 // device can stage generation 1's deliveries, and gkm takes no other delivery while the repo is keying.
 func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
@@ -1258,23 +1288,11 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if !agentRepo.Enclave {
-			continue
-		}
-		if agentRepo.Verdict.Refused {
-			if self.noteAgentRepoRefused(repoId, state.Pin().GetVersion()) {
-				self.alarm(&GkmAlarm{
-					Kind: GkmAlarmRefused, RepoId: repoId, SidecarId: agentRepo.CreatorId,
-					Reason: agentRepo.Verdict.Reason, Detail: agentRepo.Verdict.Detail,
-				})
-			}
-			continue
-		}
-		if !agentRepo.Form {
+		if !agentRepo.Form && !agentRepo.Verdict.Refused {
 			continue
 		}
 		if !unfinished {
-			signed, err := self.serviceForm(ctx, repoId, Id{})
+			signed, err := self.placedServiceForm(ctx, repoId, Id{})
 			if err != nil && !IsGkmStatus(err, http.StatusNotFound) {
 				errs = append(errs, err)
 				continue
@@ -1285,6 +1303,15 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 				// formed already: this device reads by a late delivery
 				continue
 			}
+		}
+		if agentRepo.Verdict.Refused {
+			if self.noteAgentRepoRefused(repoId, state.Pin().GetVersion()) {
+				self.alarm(&GkmAlarm{
+					Kind: GkmAlarmRefused, RepoId: repoId, SidecarId: agentRepo.CreatorId,
+					Reason: agentRepo.Verdict.Reason, Detail: agentRepo.Verdict.Detail,
+				})
+			}
+			continue
 		}
 		repo := state.Repo(repoId)
 		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: repo.GetKind()}

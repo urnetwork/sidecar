@@ -893,7 +893,7 @@ func (self *deviceSealSidecarHost) servedReaderKeys(ctx context.Context, repoId 
 		return nil, err
 	}
 	api.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleRead}})
-	return api.ReaderKeys(ctx, devices)
+	return api.ReaderKeys(withGkmReaderRepo(ctx, repoId), devices)
 }
 
 // The network's keychain under gkm upkeep's namespace, where its ReaderKey records are.

@@ -189,6 +189,9 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	for _, line := range urStorageStaysLines(migration, place.Stays, "") {
 		lines = append(lines, "  "+line)
 	}
+	if deleted := urStorageDeletedLine(look.DeletedRepoIds); deleted != "" {
+		lines = append(lines, "  "+deleted)
+	}
 	lines = append(lines, "  The copy where it is now is deleted only once the new one was read back whole and both are the same.")
 	if look.NeedsSecond {
 		lines = append(lines, "  Another admin has to approve it too.")
@@ -225,6 +228,19 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 		self.cli.printf("The move has begun. It goes on by itself when this command ends: ur storage status says how far it is.\n")
 	}
 	return begun, err
+}
+
+// What the person can restore only before the move, "" for nothing.
+func urStorageDeletedLine(repoIds []sidecar.Id) string {
+	if len(repoIds) == 0 {
+		return ""
+	}
+	ids := []string{}
+	for _, repoId := range repoIds {
+		ids = append(ids, repoId.String())
+	}
+	return fmt.Sprintf("What was deleted in the last 7 days doesn't move and can't be restored afterwards: %s. Restore now what you want to keep: ur evs restore <repo_id>",
+		strings.Join(ids, ", "))
 }
 
 // That the storage has to leave the enclave to again by the day of endsMs, or is lost.
@@ -382,6 +398,9 @@ func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string
 		if text := urStorageEnclaveStoppedText(migration.StoppedCode); text != "" {
 			line = strings.TrimSuffix(text, ".")
 		}
+	case waits == sidecar.StorageMoveWaitDevice && here:
+		// it is the device that the storage comes from
+		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", urStorageMoveNamed(migration.Source.Name))
 	case waits == sidecar.StorageMoveWaitDevice, waits == sidecar.StorageMoveWaitConnection && !here:
 		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", place)
 	case waits == sidecar.StorageMoveWaitRoom && !here:

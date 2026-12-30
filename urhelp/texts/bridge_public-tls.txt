@@ -1,0 +1,53 @@
+ur bridge public-tls: put a web page of this computer on the internet
+
+Gives a port of this computer an address such as
+https://album.plum-home.example, encrypted up to this computer, so that nobody
+between can read it. You choose who gets in. It waits for your approval, and
+comes back by itself each time ur runs here, until its time ends or you stop
+it.
+
+Options:
+  <publish>  the name and the port, as album:3000, or with an address that this
+      computer reaches, as album:192.168.7.20:80; @ as the name is the network's own
+  --audience=<audience>  who gets in: members, members-device (on their own
+      devices), link (whoever has the link, which is shown once), invited, accounts
+      (anybody signed in to URnetwork) or public; members if left out
+  --expires=<duration>  how long, such as 90m, 24h or 7d, or none for until you stop it,
+      which needs a paid plan; as the network's rules have it if left out
+  --port=<port>  443, 8443, 8883 or 5671; 443 if left out
+  --sign-in  visitors sign in with URnetwork; accounts where no audience is named
+  --route=<route>  a part of the page and whether it needs a sign-in, as
+      /docs=public, with required, optional or public; again for each
+  --invite=<email>  somebody who may get in, with the audience invited; again for
+      each. The list takes the place of the one before
+  --no-invites  empty that list
+  --visitors-pay=<mode>  who pays for the traffic of a visitor who is signed in: off
+      for you, ask, or required for them; off if left out
+  --tcp  no web page but any other service, for the audience link or public
+  --alpn=<ids>  with --tcp: the protocols that it speaks, with commas between them
+  --proxy-protocol  tell the service where each visitor comes from, by PROXY v2
+  --domain=<domain>  use a host of your own domain, such as www.garden.example. ur
+      shows the DNS records to set and waits for them
+  --cname  with --domain: one CNAME record is enough, but URnetwork could then get
+      certificates for the host too
+  --status  what this computer has up, for whom and until when
+  --rules <host>  change the routes or invites of a page that is up
+  --new-link <host>  make another link; the one before ends
+  --stop <host>  take the page down
+  --remove <host>  take a host of your own domain out of the network again
+  <host>  the page's name, such as album, or the whole host on a domain of your own
+
+Examples:
+  ur bridge public-tls album:3000 --audience=link --expires=24h
+      port 3000 for a day, for whoever has the link
+  ur bridge public-tls www.garden.example:3000 --domain=garden.example
+      the same port, at an address of your own
+  ur bridge public-tls --rules album --route=/=required --route=/docs=public
+      a sign-in for all but /docs
+  ur bridge public-tls --stop album
+      takes it down
+
+See also:
+  ur program share
+  ur listeners
+  ur tls

@@ -1197,6 +1197,22 @@ func format2PlantedMarker(planted *protocol.EvsIndexEntry, removal uint64) *prot
 	return marked
 }
 
+// A removed versionless file that its push did not list: its marker carries its own content and its key's slot. A version that
+// cites a versioned one's content carries no slot, which that version's key may be in (I-EVS-9).
+func TestFormat2MarkerCarriesNoSlotOfAVersionedVersion(t *testing.T) {
+	entryVersion, err := parseEvsEntryVersion(format2PlantedEntry(t, "a", 2, 2, 0).GetVersions()[0].GetEntryVersion())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segmentIds, slotIds := evsCarriedIdsOf(entryVersion); len(segmentIds) != 1 || len(slotIds) != 1 {
+		t.Fatalf("a versionless version's own: %d segments and %d slots", len(segmentIds), len(slotIds))
+	}
+	entryVersion.Chain = append(entryVersion.Chain, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: format2Id("versioned")})
+	if segmentIds, slotIds := evsCarriedIdsOf(entryVersion); len(segmentIds) != 1 || len(slotIds) != 0 {
+		t.Fatalf("beside versioned content: %d segments and %d slots", len(segmentIds), len(slotIds))
+	}
+}
+
 // §11.6's copy row in format 2: every carried entry keeps its versionless versions as written, its marker's carried
 // ids and its drop mark, byte for byte, carried from its source; nothing alarms, since no id leaves; and a kill at each
 // copy boundary, a write failing before it applies or applying with its answer lost, resumes to the same entries.

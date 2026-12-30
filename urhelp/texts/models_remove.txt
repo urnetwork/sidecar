@@ -1,0 +1,13 @@
+ur models remove: delete a local model's files from this computer
+
+Frees the space at once, without asking. ur models pull gets the model again.
+
+Examples:
+  ur models remove local-gemma-4-e4b-off
+      deletes that model's files
+  ur models remove local-gemma-4-e4b-off --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur models pull
+  ur models

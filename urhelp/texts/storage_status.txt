@@ -1,0 +1,16 @@
+ur storage status: where your files are, how full it is, and what waits
+
+Which device has the storage, or that URnetwork has it, the room it uses and has
+left, this device's cache, changes that aren't there yet, and a move that is
+under way.
+
+Examples:
+  ur storage status
+      the storage of this network
+  ur storage status --network=plum-home
+      that of the network plum-home
+
+See also:
+  ur storage conflicts
+  ur storage move
+  ur status

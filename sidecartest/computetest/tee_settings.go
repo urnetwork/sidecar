@@ -74,6 +74,7 @@ type FakeTeeEvidenceSettings struct {
 
 // The fake's defaults, the only place one is set.
 func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
+	gpuDriver, gpuVbios := fakeTeeGpuVersions()
 	return &FakeTeeEvidenceSettings{
 		Attest:                     sidecar.DefaultAttestSettings(),
 		CollateralHost:             "collateral.tee.example",
@@ -81,8 +82,8 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 		IntelCertificatesHost:      "certificates.tee.example",
 		AmdKdsHost:                 "kds.tee.example",
 		NrasHost:                   "nras.tee.example",
-		GpuDriverVersion:           "595.112.13",
-		GpuVbiosVersion:            "97.00.88.00.0f",
+		GpuDriverVersion:           gpuDriver,
+		GpuVbiosVersion:            gpuVbios,
 		GpuSwitchBiosVersion:       "96.10.88.00.01",
 		NrasTokenLifetime:          time.Hour,
 		CollateralAge:              time.Hour,

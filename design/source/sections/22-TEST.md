@@ -138,7 +138,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       two stores, exchanging no auth rows, vetoes or proven or unverified pins (D-PROTO-26): FS-148
 §7    (config-repo replay; rows vectors byte-equal on every leg with open proposals, the ring, settings and
       confirmations; the fold history walked one record at a time under the heap probe, with the verdicts a
-      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 37 routes, for unmarked device
+      whole decode gave, owner decision 815) 403 for marked tokens on §7.4's 38 routes, for unmarked device
       tokens on stage 2's six, and for a strict_exp bearer on each payment route; strict_exp only on
       sidecar-held tokens
       (owner decision 131), an expired one refused by api, the exchange and connect's transport auth with
@@ -3618,25 +3618,27 @@ FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's ans
               while the cache, the mirror and every key stay on the scratch disk under the
               incarnation's in-memory key, and CC5's scan of the whole volume finds no canary
               or key; an unattended restart reattaches the same volume to the next
-              incarnation, which opens the store at its last committed head with nothing lost,
-              every acknowledged push readable and every device's pin verifying; a host that
-              rolls the volume back to an earlier snapshot, putting the authorization log or a
-              ref below a device's pin: each device refuses the lower head with a rollback
+              incarnation, which opens the store, on the customer's cloud by the yes of an
+              Owner's device (owner decision 1620), at its last committed head with nothing
+              lost, every acknowledged push readable and every device's pin verifying; a host
+              that rolls the volume back to an earlier snapshot, putting the authorization log
+              or a ref below a device's pin: each device refuses the lower head with a rollback
               head_alarm (§6.4), and the devices' write queues re-deliver what they still
               hold, each push landing once (T2 alone); a planned move, for an image fix, a
               profile's expiry or another provider, hands the store to the next incarnation as
               a store move (FS-132), on the customer's cloud by its data disk reattached or
               copied (FS-145), make before break, the running incarnation serving until the
-              move completes and no push lost (as built, the customer's cloud refuses an image
-              update of the store's holder and has the person move the store first and back
-              after, DESIGN-COMPUTE.md §11.11); on a provider paid from the compute balance,
-              the indexer enclave's reserve spent and its 72-hour grace running on a fake
-              clock (DESIGN-COMPUTE.md §9.9): the storage screen counts down to the stop and
-              says the store is lost unless moved or paid for, the adapter deleting the volume
-              after the countdown's final warnings (DESIGN-COMPUTE.md §11.10), and the bar's
-              wizard moves the store to a device's island or another indexer before the stop;
-              while the enclave is stopped, by that grace or by a customer's cloud for its own
-              bill (FS-143), devices work from their caches and queues; the storage screen
+              move completes and no push lost (as built, on Google Cloud alone, the holder's
+              next VM takes its disk over and opens it by the same yes, the store closed from
+              the disk's move until then, DESIGN-COMPUTE.md §11.11); on a provider paid from
+              the compute balance, the indexer enclave's reserve spent and its 72-hour grace
+              running on a fake clock (DESIGN-COMPUTE.md §9.9): the storage screen counts down
+              to the stop and says the store is lost unless moved or paid for, the adapter
+              deleting the volume after the countdown's final warnings (DESIGN-COMPUTE.md
+              §11.10), and the bar's wizard moves the store to a device's island or another
+              indexer before the stop; while the enclave is stopped, by that grace or by a
+              customer's cloud for its own bill (FS-143), devices work from their caches and
+              queues; the storage screen
               names the provider; the admitting device sets capability bit 4, persistent_disk,
               on an indexer enclave's admission only once its evidence verifies and its
               provider gives a qualifying volume, every cloud enclave's from M8 (FS-145), and
@@ -3706,9 +3708,9 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               an enclave image update is a planned move: a VM from the new image takes over
               the persistent data disk, reattached or as a copy, make before break, every
               device's pin verifying across it, no push lost and the store kept (FS-142); as
-              built, that is an enclave that holds no store, on Google Cloud: the store's
-              holder refuses with CLOUD_HOLDS_STORE and runs on as it was until the person
-              has moved the store, and AWS offers no update (DESIGN-COMPUTE.md §11.11);
+              built, that is on Google Cloud alone, and the store's holder moves as any other
+              enclave does, its next VM opening the disk by the person's yes (owner decision
+              1620); AWS offers no update (DESIGN-COMPUTE.md §11.11);
               deleting a VM that holds the store is refused until the store has moved through
               the migration wizard (FS-132), or until the person, offered an export first
               (FS-138), confirms deleting the store too, a kill between that confirmation and

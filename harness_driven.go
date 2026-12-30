@@ -7,8 +7,10 @@
 //	          it has ended the agent is over: Done closes, and whoever started it starts it again
 //	message   what the person typed goes to the harness as typed, one message at a time. What comes for the agent
 //	          meanwhile waits for the turn's end. Text from anyone else goes between untrusted-data markers
-//	inbox     what other agents wrote starts no turn: it goes in after the message that starts the next one, or, where
-//	          that is a command, whose words it would become, the one after
+//	inbox     what others wrote to the agent goes after the next message that is no command, whose words it would become,
+//	          in the same turn: it starts none by itself, as with every agent (harness_inbox.go). A message to the inbox is
+//	          in the record, and taken, once the harness answers: a turn that did not start, or a harness that ended first,
+//	          leaves it there
 //	check     the import's owner is asked before each message, which goes nowhere without their yes. The harness's own
 //	          ways to start a turn by itself, its schedules and background work, are off
 //	events    the harness's text, tool calls and results are this Harness's events, journaled as any agent's
@@ -28,7 +30,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // The harnesses an agent can be driven by, by the names of owner decision 818.
@@ -82,7 +83,8 @@ type harnessDrivenLink interface {
 	environment() map[string]string
 	// Opens the conversation, answering the pack's commands.
 	open(ctx context.Context) ([]*harnessDrivenCommand, error)
-	// Sends a message and answers a channel that gets the turn's end once: nil, or why it failed.
+	// Sends a message and answers a channel that gets the turn's end once: nil, or why it failed. It tells turn that the
+	// harness has the message before the turn's end, and never of one the harness refused (harnessDrivenTurn.took).
 	begin(text string, turn *harnessDrivenTurn) (<-chan error, error)
 	// Asks the harness to stop its turn.
 	stop()
@@ -493,10 +495,9 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	if len(input.images) != 0 {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: "this agent's harness takes text alone, so the pictures were not sent and nothing was started"}
 	}
-	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, origin: input.origin, inbox: input.inbox}
-	// tells the inbox that the record has the message a run of the person's inbox starts with (startInboxRun)
-	delivered := input.delivered
-	note := input.note
+	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, material: input.material, origin: input.origin, inbox: input.inbox}
+	// the person's message to the agent's inbox that started the run, nil once its turn is over
+	waiting := input.waiting
 	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
 	// (runPrompt)
 	var taken *harnessQueued
@@ -507,26 +508,18 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		}
 		agent.emit(NewHarnessTurnStartEvent())
 		agent.hooks(func(hook HarnessTurnHook) { hook.TurnStart(agent) })
-		noted := agent.deliverInboxNote(ctx, note, newMessages)
-		entryId, text, err := self.deliver(ctx, agent, item, newMessages)
-		if noted {
-			text = note + "\n\n" + text
-		}
-		note = ""
+		turn := newHarnessDrivenTurn(ctx, self, agent, newMessages)
+		text, err := self.deliver(ctx, turn, item, waiting)
 		if err == nil {
-			taken = nil
-			if delivered != nil {
-				delivered()
-				delivered = nil
+			if item.inbox == nil {
+				taken = nil
 			}
-			// after the message is in the record, so the person sees which one was not sent
+			// after the person's message is in the record, so they see which one was not sent
 			if err = self.start.Check(ctx); err == nil {
-				text, err = self.withInbox(ctx, agent, text, newMessages)
-			}
-			if err == nil {
-				err = self.turn(ctx, agent, entryId, text, newMessages)
+				err = self.turn(ctx, turn, self.withInbox(ctx, turn, text, waiting))
 			}
 		}
+		waiting = nil
 		if ctx.Err() != nil {
 			return agent.aborted()
 		}
@@ -542,8 +535,13 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 	}
 }
 
-// Journals and shows a message for the agent, answering its entry and what the harness is sent.
-func (self *HarnessDriven) deliver(ctx context.Context, agent *harnessAgent, item *harnessQueued, newMessages *[]*HarnessPiMessage) (string, string, error) {
+// Has a message begin turn, answering what the harness is sent. What the person typed is journaled and shown before it
+// goes. One from the agent's inbox, which waiting or the item's receipt stands for, waits there until the harness has it.
+func (self *HarnessDriven) deliver(ctx context.Context, turn *harnessDrivenTurn, item *harnessQueued, waiting *harnessInboxMessage) (string, error) {
+	agent := turn.agent
+	if item.material != "" {
+		return "", errors.New("this agent's harness takes a prompt alone, so nothing was started: put what you piped in a file and name it")
+	}
 	message := NewHarnessPiUserMessage(item.text, nil, agent.harness.clock.Now().UnixMilli())
 	message.decisions = item.decisions
 	harnessStampPerson(message, item.origin)
@@ -553,32 +551,71 @@ func (self *HarnessDriven) deliver(ctx context.Context, agent *harnessAgent, ite
 		sender = item.origin.SenderLabel()
 		text = agent.run.Untrusted(sender, item.text)
 	}
-	entry, err := agent.journalMessage(ctx, message, untrusted, sender)
-	if err != nil {
-		return "", "", err
+	journal := func(ctx context.Context) error {
+		entry, err := agent.journalMessage(ctx, message, untrusted, sender)
+		if err != nil {
+			return err
+		}
+		turn.entryId = entry.Id()
+		agent.rememberPerson(entry)
+		agent.startQuestionPrompt(ctx, entry)
+		agent.recordOutcome(item.decided)
+		seq := agent.emitDeliveredMessage(message, turn.newMessages)
+		item.calendar.publish(ctx, agent, item.origin, message, seq)
+		return nil
 	}
-	item.inbox.take()
-	agent.rememberPerson(entry)
-	agent.startQuestionPrompt(ctx, entry)
-	agent.recordOutcome(item.decided)
-	seq := agent.emitDeliveredMessage(message, newMessages)
-	item.calendar.publish(ctx, agent, item.origin, message, seq)
-	return entry.Id(), text, nil
+	if waiting == nil && item.inbox == nil {
+		return text, journal(ctx)
+	}
+	if waiting != nil && waiting.note != "" {
+		turn.arriving = append(turn.arriving, turn.inboxNote(waiting.note))
+		text = waiting.note + "\n\n" + text
+	}
+	turn.arriving = append(turn.arriving, &harnessDrivenArrival{journal: journal, taken: func() {
+		item.inbox.take()
+		if waiting != nil {
+			waiting.delivered()
+		}
+	}})
+	return text, nil
 }
 
-// Adds to text, which starts a turn, what waits in the agent's inbox. A command takes every word after it as its own, so
-// one goes as typed and the inbox waits.
-func (self *HarnessDriven) withInbox(ctx context.Context, agent *harnessAgent, text string, newMessages *[]*HarnessPiMessage) (string, error) {
-	if strings.HasPrefix(strings.TrimSpace(text), "/") {
-		return text, nil
+// text, and after it what else than own waits in the agent's inbox, which this turn's request to the model is the next
+// one for (harness_inbox.go). Each of those reads as another's words, between the markers, and waits there until the
+// harness has it. A command goes as typed alone, and they wait for the message after it.
+func (self *HarnessDriven) withInbox(ctx context.Context, turn *harnessDrivenTurn, text string, own *harnessInboxMessage) string {
+	agent := turn.agent
+	if strings.HasPrefix(strings.TrimSpace(text), "/") || !agent.hearsInbox() {
+		return text
 	}
-	waiting, err := agent.deliverInbox(ctx, newMessages)
-	return strings.Join(append([]string{text}, waiting...), "\n\n"), err
+	texts := []string{text}
+	for _, waiting := range self.harness.inbox.next(agent) {
+		if own != nil && waiting.key == own.key || !agent.admitsInbox(ctx, waiting) {
+			continue
+		}
+		if waiting.note != "" {
+			turn.arriving = append(turn.arriving, turn.inboxNote(waiting.note))
+			texts = append(texts, waiting.note)
+		}
+		turn.arriving = append(turn.arriving, &harnessDrivenArrival{journal: func(ctx context.Context) error {
+			message := agent.userMessage(&harnessInput{text: waiting.text})
+			if _, err := agent.journalMessage(ctx, message, waiting.untrusted, waiting.sender); err != nil {
+				return err
+			}
+			agent.emitDeliveredMessage(message, turn.newMessages)
+			return nil
+		}, taken: waiting.delivered})
+		if waiting.untrusted {
+			texts = append(texts, agent.run.Untrusted(waiting.sender, waiting.text))
+		} else {
+			texts = append(texts, waiting.text)
+		}
+	}
+	return strings.Join(texts, "\n\n")
 }
 
-// Runs one message to its turn's end.
-func (self *HarnessDriven) turn(ctx context.Context, agent *harnessAgent, entryId string, text string, newMessages *[]*HarnessPiMessage) error {
-	turn := newHarnessDrivenTurn(ctx, self, agent, entryId, newMessages)
+// Sends the harness text for turn, and follows it to its end.
+func (self *HarnessDriven) turn(ctx context.Context, turn *harnessDrivenTurn, text string) error {
 	ended, err := self.link.begin(text, turn)
 	if err != nil {
 		turn.finish()
@@ -659,7 +696,7 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand, aboutCharCount int) [
 			command.name = name
 		}
 		about, _, _ := strings.Cut(strings.TrimSpace(command.about), "\n")
-		command.about = harnessDrivenCut(harnessDrivenLine(about), aboutCharCount)
+		command.about = harnessCut(harnessDrivenLine(about), aboutCharCount)
 	}
 	return commands
 }
@@ -670,11 +707,3 @@ const (
 	// The line of a command whose pack gives it none that can be shown.
 	harnessDrivenNoAbout = "Its pack doesn't say what it does."
 )
-
-// text cut to count characters, a cut shown by its last one.
-func harnessDrivenCut(text string, count int) string {
-	if utf8.RuneCountInString(text) <= count {
-		return text
-	}
-	return string([]rune(text)[:max(count-1, 0)]) + "…"
-}

@@ -113,6 +113,9 @@ type storeFailedTestWorld struct {
 	platform *testSidecarPlatform
 	sidecar  *Sidecar
 	events   *alarmTestEvents
+	// how often the loop had been woken while its first start still waited for its client: once for each component that
+	// adds itself as the Sidecar is made
+	madeWakes uint64
 	// the team topic's version the store held before the damage
 	teamVersion uint64
 	// the backend path of the push versions file, and its sealed bytes before the damage
@@ -158,6 +161,7 @@ func newStoreFailedTestWorld(t *testing.T, damage func(sealed []byte) []byte) *s
 		world.close(t)
 	})
 	sidecar.AddEventCallback(world.events.add)
+	world.madeWakes = sidecar.wakes.Value()
 	close(gated.gate)
 	return world
 }
@@ -229,12 +233,10 @@ func TestSubprotocolStoreFailureRefusesOnceAndWaits(t *testing.T) {
 		if status.Generation != 1 {
 			t.Errorf("%s: generation %d", c.name, status.Generation)
 		}
-		// the first pass's start failed before its scan ran, and woke nothing; the scan's pass tried again. The one wake is
-		// the device's own store's, which opened for the components that wait for it
+		// the first pass's start failed before its scan ran, and woke nothing; the scan's pass tried again
 		world.host.awaitScans(t, 1)
-		openWakes := world.sidecar.wakes.Value()
-		if 1 < openWakes {
-			t.Errorf("%s: the failed start woke the loop %d times beside the store's opening", c.name, openWakes-1)
+		if wakes := world.sidecar.wakes.Value() - world.madeWakes; wakes != 0 {
+			t.Errorf("%s: the failed start woke the loop %d times", c.name, wakes)
 		}
 		world.awaitClosedClient(t, 2)
 		// a wake tries once more, and fails the same way
@@ -245,8 +247,8 @@ func TestSubprotocolStoreFailureRefusesOnceAndWaits(t *testing.T) {
 		if opened := len(world.platform.openedClients()); opened != 3 {
 			t.Errorf("%s: %d starts, want the first pass's, the scan's and the wake's", c.name, opened)
 		}
-		if wakes := world.sidecar.wakes.Value(); wakes != openWakes+1 {
-			t.Errorf("%s: %d wakes, want the test's one after %d", c.name, wakes, openWakes)
+		if wakes := world.sidecar.wakes.Value() - world.madeWakes; wakes != 1 {
+			t.Errorf("%s: %d wakes, want the test's one", c.name, wakes)
 		}
 		refused := world.events.of(SidecarEventRefused)
 		if len(refused) != 1 {

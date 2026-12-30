@@ -6,9 +6,12 @@
 //
 //	network  the call's network resolved by §5.8's rules and ready (server.go's middleware), read as an
 //	         McpToolNetwork with a policy installed, else refused
-//	input    the arguments against the tool's input schema, network among them, and uses for a tool that takes it,
-//	         and no key it does not name; a refusal's text is constant, never the schema validator's, which can quote
-//	         a value
+//	read     the arguments by the tool's input schema, as the Harness reads its own calls (sidecar.ToolArguments): from
+//	         here on the call is what was read, and what it does is judged by that; the evidence's hash and the call
+//	         sink keep the arguments as they were sent
+//	input    what was read against the schema, network among them, and uses for a tool that takes it, and no key it
+//	         does not name; a refusal names the member and what it takes, by the schema alone, never by the schema
+//	         validator's text, which can quote a value
 //	guard    McpGuard on what the call would touch (spec.Targets)
 //	allow    §8's local allow for the session's subject, the sidecar every in-daemon agent shares (owner decision 6;
 //	         §5.5), on each McpAccess the call needs (spec.Access)
@@ -40,7 +43,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -139,7 +146,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	if spec.MultiUse && spec.Tier != McpTierOutward && !spec.MayAct {
 		panic(fmt.Sprintf("mcp.AddTool %q: only a tool that files an outward action takes uses", spec.Name))
 	}
-	inSchema, err := jsonschema.For[In](nil)
+	inSchema, err := jsonschema.For[In](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
 	}
@@ -171,10 +178,11 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 				"until it is approved; omitted or 1, this call alone",
 		}
 	}
-	outSchema, err := jsonschema.For[Out](nil)
+	outSchema, err := jsonschema.For[Out](mcpSchemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: output schema: %v", spec.Name, err))
 	}
+	mcpToolSchema(reflect.TypeFor[Out](), outSchema)
 	// Resolve the same disjoint command forms that the catalog exposes.
 	if _, ok := any(new(In)).(*mcpEnclaveCommand); ok {
 		mcpEnclaveCommandSchemas(inSchema, outSchema)
@@ -183,6 +191,13 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
 	}
+	// what a call may also say is decoded and never listed, so that no session pays for it
+	inSchema = mcpDeclaredSchema(inSchema, sidecar.ToolArgumentsUndeclared(spec.Name))
+	inEncoded, err := json.Marshal(inSchema)
+	if err != nil {
+		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
+	}
+	reader := sidecar.NewToolArguments(spec.Name, inEncoded, spec.Tier == McpTierRead)
 
 	openWorld := spec.Tier == McpTierOutward || spec.MayAct
 	tool := &gomcp.Tool{
@@ -205,7 +220,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		progress := newMcpProgress(request)
 		ctx = withMcpProgress(ctx, progress)
 		recorded := newMcpResult(call)
-		result, resultBytes, covered, err := mcpRunTool(ctx, catalog, spec, handler, inResolved, call, request, arguments, recorded)
+		result, resultBytes, covered, err := mcpRunTool(ctx, catalog, spec, handler, inResolved, call, request, arguments, reader.Read(arguments), recorded)
 		progress.close()
 		// a result whose data the record must not keep is recorded as its stub, whatever its tier (§24.9, C-31)
 		stub, stubbed := recorded.recordStubBytes()
@@ -218,7 +233,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		if err != nil {
 			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
-			return nil, mcpWithClockSkew(mcpWireError(mcpCheckedError(call, err)))
+			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier))
 		}
 		return result, nil
 	}
@@ -226,6 +241,40 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		tool: tool, tier: spec.Tier, mayAct: spec.MayAct, multiUse: spec.MultiUse, targeted: spec.Targets != nil,
 		release: spec.Release, handler: wrapped,
 	})
+}
+
+// How a schema is made of a Go type: what writes itself as text is text, where its bytes would be a list of numbers.
+var mcpSchemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[sidecar.Id](): {Type: "string"},
+	reflect.TypeFor[[]byte]():     {Types: []string{"null", "string"}},
+}}
+
+// Takes out of schema, which is of a value of type held, the members that a tool never answers with: those that a struct
+// has for the apps alone, which it marks with tool:"-".
+func mcpToolSchema(held reflect.Type, schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	switch held.Kind() {
+	case reflect.Pointer:
+		mcpToolSchema(held.Elem(), schema)
+	case reflect.Slice, reflect.Array:
+		mcpToolSchema(held.Elem(), schema.Items)
+	case reflect.Map:
+		mcpToolSchema(held.Elem(), schema.AdditionalProperties)
+	case reflect.Struct:
+		for _, field := range reflect.VisibleFields(held) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			switch {
+			case name == "" || name == "-" || !field.IsExported():
+			case field.Tag.Get("tool") == "-":
+				delete(schema.Properties, name)
+				schema.PropertyOrder = slices.DeleteFunc(schema.PropertyOrder, func(ordered string) bool { return ordered == name })
+			default:
+				mcpToolSchema(field.Type, schema.Properties[name])
+			}
+		}
+	}
 }
 
 // The outputSchema every tool declares: the envelope, its data the handler's output, either form validating
@@ -242,13 +291,15 @@ func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *
 			"source":        {Type: "string"},
 			"metered_bytes": count,
 			"marker_broken": {Type: "boolean"},
+			// what of the call was read another way than it was written
+			"call_read": {Type: "string"},
 			// Community data read from the cache while the store's holder is away (result.go's SetOffline)
 			"offline": {
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
-					"holder":       {Type: "string"},
-					"holder_id":    {Type: "string"},
-					"since_millis": {Type: "integer", Minimum: jsonschema.Ptr(0.0)},
+					"holder":    {Type: "string"},
+					"holder_id": {Type: "string"},
+					"since":     {Type: "string"},
 				},
 				Required: []string{"holder", "holder_id"},
 			},
@@ -265,6 +316,20 @@ func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool, acts bool) *
 		}
 	}
 	return envelope
+}
+
+// The schema without the members named, which a call may say and nobody is told of.
+func mcpDeclaredSchema(schema *jsonschema.Schema, undeclared []string) *jsonschema.Schema {
+	if len(undeclared) == 0 {
+		return schema
+	}
+	declared := *schema
+	declared.Properties = maps.Clone(schema.Properties)
+	for _, name := range undeclared {
+		delete(declared.Properties, name)
+	}
+	declared.PropertyOrder = slices.DeleteFunc(slices.Clone(schema.PropertyOrder), func(name string) bool { return slices.Contains(undeclared, name) })
+	return &declared
 }
 
 // A request's arguments as sent, {} for none.
@@ -312,7 +377,7 @@ func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
 				return true
 			}
 			if hit.Doc.Type == "file" {
-				id, err := sidecar.ParseId(hit.RepoId)
+				id, _, err := hit.Place()
 				if err != nil || mcpImportPrivateRepo(network.RepoKind(id)) {
 					return true
 				}
@@ -378,14 +443,15 @@ func mcpRunTool[In, Out any](
 	inResolved *jsonschema.Resolved,
 	call *McpCall,
 	request *gomcp.CallToolRequest,
-	arguments []byte,
+	sent []byte,
+	reading *sidecar.ToolReading,
 	result *McpResult,
 ) (answer *gomcp.CallToolResult, body []byte, granted bool, callErr error) {
 	if call == nil {
 		return nil, nil, false, errMcpNoCall
 	}
 	if spec.Release {
-		return mcpRunReleaseTool(ctx, catalog, handler, inResolved, call, request, arguments, result)
+		return mcpRunReleaseTool(ctx, catalog, handler, inResolved, call, request, reading, result)
 	}
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -408,9 +474,18 @@ func mcpRunTool[In, Out any](
 		}
 	}()
 
+	if err := sidecar.CheckHumanInput(spec.Name, sent); err != nil {
+		return nil, nil, false, errMcpInvalidArguments
+	}
+	// from here on the call is what was read of it
+	if refusal := reading.Refusal(); refusal != "" {
+		return nil, nil, false, mcpArgumentsRefused(refusal)
+	}
+	arguments := reading.Arguments()
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
 		return nil, nil, false, errMcpInvalidArguments
 	}
+	result.setCallRead(reading.Note())
 	if spec.Name == "enclave_exec" {
 		// Reject duplicate selectors before map decoding can collapse
 		// them. The wrapper already checked the raw JSON for evidence.
@@ -506,7 +581,21 @@ func mcpRunTool[In, Out any](
 	}
 
 	meter := &mcpMeter{}
-	out, err := handler(withMcpUses(withMcpCovering(withMcpMeter(ctx, meter), covering), uses), call, in, result)
+	var matcher *sidecar.SecretMatcher
+	out, data, isSecret, err := mcpAnswerAnew(ctx, call, in, func(ctx context.Context) (*Out, []byte, bool, error) {
+		out, err := handler(withMcpUses(withMcpCovering(withMcpMeter(ctx, meter), covering), uses), call, in, result)
+		if err != nil {
+			return out, nil, false, err
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return out, nil, false, errMcpAnswerFailed
+		}
+		if matcher, err = network.SecretMatcher(); err != nil {
+			return out, nil, false, errMcpMatcher
+		}
+		return out, data, matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher), nil
+	})
 	if err != nil {
 		return nil, nil, covering.covered, err
 	}
@@ -517,20 +606,11 @@ func mcpRunTool[In, Out any](
 			return nil, nil, covering.covered, err
 		}
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
-		return nil, nil, covering.covered, errMcpFailed
-	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
 		return nil, nil, covering.covered, err
 	}
-	matcher, err := network.SecretMatcher()
-	if err != nil {
-		return nil, nil, covering.covered, errMcpMatcher
-	}
-	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
-		matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
+	if isSecret || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()
@@ -554,10 +634,14 @@ func mcpRunReleaseTool[In, Out any](
 	inResolved *jsonschema.Resolved,
 	call *McpCall,
 	request *gomcp.CallToolRequest,
-	arguments []byte,
+	reading *sidecar.ToolReading,
 	result *McpResult,
 ) (*gomcp.CallToolResult, []byte, bool, error) {
-	in, _, err := mcpDecodeInput[In](inResolved, arguments, false)
+	if refusal := reading.Refusal(); refusal != "" {
+		return nil, nil, false, mcpArgumentsRefused(refusal)
+	}
+	result.setCallRead(reading.Note())
+	in, _, err := mcpDecodeInput[In](inResolved, reading.Arguments(), false)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -568,7 +652,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		return nil, nil, false, errMcpFailed
+		return nil, nil, false, errMcpAnswerFailed
 	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
@@ -627,7 +711,8 @@ func McpUses(ctx context.Context) uint32 {
 
 // arguments decoded into In, and the uses a multiUse tool's call names, 0 for none: valid against the input schema,
 // which refuses a key it does not name, then decoded without network, which the middleware resolved, and without uses,
-// which the handler reads apart (McpUses). Every refusal is errMcpInvalidArguments, whose text is constant.
+// which the handler reads apart (McpUses). What the reading before this didn't find is refused by errMcpInvalidArguments,
+// whose text is constant, or by the member that the tool's own form of it doesn't take.
 func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, multiUse bool) (*In, uint32, error) {
 	var instance any
 	if err := json.Unmarshal(arguments, &instance); err != nil {
@@ -637,12 +722,10 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 	if !ok {
 		return nil, 0, errMcpInvalidArguments
 	}
-	if err := inResolved.Validate(instance); err != nil {
-		return nil, 0, errMcpInvalidArguments
-	}
+	refused := inResolved.Validate(instance) != nil
 	delete(object, mcpNetworkArgumentName)
 	uses := uint32(0)
-	if value, named := object[mcpUsesArgumentName]; named && multiUse {
+	if value, named := object[mcpUsesArgumentName]; named && multiUse && !refused {
 		// the schema held it to an integer of at least 1; past uint32's range it is no count a request names
 		count, ok := value.(float64)
 		if !ok || count < 1 || math.MaxUint32 < count || count != math.Trunc(count) {
@@ -659,6 +742,10 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 	decoder.DisallowUnknownFields()
 	in := new(In)
 	if err := decoder.Decode(in); err != nil {
+		return nil, 0, mcpArgumentsRefused(sidecar.ToolArgumentsIssue(err, in))
+	}
+	if refused {
+		// a rule of the schema that is no member's own, such as enclave_exec's two forms
 		return nil, 0, errMcpInvalidArguments
 	}
 	return in, uses, nil
@@ -666,8 +753,8 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 
 // err as it may reach the caller: an error whose text holds a credential or a token form becomes "the tool failed",
 // so no error echoes a secret, whoever wrote it (I-7). While the daemon's credentials cannot be read, only the
-// framework's and the server's own errors pass, whose texts are constant; for any other the caller is told of a lock or a
-// sign-out that came during the call, which is why they cannot be read.
+// framework's and the server's own errors pass, whose texts are constant and name nothing of the network's; for any other
+// the caller is told of a lock or a sign-out that came during the call, which is why they cannot be read.
 func mcpCheckedError(call *McpCall, err error) error {
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
@@ -676,21 +763,21 @@ func mcpCheckedError(call *McpCall, err error) error {
 		if buildErr != nil {
 			var mcpError *McpError
 			var wire *jsonrpc.Error
-			if !errors.As(err, &mcpError) && !errors.As(err, &wire) {
+			if (!errors.As(err, &mcpError) || mcpError.named) && !errors.As(err, &wire) {
 				switch {
 				case errors.Is(buildErr, sidecar.ErrSidecarStoreLocked):
 					return errMcpLocked
 				case errors.Is(buildErr, sidecar.ErrSidecarNoIdentity):
 					return errMcpUnenrolled
 				}
-				return errMcpFailed
+				return errMcpReasonUnread
 			}
 		} else {
 			matcher = built
 		}
 	}
 	if matcher.Matches([]byte(err.Error())) {
-		return errMcpFailed
+		return errMcpReasonSecret
 	}
 	return err
 }

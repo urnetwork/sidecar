@@ -154,9 +154,11 @@ func (self *Sidecar) EvsClient() *EvsClient {
 	return nil
 }
 
-// Tells the client of repos that came to the hosted service, so that it asks there next.
+// Tells the client of repos that came to the hosted service, so that it asks there next, and the key upkeep, whose key the
+// devices that use that service alone seal to.
 func init() {
 	sidecarHostedReposCame = func(sidecar *Sidecar) {
+		sidecar.hostedReposCame.add()
 		if client := sidecar.EvsClient(); client != nil {
 			client.renewLeases()
 		}

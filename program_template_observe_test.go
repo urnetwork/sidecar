@@ -5,6 +5,7 @@ package sidecar_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
@@ -180,6 +181,156 @@ func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 	}
 }
 
+// A run proves before and after everything it does that it still stands, and each proof looks at the vault several times.
+// It reads the vault from the store once, however often a run where nothing changes proves itself. The first proof after
+// this device sent an entry stands, and the first one after the person turned the schedule off on their phone refuses.
+func TestProgramRunProofReadsTheVaultOnce(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock := world.records.clock
+	clock.Advance(time.Hour)
+	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams, between: func(int) {}}
+	world.device.tap.RecordStreams = listings
+	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	steps := 0
+	result, err := sidecar.ProveProgramTemplateForTest(ctx, scheduler, installed.Schedule, func(prove func() error) error {
+		for proof := range 5 {
+			before := listings.count
+			if err := prove(); err != nil {
+				t.Errorf("proof %d of a run where nothing changed: %v", proof+1, err)
+			}
+			if read := listings.count - before; read != 1 {
+				t.Errorf("proof %d of a run where nothing changed read the vault from the store %d times, want 1", proof+1, read)
+			}
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "between two proofs"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			return err
+		}
+		if err := prove(); err != nil {
+			t.Errorf("the proof after this device sent an entry: %v", err)
+		}
+		if _, err := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil).Unschedule(ctx, installed.Program); err != nil {
+			return err
+		}
+		if err := phone.record.Flush(ctx); err != nil {
+			return err
+		}
+		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+			t.Errorf("the first proof after the person turned the schedule off on their phone: %v", err)
+		}
+		steps++
+		return nil
+	})
+	if err != nil || steps != 1 {
+		t.Fatalf("the run took its steps %d times and ended %+v: %v", steps, result, err)
+	}
+}
+
+// A proof whose read of the vault was overtaken begins again, and goes by what the vault holds then: a schedule that the
+// person turned off meanwhile ends the run at this proof, not one step later.
+func TestProgramRunProofThatBeginsAgainSeesTheScheduleTurnedOff(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock := world.records.clock
+	clock.Advance(time.Hour)
+	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	overtaken := func() error { return nil }
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+			if err := overtaken(); err != nil {
+				return nil, err
+			}
+			return world.gate.decided[id], ctx.Err()
+		}}
+	steps := 0
+	result, err := sidecar.ProveProgramTemplateForTest(ctx, scheduler, installed.Schedule, func(prove func() error) error {
+		once := func(meanwhile func() error) func() error {
+			return func() error {
+				overtaken = func() error { return nil }
+				return errors.Join(sidecar.ErrEvsReadStale, meanwhile())
+			}
+		}
+		overtaken = once(func() error { return nil })
+		if err := prove(); err != nil {
+			t.Errorf("a proof that began again with nothing changed: %v", err)
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "the run's claim goes out with this"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			return err
+		}
+		overtaken = once(func() error {
+			_, err := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil).Unschedule(ctx, installed.Program)
+			if err := errors.Join(err, phone.record.Flush(ctx)); err != nil {
+				t.Error(err)
+			}
+			return nil
+		})
+		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+			t.Errorf("a proof that began again after the person turned the schedule off: %v", err)
+		}
+		steps++
+		return nil
+	})
+	if err != nil || steps != 1 {
+		t.Fatalf("the run took its steps %d times and ended %+v: %v", steps, result, err)
+	}
+}
+
+// The person turns a schedule off on their phone just as a run of it starts on another device, before that device has sent
+// its claim. The run ends at its next proof and its end is recorded, and the person's list on the phone opens and says off.
+func TestProgramRunEndsWhereItsScheduleWasTurnedOffBeforeItsClaimWasSent(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock := world.records.clock
+	clock.Advance(time.Hour)
+	phone := newTestStandingDevice(t, world.records, world.phone)
+	phone.record.Bind(world.phone.tap, world.auth)
+	if err := phone.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sheet := sidecar.NewProgramSchedules(phone.standing, clock, nil, nil)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	steps := 0
+	result, err := sidecar.ProveProgramTemplateForTest(ctx, scheduler, installed.Schedule, func(prove func() error) error {
+		if _, err := sheet.Unschedule(ctx, installed.Program); err != nil {
+			return err
+		}
+		if err := phone.record.Flush(ctx); err != nil {
+			return err
+		}
+		if err := prove(); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+			t.Errorf("the proof after the person turned the schedule off beside the claim: %v", err)
+		}
+		steps++
+		return nil
+	})
+	if err != nil || steps != 1 {
+		t.Fatalf("the run took its steps %d times and ended %+v: %v", steps, result, err)
+	}
+	if err := world.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := sheet.List(ctx)
+	if err != nil || len(rows) != 1 || rows[0].State != sidecar.ProgramStateOff || rows[0].LastOutcome != sidecar.ProgramScheduleCompleted {
+		t.Fatalf("the person's list on the phone: %+v, %v", rows, err)
+	}
+}
+
 // A vault out of reach as a run asks whether it still stands says nothing against the run: its delivery asks again after the
 // settings' wait and goes on.
 func TestTemplateDeliveryAsksAgainWhetherItsRunStands(t *testing.T) {
@@ -252,7 +403,7 @@ func newTestInstalledTemplate(t *testing.T) (*testStandingWorld, *sidecar.Progra
 	device, phone := records.device(true), records.device(true)
 	signed := sidecar.NewProgramFinishWorldForTest(t, records.memberId, records.vaultId, device.sidecarId, phone.sidecarId, device.key, phone.key, records.clock)
 	world := &testStandingWorld{t: t, records: records, device: device, gate: &testStandingGate{approvalId: sidecar.NewId(), approved: true},
-		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}}
+		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}, phone: phone, auth: signed.Auth}
 	world.open()
 	world.record.Bind(device.tap, signed.Auth)
 	if err := world.record.PrepareDirectWrites(ctx); err != nil {

@@ -33,7 +33,7 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	}
 	running.networkId = &net.networkId
 	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: laptop.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: laptop.publicKey()}
-	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}}
+	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId, Identity: running.Identity}}
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
 	follower := &SidecarConfigFollower{
 		sidecar: running, args: &SidecarConfigFollowerArgs{}, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding),
@@ -51,8 +51,10 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// as the follower binds it, the record knows its member by the log
-	record.Bind(nil, func() RecordAuthView { return newConfigRecordAuth(net.log.State(), local.clock.Now()) })
+	// between the two, as the follower binds it: the vault's keeper asks the record's binding whose device this is
+	if err := record.BindMemberReplica(follower.Client(), evs); err != nil {
+		t.Fatal(err)
+	}
 	remove, err := attach()
 	if err != nil {
 		t.Fatal(err)

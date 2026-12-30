@@ -144,7 +144,7 @@ func (self *GatewayFronts) holdGrantBudget(ctx context.Context, prepared *gatewa
 			for _, budget := range named {
 				if budget.Period == exceeded.Period {
 					return nil, refuse(budget.Period, "this program's own budget for the %s has %s left, and the call could cost up to %s", budget.Period,
-						ComputeMoneyText(int64(min(exceeded.RoomNanoUsd, math.MaxInt64))), ComputeMoneyText(int64(min(worstCase, math.MaxInt64))))
+						computeBudgetMoneyText(exceeded.RoomNanoUsd), computeBudgetMoneyText(worstCase))
 				}
 			}
 		}

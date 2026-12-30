@@ -7,8 +7,9 @@
 // tool_execution_start in call order, each end as its call settles; the results journaled and emitted in call order.
 // A response cut by length fails every tool call it carries, none run, since their arguments may be truncated.
 //
-// Each model call first passes the tools and schemas its turn offered (DESIGN-COMPUTE §31.5, harness_tool_schema.go):
-// a call to a tool the turn did not offer, or with arguments that do not fit, never reaches the mutation queue, the
+// Each model call first passes the tools and schemas its turn offered (DESIGN-COMPUTE §31.5, harness_tool_schema.go). Its
+// arguments are read by its tool's schema (harness_tool_reading.go), and what follows has them as they were read.
+// A call to a tool the turn did not offer, or with arguments that do not fit, never reaches the mutation queue, the
 // tool's tier, its approvals or the outward gate, and answers the model with an error of at most
 // HarnessSettings.ToolRefusalByteCount bytes naming the valid choices. Each call admitted runs through
 // harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and an untrusted result's
@@ -41,6 +42,7 @@ type harnessCallResult struct {
 	resumeError error
 	readback    harnessReadback
 	writtenPath string
+	readSo      []string
 	// The file a refused write or edit would have left unparseable, empty for any other result, and the digest of the one
 	// that stands there instead, empty for none.
 	unparsedPath string
@@ -85,6 +87,9 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 		[]*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, details, self.isError, timestampMs)
 	if self.isReceipt {
 		message.object.set(harnessReceiptMember, true)
+	}
+	if note := self.toolCall.reading.with(self.readSo).Note(); note != "" && self.refused == "" {
+		message.object.set(harnessCallReadMember, note)
 	}
 	harnessStampResultOf(message, self.resultOf)
 	return message
@@ -169,8 +174,17 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		tool, spec, args = resolved.tool, resolved.spec, resolved.args
 		result.commandTool = spec.Name
 	}
+	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
+	if err != nil {
+		result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+		result.isError = true
+		return result
+	}
+	if placed != nil {
+		tool, spec, args = placed.tool, placed.spec, placed.args
+	}
 	resolvedCall := *toolCall
-	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
+	resolvedCall.Name, resolvedCall.Arguments, resolvedCall.reading = spec.Name, args, nil
 	call := self.newLoopCall(run, &resolvedCall)
 	if call.ToolName() == HarnessToolSkillRead {
 		call.taught, _ = ctx.Value(harnessTeacherPackKey{}).(HarnessTeacherPack)
@@ -229,6 +243,16 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.durationMs = &durationMs
 	result.authority = harnessContextEditAuthorityOf(call)
 	result.readResult = err == nil && call.tier == HarnessToolTierRead && result.authority == harnessContextEditOrdinary
+	if stopped := (*harnessShellParked)(nil); errors.As(err, &stopped) {
+		// a script ended at a command that waits: the command parks, and not the script, which would do its work twice
+		answer := self.harness.parked.park(self, stopped.call, stopped.spec, stopped.tool, stopped.toolCall, stopped.parked)
+		run.registerRead(stopped.text)
+		result.text = stopped.text + answer.text
+		result.details = answer.details
+		result.isReceipt = true
+		result.untrusted = run.Tainted()
+		return result
+	}
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
@@ -249,6 +273,8 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.files = ran.files
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
+	result.readSo = append(placed.read(), ran.result.readSo...)
+	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	result.text = ran.result.Text
@@ -308,17 +334,21 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 	return call
 }
 
-// Refuses a model call before it can affect scheduling or ask a tool for its tier. The offered schema validates
-// the arguments, while the current set still governs whether the tool may execute.
+// Refuses a model call before it can affect scheduling or ask a tool for its tier. The offered schema reads and checks
+// the arguments, while the current set still governs whether the tool may execute. The reading is left beside the call,
+// where everything that judges, asks for or runs it takes it.
 func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harnessToolAdmission, call *HarnessPiToolCall) *harnessCallResult {
 	limit := self.harness.settings.ToolRefusalByteCount
 	if self.run != nil && self.run.schedule != nil && !slices.Contains(self.spec.Tools, call.Name) {
 		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true, refused: HarnessRefusedCallTool}
 	}
-	_, spec, allowed := self.toolSet.tool(call.Name)
+	tool, spec, allowed := self.toolSet.tool(call.Name)
 	if admission != nil && allowed {
 		if schema, offered := admission.schemas[call.Name]; offered {
-			issue := schema.checkArguments(call.Arguments, limit)
+			reading := harnessReadCall(schema, tool, spec, call, limit)
+			self.readPlace(ctx, reading)
+			call.reading = reading
+			issue := reading.Refusal()
 			if issue == "" {
 				return nil
 			}
@@ -455,7 +485,8 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			continue
 		}
 		if recovered := turn.recovered; recovered != nil && recovered.CallId == toolCall.Id && toolCall.Name == HarnessToolAskPerson {
-			// the recovered question was admitted before its record was written
+			// the recovered question was admitted before its record was written. It is read again, as it was then
+			self.modelToolRefusal(ctx, admission, toolCall)
 			continue
 		}
 		if results[index] = self.modelToolRefusal(ctx, admission, toolCall); results[index] == nil {
@@ -718,8 +749,12 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	if !result.keep {
+		note := shown.Field(harnessCallReadMember)
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
+		if note != nil {
+			shown.object.set(harnessCallReadMember, note)
+		}
 		shown.readResult = result.readResult
 		shown.entryId, shown.entryUntrusted = entry.Id(), result.untrusted
 		if meter != nil {

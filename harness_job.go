@@ -38,6 +38,8 @@ type harnessJob struct {
 	work       *harnessWork
 	cancel     context.CancelFunc
 	background bool
+	// a read that was sent to the background, and stays with its turn for a moment first
+	briefly    bool
 	later      bool
 	ready      chan struct{}
 	foreground chan *harnessCallResult
@@ -261,10 +263,15 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	return nil
 }
 
-// The foreground call becomes a job JobForegroundLimit after since, unless it has ended.
+// The foreground call becomes a job JobForegroundLimit after since, unless it has ended, and one sent to the background that
+// only reads after JobReadForegroundLimit.
 func (self *harnessJob) limitForeground(ctx context.Context, since time.Time) {
 	jobs, harness := &self.agent.jobs, self.agent.harness
-	deadline := since.Add(harness.settings.parallelFor(self.agent.controls).JobForegroundLimit)
+	limit, why := harness.settings.parallelFor(self.agent.controls).JobForegroundLimit, "foreground_limit"
+	if self.briefly {
+		limit, why = min(limit, harness.settings.JobReadForegroundLimit), "background"
+	}
+	deadline := since.Add(limit)
 	jobs.workers.Go(func() {
 		_ = harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
 			jobs.stateLock.Lock()
@@ -273,7 +280,7 @@ func (self *harnessJob) limitForeground(ctx context.Context, since time.Time) {
 					self.limitOver = true
 					jobs.changedWithLock()
 				} else {
-					self.why = "foreground_limit"
+					self.why = why
 					self.publishWithLock()
 					self.countWithLock()
 				}
@@ -514,7 +521,8 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	execute func(context.Context, *harnessJob) *harnessCallResult) *harnessCallResult {
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	early, _ := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead)
-	job := &harnessJob{early: early, agent: self, call: call, work: self.currentWork(), cancel: cancel, background: background, ready: make(chan struct{}),
+	briefly := background && 0 < self.harness.settings.JobReadForegroundLimit && self.onlyReads(call.Name)
+	job := &harnessJob{early: early, agent: self, call: call, work: self.currentWork(), cancel: cancel, background: background && !briefly, briefly: briefly, ready: make(chan struct{}),
 		done: make(chan struct{}), foreground: make(chan *harnessCallResult, 1)}
 	stopLife := context.AfterFunc(self.lifeCtx, cancel)
 	stopTurn := context.AfterFunc(ctx, func() {
@@ -539,6 +547,17 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 		}
 	}
 	return result
+}
+
+// Whether every call of the tool only reads.
+func (self *harnessAgent) onlyReads(name string) bool {
+	tool, _, ok := self.toolSet.tool(name)
+	return ok && harnessOnlyReads(tool)
+}
+
+func harnessOnlyReads(tool HarnessTool) bool {
+	_, runTier := tool.(HarnessRunTier)
+	return !runTier && tool.Tier() == HarnessToolTierRead
 }
 
 // All identities, times and status come from the host. A listener uses the

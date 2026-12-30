@@ -19,6 +19,10 @@ OPEN_ROUTES = {
     "GET /compute/models/{sha256}/chunks/{n}",
     "GET /compute/models/{sha256}/index",
     "GET /compute/tiers",
+    # the skill library's signed statement, the same for everybody
+    "GET /skills/pack",
+    # names of commands and how often, from nobody in particular
+    "POST /bash/missing-commands",
     "GET /socket/keys",
     "GET /v1/collateral/{vendor}/{item}",
     "GET /v1/ur/listener",

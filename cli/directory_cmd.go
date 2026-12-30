@@ -608,17 +608,26 @@ func parseUrDirectoryDuration(options docopt.Opts, key string) (time.Duration, e
 	if text == "" {
 		return 0, nil
 	}
+	duration, err := urDaysDuration(text)
+	if err != nil {
+		return 0, fmt.Errorf("%s is a duration such as 12h or 30d, not %q", key, text)
+	}
+	return duration, nil
+}
+
+// A duration above none, as Go writes one or a whole count of days with a d.
+func urDaysDuration(text string) (time.Duration, error) {
 	if days, ok := strings.CutSuffix(text, "d"); ok {
-		count, err := strconv.ParseUint(days, 10, 32)
+		count, err := strconv.ParseUint(days, 10, 16)
 		if err == nil && 0 < count {
 			return time.Duration(count) * 24 * time.Hour, nil
 		}
 	}
 	duration, err := time.ParseDuration(text)
-	if err != nil || duration <= 0 {
-		return 0, fmt.Errorf("%s is a duration such as 12h or 30d, not %q", key, text)
+	if err == nil && duration <= 0 {
+		err = errors.New("a duration is above none")
 	}
-	return duration, nil
+	return duration, err
 }
 
 // A comma list option, empty items dropped.
@@ -1009,7 +1018,8 @@ func runUrDirectoryRevoke(ctx context.Context, cli *urCli, options docopt.Opts) 
 
 // A revocation as it stands.
 func printUrDirectoryRevocation(cli *urCli, revocation *sidecar.DirectoryRevocation) {
-	marker := "waits in the spool to be sealed"
+	// a marker with no entry is on the repo's file, where readers find it at once
+	marker := "on the repo's file"
 	if revocation.MarkerEntryId != nil {
 		marker = "entry " + revocation.MarkerEntryId.String()
 	}
@@ -1350,7 +1360,7 @@ func runUrDirectoryCancel(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err := cli.callDaemon(ctx, urMethodDirectoryCancel, &urDirectoryIdParams{Network: urDirectoryNetwork(options), Id: requestId}, false, nil); err != nil {
 		return err
 	}
-	cli.printf("request %s is cancelled; after an approval, cancelling is a GrantRevoke or RepoRevoke\n", requestId)
+	cli.printf("request %s is cancelled. Access that was approved already is ended by ur directory access --end\n", requestId)
 	return nil
 }
 

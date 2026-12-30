@@ -11,7 +11,8 @@
 //	                          tier-month-reserve-shapes), which MG-C1, not yet registered (§19.7), may still change
 //	compute_lot               each credit and what is left of it, unique by (market, market_ref) so a replayed
 //	                          webhook credits once; a Play subscription's reference is its order id, never its
-//	                          purchase token; with a self-serve refund's amount (QD-1252) (compute-2)
+//	                          purchase token; with a self-serve refund's amount (QD-1252), and what a chargeback
+//	                          and its review left (§9.11) (compute-2)
 //	compute_charge            each charge, partitioned by range on start_time, one partition a UTC day: the
 //	                          migration makes the parent and today's, compute_rollup_day the rest (BAL-M12-05)
 //	                          through ComputeChargePartitionStatement (compute-1); with what of a direct call's amount

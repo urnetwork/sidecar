@@ -66,13 +66,13 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 	if code := run("drop", id); code != urExitOk || attempts != 1 || len(confirmed) != 0 || !strings.Contains(tty.written.String(), "Reviewed command") {
 		t.Fatalf("declined %d %q %q", code, tty.written.String(), errs.String())
 	}
-	for _, args := range [][]string{{"drop", id}, {"restore", id}, {"finish", id}, {"finish", "--all", "--repo", t.TempDir()}, {"drop", id, "--not-a-question"}} {
+	for _, args := range [][]string{{"drop", id}, {"restore", sidecar.ToolIdTextOf(id)}, {"finish", id}, {"finish", "--all", "--repo", t.TempDir()}, {"drop", id, "--not-a-question"}} {
 		tty.lines = []string{"yes"}
 		if code := run(args...); code != urExitOk {
 			t.Fatalf("%v %d %q", args, code, errs.String())
 		}
 	}
-	if len(confirmed) != 5 || confirmed[0].Id != id || confirmed[0].NotOpen || confirmed[4].Verb != "drop" || !confirmed[4].NotOpen || confirmed[1].Verb != "restore" || confirmed[2].Verb != "finish" || !confirmed[3].All || confirmed[3].Repository == "" {
+	if len(confirmed) != 5 || confirmed[0].Id != id || confirmed[0].NotOpen || confirmed[4].Verb != "drop" || !confirmed[4].NotOpen || confirmed[1].Verb != "restore" || confirmed[1].Id != id || confirmed[2].Verb != "finish" || !confirmed[3].All || confirmed[3].Repository == "" {
 		t.Fatalf("choices %v", confirmed)
 	}
 }

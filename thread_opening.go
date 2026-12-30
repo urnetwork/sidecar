@@ -269,7 +269,8 @@ func (self *harnessAgent) journalThreadOpening(ctx context.Context, resolution *
 	return self.journalThreadContext(ctx, opening.Context, budget)
 }
 
-// Both the folder and the scheduled context use the same untrusted-input gate.
+// Both the folder and the scheduled context use the same untrusted-input gate, and the automatic check reads either
+// (§27.6).
 func (self *harnessAgent) journalThreadContext(ctx context.Context, text string, budget int64) error {
 	leaf := func() string {
 		self.stateLock.Lock()
@@ -281,7 +282,7 @@ func (self *harnessAgent) journalThreadContext(ctx context.Context, text string,
 	if budget <= tokens {
 		return nil
 	}
-	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+	if err := self.run.taintReading(ctx, text); err != nil {
 		return err
 	}
 	if err := self.journalWith(ctx, entry, nil, true, "the person's threads"); err != nil {

@@ -8,8 +8,10 @@
 //	stands for   the run is another device's, and that path needs a run here that asks: an agent of this Harness stands
 //	             for the subagent (harnessAgent.carries). It is tainted from its start, holds the task and the link to the
 //	             child in its record, says "working" while the child does, makes no model call, takes no text, and is over
-//	             with the child. A person's stop of it, or of the run that asked, ends the child. Both devices go by the
-//	             status under its label, so no two that are open share one
+//	             with the child. A person's stop of it, or of the run that asked, ends the child
+//	name         that agent is named after the one that asked, <agent>-subagent, and has the name, its card and its status
+//	             to itself: both devices hold the child to a status that names its run, so one beside another, or within
+//	             a minute of it, takes the next suffix (takeName). A name is used again once it is free
 //	rights       the network's rules must let this device start agents on that one (AclState.AllowsDeviceHarnessAttach),
 //	             asked here before anything else and there again, on every message
 //	approval     one kind 24 for the start and one for each steer, bound to the run and agent of the session that asks,
@@ -31,8 +33,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,13 +65,6 @@ const (
 	HarnessStopOutOfTime = "out_of_time"
 )
 
-// The label of the agent that stands for a subagent elsewhere, and of the next ones while others are open. The number is
-// no suffix: a registration adds one where another device has the label, and would then give two of them one name.
-const (
-	harnessCarriedLabel     AgentName = "remote-agent"
-	harnessCarriedLabelNext           = "remote-%d-agent"
-)
-
 // The tool a steer's approval names, and record.proto's mode of one.
 const (
 	harnessRemoteSteerTool        = "harness_run_steer"
@@ -93,8 +88,6 @@ type HarnessRemoteSubagent struct {
 	watch *harnessRemoteWatch
 	// closed once the run is over and its budget settled
 	finished chan struct{}
-	// gives back the label of the agent that stands for it here
-	freeLabel func()
 
 	stateLock sync.Mutex
 	agent     *harnessAgent
@@ -121,6 +114,36 @@ func (self *HarnessRemoteSubagent) askerRun() Id {
 		return Id{}
 	}
 	return *self.asker.RunId
+}
+
+// What the name of an agent that stands for a subagent elsewhere ends on, and what the child's there adds to it.
+const (
+	harnessCarriedNameTail      = "-subagent"
+	harnessCarriedChildNameTail = "-remote"
+)
+
+// The first name to try for the agent that stands for a subagent of asker's: the asking agent's, cut so that a suffix
+// still fits into what the child's name on the other device keeps of it.
+func (self *Harness) carriedName(asker *RunAsker) string {
+	settings := self.skillSettings
+	name, err := ParseAgentName(asker.Agent, settings)
+	if err != nil {
+		name = DeriveAgentName(asker.Agent, settings)
+	}
+	room := settings.NameMaxByteCount - len(harnessCarriedChildNameTail) - len(harnessCarriedNameTail) - len("-"+strconv.Itoa(settings.NameSuffixMax))
+	return strings.TrimRight(string(name[:min(len(name), max(room, 1))]), "-") + harnessCarriedNameTail
+}
+
+// See harnessCarried: a name that no open agent here and no other subagent has, and under which a status is written at
+// once, since the start waits for it within its caller's time. It is this subagent's until it is over, or until it takes
+// the next, which it does where another device's agent has the card.
+func (self *HarnessRemoteSubagent) takeName(name AgentName) bool {
+	if skill, ok := self.harness.skill.(*AgentsHarnessSkill); ok && skill.statusWriter != nil {
+		if writer, _ := skill.statusWriter(); writer != nil && !writer.writesAtOnce(name) {
+			return false
+		}
+	}
+	return self.harness.holdName(name, self)
 }
 
 // The subagent elsewhere that agent stands for, nil for an agent that works here.
@@ -207,8 +230,15 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 	}
 	name, code := harnessRemoteSubagentNamed(list.Harnesses, on)
 	if code != "" {
+		looked := "devices"
+		if strings.HasPrefix(strings.TrimSpace(on), "enclave:") {
+			looked = "enclaves"
+		}
 		if identity := network.sidecar.currentIdentity(); identity != nil && strings.TrimPrefix(strings.TrimSpace(on), "device:") == identity.SidecarId.String() {
 			code = HarnessRemoteSubagentHere
+		} else if code == HarnessRemoteSubagentUnknown && slices.Contains(list.NotBuilt, looked) {
+			// ur daemon has no list of the devices to look for the name in, and the enclaves could not be read now
+			code = HarnessRemoteSubagentUnavailable
 		}
 		return refuse(code, "")
 	}
@@ -432,13 +462,11 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	if err != nil {
 		return err
 	}
-	label, freeLabel := h.holdCarriedLabel()
-	self.freeLabel = freeLabel
 	began := false
 	defer func() {
 		if !began {
-			freeLabel()
 			self.budget.release()
+			h.leaveName(self)
 		}
 	}()
 	marks, err := self.askerMarks()
@@ -446,7 +474,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 		return err
 	}
 	self.watch.heard(nil, nil, marks)
-	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Name: string(label), Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
+	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Name: h.carriedName(self.asker), Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
 		Budget: &HarnessBudget{RunNanoUsd: limit}}, &harnessAgentStart{carries: self, marks: marks})
 	if err != nil {
 		h.logRemoteSubagent("its record here", err)
@@ -472,7 +500,8 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	}
 	var child *HarnessRemoteChild
 	if err == nil {
-		name := strings.TrimRight(agent.cardName()[:min(len(agent.cardName()), 40)], "-") + "-remote"
+		room := h.skillSettings.NameMaxByteCount - len(harnessCarriedChildNameTail)
+		name := strings.TrimRight(agent.cardName()[:min(len(agent.cardName()), room)], "-") + harnessCarriedChildNameTail
 		child, err = h.launchRemote(ctx, agent, self.target, &HarnessLaunchSpec{Where: self.target.Name, Name: name,
 			Model: model, Instructions: task, Deadline: deadline})
 	}
@@ -491,26 +520,6 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	}
 	child.onDone(self.finish)
 	return nil
-}
-
-// Holds a label that no other open agent of this kind has, until free. A label is an agent's card and its status, by which
-// both devices know the run that a child belongs to: under one label, the start of the next would end the one before.
-func (self *Harness) holdCarriedLabel() (label AgentName, free func()) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	label = harnessCarriedLabel
-	for number := 2; self.carriedLabels[label]; number += 1 {
-		label = AgentName(fmt.Sprintf(harnessCarriedLabelNext, number))
-	}
-	if self.carriedLabels == nil {
-		self.carriedLabels = map[AgentName]bool{}
-	}
-	self.carriedLabels[label] = true
-	return label, func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		delete(self.carriedLabels, label)
-	}
 }
 
 // Opens the one run of an agent that stands for work elsewhere: at work and dated as any run is, the task its first
@@ -629,7 +638,7 @@ func (self *HarnessRemoteSubagent) finish() {
 	}
 	self.budget.settle(spent)
 	self.agent.endCarried(self.message, end)
-	self.freeLabel()
+	self.harness.leaveName(self)
 	self.watch.end(text, stop, end.errorMessage)
 	close(self.finished)
 }

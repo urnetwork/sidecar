@@ -1,0 +1,14 @@
+ur storage cancel: take back a move that ur storage home or move began
+
+It works until the move has changed something for anybody. Your storage stays
+where it is, and what was copied is deleted again. ur asks you first.
+
+Examples:
+  ur storage cancel
+      after your yes
+  ur storage cancel --network=plum-home
+      in the network plum-home
+
+See also:
+  ur storage move
+  ur storage status

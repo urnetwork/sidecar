@@ -430,7 +430,7 @@ func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs
 	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
 	core, _ := newTestConnectionStatusCore(t, owner.store, binding, keys, args.running)
 	_, cancelConfig := context.WithCancel(t.Context())
-	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: cancelConfig, clock: RealClock{}}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, clock: core.settings.ClockOrReal(), cancel: cancelConfig}
 	client.configLog.Store(net.log)
 	follower := &SidecarConfigFollower{
 		state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, cancel: cancelConfig,
@@ -1746,6 +1746,25 @@ func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
 	})
 	if err != nil || reads != 3 || len(services) != 1 || services[0].Id != "alpha" {
 		t.Fatalf("after %d reads the person got %+v, %v", reads, services, err)
+	}
+}
+
+// TOOL-4. So is one that met another of the person's devices at a secret repo, whose scope ends with its deletion: their
+// act on one connection does not fail for another one.
+func TestSettledConnectionReadPassesARepoBeingDeleted(t *testing.T) {
+	for _, noServiceToken := range []error{errEvsNoServiceToken, errGkmNoServiceToken} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		reads := 0
+		services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+			if reads += 1; reads == 1 {
+				return nil, testRepoScopeRefused(noServiceToken)
+			}
+			return fixture.core.ConnectionServices(ctx)
+		})
+		if err != nil || reads != 2 || len(services) == 0 {
+			t.Errorf("after %d reads, the first of which met %v, the person got %d services, %v", reads, noServiceToken, len(services), err)
+		}
 	}
 }
 

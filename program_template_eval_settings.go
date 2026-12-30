@@ -50,6 +50,13 @@ type ProgramTemplateEvalSettings struct {
 	// What of the checkout's home a room gets no copy of, by its path there: what the suites built of the merged commits,
 	// whose changes the agents are measured on.
 	RoomHomeLeftOut []string
+	// Practice tasks drafted beside those a skill lacks, since some fall at a gate (§60.5). Zero drafts what it lacks alone.
+	PracticeSpareTaskCount int `settings:"zero"`
+	// One practice task: the files it starts from, and as many in its wrong result and in its solution, and the bytes and
+	// lines of its own file, which a person reads before they merge it.
+	PracticeFileMaxCount     int
+	PracticeTaskMaxByteCount int
+	PracticeTaskMaxLineCount int
 	// Bytes of one stored report, and of the reports a pull request's description quotes.
 	ReportMaxByteCount int
 	QuoteMaxByteCount  int
@@ -78,6 +85,10 @@ func DefaultProgramTemplateEvalSettings() *ProgramTemplateEvalSettings {
 		Timeout:                    12 * time.Hour,
 		RoomUserId:                 52_000,
 		RoomHomeLeftOut:            []string{".cache/go-build", ".gradle/caches/build-cache-1", ".cache/sccache", ".cache/ccache"},
+		PracticeSpareTaskCount:     3,
+		PracticeFileMaxCount:       20,
+		PracticeTaskMaxByteCount:   64 * 1024,
+		PracticeTaskMaxLineCount:   400,
 		ReportMaxByteCount:         4 * 1024 * 1024,
 		QuoteMaxByteCount:          40_000,
 	}

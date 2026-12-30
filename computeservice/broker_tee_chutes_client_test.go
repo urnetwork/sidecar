@@ -274,11 +274,13 @@ func TestComputeChutesProviderRelaysARefusalsStatus(t *testing.T) {
 			if err != nil || answer.Refused != refused || answer.StatusCode != status || answer.ReadError != nil || len(answer.Answer) != 0 || answer.ChargeId != nil {
 				t.Fatalf("stream %v: a refusal with %d read %v, %+v", stream, status, err, answer)
 			}
-			// a release of both holds ends the operation and gives its request id back
-			if received := api.requests(); len(received) != 2 || relay.operations.finished != (refused != 0) || relay.operations.reopened != (refused != 0) ||
-				(relay.operations.decision != nil && relay.operations.decision.release) != (refused != 0) {
-				t.Fatalf("stream %v: after a refusal with %d the API received %d requests, the operation finished: %v, given back: %v",
-					stream, status, len(received), relay.operations.finished, relay.operations.reopened)
+			// what gives the request back is a finished release of its operation
+			releases := refused != 0
+			operations := relay.operations
+			isReleased := operations.decision != nil && operations.decision.release
+			if received := api.requests(); len(received) != 2 || operations.finished != releases || isReleased != releases || operations.reopened != releases {
+				t.Fatalf("stream %v: after a refusal with %d the API received %d requests, the operation finished: %v, released: %v, given back: %v",
+					stream, status, len(received), operations.finished, isReleased, operations.reopened)
 			}
 			if _, held := relay.accountStore.exposure(); (held == 0) != (refused != 0) {
 				t.Fatalf("stream %v: after a refusal with %d the account holds %d calls", stream, status, held)

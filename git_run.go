@@ -35,6 +35,8 @@ type GitRunArgs struct {
 	opened func(repository *GitRepository)
 	// Installed only by the local Harness, never by the command parser.
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
+	// Told what a clone made, and what it wasn't made for. Installed only by the local Harness.
+	cloned func(cloned *gitCloned)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
@@ -331,13 +333,25 @@ func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 	if dir == "" {
 		dir = args.Dir
 	}
-	out.err("Cloning into '" + dir + "'...")
 	repository, result, err := GitClone(ctx, cloneArgs)
+	if errors.Is(err, ErrGitCloneTargetNotEmpty) {
+		// as git, which looks at the folder before it says that it clones
+		out.err("fatal: destination path '" + dir + "' already exists and is not an empty directory.")
+		out.exitCode = 128
+		if args.cloned != nil {
+			args.cloned(&gitCloned{url: url, isTaken: true, isBusy: errors.Is(err, errGitCloneBusy)})
+		}
+		return nil
+	}
+	out.err("Cloning into '" + dir + "'...")
 	if err != nil {
 		return err
 	}
 	if args.opened != nil {
 		args.opened(repository)
+	}
+	if args.cloned != nil {
+		args.cloned(gitClonedOf(repository, result))
 	}
 	if result.Tip == nil {
 		out.err("warning: You appear to have cloned an empty repository.")
@@ -904,12 +918,13 @@ func gitRunIsBranch(repository *GitRepository, name string) (bool, error) {
 
 // restore [--staged | -S] [--worktree | -W] [--] <path>....
 func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
-	staged := false
+	staged, worktree := false, false
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) {
 		switch arg {
 		case "--staged", "-S":
 			staged = true
 		case "--worktree", "-W":
+			worktree = true
 		default:
 			return false, nil
 		}
@@ -920,6 +935,11 @@ func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings,
 	}
 	if len(paths) == 0 {
 		out.fail(128, errors.New("you must specify path(s) to restore"))
+		return nil
+	}
+	if staged && worktree {
+		// git takes both from the commit, and files that aren't in it away
+		out.fail(129, errors.New("ur git restores the index or the files, not both at once: run it with --staged, and then without"))
 		return nil
 	}
 	repository, err := gitRunOpen(ctx, args, settings)

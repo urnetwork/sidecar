@@ -64,9 +64,12 @@ func (self *Sidecar) newStorageBackCompare(ctx context.Context, record *storageB
 	if err != nil {
 		return nil, errors.Join(errStorageBackAway, err)
 	}
-	names, ok := self.StandingRepoNames()
-	if client == nil || identity == nil || !ok {
+	if client == nil || identity == nil {
 		return nil, errStorageBackAway
+	}
+	names, err := self.readStandingRepoNames(ctx)
+	if err != nil {
+		return nil, errors.Join(errStorageBackAway, err)
 	}
 	compare := &storageBackCompare{
 		sidecar: self, record: record, client: client, own: own, names: names, sidecarId: identity.SidecarId,

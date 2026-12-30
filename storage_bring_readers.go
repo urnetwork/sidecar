@@ -13,6 +13,9 @@
 //	         in the source, and the other repos go on. The person's yes is kept with the repo and names those devices: a
 //	         later one, by a rule that changed since, asks again. A no leaves the repo in the source
 //	again    a resume judges again at the same step, with the row the log holds by then
+//	refused  a log that can't name the repo beside what it names already, as a second listeners repo, answers as it would
+//	         answer the repo's creation (errStorageMergeRepoDiffers): the run asks about the one that the log names, where
+//	         a network has one of the kind (meetSingleton), and tries nothing again that no wait changes
 
 package sidecar
 
@@ -112,12 +115,11 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 		// its owner's devices alone read it, in either log, and the merge files it for this device's own person only
 		return nil, nil
 	}
-	if aclRepoKindListeners(row.GetKind()) && to.Repo(repoId) == nil && aclListenersRepoStands(to.aclRows.GetRepos()) {
-		// any device that uses the network makes its one listeners repo, also after the move looked for one: its log refuses
-		// a second, and the move meets the one that stands (meetSingleton)
-		return nil, fmt.Errorf("%w: the network has a listeners repo of its own by now", errStorageMergeRepoDiffers)
-	}
 	toAcl, err := storageBringAclWith(from, to, sidecarId, repoId, now)
+	if errors.Is(err, ErrAclRowsInvalid) {
+		// any device that uses the network makes its one listeners repo, also after the move looked for one
+		return nil, fmt.Errorf("%w: %w", errStorageMergeRepoDiffers, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,20 @@
+ur account sessions end: sign out one place, or every other one
+
+Shows what is signed out and asks for your yes. Whoever knows your sign-in
+details can still sign in again, so change your password too where that may be.
+You sign in on the terminal for this command alone.
+
+Options:
+  <session_id>  the session to sign out, by the id that ur account sessions
+      shows first on each line
+  --others      every session but this computer's own; hosted proxies go on
+
+Examples:
+  ur account sessions end 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      signs out that one place
+  ur account sessions end --others
+      signs out everywhere else
+
+See also:
+  ur account sessions
+  ur devices revoke

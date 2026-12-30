@@ -876,6 +876,13 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 		return ErrMemberInviteMalformed
 	}
 	if identity == nil || secrets == nil {
+		// an enrollment answers once it is written down, and the run loop's next pass takes the identity from there
+		if err := self.WaitSettled(ctx); err != nil {
+			return err
+		}
+		identity, secrets = self.currentIdentity(), self.currentCoreSecrets()
+	}
+	if identity == nil || secrets == nil {
 		return ErrSidecarNoIdentity
 	}
 	mac, err := fragment.JoinMac(&MemberInviteJoin{

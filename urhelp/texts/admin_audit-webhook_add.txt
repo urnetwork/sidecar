@@ -1,0 +1,17 @@
+ur admin audit-webhook add: send events to one more address
+
+The Team's admin events go there from now on. ur shows a signing key, once, by
+which the receiver can tell that an event is yours. You agree in your browser.
+
+Options:
+  <webhook_url>  where the events go, beginning with https://
+
+Examples:
+  ur admin audit-webhook add https://logs.plum.example/ur
+      adds it, and shows its key
+  ur admin audit-webhook add https://logs.plum.example/ur --device
+      the same, from a server
+
+See also:
+  ur admin audit-webhook
+  ur admin events

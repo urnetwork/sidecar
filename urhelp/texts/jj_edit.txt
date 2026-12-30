@@ -1,0 +1,18 @@
+ur jj edit: go back into a change, and go on with it
+
+The folder is then as that change has it, and what you change goes into it. What
+comes after it is written again on top. A change that is in main at origin can't
+be edited; ur jj new begins one on it.
+
+Options:
+  <rev>  the change
+
+Examples:
+  ur jj edit qpv
+      a change by the first letters of its id
+  ur jj edit @-
+      the one before the current one
+
+See also:
+  ur jj new
+  ur jj squash

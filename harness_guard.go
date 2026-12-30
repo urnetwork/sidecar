@@ -6,7 +6,7 @@
 // function. A tool says what a call would touch as harnessGuardTargets before it reaches anything, and the guard
 // refuses the call at the first target a row refuses:
 //
-//	secret          every evs and search call on a repo of kind secret, naming it included
+//	secret          every evs and search call on a repo of kind secret, naming it included but in evs_repos' locked rows (CO-232)
 //	config          every evs call on the config repo but evs_repos naming it (QD-205)
 //	index           every evs call on the search index's files, .ur-index/ on a file-mode ref and anything on the
 //	                ur/index ref, but evs_list naming them when asked (§11.14)
@@ -475,4 +475,13 @@ func harnessGuardRefusal(target *harnessGuardTarget) *HarnessGuardError {
 // Whether a shared write or delete reaches an agent-config file (§16.5).
 func harnessAgentConfigPath(ingest *SidecarIngestSettings, path string) bool {
 	return SidecarAgentConfigPath(ingest, path)
+}
+
+// Whether a path is of one of the person's own skills, which tell their agents what to do too. A network without a list
+// of the person's repositories has none.
+func harnessSkillsOwnPath(network harnessDesignNetwork, repoId Id, path string) bool {
+	skills, ok := network.(interface {
+		skillsOwnPath(repoId Id, path string) bool
+	})
+	return ok && skills.skillsOwnPath(repoId, path)
 }

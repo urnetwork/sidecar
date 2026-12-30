@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks && !ios_extension && !sidecar_http
+//go:build sidecar_testhooks && !ios_extension
 
 package sidecar
 

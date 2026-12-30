@@ -10,8 +10,9 @@
 //	         groupRevokeCommitWait for it; what is left goes on in the background, and gkm's pending hint, the resync and
 //	         every writer's next write (EnsureWritable) cover what this device does not reach. A repo that this device
 //	         does not write is left to its writers
-//	confirm  the position goes to the installed §6.4 state, which asks for a HeadCheck round until a peer holds it and
-//	         alarms after an hour. A host that runs no HeadCheck at its store tracks nothing
+//	confirm  nothing here: the Sidecar itself hands each position that lands to the installed §6.4 state
+//	         (trackRevocation), which asks for a HeadCheck round until a peer holds it and alarms after an hour. A host that
+//	         runs no HeadCheck at its store tracks nothing
 //
 // Safe for concurrent use.
 
@@ -152,7 +153,6 @@ func (self *groupRevokeEffects) rotateKeys(position uint64) error {
 	return self.group.RunRemovals(self.ctx)
 }
 
-// Hands the revocation at position to the installed §6.4 state.
-func (self *groupRevokeEffects) TrackRevocation(position uint64) {
-	self.sidecar.trackRevocation(position)
-}
+// Nothing more for the revocation at position: the Sidecar itself hands each one that lands to the installed §6.4 state
+// (trackRevocation), with or without effects.
+func (self *groupRevokeEffects) TrackRevocation(position uint64) {}

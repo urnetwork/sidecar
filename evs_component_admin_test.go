@@ -20,18 +20,19 @@ import (
 // lacks it, and one the log refused, or whose not_after passed, is followed by another.
 func TestADevicesOwnRepoAdminIsFiledOnce(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		file func(sidecar *Sidecar, ctx context.Context, kind bridge.SignedType, body proto.Message) error
+		name     string
+		repoKind protocol.RepoKind
+		file     func(sidecar *Sidecar, ctx context.Context, kind bridge.SignedType, body proto.Message) error
 	}{
-		{name: "of its member's mailbox", file: (*Sidecar).fileMailboxAdmin},
-		{name: "of its member's vault", file: (*Sidecar).fileVaultAdmin},
-		{name: "of a merged repo", file: (*Sidecar).fileMovedAdmin},
+		{name: "of its member's mailbox", repoKind: protocol.RepoKind_REPO_KIND_MAILBOX, file: (*Sidecar).fileMailboxAdmin},
+		{name: "of its member's vault", repoKind: protocol.RepoKind_REPO_KIND_VAULT, file: (*Sidecar).fileVaultAdmin},
+		{name: "of a merged repo", repoKind: protocol.RepoKind_REPO_KIND_MAILBOX, file: (*Sidecar).fileMovedAdmin},
 	} {
 		landingId, refusedId, expiredId := NewId(), NewId(), NewId()
 		world := newTestCleanupWorld(t, 100, func(world *testCleanupWorld) {
 			for _, repoId := range []Id{landingId, refusedId, expiredId} {
 				world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-					Header: world.net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+					Header: world.net.header(), RepoId: repoId.Bytes(), Kind: test.repoKind,
 				})
 			}
 		})

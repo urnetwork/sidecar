@@ -134,6 +134,10 @@ func (self *testEnclaveLaunch) Run(ctx context.Context, review EnclaveLaunchRevi
 	if self.done != nil || !bytes.Equal(self.request, canonical) || len(effectKey) != sha256.Size {
 		return nil, ErrSidecarEffectNotDone
 	}
+	if !errors.Is(self.runErr, ErrSidecarEffectNotDone) {
+		// what this device refuses by itself never reaches the seller
+		EnclaveSellerAsked(ctx)
+	}
 	if self.runErr != nil {
 		return nil, self.runErr
 	}
@@ -532,7 +536,7 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
 	}
-	if shown := test.launch.starts.shown(); len(shown) != 0 {
+	if shown := test.launch.starts.shown(1); len(shown) != 0 {
 		t.Fatalf("a started enclave is on its way for good: %+v", shown)
 	}
 	stored, err := ParseStoredCanonicalAction(test.request)

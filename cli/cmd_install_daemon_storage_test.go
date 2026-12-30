@@ -149,6 +149,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		status *sidecar.DaemonStorageReply
 		// what a sign-out reads of the storage, "" for none
 		signOut sidecar.SidecarLogoutStorageState
+		moving  bool
 		// storage of another network that an earlier sign-out left
 		kept   bool
 		lines  []string
@@ -164,6 +165,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			lines: []string{"y"}, purged: true},
 		{name: "others use it", status: island, signOut: sidecar.SidecarLogoutStorageShared, failed: true},
 		{name: "who uses it can't be read", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, failed: true},
+		{name: "it is being moved", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, moving: true, failed: true},
 		{name: "storage an earlier sign-out left", status: island, kept: true, failed: true},
 		{name: "an older store left here", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}},
 			signOut: sidecar.SidecarLogoutStorageOwn, lines: []string{"n"}},
@@ -178,7 +180,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			target.kept = []sidecar.SidecarKeptStorage{{NetworkId: sidecar.NewId(), KeptAtMs: 1}}
 		}
 		if c.signOut != "" {
-			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20}
+			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20, Moving: c.moving}
 		}
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
@@ -222,6 +224,9 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			refusal = "others use the storage on this device"
 		case sidecar.SidecarLogoutStorageUnknown:
 			refusal = "can't read who else uses"
+			if c.moving {
+				refusal = "is being moved"
+			}
 		}
 		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), refusal)) {
 			t.Errorf("%s: asked %q, %q", c.name, tty.written.String(), stderr.String())
@@ -477,8 +482,9 @@ func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 }
 
 // A device that joined another's store still holds its island until its move: --purge names it with its size on disk and
-// offers the move, and a no deletes nothing. A move that ended, every repo freed, leaves nothing to name; a repo the
-// person skipped stays in it, and is named.
+// offers the move, and a no deletes nothing. A move that ended, every repo freed, leaves nothing to name, though the list
+// of what each device listens on and the settings stay behind it; a repo that stayed in it is named, with the command that
+// goes on with it: ur storage join, where the join is what left it, since ur storage migrate knows only moves that wait.
 func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 	sidecarId, holderId, repoId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	migration := func(state sidecar.SidecarMigrationState, source *sidecar.Id, step sidecar.SidecarMigrationStep) *sidecar.DaemonStorageMigration {
@@ -487,17 +493,29 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 	}
 	skipped := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepSkipped)
 	freed := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
+	came := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_CONFIG} {
+		came.Repos = append(came.Repos, &sidecar.DaemonStorageMigrationRepo{RepoId: sidecar.NewId(), Kind: kind.String(), Step: string(sidecar.SidecarMigrationStepSkipped)})
+	}
+	// each case's daemon hosts its network, and asks it whether an agent calls
 	hosted := newTestUrHosted(t)
 	for _, c := range []struct {
 		name   string
 		listed []*sidecar.DaemonStorageMigration
+		join   *sidecar.StorageJoinPage
 		lines  []string
 		named  bool
+		// the command ur offers to keep it with
+		keep   string
 		purged bool
 	}{
 		{name: "waiting, a no", listed: []*sidecar.DaemonStorageMigration{{MigrationId: sidecar.NewId(), State: "pending", Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: &sidecarId}}},
-			lines: []string{"n"}, named: true},
+			join: &sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageAsk}, lines: []string{"n"}, named: true, keep: "ur storage migrate"},
+		{name: "what the join could not bring", listed: []*sidecar.DaemonStorageMigration{skipped}, join: &sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageDone, SomeStays: true},
+			lines: []string{"n"}, named: true, keep: "ur storage join"},
+		{name: "what no join left", listed: []*sidecar.DaemonStorageMigration{skipped}, join: &sidecar.StorageJoinPage{}, lines: []string{"n"}, named: true},
 		{name: "a skipped repo", listed: []*sidecar.DaemonStorageMigration{skipped}, lines: []string{"y", "y"}, named: true, purged: true},
+		{name: "all came with the join", listed: []*sidecar.DaemonStorageMigration{came}, join: &sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageDone}, lines: []string{"y"}, purged: true},
 		{name: "moved", listed: []*sidecar.DaemonStorageMigration{freed}, lines: []string{"y"}, purged: true},
 		{name: "skipped, then moved", listed: []*sidecar.DaemonStorageMigration{skipped, freed}, lines: []string{"y"}, purged: true},
 		{name: "the holder's own", listed: []*sidecar.DaemonStorageMigration{migration(sidecar.SidecarMigrationPending, &holderId, "")}, lines: []string{"y"}, purged: true},
@@ -510,6 +528,7 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{
 			status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
 			lists:  [][]*sidecar.DaemonStorageMigration{c.listed},
+			join:   c.join,
 		})
 		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 			t.Fatal(err)
@@ -535,10 +554,16 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 			t.Errorf("%s: exit %d %s, the island %v", c.name, code, stderr.String(), err)
 		}
 		named := strings.Contains(stdout.String(), "this device still holds the store it used before, 3 MiB, which has not moved whole") &&
-			strings.Contains(stdout.String(), "ur storage migrate --network="+networkId.String()) &&
 			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
 		if named != c.named {
 			t.Errorf("%s: named %t: stdout %q, tty %q", c.name, named, stdout.String(), tty.written.String())
+		}
+		keep := ""
+		if c.keep != "" {
+			keep = ". To keep it, first run: " + c.keep + " --network=" + networkId.String()
+		}
+		if c.named && !strings.Contains(stdout.String(), "--purge deletes it"+keep+"\n") {
+			t.Errorf("%s: the way to keep it is not %q: %q", c.name, c.keep, stdout.String())
 		}
 	}
 }

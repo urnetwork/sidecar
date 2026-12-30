@@ -74,12 +74,8 @@ const (
 	ApprovalNoteDoesInternetNone   = "does_internet_none"
 	ApprovalNoteDoesInternetChange = "does_internet_change"
 	ApprovalNoteDoesInternetAfter  = "does_internet_after"
-	// What others of the network reach through a device from then on: the internet, address ranges, one port; and a device
-	// that receives the network's mail.
-	ApprovalNoteDoesExposeInternet  = "does_expose_internet"
-	ApprovalNoteDoesExposeAddresses = "does_expose_addresses"
-	ApprovalNoteDoesExposePort      = "does_expose_port"
-	ApprovalNoteDoesReceiveMail     = "does_receive_mail"
+	// A device that receives the network's mail from then on.
+	ApprovalNoteDoesReceiveMail = "does_receive_mail"
 	// Access between two networks, by which of them reaches the other, and to a device's agents.
 	ApprovalNoteDoesShareOut     = "does_share_out"
 	ApprovalNoteDoesShareIn      = "does_share_in"
@@ -119,6 +115,22 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+
+	// An assistant outside URnetwork: what it reads, that it may change things, and the code to compare. Whoever has the
+	// address can ask at the same time, under the same name and site: the code alone tells them apart.
+	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
+	ApprovalNoteDoesAssistantChange = "does_assistant_change"
+	ApprovalNoteDoesAssistantCode   = "does_assistant_code"
+	// The request for a cloud computer's address for them (acl_assistant_publish.go), which that computer files itself:
+	// the approver's own device says these, by the address alone, and so also where it doesn't know who runs the computer.
+	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
+	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
+
+	// A map of a device's bridge: what is named is reached through it, or the whole internet is; and the request, of a
+	// device older than the field, doesn't say which machine its port is on.
+	ApprovalNoteDoesExpose         = "does_expose"
+	ApprovalNoteDoesExposeInternet = "does_expose_internet"
+	ApprovalNoteDoesExposeUnnamed  = "does_expose_unnamed"
 )
 
 // The English sentences by id.
@@ -159,9 +171,6 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesInternetNone:    "This device can't reach the internet after this.",
 	ApprovalNoteDoesInternetChange:  "This changes how this device reaches the internet.",
 	ApprovalNoteDoesInternetAfter:   "It had read content from outside while it couldn't reach the internet.",
-	ApprovalNoteDoesExposeInternet:  "Devices that your network's policy allows can use the internet through this device after this.",
-	ApprovalNoteDoesExposeAddresses: "Devices that your network's policy allows can reach the addresses named here through this device after this.",
-	ApprovalNoteDoesExposePort:      "Devices that your network's policy allows can reach the port named here through this device after this.",
 	ApprovalNoteDoesReceiveMail:     "This device receives your network's mail after this.",
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
@@ -198,6 +207,10 @@ var approvalMeaningSentences = map[string]string{
 
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
+
+	ApprovalNoteDoesExpose:         "The devices your network's policy allows can reach what is named here, through the device named here.",
+	ApprovalNoteDoesExposeInternet: "The devices your network's policy allows can reach the internet through the device named here.",
+	ApprovalNoteDoesExposeUnnamed:  "The request doesn't say which machine this port is on. It can be any machine that the device named here reaches.",
 }
 
 // The note of an id of what approving does.
@@ -337,11 +350,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesInternetKept, says[mode] == ApprovalNoteDoesInternetExits && action.GetRequireDefaultEgress())
 		add(ApprovalNoteDoesInternetAfter, action.GetTookTainted())
 	case SidecarActionExpose:
-		// as bridgeExposeMeaning tells them apart
-		internet, addresses := slices.Contains(action.GetCidrs(), "0.0.0.0/0"), len(action.GetCidrs()) != 0
+		// as bridgeExposeMeaning says it in the terminal
+		internet, host := slices.Contains(action.GetCidrs(), bridgeExposeInternetCidr), bridgeExposeHost(action)
 		add(ApprovalNoteDoesExposeInternet, internet)
-		add(ApprovalNoteDoesExposeAddresses, addresses && !internet)
-		add(ApprovalNoteDoesExposePort, !addresses)
+		add(ApprovalNoteDoesExpose, !internet)
+		add(ApprovalNoteDoesExposeUnnamed, len(action.GetCidrs()) == 0 && host == "")
 	case SidecarActionListen:
 		add(ApprovalNoteDoesReceiveMail, approvalListensForMail(action))
 	case SidecarActionForward:

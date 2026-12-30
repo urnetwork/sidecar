@@ -13,7 +13,7 @@ func searchToolIncludeMail(include []string) (spam bool, trash bool, err error) 
 		case "trash":
 			trash = true
 		default:
-			return false, false, ErrSearchToolArguments
+			return false, false, refusalOfMember(ErrSearchToolArguments, "include", "spam and trash")
 		}
 	}
 	return spam, trash, nil

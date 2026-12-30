@@ -150,6 +150,9 @@ const (
 	EvsCheckReasonEpochSourcesFull
 	// 5e, a PATH_EPOCH: its map's parts not all standing under 24 h old.
 	EvsCheckReasonMapParts
+	// A replayed version that this store can judge only once its own path-epoch copy has ended (reseed.go;
+	// §11.13.1's epochs row): 429 WAIT, refusing nothing.
+	EvsCheckReasonCopyRunning
 	// 5e, a PATH_EPOCH: its map's source past the head, below what the window and the log pages just under it hold,
 	// under another chain, or of an epoch no longer current (DESIGN-DETAILS 9.2.6's between fence), so the mapper
 	// maps again; or a map part's key already holding another part.
@@ -281,6 +284,7 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 
 	EvsCheckReasonEpochSourcesFull: {name: "epoch_sources_full", code: protocol.EvsRefusalCode_EVS_REFUSAL_EPOCH_SOURCES_FULL, fate: EvsRefusalRecorded},
 	EvsCheckReasonMapParts:         {name: "map_parts", code: protocol.EvsRefusalCode_EVS_REFUSAL_MAP_PARTS, fate: EvsRefusalRecorded},
+	EvsCheckReasonCopyRunning:      {name: "copy_running", code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, fate: EvsRefusalNothing},
 	EvsCheckReasonMapSource:        {name: "map_source", code: protocol.EvsRefusalCode_EVS_REFUSAL_MAP_SOURCE, fate: EvsRefusalFinal},
 	EvsCheckReasonTailMissing:      {name: "tail_missing", code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT, fate: EvsRefusalFinal},
 

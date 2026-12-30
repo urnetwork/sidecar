@@ -5,18 +5,20 @@
 // on another computer. So before the first link to a device the daemon asks the person for this computer's unlock, which
 // no program can give in their place, and the prompt names the device as the signed config does.
 //
-//	a permission  of one control connection, for one device of the daemon's own member. Another connection asks again,
+//	a permission  of one control connection, for one device of the daemon's own member, or for one of another member's
+//	              whose owner granted its management to this device (ur harness request). Another connection asks again,
 //	              and no view of one connection uses a link of another's
 //	its end       with the connection, a lock, a sign-out, a change of member or the device's removal, and after
 //	              harnessLinkMaxDuration at the most. Its links end with it
-//	no prompt     for a device that is not the member's, that is away or that a setting of the network keeps apart: those
-//	              are refused before the person is asked
+//	no prompt     for a device that is neither the member's nor granted, or for one of the member's that is away or that a
+//	              setting of the network keeps apart: those are refused before the person is asked. Whether another
+//	              member's device is away, only its link tells
 //	no unlock     no link, with a reason a page has words for. There is no weaker way in its place
 //	the record    a link that opens is written into this device's record, as it is at the other end
 //	its agents    while a session of it is open, the agents of this computer's own Harness may place steps of their plans
 //	              on the device (owner, 2026-12-28; attachRemoteHost). No method of the daemon places one, and no helper
 //	              of a connected harness, of another device's agent or for a guest gets a place there
-//	a teammate's  session that its person allowed this one needs no unlock (owner decision 1718): their approval, its end
+//	a teammate's  session that its person allowed this one needs no unlock (owner decision 1734): their approval, its end
 //	              and its spending limit bound it. The daemon's team methods open that link (teamAgentWay). It is
 //	              recorded here as these are, ends with a lock too, and permits nothing else
 
@@ -120,12 +122,16 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	if !self.admitted(ctx) {
 		return nil, ErrHarnessPersonOnly
 	}
-	target, shortId, err := self.find(ctx, deviceId)
+	target, shortId, away, err := self.find(ctx, deviceId)
 	if err != nil {
 		return nil, err
 	}
 	if permit := self.standing(target); permit != nil {
+		// nobody is asked, so a device last heard asleep is dialed, as an app's own link does
 		return permit, nil
+	}
+	if away {
+		return nil, ErrRemoteHarnessUnavailable
 	}
 	ask := self.ask()
 	if ask == nil {
@@ -138,7 +144,7 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	if !self.admitted(ctx) {
 		return nil, ErrHarnessPersonOnly
 	}
-	found, foundShortId, err := self.find(ctx, deviceId)
+	found, foundShortId, _, err := self.find(ctx, deviceId)
 	if err != nil {
 		return nil, err
 	}
@@ -148,15 +154,19 @@ func (self *harnessDeviceLinks) permit(ctx context.Context, name string) (*harne
 	return self.grant(target)
 }
 
-// The member's own device of deviceId, which answers and which no setting keeps apart, with its short id where its name
-// alone does not tell it. A device that was removed or is kept apart loses its permission, one that is away keeps it.
-func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessDeviceTarget, string, error) {
+// The member's own device of deviceId, which no setting keeps apart, with its short id where its name alone does not tell
+// it, and whether it is away. A device that was removed or is kept apart loses its permission, one that is away keeps it.
+func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (target HarnessDeviceTarget, shortId string, away bool, err error) {
 	capture := harnessDaemonScope(self.core)
 	identity := self.core.currentIdentity()
 	if identity == nil {
-		return HarnessDeviceTarget{}, "", ErrRemoteHarnessUnavailable
+		return HarnessDeviceTarget{}, "", false, ErrRemoteHarnessUnavailable
 	}
-	target, err := self.core.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId)
+	if target, theirs, err := self.requested(ctx, identity, deviceId); theirs {
+		// nothing lists another member's devices, so the person knows this one by the id that its owner gave them
+		return target, "", false, err
+	}
+	target, err = self.core.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId)
 	if err != nil {
 		if state, stateErr := self.core.verifiedConfigState(); stateErr == nil {
 			nowMs := max(state.TimeMs(), clockOrReal(self.core.clock).Now().UnixMilli())
@@ -164,15 +174,14 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 				self.revoke(deviceId)
 			}
 		}
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
 	name := "device:" + deviceId.String()
 	list, targets, _, err := self.core.remoteHarnessTargetsFor(ctx, capture, name, target.Member)
 	if err != nil {
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
 	var found *RemoteHarnessListEntry
-	shortId := ""
 	for _, row := range list.Harnesses {
 		switch {
 		case row.Id == name:
@@ -186,15 +195,39 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 	}
 	if found == nil {
 		self.revoke(deviceId)
-		return HarnessDeviceTarget{}, "", self.core.harnessAbsence(ctx, capture, list, name)
+		return HarnessDeviceTarget{}, "", false, self.core.harnessAbsence(ctx, capture, list, name)
 	}
 	if err := found.refusal(targets[name]); err != nil {
 		if found.DeniedBy != "" {
 			self.revoke(deviceId)
 		}
-		return HarnessDeviceTarget{}, "", err
+		return HarnessDeviceTarget{}, "", false, err
 	}
-	return target, shortId, nil
+	return target, shortId, found.away(), nil
+}
+
+// The device of deviceId where it is another member's, theirs then: named by its id, and refused, its permission lost,
+// unless its owner's grant to this device stands.
+func (self *harnessDeviceLinks) requested(ctx context.Context, identity *SidecarIdentity, deviceId Id) (target HarnessDeviceTarget, theirs bool, err error) {
+	state, err := self.core.verifiedConfigState()
+	if err != nil {
+		return HarnessDeviceTarget{}, false, nil
+	}
+	member, own := configRowMember(state.SidecarRow(identity.SidecarId))
+	owner, other := configRowMember(state.SidecarRow(deviceId))
+	if !own || !other || owner == member {
+		return HarnessDeviceTarget{}, false, nil
+	}
+	requested, err := self.core.requestedSshDevice(ctx, harnessDaemonScope(self.core), deviceId, false)
+	if err != nil {
+		return HarnessDeviceTarget{}, true, err
+	}
+	if requested == nil {
+		self.revoke(deviceId)
+		return HarnessDeviceTarget{}, true, ErrRemoteHarnessUnavailable
+	}
+	return HarnessDeviceTarget{Network: identity.NetworkId, Member: requested.member, Caller: identity.SidecarId, Device: deviceId,
+		Name: deviceId.String(), requested: true}, true, nil
 }
 
 // Whether a person may have given two devices one name: the signed config's names tell a second one of a name apart by
@@ -224,7 +257,7 @@ func (self *harnessDeviceLinks) standing(target HarnessDeviceTarget) *harnessLin
 	defer self.stateLock.Unlock()
 	permit := self.deviceIdPermit[target.Device]
 	if permit == nil || !permit.current() || permit.target.Network != target.Network || permit.target.Member != target.Member ||
-		permit.target.Caller != target.Caller {
+		permit.target.Caller != target.Caller || permit.requested != target.requested {
 		return nil
 	}
 	return permit.harnessLinkPermit
@@ -239,10 +272,11 @@ func (self *harnessDeviceLinks) grant(target HarnessDeviceTarget) (*harnessLinkP
 	context.AfterFunc(life, func() { stop() })
 	permit := &harnessDevicePermit{
 		harnessLinkPermit: &harnessLinkPermit{
-			life:    life,
-			capture: harnessDaemonScope(self.core),
-			current: func() bool { return life.Err() == nil && clock.Now().Before(until) },
-			opened:  self.recordLink,
+			life:      life,
+			capture:   harnessDaemonScope(self.core),
+			current:   func() bool { return life.Err() == nil && clock.Now().Before(until) },
+			opened:    self.recordLink,
+			requested: target.requested,
 		},
 		target: target,
 		end:    end,

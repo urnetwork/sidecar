@@ -57,6 +57,8 @@ func aclValidate(world *aclCompileWorld, source string, limits *AclLimits, resol
 // Each refusal of §8.8's list, and beside it the nearest document that passes.
 func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 	world := newAclValidateWorld()
+	world.tag("enclave")
+	world.tag("enclave-00112233445566778899aabbccddeeff")
 	partnerId := world.id("other network partner")
 	resolvePartner := func(text string) (Id, bool) { return partnerId, text == "partner" }
 	resolveElsewhere := func(text string) (Id, bool) { return world.id("elsewhere"), true }
@@ -81,6 +83,12 @@ func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 			want:     "tagOwners does not list",
 			refused:  `"grants": [{"src": ["tag:audit"], "dst": ["*"], "allow": ["dial"]}]`,
 			accepted: `"grants": [{"src": ["tag:router"], "dst": ["*"], "allow": ["dial"]}]`,
+		},
+		{
+			name:     "a tag outside tagOwners that is no enclave's own",
+			want:     "tagOwners does not list",
+			refused:  `"grants": [{"src": ["autogroup:member"], "dst": ["tag:enclave"], "allow": ["dial"]}]`,
+			accepted: `"grants": [{"src": ["autogroup:member"], "dst": ["tag:enclave-00112233445566778899aabbccddeeff"], "allow": ["dial"]}]`,
 		},
 		{
 			name:     "a group no groups entry defines",

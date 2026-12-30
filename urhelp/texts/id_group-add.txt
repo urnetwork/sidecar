@@ -1,0 +1,13 @@
+ur id group-add: let somebody read a group's mail
+
+They read all of it from then on, what is there already included. ur asks you
+first, and then for an approval.
+
+Examples:
+  ur id group-add garden 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that member is in the group garden
+  ur id group-add surprise 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the same for the group surprise
+
+See also:
+  ur id group-rm

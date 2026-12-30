@@ -20,6 +20,6 @@ type AclPolicyEffect struct {
 	// of resource, ask, tag, approve and approve_own, as §8.4 writes it
 	To      string   `json:"to,omitempty"`
 	Actions []string `json:"actions,omitempty"`
-	// the ports gained or lost, none for every port
+	// the ports gained or lost, none for every port, and for the end of an approved access whose ports don't open here
 	Ports []string `json:"ports,omitempty"`
 }

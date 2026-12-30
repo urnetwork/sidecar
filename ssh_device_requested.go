@@ -152,72 +152,115 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 	return err
 }
 
-// Resolve the requested destination by concrete admission only. Do not
-// enumerate another member's devices or load that member's settings.
-// An enclave remains on the separate evidence-bound channel.
-func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string) (*HarnessRemoteSession, bool, error) {
-	return self.requestedDeviceManagementBy(ctx, nil, name)
+// A device whose management its owner, another member, granted to this one (DESIGN-COMPUTE 7.10), in one verified state.
+type requestedSshDevice struct {
+	local  *sshDeviceIdentity
+	member Id
+	grant  []byte
+	scope  *MemberTeamScope
 }
 
-// requestedDeviceManagement over the scope that way gives, an app's own over its member replica for nil. By a way, the link
-// is one to another member's device under grants of single sessions: not to one of the member's own, whose link needs this
-// computer's unlock (harness_device_link.go), nor under a grant of every agent there.
-func (self *Sidecar) requestedDeviceManagementBy(ctx context.Context, way *teamAgentWay, name string) (*HarnessRemoteSession, bool, error) {
-	raw, ok := strings.CutPrefix(name, "device:")
-	if !ok {
-		return nil, false, nil
-	}
-	id, err := ParseId(raw)
-	if err != nil || id == (Id{}) || id.String() != raw {
-		return nil, false, nil
-	}
+// The device of id as such a one, with this member's scope by capture. Nil with no error where no such grant stands,
+// and ErrHarnessRpcRefused where one does and its use here is refused. It is resolved by its concrete admission only:
+// another member's devices are not enumerated, nor that member's settings loaded. isSingleSessions takes a device under
+// grants of single sessions alone (requestedDeviceManagementBy).
+func (self *Sidecar) requestedSshDevice(ctx context.Context, capture memberTeamScopeCapture, id Id, isSingleSessions bool) (*requestedSshDevice, error) {
 	if _, agent := HarnessCallFromContext(ctx); agent {
-		return nil, true, ErrHarnessRpcRefused
+		return nil, ErrHarnessRpcRefused
 	}
 	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
-		return nil, false, nil
+		return nil, nil
 	}
 	state, at := local.registry.current()
 	if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
-		return nil, false, nil
+		return nil, nil
 	}
 	acl, err := state.Acl()
 	if err != nil {
-		return nil, true, ErrHarnessRpcRefused
+		return nil, ErrHarnessRpcRefused
 	}
 	from := AclSidecarSubject(local.device)
 	grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
 	if grant == nil {
-		return nil, false, nil
+		return nil, nil
 	}
 	member := acl.harnessDeviceMember(from, at)
-	capture := self.CaptureMemberTeamScope
-	if way != nil {
+	if isSingleSessions {
 		if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
 			!bytes.Equal(grant, aclGrantsOfSingleAgents) {
-			return nil, true, ErrHarnessRpcRefused
-		}
-		capture = func(ctx context.Context, member Id) (*MemberTeamScope, error) {
-			return self.settleMemberTeamScope(ctx, way.capture, member)
+			return nil, ErrHarnessRpcRefused
 		}
 	}
 	scope, err := capture(ctx, member)
 	if err != nil || scope.state != state || scope.owner.identity.SidecarId != local.device {
+		return nil, ErrHarnessRpcRefused
+	}
+	return &requestedSshDevice{local: local, member: member, grant: grant, scope: scope}, nil
+}
+
+// Opens management of the device of name where such a grant stands, else answers that none was requested. permit is the
+// person's permission on a daemon, whose own follower gives the scope then, and nil for an app's own over its member
+// replica. An enclave remains on the separate evidence-bound channel.
+func (self *Sidecar) requestedDeviceManagement(ctx context.Context, permit *harnessLinkPermit, name string) (*HarnessRemoteSession, bool, error) {
+	if permit == nil {
+		return self.openRequestedSshDevice(ctx, self.CaptureMemberTeamScope, name, false, false)
+	}
+	if !strings.HasPrefix(name, "device:") {
+		return nil, false, nil
+	}
+	if !permit.current() {
 		return nil, true, ErrHarnessRpcRefused
+	}
+	session, requested, err := self.openRequestedSshDevice(ctx, permit.capture, name, false, true)
+	if err != nil || session == nil {
+		return nil, requested, err
+	}
+	if err := permit.opened(session); err != nil {
+		session.Close()
+		return nil, true, err
+	}
+	return session, true, nil
+}
+
+// requestedDeviceManagement over the scope that way gives, an app's own over its member replica for nil. By a way, the link
+// is one to another member's device under grants of single sessions: not to one of the member's own, whose link needs this
+// computer's unlock (harness_device_link.go), nor under a grant of every agent there, which needs it too.
+func (self *Sidecar) requestedDeviceManagementBy(ctx context.Context, way *teamAgentWay, name string) (*HarnessRemoteSession, bool, error) {
+	if way == nil {
+		return self.requestedDeviceManagement(ctx, nil, name)
+	}
+	return self.openRequestedSshDevice(ctx, func(ctx context.Context, member Id) (*MemberTeamScope, error) {
+		return self.settleMemberTeamScope(ctx, way.capture, member)
+	}, name, true, false)
+}
+
+// Opens management of the device of name, which requestedSshDevice finds with capture. personOnly is the target's.
+func (self *Sidecar) openRequestedSshDevice(ctx context.Context, capture memberTeamScopeCapture, name string, isSingleSessions bool, personOnly bool) (*HarnessRemoteSession, bool, error) {
+	raw, ok := strings.CutPrefix(name, "device:")
+	if !ok {
+		return nil, false, nil
+	}
+	id, valid := harnessWatchId(raw)
+	if !valid {
+		return nil, false, nil
+	}
+	requested, err := self.requestedSshDevice(ctx, capture, id, isSingleSessions)
+	if err != nil || requested == nil {
+		return nil, err != nil, err
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil {
 		return nil, true, err
 	}
-	target := RemoteHarnessTarget{NetworkId: local.network, MemberId: member, CallerId: local.device,
-		Name: name, DeviceId: id, writer: id, scope: scope}
+	target := RemoteHarnessTarget{NetworkId: requested.local.network, MemberId: requested.member, CallerId: requested.local.device,
+		Name: name, DeviceId: id, writer: id, scope: requested.scope, personOnly: personOnly}
 	session, err := self.openRemoteHarnessTarget(ctx, component.current(), target, Id{})
 	if err != nil {
 		return nil, true, err
 	}
 	link, ok := session.codec.link.(*sshDeviceLink)
-	if !ok || !sshAgentManagement(link) || link.grant.target != id || !bytes.Equal(grant, link.grant.requested) {
+	if !ok || !sshAgentManagement(link) || link.grant.target != id || !bytes.Equal(requested.grant, link.grant.requested) {
 		session.Close()
 		return nil, true, ErrHarnessRpcRefused
 	}

@@ -59,8 +59,8 @@ func TestEnclaveImageTemplateTools(t *testing.T) {
 	if err := json.Unmarshal([]byte(read("tools.lock")), &lock); err != nil {
 		t.Fatal(err)
 	}
-	if len(lock.Tools) != len(inventory.tools) {
-		t.Errorf("%d tools are locked and %d pinned", len(lock.Tools), len(inventory.tools))
+	if len(lock.Tools) != len(pinned) {
+		t.Errorf("%d tools are locked and %d pinned", len(lock.Tools), len(pinned))
 	}
 	for _, tool := range lock.Tools {
 		if inventory.tools[tool.Tool+"@"+tool.Version] == nil {
@@ -69,10 +69,9 @@ func TestEnclaveImageTemplateTools(t *testing.T) {
 	}
 	missing := []string{
 		"Atheris@3.1.0", "Cosmic Ray@8.9.0", "Gradle@9.9.3", "Gremlins@0.8.0", "Hypothesis@6.170.35", "Jazzer.js@4.0.0", "Kotest@6.2.7",
-		"PIT@1.30.2", "PropertyBased@2.1.0", "StrykerJS@10.1.1", "Swift@6.4.3", "SwiftFormat@0.64.8", "SwiftLint@0.65.1",
-		"cargo-fuzz@0.13.2", "cargo-mutants@27.1.0", "cargo-semver-checks@0.52.0", "depguard@2.15.0", "deptry@0.25.1", "detekt@1.23.8",
-		"go fix@1.27.5", "go fuzz@1.27.5", "go mod tidy@1.27.5", "golangci-lint@2.15.0", "ktfmt@0.65.1", "nolintlint@2.15.0",
-		"proptest@1.12.0", "pytest@9.2.0", "rapid@1.3.0", "unparam@2.15.0",
+		"PIT@1.30.2", "PropertyBased@2.1.0", "StrykerJS@10.1.1", "Swift@6.4.3", "SwiftFormat@0.64.8", "SwiftLint@0.65.1", "cargo-fuzz@0.13.2",
+		"cargo-mutants@27.1.0", "cargo-semver-checks@0.52.0", "depguard@2.15.0", "deptry@0.25.1", "detekt@1.23.8", "golangci-lint@2.15.0",
+		"ktfmt@0.65.1", "nolintlint@2.15.0", "proptest@1.12.0", "pytest@9.2.0", "rapid@1.3.0", "unparam@2.15.0",
 	}
 	slices.Sort(missing)
 	if found := inventory.missing(readTemplateRelease(templateRelease)); !slices.Equal(found, missing) {
@@ -123,6 +122,7 @@ var templateImageRepositories = map[string][2]map[string]string{
 		"go.mod":       "module example.test/app\n\ngo 1.27\n",
 		"main.go":      "package main\n\nimport \"fmt\"\n\nfunc add(a, b int) int { return a + b }\n\nfunc main() { fmt.Println(add(1, 2)) }\n",
 		"main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif add(1, 2) != 3 {\n\t\tt.Fatal(\"sum\")\n\t}\n}\n",
+		"fuzz_test.go": "package main\n\nimport \"testing\"\n\nfunc FuzzAdd(f *testing.F) {\n\tf.Add(1)\n\tf.Fuzz(func(t *testing.T, n int) {\n\t\tif add(n, 0) != n {\n\t\t\tt.Fatal(\"sum\")\n\t\t}\n\t})\n}\n",
 	}, {
 		"unused.go":    "package main\n\nfunc unused()  int { return 1 }\n",
 		"more_test.go": "package main\n\nimport \"testing\"\n\nfunc TestFails(t *testing.T) { t.Fatal(\"fails\") }\n",
@@ -164,8 +164,15 @@ var templateImageRepositories = map[string][2]map[string]string{
 	}},
 }
 
-// What only that tool's check can read: its library comes with it.
+// What only that tool's check can read or finds: a library that comes with it, a rewrite, a sum of no module, an input.
 var templateImageToolFaults = map[string]map[string]string{
+	"go fix": {"old.go": "package main\n\nfunc keep(value interface{}) interface{} { return value }\n"},
+	"go mod tidy": {
+		"go.sum": "example.test/gone v1.0.0 h1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n",
+	},
+	"go fuzz": {
+		"fuzz_test.go": "package main\n\nimport \"testing\"\n\nfunc FuzzAdd(f *testing.F) {\n\tf.Add(1)\n\tf.Fuzz(func(t *testing.T, n int) {\n\t\tif n != 1 {\n\t\t\tt.Fatal(\"found\")\n\t\t}\n\t})\n}\n",
+	},
 	"fast-check": {
 		"test/property.test.js": "import { check, integer, property } from \"fast-check\";\nimport { expect, test } from \"vitest\";\n\ntest(\"small\", () => {\n  expect(check(property(integer(), (n) => n < 100)).failed).toBe(false);\n});\n",
 	},
@@ -223,9 +230,20 @@ func TestEnclaveImageRunsTemplateChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer drop()
+		if check.Reader == templateFuzzReader {
+			// as a scheduled run fills its places in
+			check = templateStep(check, templateTarget{pkg: ".", name: "FuzzAdd"}, 5, "")
+		}
 		output, exit, err := guest.check(ctx, check.Command, environment, folders, stack[len(stack)-1].Report, settings.TemplateOutputMaxByteCount)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if check.Reader == templateFuzzReader {
+			report, err := templateReadFuzz(output)
+			if err != nil {
+				t.Fatalf("%v: exit %d, %.600s", err, exit, output)
+			}
+			return report.hits
 		}
 		findings, err := templateReadCheck(check.Reader, output, exit)
 		if err != nil {

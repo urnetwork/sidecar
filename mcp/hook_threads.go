@@ -48,6 +48,24 @@ func (self *McpServer) floorAtHook(ctx context.Context, hello *sidecar.DaemonHel
 	return floor, nil
 }
 
+// What a session starts with whatever its threads are: the text on ur (sidecar.SkillStandingText), before threads, which is
+// nil for none. It is the release's own and taints nothing.
+func (self *McpServer) withStandingText(event *HookEvent, threads *HookTaskReply) *HookTaskReply {
+	settings := self.settings.Skill
+	if settings == nil {
+		settings = sidecar.DefaultSkillSettings()
+	}
+	if !settings.StandingText {
+		return threads
+	}
+	text := sidecar.SkillStandingText()
+	if threads == nil {
+		return &HookTaskReply{Version: 1, Session: event.SessionId, Kind: "context", Text: text}
+	}
+	threads.Text = text + "\n\n" + threads.Text
+	return threads
+}
+
 // The context of the session event starts, nil for none. The folder is the one the capture recorded, never the
 // caller's word. The floor is read for caller, the harness process hello's hook runs under, before the threads are and
 // again before they leave. The session's runs are tainted, and private where a connection of the person's was read,

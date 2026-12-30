@@ -1,0 +1,13 @@
+ur mail place: which of your devices keeps the mail
+
+On a network with Community storage one device receives the mail and holds it.
+This says whether that is this one, or which other device it is, whether it is
+online, and what to do where this device can't read it yet.
+
+Examples:
+  ur mail place
+      one line that says where the mail is
+
+See also:
+  ur mail status
+  ur pair

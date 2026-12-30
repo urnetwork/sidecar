@@ -14,7 +14,9 @@
 //	          and so comes after this one closed
 //	done      a finished migration still opens it: a moved repo's objects are freed by jobs of the store that held
 //	          them, which take longer than the move and go on at the next open (§11.12's shred phases). The app host's
-//	          jobs run while it is open, since they are what frees the space the person moved
+//	          jobs run while it is open, since they are what frees the space the person moved. A move to the hosted
+//	          store that has freed it all removes the store itself (storage_upgrade_clean.go): from its record of that
+//	          on it closes, and never opens again
 //	left      so does the network store this device held until another took it, once that one let this device go
 //	          (storage_leave.go): the move is the other device's, so no migration here names it
 //	never     where this device holds the store in use at that directory, in a measured guest, whose volume holds one
@@ -66,7 +68,7 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 		return StorageStoreRef{}, false, err
 	}
 	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
-		return !ofIsland(migration) || storageImportGone(migration, record)
+		return !ofIsland(migration) || storageImportGone(migration, record) || migration.leavesStore()
 	})
 	for _, migration := range migrations {
 		if migration.State != SidecarMigrationDone {
@@ -176,8 +178,8 @@ func (self *storageComponent) sourceBlockedWithLock(directoryGenesis []byte) boo
 	return self.service != nil && bytes.Equal(self.directoryGenesis, directoryGenesis) || 0 < self.source.currentOpening
 }
 
-// Opens store/<network_id>/, or a restored store this device moved on from at its own directory, for this device's own
-// calls alone, with the person's cap.
+// Opens the store at this device's place, or a restored store this device moved on from at its own directory, for this
+// device's own calls alone, with the person's cap.
 func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRef) (*StorageService, error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
@@ -192,9 +194,16 @@ func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRe
 			return nil, errStorageNoDisk
 		}
 	}
+	directoryGenesis, placeId := record.storeDirectoryGenesis(ref.GenesisSha256), Id{}
+	if len(directoryGenesis) == 0 {
+		// a store with no directory of its own is where this device had it: one that started over beside a storage it can't
+		// join has a place of its own (storage_place.go), and the old device's storage is at the other
+		placeId = self.storePlaceId(networkId)
+	}
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:      networkId,
-		GenesisSha256:  record.storeDirectoryGenesis(ref.GenesisSha256),
+		PlaceId:        placeId,
+		GenesisSha256:  directoryGenesis,
 		Fs:             self.fs,
 		StateDirectory: stateDirectory,
 		Engines:        self.engines,
@@ -226,6 +235,15 @@ func (self *storageComponent) closeSourceInLock() {
 	if service != nil {
 		self.closeSourceService(service)
 	}
+}
+
+// Whether the store in directory stands open as a source, once any opening or closing under way has ended.
+func (self *storageComponent) sourceStandsAt(directory string) bool {
+	self.source.openLock.Lock()
+	defer self.source.openLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.source.service != nil && self.source.service.directory == directory
 }
 
 // Closes service, whose last pushes committed or failed by then.
@@ -289,6 +307,16 @@ func (self *storageComponent) heldSource(sidecar *Sidecar, source StorageStoreRe
 		return nil
 	}
 	return self.Service()
+}
+
+// The service open as a source in the directory of this name, nil for none.
+func (self *storageComponent) openSourceAt(directory string) StorageHeld {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.source.service == nil || self.source.service.Directory() != directory {
+		return nil
+	}
+	return self.source.service
 }
 
 // The service open as ref's source, nil where ref names another store or none is open. An imported store is one from

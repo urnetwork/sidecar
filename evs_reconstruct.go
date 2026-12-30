@@ -496,7 +496,7 @@ func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, mi
 // ReadStaleRetryCount times, past which it is ErrEvsReadStale.
 func (self *EvsRepo) readVersionRound(ctx context.Context, result *evsReadResult, request *protocol.EvsReadRequest, verified *EvsVerifiedPath) (*evsReadReply, *evsReadObjects, error) {
 	for staleCount := 0; ; staleCount += 1 {
-		reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, result.objects.blobBudget())
+		reply, objects, err := self.postContentRound(ctx, request, result.objects.blobBudget())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -521,6 +521,25 @@ func (self *EvsRepo) readVersionRound(ctx context.Context, result *evsReadResult
 		}
 		request.Paths[0].TokenPaths = again.epochPaths
 	}
+}
+
+// One request of a version's content, at the head it was verified on, which request names as its pin. Where the reply has all of
+// it, a head no older than that one asks for no import (evs_imported.go's ask row), though another read raised the pin
+// meanwhile. Where something is missing the version may be of a history lost, so the pin held by now is what counts.
+func (self *EvsRepo) postContentRound(ctx context.Context, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+	reply, objects, err := self.client.fetchReadWithin(ctx, self.repoId, request, budget)
+	if err != nil {
+		return nil, nil, err
+	}
+	var known *evsReadKnown
+	if len(objects.missing) == 0 {
+		known = &evsReadKnown{pinVersion: request.GetPinVersion()}
+	}
+	if err := self.client.settleImportServed(ctx, self.repoId, request, reply, known); err != nil {
+		objects.close()
+		return nil, nil, err
+	}
+	return reply, objects, nil
 }
 
 // §11.9's request row: one read names at most 64 ranges, of at most 32 MiB in all.
@@ -570,7 +589,9 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 	}
 	if 0 < result.maxByteCount && uint64(result.maxByteCount) < fields.GetSize() {
 		// past the read's bound by its sealed size: no record of its chain fetched or read (EvsReadArgs.MaxByteCount)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)
+		info := evsFileInfoOf(result.refId, result.head, verified)
+		info.Mode, info.Size = fields.GetMode(), fields.GetSize()
+		return nil, nil, EvsGitOid{}, &EvsReadTooLargeError{Info: info, text: fmt.Sprintf("%v: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)}
 	}
 	if sharing := self.client.sharing; sharing != nil && result.shares && onRecord == nil {
 		content, oid, shared, err := sharing.content(ctx, self, result, verified, fields, fileId)

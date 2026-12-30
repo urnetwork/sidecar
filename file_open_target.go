@@ -54,7 +54,7 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 	if err != nil || match([]byte(name)) {
 		return nil, errHarnessDesignNotAllowed
 	}
-	if !strings.HasPrefix(name, "ur://") {
+	if !strings.HasPrefix(name, gitRemoteScheme) {
 		// a session's own names are relative to its workspace, and a folder's file has the same name in each session
 		if agentId != "" && !fileNameRooted(name) {
 			return self.fileWorkspace(agentId, settings)
@@ -93,6 +93,26 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 		return target, nil
 	}
 	return nil, errHarnessDesignNotAllowed
+}
+
+// The address of a file that is named by its path under /evs, as a message or a person writes it (evs_repo_named.go). Any
+// other name stays, and so does one that is no repo's.
+func (self *Sidecar) fileAddress(ctx context.Context, name string) string {
+	if strings.HasPrefix(name, gitRemoteScheme) || !isEvsPlaceText(name) {
+		return name
+	}
+	place, err := harnessPlacesOf(ctx, &harnessSidecarNetwork{sidecar: self}, self.clock.Now()).Place("", name)
+	if err != nil || place.RepoId == (Id{}) {
+		return name
+	}
+	address := EvsRepoIdUrl(self.Identity(), place.RepoId)
+	if place.Ref != "" {
+		address += "@" + place.Ref
+	}
+	if place.Path != "" {
+		address += "/" + place.Path
+	}
+	return address
 }
 
 // The ref the store reads and writes: nil for an address without one, which is the main ref. An empty name is no ref.

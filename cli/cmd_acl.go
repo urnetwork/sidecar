@@ -153,6 +153,7 @@ func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.D
 	}
 	if err := running.AddAclSaveEffects(plan); err != nil {
 		// the document can still be saved: the person is told that this part is missing
+		self.log.Warningf("[ur]whom a policy lets in and shuts out couldn't be worked out: %s", err)
 		plan.Effects, plan.EffectCount, plan.Warnings = nil, -1, nil
 	}
 	return plan, nil

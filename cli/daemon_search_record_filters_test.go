@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -208,6 +209,33 @@ func (self *signedVaultSearchFixture) interruptedBySync(result *sidecar.SearchTo
 	})
 }
 
+// Whether result covers the vault's stream in state.
+func (self *signedVaultSearchFixture) covers(result *sidecar.SearchToolResult, state string) bool {
+	return slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
+		return row.RepoId == self.vault.String() && row.RefId == self.stream.String() && row.State == state
+	})
+}
+
+// Waits until a search under flags finds the stream's index, whose files the device pushes by itself at a run's first
+// entry (record_index.go; §11.14's companion row). A search before that scans the stream as unbuilt and answers
+// partial, one after it scans it as searched, so a test of several searches waits for the one that lasts.
+func (self *signedVaultSearchFixture) awaitIndex(t *testing.T, flags ...string) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(self.world.ctx, urTestTimeout)
+	defer cancel()
+	for {
+		result, exit, stderr := self.search(t, flags...)
+		if self.covers(result, "searched") {
+			return
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-waitCtx.Done():
+			t.Fatalf("no index of the vault's stream reached the search: %v; the last try: exit=%d, stderr=%q, result=%+v", waitCtx.Err(), exit, stderr, result)
+		}
+	}
+}
+
 // The named vault's signed-reader scan filters entries by kind and writer, and derived run cards by agent.
 func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 	fixture := newSignedVaultSearchFixture(t)
@@ -217,6 +245,7 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 	}
 	writerFlag := "--sidecar=" + fixture.writer.String()
 	scopeFlags := []string{"--scope=repo", "--repo=" + fixture.vault.String(), "--ref=" + string(sidecar.RecordStreamRefName(fixture.writer))}
+	fixture.awaitIndex(t, scopeFlags...)
 	keys := make(map[string]string)
 	for _, test := range []struct {
 		name  string
@@ -232,27 +261,16 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 		{name: "intersection", flags: []string{"--kind=run", "--agent=reviewer", writerFlag}, want: []int{3}},
 	} {
 		result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
-		// the stream scanned, its one repo searched and none left out, so a filter that keeps no hit is told apart from a
-		// scan that never ran
-		// The writer pushes its index files beside its stream some time after the entries: until then the scan says that
-		// the stream has no index, and from then on that it is searched. What is found is the same
-		state, wantExit := "", urExitOk
-		for _, row := range result.Coverage {
-			if row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() {
-				state = row.State
-			}
-		}
-		switch {
-		case state == sidecar.SearchExcludedUnbuilt:
-			wantExit = urSearchExitPartial
-		case len(test.want) == 0:
+		wantExit := urExitOk
+		if len(test.want) == 0 {
 			wantExit = urSearchExitNone
 		}
-		if exit != wantExit || state != sidecar.SearchExcludedUnbuilt && state != "searched" ||
-			!result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
-			result.Counts.Repos != 1 || result.Counts.Excluded != 0 {
-			t.Fatalf("%s: expected a completed scan of the stream with %d hits: exit=%d, state=%q, stderr=%q, result=%+v",
-				test.name, len(test.want), exit, state, stderr, result)
+		// the stream scanned, its one repo searched and none left out, so a filter that keeps no hit is told apart from a
+		// scan that never ran
+		if exit != wantExit || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
+			result.Counts.Repos != 1 || result.Counts.Excluded != 0 || !fixture.covers(result, "searched") {
+			t.Fatalf("%s: expected a completed scan of the stream with %d hits and exit %d: exit=%d, stderr=%q, result=%+v",
+				test.name, len(test.want), wantExit, exit, stderr, result)
 		}
 		hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
 		for _, hit := range result.Hits {

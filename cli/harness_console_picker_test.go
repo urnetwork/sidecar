@@ -3,6 +3,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,7 +152,7 @@ func TestUrHarnessSaysWhyThereIsNoModel(t *testing.T) {
 			}
 			continue
 		}
-		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork offers no models") || !strings.Contains(err.Error(), "ur plan connect") {
+		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork offers no models of its own right now.") || !strings.Contains(err.Error(), "ur plan connect") {
 			t.Errorf("no model says %v", err)
 		}
 	}
@@ -173,6 +174,40 @@ func TestUrHarnessConsolePickerRecommendation(t *testing.T) {
 	}
 	if view.Rows[1].Group != "In verified hardware" || !strings.Contains(input.pickerLayout(urHarnessConsoleSize{columns: 128, rows: 12}).screen(), "Most work for your money and time") {
 		t.Fatal("missing recommendation or modified source")
+	}
+}
+
+// The console lists the rows ur models does, by their privacy tier, each with its tier once and none of a tier that is off.
+// The source view keeps its own order and groups for the listing's other readers.
+func TestUrHarnessConsolePickerTiers(t *testing.T) {
+	row := func(id string, group string, tier sidecar.ModelTier, refusedBy sidecar.ComputeModelRule) *sidecar.InferPickerRow {
+		return &sidecar.InferPickerRow{Id: id, Name: id, Group: group, Tier: tier, Price: "a price", Privacy: "a holder",
+			Worker: &sidecar.InferModelsEntry{Name: id, Signed: true, Tier: tier, RefusedBy: refusedBy}}
+	}
+	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Recommendations: []string{"plan"}, Rows: []*sidecar.InferPickerRow{
+		row("plan", "Your plans", sidecar.ModelTierNotPrivate, ""),
+		row("device", "On this device", sidecar.ModelTierEnterprise, ""),
+		row("off", "In verified hardware", sidecar.ModelTierLight, sidecar.ComputeModelRuleTier),
+		row("tee", "In verified hardware", sidecar.ModelTierLight, ""),
+	}}
+	pill := urHarnessConsoleChoiceId{subject: "run", choice: "Model"}
+	input := &urHarnessConsoleInputView{activePill: pill, pills: []urHarnessConsoleChoice{{id: pill}}, focus: urHarnessFocusTakeover}
+	input.installPicker(view, true)
+	want := []string{
+		"› Recommended · plan · Not private · a price · a holder",
+		"  Enterprise privacy · device · a price · a holder",
+		"  Privacy light · tee · a price · a holder",
+		"  Not private · plan · a price · a holder",
+		"  Show all · true",
+	}
+	if shown := input.pickerLayout(urHarnessConsoleSize{columns: 128, rows: 12}).rows[2 : 2+len(want)]; !slices.Equal(shown, want) {
+		t.Fatalf("the console lists\n%s\nwant\n%s", strings.Join(shown, "\n"), strings.Join(want, "\n"))
+	}
+	if rows := input.activeTakeoverRows(); len(rows) != len(want) || rows[1].id.choice != "device" || rows[2].id.choice != "tee" || rows[3].id.choice != "plan" {
+		t.Fatalf("the highlight walks %+v", rows)
+	}
+	if view.Rows[0].Group != "Your plans" || view.Rows[1].Group != "On this device" {
+		t.Fatal("the source view was changed")
 	}
 }
 

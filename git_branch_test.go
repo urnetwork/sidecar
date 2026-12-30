@@ -48,6 +48,10 @@ func TestCheckoutRestoreSwitch(t *testing.T) {
 	if refused.ExitCode != 1 || !strings.Contains(refused.Stderr, "Your local changes to the following files would be overwritten by checkout:\n\ta.txt\n") {
 		t.Fatalf("a switch over a local change: %d %q", refused.ExitCode, refused.Stderr)
 	}
+	// one of the two alone, and nothing is changed by both
+	if both := porcelain.try("restore", "--staged", "--worktree", "a.txt"); both.ExitCode != 129 || !strings.Contains(both.Stderr, "--staged") || porcelain.read("a.txt") != "a local change\n" {
+		t.Fatalf("a restore of the index and the file: %d %q, a %q", both.ExitCode, both.Stderr, porcelain.read("a.txt"))
+	}
 	// restore gives the index's file back; a change to a path held alike is carried
 	porcelain.run("restore", "a.txt")
 	if porcelain.read("a.txt") != "a, second on main\n" {

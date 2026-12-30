@@ -239,6 +239,8 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.stderr = stderr
 	cli.stdinIsTerminal = func() bool { return false }
 	cli.stdoutIsTerminal = func() bool { return false }
+	cli.stderrIsTerminal = func() bool { return false }
+	cli.typedHere = func(words ...string) (typed bool, foreground bool) { return false, false }
 	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
 	cli.socketPath = func(instance string) (string, error) { return socketPath, nil }
 	// startTestUrDaemon's, never this person's
@@ -326,7 +328,7 @@ func echoMcpMode(daemon *sidecar.Daemon) {
 	})
 }
 
-// Bare ur on fully terminal streams prints help while the console entry is unavailable.
+// Bare ur on fully terminal streams prints help (CO-257), and asks no daemon.
 func TestBareUrHelpsOnPty(t *testing.T) {
 	cli, stdout, _ := newTestUrCli(filepath.Join(shortTestDirectory(t), "none"))
 	cli.stdinIsTerminal = func() bool { return true }
@@ -349,9 +351,9 @@ func TestBareUrHelpsOnPty(t *testing.T) {
 	}
 }
 
-// Bare ur on a pipe speaks MCP: a hello of mode mcp, then stdio relayed both ways, stdout holding only the
+// ur mcp on a pipe speaks MCP (CO-257): a hello of mode mcp, then stdio relayed both ways, stdout holding only the
 // daemon's bytes.
-func TestBareUrSpeaksMcpOnPipe(t *testing.T) {
+func TestUrMcpSpeaksMcpOnPipe(t *testing.T) {
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), echoMcpMode)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	stdout := newSyncBuffer()
@@ -366,7 +368,7 @@ func TestBareUrSpeaksMcpOnPipe(t *testing.T) {
 	cli.stdin = pipeReader
 	finished := make(chan int, 1)
 	go func() {
-		finished <- cli.main(context.Background(), []string{"ur"})
+		finished <- cli.main(context.Background(), []string{"ur", "mcp"})
 	}()
 	io.WriteString(pipeWriter, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")
 	stdout.awaitContains(t, "echo: ")
@@ -1056,6 +1058,7 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 	removed := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true}
 	refused := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 3 << 20, Removed: true, RemovedByServers: true, Others: shared.Others}
 	unread := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}
+	moving := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}
 	hosted := newTestUrHosted(t)
 	for _, c := range []struct {
 		name    string
@@ -1089,8 +1092,8 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 		{name: "unreadable, no terminal", storage: unread, failed: true, says: []string{"--keep-unreadable-storage"}},
 		{name: "unreadable, the other flag", storage: unread, args: []string{"--delete-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--keep-unreadable-storage"}},
 		{name: "unreadable, the flag", storage: unread, args: []string{"--json", "--keep-unreadable-storage"}, out: true, kept: true, says: []string{`"logged_out":true`}},
-		{name: "being moved", storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}, args: []string{"--json"},
-			failed: true, says: []string{`"moving":true`, "ur storage migrate"}},
+		{name: "being moved", storage: moving, args: []string{"--json"}, failed: true, says: []string{`"moving":true`, "ur storage migrate"}},
+		{name: "being moved, a no", storage: moving, lines: []string{"n"}, says: []string{"Your storage is being moved", "once that's finished", "nothing changed"}},
 	} {
 		target := &testUrDaemonTarget{storage: c.storage}
 		daemon := startTestControlDaemon(t, target, nil)

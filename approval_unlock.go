@@ -261,6 +261,12 @@ func spendUnlockAlone(decisions []*StoredApprovalDecision, rule SpendRule) *Spen
 	return nil
 }
 
+// Whether one unlock of memberId's is all that rule asks for action, which the computer offers it on and a request's
+// approvals count it by: it spends alone or not at all, so one that needs another approval beside it is worth nothing.
+func approvalUnlockWhole(state SpendState, action *StoredCanonicalAction, rule SpendRule, memberId Id) bool {
+	return approvalSetWhole(rule, []Id{memberId}) && spendUnlockEvidence(state, action, rule)
+}
+
 // Whether the document's list that governs an action takes an unlock: that of the requests rule ruleId names, else the
 // document's evidenceDefault. A policy that names no list does; one this device has not compiled, and a rule it does
 // not hold, do not.
@@ -281,10 +287,10 @@ func (self *ConfigApprovalStates) EvidenceAdmitsUnlock(action *StoredCanonicalAc
 	if action == nil || action.Action == nil {
 		return false
 	}
-	if self.local == nil && !self.acl.Rows().GetHasDocument() {
+	if self.unlocks == nil && !self.acl.Rows().GetHasDocument() {
 		return true
 	}
-	return self.local.EvidenceAdmitsUnlock(action.Action.GetRuleId())
+	return self.unlocks.EvidenceAdmitsUnlock(action.Action.GetRuleId())
 }
 
 var _ SpendUnlockState = (*ConfigApprovalStates)(nil)

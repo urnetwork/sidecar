@@ -26,15 +26,18 @@ func (self *Sidecar) UseEnclaveSshDialForTest(t testing.TB, dial SshDeviceDial) 
 
 // Gives a computer that runs ur daemon an app's member replica, over the daemon's own follower and files, until end is called
 // or the test ends. What an app that runs its own core is refused is then refused for what the other side allows, and not
-// for want of a replica.
+// for want of a replica. A core that has a replica keeps its own.
 func (self *Sidecar) UseMemberReplicaForTest(t testing.TB) (end func()) {
 	t.Helper()
 	if !testing.Testing() {
 		panic("a test's own replica stands only in a test binary")
 	}
 	identity, follower, evs := self.Identity(), self.ConfigFollower(), self.EvsClient()
-	if identity == nil || follower == nil || self.MemberReplica() != nil {
-		t.Fatal("this is no computer that follows its network without an app's replica")
+	if identity == nil || follower == nil {
+		t.Fatal("a device that follows no network stands for no app")
+	}
+	if self.MemberReplica() != nil {
+		return func() {}
 	}
 	ctx, cancel := context.WithCancel(self.ctx)
 	replica := &MemberReplica{running: self, identity: *identity, ctx: ctx, hostCtx: ctx, cancel: cancel, evs: evs, follower: follower}

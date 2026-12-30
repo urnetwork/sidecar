@@ -712,6 +712,9 @@ func (self *storageSecondRun) copyRepo(ctx context.Context, repo *SidecarMigrati
 			}
 		case SidecarMigrationStepPlaced:
 			next, err = SidecarMigrationStepCopied, self.moveOf(repo).copyRounds(ctx, repo)
+			if errors.Is(err, errEvsReplayOrderPassed) {
+				return self.copyAnew(repo, "refs", err)
+			}
 		default:
 			return nil
 		}

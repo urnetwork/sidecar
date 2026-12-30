@@ -39,6 +39,11 @@ func harnessFormerNameFindings(site string, text string) []string {
 // The findings in a file's string literals, and how many literals it has. A path of an import and the tag of a member
 // are no text.
 func harnessTextFindings(path string, fileSet *token.FileSet, syntax *ast.File) ([]string, int) {
+	return literalTextFindings(path, fileSet, syntax, harnessFormerNameFindings)
+}
+
+// What find says of a file's string literals, and how many literals it has.
+func literalTextFindings(path string, fileSet *token.FileSet, syntax *ast.File, find func(site string, text string) []string) ([]string, int) {
 	findings, count := []string{}, 0
 	tags := map[*ast.BasicLit]bool{}
 	ast.Inspect(syntax, func(node ast.Node) bool {
@@ -53,7 +58,7 @@ func harnessTextFindings(path string, fileSet *token.FileSet, syntax *ast.File) 
 			}
 			if text, err := strconv.Unquote(node.Value); err == nil {
 				count++
-				findings = append(findings, harnessFormerNameFindings(fmt.Sprintf("%s:%d", path, fileSet.Position(node.Pos()).Line), text)...)
+				findings = append(findings, find(fmt.Sprintf("%s:%d", path, fileSet.Position(node.Pos()).Line), text)...)
 			}
 		}
 		return true

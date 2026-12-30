@@ -377,6 +377,8 @@ type EvsPlanArgs struct {
 	Flags uint32
 	// Every planning round's head must equal this when writing a device-seal update.
 	secretHead *evsSecretWriteHead
+	// EvsWritePathsArgs.withoutIndex.
+	withoutIndex bool
 
 	// the write's one blob budget (EvsWritePathsArgs), which the plan's reads of its paths and its diffs share; nil for
 	// one of the plan's own
@@ -934,7 +936,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 		return nil, newEvsPlannedConflict(paths, tokenPaths)
 	}
 	ordered := slices.Clone(args.Writes)
-	if hook := self.client.writePlanHook(); hook != nil {
+	if hook := self.client.writePlanHook(); hook != nil && !args.withoutIndex {
 		// M10's index writer sees the content planned and adds its own writes to the same push (§11.20, §11.14)
 		plan.writes = writes
 		plan.Paths = nil
@@ -1544,11 +1546,33 @@ func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned 
 	return nil
 }
 
-// The keys a previous version's chain is under, in a slot-keyed repo: each record's slot by its locator, and the
-// chain's one slot key, opened, when every record is under it.
+// The keys a previous version's chain is under, in a slot-keyed repo: each record's slot by its locator; the chain's one
+// slot key, opened, when every record is under it; and the one its kind-5 records are under, which is no versioned
+// version's while the chain cites kind-1 ones beside them (evs_plan_versionless.go).
 type evsChainKeys struct {
-	slots map[*protocol.EvsLocator]Id
-	chain *evsChainKey
+	slots       map[*protocol.EvsLocator]Id
+	chain       *evsChainKey
+	versionless *evsChainKey
+}
+
+// The one slot key the records it saw are under: header names it, none while it saw no record, and mixed says that two
+// differ or that one record's key is its container's.
+type evsOneSlotKey struct {
+	header *EvsRecordHeader
+	mixed  bool
+}
+
+// One record more.
+func (self *evsOneSlotKey) see(header *EvsRecordHeader) {
+	switch {
+	case header.KeyRefKind != protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT:
+		self.mixed = true
+	case self.header == nil:
+		copied := *header
+		self.header = &copied
+	case self.header.SlotId != header.SlotId || self.header.KeyIndex != header.KeyIndex || self.header.Generation != header.Generation:
+		self.mixed = true
+	}
 }
 
 // The slot locator's record names, false for none.
@@ -1572,21 +1596,14 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 	state := &EvsChainState{RecordCount: len(verified.Entry.GetChain())}
 	pushGeneration := verified.Statement.Push.GetGeneration()
 	keys := &evsChainKeys{slots: map[*protocol.EvsLocator]Id{}}
-	// the slot key every record so far is under, false once two differ or one is the container's
-	var oneKey *EvsRecordHeader
-	oneSlot := true
+	allRecords, versionlessRecords := &evsOneSlotKey{}, &evsOneSlotKey{}
 	onRecord := func(header *EvsRecordHeader, locator *protocol.EvsLocator) {
 		if header.KeyRefKind == protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT {
 			keys.slots[locator] = header.SlotId
 		}
-		switch {
-		case header.KeyRefKind != protocol.EvsKeyRefKind_EVS_KEY_REF_SLOT:
-			oneSlot = false
-		case oneKey == nil:
-			copied := *header
-			oneKey = &copied
-		case oneKey.SlotId != header.SlotId || oneKey.KeyIndex != header.KeyIndex || oneKey.Generation != header.Generation:
-			oneSlot = false
+		allRecords.see(header)
+		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT {
+			versionlessRecords.see(header)
 		}
 		if state.KeyGeneration == 0 || header.Generation < state.KeyGeneration {
 			state.KeyGeneration = header.Generation
@@ -1612,13 +1629,20 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		return nil, nil, nil, nil, err
 	}
 	state.Size = uint64(content.Size())
-	if oneSlot && oneKey != nil {
-		objectKey, err := self.slotKey(ctx, result, oneKey)
+	for _, one := range []struct {
+		records *evsOneSlotKey
+		key     **evsChainKey
+	}{{records: allRecords, key: &keys.chain}, {records: versionlessRecords, key: &keys.versionless}} {
+		header := one.records.header
+		if header == nil || one.records.mixed {
+			continue
+		}
+		objectKey, err := self.slotKey(ctx, result, header)
 		if err != nil {
 			content.Close()
 			return nil, nil, nil, nil, err
 		}
-		keys.chain = &evsChainKey{slotId: oneKey.SlotId, keyIndex: oneKey.KeyIndex, generation: oneKey.Generation, objectKey: objectKey}
+		*one.key = &evsChainKey{slotId: header.SlotId, keyIndex: header.KeyIndex, generation: header.Generation, objectKey: objectKey}
 	}
 	return content, state, keys, fields, nil
 }
@@ -1947,7 +1971,9 @@ type EvsGitTreeEntries interface {
 //	reuse      a cited entry (EvsGitPathChange.ReuseRefId) is read on its ref after the ref's own reads: a base's
 //	           entry holding the blob that stood takes the write's diff, a source's holding the new blob is cited
 //	           whole where the checkpoint rules let it stand, each with a reuse item {ref, entry version, its token
-//	           path there}; one holding another blob, or none, plans a checkpoint
+//	           path there}; one holding another blob, or none, plans a checkpoint, and so does one that evs served from
+//	           an older epoch's copy: the item names the entry in its ref's current epoch alone, where evs finds none
+//	           until it has copied the path over, and refuses the push 409 SEGMENT_GONE
 //
 //	tainted    a re-creating update's tainted token paths (8.5; 8.2.4's chain row, amendment 16-D), with the head read
 //	           first: each must be in the push's epoch, else ErrEvsGitTaintedPath, as every reader fails closed on
@@ -2637,7 +2663,7 @@ func (self *EvsRepo) planGitReuse(ctx context.Context, plan *EvsWritePlan, refId
 	if change.ReuseWhole {
 		expected = change.Oid
 	}
-	if verified.Entry != nil && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+	if verified.Entry != nil && verified.EntryEpoch == 0 && verified.Lacking == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		fields, err := self.openStandingFields(ctx, result, verified)
 		if err != nil {
 			return err

@@ -1,0 +1,12 @@
+ur jj undo: take back the last step
+
+Run it again to go back further. What was pushed stays at origin. A step from
+another folder is refused, and ur jj op restore takes it back anyway.
+
+Examples:
+  ur jj undo
+      as it was before the last command
+
+See also:
+  ur jj op log
+  ur jj op restore

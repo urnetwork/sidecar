@@ -43,9 +43,11 @@ type Sidecar struct {
 	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
 	// (record_run_beside.go). The daemon alone writes it.
 	hostedBeside atomic.Pointer[[]*Sidecar]
-	host         SidecarHost
-	settings     *SidecarSettings
-	log          Logger
+	// Repos of the network's came to the hosted store, which the key upkeep waits on.
+	hostedReposCame storageReposCame
+	host            SidecarHost
+	settings        *SidecarSettings
+	log             Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -145,6 +147,8 @@ type Sidecar struct {
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
 	headCheckStatuses sidecarHeadCheckStatuses
+	// What a host that has ur's tunnel shows of it, nothing on a device whose app has it (SetTunnelView in tunnel_view.go).
+	tunnelView atomic.Value
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
@@ -311,6 +315,8 @@ type Sidecar struct {
 	storageCopying      sidecarPart
 	// this device's copy of what starts the enclave that holds the network's storage (enclave_store_reopen_kept.go)
 	enclaveHolding sidecarPart
+	// an agents' enclave's stores on its sponsor's vault (enclave_daemon.go)
+	enclaveSponsor sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar

@@ -573,7 +573,7 @@ func (self *gkmGrantLagWorld) restart(api sidecar.GkmGroupApi) {
 			}
 			return privateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return device.readerKeySha256 },
+		ReaderKeySha256: func(sidecar.Id) []byte { return device.readerKeySha256 },
 		RecoveryKey: func(memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			return self.recoveryKeys[memberId], nil
 		},

@@ -41,6 +41,8 @@ type EnclaveSettings struct {
 	Firewall *EnclaveFirewallSettings
 	// The scratch volume under dm-crypt and dm-integrity (enclave_scratch.go; ENC-M14-11).
 	Scratch *EnclaveScratchSettings
+	// What Go's runtime may hold of the machine's memory (enclave_memory.go; TIER-12).
+	Memory *EnclaveMemorySettings
 	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
 	Egress *EnclaveEgressSettings
 	// The daemon's resolver, which the agents' container resolves through (enclave_resolver.go).
@@ -205,6 +207,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Guest:                       guest,
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
+		Memory:                      DefaultEnclaveMemorySettings(),
 		Egress:                      DefaultEnclaveEgressSettings(),
 		Resolver:                    DefaultEnclaveResolverSettings(),
 		ControlSocketPath:           "/run/ur-enclave-control/ur.sock",

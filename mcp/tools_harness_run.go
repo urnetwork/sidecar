@@ -125,11 +125,11 @@ const (
 // A listed model's grant: the granting member (untrusted display text, fenced), what it shares, the login's kind and
 // when the grant ends.
 type McpHarnessModelGrant struct {
-	GrantId       string `json:"grant_id"`
-	Member        string `json:"member"`
-	Kind          string `json:"kind"`
-	LoginKind     string `json:"login_kind,omitempty"`
-	ExpiresMillis int64  `json:"expires_millis"`
+	GrantId   string `json:"grant_id"`
+	Member    string `json:"member"`
+	Kind      string `json:"kind"`
+	LoginKind string `json:"login_kind,omitempty"`
+	Expires   string `json:"expires"`
 }
 
 // The Team shares a session's agent may be reached by, and who it asks as: its member, and its network's Team, nil for
@@ -250,7 +250,7 @@ var (
 	errMcpHarnessTooDeep = NewMcpError(McpCodeRefused,
 		"the subagent depth limit (Harness.SubagentDepthMax) is reached: a subagent's own subagents nest no deeper", false)
 	errMcpHarnessModelRefused = NewMcpError(McpCodeRefused,
-		"the network can't use this model for this run (a floor, the provider list, your person's allow, a limited_use run, or no grant reaches it): name another, or ask your person", false)
+		"the network can't use this model for this run (a floor, the provider list, your person's allowed models or privacy tiers, a limited_use run, or no grant reaches it): name another, or ask your person", false)
 	errMcpHarnessLimitedModel = NewMcpError(McpCodeRefused,
 		"service_model: this session's run read a connected service whose data only some models may read, and this is none of them. "+
 			"Nothing was started: name a local model, or one your network's policy lists for limited use, your person's own key of a company it lists among them", false)
@@ -553,7 +553,10 @@ func (self *mcpHarnessRuns) of(call *McpCall, result *McpResult, runId string) (
 	held := func() *mcpHarnessRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.runs[runId]
+		if run := self.runs[runId]; run != nil {
+			return run
+		}
+		return self.runs[sidecar.ToolIdTextOf(runId)]
 	}()
 	if held != nil {
 		agent, agentId := mcpSupportAgentName(call), mcpCallAgentId(call)
@@ -563,6 +566,7 @@ func (self *mcpHarnessRuns) of(call *McpCall, result *McpResult, runId string) (
 		}
 		return held, nil
 	}
+	runId = sidecar.ToolIdDigits(runId)
 	if _, err := sidecar.ParseAgentThreadId(runId); err != nil || !mcpAttachedReach(call) {
 		return nil, errMcpHarnessUnknownRun
 	}
@@ -818,7 +822,7 @@ func (self *mcpHarnessRunTools) granted(ctx context.Context, call *McpCall, mode
 		models = append(models, &McpHarnessModel{
 			Model: share.Model, Efforts: slices.Clone(share.Efforts), Harness: share.Harness, Device: share.Device, Label: share.Label,
 			Grant: &McpHarnessModelGrant{GrantId: share.GrantId.String(), Member: share.OwnerName, Kind: share.Kind,
-				LoginKind: share.LoginKind, ExpiresMillis: share.Expires.UnixMilli()},
+				LoginKind: share.LoginKind, Expires: sidecar.ToolTimeText(share.Expires)},
 		})
 	}
 	return mcpHarnessModelsNamed(models, model), nil
@@ -907,7 +911,7 @@ func (self *mcpHarnessRunTools) runConnected(ctx context.Context, call *McpCall,
 		return nil, mcpAttachedError(err)
 	}
 	if started.Run != "" {
-		return &mcpHarnessRunOut{Run: started.Run, On: in.On, Outcome: mcpHarnessRunSent, Tainted: true}, nil
+		return &mcpHarnessRunOut{Run: sidecar.ToolIdTextOf(started.Run), On: in.On, Outcome: mcpHarnessRunSent, Tainted: true}, nil
 	}
 	out := &mcpHarnessRunOut{On: in.On, Outcome: mcpHarnessRunChoose, Matches: mcpAttachedModels(started.Matches)}
 	if err := mcpHarnessFenceModels(ctx, result, out.Matches); err != nil {
@@ -1032,7 +1036,7 @@ func (self *mcpHarnessRunTools) wait(ctx context.Context, call *McpCall, in *mcp
 	if _, connected := run.(*mcpAttachedRun); connected {
 		result.SetSource(mcpHarnessRunConnectedSourceName)
 	}
-	out.Run = in.Run
+	out.Run = sidecar.ToolIdTextOf(in.Run)
 	for i, tool := range out.Tools {
 		out.Tools[i] = mcpHarnessWord(result, tool)
 	}
@@ -1072,7 +1076,7 @@ func mcpHarnessReason(call *McpCall, result *McpResult, reason string) (string, 
 	fenced := result.Fence(reason)
 	data, err := json.Marshal(fenced)
 	if err != nil {
-		return "", errMcpFailed
+		return "", errMcpAnswerFailed
 	}
 	if matcher.Matches(data) || matcher.MatchesDecoded(data) {
 		return mcpHarnessReasonWithheld, nil
@@ -1108,12 +1112,12 @@ func (self *mcpHarnessRunTools) steer(ctx context.Context, call *McpCall, in *mc
 	}
 	outcome, err := run.steer(ctx, call, in.Text, in.Mode == mcpHarnessRunModeFollowUp)
 	if pending, ok := errors.AsType[*sidecar.ApprovalPendingError](err); ok {
-		return &mcpHarnessRunActOut{Run: in.Run, Outcome: mcpHarnessRunApprovalPending, ApprovalId: pending.ApprovalId.String()}, nil
+		return &mcpHarnessRunActOut{Run: sidecar.ToolIdTextOf(in.Run), Outcome: mcpHarnessRunApprovalPending, ApprovalId: pending.ApprovalId.String()}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &mcpHarnessRunActOut{Run: in.Run, Outcome: outcome}, nil
+	return &mcpHarnessRunActOut{Run: sidecar.ToolIdTextOf(in.Run), Outcome: outcome}, nil
 }
 
 // harness_run_stop.
@@ -1126,7 +1130,7 @@ func (self *mcpHarnessRunTools) stop(ctx context.Context, call *McpCall, in *mcp
 	if err != nil {
 		return nil, err
 	}
-	return &mcpHarnessRunActOut{Run: in.Run, Outcome: outcome}, nil
+	return &mcpHarnessRunActOut{Run: sidecar.ToolIdTextOf(in.Run), Outcome: outcome}, nil
 }
 
 // Registers the five tools on catalog, one registration for both harnesses, the runs of sidecar's own kept for their

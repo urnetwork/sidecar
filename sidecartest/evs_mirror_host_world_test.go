@@ -279,19 +279,37 @@ func TestEvsMirrorHostJudgesAMirrorItsPlanLeft(t *testing.T) {
 
 func TestEvsMirrorHostDropsAMirrorItMayNotRead(t *testing.T) {
 	world, _, _ := newMirrorWorld(t)
+	// what the planned mirror's lease has the device do later comes on its own clock, which stands
+	world.deviceClock = NewFakeClock(world.clock.Now())
 	reader := world.device("r", nil)
 	hosted := newMirrorHostWorld(t, world, reader)
+	asksForLease := func(request *http.Request) bool {
+		return request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/subscriptions")
+	}
+	leased := make(chan struct{})
+	var once sync.Once
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == reader && asksForLease(request) {
+			once.Do(func() { close(leased) })
+		}
+		return nil
+	})
 	hosted.host.Start()
 	hosted.awaitRound(0)
 	if hosted.heldCount() == 0 {
 		t.Fatal("nothing mirrored")
 	}
-	// it asks evs for nothing first, which would refuse this device
+	// the lease is asked for beside the first round, after what it reads for that, and now and then twice
+	<-leased
+	// a gone mirror asks evs for nothing first, which refuses this device
 	world.setIntercept(func(device *epochDevice, request *http.Request) error {
-		if device == reader {
+		if device != reader {
+			return nil
+		}
+		if !asksForLease(request) {
 			t.Errorf("a gone mirror asked %s", request.URL.Path)
 		}
-		return nil
+		return errors.New("evs refuses this device")
 	})
 	hosted.leavePlan(sidecar.EvsMirrorGone)
 	hosted.advance(sidecar.DefaultEvsMirrorHostSettings().PlanInterval)

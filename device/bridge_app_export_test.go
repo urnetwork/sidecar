@@ -9,7 +9,7 @@ import (
 	"github.com/urnetwork/connect"
 )
 
-// A synthetic window can never create a client.
+// A synthetic window can never create a client. The settings are an app link's own, as OpenAppLink's callers hand them.
 func AppHostForTest(refused error) (*BridgeAppHost, *connect.MultiClientSettings, error) {
 	host := &BridgeAppHost{Settings: AppLinkBridgeSettings(), refused: refused, generate: func(context.Context, connect.Id) (connect.MultiClientGenerator, error) { panic("unexpected provider") }}
 	settings, err := host.linkSettings()

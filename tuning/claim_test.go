@@ -93,6 +93,10 @@ func TestClaim(t *testing.T) {
 		if task == "sort-1" && number == 1 {
 			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorCapacity, Message: canary, Model: canary, Reason: canary}
 		}
+		if task == "sort-2" && number == 1 {
+			// what a model writes is its own answer, a file's name included
+			outcome.leaves = canary
+		}
 		return outcome
 	})
 	world.models.entry.PlanName, world.models.entry.License, world.models.entry.Remote.Holder = canary, canary, canary
@@ -102,6 +106,9 @@ func TestClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, data := file.Name, file.Data
+	if !bytes.Contains(data, []byte(`"check":"`+string(bench.CheckExtra)+`"`)) {
+		t.Fatal("no run left the file with the canary")
+	}
 	if file.OwnName != "" || name != "tuning-engy-glm-5.2-"+view.LastDay+".json" || !bytes.Contains(data, []byte(bench.Canary)) || !bytes.Contains(data, []byte(ClaimCovers)) || 300<<10 < len(data) {
 		t.Fatalf("%s holds %d bytes", name, len(data))
 	}

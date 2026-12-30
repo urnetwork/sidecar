@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
 // What an assistant outside URnetwork, such as Claude or ChatGPT, may do through one computer of the person's, and the
-// action a person's yes to it is given for (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597). Kind 35 is a device
+// action a person's yes to it is given for (DESIGN-MCP.md §51.30; owner decisions 1593, 1596 and 1597). Kind 35 is a device
 // action of version 5 (QD-1675), as a git repository's use is (approval_git_host.go):
 //
 //	who     the person alone, on an approval-capable device or by their presence, for this one assistant: never the safety
@@ -60,36 +60,7 @@ var assistantAreaWords = map[AssistantArea]string{
 	AssistantAreaNetwork:  "Devices and network",
 }
 
-// The labels, the choices and the sentences of kind 35's card, by which an app says them in the reader's language
-// (approval_lines.go, approval_meaning.go).
-const (
-	ApprovalLineAssistant        = "assistant"
-	ApprovalLineAssistantSite    = "assistant_site"
-	ApprovalLineAssistantCode    = "assistant_code"
-	ApprovalLineAssistantReads   = "assistant_reads"
-	ApprovalLineAssistantChanges = "assistant_changes"
-	ApprovalLineAssistantDays    = "assistant_days"
-	ApprovalLineAssistantAddress = "assistant_address"
-
-	ApprovalWordAssistantFiles     = "assistant_files"
-	ApprovalWordAssistantMail      = "assistant_mail"
-	ApprovalWordAssistantSessions  = "assistant_sessions"
-	ApprovalWordAssistantNetwork   = "assistant_network"
-	ApprovalWordAssistantReadsOnly = "assistant_reads_only"
-	ApprovalWordAssistantChanges   = "assistant_also_changes"
-
-	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
-	ApprovalNoteDoesAssistantChange = "does_assistant_change"
-	// Whoever has the address can ask at the same time, under the same name and site: the code alone tells them apart.
-	ApprovalNoteDoesAssistantCode = "does_assistant_code"
-
-	// Of the request for a cloud computer's address (acl_assistant_publish.go), which that computer files itself: the
-	// approver's own device says them, by the address alone, and so also where it doesn't know who runs the computer.
-	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
-	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
-)
-
-// Each area's choice on the card.
+// Each area's choice on the card (approval_lines.go has the labels and the choices, approval_meaning.go the sentences).
 var assistantAreaWordIds = map[AssistantArea]string{
 	AssistantAreaFiles:    ApprovalWordAssistantFiles,
 	AssistantAreaMail:     ApprovalWordAssistantMail,

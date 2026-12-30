@@ -5,9 +5,10 @@
 //
 //	made     on the device, or read once from a file the person chose. Its record holds the private half sealed to
 //	         the devices alone (git_host_key_record.go), as an owner-bound secret repo of its own
-//	shared   the first device seals it to itself; each other device of the person gets its copy from one that has it,
-//	         by the keeper every sealed value of theirs goes by (oauth_seal_ask.go). No enclave and no other member's
-//	         device gets one, and a page only as git_host_page.go says
+//	shared   the device it is made on seals it to itself and to each other device the person has then; one that joins
+//	         later gets its copy from one that has it, by the keeper every sealed value of theirs goes by
+//	         (oauth_seal_ask.go). No enclave and no other member's device gets one, and a page only as git_host_page.go
+//	         says
 //	used     Signer opens it for one handshake. Until its release the bytes stand in the daemon's secret matcher, so no
 //	         tool result carries them, and are cleared with it. No call answers the private half
 //	replaced everywhere by one write. Removing a key here doesn't end it at a host, which the page says

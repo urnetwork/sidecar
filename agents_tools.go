@@ -168,7 +168,7 @@ var (
 	ErrAgentToolRegisterOther = errors.New("agents: your agent's name is fixed for this session: agent_register answers it")
 	// A tainted run's send that is outward (§7.8's kind 24), which this build does not file yet: nothing was written.
 	ErrAgentSendOutward = errors.New("agents: this send leaves your member's own agents from a run that read untrusted content, " +
-		"an outward action (kind 24) this build does not file yet; ask your person to send it")
+		"an outward action this build does not file yet; ask your person to send it")
 	// A message other people's agents would read holds a match of the redaction patterns their person has not kept, or a
 	// value on that person's redaction list, or the list cannot be asked: nothing was written.
 	ErrAgentMessageSecret = errors.New("agents: this message is for agents of other people, and it holds something your person's " +
@@ -275,6 +275,8 @@ type AgentsToolsArgs struct {
 	// Sidecar.ScanSharedWrite, which a message to another member's agent or into the Team inbox passes as any shared write
 	// does (DESIGN-COMPUTE §37.21's shared row); nil, where no Sidecar stands behind the client, scans none.
 	ScanSharedWrite func(text []byte) ([]RedactMatch, error)
+	// What the network calls its repositories, for the tools' answers; nil leaves the ids that cards and messages have.
+	Places func(ctx context.Context) *EvsPlaces
 }
 
 // The tools over one network's agents client: see the file header.
@@ -293,7 +295,8 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
 	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
-		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite})
+		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite,
+		Places: self.ReadablePlaces})
 }
 
 // This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
@@ -514,7 +517,7 @@ func (self *AgentsTools) Register(ctx context.Context, caller *AgentsToolCaller,
 		return nil, err
 	}
 	result := &AgentRegisterToolResult{Name: string(name), AgentRepo: agentCardIdText(view.Card.AgentRepo), AgentsRepo: agentCardIdText(place.agentsRepoId)}
-	return &AgentsToolAnswer{Text: "You are registered as " + string(name) + ".", Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: "You are registered as " + string(name) + ".", Data: result}), nil
 }
 
 // agent_summary's arguments.
@@ -543,7 +546,7 @@ type agentSummaryRecord struct {
 // agent_summary: the agent's own words as its newest summary, its push sealing the run's taint.
 func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, args *AgentSummaryToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil || strings.TrimSpace(args.Text) == "" {
-		return nil, fmt.Errorf("%w: agent_summary takes its text", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_summary takes its text")
 	}
 	client, err := self.client()
 	if err != nil {
@@ -578,7 +581,7 @@ func agentToolInclude(untrusted string) (bool, error) {
 	case agentToolUntrustedInclude:
 		return true, nil
 	}
-	return false, fmt.Errorf("%w: untrusted is withhold or include", ErrAgentToolArguments)
+	return false, refusalOfMember(ErrAgentToolArguments, "untrusted", ToolTakesUntrusted)
 }
 
 // The caller's taint as a list's or a find's TaintFirst; nil where the caller has none, which refuses include.
@@ -615,7 +618,7 @@ func (self *AgentsTools) List(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
-	return &AgentsToolAnswer{Text: list.ModelText(fence), Data: list, Untrusted: list.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: list.ModelText(fence), Data: list, Untrusted: list.Untrusted}), nil
 }
 
 // agent_find's arguments.
@@ -664,7 +667,7 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
 		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
 	}
-	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}), nil
 }
 
 // One ref a message cites, as a tool takes it.
@@ -724,13 +727,13 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 
 // The text a model reads of a send.
 func (self *AgentSendToolResult) text() string {
-	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
+	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, ToolIdTextOf(self.Thread), self.To)
 	if self.Duplicate {
 		at := ""
 		if self.SentTime != "" {
 			at = " at " + self.SentTime
 		}
-		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, self.Thread)
+		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, ToolIdTextOf(self.Thread))
 	}
 	switch {
 	case self.RecipientStopped:
@@ -742,22 +745,6 @@ func (self *AgentSendToolResult) text() string {
 		text += fmt.Sprintf(" The message waits for %s.", self.Waits)
 	}
 	return text
-}
-
-// A ref list as the client takes it.
-func agentToolRefs(refs []*AgentToolRef) ([]*AgentMessageRef, error) {
-	parsed := []*AgentMessageRef{}
-	for _, ref := range refs {
-		if ref == nil {
-			return nil, fmt.Errorf("%w: a ref", ErrAgentToolArguments)
-		}
-		repoId, err := parseAgentCardId(ref.Repo, "refs.repo", false)
-		if err != nil {
-			return nil, fmt.Errorf("%w: a ref's repo", ErrAgentToolArguments)
-		}
-		parsed = append(parsed, &AgentMessageRef{RepoId: repoId, Path: ref.Path, Version: ref.Version})
-	}
-	return parsed, nil
 }
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
@@ -1049,12 +1036,12 @@ func (self *agentsToolSend) reach(reach *agentsSendReach, tainted bool) {
 // agent_send's arguments resolved (see agent_send).
 func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCaller, args *AgentSendToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
-		return nil, fmt.Errorf("%w: agent_send takes a body", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_send takes a body")
 	}
 	if args.To == "" && args.Thread == "" {
-		return nil, fmt.Errorf("%w: agent_send names to, or a thread to continue", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_send takes to, an agent's name, or thread, a thread to go on with")
 	}
-	refs, err := agentToolRefs(args.Refs)
+	refs, err := agentToolRefs(args.Refs, self.places(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1078,9 +1065,9 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	toAll := args.To == agentMessageToAll
 	inTeamInbox := false
 	if args.Thread != "" {
-		thread, err := ParseAgentThreadId(args.Thread)
+		thread, err := agentToolThread(args.Thread)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+			return nil, err
 		}
 		repoId, read, err := agentsThreadRepo(ctx, client, from, thread)
 		if err != nil {
@@ -1090,7 +1077,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		inTeamInbox = repoId == place.teamInboxId
 		toAllRepo := repoId == place.agentsRepoId || inTeamInbox
 		if toAll && !toAllRepo {
-			return nil, fmt.Errorf("%w: to \"*\" continues a thread to every agent", ErrAgentToolArguments)
+			return nil, refusalSaying(ErrAgentToolArguments, "to \"*\" continues a thread to every agent")
 		}
 		if args.To == "" {
 			target, err := agentsReplyRecipient(ctx, client, from, false, read, toAllRepo)
@@ -1113,11 +1100,11 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 			resolved.outward = outward
 		}
 	} else if toAll {
-		return nil, fmt.Errorf("%w: to \"*\" continues a thread; open one with agent_broadcast", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "to \"*\" continues a thread; open one with agent_broadcast")
 	}
 	if !toAll && send.To == "" && send.ToAddress == nil {
 		if send.To, err = ParseAgentName(args.To, client.settings); err != nil {
-			return nil, fmt.Errorf("%w: to is an agent's name", ErrAgentToolArguments)
+			return nil, refusalOfMember(ErrAgentToolArguments, "to", "an agent's name, as agent_list wrote it")
 		}
 		if inTeamInbox {
 			// in the Team inbox a named recipient is this member's agent, by its address
@@ -1140,7 +1127,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		}
 	}
 	if send.To == from || (send.ToAddress != nil && send.ToAddress.MemberId == place.memberId && send.ToAddress.Name == from) {
-		return nil, fmt.Errorf("%w: a message to yourself", ErrAgentToolArguments)
+		return nil, refusalOfMember(ErrAgentToolArguments, "to", "another agent's name, not your own")
 	}
 	switch {
 	case toAll:
@@ -1241,13 +1228,13 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
-	return &AgentsToolAnswer{Text: result.text(), Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: result.text(), Data: result}), nil
 }
 
 // A send's error as a tool answers it: a message out of its bounds is the arguments'.
 func agentToolSendError(err error) error {
 	if errors.Is(err, ErrAgentMessageInvalid) {
-		return fmt.Errorf("%w: a subject of at most 120 characters on one line and a body of at most 32 KiB", ErrAgentToolArguments)
+		return refusalSaying(ErrAgentToolArguments, "a subject of at most 120 characters on one line and a body of at most 32 KiB")
 	}
 	return err
 }
@@ -1262,7 +1249,7 @@ type AgentBroadcastToolArgs struct {
 // agent_broadcast's arguments resolved.
 func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
-		return nil, fmt.Errorf("%w: agent_broadcast takes a body", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_broadcast takes a body")
 	}
 	if err := agentsCheckBroadcastScope(args.Scope, true); err != nil {
 		return nil, err
@@ -1322,7 +1309,7 @@ func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller
 		// the member's own agents repo, the island's alone; a Team inbox is no island's
 		text += " " + island.Note()
 	}
-	return &AgentsToolAnswer{Text: text, Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: text, Data: result}), nil
 }
 
 // agent_close's arguments.
@@ -1333,11 +1320,11 @@ type AgentCloseToolArgs struct {
 // agent_close: kind close in a thread, to the thread's other side, or to all in a thread to all.
 func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, args *AgentCloseToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil {
-		return nil, fmt.Errorf("%w: agent_close takes a thread", ErrAgentToolArguments)
+		return nil, refusalSaying(ErrAgentToolArguments, "agent_close takes a thread")
 	}
-	thread, err := ParseAgentThreadId(args.Thread)
+	thread, err := agentToolThread(args.Thread)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+		return nil, err
 	}
 	client, err := self.client()
 	if err != nil {
@@ -1370,7 +1357,7 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
-	return &AgentsToolAnswer{Text: "Closed thread " + result.Thread + ".", Data: result}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: "Closed thread " + ToolIdTextOf(result.Thread) + ".", Data: result}), nil
 }
 
 // agent_inbox's arguments.
@@ -1409,6 +1396,9 @@ type AgentInboxMessage struct {
 	// Its subject and body were withheld from a caller that may feed a model (the person's inbox off a terminal).
 	Withheld bool `json:"withheld,omitempty"`
 }
+
+// What a tool that goes on with a thread takes for it.
+const agentToolTakesThread = "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it"
 
 // agent_inbox's answer.
 type AgentInboxResult struct {
@@ -1568,9 +1558,11 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 	result := &AgentInboxResult{Messages: []*AgentInboxMessage{}}
 	var reads []*AgentMessageRead
 	if args.Thread != "" {
-		thread, err := ParseAgentThreadId(args.Thread)
-		if err != nil {
-			return nil, fmt.Errorf("%w: the thread", ErrAgentToolArguments)
+		thread, err := self.threadRead(ctx, client, name, args.Thread)
+		if errors.Is(err, ErrToolIdShared) {
+			return nil, err
+		} else if err != nil {
+			return nil, refusalSaying(ErrAgentToolArguments, agentToolTakesThread+agentToolPersonsMail)
 		}
 		_, read, err := agentsThreadRepo(ctx, client, name, thread)
 		if err != nil {
@@ -1626,21 +1618,25 @@ func (self *AgentsTools) Inbox(ctx context.Context, caller *AgentsToolCaller, ar
 			return nil, err
 		}
 	}
-	return &AgentsToolAnswer{Text: result.ModelText(fence), Data: result, Untrusted: result.Untrusted}, nil
+	return self.shown(ctx, &AgentsToolAnswer{Text: result.ModelText(fence), Data: result, Untrusted: result.Untrusted}), nil
 }
 
 // The inbox as a model reads it: each message's header, then its subject and body between untrusted-data markers,
 // labeled with its verified sender; a support notice's enumerated fields alone.
 func (self *AgentInboxResult) ModelText(fence func(sender string, text string) string) string {
 	if len(self.Messages) == 0 {
-		return "No messages."
+		text := "No messages from other agents" + agentToolPersonsMail + "."
+		if self.Closed {
+			text += " The thread is closed."
+		}
+		return text
 	}
 	builder := strings.Builder{}
 	for i, message := range self.Messages {
 		if 0 < i {
 			builder.WriteString("\n\n")
 		}
-		builder.WriteString(fmt.Sprintf("thread %s, %s %d, from %s (%s), to %s, %s\n", message.Thread, message.Kind, message.Seq,
+		builder.WriteString(fmt.Sprintf("thread %s, %s %d, from %s (%s), to %s, %s\n", ToolIdTextOf(message.Thread), message.Kind, message.Seq,
 			message.From, message.Trust, message.To, message.Created))
 		if message.Support != nil {
 			support := message.Support
@@ -1676,7 +1672,7 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 		decoder := json.NewDecoder(strings.NewReader(string(args)))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(v); err != nil {
-			return fmt.Errorf("%w: %s's arguments", ErrAgentToolArguments, name)
+			return harnessArgumentsRefused(fmt.Errorf("%w: %s's arguments", ErrAgentToolArguments, name), err, v)
 		}
 		return nil
 	}
@@ -2093,29 +2089,28 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 			"A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
-			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
+			"Keep the goal and each entry within %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
-			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},%s,`+
+			`"goal":{"type":["string","null"]},"open_ended":{"type":"boolean"},%s,`+
 			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
-			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
-			`"state":%s,"note":{"type":"string","maxLength":%d},`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string"},`+
+			`"state":%s,"note":{"type":"string"},`+
 			agentWorkGraphSchema+
 			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
 			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
 			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,
-			settings.TitleCharCount, agentWorkIntentSchema(settings), settings.StepCount, agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states,
-			settings.NoteCharCount, settings.TitleCharCount)
+			agentWorkIntentSchema(settings), settings.StepCount, agentWorkIdPattern, settings.IdCharCount, states, settings.TitleCharCount)
 	case AgentToolWorkItems:
 		tool.description = "Add or update named items by id in one existing work plan step. Give a total if you know it. " +
 			"Add a note if it explains the item's state. For a larger batch, report a count in work_plan."
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
 			`"step":{"type":"string","pattern":%q,"maxLength":%d},"total":{"type":"integer","minimum":1,"maximum":%d},`+
 			`"items":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
-			`"id":{"type":"string","pattern":%q,"maxLength":%d},"name":{"type":"string","maxLength":%d},`+
-			`"state":%s,"note":{"type":"string","maxLength":%d}},`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"name":{"type":"string"},`+
+			`"state":%s,"note":{"type":"string"}},`+
 			`"required":["id","name","state"],"additionalProperties":false}}},"required":["step"],"additionalProperties":false}`,
 			agentWorkIdPattern, settings.IdCharCount, settings.StepItemCount, settings.ItemUpdateCount,
-			agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states, settings.NoteCharCount)
+			agentWorkIdPattern, settings.IdCharCount, states)
 	}
 	return tool, nil
 }
@@ -2266,7 +2261,7 @@ func (self *AgentsHarnessSkill) registerArgs(registration *HarnessAgentRegistrat
 	return client, &AgentRegisterArgs{
 		Name: registration.Name, Task: registration.firstWords, Harness: AgentCardFieldText(self.harness, client.settings),
 		Model: AgentCardFieldText(registration.Model, client.settings), Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, FileStatement: registration.fileStatement,
+		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, TakeName: registration.takeName, FileStatement: registration.fileStatement,
 	}, nil
 }
 

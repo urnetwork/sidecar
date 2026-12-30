@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -63,6 +64,36 @@ func TestStoreDidNotAnswer(t *testing.T) {
 	} {
 		if got := storeDidNotAnswer(c.err); got != c.want {
 			t.Errorf("%s: no answer is %v, want %v (%v)", c.name, got, c.want, c.err)
+		}
+	}
+}
+
+// A device whose network is gone gets no answer to the Find that its dial of the store's holder begins with, and knows no more
+// of the holder than without one. An answer of the sockets service, whatever it is, is one, and so is a service that is not ours.
+func TestStoreDidNotAnswerWithoutAFind(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "the connection ended", err: io.EOF, want: true},
+		{name: "no name", err: &net.DNSError{Err: "no such host", IsNotFound: true}, want: true},
+		{name: "no route", err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errors.New("no route"))}, want: true},
+		{name: "unavailable", err: &SidecarApiError{Status: http.StatusServiceUnavailable}, want: false},
+		{name: "signed out", err: ErrSidecarApiNoToken, want: false},
+		{name: "an unknown authority", err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, want: false},
+	} {
+		holder, networkId := NewId(), NewId()
+		client := newSocketFindClient(func(ctx context.Context, args *SocketFindArgs) (*SocketFindResult, error) {
+			return nil, fmt.Errorf("sidecar api %s: %w", socketFindRoute, c.err)
+		})
+		_, err := client.find(t.Context(), &SocketFindArgs{NetworkId: (*connect.Id)(&networkId), Name: SocketStoreName, Holder: (*connect.Id)(&holder)})
+		if !errors.Is(err, ErrSocketUnavailable) {
+			t.Fatalf("%s: the Find answered %v", c.name, err)
+		}
+		dialed := &EvsHolderOfflineError{HolderId: holder, Err: &net.OpError{Op: "dial", Net: "ur", Err: err}}
+		if got := storeDidNotAnswer(fmt.Errorf("evs read: %w", storeTransportFailure{error: dialed})); got != c.want {
+			t.Errorf("%s: no answer is %v, want %v", c.name, got, c.want)
 		}
 	}
 }

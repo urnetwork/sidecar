@@ -145,6 +145,13 @@ func (self *SidecarApiError) localStore() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store"
 }
 
+// Whether err is a store's answer that the network's log takes no entry there: it went to another store, or, by api, is with
+// a local one or still on its way here. It refuses no statement, which waits with its signer (§7.9's downgrade row).
+func sidecarLogIsElsewhere(err error) bool {
+	refused := &SidecarApiError{}
+	return errors.As(err, &refused) && (refused.localStoreMoved() || refused.localStore())
+}
+
 // The route, status and code: nothing the server wrote but its code. A limit's refusal is the
 // sentence a person reads of it (quota_refusal_text.go), since ur prints it as it is.
 func (self *SidecarApiError) Error() string {

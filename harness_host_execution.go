@@ -301,6 +301,9 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 				return nil, err
 			}
 			started = true
+			if began := self.agent.harness.callBegan; began != nil {
+				began(ctx, self.toolName)
+			}
 		}
 		killed := false
 		result, err := func() (*HarnessToolResult, error) {

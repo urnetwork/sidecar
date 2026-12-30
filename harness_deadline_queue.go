@@ -256,7 +256,7 @@ func (self *harnessAgent) admitLaterSteps(ctx context.Context, call *HarnessPiTo
 	if call.Name != AgentToolWorkPlan || !self.weakHarness() || self.harness.hostPool() == nil {
 		return nil
 	}
-	report, err := decodeAgentWorkUpdate(call.Name, call.Arguments, settings)
+	report, err := decodeAgentWorkUpdate(call.Name, call.workArguments(settings), settings)
 	if err != nil || report.Plan == nil {
 		return nil
 	}

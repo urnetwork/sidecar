@@ -30,7 +30,6 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 		"of a device that nobody knows":       {change: func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, stays: true},
 		"of another device than the last one": {change: func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, stays: true},
 	} {
-		t.Log(name)
 		func() {
 			take := newStorageTakeTestCopy(t, true)
 			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
@@ -38,29 +37,129 @@ func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
 			own.HolderId = &holderId
 			copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			test.change(&own, copied)
 			if err := copied.Close(); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			state, err := sidecar.verifiedConfigState()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own)
 			if err != nil || (answer != nil) != test.stays || answer != nil && (answer.State != StorageCopyAhead || answer.CurrentAtMs == 0) {
-				t.Fatalf("%+v %v", answer, err)
+				t.Fatalf("%s: %+v %v", name, answer, err)
 			}
 			if err := sidecar.removeMovedStorageCopy(t.Context(), &own); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			if copied, err = sidecar.openOwnStorageCopy(t.Context(), &own); err != nil {
-				t.Fatal(err)
+				t.Fatal(name+":", err)
 			}
 			defer copied.Close()
 			if state, err := copied.state(t.Context()); err != nil || state != nil {
-				t.Errorf("the deleted copy: %+v %v", state, err)
+				t.Errorf("%s: the deleted copy: %+v %v", name, state, err)
+			}
+		}()
+	}
+}
+
+// A naming signs the next holder's word first and the end of the old one's after it (indexerStoreEnds), so a copy may end between
+// the two: the old holder has the storage at that end, and what gives it to the next one is an entry that names nobody else.
+func TestACopyStaysWhereTheNextHolderWasNamedBeforeItsEnd(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	log, sidecar, holderId := take.world.net, take.device.sidecar, take.world.holder.sidecarId
+	other := log.device("the next holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	take.copiedThrough = uint64(len(log.entries))
+	own := *take.record().Own
+	own.HolderId = &holderId
+	copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copied.pass(t.Context(), take.source(), storageCopyTestStands, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := copied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := log.log.State().StoreIndexer(); indexer.SidecarId != holderId {
+		t.Fatalf("at the copy's end the storage is %s's", indexer.SidecarId)
+	}
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: log.header(), SidecarId: holderId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	take.device.ownIsland(log)
+	take.readThrough = uint64(len(log.entries))
+	sidecar.ConfigFollower().Client().configLog.Store(take.read())
+	state, err := sidecar.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexer, _ := state.StoreIndexer(); indexer.SidecarId != other.sidecarId {
+		t.Fatalf("after the old holder's end the storage is %s's", indexer.SidecarId)
+	}
+	if answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own); err != nil || answer == nil || answer.State != StorageCopyAhead {
+		t.Errorf("the copy of the old holder's storage: %+v %v", answer, err)
+	}
+}
+
+// A copy whose own log doesn't read, or has less than its record says, stays, whatever the network's log says of its holder: it may
+// hold what no store has any more.
+func TestACopyStaysWhereItsLogSaysNothingOfItsEnd(t *testing.T) {
+	for name, breaks := range map[string]func(copied *storageCopy, state *ConfigState){
+		"a log with an entry missing": func(copied *storageCopy, state *ConfigState) {
+			cluster, err := copied.backend.BlobStore().FirstCluster()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := ConfigEntryKey(state.NetworkId(), 2)
+			if _, err := cluster.Head(t.Context(), key); err != nil {
+				t.Fatal("the copy's second entry:", err)
+			}
+			if err := cluster.Delete(t.Context(), key); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a log that ends before the record's end": func(copied *storageCopy, state *ConfigState) {
+			last, err := copied.state(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Pin().GetVersion() <= last.Tip.Version {
+				t.Fatalf("the copy ends at %d, the network's log at %d", last.Tip.Version, state.Pin().GetVersion())
+			}
+			last.Tip = newStorageStatePin(state.Pin())
+			if err := copied.writeState(t.Context(), last); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		func() {
+			take := newStorageTakeTestCopy(t, true)
+			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
+			own := *take.record().Own
+			own.HolderId = &holderId
+			state, err := sidecar.verifiedConfigState()
+			if err != nil {
+				t.Fatal(name+":", err)
+			}
+			if answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own); err != nil || answer != nil {
+				t.Fatalf("%s: the whole copy of the storage that moved: %+v %v", name, answer, err)
+			}
+			copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
+			if err != nil {
+				t.Fatal(name+":", err)
+			}
+			breaks(copied, state)
+			if err := copied.Close(); err != nil {
+				t.Fatal(name+":", err)
+			}
+			if answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own); err != nil || answer == nil || answer.State != StorageCopyAhead {
+				t.Errorf("%s: the copy is gone with the storage: %+v %v", name, answer, err)
 			}
 		}()
 	}

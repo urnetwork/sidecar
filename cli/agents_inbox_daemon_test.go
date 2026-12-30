@@ -661,6 +661,8 @@ func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
 	// a day of its own, with hours left in it
 	const day = 24 * time.Hour
 	clock.Advance(clock.Now().Truncate(day).Add(day + 6*time.Hour).Sub(clock.Now()))
+	// so many hours at once end every token, and what a call then tries again after a wait moves only while time passes
+	defer passTestTime(ctx, daemon.world.net)()
 	first := uint32(clock.Now().Unix() / int64(day/time.Second))
 	// a day at once ends what the daemon had under way with the store, and it asks again after a wait by this clock
 	prompt := func(name string, text string) {
@@ -829,6 +831,8 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 	if err := barriers.Arm(consumeSite, "", 0); err != nil {
 		t.Fatal(err)
 	}
+	// the agents' repos were made by their own devices, which the network's own readers have not read yet
+	world.networks[0].Sync()
 	lose(members)
 	members.follow(members.owner)
 	// evs takes no write pinned past the log it holds, the message's removal among them, and here learns of the log when told
@@ -865,8 +869,6 @@ func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) 
 func TestAMessageWhoseSendersRuleWasTakenBackIsNotRead(t *testing.T) {
 	testAgentsLateRefusal(t, func(members *testAgentsMembers) {
 		network, sender := members.world.networks[0], sidecar.AclSidecarSubject(members.other.Identity().SidecarId)
-		// the agents' repos were filed past this network's own reader
-		network.Sync()
 		rights := func() sidecar.AclEvsRights {
 			t.Helper()
 			acl, err := network.State().Acl()

@@ -356,7 +356,9 @@ retry       a signed entry whose push outcome is unknown goes again with its hea
             Until then no device shows the request, and one that took its answer still lists it, as answered and not
             sent yet, and takes no second decision. A log whose key waits for a rotation goes again as soon as this
             device takes the new key, which one that reads the log is told of; one that only deposits there asks at the
-            doubling wait
+            doubling wait. An act that waits until its entry is in evs does not wait for the next try where evs refused the
+            push for its paths alone, as where the device's own push of a new path epoch moved the stream first: the entry
+            goes again at once in a new plan, twice at most, then the act fails and the entry goes later
 held        what has kept this device's entries from evs for 15 s, a push, a read of its own stream, the spool's
             sealing or its author's vault that keeps failing, or the push loop standing at one step, is said in the
             ordinary log with its reason and since when, again each hour while it keeps failing and once more as it
@@ -2083,6 +2085,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	AnswerRetryInterval      time.Duration // 15 s (section 5.3's retry row)
+	LandReplanCount          int           // 2 new plans at once for an act that waits (section 5.3's retry row)
 	HoldNoticeAfter          time.Duration // 15 s (section 5.3's held row); zero says nothing
 	HoldNoticeInterval       time.Duration // 1 h (section 5.3's held row)
 	HoldReasonByteCount      int           // 240 of a hold's reason

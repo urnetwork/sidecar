@@ -14,7 +14,8 @@
 //	          other between in name order, since a recorded item's members are in RFC 8785's order and the Harness's
 //	          are in its own; then the tools, each later system message replacing a tool of its name or adding it
 //	messages  user text and images; assistant text, its thinking as the reasoning sent back, and its tool calls, their
-//	          arguments in RFC 8785 form; a tool result's text and images and its Harness meter, naming its call; a custom message, a bash
+//	          arguments in RFC 8785 form; a tool result's text and images, what of its call was read another way
+//	          (harness_tool_read_call.go) and its Harness meter, naming its call; a custom message, a bash
 //	          execution, a compaction's and a branch's summary as user text; a model or effort change, usage, a custom
 //	          entry and a link render nothing, a link keeping a sub-agent's context apart from its parent's (§24.4)
 //	trust     an untrusted node's text goes between the untrusted-data markers naming its sender (harness_untrusted.go)
@@ -162,7 +163,7 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: system}}})
 	}
 	// a consult's or a judge's call may use no tool, and is sent without the list
-	if request.ToolChoice != "none" {
+	if harnessRequestTakesTools(request) {
 		request.Tools = tools
 	}
 	request.harnessSkillSectionByteCounts = skillSectionByteCounts
@@ -438,6 +439,9 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 			}
 		}
 		if !untrustedWriter {
+			if note := message.callRead(); note != "" {
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + note})
+			}
 			if meter := message.TurnMeter(); meter != nil {
 				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
 			}

@@ -142,12 +142,15 @@ func (self *SidecarRecord) vaultSent(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRecordNotLanded, err)
 	}
-	if self.writer.landedThrough(route.logId, newest.Seq) {
+	landed := func() bool { return self.writer.landedThrough(route.logId, newest.Seq) }
+	if landed() {
 		return nil
 	}
 	// another log's failure, or an entry recorded since, is not this question's
-	sendErr := recordUntil(ctx, func() error { return self.writer.Flush(ctx) })
-	if self.writer.landedThrough(route.logId, newest.Seq) {
+	sendErr := recordUntil(ctx, func() error {
+		return self.writer.flushReplanned(ctx, []Id{route.logId}, landed, func() error { return self.writer.flushUntil(ctx, landed) })
+	})
+	if landed() {
 		return nil
 	}
 	if sendErr == nil {

@@ -469,7 +469,7 @@ func TestUrMountAddNamesWhatWorks(t *testing.T) {
 }
 
 // ur mount add in a folder that already holds a git repository sets its git-lfs up to move files through the daemon,
-// naming this program and the repository, with nothing set on the mounts by the test.
+// naming this program, the repository and its network, with nothing set on the mounts by the test.
 func TestUrMountAddSetsUpGitLfs(t *testing.T) {
 	device := newTestUrRepoDevice(t, urMountMethods)
 	directory := t.TempDir()

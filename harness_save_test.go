@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -219,16 +220,19 @@ func TestHarnessSaveAnsweredTooLateIsRefused(t *testing.T) {
 	}
 }
 
-// Nothing is written, and no window opens, for a device that may not save.
+// Nothing is written, and no window opens, for a device that may not save. One that only waits for its person's consent
+// hears that, and not that it may never save (DESIGN 8.5).
 func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	for name, c := range map[string]struct {
 		capabilities uint32
 		// a device that its person has not confirmed hears what it waits for, and one that may never save that it may not
 		refusals []error
+		other    error
 	}{
-		"read-only":         {capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY), refusals: []error{ErrHarnessConfigRefused}},
-		"not confirmed yet": {refusals: []error{ErrHarnessConfigUnavailable, ErrDeviceUnconsented}},
+		"read-only": {capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
+			refusals: []error{ErrHarnessConfigRefused}, other: ErrDeviceUnconsented},
+		"not confirmed yet": {refusals: []error{ErrHarnessConfigUnavailable, ErrDeviceUnconsented}, other: ErrHarnessConfigRefused},
 	} {
 		t.Log(name)
 		world, core, _ := newTestHarnessInstructionsUnconsented(t, c.capabilities)
@@ -245,6 +249,9 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 				return err
 			}(),
 		} {
+			if errors.Is(err, c.other) {
+				t.Errorf("%s: %v", save, err)
+			}
 			for _, refusal := range c.refusals {
 				if !errors.Is(err, refusal) {
 					t.Errorf("%s: %v, want %v", save, err, refusal)
@@ -282,36 +289,42 @@ func TestHarnessSaveWithoutItsPresence(t *testing.T) {
 }
 
 // Whatever ends the owner of the save while the window is open ends the window too, and an answer that still comes writes
-// nothing.
+// nothing under that owner. Where a config stands again on this device, the save starts over under it (DESIGN-COMPUTE
+// 16.4), with the one answer that the person gave (owner decision 1179).
 func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 	for name, change := range map[string]struct {
 		change func(t *testing.T, world *testSafetyApprovalWorld)
 		// the window hears of it at once
 		ends bool
-		// another config stands, and the write begins anew under it: the person is asked once more, over what stands now
-		again bool
+		// no config stands again, and the save waits for one to its bound
+		waits bool
+		// another config stands already, and the save is written under it
+		lands bool
 	}{
 		"the device locks": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.instance.Lock() }},
-		"the follower stops": {ends: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"the follower stops": {ends: true, waits: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.MemberReplica().follower.state.Set(SidecarConfigFollowerCatchingUp)
 		}},
-		"another identity": {again: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"the same identity read again": {lands: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.core.stateLock.Lock()
 			defer world.core.stateLock.Unlock()
 			world.core.identity = world.core.identity.clone()
 		}},
-		"another member was let in": {again: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
+		"another network's identity": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
+			world.core.stateLock.Lock()
+			defer world.core.stateLock.Unlock()
+			world.core.identity = world.core.identity.clone()
+			world.core.identity.NetworkId = testConfigId("another network while the window is open")
+		}},
+		"another member was let in": {lands: true, change: func(t *testing.T, world *testSafetyApprovalWorld) {
 			world.config.admitMember(world.config.owner, testConfigId("new member while the window is open"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		}},
-		"the authority was replaced": {change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
+		"the authority was replaced": {waits: true, change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
 	} {
 		t.Log(name)
 		world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
 		settings := *world.core.settings.ModelsKey
-		settings.ConfigWriteMovedInterval = time.Millisecond
-		if !change.again {
-			settings.ConfigWriteMovedTimeout = 20 * time.Millisecond
-		}
+		settings.ConfigWriteMovedTimeout, settings.ConfigWriteMovedInterval = 20*time.Millisecond, time.Millisecond
 		world.core.settings.ModelsKey = &settings
 		head, _ := world.vault.head()
 		saver.open = func(ctx context.Context) {
@@ -326,18 +339,42 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 			}
 		}
 		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
-		if change.again {
-			if err != nil || len(saver.asked) != 2 || len(server.postedStatements) != 1 || world.harnessPreferences(t).Text != "new" {
-				t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
+		if change.lands != (err == nil) || change.waits != errors.Is(err, ErrHarnessConfigMoving) || len(saver.asked) != 1 {
+			t.Fatalf("asked %v: %v", saver.asked, err)
+		}
+		now, _ := world.vault.head()
+		if change.lands {
+			if now != head+1 || len(server.postedStatements) != 1 || world.harnessPreferences(t).Text != "new" {
+				t.Fatalf("started over: version %d after %d, %d pushes", now, head, len(server.postedStatements))
 			}
 			continue
 		}
-		if err == nil || len(saver.asked) != 1 {
-			t.Fatalf("asked %v: %v", saver.asked, err)
-		}
-		if now, _ := world.vault.head(); now != head || len(server.postedStatements) != 0 {
+		if now != head || len(server.postedStatements) != 0 {
 			t.Fatalf("version %d after %d, %d pushes", now, head, len(server.postedStatements))
 		}
+	}
+}
+
+// The answer stands for the attempt that starts over only while its key counts. One that is revoked as the config moves
+// on is asked for again, and confirms nothing any more.
+func TestHarnessSaveAnswerEndsWithItsKey(t *testing.T) {
+	world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+	net, client := world.config, world.core.MemberReplica().evs
+	sign, revoked := client.args.Sign, false
+	client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+		signed, err := sign(purpose, kind, body, agentId)
+		if !revoked && err == nil {
+			revoked = true
+			revoke := net.sign(net.owner, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: saver.key.keyId})
+			if verdict := net.pushSigned(testConfigAct(t, saver.key, net.owner, revoke)[0].signed); !verdict.Accepted() {
+				t.Errorf("the key's revocation: %v", verdict.Refusal)
+			}
+		}
+		return signed, err
+	}
+	err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
+	if !errors.Is(err, ErrSidecarActPresence) || !revoked || len(saver.asked) != 2 || len(server.postedStatements) != 0 || world.harnessPreferences(t).Text != "old" {
+		t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
 	}
 }
 
@@ -476,14 +513,14 @@ func newTestHarnessSaveMemory(t *testing.T, world *testSafetyApprovalWorld) *har
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil }}
 }
 
-// A browser refuses what nobody declared and what nobody can be asked for. An app saves both.
+// A browser refuses what nobody declared, what no line says (owner decision 1463) and what nobody can be asked for. An app
+// saves all of it.
 func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	change := func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"later"}, Value: []byte(`"a screen added later"`)}}, nil
 	}
-	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later"), facts: harnessSaveFact(func(facts *harnessSaveFacts) {
-		facts.part("later", "a screen added later")
-	})})
+	declared := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later"), facts: testHarnessSaveFacts("later")})
+	unsaid := testMemberConfigConfirmed.of(&harnessSaving{save: "later", content: []byte("later")})
 	for name, current := range map[string]struct {
 		app    bool
 		args   *MemberHarnessConfigUpdateArgs
@@ -492,8 +529,10 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 	}{
 		"an app's":                      {app: true, args: testMemberConfigConfirmed},
 		"an app's, declared":            {app: true, args: declared},
+		"an app's that no line says":    {app: true, args: unsaid},
 		"a browser's":                   {args: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
 		"a browser's, declared":         {args: declared},
+		"a browser's that no line says": {args: unsaid, want: ErrHarnessConfigRefused},
 		"a browser's with nobody there": {args: declared, silent: true, want: ErrSidecarActPresence},
 	} {
 		t.Log(name)
@@ -509,12 +548,14 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = store.Update(t.Context(), current.args, change)
-		pushes := 1
+		pushes, asked := 1, 0
 		if current.want != nil {
 			pushes = 0
+		} else if !current.app {
+			asked = 1
 		}
-		if !errors.Is(err, current.want) || len(server.postedStatements) != pushes {
-			t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
+		if !errors.Is(err, current.want) || len(server.postedStatements) != pushes || len(saver.asked) != asked {
+			t.Fatalf("%v, %d pushes, asked %v", err, len(server.postedStatements), saver.asked)
 		}
 	}
 	// a store of its own has nobody to ask, and is a browser's only where the platform is one

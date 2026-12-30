@@ -47,6 +47,9 @@ func TestToolUsesReachTheHandler(t *testing.T) {
 		{arguments: map[string]any{"text": "a", "uses": 1}, want: 1},
 		{arguments: map[string]any{"text": "a", "uses": 3}, want: 3},
 		{arguments: map[string]any{"text": "a", "uses": 4294967295}, want: 4294967295},
+		// a number written as text is the number, and null is none
+		{arguments: map[string]any{"text": "a", "uses": "3"}, want: 3},
+		{arguments: map[string]any{"text": "a", "uses": nil}, want: 0},
 	} {
 		envelope := testEnvelopeOf(t, env.callTool(conn, "2025-06-18", "test_templated", c.arguments))
 		out := &testUsesOut{}
@@ -54,7 +57,7 @@ func TestToolUsesReachTheHandler(t *testing.T) {
 			t.Errorf("%v: uses %d, %v", c.arguments, out.Uses, err)
 		}
 	}
-	for _, uses := range []any{0, -2, 1.5, "3", 4294967296, nil, true} {
+	for _, uses := range []any{0, -2, 1.5, "three", 4294967296, true} {
 		wantMcpError(t, env.callTool(conn, "2025-06-18", "test_templated", map[string]any{"text": "a", "uses": uses}), McpCodeInvalidArguments, "do not fit")
 	}
 	for _, name := range []string{"test_act", "test_write", "test_read"} {

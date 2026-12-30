@@ -52,19 +52,6 @@
   "source": "hand-2026-12-01"
  },
  {
-  "family": "decided_q_open",
-  "file": "01-CTX.md",
-  "line": 143,
-  "col": 474,
-  "match": "answer the v1 questions (Q-PROTO-4",
-  "snippet": "1-166 (2026-11-05) add versionless objects, the encrypted search index and search in `ur` and MCP, all in v1 (R-CTX-34 to R-CTX-36); owner decisions 167-184 (2026-11-05) answer the v1 questions (Q-PROTO-4, §6; Q-ACL-11, §8; Q-KEYS-16, §10; Q-EVS-19 to Q-EVS-23, §11; Q-MCP-7 to Q-MCP-9, §16; Q-SDK-6, §18; Q-ABUSE-7, §21; Q-PHASE-9 and Q-PHASE-10, §23.12) and add a phone's ",
-  "reading": "The line says owner decisions 167-184 answered these questions. Every one listed is decided in its section: Q-PROTO-4 in §6.14 by owner decision 176 (amended by 188 and 191), and the others by 167-184, e.g. Q-EVS-19 to Q-EVS-23 in §11.18 and Q-PHASE-9 and Q-PHASE-10 in §23.12.",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "hand-2026-11-06"
- },
- {
   "family": "none_open",
   "file": "01-CTX.md",
   "line": 143,
@@ -76,6 +63,19 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-11-16"
+ },
+ {
+  "family": "decided_q_open",
+  "file": "01-CTX.md",
+  "line": 143,
+  "col": 474,
+  "match": "answer the v1 questions (Q-PROTO-4",
+  "snippet": "1-166 (2026-11-05) add versionless objects, the encrypted search index and search in `ur` and MCP, all in v1 (R-CTX-34 to R-CTX-36); owner decisions 167-184 (2026-11-05) answer the v1 questions (Q-PROTO-4, §6; Q-ACL-11, §8; Q-KEYS-16, §10; Q-EVS-19 to Q-EVS-23, §11; Q-MCP-7 to Q-MCP-9, §16; Q-SDK-6, §18; Q-ABUSE-7, §21; Q-PHASE-9 and Q-PHASE-10, §23.12) and add a phone's ",
+  "reading": "The line says owner decisions 167-184 answered these questions. Every one listed is decided in its section: Q-PROTO-4 in §6.14 by owner decision 176 (amended by 188 and 191), and the others by 167-184, e.g. Q-EVS-19 to Q-EVS-23 in §11.18 and Q-PHASE-9 and Q-PHASE-10 in §23.12.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-11-06"
  },
  {
   "family": "decided_q_open",
@@ -468,19 +468,6 @@
   "source": "read-2026-12-30"
  },
  {
-  "family": "window_14d_weekly",
-  "file": "02-TRUST.md",
-  "line": 1757,
-  "col": 148,
-  "match": "14-day",
-  "snippet": "**D-TRUST-7 (proposed).** Retention follows §2.11 and §2.8's `ttl` column; sidecar tables leave the 4-month main dumps for their own daily off-site 14-day dump, and sidecar Redis families the 8-month bundles (ops-2, ops-3); the primary's physical copies count as backups, each refreshed or destroyed within 7 d, and the 24 h",
-  "reading": "the 14-day Postgres sidecar dump (D-OPS-18), not packing",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "hand-2026-11-10"
- },
- {
   "family": "offsite",
   "file": "02-TRUST.md",
   "line": 1757,
@@ -488,6 +475,19 @@
   "match": "off-site",
   "snippet": "**D-TRUST-7 (proposed).** Retention follows §2.11 and §2.8's `ttl` column; sidecar tables leave the 4-month main dumps for their own daily off-site 14-day dump, and sidecar Redis families the 8-month bundles (ops-2, ops-3); the primary's physical copies count as backups, each refreshed or destroyed within 7 d, and t",
   "reading": "the daily off-site dump of Postgres sidecar tables (D-OPS-18), not file-cluster storage; owner decision 94 bars only a file-cluster copy",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-11-10"
+ },
+ {
+  "family": "window_14d_weekly",
+  "file": "02-TRUST.md",
+  "line": 1757,
+  "col": 148,
+  "match": "14-day",
+  "snippet": "**D-TRUST-7 (proposed).** Retention follows §2.11 and §2.8's `ttl` column; sidecar tables leave the 4-month main dumps for their own daily off-site 14-day dump, and sidecar Redis families the 8-month bundles (ops-2, ops-3); the primary's physical copies count as backups, each refreshed or destroyed within 7 d, and the 24 h",
+  "reading": "the 14-day Postgres sidecar dump (D-OPS-18), not packing",
   "live": false,
   "gap": false,
   "stated": false,
@@ -1071,12 +1071,12 @@
   "line": 122,
   "col": 168,
   "match": "14 days",
-  "snippet": "- **Stage 3, the hard gate** (server/session/AUTH.md:164-169): all 27 AppAdmin routes refuse client credentials once under 1% of active app clients send them there for 14 days, or `upgrade_required` enforces SDK `bc72b109`.",
-  "reading": "P0's 14 days log-only before enforcement, unrelated",
+  "snippet": "- **Stage 3, the hard gate** (server/session/AUTH.md:164-169): all 28 AppAdmin routes refuse client credentials once under 1% of active app clients send them there for 14 days, or `upgrade_required` enforces SDK `bc72b109`.",
+  "reading": "P0's 14 days log-only before enforcement (owner decision 45), unrelated to packing.",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "carried"
+  "source": "hand-2026-12-28"
  },
  {
   "family": "decided_q_open",
@@ -1116,6 +1116,19 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-11-06"
+ },
+ {
+  "family": "window_14d_weekly",
+  "file": "07-TEAM.md",
+  "line": 1033,
+  "col": 204,
+  "match": "a week",
+  "snippet": "in the core and in no release, 2026-12-27).** The default policy's rule for a public name that stays until it is ended (§13.9). The implicit document gives a public name a week and never changes, so the longer time is a feature with a fragment of its own, `acl_implicit_publish.hujson`: a device may ask to publish `dns:*` and listen on `sock:tls",
+  "reading": "A week is the implicit document's longest time for a public name, and Community's 7 days (owner decision 41, §13.9). No packing window, which owner decision 136 sets at 24 h.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
  },
  {
   "family": "window_14d_weekly",
@@ -1175,12 +1188,12 @@
   "line": 2493,
   "col": 118,
   "match": "14 days",
-  "snippet": "**D-TEAM-1 (proposed).** P0 stage 1 refuses child and admin-refused tokens on all 37 routes before any sidecar, after 14 days log-only, confines `strict_exp` bearers to 7.4's route allowlist and closes AUTH.md:202. *Why:* owner decision 45.",
-  "reading": "P0's 14 days log-only before enforcement, unrelated",
+  "snippet": "**D-TEAM-1 (proposed).** P0 stage 1 refuses child and admin-refused tokens on all 38 routes before any sidecar, after 14 days log-only, confines `strict_exp` bearers to 7.4's route allowlist and closes AUTH.md:202. *Why:* owner decision 45.",
+  "reading": "P0's 14 days log-only before enforcement (owner decision 45), unrelated to packing.",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "carried"
+  "source": "hand-2026-12-28"
  },
  {
   "family": "window_14d_weekly",
@@ -1716,6 +1729,19 @@
   "source": "hand-2026-12-01"
  },
  {
+  "family": "mib64_trigger",
+  "file": "11-EVS.md",
+  "line": 4062,
+  "col": 81,
+  "match": "64 MiB",
+  "snippet": "          sent or its ref stops, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program",
+  "reading": "the memory of a re-seed's order at its bound of paths, no trigger of a repack",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-29"
+ },
+ {
   "family": "window_14d_weekly",
   "file": "11-EVS.md",
   "line": 4555,
@@ -1989,19 +2015,6 @@
   "source": "hand-2026-11-06"
  },
  {
-  "family": "pools",
-  "file": "11-EVS.md",
-  "line": 6489,
-  "col": 1238,
-  "match": "multi-pool",
-  "snippet": "s and P0 figures with their page (§19.8), tracks each cluster's cohort and its limit (§19.9's cohorts row) and provides the clusters and a conformance suite that refuses multi-pool metadata, and §19.9's triggers start each next cluster (owner decision 145), §19.9 sizing year two at five to six sets by 11.13's per-cluster batches; §19.10 re-seeds sl",
-  "reading": "\"a conformance suite that refuses multi-pool metadata\" is owner decision 145's own requirement, which replaced FS-63's two-pool test with one that refuses multi-pool configurations.",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "hand-2026-11-06"
- },
- {
   "family": "pg_redis_durable",
   "file": "11-EVS.md",
   "line": 6489,
@@ -2009,6 +2022,19 @@
   "match": "evs, gkm, taskworker, Redis",
   "snippet": "never, a key held while a write that lacks a write quorum could still be read), which 11.7's stale and collect margins need instead of a measured lag, runs chrony on the evs, gkm, taskworker, Redis master and MinIO hosts within 50 ms of UTC, alarmed past 25 ms, a taskworker whose offset is unknown or over 50 ms raising no fence and GC deleting nothing (§19.10's clo",
   "reading": "\"§10.6 keeps gkm's objects on the repo's cluster, acks in Redis\" agrees with R-KEYS-14: durable gkm state is cluster objects, and acks are Redis soft state (owner decisions 2, 136, 145).",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-11-06"
+ },
+ {
+  "family": "pools",
+  "file": "11-EVS.md",
+  "line": 6489,
+  "col": 1238,
+  "match": "multi-pool",
+  "snippet": "s and P0 figures with their page (§19.8), tracks each cluster's cohort and its limit (§19.9's cohorts row) and provides the clusters and a conformance suite that refuses multi-pool metadata, and §19.9's triggers start each next cluster (owner decision 145), §19.9 sizing year two at five to six sets by 11.13's per-cluster batches; §19.10 re-seeds sl",
+  "reading": "\"a conformance suite that refuses multi-pool metadata\" is owner decision 145's own requirement, which replaced FS-63's two-pool test with one that refuses multi-pool configurations.",
   "live": false,
   "gap": false,
   "stated": false,
@@ -2091,6 +2117,19 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-11-06"
+ },
+ {
+  "family": "owner_or_peer_pending",
+  "file": "12-DNS.md",
+  "line": 76,
+  "col": 764,
+  "match": "for the owner to",
+  "snippet": "one its own network is refused as well; only a name moved by an X claim or a person's decision re-binds after the 90 days (DESIGN-NAMES.md's S6). (Reading of 2026-12-29, for the owner to confirm.) Deleting a network withdraws its records at once and tombstones label and alias, whose certificates are revoked or expire within 45 days. After a Postgres rest",
+  "reading": "a reading that the owner has yet to confirm, no question that a decision closed",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-29"
  },
  {
   "family": "pools",
@@ -2743,19 +2782,6 @@
   "source": "hand-2026-11-06"
  },
  {
-  "family": "window_14d_weekly",
-  "file": "19-OPS.md",
-  "line": 19,
-  "col": 129,
-  "match": "14 days",
-  "snippet": "| R-OPS-9 | One site, no off-site file-cluster copy; site loss recovers from devices; sidecar tables dumped daily off site, kept 14 days (ops-2) | owner decisions 89, 90, 94 |",
-  "reading": "R-OPS-9: sidecar tables dumped daily, kept 14 days (D-OPS-18)",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "carried"
- },
- {
   "family": "offsite",
   "file": "19-OPS.md",
   "line": 19,
@@ -2763,6 +2789,19 @@
   "match": "off-site",
   "snippet": "| R-OPS-9 | One site, no off-site file-cluster copy; site loss recovers from devices; sidecar tables dumped daily off site, kept 14 days (ops-2) | owner decisions 89, 90, 94 |",
   "reading": "one site, no off-site file-cluster copy (owner decision 94); D-OPS-5 withdrawn",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "carried"
+ },
+ {
+  "family": "window_14d_weekly",
+  "file": "19-OPS.md",
+  "line": 19,
+  "col": 129,
+  "match": "14 days",
+  "snippet": "| R-OPS-9 | One site, no off-site file-cluster copy; site loss recovers from devices; sidecar tables dumped daily off site, kept 14 days (ops-2) | owner decisions 89, 90, 94 |",
+  "reading": "R-OPS-9: sidecar tables dumped daily, kept 14 days (D-OPS-18)",
   "live": false,
   "gap": false,
   "stated": false,
@@ -2886,6 +2925,19 @@
   "source": "hand-2026-11-28"
  },
  {
+  "family": "offsite",
+  "file": "19-OPS.md",
+  "line": 132,
+  "col": 825,
+  "match": "off-site",
+  "snippet": " with its own `sidecar` branch, which keeps MinIO's AGPL source in one public place; the owner creates the GitHub repo before any push (owner decision 195). One site, no off-site copy: a segment cluster and one metadata cluster on 4 LAN hosts apart from edge-5, each with its own endpoint, credentials and unversioned bucket, since MinIO places a b",
+  "reading": "one site, no off-site file-cluster copy (owner decision 94); D-OPS-5 withdrawn. Owner decision 195's sentence before it moved the snippet and changes nothing here.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-11-06"
+ },
+ {
   "family": "pools",
   "file": "19-OPS.md",
   "line": 132,
@@ -2910,19 +2962,6 @@
   "gap": false,
   "stated": false,
   "source": "carried"
- },
- {
-  "family": "offsite",
-  "file": "19-OPS.md",
-  "line": 132,
-  "col": 825,
-  "match": "off-site",
-  "snippet": " with its own `sidecar` branch, which keeps MinIO's AGPL source in one public place; the owner creates the GitHub repo before any push (owner decision 195). One site, no off-site copy: a segment cluster and one metadata cluster on 4 LAN hosts apart from edge-5, each with its own endpoint, credentials and unversioned bucket, since MinIO places a b",
-  "reading": "one site, no off-site file-cluster copy (owner decision 94); D-OPS-5 withdrawn. Owner decision 195's sentence before it moved the snippet and changes nothing here.",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "hand-2026-11-06"
  },
  {
   "family": "pools",
@@ -3302,11 +3341,11 @@
   "source": "carried"
  },
  {
-  "family": "pools",
+  "family": "rebalance",
   "file": "19-OPS.md",
   "line": 1209,
-  "col": 104,
-  "match": "pool",
+  "col": 50,
+  "match": "rebalance",
   "snippet": "| MinIO pools for metadata growth | one endpoint; rebalance | a PUT checks its precondition only in the pool it picks (§11.3) | rejected (owner decision 145) |",
   "reading": "alternative, rejected (owner decision 145)",
   "live": false,
@@ -3315,11 +3354,11 @@
   "source": "carried"
  },
  {
-  "family": "rebalance",
+  "family": "pools",
   "file": "19-OPS.md",
   "line": 1209,
-  "col": 50,
-  "match": "rebalance",
+  "col": 104,
+  "match": "pool",
   "snippet": "| MinIO pools for metadata growth | one endpoint; rebalance | a PUT checks its precondition only in the pool it picks (§11.3) | rejected (owner decision 145) |",
   "reading": "alternative, rejected (owner decision 145)",
   "live": false,
@@ -3367,19 +3406,6 @@
   "source": "hand-2026-11-06"
  },
  {
-  "family": "window_14d_weekly",
-  "file": "19-OPS.md",
-  "line": 1250,
-  "col": 667,
-  "match": "weekly",
-  "snippet": "buse or billing, out of Postgres; owner decision 94 bars an off-site copy of the file clusters, not of these rows; and the named rows keep a network newer than the twice-weekly main dump attached to its rows, log and repos.",
-  "reading": "'twice-weekly main dump' is the existing Postgres main dump's schedule (19.3: Sunday and Thursday), not a packing window.",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "hand-2026-11-06"
- },
- {
   "family": "offsite",
   "file": "19-OPS.md",
   "line": 1250,
@@ -3404,6 +3430,19 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-11-10"
+ },
+ {
+  "family": "window_14d_weekly",
+  "file": "19-OPS.md",
+  "line": 1250,
+  "col": 667,
+  "match": "weekly",
+  "snippet": "buse or billing, out of Postgres; owner decision 94 bars an off-site copy of the file clusters, not of these rows; and the named rows keep a network newer than the twice-weekly main dump attached to its rows, log and repos.",
+  "reading": "'twice-weekly main dump' is the existing Postgres main dump's schedule (19.3: Sunday and Thursday), not a packing window.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-11-06"
  },
  {
   "family": "decided_q_open",
@@ -3655,6 +3694,19 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
+  "line": 40,
+  "col": 245,
+  "match": "pooled",
+  "snippet": "each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; built, in no release, 2026-12-28). Every compute plan includes UR Pro and so the 10 GB (owner decision 1365). Comp",
+  "reading": "A Team's storage without credit, 10 GB a paid seat, counted together for the network (owner decision 1341); no pool of storage clusters.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
   "line": 41,
   "col": 113,
   "match": "pooled",
@@ -3690,6 +3742,19 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 53,
+  "col": 72,
+  "match": "pooled",
+  "snippet": "    storage: 0                          # 0 / 10gb / Pro's a paid seat, pooled: hosted bytes included without",
+  "reading": "The key `storage` of pro.yml: a Team's included bytes, Pro's for each paid seat, counted together (owner decision 1341); no pool of storage clusters.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
  },
  {
   "family": "device_cap_1000",
@@ -3889,6 +3954,19 @@
  {
   "family": "pools",
   "file": "20-QUOTA.md",
+  "line": 760,
+  "col": 1551,
+  "match": "pool",
+  "snippet": ".4, 20.7, 20.9). **Amended by owner 2026-12-25 (owner decision 1341):** Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat, as one pool; every compute plan includes UR Pro and so its 10 GB (owner decisions 1365 and 1386). Only what a network holds above them is charged. **Amended by owner 2026-12-26 (own",
+  "reading": "Q-QUOTA-1's amendment by owner decision 1341: a Team's 10 GB a paid seat are one pool of bytes; no pool of storage clusters.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-28"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
   "line": 764,
   "col": 740,
   "match": "pooled",
@@ -3898,19 +3976,6 @@
   "gap": false,
   "stated": false,
   "source": "hand-2026-12-01"
- },
- {
-  "family": "pools",
-  "file": "20-QUOTA.md",
-  "line": 764,
-  "col": 1283,
-  "match": "pool",
-  "snippet": " and CO-139.** Community and Pro use local stores. Hosted storage on Compute plans and Team costs 0.05 credits per logical GB-month, charged hourly. There is no included pool, storage overage meter or free keep on credits (20.4, 20.7, 20.9). *Residual:* none.",
-  "reading": "No storage pool is included in the plan. Logical usage and reserves (CO-138, CO-139) have no bearing on MinIO pools (145).",
-  "live": false,
-  "gap": false,
-  "stated": false,
-  "source": "assembly-owner-sources"
  },
  {
   "family": "device_cap_1000",

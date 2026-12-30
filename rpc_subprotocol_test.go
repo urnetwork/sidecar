@@ -12,6 +12,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -585,9 +586,17 @@ func TestRpcFilesKeepToTheirLegs(t *testing.T) {
 
 // Step 2 (§6.4): another major is answered VERSION, before the identity gate, so an unverified peer
 // learns the range is wrong rather than that it is unknown; the answer goes to the source on its own
-// session as a non-companion contract that asks for no stream.
+// session as a non-companion contract that asks for no stream, whether or not the network's devices may reach each other
+// directly: nobody verified the peer (D-PROTO-10).
 func TestOtherVersionAnsweredVersion(t *testing.T) {
-	fixture := newTestSubprotocol(t, nil)
+	for _, direct := range []bool{true, false} {
+		testOtherVersionAnsweredVersion(t, direct)
+	}
+}
+
+func testOtherVersionAnsweredVersion(t *testing.T, direct bool) {
+	t.Helper()
+	fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.EnablePeerP2p = direct })
 	sourceId := connect.NewId()
 	peer := testNetworkPeer("a")
 	for _, version := range []uint32{0, 2, 0xFFFFFFFF} {
@@ -617,17 +626,73 @@ func TestOtherVersionAnsweredVersion(t *testing.T) {
 		if sent.timeout != 0 {
 			t.Errorf("version %d: the shared sender waited %v", version, sent.timeout)
 		}
-		// the request's own lane, the stream lane too while the network lets its devices reach each other directly
 		want := peer.TransferKey
 		want.CompanionContract = false
+		if !want.ForceStream {
+			t.Fatal("the request rode no stream lane, so its answer's shows nothing")
+		}
+		want.ForceStream = false
 		if transferKey := sent.transferKey(t); transferKey != want {
-			t.Errorf("version %d: reply key %+v, want %+v", version, transferKey, want)
+			t.Errorf("direct %t, version %d: reply key %+v, want %+v", direct, version, transferKey, want)
 		}
 	}
 	if count := fixture.subprotocol.stats.versionRefusedCount.Load(); count != 3 {
 		t.Errorf("counted %d", count)
 	}
 	fixture.closeBalanced(t)
+}
+
+// The chunks of one answer ride one lane, since the peer puts them together in order: the one that the peer's standing gave
+// at the first chunk, though its Hello ends before the second.
+func TestAnAnswersChunksRideOneLane(t *testing.T) {
+	transferKey, body := testNetworkPeer("a").TransferKey, bytes.Repeat([]byte{1}, MaxEnvelopeBodyByteCount+1)
+	for name, answer := range map[string]func(subprotocol *Subprotocol, peerId connect.Id){
+		"a dispatcher's own": func(subprotocol *Subprotocol, peerId connect.Id) {
+			subprotocol.sendReply(subprotocolReply{
+				destinationId: peerId, transferKey: transferKey, messageType: protocol.MessageType_HELLO_RESULT, requestId: 7, body: body,
+			})
+		},
+		"a handler's": func(subprotocol *Subprotocol, peerId connect.Id) {
+			subprotocol.sendOutcome(&rpcReplyTarget{
+				destinationId: peerId, transferKey: transferKey, messageType: protocol.MessageType_PING, requestId: 7,
+				deadline: subprotocol.clock.Now().Add(time.Minute),
+			}, &idempotencyOutcome{body: body}, false)
+		},
+	} {
+		func() {
+			fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.EnablePeerP2p = true })
+			subprotocol, peerId, gate := fixture.subprotocol, connect.NewId(), make(chan struct{})
+			subprotocol.markPeerVerifiedAs(peerId, testClientKey("a"), &SubprotocolPeerIdentity{SidecarId: NewId()}, testFixtureSession)
+			func() {
+				fixture.stateLock.Lock()
+				defer fixture.stateLock.Unlock()
+				fixture.sendGate = gate
+			}()
+			answered := make(chan struct{})
+			go func() {
+				defer close(answered)
+				answer(subprotocol, peerId)
+			}()
+			first := fixture.nextSent(t)
+			func() {
+				subprotocol.stateLock.Lock()
+				defer subprotocol.stateLock.Unlock()
+				delete(subprotocol.sourceIdIdentities, peerId)
+			}()
+			close(gate)
+			second := fixture.nextSent(t)
+			testAwait(t, answered, "the answer's end")
+			if first.envelope.Chunk.GetIndex() != 0 || second.envelope.Chunk.GetIndex() != 1 {
+				t.Fatalf("%s: sent %v and then %v", name, first.envelope.Chunk, second.envelope.Chunk)
+			}
+			if !first.transferKey(t).ForceStream || second.transferKey(t) != first.transferKey(t) {
+				t.Errorf("%s: the chunks ride %+v and %+v", name, first.transferKey(t), second.transferKey(t))
+			}
+			if lane := subprotocol.replyLane(peerId, transferKey); lane.ForceStream {
+				t.Errorf("%s: an answer after the Hello's end rides %+v", name, lane)
+			}
+		}()
+	}
 }
 
 // A response, a NO_REPLY envelope and anything from ControlId are never answered, whatever is wrong

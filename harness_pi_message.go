@@ -78,6 +78,9 @@ type HarnessPiToolCall struct {
 	Id        string
 	Name      string
 	Arguments json.RawMessage
+	// What Arguments are read as (harness_tool_reading.go), once the call was read. It stands beside the model's words, which
+	// the record keeps, and counts only while Arguments are the ones it was made of.
+	reading *ToolReading
 }
 
 // One content block, its members in Pi's order.
@@ -111,14 +114,14 @@ func NewHarnessPiImageBlock(data []byte, mimeType string) *HarnessPiBlock {
 }
 
 // A toolCall block. arguments that are not a JSON object are kept as written, as Pi keeps them, and the call fails
-// when it runs.
+// when it runs. So are those that name a member twice, of which an object would keep the last and say nothing of the first.
 func NewHarnessPiToolCallBlock(toolCall *HarnessPiToolCall) *HarnessPiBlock {
 	block := &HarnessPiBlock{}
 	block.object.set("type", HarnessPiBlockToolCall)
 	block.object.set("id", toolCall.Id)
 	block.object.set("name", toolCall.Name)
 	arguments := toolCall.Arguments
-	if compacted, err := harnessPiCompact(arguments); err == nil {
+	if compacted, err := harnessPiCompact(arguments); err == nil && !harnessToolTwice(arguments) {
 		arguments = compacted
 	} else {
 		// what the model wrote, kept as a string so the block stays JSON

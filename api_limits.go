@@ -75,6 +75,10 @@ type sidecarLimitsAnswer struct {
 	// written. Where the network keeps its own log, a device sends the removals that it signed since then again
 	// (identity_remove_again.go). 0 for never
 	RestoredSinceMs int64 `json:"restored_since_ms"`
+	// the plan keeps storage with our servers while the network's own devices still hold what it has, as once a compute
+	// plan was bought: the move there is offered (DESIGN-UI.md ST13). false on Community and on Pro without a compute plan,
+	// whose storage stays on their devices though a Team's move could begin there, and where api does not know the field
+	StorageOffered bool `json:"storage_offered"`
 	// only where team_seats asks for them (teamSeats)
 	TeamSeats *sidecarTeamSeats `json:"team_seats"`
 }

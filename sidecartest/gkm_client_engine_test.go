@@ -40,6 +40,13 @@ func (self *gkmClientEngineState) CheckRevocation(ctx context.Context, principal
 	return nil
 }
 
+// Makes sidecarId's row read_only, or no longer.
+func (self *gkmClientEngineState) setReadOnly(sidecarId sidecar.Id, readOnly bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sidecarFacts[sidecarId].ReadOnly = readOnly
+}
+
 func (self *gkmClientEngineState) Sidecar(principal *sidecar.Principal, sidecarId sidecar.Id) (*gkmservice.GkmSidecarFacts, gkmservice.GkmAuthAnswer) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -284,6 +291,12 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 	if err != nil || len(refused.GetResults()) != 1 || refused.GetResults()[0].GetStatus() != http.StatusForbidden {
 		t.Errorf("a delivery whose signature doesn't hold: %v %v", refused, err)
 	}
+	// any holder but a read_only one delivers (§8.12; owner decisions 113, 128)
+	state.setReadOnly(reader.sidecarId, true)
+	if _, err := reader.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Errorf("a read_only device's upload: %v", err)
+	}
+	state.setReadOnly(reader.sidecarId, false)
 	reply, err := writer.api.UploadWraps(ctx, repoId, groupId, 1, key.Commitment(), batch)
 	if err != nil || len(reply.GetResults()) != 1 || reply.GetResults()[0].GetStatus() != http.StatusCreated {
 		t.Fatalf("the writer's upload: %v %v", reply, err)
@@ -296,6 +309,10 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndADelivery(t *testing.T) {
 	signedRotate, err := sidecar.SignGenRotate(rotate, writer.sign)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// a claim is a writer's: the reader's right on the repo is r alone, which reaches none
+	if err := reader.api.ClaimGeneration(ctx, repoId, groupId, 2, signedRotate); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Errorf("a claim under r: %v", err)
 	}
 	rotateBytes, _ := proto.Marshal(signedRotate)
 	if _, err := firstCluster.PutIfNoneMatch(ctx, gkmservice.GkmGenerationKey(groupId, 1), rotateBytes, nil); err != nil {

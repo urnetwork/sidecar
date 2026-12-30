@@ -183,14 +183,15 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			return sessionLost, ErrSessionClaimUnavailable
 		}
 		start := self.claims.clock.Now()
-		written, err := self.claims.write(operation, self.vault, self.claim, restVersion, false)
+		written, err := self.claims.write(operation, self.vault, self.claim, restVersion, 0, false)
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable
 			}
 			return sessionHeld, nil
 		}
-		isReadOnly := errors.Is(err, errSessionClaimStoreReadOnly)
+		// what a store that has every push wait says no more, the read below finds out (sessionClaimVault.unpaid)
+		isReadOnly := errors.Is(err, errSessionClaimStoreReadOnly) || evsHasPushesWait(answers.refused())
 		if standing, cause := self.judge(operation, answers, err); standing != sessionUnproved || !evsCreationConflict(err) && !isReadOnly {
 			return standing, cause
 		}
@@ -249,7 +250,11 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 		} else {
 			self.mayStand.Store(true)
 		}
-		written, err := self.claims.write(operation, self.vault, self.claim, version, isFree)
+		written, err := self.claims.write(operation, self.vault, self.claim, version, read.takesWritesMs, isFree)
+		if errors.Is(err, errSessionClaimStoreReadOnly) && evsHasPushesWait(answers.refused()) {
+			// the read said so, and not the write's refusal
+			start = read.begun
+		}
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable

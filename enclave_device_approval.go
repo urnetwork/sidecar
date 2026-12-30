@@ -28,8 +28,9 @@ func WithEnclaveAsk(ctx context.Context, ask EnclaveAsk) context.Context {
 	return context.WithValue(ctx, enclaveAskContextKey{}, ask)
 }
 
-// This device has no approval gate to file an enclave's approval through, so nobody was asked and nothing was made: an app
-// that runs its own core has none (DESIGN-COMPUTE §43.13). It says where the person can do it.
+// This device has no approval gate to file an enclave's approval through, so nobody was asked and nothing was made: a core
+// that doesn't follow its network's config yet, or a page that only reads, has none (DESIGN-COMPUTE §43.13). It says where
+// the person can do it.
 type enclaveApprovalUnavailableError struct {
 	cause error
 }

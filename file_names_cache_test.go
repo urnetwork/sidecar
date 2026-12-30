@@ -177,6 +177,9 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if (out.Away == nil) != (len(out.Coverage) == 0) || out.Away != nil && (out.Away.Count != 2 || !slices.Contains(out.Coverage, out.Away.Line)) {
+			t.Errorf("a find of %+v says of the names put away %+v, and in all %q", args, out.Away, out.Coverage)
+		}
 		for _, file := range out.Files {
 			paths = append(paths, file.Path)
 		}
@@ -184,10 +187,6 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 	if paths, coverage := find(FileFindArgs{Pattern: "*.md"}); !slices.Equal(paths, []string{heldUrl + "/held.md"}) || coverage != "2 repos not searched on this phone: Search more" || !slices.Equal(calls, []string{"read held.md"}) {
 		t.Fatalf("a find gave %v, %q after %v", paths, coverage, calls)
-	} else if line := fileAwayLine([]string{"build1 not searched", coverage, "A repo was unavailable"}); line != coverage {
-		t.Fatalf("Search more answers %q, want %q", line, coverage)
-	} else if line := fileAwayLine([]string{"build1 not searched"}); line != "" {
-		t.Fatalf("Search more answers %q, which it can't", line)
 	}
 	if paths, coverage := find(FileFindArgs{Pattern: "*.md", More: true}); len(paths) != 3 || coverage != "" ||
 		!slices.Equal(calls, []string{"read held.md", "searched away.md", "read away.md", "searched other.md", "read other.md"}) {
@@ -195,6 +194,49 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 	if paths, coverage := find(FileFindArgs{Pattern: "*.md", Path: awayUrl}); !slices.Equal(paths, []string{awayUrl + "/away.md"}) || coverage != "" || !slices.Equal(calls, []string{"searched away.md", "read away.md"}) {
 		t.Fatalf("a find in the repo gave %v, %q after %v", paths, coverage, calls)
+	}
+}
+
+// A person's own search, at the shell and in a session, says of how many repos the names were put away, and reads them too
+// once the person presses Search more (DESIGN-COMPUTE §39.5, §39.20).
+func TestFileCardsSearchMore(t *testing.T) {
+	device := NewFileMentionDeviceForTest(t)
+	writer := newEvsTestWriterOf(t, newEvsTestWorldOf(t, device.RepoId))
+	if _, err := writer.write(t, "notes/plan.md", []byte("one\n")); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		writer.world.config.stateLock.Lock()
+		defer writer.world.config.stateLock.Unlock()
+		writer.world.config.readers = append(writer.world.config.readers, device.SidecarId)
+	}()
+	client := writer.test.client
+	client.settings.NamesCacheByteCount, client.settings.NamesCacheWhere = 1024*1024, "on this phone"
+	device.Attach(client)
+	_, agentId := newTestFileAgent(t, device.core)
+	shelf, key, err := writer.repo.namesShelf(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []struct{ what, agentId string }{{what: "the shell"}, {what: "a session", agentId: agentId.String()}} {
+		// put away, and nobody asked for the repo since
+		away := &fileNamesShelf{AwayMs: map[string]int64{key: client.clock.Now().UnixMilli()}}
+		if err := evsCacheWriteJson(shelf, fileNamesShelfName, away); err != nil {
+			t.Fatal(err)
+		}
+		for _, more := range []bool{false, true} {
+			found, err := device.core.FileCards(t.Context(), FileOpenArgs{AgentId: from.agentId, Query: "plan", NamesOnly: true, More: more})
+			if err != nil {
+				t.Fatalf("%s, more %t: %v", from.what, more, err)
+			}
+			if more {
+				if len(found.Cards) != 1 || !strings.HasSuffix(found.Cards[0].Path, "/notes/plan.md") || found.Away != nil {
+					t.Errorf("%s with Search more shows %d files, and says %+v and %q", from.what, len(found.Cards), found.Away, found.Coverage)
+				}
+			} else if len(found.Cards) != 0 || found.Away == nil || found.Away.Count != 1 || !slices.Contains(found.Coverage, found.Away.Line) {
+				t.Errorf("%s shows %d files, and says of the repo that was put away %+v and %q", from.what, len(found.Cards), found.Away, found.Coverage)
+			}
+		}
 	}
 }
 

@@ -63,7 +63,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, person: self.person, text: self.text, images: self.images, origin: self.origin,
+	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, person: self.person, text: self.text, images: self.images, material: self.material, origin: self.origin,
 		step: self.step, job: self.job, calendar: self.calendar, resultOf: self.resultOf, decisions: self.decisions, decided: self.decided, inbox: self.inbox}
 }
 
@@ -119,7 +119,7 @@ func (self *harnessAgent) claimPersonMessageWithLock() (context.Context, *harnes
 				return nil, nil
 			}
 			*queue = append((*queue)[:i:i], (*queue)[i+1:]...)
-			return runCtx, &harnessInput{requested: item.requested, text: item.text, images: item.images, origin: item.origin}
+			return runCtx, &harnessInput{requested: item.requested, text: item.text, images: item.images, material: item.material, origin: item.origin}
 		}
 	}
 	return nil, nil

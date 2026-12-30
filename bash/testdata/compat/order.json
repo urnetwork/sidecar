@@ -1,0 +1,2195 @@
+[
+ {
+  "script": "sort words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -r words.txt",
+  "real": {
+   "stdout": "pear\npear\nfig\nfig\nfig\nbanana\napple\nBanana\nApple\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n mixed.txt",
+  "real": {
+   "stdout": "-3\n-3\n\nabc\n1e3\n2.5\n 4\n007\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -rn nums.txt",
+  "real": {
+   "stdout": "10\n9\n8\n7\n6\n5\n4\n3\n2\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -nr -k2 table.txt",
+  "real": {
+   "stdout": "dan 100\ncat 30\nbob 30\nann 25\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2,2n -k1,1r table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\ncat 30\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2,2nr -k1,1 table.txt",
+  "real": {
+   "stdout": "dan 100\nbob 30\ncat 30\nann 25\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k 2 table.txt",
+  "real": {
+   "stdout": "dan 100\nann 25\nbob 30\ncat 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1,1 -k2,2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1.2,1.3 words.txt",
+  "real": {
+   "stdout": "Banana\nbanana\npear\npear\nfig\nfig\nfig\nApple\napple\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1.2 words.txt",
+  "real": {
+   "stdout": "Banana\nbanana\npear\npear\nfig\nfig\nfig\nApple\napple\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k3n colon.txt",
+  "real": {
+   "stdout": "bob:y:4\ndan:z:25\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k3,3n colon.txt",
+  "real": {
+   "stdout": "bob:y:4\ndan:z:25\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t : -k 2,2 colon.txt",
+  "real": {
+   "stdout": "ann:x:30\ncat:x:100\nbob:y:4\ndan:z:25\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t, -k3 -n stock.csv",
+  "real": {
+   "stdout": "1,\"lamp, oil\",3\n3,\"glass \"\"tall\"\"\",0\nid,name,qty\n2,wick,12\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t, -k2,2 stock.csv",
+  "real": {
+   "stdout": "3,\"glass \"\"tall\"\"\",0\n1,\"lamp, oil\",3\nid,name,qty\n2,wick,12\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t $'\\t' -k2,2 tabs.txt",
+  "real": {
+   "stdout": "a\tb\tc\n\tlead\ttrail\t\nlong word\tx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t ' ' -k2,2n -s table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -s -k2,2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -h sizes.txt",
+  "real": {
+   "stdout": "0\n500\n1K\n3K\n10K\n2M\n1G\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -hr sizes.txt",
+  "real": {
+   "stdout": "1G\n2M\n10K\n3K\n1K\n500\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -V versions.txt",
+  "real": {
+   "stdout": "v1.2\nv1.2.1\nv1.9\nv1.10\nv2.0~rc1\nv2.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -rV versions.txt",
+  "real": {
+   "stdout": "v2.0\nv2.0~rc1\nv1.10\nv1.9\nv1.2.1\nv1.2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -M months.txt",
+  "real": {
+   "stdout": "xyz\njan\nFeb\nMar\nDEC\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -g mixed.txt",
+  "real": {
+   "stdout": "\nabc\n-3\n-3\n2.5\n 4\n007\n9\n10\n1e3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -f words.txt",
+  "real": {
+   "stdout": "Apple\napple\nBanana\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -fu words.txt",
+  "real": {
+   "stdout": "apple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -d stock.csv",
+  "real": {
+   "stdout": "1,\"lamp, oil\",3\n2,wick,12\n3,\"glass \"\"tall\"\"\",0\nid,name,qty\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -u words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -u -k2,2 table.txt",
+  "real": {
+   "stdout": "dan 100\nann 25\nbob 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -u -n mixed.txt",
+  "real": {
+   "stdout": "-3\nabc\n1e3\n2.5\n 4\n007\n9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -b spaces.txt",
+  "real": {
+   "stdout": "a  b    c\n        eight  spaces\n   lead\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c sorted.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -C sorted.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -m sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "apple\napple\nbanana\ncherry\nfig\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -mu sorted.txt sorted2.txt",
+  "real": {
+   "stdout": "apple\nbanana\ncherry\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort a.txt b.txt",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort *2.txt b.txt",
+  "real": {
+   "stdout": "ann:red\napple\ncat:blue\ncherry\neve:green\nfig\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat words.txt | sort | uniq -c | sort -rn",
+  "real": {
+   "stdout": "      3 fig\n      2 pear\n      1 banana\n      1 apple\n      1 Banana\n      1 Apple\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "cat words.txt | sort | uniq -c | sort -k1,1nr -k2",
+  "real": {
+   "stdout": "      3 fig\n      2 pear\n      1 Apple\n      1 Banana\n      1 apple\n      1 banana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -o out.txt words.txt; cat out.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0,
+   "changes": [
+    "file afde882e1b108cf1 /evs/plum/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort --output=out.txt words.txt b.txt; cat out.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\none\npear\npear\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 65d0fdfd65697540 /evs/plum/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort --reverse --numeric-sort nums.txt",
+  "real": {
+   "stdout": "10\n9\n8\n7\n6\n5\n4\n3\n2\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --field-separator=: --key=3 --numeric-sort colon.txt",
+  "real": {
+   "stdout": "bob:y:4\ndan:z:25\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --unique --ignore-case words.txt",
+  "real": {
+   "stdout": "apple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --key=2,2n --stable table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --sort=human-numeric sizes.txt",
+  "real": {
+   "stdout": "0\n500\n1K\n3K\n10K\n2M\n1G\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --sort=version versions.txt",
+  "real": {
+   "stdout": "v1.2\nv1.2.1\nv1.9\nv1.10\nv2.0~rc1\nv2.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --sort=month months.txt",
+  "real": {
+   "stdout": "xyz\njan\nFeb\nMar\nDEC\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --human-numeric-sort --reverse sizes.txt",
+  "real": {
+   "stdout": "1G\n2M\n10K\n3K\n1K\n500\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --version-sort versions.txt",
+  "real": {
+   "stdout": "v1.2\nv1.2.1\nv1.9\nv1.10\nv2.0~rc1\nv2.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --check sorted.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --parallel=2 -S 10M -T /tmp words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'b\\0a\\0' | sort -z | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b  \\0\n0000004\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'b.txt\\0a.txt\\0' | sort --files0-from=-",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t. -k1,1n -k2,2n -k3,3n -k4,4n <<< $'10.0.0.2\\n9.1.1.1\\n10.0.0.10'",
+  "real": {
+   "stdout": "9.1.1.1\n10.0.0.2\n10.0.0.10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k3,3nr -k2,2n rows.txt | head -n 4",
+  "real": {
+   "stdout": "row 72 100\nrow 173 100\nrow 274 100\nrow 43 99\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -R words.txt | sort | cmp - <(sort words.txt); echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -nk2 table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -rnk2,2 table.txt",
+  "real": {
+   "stdout": "dan 100\ncat 30\nbob 30\nann 25\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -nk3 colon.txt",
+  "real": {
+   "stdout": "bob:y:4\ndan:z:25\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -u -t: -k2,2 colon.txt",
+  "real": {
+   "stdout": "ann:x:30\nbob:y:4\ndan:z:25\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt > w; mv w words.txt; cat words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0,
+   "changes": [
+    "file afde882e1b108cf1 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '' | sort -u",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c empty.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -m empty.txt empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort empty.txt -o out.txt; wc -c out.txt",
+  "real": {
+   "stdout": "0 out.txt\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort a.txt missing.txt b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort dir",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: read failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort a.txt dir",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: read failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k0 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: field number is zero: invalid field specification '0'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k a a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid number at field start: invalid count at start of 'a'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k 1,0 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: field number is zero: invalid field specification '1,0'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k 1.0 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: character offset is zero: invalid field specification '1.0'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k 1x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: stray character in field spec: invalid field specification '1x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k '' a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid number at field start: invalid count at start of ''\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: option requires an argument -- 'k'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k -1 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid number at field start: invalid count at start of '-1'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t ab a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: multi-character tab 'ab'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t '' a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: empty tab\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: option requires an argument -- 't'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t: -t, a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: incompatible tabs\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -o",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: option requires an argument -- 'o'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -o dir a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: open failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -o /evs/out.txt a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: open failed: /evs/out.txt: Permission denied\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -o no/such/folder/out.txt a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: open failed: no/such/folder/out.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -o x -o y a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: multiple output files specified\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -S abc a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid -S argument 'abc'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -ng a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-gn' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -nM a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-Mn' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -k1,1nh a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-hn' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -hV a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-hV' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -c a.txt b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: extra operand 'b.txt' not allowed with -c\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -c -o out.txt a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-co' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -cC a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: options '-cC' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort --sort=bad a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid argument 'bad' for '--sort'\nValid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort --check=bad a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid argument 'bad' for '--check'\nValid arguments are:\n  - 'quiet', 'silent'\n  - 'diagnose-first'\nTry 'sort --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort --parallel=0 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: number in parallel must be nonzero\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort --batch-size=1 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid --batch-size argument '1'\nsort: minimum --batch-size argument is '2'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort --files0-from=missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: open failed: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "printf 'b.txt\\0' | sort --files0-from=- a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: extra operand 'a.txt'\nfile operands cannot be combined with --files0-from\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort --no-such-option a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: unrecognized option '--no-such-option'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid option -- 'x'\nTry 'sort --help' for more information.\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort 'no such file.txt'",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: 'no such file.txt': No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort /evs/keys/secret",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: /evs/keys/secret: Permission denied\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort < missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -C words.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c -n mixed.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: mixed.txt:2: disorder: 9\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort --random-source=missing.txt -R a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: open failed: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort noend.txt",
+  "real": {
+   "stdout": "first\nlast\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort noend.txt b.txt",
+  "real": {
+   "stdout": "first\nlast\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort newline.txt",
+  "real": {
+   "stdout": "\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort blank.txt | cat -A",
+  "real": {
+   "stdout": "$\n$\n$\n$\nx$\ny$\nz$\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: words.txt:2: disorder: apple\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -cu words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: words.txt:2: disorder: apple\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -cu <<< $'a\\na'",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: -:2: disorder: a\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -cr words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: words.txt:4: disorder: fig\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -c -k2,2n table.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: table.txt:2: disorder: ann 4\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort --check=quiet words.txt; echo $?",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --check=diagnose-first words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: words.txt:2: disorder: apple\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "sort -u words.txt words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -o words.txt words.txt; cat words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0,
+   "changes": [
+    "file afde882e1b108cf1 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort words.txt > words.txt; wc -c words.txt",
+  "real": {
+   "stdout": "0 words.txt\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort -z < bin.dat | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377  \\n 200   t   a   i   l  \\0\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort bin.dat | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377  \\n 200   t   a   i   l  \\n\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort - < words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo m | sort - b.txt",
+  "real": {
+   "stdout": "m\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -- -dash.txt b.txt",
+  "real": {
+   "stdout": "dashed\none\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -r -- -dash.txt b.txt",
+  "real": {
+   "stdout": "two\none\ndashed\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort 'with space.txt' 'a*b.txt' .hidden",
+  "real": {
+   "stdout": "dot\nspaced\nstar\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt -r",
+  "real": {
+   "stdout": "pear\npear\nfig\nfig\nfig\nbanana\napple\nBanana\nApple\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt -n -r nums.txt | head -n 3",
+  "real": {
+   "stdout": "10\n9\n8\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -r -k2,2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\ncat 30\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -s -r -k2,2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2,2 table.txt",
+  "real": {
+   "stdout": "dan 100\nann 25\nbob 30\ncat 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2b,2 spaces.txt",
+  "real": {
+   "stdout": "   lead\na  b    c\n        eight  spaces\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k 2,1 table.txt",
+  "real": {
+   "stdout": "ann 25\nann 4\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k 9 table.txt",
+  "real": {
+   "stdout": "ann 25\nann 4\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1,1.0 words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1.5,1.6 -s words.txt",
+  "real": {
+   "stdout": "pear\nfig\npear\nfig\nfig\napple\nApple\nbanana\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2.2b,2.3 table.txt",
+  "real": {
+   "stdout": "ann 4\nbob 30\ncat 30\ndan 100\nann 25\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k2.1,2.1r -k1,1 colon.txt",
+  "real": {
+   "stdout": "dan:z:25\nbob:y:4\nann:x:30\ncat:x:100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k4 colon.txt",
+  "real": {
+   "stdout": "ann:x:30\nbob:y:4\ncat:x:100\ndan:z:25\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t '\\0' -k2 bin.dat | od -c",
+  "real": {
+   "stdout": "0000000 200   t   a   i   l  \\n   a  \\0   b 001 377  \\n\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n -k1.4 versions.txt",
+  "real": {
+   "stdout": "v2.0\nv2.0~rc1\nv1.2\nv1.2.1\nv1.9\nv1.10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -ru -k2,2n table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n <<< $'1,000\\n999\\n-0\\n0\\n+5\\n.5\\n0x10\\n - 3\\n--1'",
+  "real": {
+   "stdout": " - 3\n+5\n--1\n-0\n0\n0x10\n.5\n1,000\n999\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -g <<< $'nan\\ninf\\n-inf\\n1e-3\\n0x10\\n+5\\nabc\\n-1.5e2'",
+  "real": {
+   "stdout": "abc\nnan\n-inf\n-1.5e2\n1e-3\n+5\n0x10\ninf\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -h <<< $'1.5K\\n1500\\n2k\\n1M\\n-1K\\n0.5G\\n900K\\n1Ki'",
+  "real": {
+   "stdout": "-1K\n1500\n1Ki\n1.5K\n2k\n900K\n1M\n0.5G\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -M <<< $'  feb 2\\nJAN 1\\nDecember\\nmay\\n\\nJunk'",
+  "real": {
+   "stdout": "\nJAN 1\n  feb 2\nmay\nJunk\nDecember\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -V <<< $'a-1.0.tar.gz\\na-1.0.1.tar.gz\\na-1.10\\na-1.9\\n1.0~beta\\n1.0\\n1.0-1\\n.x\\nfile10\\nfile9\\nfile09'",
+  "real": {
+   "stdout": ".x\n1.0~beta\n1.0\n1.0-1\na-1.0.tar.gz\na-1.0.1.tar.gz\na-1.9\na-1.10\nfile09\nfile9\nfile10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -d <<< $'a-b\\nab\\na b\\na.a'",
+  "real": {
+   "stdout": "a b\na.a\na-b\nab\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -i <<< $'a\\001b\\naa\\nac'",
+  "real": {
+   "stdout": "aa\na\u0001b\nac\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -df <<< $'B-1\\nb2\\na 3\\nA1'",
+  "real": {
+   "stdout": "a 3\nA1\nB-1\nb2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -f <<< $'b\\nB\\na\\nA'",
+  "real": {
+   "stdout": "A\na\nB\nb\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -b -k2 <<< $'x   b\\nx a'",
+  "real": {
+   "stdout": "x a\nx   b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2 <<< $'x   b\\nx a'",
+  "real": {
+   "stdout": "x   b\nx a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort <<< $'_b\\nZ\\na\\n1\\n~\\n \\nB'",
+  "real": {
+   "stdout": " \n1\nB\nZ\n_b\na\n~\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort utf8.txt words.txt a.txt",
+  "real": {
+   "stdout": "Apple\nBanana\nalpha beta\napple\nbanana\ncafé naïve €\ndelta epsilon zeta\nfig\nfig\nfig\ngamma\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 sort <<< $'é\\nz\\ne\\nZ'",
+  "real": {
+   "stdout": "Z\ne\nz\né\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort crlf.txt b.txt | od -c",
+  "real": {
+   "stdout": "0000000   d   o   s  \\r  \\n   o   n   e  \\n   t   w   o  \\n   w   i   n\n0000020  \\r  \\n\n0000022\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n nums.txt -o nums.txt; tail -n 2 nums.txt",
+  "real": {
+   "stdout": "9\n10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 20000 -1 1 | sort -n | head -n 2; echo ${PIPESTATUS[@]}",
+  "real": {
+   "stdout": "1\n2\n0 141 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 100000 | sort | head -n 3; echo ${PIPESTATUS[1]}",
+  "real": {
+   "stdout": "1\n10\n100\n141\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 20000 | sort -r | tail -n 1",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -m words.txt b.txt",
+  "real": {
+   "stdout": "one\npear\napple\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\ntwo\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort +1 table.txt",
+  "real": {
+   "stdout": "dan 100\nann 25\nbob 30\ncat 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2,2n -k2,2 table.txt",
+  "real": {
+   "stdout": "ann 4\nann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k1nr nums.txt | head -n 2",
+  "real": {
+   "stdout": "10\n9\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --random-source=rows.txt -R sorted.txt",
+  "real": {
+   "stdout": "fig\nbanana\napple\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -R --random-source=<(yes) words.txt",
+  "real": {
+   "stdout": "Banana\napple\npear\npear\nApple\nfig\nfig\nfig\nbanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -n -t. -k2 <<< $'a.10\\na.9\\nb.1'",
+  "real": {
+   "stdout": "b.1\na.9\na.10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug -k2n table.txt | head -n 6",
+  "real": {
+   "stdout": "ann 4\n    _\n_____\nann 25\n    __\n______\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: key 1 is numeric and spans multiple fields\nsort: numbers use '.' as a decimal point in this locale\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "head -c 100000 /dev/zero | tr '\\0' x | sort - b.txt | wc",
+  "real": {
+   "stdout": "      3       3  100009\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -u -o words.txt words.txt; cat words.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0,
+   "changes": [
+    "file 0428a0b4c151b410 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort *2.txt -k1.3",
+  "real": {
+   "stdout": "eve:green\ncherry\nfig\nann:red\napple\ncat:blue\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort dir/in.txt ../lamps/b.txt",
+  "real": {
+   "stdout": "TWO\ninner\none\nthree\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -t: -k2,2 -k1,1r colon.txt; sort -t: -k3,3nr colon.txt; sort -k2.2b spaces.txt; sort -k1b,1 spaces.txt; sort -k2nr,2 table.txt; sort -r -k2,2n table.txt",
+  "real": {
+   "stdout": "cat:x:100\nann:x:30\nbob:y:4\ndan:z:25\ncat:x:100\nann:x:30\ndan:z:25\nbob:y:4\n   lead\na  b    c\n        eight  spaces\na  b    c\n        eight  spaces\n   lead\ndan 100\nbob 30\ncat 30\nann 25\nann 4\nann 4\nann 25\ncat 30\nbob 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -m sorted.txt sorted2.txt; sort -mu sorted.txt sorted2.txt; sort -mr words.txt sorted.txt; sort -mn nums.txt mixed.txt",
+  "real": {
+   "stdout": "apple\napple\nbanana\ncherry\nfig\nfig\npear\napple\nbanana\ncherry\nfig\npear\npear\napple\napple\nbanana\nfig\npear\nApple\nfig\npear\nbanana\nfig\nfig\nBanana\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n10\n9\n-3\n2.5\nabc\n007\n1e3\n\n 4\n-3\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug table.txt; sort --debug -s -k2,2 table.txt; sort --debug -n nums.txt | head -n 6; sort --debug -t: -k2,2 -k3,3n colon.txt | head -n 8",
+  "real": {
+   "stdout": "ann 25\n______\nann 4\n_____\nbob 30\n______\ncat 30\n______\ndan 100\n_______\ndan 100\n   ____\nann 25\n   ___\nbob 30\n   ___\ncat 30\n   ___\nann 4\n   __\n1\n_\n_\n2\n_\n_\nann:x:30\n    _\n      __\n________\ncat:x:100\n    _\n      ___\n_________\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug -M months.txt; sort --debug -h sizes.txt; sort --debug -g mixed.txt; sort --debug tabs.txt",
+  "real": {
+   "stdout": "xyz\n^ no match for key\n___\njan\n___\n___\nFeb\n___\n___\nMar\n___\n___\nDEC\n___\n___\n0\n_\n_\n500\n___\n___\n1K\n__\n__\n3K\n__\n__\n10K\n___\n___\n2M\n__\n__\n1G\n__\n__\n\n^ no match for key\n^ no match for key\nabc\n^ no match for key\n___\n-3\n__\n__\n-3\n__\n__\n2.5\n___\n___\n 4\n _\n__\n007\n___\n___\n9\n_\n_\n10\n__\n__\n1e3\n___\n___\n>lead>trail>\n____________\na>b>c\n_____\nlong word>x\n___________\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -o new.txt a.txt; cat new.txt; sort -o a.txt a.txt b.txt; cat a.txt",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\nalpha beta\ndelta epsilon zeta\ngamma\none\ntwo\n",
+   "status": 0,
+   "changes": [
+    "file 6198a8ad3e79270a /evs/plum/a.txt",
+    "file 411a2392e51e6eba /evs/plum/new.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort -k 1.a a.txt; sort -k 1, a.txt; sort -k .1 a.txt; sort -k 1,2,3 a.txt; sort -k 0.1 a.txt; sort -k1nx a.txt; sort +1 -2x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: invalid number after '.': invalid count at start of 'a'\nsort: invalid number after ',': invalid count at start of ''\nsort: invalid number at field start: invalid count at start of '.1'\nsort: stray character in field spec: invalid field specification '1,2,3'\nsort: field number is zero: invalid field specification '0.1'\nsort: stray character in field spec: invalid field specification '1nx'\nsort: stray character in field spec: invalid field specification '-2x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -t '' a.txt; sort -t é a.txt; sort -S 1x a.txt; sort -S 1Y a.txt; sort -S '' a.txt; sort --parallel=x a.txt; sort --batch-size=x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: empty tab\nsort: multi-character tab '\\303\\251'\nsort: invalid suffix in -S argument '1x'\nsort: -S argument '1Y' too large\nsort: invalid -S argument ''\nsort: invalid --parallel argument 'x'\nsort: invalid --batch-size argument 'x'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -dn a.txt; sort -Rn a.txt; sort -k1,1fn a.txt; sort -nMh a.txt; sort -ig a.txt; sort -bdfirn a.txt; sort -n --sort=month a.txt; sort -Co x a.txt",
+  "real": {
+   "stdout": "alpha beta\ndelta epsilon zeta\ngamma\n",
+   "stderr": "sort: options '-dn' are incompatible\nsort: options '-nR' are incompatible\nsort: options '-hMn' are incompatible\nsort: options '-gi' are incompatible\nsort: options '-dfn' are incompatible\nsort: options '-Mn' are incompatible\nsort: options '-Co' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -c - < words.txt; sort -cu <(printf 'a\\na\\n') 2>/dev/null; echo $?; sort --check=q words.txt; echo $?; sort -cr words.txt; sort -c -k2n table.txt; sort -c dir",
+  "real": {
+   "stdout": "1\n1\n",
+   "stderr": "sort: -:2: disorder: apple\nsort: words.txt:4: disorder: fig\nsort: table.txt:2: disorder: ann 4\nsort: read failed: dir: Is a directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort ''; sort -o '' a.txt; sort -o dir a.txt; sort -o no/x a.txt; sort a.txt missing.txt b.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: cannot read: '': No such file or directory\nsort: open failed: '': No such file or directory\nsort: open failed: dir: Is a directory\nsort: open failed: no/x: No such file or directory\nsort: cannot read: missing.txt: No such file or directory\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort dir -o x; ls x; sort missing.txt -o y; ls y",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "sort: read failed: dir: Is a directory\nsort: cannot read: missing.txt: No such file or directory\nls: cannot access 'y': No such file or directory\n",
+   "status": 2,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/x"
+   ]
+  }
+ },
+ {
+  "script": "sort --files0-from=empty.txt; printf '\\0b.txt\\0' | sort --files0-from=-; printf -- '-\\0' | sort --files0-from=-; sort --files0-from=dir",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: no input from 'empty.txt'\nsort: -:1: invalid zero-length file name\nsort: when reading file names from stdin, no file name of '-' allowed\nsort: cannot read file names from 'dir'\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort -R --random-source=empty.txt a.txt; sort -R --random-source=dir a.txt; sort --r; sort --sort= a.txt; sort --debug -c a.txt; sort --debug -o x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "sort: 'empty.txt': end of file\nsort: 'dir': read error: Is a directory\nsort: option '--r' is ambiguous; possibilities: '--random-sort' '--random-source' '--reverse'\nTry 'sort --help' for more information.\nsort: ambiguous argument '' for '--sort'\nValid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\nsort: options '-c --debug' are incompatible\nsort: options '-o --debug' are incompatible\n",
+   "status": 2
+  }
+ },
+ {
+  "script": "sort +0 -1 table.txt; sort +1n table.txt; sort +0.1 table.txt; sort +1 -2r table.txt; sort +1.1 -1.2 table.txt",
+  "real": {
+   "stdout": "ann 25\nann 4\nbob 30\ncat 30\ndan 100\nann 4\nann 25\nbob 30\ncat 30\ndan 100\ndan 100\ncat 30\nann 25\nann 4\nbob 30\nann 4\nbob 30\ncat 30\nann 25\ndan 100\ndan 100\nann 25\nbob 30\ncat 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug +1 -2 table.txt | head -n 3; sort --debug -k 3,2 table.txt | head -n 3; sort --debug -k 9 a.txt; sort --debug -k1.2,1.3 table.txt | head -n 3",
+  "real": {
+   "stdout": "dan 100\n   ____\n_______\nann 25\n      ^ no match for key\n______\nalpha beta\n          ^ no match for key\n__________\ndelta epsilon zeta\n                  ^ no match for key\n__________________\ngamma\n     ^ no match for key\n_____\ndan 100\n __\n_______\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: obsolescent key '+1 -2' used; consider '-k 2,2' instead\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\nsort: key 1 has zero width and will be ignored\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort --debug -k2,2n -r table.txt | head -n 4; sort --debug -k2,2nr -k1,1 -d table.txt | head -n 5; sort --debug -t. -k1n versions.txt | head -n 3; sort --debug -rs -k1,1 table.txt | head -n 4",
+  "real": {
+   "stdout": "ann 4\n    _\n_____\nann 25\ndan 100\n    ___\n___\n_______\nbob 30\nv1.10\n^ no match for key\n_____\ndan 100\n___\ncat 30\n___\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\nsort: numbers use '.' as a decimal point in this locale\nsort: option '-r' only applies to last-resort comparison\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 2; consider also specifying 'b'\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: key 1 is numeric and spans multiple fields\nsort: field separator '.' is treated as a decimal point in numbers\nsort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 1; consider also specifying 'b'\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -g <<< $'0x1p4\\n15\\n0x\\n1e5\\n.5\\n5.\\n-.5\\n1e\\ninfinity\\nnan(12)\\n-nan\\n9007199254740993\\n9007199254740992\\n--3\\n1_000\\n1e400\\n1e401'",
+  "real": {
+   "stdout": "--3\n-nan\nnan(12)\n-.5\n0x\n.5\n1_000\n1e\n5.\n15\n0x1p4\n1e5\n9007199254740992\n9007199254740993\n1e400\n1e401\ninfinity\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -h <<< $'1k\\n1M\\n1.5K\\n-1K\\n-2M\\n0K\\n0\\n5\\n1Ki\\n1m\\n.5G\\n5.K\\nabc\\n 2K\\n1R\\n1Q'; sort -n <<< $'-0\\n0\\n-\\n.\\n.5\\n-.5\\n+1\\n1,000\\n00012\\n12\\n1e3\\n-00.10\\n-0.1'",
+  "real": {
+   "stdout": "-2M\n-1K\n0\n0K\nabc\n1m\n5\n1Ki\n1k\n1.5K\n 2K\n5.K\n1M\n.5G\n1R\n1Q\n-.5\n-0.1\n-00.10\n+1\n-\n-0\n.\n0\n.5\n1,000\n1e3\n00012\n12\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -V <<< $'a.b\\na\\na.1\\na1.b.c\\na~\\na.tar.gz\\n..\\n.\\n.a\\n.b1\\n.b01\\n1.0a\\n1.0\\n1.00\\n1-0\\nab\\naB\\nfoo.10x\\nfoo.9x\\nx.1.2~\\nx.1.2'; sort -Vu <<< $'1.0\\n1.00\\n1.000'",
+  "real": {
+   "stdout": ".\n..\n.a\n.b01\n.b1\n1-0\n1.0\n1.00\n1.0a\na~\na\na.b\na.tar.gz\na1.b.c\naB\nab\na.1\nfoo.9x\nfoo.10x\nx.1.2~\nx.1.2\n1.0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -d <<< $'a-b\\nab\\na b\\n_a\\nA'; sort -df <<< $'B\\na_\\nA\\nb-'; sort -fu <<< $'b\\nB\\na\\nA'; sort -r -k1,1f <<< $'b\\nB\\na\\nA'; sort -f <<< $'\\303\\251\\n\\303\\211'",
+  "real": {
+   "stdout": "A\n_a\na b\na-b\nab\nA\na_\nB\nb-\na\nb\na\nA\nb\nB\nÉ\né\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -R -k2 --random-source=rows.txt table.txt; sort -R -u --random-source=rows.txt words.txt; sort -Rf --random-source=rows.txt words.txt; sort -Rr --random-source=rows.txt words.txt",
+  "real": {
+   "stdout": "dan 100\nann 4\nann 25\nbob 30\ncat 30\nfig\nApple\nbanana\nBanana\napple\npear\npear\npear\nApple\napple\nfig\nfig\nfig\nBanana\nbanana\npear\npear\napple\nBanana\nbanana\nApple\nfig\nfig\nfig\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort b.txt > b.txt; cat b.txt; sort -m a.txt a.txt -o a.txt; cat a.txt; sort -c -z <(printf 'b\\0a\\0') 2>/dev/null; echo $?",
+  "real": {
+   "stdout": "alpha beta\nalpha beta\ngamma\ndelta epsilon zeta\ngamma\ndelta epsilon zeta\n1\n",
+   "status": 0,
+   "changes": [
+    "file 2eee31a824a5af64 /evs/plum/a.txt",
+    "file e3b0c44298fc1c14 /evs/plum/b.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort --version | head -n 1; sort --help | head -n 1",
+  "real": {
+   "stdout": "sort (GNU coreutils) 9.7\nUsage: sort [OPTION]... [FILE]...\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "sort (ur bash), as in GNU coreutils 9.7\nUsage: sort [OPTION]... [FILE]...\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -c <(printf 'b\\na\\n'); echo $?; sort -c <(printf 'a\\n') <(printf 'b\\n'); echo $?",
+  "real": {
+   "stdout": "1\n2\n",
+   "stderr": "sort: /dev/fd/63:2: disorder: a\nsort: extra operand '/dev/fd/62' not allowed with -c\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "LC_ALL=C.UTF-8 sort --debug b.txt",
+  "real": {
+   "stdout": "one\n___\ntwo\n___\n",
+   "stderr": "sort: text ordering performed using ‘C.UTF-8’ sorting rules\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "one\n___\ntwo\n___\n",
+   "stderr": "sort: text ordering performed using simple byte comparison\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq words.txt",
+  "real": {
+   "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c sorted.txt",
+  "real": {
+   "stdout": "      1 apple\n      1 banana\n      1 fig\n      1 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -c",
+  "real": {
+   "stdout": "      1 Apple\n      1 Banana\n      1 apple\n      1 banana\n      3 fig\n      2 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -d",
+  "real": {
+   "stdout": "fig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -u",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -D",
+  "real": {
+   "stdout": "fig\nfig\nfig\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -cd",
+  "real": {
+   "stdout": "      3 fig\n      2 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -cu",
+  "real": {
+   "stdout": "      1 Apple\n      1 Banana\n      1 apple\n      1 banana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -f words.txt | uniq -i",
+  "real": {
+   "stdout": "Apple\nBanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -f words.txt | uniq -ci",
+  "real": {
+   "stdout": "      2 Apple\n      2 Banana\n      3 fig\n      2 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -f words.txt | uniq -di",
+  "real": {
+   "stdout": "Apple\nBanana\nfig\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq -c | sort -rn | head -n 1",
+  "real": {
+   "stdout": "      3 fig\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2 table.txt | uniq -f 1",
+  "real": {
+   "stdout": "dan 100\nann 25\nbob 30\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort -k2 table.txt | uniq -f1 -c",
+  "real": {
+   "stdout": "      1 dan 100\n      1 ann 25\n      2 bob 30\n      1 ann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort table.txt | uniq -w 3",
+  "real": {
+   "stdout": "ann 25\nbob 30\ncat 30\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort table.txt | uniq -w3 -D",
+  "real": {
+   "stdout": "ann 25\nann 4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -s 2 <<< $'1 a\\n2 a\\n3 b'",
+  "real": {
+   "stdout": "1 a\n3 b\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -f 1 -s 1 -w 1 <<< $'x ab\\ny ac\\nz bc'",
+  "real": {
+   "stdout": "x ab\nz bc\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --count --repeated",
+  "real": {
+   "stdout": "      3 fig\n      2 pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --unique",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --all-repeated=separate",
+  "real": {
+   "stdout": "fig\nfig\nfig\n\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --all-repeated=prepend",
+  "real": {
+   "stdout": "\nfig\nfig\nfig\n\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --group",
+  "real": {
+   "stdout": "Apple\n\nBanana\n\napple\n\nbanana\n\nfig\nfig\nfig\n\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --group=both",
+  "real": {
+   "stdout": "\nApple\n\nBanana\n\napple\n\nbanana\n\nfig\nfig\nfig\n\npear\npear\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --group=prepend",
+  "real": {
+   "stdout": "\nApple\n\nBanana\n\napple\n\nbanana\n\nfig\nfig\nfig\n\npear\npear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "sort words.txt | uniq --group=append",
+  "real": {
+   "stdout": "Apple\n\nBanana\n\napple\n\nbanana\n\nfig\nfig\nfig\n\npear\npear\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq --ignore-case --skip-fields=0 --skip-chars=0 --check-chars=1 words.txt",
+  "real": {
+   "stdout": "pear\napple\nfig\npear\nbanana\nfig\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq sorted.txt out.txt; cat out.txt",
+  "real": {
+   "stdout": "apple\nbanana\nfig\npear\n",
+   "status": 0,
+   "changes": [
+    "file 14b885b9bf92f07e /evs/plum/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "sort words.txt | uniq - out.txt; cat out.txt",
+  "real": {
+   "stdout": "Apple\nBanana\napple\nbanana\nfig\npear\n",
+   "status": 0,
+   "changes": [
+    "file 0428a0b4c151b410 /evs/plum/out.txt"
+   ]
+  }
+ },
+ {
+  "script": "printf 'a\\0a\\0b\\0' | uniq -z -c | od -c",
+  "real": {
+   "stdout": "0000000                           2       a  \\0                        \n0000020   1       b  \\0\n0000024\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf '' | uniq -c",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -d sorted.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -D sorted.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -u <<< $'a\\na'",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq --group empty.txt",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq dir",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: error reading 'dir': Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq a.txt b.txt c.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: extra operand 'c.txt'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -w abc a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: abc: invalid number of bytes to compare\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -f abc a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: abc: invalid number of fields to skip\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -s -1 a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: -1: invalid number of bytes to skip\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -w",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: option requires an argument -- 'w'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -c -D words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --group -c words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --group -d words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --group=bad words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: invalid argument 'bad' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --all-repeated=bad words.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: invalid argument 'bad' for '--all-repeated'\nValid arguments are:\n  - 'none'\n  - 'prepend'\n  - 'separate'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -x a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: invalid option -- 'x'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --no-such-option a.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: unrecognized option '--no-such-option'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq words.txt /evs/out.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: /evs/out.txt: Permission denied\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq words.txt dir",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: dir: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq words.txt no/such/folder/out.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: no/such/folder/out.txt: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq 'no such file.txt'",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: 'no such file.txt': No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq /evs/keys/secret",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: /evs/keys/secret: Permission denied\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -i words.txt",
+  "real": {
+   "stdout": "pear\napple\nfig\npear\nbanana\nfig\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\na' | uniq -c",
+  "real": {
+   "stdout": "      2 a\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "printf 'a\\na' | uniq | od -c",
+  "real": {
+   "stdout": "0000000   a  \\n\n0000002\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq noend.txt | od -c",
+  "real": {
+   "stdout": "0000000   f   i   r   s   t  \\n   l   a   s   t  \\n\n0000013\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq blank.txt",
+  "real": {
+   "stdout": "x\n\ny\n\nz\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c blank.txt",
+  "real": {
+   "stdout": "      1 x\n      3 \n      1 y\n      1 \n      1 z\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq newline.txt | od -c",
+  "real": {
+   "stdout": "0000000  \\n\n0000001\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -d -u words.txt; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq words.txt words.txt; wc -c words.txt",
+  "real": {
+   "stdout": "0 words.txt\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
+  }
+ },
+ {
+  "script": "uniq -w 0 words.txt",
+  "real": {
+   "stdout": "pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -f 9 words.txt",
+  "real": {
+   "stdout": "pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -s 100 words.txt",
+  "real": {
+   "stdout": "pear\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c -w 2 -f 1 table.txt",
+  "real": {
+   "stdout": "      1 bob 30\n      1 ann 4\n      1 cat 30\n      1 ann 25\n      1 dan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -1 table.txt",
+  "real": {
+   "stdout": "bob 30\nann 4\ncat 30\nann 25\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq +1 table.txt",
+  "real": {
+   "stdout": "bob 30\nann 4\ncat 30\nann 25\ndan 100\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -f1 <<< $'a  x\\nb x\\nc\\tx'",
+  "real": {
+   "stdout": "a  x\nb x\nc\tx\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq - < words.txt",
+  "real": {
+   "stdout": "pear\napple\nApple\nfig\npear\nbanana\nfig\nBanana\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -- -dash.txt",
+  "real": {
+   "stdout": "dashed\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq 'with space.txt'",
+  "real": {
+   "stdout": "spaced\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq <<< $'a\\na \\n a\\na'",
+  "real": {
+   "stdout": "a\na \n a\na\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq crlf.txt | od -c",
+  "real": {
+   "stdout": "0000000   w   i   n  \\r  \\n   d   o   s  \\r  \\n\n0000012\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -i <<< $'\\303\\211\\n\\303\\251'",
+  "real": {
+   "stdout": "É\né\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq bin.dat | od -c",
+  "real": {
+   "stdout": "0000000   a  \\0   b 001 377  \\n 200   t   a   i   l  \\n\n0000014\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "yes | head -n 12345 | uniq -c",
+  "real": {
+   "stdout": "  12345 y\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "seq 100000 | uniq | head -n 1; echo ${PIPESTATUS[1]}",
+  "real": {
+   "stdout": "1\n141\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c -d words.txt; uniq --group=append -w1 words.txt; uniq --all-repeated=separate -z <(printf 'a\\0a\\0b\\0b\\0') | od -c",
+  "real": {
+   "stdout": "      2 fig\npear\n\napple\n\nApple\n\nfig\n\npear\n\nbanana\n\nfig\nfig\n\nBanana\n\n0000000   a  \\0   a  \\0  \\0   b  \\0   b  \\0\n0000011\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -f x a.txt; uniq -f -1 a.txt; uniq -s 1x a.txt; uniq -w '' a.txt; uniq a.txt b c; uniq words.txt no/x; uniq --s",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: x: invalid number of fields to skip\nuniq: -1: invalid number of fields to skip\nuniq: 1x: invalid number of bytes to skip\nuniq: : invalid number of bytes to compare\nuniq: extra operand 'c'\nTry 'uniq --help' for more information.\nuniq: no/x: No such file or directory\nuniq: option '--s' is ambiguous; possibilities: '--skip-fields' '--skip-chars'\nTry 'uniq --help' for more information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq --group= words.txt; uniq --group -u words.txt; uniq --all-repeated -c words.txt; uniq < dir",
+  "real": {
+   "stdout": "",
+   "stderr": "uniq: ambiguous argument '' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\nuniq: --group is mutually exclusive with -c/-d/-D/-u\nTry 'uniq --help' for more information.\nuniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\nuniq: error reading '-': Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq dir out; ls out; uniq missing.txt out2; ls out2",
+  "real": {
+   "stdout": "out\n",
+   "stderr": "uniq: error reading 'dir': Is a directory\nuniq: missing.txt: No such file or directory\nls: cannot access 'out2': No such file or directory\n",
+   "status": 2,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/out"
+   ]
+  }
+ },
+ {
+  "script": "uniq -1 -2 table.txt; uniq -12 table.txt; uniq +1 -c table.txt; uniq +1 +2 table.txt; uniq -- +1",
+  "real": {
+   "stdout": "bob 30\nbob 30\n      1 bob 30\n      1 ann 4\n      1 cat 30\n      1 ann 25\n      1 dan 100\nbob 30\nann 4\ncat 30\nann 25\ndan 100\n",
+   "stderr": "uniq: +1: No such file or directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "uniq -D -u words.txt; uniq -d -u words.txt; uniq -D -d words.txt; uniq -f 99999999999999999999 words.txt; uniq -w 0 words.txt; uniq -f 1 -c blank.txt",
+  "real": {
+   "stdout": "fig\nfig\nfig\npear\npear\n      7 x\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "uniq -c <(printf 'a\\na') | od -c; uniq words.txt words.txt; cat words.txt; uniq -cz <(printf 'a\\0a') | od -c",
+  "real": {
+   "stdout": "0000000                           2       a  \\n\n0000012\n0000000                           2       a  \\0\n0000012\n",
+   "status": 0,
+   "changes": [
+    "file e3b0c44298fc1c14 /evs/plum/words.txt"
+   ]
+  }
+ }
+]

@@ -1,0 +1,281 @@
+// Package scriptevs gives a script of package urbash the network's files (DESIGN-COMPUTE §61.2), over the calls of sidecar's
+// script_files.go: those of the daemon for ur bash in a terminal, and those of the run itself for the Harness's shell, which
+// this package is as well (shell.go).
+package scriptevs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
+	"github.com/urnetwork/sidecar/urbash"
+)
+
+// A Git repository's files are changed in a clone, and the caller has none.
+var ErrGitRepository = errors.New("this repository is written with Git: change it in your workspace, then commit and push")
+
+// The network's files.
+type Evs struct {
+	// The network by its name, "" for the only one.
+	Network string
+	// Makes one call by its method's name.
+	Call func(ctx context.Context, method string, params any, result any) error
+	// Makes a Git repository's folder a working copy, nil where there are none.
+	Copy func(ctx context.Context, repoId sidecar.Id) error
+	// Tells the script's caller something, beside its output.
+	Say func(text string)
+	// Asks whether a script may replace or remove as many files as this. An error is a no.
+	Ask func(ctx context.Context, count int) error
+
+	stateLock sync.Mutex
+	repos     []*sidecar.ScriptRepo
+}
+
+var _ urbash.Evs = (*Evs)(nil)
+
+func (self *Evs) Confirm(ctx context.Context, count int) error {
+	return self.Ask(ctx, count)
+}
+
+// A repo by the name it has under /evs, nil for none or for one of two.
+func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
+	if _, err := self.Repos(ctx); err != nil {
+		return nil
+	}
+	var found *sidecar.ScriptRepo
+	for _, repo := range self.known() {
+		// a name with a / is shown with a - for it
+		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
+		repoId, err := sidecar.ParseToolId(name)
+		if repo.Name != name && !(err == nil && repoId == repo.RepoId) && !(isOneOf && start != "" && strings.HasPrefix(repo.RepoId.String(), start)) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = repo
+	}
+	return found
+}
+
+func (self *Evs) known() []*sidecar.ScriptRepo {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.repos
+}
+
+func (self *Evs) keep(repos []*sidecar.ScriptRepo) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.repos = repos
+}
+
+// Asks for the repositories again when they are next looked for, as a shell that stays open does for each command.
+func (self *Evs) Forget() { self.keep(nil) }
+
+func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
+	known := self.known()
+	if known == nil {
+		reply := &sidecar.ScriptReposReply{}
+		if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
+			return nil, err
+		}
+		known = reply.Repos
+		self.keep(known)
+	}
+	repos := []*urbash.Repo{}
+	for _, repo := range known {
+		repos = append(repos, &urbash.Repo{Id: repo.RepoId.String(), Name: repo.Name, Locked: repo.Locked, ReadOnly: repo.ReadOnly, Git: repo.Git})
+	}
+	return repos, nil
+}
+
+// What a refusal is to a file system.
+func ErrorOf(refusal *sidecar.ScriptRefusal) error {
+	if refusal == nil {
+		return nil
+	}
+	var err error
+	switch {
+	case refusal.Kind == sidecar.ScriptAbsent:
+		err = fs.ErrNotExist
+	case refusal.Kind == sidecar.ScriptNotFolder:
+		err = bash.ErrNotDirectory
+	case refusal.Kind == sidecar.ScriptChanged:
+		err = urbash.ErrChanged
+	case refusal.Text != "":
+		err = errors.New(refusal.Text)
+	default:
+		err = fs.ErrPermission
+	}
+	if refusal.Path != "" {
+		return &fs.PathError{Op: "save", Path: refusal.Path, Err: err}
+	}
+	return err
+}
+
+func (self *Evs) place(place *urbash.Place) (sidecar.ScriptPlace, error) {
+	repoId, err := sidecar.ParseId(place.Repo.Id)
+	return sidecar.ScriptPlace{Network: self.Network, RepoId: repoId, Ref: place.Ref, Path: place.Path}, err
+}
+
+func versionOf(version *sidecar.ScriptVersion) *urbash.Version {
+	if version == nil {
+		return &urbash.Version{}
+	}
+	made := &urbash.Version{Number: version.Version, PushId: version.PushId.String(), ByteCount: version.ByteCount}
+	if version.TimeMillis != 0 {
+		made.Time = time.UnixMilli(version.TimeMillis)
+	}
+	return made
+}
+
+func (self *Evs) List(ctx context.Context, place *urbash.Place) ([]*urbash.Entry, error) {
+	params, err := self.place(place)
+	if err != nil {
+		return nil, err
+	}
+	reply := &sidecar.ScriptListReply{}
+	if err := self.Call(ctx, sidecar.DaemonMethodScriptList, &params, reply); err != nil {
+		return nil, err
+	}
+	if reply.Refusal != nil {
+		return nil, ErrorOf(reply.Refusal)
+	}
+	entries := []*urbash.Entry{}
+	for _, entry := range reply.Entries {
+		entries = append(entries, &urbash.Entry{Name: entry.Name, Folder: entry.Folder, Generated: entry.Generated})
+	}
+	return entries, nil
+}
+
+func (self *Evs) Stat(ctx context.Context, place *urbash.Place, sized bool) (*urbash.Version, error) {
+	params, err := self.place(place)
+	if err != nil {
+		return nil, err
+	}
+	reply := &sidecar.ScriptStatReply{}
+	if err := self.Call(ctx, sidecar.DaemonMethodScriptStat, &sidecar.ScriptStatParams{ScriptPlace: params, Sized: sized}, reply); err != nil {
+		return nil, err
+	}
+	if reply.Refusal != nil {
+		return nil, ErrorOf(reply.Refusal)
+	}
+	return versionOf(reply.Version), nil
+}
+
+func (self *Evs) Read(ctx context.Context, place *urbash.Place, out io.Writer) (*urbash.Version, error) {
+	params, err := self.place(place)
+	if err != nil {
+		return nil, err
+	}
+	read := &sidecar.ScriptReadParams{ScriptPlace: params}
+	for {
+		reply := &sidecar.ScriptReadReply{}
+		if err := self.Call(ctx, sidecar.DaemonMethodScriptRead, read, reply); err != nil {
+			return nil, err
+		}
+		if reply.Refusal != nil {
+			return nil, ErrorOf(reply.Refusal)
+		}
+		if _, err := out.Write(reply.Content); err != nil {
+			return nil, err
+		}
+		read.Offset += int64(len(reply.Content))
+		if reply.Version == nil || reply.Version.ByteCount <= read.Offset || len(reply.Content) == 0 {
+			return versionOf(reply.Version), nil
+		}
+		read.Version = reply.Version.Version
+	}
+}
+
+func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.Change) ([]*urbash.Version, error) {
+	repoId, err := sidecar.ParseId(repo.Id)
+	if err != nil {
+		return nil, err
+	}
+	params := &sidecar.ScriptSaveParams{Network: self.Network, RepoId: repoId}
+	for _, change := range changes {
+		saved := &sidecar.ScriptChange{Path: change.Path, Content: change.Content, Remove: change.Remove, Folder: change.Folder}
+		if change.Base != nil {
+			saved.BaseVersion = change.Base.Number
+			if saved.BasePushId, err = sidecar.ParseId(change.Base.PushId); err != nil {
+				return nil, err
+			}
+		}
+		params.Changes = append(params.Changes, saved)
+	}
+	reply := &sidecar.ScriptSaveReply{}
+	if err := self.Call(ctx, sidecar.DaemonMethodScriptSave, params, reply); err != nil {
+		return nil, err
+	}
+	if reply.Refusal != nil && reply.Refusal.Kind == sidecar.ScriptUncopied {
+		if self.Copy == nil {
+			return nil, ErrGitRepository
+		}
+		// the first change in a git repo's folder makes it a working copy, and what the script read is what it holds
+		if err := self.Copy(ctx, repoId); err != nil {
+			return nil, err
+		}
+		for i, change := range changes {
+			if change.Folder {
+				continue
+			}
+			if err := self.baseInCopy(ctx, params.Changes[i], repo, change); err != nil {
+				return nil, err
+			}
+		}
+		reply = &sidecar.ScriptSaveReply{}
+		if err := self.Call(ctx, sidecar.DaemonMethodScriptSave, params, reply); err != nil {
+			return nil, err
+		}
+		if reply.Refusal == nil {
+			self.Say(fmt.Sprintf("/evs/%s is a Git repository, so its changes stay on this device until git commit and git push", repo.Name))
+		}
+	}
+	if reply.Refusal != nil {
+		return nil, ErrorOf(reply.Refusal)
+	}
+	versions := []*urbash.Version{}
+	for _, version := range reply.Versions {
+		versions = append(versions, versionOf(version))
+	}
+	return versions, nil
+}
+
+// Gives a change that was made on evs' version the one that a working copy just made has of the same file. The clone is
+// of the newest version, so a file that someone changed since the script read it is refused as anywhere else.
+func (self *Evs) baseInCopy(ctx context.Context, change *sidecar.ScriptChange, repo *urbash.Repo, made *urbash.Change) error {
+	if made.Base != nil {
+		newest, err := self.Stat(ctx, &urbash.Place{Repo: repo, Ref: "main", Path: made.Path}, false)
+		if err != nil {
+			return err
+		}
+		if newest.Number != made.Base.Number {
+			return urbash.ErrChanged
+		}
+	}
+	params, err := self.place(&urbash.Place{Repo: repo, Path: made.Path})
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.ScriptStatReply{}
+	if err := self.Call(ctx, sidecar.DaemonMethodScriptStat, &sidecar.ScriptStatParams{ScriptPlace: params}, reply); err != nil {
+		return err
+	}
+	change.BaseVersion, change.BasePushId = 0, sidecar.Id{}
+	if reply.Version != nil {
+		if made.Base == nil {
+			return urbash.ErrChanged
+		}
+		change.BaseVersion = reply.Version.Version
+	}
+	return nil
+}

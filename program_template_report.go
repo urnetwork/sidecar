@@ -140,10 +140,11 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	} else {
 		result.cluster(plan.tasks)
 	}
-	if result.Low != report.Low || result.High != report.High || result.Gain != report.Gain || result.Verdict != report.Verdict || result.WordingSpread != report.WordingSpread {
+	if result.Low != report.Low || result.High != report.High || result.Gain != report.Gain || result.Verdict != report.Verdict || result.WordingSpread != report.WordingSpread ||
+		result.TooEasy != report.TooEasy || result.TooHard != report.TooHard {
 		return nil, ErrProgramEvalEvidence
 	}
-	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, DroppedDrafts: self.dropped, Words: result.Words(), Rules: slices.Clone(self.reports)}
+	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, DroppedDrafts: self.dropped, Words: result.skillWords(), Rules: slices.Clone(self.reports)}
 	if self.teach != nil {
 		view.Words = result.teachWords(self.teach.state)
 		var err error

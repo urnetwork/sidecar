@@ -1225,13 +1225,14 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		path.names = names
 	}
 	reseedCount := self.client.pins.reseedCount(self.repoId, refId)
-	// each path's record, and the floor it and the cached listings give, as the store holds them now
+	// each path's record, and the floor it, the cached listings and the walk's earlier reads give, as the store holds
+	// them now
 	loadRecords := func() error {
 		for _, path := range paths {
 			if path.token != nil {
 				continue
 			}
-			path.record, path.floor, path.more, path.moreAsked = nil, 0, nil, false
+			path.record, path.floor, path.more, path.moreAsked = nil, path.walkFloor, nil, false
 			record, ok, err := self.client.pins.ReadRecord(self.repoId, refId, path.path)
 			if err != nil {
 				return err

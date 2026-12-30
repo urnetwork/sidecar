@@ -1,0 +1,20 @@
+ur agents end: end somebody's access to a session
+
+With a person it ends what they may do with a session of yours, on the computer
+where it runs: it stops working for them, and nothing new starts. Without one it
+gives up your own access to a teammate's session. ur asks you in the terminal
+first.
+
+Options:
+  <agent>   the session's name, as ur agents ls or ur agents team shows it
+  <person>  the teammate's address or their device, as ur agents team names it
+
+Examples:
+  ur agents end lantern-build dana@plum-works.example
+      Dana can't use this session of yours any more
+  ur agents end garden-plan
+      gives up your access to a teammate's session
+
+See also:
+  ur agents share
+  ur agents team

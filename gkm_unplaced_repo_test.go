@@ -187,7 +187,8 @@ func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
 // A device's own sync asks for a new repo's forms as its RepoCreate lands, ahead of the PUT that places it, and gkm goes
 // on answering that 404 for some seconds. The creation right after the placement forms the group through it, for the
 // repos any of their admins may finish as for others, where a Team's directory and record each waited for the device's
-// next try. One of another device whose group stands is still told so, and forms no second.
+// next try. One of another device whose group stands and whose delivery has yet to come is still told so, and forms no
+// second.
 func TestCreateGroupFormedByAnyGoesPastTheNotFoundItsOwnSyncCached(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	args := world.createArgs()

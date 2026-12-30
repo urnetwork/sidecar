@@ -1,0 +1,16 @@
+ur tls account status: the accounts, and what is due
+
+Shows for each domain its account, whether this computer has the key, whether a
+new key is due, and the DNS name that the domain has to point to.
+
+Options:
+  <domain>  one domain alone; every one if left out
+
+Examples:
+  ur tls account status
+      every account of the network
+  ur tls account status garden.example
+      one of them
+
+See also:
+  ur tls account roll

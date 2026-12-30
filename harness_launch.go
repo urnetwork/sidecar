@@ -120,6 +120,8 @@ type harnessRemoteReference interface {
 type harnessCarried interface {
 	// The run that asked, the zero Id for none.
 	askerRun() Id
+	// AgentRegisterArgs.TakeName for the agent that stands for it.
+	takeName(name AgentName) bool
 }
 
 // Text for an agent that stands for one on another device.

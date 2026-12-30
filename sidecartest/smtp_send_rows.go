@@ -131,7 +131,8 @@ func RunS6NoRecordReachesTheMxBeforeItsPart(t testing.TB, newWorld SmtpSendWorld
 }
 
 // S6: an MX that cannot be authenticated, a self-signed certificate the device's DoH does not name, is refused
-// inside the handshake: the MX sees no command inside TLS, and the domain's outcome is tls_refused with a DSN.
+// inside the handshake: the MX sees no command inside TLS, and the domain's outcome is tls_refused with a DSN. It says
+// TL4, the level the person may allow for the domain (SmtpDomainOutcome.TlsLevel).
 func RunS6NoUnauthenticatedMx(t testing.TB, newWorld SmtpSendWorldMaker) {
 	t.Helper()
 	world := newWorld(t, nil)

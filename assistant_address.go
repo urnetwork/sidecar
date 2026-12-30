@@ -1,7 +1,8 @@
 //go:build !ios_extension
 
 // The address at which one computer of a person serves their private tools to assistants outside URnetwork, such as
-// Claude and ChatGPT (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597), and the one rule for who may serve them:
+// Claude and ChatGPT (DESIGN-MCP.md §51.30, and §51.9 for the enclave's; owner decisions 1593, 1596 and 1597), and the one
+// rule for who may serve them:
 //
 //	the network's MCP enclave   mcp.<net>.<root>, under its Team plan (computeservice's enclave_mcp.go)
 //	a person's own computer     assistant-<h>.<net>.<root>, on every plan, once its person turned it on there. <h> is the first

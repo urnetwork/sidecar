@@ -123,6 +123,9 @@ type recordLogQueue struct {
 	// the stream's newest counter, once read
 	counter       uint64
 	counterLoaded bool
+	// whether evs refused the log's last plan for its paths alone, so its entries go as soon as a new plan is made from a
+	// fresh read of the stream
+	pathsRefused bool
 }
 
 // The queue of logId, made on first use.
@@ -625,12 +628,27 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 	return self.pump(ctx, true)
 }
 
+// Flush, which ends once sent holds: what others recorded since waits for the loop's next pass, and where another pass
+// took the caller's entries along nothing is sent. Many agents that close at once so share their pushes, and none waits
+// for what the others go on recording.
+func (self *recordWriter) flushUntil(ctx context.Context, sent func() bool) error {
+	return self.pumpUntil(ctx, true, sent)
+}
+
 // One pass over every queue: each due log sends plans until one fails or nothing is due. A log whose key was made past
 // what this device has read holds up no other: it goes again at its next attempt.
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
+	return self.pumpUntil(ctx, force, func() bool { return false })
+}
+
+// pump, which ends between two pushes once enough holds.
+func (self *recordWriter) pumpUntil(ctx context.Context, force bool, enough func() bool) error {
 	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
+	if enough() {
+		return nil
+	}
 	if owner := self.privateQueue; owner != nil {
 		if !owner.enter(self.boundStreams()) {
 			return ErrRecordStreamsUnavailable
@@ -642,6 +660,9 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	}
 	errs := []error{}
 	for _, logId := range self.queueLogIds() {
+		if enough() {
+			break
+		}
 		self.atStep("sending log " + logId.String())
 		if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); ok && !deposit {
 			if err := self.adopt(ctx, logId); err != nil {
@@ -656,7 +677,7 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 				continue
 			}
 		}
-		for {
+		for !enough() {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -1310,9 +1331,33 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 		queue.plan = nil
 		if code == protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE || code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
 			queue.counterLoaded = false
+			queue.pathsRefused = true
 		}
 	}()
 	self.backoff(plan.LogId)
+}
+
+// What flush, a pass over the queues, answers, run again where evs refused a plan of one of logIds for its paths alone
+// (LandReplanCount): the push was built on a head that another push of this device had moved by the time it came, as the
+// one that opens a new path epoch does, and nothing else stands in its way. It ends once landed holds, and at any other
+// failure, which the writer's loop goes on from.
+func (self *recordWriter) flushReplanned(ctx context.Context, logIds []Id, landed func() bool, flush func() error) error {
+	for try := 0; ; try += 1 {
+		err := flush()
+		if err == nil || landed() || ctx.Err() != nil || self.settings.LandReplanCount <= try || !self.pathsRefused(logIds) {
+			return err
+		}
+	}
+}
+
+// Whether one of logIds waits for a new plan because of its last one's paths alone.
+func (self *recordWriter) pathsRefused(logIds []Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(logIds, func(logId Id) bool {
+		queue, ok := self.logQueues[logId]
+		return ok && queue.pathsRefused
+	})
 }
 
 // A plan committed: the chain's records acknowledged, the counter written, the plan dropped, then the hooks.
@@ -1532,6 +1577,8 @@ type recordHeldBody struct {
 	// a sealed body in its held file in place of SealedBody, which is then empty: its size and SHA-256
 	SealedBodyByteCount int64  `json:"sealed_body_byte_count,omitempty"`
 	SealedBodySha256    []byte `json:"sealed_body_sha256,omitempty"`
+	// The size of a sealed body its document holds, in a listing's row, which leaves the bytes there.
+	listedByteCount int64
 }
 
 // A held body's file name, beside its document's.
@@ -1552,7 +1599,7 @@ func (self *recordHeldBody) byteCount() int64 {
 	if self.SealedBodyByteCount != 0 {
 		return self.SealedBodyByteCount
 	}
-	return int64(len(self.SealedBody))
+	return max(self.listedByteCount, int64(len(self.SealedBody)))
 }
 
 // A held body's file name: its counter in 20 decimal digits, so a listing sorts by counter.
@@ -1613,26 +1660,37 @@ func (self *recordWriter) unsentBodyCount() (int, error) {
 	return count, nil
 }
 
-// Every body of logId the writer holds, by counter.
+// Every body of logId the writer holds, by counter, none with its bytes: what waits may be all of a spool's budget
+// (SidecarIngestSettings.SpoolByteCount), so one body is read at a time. readHeldBody reads one whole.
 func (self *recordWriter) heldBodies(logId Id) ([]*recordHeldBody, error) {
+	return self.oldestHeldBodies(logId, math.MaxInt)
+}
+
+// heldBodies' first count.
+func (self *recordWriter) oldestHeldBodies(logId Id, count int) ([]*recordHeldBody, error) {
 	entries, err := self.store.List(recordHeldBodyDirectory + "/" + recordChainIdText(logId) + "/")
 	if err != nil {
 		return nil, err
 	}
-	held := []*recordHeldBody{}
+	counters := []uint64{}
 	for _, entry := range entries {
 		name := entry.Name[strings.LastIndexByte(entry.Name, '/')+1:]
 		counter, err := strconv.ParseUint(name, 10, 64)
 		if err != nil || recordHeldBodyName(logId, counter) != entry.Name {
 			return nil, fmt.Errorf("%w: a held body named %q", ErrRecordChainCorrupt, entry.Name)
 		}
+		counters = append(counters, counter)
+	}
+	slices.Sort(counters)
+	held := []*recordHeldBody{}
+	for _, counter := range counters[:min(len(counters), count)] {
 		body, err := self.readHeldBody(logId, counter)
 		if err != nil {
 			return nil, err
 		}
+		body.listedByteCount, body.SealedBody = int64(len(body.SealedBody)), nil
 		held = append(held, body)
 	}
-	slices.SortFunc(held, func(a *recordHeldBody, b *recordHeldBody) int { return cmp.Compare(a.Counter, b.Counter) })
 	return held, nil
 }
 
@@ -1720,14 +1778,14 @@ func (self *recordWriter) bodiesStay(logId Id, own bool) bool {
 // Adds to plan, a stream push, the oldest bodies the writer holds for its log that fit it and the store's room: their
 // headers went before. The answer is whether any are held at all.
 func (self *recordWriter) planHeldBodies(plan *recordPushPlan) (bool, error) {
-	held, err := self.heldBodies(plan.LogId)
+	held, err := self.oldestHeldBodies(plan.LogId, recordPushEntryCount(self.settings))
 	if err != nil || len(held) == 0 {
 		return false, err
 	}
 	// Only the oldest fitting prefix can join a new plan. The writer's own
 	// entries already count in the journal. These bodies no longer do.
 	room := plan.afterIngested(self.historyBytesLeft(plan.LogId))
-	for _, body := range held[:min(len(held), recordPushEntryCount(self.settings))] {
+	for _, body := range held {
 		if room >= 0 {
 			if body.byteCount() >= room {
 				break

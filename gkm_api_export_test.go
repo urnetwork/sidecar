@@ -5,8 +5,15 @@
 package sidecar
 
 import (
+	"context"
 	"net/http"
 )
+
+// The repo that a read of devices' keys names, false for none (withGkmReaderRepo).
+func GkmReaderRepoNamed(ctx context.Context) (Id, bool) {
+	repoId, ok := ctx.Value(gkmReaderRepoKey{}).(Id)
+	return repoId, ok
+}
 
 // The error GkmApi gives an answer of status that is no success, with header and body as gkm or the lb sent them.
 func GkmAnswerError(status int, header http.Header, body []byte) error {

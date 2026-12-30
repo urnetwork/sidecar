@@ -571,6 +571,14 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 	if err != nil {
 		return nil, err
 	}
+	if target.Incarnation < view.GetIncarnation() {
+		// a later start that came to nothing leaves the enclave as it was
+		read, err := self.settings(ctx, target.EnclaveId)
+		if err != nil {
+			return nil, err
+		}
+		view = enclaveStandingView(read.File, target, view)
+	}
 	observation := &EnclaveKeeperObservation{View: view, Revoked: row.GetRevokedAt() != 0,
 		ProviderLost: view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED && view.GetFailure() == EnclaveFailureLost}
 	if notAfter := row.GetNotAfter(); notAfter != 0 {

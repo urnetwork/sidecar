@@ -82,7 +82,7 @@ type teamAgentLink struct {
 }
 
 // How ur daemon, which has no member replica, opens the link to a teammate's device for the person at this computer (owner
-// decision 1718): with no unlock, since the teammate's approval is the limit, which each use asks for again. It opens the
+// decision 1734): with no unlock, since the teammate's approval is the limit, which each use asks for again. It opens the
 // sessions that another member's person allowed one by one, and nothing else (requestedDeviceManagementBy). The daemon's
 // team methods alone hand one down, once they checked that a person asks (daemon_team_agents.go).
 type teamAgentWay struct {
@@ -488,7 +488,7 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 		// nor a policy: its first entry does
 		return 0, nil
 	}
-	again, err := self.presentApproved(inbox, filer, sessions, func(request *StoredApprovalRequest) error {
+	again, err := self.presentApproved(inbox, filer, sessions, func(request *StoredApprovalRequest) (*SidecarOutcome, error) {
 		return self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
 	})
 	_, ports, portsErr := self.sidecar.filedPortRequests()
@@ -502,8 +502,8 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 		forward, err := self.sidecar.personPortRequest(request)
 		return err == nil && forward == nil
 	})
-	portsAgain, portsErr := self.presentApproved(inbox, filer, ports, func(request *StoredApprovalRequest) error {
-		return self.sidecar.presentPortRequest(ctx, request)
+	portsAgain, portsErr := self.presentApproved(inbox, filer, ports, func(request *StoredApprovalRequest) (*SidecarOutcome, error) {
+		return nil, self.sidecar.presentPortRequest(ctx, request)
 	})
 	if again == 0 || 0 < portsAgain && portsAgain < again {
 		again = portsAgain
@@ -512,9 +512,10 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 }
 
 // Presents each approved one of requests, and answers when the next is due, 0 for never. The ledger's own rows wake the
-// keeper, so one that gave no access waits, each time longer, however often this is called.
+// keeper, so one that gave no access waits, each time longer, however often this is called. present answers what is known
+// of the grant's entry, nil for nothing, which says why one isn't there yet.
 func (self *teamAgents) presentApproved(inbox *ApprovalInbox, filer *AclGrantFiler, requests []*StoredApprovalRequest,
-	present func(request *StoredApprovalRequest) error) (time.Duration, error) {
+	present func(request *StoredApprovalRequest) (*SidecarOutcome, error)) (time.Duration, error) {
 	again, errs := time.Duration(0), []error{}
 	for _, request := range slices.Backward(requests) {
 		approvalId, now := request.ApprovalId(), clockOrReal(self.sidecar.clock).Now()
@@ -535,7 +536,7 @@ func (self *teamAgents) presentApproved(inbox *ApprovalInbox, filer *AclGrantFil
 			next.next = now.Add(teamAgentTryWaitOf(next.count))
 			// kept first: what this files wakes the keeper before it returns
 			self.tried(approvalId, next)
-			err := present(request)
+			outcome, err := present(request)
 			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
 				err = errors.Join(err, statusErr)
 			} else if !waits {
@@ -545,6 +546,9 @@ func (self *teamAgents) presentApproved(inbox *ApprovalInbox, filer *AclGrantFil
 			}
 			if err == nil {
 				err = errors.New("the network's log hasn't confirmed it")
+				if outcome != nil && outcome.Err != nil {
+					err = fmt.Errorf("%w: %w", err, outcome.Err)
+				}
 			}
 			errs = append(errs, fmt.Errorf("try %d, the next in %s: %w", next.count, teamAgentTryWaitOf(next.count), err))
 			try = next

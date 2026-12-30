@@ -15,7 +15,8 @@ import (
 )
 
 // A small versionless file's segment lies in its push's batch record at the source and in seg/ at the destination. The
-// compare passes it, and stops at a segment that no version of the source names so or whose bytes are others.
+// compare passes it, and stops at a segment that no version of the source names so, whose bytes are others or which the
+// destination has lost.
 func TestStorageMigrateComparePassesVersionlessContentTheDestinationAloneLists(t *testing.T) {
 	repoId, refId := evsTestId("repo"), evsTestId("ref")
 	digestOf := func(text string) []byte {
@@ -40,14 +41,11 @@ func TestStorageMigrateComparePassesVersionlessContentTheDestinationAloneLists(t
 	}
 	history := &EvsMirrorStore{repoId: repoId, store: newEvsTestStore(t), migrationReplay: true}
 	named, kept, stranger := digestOf("a setting"), digestOf("a file"), digestOf("nobody's")
-	entry, err := proto.Marshal(&protocol.EvsEntryVersion{Chain: []*protocol.EvsLocator{
-		{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT), Id: named, Staged: true},
-		{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: kept},
-	}})
+	staged, err := openEvsMigrationStaged(history.store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := evsMigrationNameVersionless(history.store, &EvsCheckedChange{Change: &protocol.EvsChange{EntrySha256: []byte{1}}, EntryVersion: entry}); err != nil {
+	if err := staged.note(named, true); err != nil {
 		t.Fatal(err)
 	}
 	statement := object(EvsMirrorStatementKey(refId, 1), digestOf("a statement"))
@@ -63,13 +61,15 @@ func TestStorageMigrateComparePassesVersionlessContentTheDestinationAloneLists(t
 		{name: "other bytes", destination: []*protocol.EvsListedObject{object(EvsMirrorSegmentKey(named), stranger), statement}, source: []*protocol.EvsListedObject{statement}, want: object(EvsMirrorSegmentKey(named), nil).GetKey()},
 		{name: "kept content", destination: []*protocol.EvsListedObject{object(EvsMirrorSegmentKey(kept), kept), statement}, source: []*protocol.EvsListedObject{statement}, want: object(EvsMirrorSegmentKey(kept), nil).GetKey()},
 		{name: "a segment of no version", destination: []*protocol.EvsListedObject{mapped, object(EvsMirrorSegmentKey(stranger), stranger)}, source: []*protocol.EvsListedObject{mapped}, want: object(EvsMirrorSegmentKey(stranger), nil).GetKey()},
+		{name: "versionless content that neither lists", destination: []*protocol.EvsListedObject{statement}, source: []*protocol.EvsListedObject{statement}, want: object(EvsMirrorSegmentKey(named), nil).GetKey()},
 		{name: "a statement of its own", destination: []*protocol.EvsListedObject{mapped, statement}, source: []*protocol.EvsListedObject{mapped}, want: statement.GetKey()},
 	} {
-		key, err := storageMigrateCompare(t.Context(), lister(row.source...), lister(row.destination...), repoId, true,
-			func(string) (bool, error) { return false, nil },
+		key, err := storageMigrateCompare(t.Context(), lister(row.source...), lister(row.destination...), repoId, &storageStagedCheck{store: history, chunkCount: 1}, true,
 			func(object *protocol.EvsListedObject) (bool, error) {
-				return storageMigrateCarriedApart(object, func() (*EvsMirrorStore, error) { return history, nil })
-			}, func(*protocol.EvsListedObject) {})
+				return storageMigrateCarriedApart(object, history)
+			},
+			func(string) (bool, error) { return false, nil },
+			func(*protocol.EvsListedObject) error { return nil })
 		if err != nil || key != row.want {
 			t.Errorf("%s: %q, want %q, %v", row.name, key, row.want, err)
 		}

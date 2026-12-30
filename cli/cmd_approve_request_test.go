@@ -107,6 +107,30 @@ func TestApproveSaysAnAnswerHasNotGoneOut(t *testing.T) {
 	}
 }
 
+// This device's own request whose approval takes a presence key, and the person has none here (owner decision 1151): the
+// list offers a denial alone, and ur approve says where to approve it before it asks for a yes that nothing could sign.
+func TestApproveAsksNoYesThatAMissingPresenceKeySigns(t *testing.T) {
+	item := testUrDnsRequestItem(t, "")
+	item.Channel, item.KeyMissing, item.Elsewhere = protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, true, []string{"sam-phone"}
+	target := &testUrRequestsTarget{requests: []*sidecar.SidecarRequestItem{item}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), item.ApprovalId.String()+"  request dns_set  deny\n") {
+		t.Errorf("the list: exit %d: %s", code, stdout)
+	}
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "approve", item.ApprovalId.String()}); code != urExitFailed || len(target.requestDecisions) != 0 || tty.written.String() != "" ||
+		!strings.Contains(stderr.String(), "takes a presence key") || !strings.Contains(stderr.String(), "Approve it on sam-phone.") {
+		t.Errorf("an approval: exit %d, decided %v, the terminal showed %q: %s", code, target.requestDecisions, tty.written.String(), stderr)
+	}
+	target.requestDecisions = nil
+	tty = &testTty{lines: []string{"y"}}
+	if code := cli.main(t.Context(), []string{"ur", "approve", item.ApprovalId.String(), "--deny"}); code != urExitOk || !slices.Equal(target.requestDecisions, []string{item.ApprovalId.String() + " deny "}) {
+		t.Errorf("a denial: exit %d, decided %v: %s", code, target.requestDecisions, stderr)
+	}
+}
+
 // A target whose device lacks the line of a request's disclosure until it was asked for its requests lineAfter times.
 type testUrUndisclosedTarget struct {
 	testUrRequestsTarget

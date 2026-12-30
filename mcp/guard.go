@@ -5,9 +5,10 @@
 // a row refuses. No tool signs any of these, so the guard is a second line, which MCP-M3-26's actions suite tests
 // through every tool, and every evs and search tool reports its targets, which the catalog's check holds it to. A
 // listing passes what it would name through McpGuardOmit, which leaves out each item a row refuses: evs_repos and
-// search_status a secret repo, evs_list and a search's hits a mailbox's vault/ family.
+// search_status a secret repo (which evs_repos then adds as locked), evs_list and a search's hits a mailbox's vault/ family.
 //
-//	secret          every evs tool, search tool and ur://evs resource on a repo of kind secret, naming it included
+//	secret          every evs tool, search tool and ur://evs resource on a repo of kind secret, naming it included but
+//	                in evs_repos' locked rows (CO-232)
 //	config          every evs tool and ur://evs resource on the config repo but evs_repos naming it (QD-205)
 //	index           every evs tool and ur://evs resource on the search index's files, .ur-index/ on a file-mode ref
 //	                and anything on the ur/index ref, but evs_list naming them when asked (§11.14)

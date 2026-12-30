@@ -202,6 +202,11 @@ type RunFile struct {
 	// that launched it first (record_run_git_host.go).
 	GitHostRepositories []RunGitHostRepository `json:"git_host_repositories,omitempty"`
 	GitHostRunIds       []Id                   `json:"git_host_run_ids,omitempty"`
+	// Whether the run may use the skill library (skill_library.go), nil for what this device has for new runs. What a run
+	// launched goes by the one at the top.
+	SkillLibrary *bool `json:"skill_library,omitempty"`
+	// The same for the report of the commands that ur bash is missing (missing_commands.go).
+	ReportMissingCommands *bool `json:"report_missing_commands,omitempty"`
 	// For sidecar's Harness run as a connected harness's subagent (DESIGN-MCP.md §51.11), the session that asked: its
 	// agent, its harness and its run, so the run's history reads as any other's. Nil for every other run.
 	Asker *RunAsker `json:"asker,omitempty"`
@@ -288,6 +293,14 @@ func (self *RunFile) clone() *RunFile {
 	if self.Program != nil {
 		program := *self.Program
 		cloned.Program = &program
+	}
+	if self.SkillLibrary != nil {
+		library := *self.SkillLibrary
+		cloned.SkillLibrary = &library
+	}
+	if self.ReportMissingCommands != nil {
+		report := *self.ReportMissingCommands
+		cloned.ReportMissingCommands = &report
 	}
 	if self.Asker != nil {
 		cloned.Asker = self.Asker.clone()

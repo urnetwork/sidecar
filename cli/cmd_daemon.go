@@ -562,7 +562,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
 			}
 			if client := follower.Client(); client != nil {
-				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setConfigHold(follower.UpgradeHold())
 				networkStatus.setRefusal(client.Refusal())
 			}
 		}
@@ -1369,6 +1369,7 @@ func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBoo
 	settings.Instance = instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	settings.Harness.CommandText = urAgentCommandText
 	return settings
 }
 
@@ -1425,9 +1426,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// ends after everything this daemon runs has said what it had to, and before the instance's lock goes back: the next
 	// daemon writes the same file
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	crashFile := newUrDaemonCrashFile(cli.settings.DaemonLog)
 	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
 	idledOut := func() bool { return false }
 	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		// not as a panic ends it, whose stack the file takes
+		crashFile.end()
 		return runErr, urSupportStopReason(stopping, runErr, idledOut())
 	})
 	var log sidecar.Logger
@@ -1453,6 +1457,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
 	settings.Ingest.Scrub.Environment = urEnviron
+	settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -1573,6 +1578,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
+	if cli.inApp == nil {
+		// an app's process has a crash file of its own (the sdk's crash_output.go)
+		startUrDaemonCrashFile(crashFile, stateDirectory, log)
+	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)
 		allowOlder, _ := options.Bool("--allow-older")
@@ -1724,6 +1733,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory
+	skills := &urSkillsHost{}
 	closeLocalInference := func() {}
 	if !ephemeral && urlsErr == nil {
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
@@ -1863,6 +1873,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrNetworkLabels(running, nil, log)
 			// the person's Go apps, which run here from now on (daemon_go_apps.go)
 			startUrGoApps(running, stateDirectory, log)
+			// the skills an agent finds here (daemon_skills.go)
+			skills.start(ctx, running, stateDirectory, log)
+			// what ifconfig shows the network's own agents of the tunnel (tun_status.go)
+			network.shownTunnel().serve(running)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

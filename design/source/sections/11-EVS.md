@@ -177,7 +177,8 @@ commit   a PATH_EPOCH push (file and git mode alike; it carries no git commit, a
          every removal and expiry due when it lands, so a head lists two sources at most, though the format holds
          three (owner decision 585); pushes declaring an older epoch get 412 PATH_EPOCH, part and seal checks
          included, and re-tokenize (read, below)
-copy     one taskworker job per ref, for the newest map and its tail only, as P2 work (11.13), first hashing the
+copy     one taskworker job per ref, for the newest map and its tail only, as P2 work (11.13), in a repo that is active or
+         deleted, or while a replay still brings it (11.13.1's epochs row), first hashing the
          map's parts against the head's map_sha256 and checking their order, moving nothing and alarming on a
          mismatch (owner decision 230), then running the moves in descending token-path order, so a directory moves
          after its children and the root last (owner decision 231): each move reads the entry from the
@@ -726,12 +727,19 @@ keys      general repos keep each kind-5 segment's key in its sealed header, so 
           repos (record-class repos, group inboxes) keep a versionless path's one key in a slot that only that
           path's versions name and, in turn, the rename target of the push that removes it, reused by each next
           version until checkpoint rule (4), a CLOSURE or ur evs rekey
-          draws a fresh one in a new slot, so an overwrite writes no slot
+          draws a fresh one in a new slot, so an overwrite writes no slot; a slot that a versioned version names stays
+          for the repo's life with it (I-EVS-9), so a versionless version names one only beside a kind-1 locator, the
+          versioned content it goes on with (off, below), and its own new records go under a key of the path's own,
+          drawn fresh once no such content is left (409 VERSIONING), in the write that also seals anew each chunk it
+          keeps of the path's own, whose slot stood beside that content; what a version with a kind-1 locator leaves
+          when it is replaced or removed never includes a slot, since nothing in it says which one is the versioned
+          version's
 removal   a push removing a directory, and a ref's DELETE, list each versionless file below as a file removal (the
           client holds the tree), so the commit names every version it replaces and the purge deletes their content
           a minute later, at most ~26 h when its queue is lost (11.13's sweep); a versionless file below that the
           push did not list goes at its marker's collection: the removal fold alarms and carries its kind-5 segment
-          and slot ids in its marker, and the collection deletes them (collect, below; §2.8's evs-4, evs-5)
+          and, unless it has a kind-1 locator (keys, above), slot ids in its marker, and the collection deletes them
+          (collect, below; §2.8's evs-4, evs-5)
 off       version k+1 written versionless keeps the path's earlier versions, written on, for the repo's life unless
           a drop lists them (Dropped history, below; owner decision 173); if its content is unchanged and k's chain
           holds no diff or inline record, it cites k's records as kind 1, with no upload; else it writes one
@@ -1136,9 +1144,10 @@ place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, crea
           sidecar whose admin of the repo evs's guard honored (in config every config writer, owner decision 352),
           place/ keeping the cluster and creator it names, so another admin places such a repo whose creator is
           gone with its repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought
-          back place/ alone (owner decision 567); a whole move's driver, a repo admin,
-          continues any repo's, since a store coming back meets the placements it left, whichever device created
-          the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
+          back place/ alone (owner decision 567); a move's driver, a repo admin, continues any repo's, moved whole or
+          one after the other, since a storage coming back meets the placements it left, whichever device created
+          the repo, and repo/ takes it only into its own tombstone (11.13.1); a store that merges brings repos of
+          another log, which left no placement, and continues none; any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write
           repo/<id> there (If-None-Match), so of two racing creates exactly one places the repo, and a retry never
           moves it
@@ -1348,8 +1357,10 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
              never a reuse source's; a versionless version's kind-1 locators only from its path's base version or a
              path this push removes, and no kind-2 locator; no slot a versionless version names named by another
              path's version, but a version the push creates may name the slot of a path this push removes (a rename),
-             each kind-5 segment or slot of a removed path named by at most one new version of the push, checked
-             across parts at the seal; else 409 VERSIONING; no base, deleted path or reuse source a DROP lists (11.7's
+             and no slot that its base or a removed path's version names, where that one is versioned or has a kind-1
+             locator, named by a versionless version without one (11.7's keys row), each kind-5 segment or slot of a
+             removed path named by at most one new version of the push, checked across parts at the seal; else 409
+             VERSIONING; no base, deleted path or reuse source a DROP lists (11.7's
              fence; 409 DROPPED); from M2 (11.22), every slot a new version names introduced by this push or named by
              a version step 4 read, and on a deposit ref only by its own push (409 SLOT_UNKNOWN, recorded, as an
              unknown slot is; owner decision 399); a DROP's written boundary and its lists' base (409 DROP_BOUNDARY,
@@ -1374,7 +1385,9 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
        7  PUT head {v+1, C_{v+1}, P, the push's pins, window + P's entry (P, statement hash, place, digest, flags)
           - any paged out, window_base_chain, folded_through, written_ms, lease cleared, and for a CUT index_epoch
           v+1} If-Match step 4's ETag: the commit point; issued only within 5 s of step 4's reads, else steps 4
-          and 5 (a-h) run again first
+          and 5 (a-h) run again first, reading all but the entries again: 5g keeps those with the folded_through
+          they were read after, as after a 412 (11.7), so a push whose entries alone take a store more than the
+          5 s to answer still commits
        8  outcome (below): 200 -> reply 200 {v+1}, with EvsDepositHead on the caller's own deposit ref (11.12);
           then the push sequence and hints (11.10), usage events (11.13),
           the head cache entry (11.9), a DROP's or cancel's append to drops/<repo>/_ with the clock read after
@@ -1466,7 +1479,10 @@ fence     evacuation's fences raise the head's fence and set fence_ms (GC raises
           and taskworker hosts, alarmed past 25 ms (§19.6); an evs process whose offset is unknown or over 50 ms
           answers pushes 503 before step 4, and a taskworker in that state raises no fence and GC deletes nothing,
           so a pending record or an unadopted segment simply stays
-refuse    every refusal rests on a head read from the cluster (a cached step 4 that would refuse reruns with a GET);
+refuse    every refusal rests on a head read from the cluster (a cached step 4 that would refuse reruns with a GET),
+          and one on a repo/ that is keying, arriving or deleted on a repo/ read from it, since another process may
+          have opened or restored the repo within the 5 s that this one keeps what it read, which holds for the
+          segments and the path-map parts that go before a push too;
           one the head or a terminal repo/ state settles for good (5a, 5c's shredding and ref rules, DROP_KIND and
           VERSIONING from a config or mailcfg repo, a git-mode ref or a creates-only ref, 5d's pins and an
           index_epoch below the head's, 5e's epoch and tail, 5f, 5g's path and removal checks, 11.12's rekey rule) is
@@ -1513,10 +1529,12 @@ evacuate  hourly, 11.13's evacuation resolves every record of batches over 25 h 
 Resolve   head window, then at most two log pages of (b, b+64]: P is committed at u, with its place, iff they name P
           at a version u in (b, b+64] (file mode) or at b+1 (git mode); dead iff not committed and the head is at or
           past b+64 (git mode: b+1), or its statement can no longer pass the time checks (time_ms + 35 min) and the
-          head's fence_ms is later than that; otherwise pending; log pages never change, so evs caches them; a
-          re-seed's records, a one-part push's, a re-seeded part's and a reseed seal's, take the fence in place of
-          the time clause, dead only on a head whose fence_ms is at or past the time the evacuation run held
-          the record, never because time_ms + 35 min has passed (11.13's resolve row; owner decisions 404, 564)
+          head's fence_ms is later than that; otherwise pending; log pages never change while their repo stays, so
+          evs caches them until a record that one names is found nowhere: a repo that left and came back has the
+          same versions in other batches; a re-seed's records, a one-part push's, a re-seeded part's and a reseed
+          seal's, take the fence in place of the time clause, dead only on a head whose fence_ms is at or past the
+          time the evacuation run held the record, never because time_ms + 35 min has passed (11.13's resolve row;
+          owner decisions 404, 564)
 ```
 
 Invariants (§22 model-checks them):
@@ -1716,14 +1734,15 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           path holds no version at answering its newest version below it, so History walks a removed path's
           versions and, across a removal, the life it ended, and stops with an alarm on a walk that does not
           descend (owner decision 380); a standing directory keeps no versions and answers any number as it stands,
-          where History ends with no alarm once a head read shows it there; below a re-created path's entry and the
-          window evs reads the ref's statements, newest first through their log pages, in the epochs the request
-          names the path in, at most
+          where History ends with no alarm once a head read shows it there; below what the path's entry and the
+          window hold evs reads the ref's statements, newest first through their log pages, in the epochs the request
+          names the path in and in older ones by what evs keeps of each cut-over (epochs, below), at most
           EvsSettings.ReadVersionScanCount versions (16,384, about 256 log pages), past which it answers 503,
           unfinished, never "nothing", History then ending with BelowUnknown, Lookup answering unknown and a mailcfg
-          reader keeping the record unknown to Resolve, as one past its replay bound; the scan ends at the newest
-          cut-over below the creation, a request naming the path only in epochs at or above its floor, so a fresh
-          reader judges a re-creation across a cut-over on its new life alone, and from the review phase
+          reader keeping the record unknown to Resolve, as one past its replay bound; where the request doesn't name
+          the older epoch, the scan ends at a cut-over that no version or removal of the path stands between and a
+          creation above it, so a fresh reader judges a re-creation across a cut-over on its new life alone, and from
+          the review phase
           mailcfg's readers replay as §15.16's row says, so no evs answer below a creation decides a mail
           record (owner decision 568); a replaced versionless version
           answering `collected` for its content, a listed one `drop_pending` {drop_id, not_before_ms} or
@@ -1754,6 +1773,22 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           past the first each in a frame of its own (continues), so any directory within its 448 KiB lists in any
           fold state while a frame stays within 1 MiB + 64 KiB, and a frame evs cannot encode is logged and ends
           the stream with an error frame, never silently (owner decision 378); then the records and slots it names
+epochs    a request names a path only in epochs at or above its floor (11.6's read row), so once the copy dropped a
+          source, a reader with no evidence of that epoch names the current one alone, while an older version stands
+          only in a statement under its own epoch's tokens; evs then finds the path's token path there itself: the
+          oldest version its entry holds was recorded with its place in its statement (11.7's holds row), and right
+          above the last statement of an older epoch stands the PATH_EPOCH that ended it, whose committed map or tail
+          (11.6) moves the path from each epoch before. It searches the map's parts by their order and a tail in
+          parts one part after the other, holding one at a time and reading at most
+          EvsSettings.ReadPathMapMaxByteCount (128 MiB) of both a request, past which, as where a part is missing, it
+          answers 503, unfinished; one network's reads make at most EvsSettings.ReadPathMapConcurrency (4) such
+          searches at once in a process, a further one waiting for its turn, so they hold back no other network's. No
+          request names more than before and evs keeps nothing more; a reader still derives the token path of the
+          served statement's epoch and refuses a change of another, and evs judges a version found so, or one that
+          the entry holds, for drops and collected content as one of an epoch the request names. A path removed
+          before a cut-over and not made again is in no map, so a reader with no evidence of the older epoch reads
+          it absent, as it does any removed path while a source stands (11.6), while a device whose record of the
+          path is of that epoch still names it there
 client    the reading client takes a reply's objects, its records, slots, ranges, statements and proofs, into Blobs
           that share one budget for the read (11.15), never a buffer of its own for each object, so a read of 64
           paths and 32 MiB of ranges holds at most that budget in memory beside the frame it decodes (owner decision
@@ -1777,8 +1812,9 @@ rounds    the head first, from the cache; then the entries and, for a path a ver
           change-list ranges its proofs need and one range GET per uncached statement after the pin in the next:
           2-3 GETs, plus those statements, in two store round trips, 20-50 ms (owner decision 2); one more round
           when the head is not cached, its cluster GET preceding the entries; plus at most two cached log-page GETs
-          when an entry's push is older than the window, and a read by number below a re-created path its scan's
-          log pages, at most about 256 (reply, above; owner decision 568); segments up to 256 KiB are read whole and
+          when an entry's push is older than the window, and a read by number below the path's entry its scan's
+          log pages, at most about 256 (reply, above; owner decision 568), and the map parts it searches (epochs,
+          above); segments up to 256 KiB are read whole and
           larger ones in 64 KiB-aligned ranges
 reader    checks each returned statement's signature against its config's writer set and the ref rules, and the
           chain from its pin to C_v; for each entry version, that it hashes to its statement's entry_sha256
@@ -1820,7 +1856,9 @@ reader    checks each returned statement's signature against its config's writer
           record, a directory's by its newest delta's commit, is still refused, gap or not (owner decision 600);
           a head below its pin is refused unless a verified EvsReseed covers it (11.13, §19.10), which it shows
           as a loss
-judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin: at or below this
+judged    (owner decisions 706, 707) each statement's authority is judged at its own auth pin, the `admin` that
+          a push takes (11.8) as evs honors it there, by the repo's row, its kind or the policy (8.6, 8.12), so a
+          branch that a person's other device deletes under the implicit document is no tampering: at or below this
           device's pin for the ref it stands as verified, judged when it was new, I-16 still refusing a lower
           pin; above the reader's own config state it waits for the log to reach the pin, within
           EvsSettings.AuthPinWaitTimeout (60 s), on every walk, and is judged there, withheld past the bound,
@@ -2039,6 +2077,8 @@ fresh       a git session, over git-remote-ur or a mount's own http or ssh front
             those the store lists as moved since replayed, so another device's new branch is there with no hint; a
             front that cannot read the store serves what the device last read, and ssh says so; on a device that knows it is
             out of the network it serves nothing then, as git-remote-ur does, and says why
+            a read that the device that keeps the store began to answer and didn't end, as when it restarts, goes once
+            more, from where it was cut for long ranges, before git hears of it
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -2309,9 +2349,14 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a device that knows it is out of the network takes nothing into its queue, for it could deliver none of it:
           a git push, a file or a deposit whose sending its own removal cut off is refused, in the words its next one
           gets, unless its statement went out and only the answer was lost;
+          a holder that is there and refuses the device, as it does one that its log has removed or suspended (§7.10),
+          is not away: a git push it refuses so is refused at once and never queued, though the device may not have
+          read of its removal yet, and git says that the device that keeps the repo doesn't let this computer in;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
-          goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
+          goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
+          it taken yet, is taken for that one, and git hears nothing of the change, nor does it of one that comes while it
+          reads a repo; a device that took the store over itself delivers what it had waiting to its own
           store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
           it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that
@@ -2412,6 +2457,8 @@ agent        an agent, owner-bound              below          the agent's sidec
 listeners    network                            below          every admitted sidecar reads; each that is not
                                                                read_only writes only its own s/<sidecar_id>
 ```
+
+**A reserved name.** The person's `general` repository named `skills` holds the skills of their agents, those in its `own/` folder (DESIGN-COMPUTE.md §60.4). A Team has one too, which its members read and its admins write. It is no kind of its own, so older devices keep it as any other.
 
 DESIGN-COMPUTE.md's three kinds (owner decisions 744, 747, 770; DESIGN-COMPUTE.md §20.4, §26.6) join each under its feature (§7.9), `agents` and `agent` under `agent_repos` and `listeners` under `listeners`, with the classes, labels and readers those sections give, `RepoKind` in acl.proto declaring them as 10, 11 and 12 (§8.8); in a Team the policy's default lets members' devices and their agents deposit into `agent` repos, another tagged subject only where a rule names it; `RepoAdmin` adds, `RepoGrant`, `RepoRevoke`, `RepoVersioning` and the search index are refused on `listeners`, whose versionless files only the config writers delete, and only for removed sidecars (§8.5).
 
@@ -2734,7 +2781,10 @@ restore    POST /evs/v1/repos/<id>/restore (admin; ur evs restore): deleted -> a
            object read, under the restored deletion or one before it; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
            for a repo its state shows restored, so a repo/ a recovery's place created deleted while evs's
            projection trailed the RepoRestore returns without waiting for the reconciler's daily walk (owner
-           decision 618)
+           decision 618). A device asks the route before it files the RepoRestore too: a store that the storage moved to
+           since the deletion holds nothing of the repo, 404, and then nothing is filed, nor where no store answers. In the
+           middle of a move to the hosted store the log is there already, and the old holder judges by it, so where that
+           holder gives the device no answer the RepoRestore is filed, and the holder restores the repo once it reads it
 start      taskworker, 7 d 10 min after the RepoDelete's entry, once the newest projection holds no RepoRestore of its
            deletion_id, which api takes only within 7 d (§8.8): deleted -> shredding by If-Match; exactly one of
            restore and start wins, as the log says; members get a hint, drop RK_g and caches, and mirrors drop the
@@ -2772,7 +2822,7 @@ drops      a drop's job pauses while repo/ shows deleted, resumes at a restore a
 
 **A mailbox's `vault/` family is closed to the general reader.** Whatever opens a file's version by its path, a head, an older version, the offline cache, a change waiting for its store's holder, a search or an export, first asks what the path is: one under a mailbox's `vault/` opens to `MailVault`, to the merge of two stores' mailboxes and to a write that rewrites the same path (the planner, a rekey, a history drop's kept version, a prefix repair, a change of versioning), and to nothing else, whichever process asked and through whichever call. A file of a mailbox whose path the reader does not know is refused alike, a deposit under its random id aside. So a new call is closed until it is named a reader. What stays sealed, the store export, a replica and a backup, is untouched, and names, versions and sizes stay readable: a login's file is named by a random id. The gate stops a call from handing a login out; a program that reads `ur`'s own keys and store files as the same user is past it (owner decision 47).
 
-**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold: what a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
+**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold. Where `done` was written less than 20 s before, a delete that the frees sent may still land: a returning repo gets 429 BUSY with 20 s and its tombstone stays as it is until those 20 s have passed, so a driver that lost the answer hears the same when it asks again. With no `begun` yet the call that turns the tombstone arriving answers 429 BUSY with 20 s, once. After that a returning repo waits for nothing, since a storage brings its repos one after another and each wait would add to its move, and no process of evs or gkm answers by a `moved` that it read before, since the mover's first file may reach any of them; frees that run once more, because something was left, write `begun` again before their first delete. What a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
 
 **What a hold keeps moves aside (owner decision 1284).** The removal of a repo that moved away doesn't stop at a preservation hold (§21.9). It copies each object that is left into `held/`, which no route serves and no quota counts, deletes the original and goes to its end. So a repo that moves back waits no longer than for any removal, where it once waited as long as the hold stood (owner decision 1279). Hourly evacuation puts the repo's last batch records there too. The copies are deleted when the hold ends. The last batch records of a held repo that was deleted for good are to go there as well. Until counsel has answered (§21.9) a setting that is off keeps them where they are, and such a batch, which holds other repos' records too, waits for the hold's end (owner decision 1293). Where a repo leaves and comes back within about a day under a hold, the last batch records of the history that left aren't kept.
 
@@ -3177,7 +3227,8 @@ cost      at year two ~6 HDD PUTs a second (busy repos' packs); on the metadata 
 purge     a versionless version V of path X is replaced at the first committed version u of X's ref that writes X
           or removes it (directly, as a listed file below a removed directory, or by the ref's DELETE); u's
           candidates are V's kind-5 segments less every segment a version of u's push names, and, in slot-keyed
-          repos, V's slot when no version of u's push names it; evs computes them in step 5 from the versions step
+          repos, V's slot when no version of u's push names it and V has no kind-1 locator, whose versioned version
+          may name the slot too (11.7's keys row); evs computes them in step 5 from the versions step
           4 read, and for a push in parts at the seal, from what each part's record carries of the versions it
           replaced, whole, in a list marked replaced that no purger or sweep deletes from, less every segment and
           slot any part's versions name (owner decision 405), and lists them in the record of the push, or of a
@@ -3193,8 +3244,10 @@ who       the evs process that commits u: once its step-7 PUT answers 200, or a 
           cluster (204: done, MinIO answering 204 for a missing object, cmd/object-handlers.go:2678-2691); a staged
           candidate whose version's time_ms is under 23 h old is left to its batch's evacuation, an older one
           deleted at seg/; at most 200 deletes a second and 1M queued a process (§22.8 tunes both); a stopping
-          process drains its queue for up to 70 s, and under observe, which deletes nothing, counts it at once and
-          ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), is left to the sweep; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
+          process drains its queue for up to 70 s, a local store's service for 1 s (11.13.1's work row), leaving
+          at once what falls due only after the drain's end, and under observe, which deletes nothing, counts it
+          at once and ends; what it cannot delete within 10 min, or while its clock is unsure (§19.6), and what a drain
+          left, is the sweep's; it reports as stored-byte deltas in its usage batches (§20.6) each kind-5
           segment at seg/ that it deletes or that only a hold now keeps, at its stored size, a staged one only once
           its batch was evacuated, leaving batch-resident ones to evacuation's report; slots, outside §20.7's stored
           count, report nothing
@@ -3382,10 +3435,12 @@ existing  if the segment exists (412), evs HEADs it (one HDD operation, only on 
           the chain under a new key and nonce, so a new segment id
           In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
           has it, and orphan GC passes over a repo that is neither active nor deleted
-          An admin's upload while the reseed gate is on gets its receipt at any age too: the segment is there from an
-          earlier try, or came with the copy or the export. A re-seeded version that brings a new segment of over 23 h
-          is refused with 409 SEGMENT_STALE and nothing recorded, unless the store is raw (below) since before it: the
-          orphan job may be about to take it, and the next try after that uploads it anew
+          An admin's upload while re-seed mode is on (re-seed, below) gets its receipt at any age too: a device sends
+          each segment of the history it kept as its statement names it and can't seal it anew, and the segment is
+          there from an earlier try, or came with the copy or the export. A re-seeded version brings no receipt, so the
+          24 h rule doesn't judge it, but one that brings a new segment of over 23 h is refused with 409 SEGMENT_STALE
+          and nothing recorded, unless the store is raw (below) since before it: the orphan job may be about to take
+          it, and the next try after that uploads it anew
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their
@@ -3488,7 +3543,7 @@ transfer  evs reports transfer and payload deltas in 60 s usage batches whose ba
 - *A copy of another storage.* Where the network uses a storage with another Genesis, the copy of the old one stays, since nobody may have brought its files along. It gets no pass, and no second copy begins beside it.
 - **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was. Who may read what comes back is judged by today's log only where that went on from the copy's. Where the two went apart, or where that can't be told any more, somebody new to the repository it comes into must have been able to read it in both logs. Else they are named and the line can't be chosen, so nobody whom a lost entry shut out reads what was written after it.
 - *Deleting one that is ahead* takes an Owner's yes on their own device, to a question of its own. A copy that a yes is about to put in the holder's place can't be deleted.
-- *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and no entry since names another device for the storage. Otherwise it stays, and the page keeps its row.
+- *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and the log names no other device for the storage, neither at that end, by the copy's own log, nor in an entry since. Otherwise it stays, also where the copy's own log can't be read, and the page keeps its row.
 - *What no page does:* bring what a copy that is ahead, or of another storage, holds into the storage in use.
 
 ```text
@@ -3496,10 +3551,15 @@ contents  a full mirror holds every record and object a committed push names (st
           packs' contents), the repo's slot objects as their wrapped bytes (fek-wrapped or drop-HPKE), the RK ladder
           in its keychain (§10.5) and the ERASE pushes; the device that signs an ERASE keeps it for §19.10's 30-day
           re-seed window; for a versionless path, only its newest version's content, a replaced version's dropped
-          when the mirror applies the replacing push; a staged segment whose record carries it no more, since evs
-          evacuated the record or took it by a re-seed or a store's move, from seg/ as any segment, and so on to the
-          next store; for an executed drop's listed versions, only their statements
-          and served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
+          when the mirror applies the replacing push; a segment or slot that evs serves no more counts as let go of
+          only once the last version that names it is versionless and replaced, a later version often going on with
+          an earlier one's chunks and key, and a re-seed judges what it lacks alike; a version of a later path epoch
+          names the path by its token path there, so each such judgement follows a path by the moves of each
+          PATH_EPOCH push's map and tail (11.6), and where the mirror lacks part of a map, what the map would say
+          replaced stays needed; a staged segment whose record
+          carries it no more, since evs evacuated the record or took it by a re-seed or a store's move, from seg/ as
+          any segment, and so on to the next store; for an executed drop's listed versions, only their statements and
+          served entry versions (11.11), and the DROP that took them, which a re-seed shows (below)
 status    `ur status` reports each repo's coverage: full when every ref is mirrored within 1 h of its head, objects
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
@@ -3528,7 +3588,8 @@ upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at on
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
-          current head in version order, as reseed records, and last, after every ref's history, the slots; the
+          current head in version order, a git-mode ref's versions after what they name of other refs (11.13.1's
+          order row), as reseed records, and last, after every ref's history, the slots; the
           route takes one EvsReseedRequest a call, {statement 1, payload 2, parts 3, slot_id 4, slot 5, part_number
           6, part_places 7, drops 8, end 9}: a one-part push, one part of a push in parts (answered with its reseed
           record's place),
@@ -3590,7 +3651,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           record's pin and the ref's path-epoch floors to the head and its epochs, so exactly the incident's lost
           paths show as a loss (11.9's reader row; owner decision 403); a versionless path re-seeds content only for
           versions its devices hold, staged content as
-          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`;
+          ordinary segment uploads, and its replaced versions as statements and entry versions reading `collected`,
+          also where a mirror still holds their content; content that a later version took over (11.7's on row) or that
+          a push carried to another path isn't replaced, whatever the path's newest version names;
           a re-seeded replacement purges as a commit does, and re-seeds take only versions past the current head, so
           no stale mirror returns purged content; DROP pushes replay with the rest of history, and listed content a
           stale mirror still holds returns only until the re-seeded repo's drops, run again from their signed state
@@ -3676,7 +3739,8 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
           has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
           store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
-          while the app is in use
+          while the app is in use. A store that closes doesn't wait out the 60 s that its readers have for what a
+          save just replaced: its purge drains for 1 s, and the sweep of its next open deletes what was left
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
@@ -3766,6 +3830,10 @@ enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store onl
           what they still hold; while the enclave is stopped or locked devices work from their caches and queues; its
           disk stays until the person deletes it; the host sees what hosted evs's servers would (11.5),
           never plaintext (I-2), and the storage screen names the provider
+reopened  an enclave's restart, the way of the storage into one and the way out of it have a table of their own, “An
+          enclave that holds the storage”, below (owner decisions 1620, 1632 and 1633). An Owner's device opens the disk
+          again, by `ur storage unlock` or in the app (DESIGN-COMPUTE.md §11.10). The storage goes into one only as a
+          move that a person agreed to (`ur storage move`), never out of another enclave and never a Team's
 cloud     the apps' cloud setup wizard may create the store indexer in the person's own GCP or AWS account, billed by
           that cloud and never through URnetwork (owner decision 817): a cloud indexer, a VM running `ur daemon` with
           the store on its persistent disk, a VPS the person runs, or a cloud enclave, a confidential VM admitted
@@ -3953,17 +4021,18 @@ moves     an island into the network store; a local store into the hosted one af
           Home, to another device and to an enclave a move runs in one order: the destination fetches everything while
           the source is in use and nothing has changed for anybody, and Cancel takes it back; the log changes over;
           each repo closes, its last changes arrive and the copy is compared; the destination proves it to the source
-          (proof, below); only then does the source free its copy. Clients switch at the end. An
-          enclave takes the storage by the same steps, brought to it by the device that has it (into an enclave, below).
-          In a
+          (proof, below); only then does the source free its copy. Clients switch at the end. An enclave in the person's
+          own cloud account takes the storage by the same steps, brought to it by the device that has it (into an
+          enclave, below; owner decisions 1620 and 1632). In a
           network of several people (owner decision 1619) the device that takes the storage gets no right to what
           another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
           only their devices administer. The person reads before the yes whose folders stay, and at the end again.
           Each member's own device then brings its member's part by itself, and with it a folder that its member
           administers beside the person who said yes and that this person left behind (owner decision 1658): one repo at a time closes, is
-          copied, compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves,
-          and our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
-          device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
+          copied, compared, proven, opens at the new place and is freed at the old one, also where another device of
+          the member opened it there: the new store's word that it has the repo open is enough. Nobody is asked, no
+          log moves, and our servers get no report. The old store stays open to exactly that until nothing in it is in
+          use. Another device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
           can't be read at the new place. A repo whose only administering devices were removed stays where it was,
           which the page says before the yes
 driver    the wizard runs on an Owner's consented, not read_only device (§8.5) and drives the source holder's daemon,
@@ -3990,7 +4059,13 @@ copy      per repo, the source's committed history in version order through the 
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
           a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
           a call, create-once while the repo is arriving, the per-sidecar rk objects re-published
-          by each device's upkeep (QD-1547),
+          by each device's upkeep (QD-1547), and with them the reader key of the device's forwarding Delegation, so
+          that its app's VPN component stays a reader of the config. Neither waits for the store at home to answer:
+          one that is off for longer than a key lasts keeps no device from the repos that have moved, and a device
+          that lacks a key of one of them asks for it late by the reader key it has at the hosted store. While both
+          stores are in use a device that seals something of a repo to another device reads that one's key where the
+          repo is, and then at the other store: a device let in during the move has published its key at one of them
+          alone;
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; a version the source serves as zeros, or whose segments and slots it freed, moves as it is with the
           DROPs that took it (the re-seed row), a round that finds content gone under no DROP it listed listing the
@@ -4003,25 +4078,99 @@ copy      per repo, the source's committed history in version order through the 
           in the destination's log first (§7.9's merge row); the source keeps serving and taking
           pushes while rounds copy what is new, and a cut-over moves its repo/ to moving, refusing pushes, while the
           last versions copy, so a write the source took mid-run moves before the source frees the repo
-verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
-          merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
-          by content id and slots by the version naming them, and the engine compares each with the source repo's
-          object list (11.12's list route) by SHA-256, passing over a segment, map part or slot that no version
-          names, what a push the source refused left there (11.13's orphans row; a slot stays until the repo is
-          freed), which is no part of the history. A merge passes over a segment that the destination alone lists where
-          the history names it as versionless content and its bytes are its id's: the source keeps a small one in its
-          push's batch until the evacuation, and each store collects a replaced one in its own time. Only once every object of a repo verifies does the
-          destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
-          that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
+order     a git-mode ref's version names what stood in other refs when it was written: a ref's first push the version
+          of its base (11.8's overlays), any push entry versions of other refs (11.8's reuse list). The destination
+          takes the first only while the base is in the path epoch that the push names, and finds the second only
+          while the cited ref's index of its current epoch or its head's window still has the entry. So neither the
+          refs' ids nor whole refs in turn make an order: two refs may each need the other. No object says when a
+          version was committed beside another ref's, so the mover makes the order from what the versions name. It
+          sends a version once every ref that it names holds what it names, begins a ref's next path epoch only once
+          every version that names the ref as it stands is sent, and holds the ref back for such versions before
+          anything else too. Where refs wait for each other in a ring, a hold gives way whose ref's next version
+          changes no path that the versions behind the hold cite. In the order of the commits every ring has one,
+          except where a push cited a file while another wrote it: there the last hold gives way, and the destination
+          judges what comes. While the source still takes pushes, the list that a round copies is not of one moment: a
+          push can be missing in it whose ref was read before it, while what was pushed after it is there, a cited
+          file written over among it. So in a round before the last one the mover reads the heads once more just
+          before that list, a page for each 128 refs, and sends a git-mode ref no further than those, one that they
+          lack not at all: what was pushed before a version that they have is in the list. The rest waits for the next
+          round, and with it each version that names some of it and each ref that is held back for a version of one
+          that waits. Nothing is listed again for what comes meanwhile, so a round ends however fast the source is
+          written to. What nothing brings is sent as it is, and the destination judges it. What the versions name is
+          read from the mirror once and sealed beside each ref's cursor, with the newest entry version at each path of
+          a cited ref; held in memory are a few words for each version that names another ref and for each git-mode
+          ref, and once a ring was met, the paths that a ref is held back for, each until the version that cites it is
+          sent or its ref stops, up to ReplayOrderMaxPathCount (1,048,576; under 64 MiB). A copy that an earlier program
+          left half way goes on from its cursors. Where it is past what a version was written on, the destination refuses
+          that version with PATH_EPOCH or SEGMENT_GONE: the way home, a second device's hidden copy and an upgrade begin
+          again with a new copy, and any other move stays failed, with everything at its source. An ordinary re-seed
+          (11.13) sends its git-mode refs in the same order in one walk. It keeps the entry versions in memory up to
+          ReplayOrderMaxEntryCount (262,144; under 48 MiB), and past that in sealed scratch files that go with the walk
+epochs    a version written after a path epoch (11.6), once the source's own copy had ended, names its paths in the new
+          epoch alone, and says so signed: its source_paths_sha256 is empty. Where the head it is replayed on still
+          lists a source, such a version can't be judged yet: a path it changes may stand under its old token only,
+          and a directory it writes may still hold the old row of a child that it removes. So the destination's own
+          copy of the epoch runs while the repo arrives, queued once the epoch's map stands, and until it has dropped
+          the sources the destination answers such a version, and any later PATH_EPOCH, 429 WAIT with retry_after_ms,
+          which refuses nothing. A re-seed's versions are answered so too (11.13). The source's copy moves its
+          paths one after another, so a version written meanwhile may name one path in both epochs and another, already
+          moved, in the new one alone: it waits too. A version that names each path it changes in the source that the
+          head here lists, but for those that it creates, is taken at once, as the source took it. A version that
+          reuses a path of another ref (11.8's reuse list) names it in that ref's epoch alone, so where the path isn't
+          found there and that ref's head lists a source, the version waits for that ref's copy. The commit's request
+          for a copy can be lost, and no later call sends the PATH_EPOCH again, so each such answer asks for the copy
+          too, to run a minute later unless it is queued sooner. The mover sends the version again after each such
+          wait, as after any
+          429, a bounded number of times; then the move is paused and not failed, its other repos go on, and the next
+          run goes on with that version. An arriving repo takes no subscription, so nothing tells the mover sooner.
+          Each write of the copy first reads repo/ again, as each of a replay's folds does, and is refused unless it
+          still shows the open arrival that the run began on: the same state, migration and source, and no close
+          begun. A run that a close refused is queued again by it, and goes on once the repo is active, as in any
+          active repo; one cut off half way is taken up by the next from what the store shows.
+          The close and the activation check what they did before the copy could run, and it can change none of it:
+          each ref's version and chain are the source's, and with them the number of its epoch and its map's hash,
+          which only a signed version sets; the copy's one write to a head raises the fence and drops the sources. The
+          paths it writes are those that this map and its version's tail name, out of entries that the replayed log
+          folded to. A copy that is given up takes them with it: its removal begins 20 s after, later than any write
+          of the copy can still land (15 s after its last read of the head), deletes the whole index, and does so again
+          10 min later
+verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a merge's
+          by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments by content id
+          and slots by the version naming them, and the engine compares each with the source repo's object list
+          (11.12's list route) by SHA-256, passing over what is no part of the history: a segment, map part or slot
+          that no version names, what a push the source refused left there (11.13's orphans row; a slot stays until
+          the repo is freed), and a versionless path's segment or slot that no version names any more, the path written
+          again or removed, or a directory above it removed with or without listing it (11.7's removal row), in its path
+          epoch or a later one (11.13's contents row), since each
+          store lets go of it by itself (11.13's purge row) and one of the two may hold it alone for a while; a segment
+          that a versioned version of any ref names is never one of these, whichever ref the mover read first; a merge
+          is compared in both directions, and there a small segment that the destination holds as an upload while the
+          source still keeps it staged in its push's record (11.7's staged row) is no difference either; since no list
+          of the source's shows what it keeps staged, a merge, an upgrade and the storage's way home each look for every
+          such segment that a standing version names in the destination's list, and one that is missing there is a
+          mismatch; only once every object of a repo verifies does the destination activate it and the source move it
+          to moved and free it (11.12's Migration); a mismatch stops that repo, naming the object, and leaves the source
+          untouched; nothing a person skipped is freed
 proof     where the destination pulls, the source frees nothing on its word: POST /evs/v1/repos/<id>/move/proof
-          {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about
-          256 MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest
-          over key, size, version and chain of each. The source folds the same run of what it holds, without hashing
-          its own objects again, and keeps how far it is proven beside MOVING (move_proof 22). MOVED is refused until
-          the proof is whole and of this cut; keys that no version names and the destination lacks are listed as
-          unnamed. A merge that has a source cut needs none
+          {migration_id, after, through, object_count, sha256, unnamed} says, for a run of the repo's keys, about 256
+          MiB of hashed objects, what the mover read back from the destination's own disk: a count and a digest over
+          key, size, version and chain of each. The source folds the same run of what it holds, without hashing its
+          own objects again, and keeps how far it is proven beside MOVING (move_proof 22). MOVED is refused until the
+          proof is whole and of this cut; keys that no version names and the destination lacks are listed as unnamed,
+          and so are those that none names any more, whether the destination holds them or not, and small segments
+          that it holds and the source has staged, which the source may purge or evacuate before it folds the run: it
+          leaves every key so listed out of its own fold, whether it still has it or not. A small segment that was
+          replaced is listed as unnamed too where neither store's list shows it, by the pushes that introduced it and
+          also where the source served nothing of it, since the source may still evacuate it to seg/ from its push's
+          record (11.13's staged row). The mover keeps the rows sealed on its disk past a bound in memory, a setting,
+          1 MiB, and reads them back a run at a time, so a phone proves a repo of any number of objects. A merge that
+          has a source cut needs none
 differs   a run whose digest differs changes nothing at the source. The copy is given up whole and made again under an
-          id of its own, three times at most; then the move stops and says so, everything still at the source
+          id of its own, three times at most; then the move stops and says so, everything still at the source. The
+          mover's mirror of the source goes once the repo is proven, and with a copy that is given up. A mark in it
+          says first that it is going, so one that was removed in part, as by a kill, is removed whole before the move
+          goes on, and is never taken for a mirror of what the source holds. Where the disk has no room for the mark,
+          the removal goes on without it
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
           record, a StorageMigrateRecord of the id, its state (§5.4's and §18's six) and each repo's phase,
           inventory, copy, cut, verify, free, done, skipped or failed, with its cursor, the last object key the
@@ -4173,7 +4322,10 @@ vouch     where the log has a merge entry of the source store, that entry judges
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
-                    A signer who goes in turn is signed for the same way
+                    A signer who goes in turn is signed for the same way. A repo that the store has yet to open, as
+                    one a merge is still bringing, is looked at again after 10 s, doubled to 10 min, until it opens:
+                    nothing in the log says when it does, and once its mover is gone a device that never looked can
+                    prove nothing of it
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
                     turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
                     for them apart from the history, again once whoever does may form the group no more, and turns the
@@ -4305,7 +4457,8 @@ settings  the two configs meet as a clash too, merge or skip, on the same device
           cut. The writer signs only over the policy the items were planned on: one another writer signed meanwhile,
           or a name another device took, is read and planned again, never written over. A policy the writer
           refuses, one that names people by email included, reopens the clash with that reason. The source's config
-          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar
+          is never cut or freed, since it still opens what stays there, and settings left behind keep no bar, nor
+          does the list of what each device listens on, which each device writes again in the store it uses
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
           else of the source's log is carried: no repo admin, versioning rule, or policy or tag the settings row did
           not have approved, each of which an Owner sets in the destination, and never a grant for a subject the
@@ -4343,6 +4496,10 @@ repos     every repo the held log names is listed again at the start and once mo
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
+          A device whose statement the stopped log answers so learns where the log went, and sends the same bytes there
+          at once, so nobody is told that what they did waits. Until the whole of the log is there api answers
+          local_store, which refuses no statement: it waits with its signer. A base goes after the log in the same
+          way, and where no store takes it yet its writer is told
 back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
           migration waits as it did before its start. Once api holds the run, the move only goes on. A tip handed over
           alone leaves no trace in what api holds, and api refuses it a second time once the plan has fallen again or
@@ -4358,15 +4515,18 @@ order     a repo's history is read to the mover's mirror while the store still t
           repo left behind afterwards has its reservation given back before the mover's clients switch: the hosted
           store then answers for it 409 MOVED naming the island. A reservation that the hosted store does not take now
           holds nothing up, since the repo's arrival asks for it again
+away      a move that finds the other device or the connection away waits and goes on by itself: it looks again after
+          1 s, doubling to 30 s, and at once as the holder of the store in use answers again
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
-          config repo. After a renewal api and evs still have the start of a log a device's store keeps, the config
-          repo there a tombstone. It asks at a start, as a person opens the app, when the holder falls silent, then
-          at the waits of a redial, when the holder is back, and every ListenersListInterval (10 min) while the
-          holder answers: a holder that came back from a copy of its store older than the move answers as before
-          and names no move, and what is written there reaches no device that went over. So a device uses such a
-          copy until its next look at most, or for as long as it cannot ask api
+          config repo. What it had waiting for the held store goes first, each change to where its repo is by then,
+          and until then it keeps the held store in use. After a renewal api and evs still have the start of a log a
+          device's store keeps, the config repo there a tombstone. It asks at a start, as a person opens the app,
+          when the holder falls silent, then at the waits of a redial, when the holder is back, and every
+          ListenersListInterval (10 min) while the holder answers: a holder that came back from a copy of its store
+          older than the move answers as before and names no move, and what is written there reaches no device that
+          went over. So a device uses such a copy until its next look at most, or for as long as it cannot ask api
 between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
@@ -4383,7 +4543,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
+          is not there. So does the restore of a deleted repo, which the old holder keeps while it can be restored
+          (11.12). The device's subscriptions are leased at the hosted store as it goes over, and those of a
           repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
           the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
           until the move is over, so it hears at once what others write there
@@ -4457,8 +4618,8 @@ paid      under its claim the mover asks for the plan again. One that came back 
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
           where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done,
-          at a store that comes back home alike, and until then the move waits, says so and goes on when it is
-          started again.
+          at a store that comes back home alike, and until then the move waits, says so and goes on by itself, the
+          device that moves it asking again every 30 s.
           A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
           entry it appends, since the repos bring statements signed at the entries the other store took. A log that
           comes back from another holder than the one it was stopped for, having gone on through a third, is taken
@@ -4488,7 +4649,9 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           SetStoreIndexer) signs two designations in one act, with one presence check: the new device's with store,
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
-          side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+          side. The statement itself moves nothing, and it is all the yes the move needs (§7.9's handoff row; owner
+          decision 1593): the device named begins it by itself (who, below). Choosing the old holder again before that
+          takes it back
 first     the network's first store indexer signs one designation, and the store it takes over is the designating
           device's island, which becomes the network store in place and is held there until it is taken, over
           restarts and an upgrade too. The one named is an Owner's own daemon, which the designating device may have
@@ -4570,8 +4733,9 @@ asked     on the device that will keep the store, by an Owner's confirmed act: `
           consented daemon: never a phone, an app's host, a paired device or an enclave
 refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
           compute plan; and where the store's log asks for more than this one signature
-terminal  `ur storage home` (from our servers to this computer), `ur storage move [<device>]` (to another device, or
-          to an enclave in the person's cloud account) and `ur storage cancel` (while nothing has changed for anybody);
+terminal  `ur storage home` (from our servers to this computer), `ur storage move [<device>]` (to another device, or to
+          an enclave in the person's own cloud account; owner decision 1620) and
+          `ur storage cancel` (while nothing has changed for anybody);
           `ur storage status` and `ur storage migrate` show such a move too (owner decision 1593)
 review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
           what moves and from where, that the old store stays until the keeper has checked every object, what each
@@ -4791,7 +4955,16 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           person compares the safety number over that Genesis unless the island admits its owner device paired, a
           device of the hosted log admits it, and the island's repos are then recorded as the merge and the hosted
           store is in use. A merge that waits, no repo of it part done, follows its destination where that store
-          moves whole
+          moves whole. Our servers take another log's repo under its device's merge entry alone (§20's second
+          device), so the merge of a device whose Owner agreed to it becomes a later device's there, joined or not
+          yet moved alike: it asks for the yes on that device, which names it in the log, waits for the devices
+          named before it, and the island stays open beside the hosted store until then. Where the storage goes
+          home before anything was entered, the merge waits for the store at home again, and the move home takes the
+          device's name off the log, or the storage could go to no other place and that device couldn't be removed.
+          So it does with the first device, which only cleans up by then, but not where our servers never held one of
+          the network's folders: it may be on that device alone, whose name then stays. A device that still uses the
+          store the storage had gone up from goes over to its new place once our servers say that a repo went on to a
+          device. The first device does so when all it had has come there, and ends its cleaning up from its new place
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.
@@ -5573,7 +5746,7 @@ retained  readers search every bucket present, expired ones included, so search 
           is found again (owner decision 393)
 collected a fetch of a replaced index file that answers `collected` (11.9) restarts the round on the new head, which
           brings every file to it, so no snapshot mixes two versions of the ref (DESIGN-DETAILS.md section 7,
-          7.2.7); only writers' heads change often, each one read, and all's shards change only at roll-ups and
+          7.2.7), and so does a push that lands while a round lists the index; only writers' heads change often, each one read, and all's shards change only at roll-ups and
           erasures
 subscribe file-mode refs need no new lease, since index files change in the same push as content; a repo whose
           git-mode refs or record streams are indexed adds one whole-ref lease on its ur/index ref (11.10)
@@ -6449,8 +6622,9 @@ never     a query, which documents match it, or which trigrams documents share: 
        GET /evs/v1/repos/<id>/refs[?moved_after=<push sequence>], /log?ref=&since=
   POST /evs/v1/repos/<id>/slots/delete (admin, the team directory's included);  POST|DELETE /evs/v1/subscriptions
        EvsSubscriptionRequest, GET ?repo_id= EvsSubscriptionsReply (11.10's lease row)
-  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its through_version the one a
-       drop now would keep} -> 202 {preview_id}; 429 past evs_drop_previews_per_day; one at a time a repo, P2
+  POST /evs/v1/repos/<id>/drops/preview (admin) {ref_id, paths: each EvsDropPath, its map_parts empty, since the
+       answer gives them, its through_version the one a drop now would keep} -> 202 {preview_id}; 429 past
+       evs_drop_previews_per_day; one at a time a repo, P2
   GET  /evs/v1/repos/<id>/drops/preview/<preview_id> (admin) -> state, progress, list_match per path, versions,
        frees, shared, inline, packed, young, snapshot;  GET /evs/v1/repos/<id>/drops (r) -> each drop's state,
        progress and freed bytes, a held drop reading done and leaving the list when its done twin would (owner

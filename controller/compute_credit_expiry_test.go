@@ -141,6 +141,44 @@ func TestComputeCreditLapseKeepsTheReservesCredit(t *testing.T) {
 	}
 }
 
+// What a network owes and no draw could pay, since its charges are past their retention, was taken off its balance all
+// year: the lots pay it before they lapse, past what the reserves hold, so that only the free balance lapses and the
+// debt is not owed once more after it. No promotion pays it.
+func TestComputeCreditLapsePaysAnOverrunNoDrawPaid(t *testing.T) {
+	grant := &model.ComputeLot{LotId: operator.Id{0x01}, Kind: model.ComputeLotKindSubscription, RemainingNanoUsd: 5_000}
+	purchase := &model.ComputeLot{LotId: operator.Id{0x02}, Kind: model.ComputeLotKindPurchase, RemainingNanoUsd: 10_000}
+	promotion := &model.ComputeLot{LotId: operator.Id{0x03}, Kind: model.ComputeLotKindPromotion, RemainingNanoUsd: 3_000}
+	lots := []*model.ComputeLot{grant, purchase, promotion}
+	type change struct {
+		lotId  operator.Id
+		delta  int64
+		lapsed int64
+	}
+	for _, c := range []struct {
+		label    string
+		reserved int64
+		overrun  int64
+		want     []change
+		paid     int64
+	}{
+		{"a small debt", 0, 1_317, []change{{grant.LotId, -5_000, 3_683}, {purchase.LotId, -10_000, 10_000}, {promotion.LotId, -3_000, 3_000}}, 1_317},
+		{"a debt beside reserves", 4_000, 2_000, []change{{grant.LotId, -1_000, 0}, {purchase.LotId, -10_000, 9_000}, {promotion.LotId, -3_000, 3_000}}, 2_000},
+		{"a debt past the paid lots", 0, 20_000, []change{{grant.LotId, -5_000, 0}, {purchase.LotId, -10_000, 0}, {promotion.LotId, -3_000, 3_000}}, 15_000},
+		{"a balance past its lots owes nothing", 15_000, -1, []change{{promotion.LotId, -3_000, 3_000}}, 0},
+	} {
+		changes, lapsed := computeCreditLapseChanges(lots, c.reserved, c.overrun)
+		got, total, paid := []change{}, int64(0), int64(0)
+		for _, made := range changes {
+			got = append(got, change{made.LotId, made.RemainingDelta, made.LapsedAddNanoUsd})
+			total += made.LapsedAddNanoUsd
+			paid += -made.RemainingDelta - made.LapsedAddNanoUsd
+		}
+		if !slices.Equal(got, c.want) || lapsed != total || paid != c.paid {
+			t.Errorf("%s: %+v, %d lapsed and %d paid, want %+v and %d paid", c.label, got, lapsed, paid, c.want, c.paid)
+		}
+	}
+}
+
 // Until the settings carry the terms' effective time the run is off: it answers so before it reads a clock or a
 // database.
 func TestComputeExpireCreditsIsOffWithoutTheTerms(t *testing.T) {

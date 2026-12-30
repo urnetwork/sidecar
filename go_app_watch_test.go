@@ -22,7 +22,9 @@ type goAppTestWatch struct {
 }
 
 func (self *goAppTestProgram) watch(args map[string]any) *goAppTestWatch {
+	self.world.countWatchCalls(1)
 	answer := self.call("evs.watch", args, "")
+	self.world.countWatchCalls(-1)
 	answer.want(self.t, "following a folder", 0)
 	return &goAppTestWatch{t: self.t, stream: answer.stream}
 }
@@ -104,9 +106,24 @@ func (self *goAppTestDevice) stop() {
 	self.world.awaitFollowers(0)
 }
 
+// Waits until count folders are followed and the programs know of it: the storage follows a folder before the answer to
+// the call is out, and a run that is stopped between the two answers that it's closed.
 func (self *goAppTestWorld) awaitFollowers(count int) {
 	self.t.Helper()
-	self.await(fmt.Sprintf("%d followed folders", count), func() bool { return self.storage.followerCount() == count })
+	self.await(fmt.Sprintf("%d followed folders", count), func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.watchCallCount == 0 && self.storage.followerCount() == count
+	})
+}
+
+func (self *goAppTestWorld) countWatchCalls(count int) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.watchCallCount += count
+	}()
+	self.changed()
 }
 
 // WASM-15: a file that is created, written or removed in the folder is told by its name, the newest change of each and

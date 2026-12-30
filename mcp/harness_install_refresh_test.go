@@ -536,7 +536,7 @@ func TestRefreshAddsDefaultAreaSkills(t *testing.T) {
 // release's rendering and claimed anew; a file already holding its rendering is left as it is; the config check reads
 // unchanged throughout; and a second refresh writes nothing.
 func TestRefreshRewritesOnUpdate(t *testing.T) {
-	args, gitPath, plan := testRefreshInstall(t)
+	args, gitPath, plan := testReleaseInstallWithSettings(t, sidecar.DefaultSidecarSettings())
 	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
 	older := []byte("the sidecar skill as an older release rendered it\n")
 	if err := os.WriteFile(corePath, older, 0o600); err != nil {

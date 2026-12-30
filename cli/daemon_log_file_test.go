@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -230,5 +231,50 @@ func TestUrDaemonLogGoesOnWhenItsFolderIsBack(t *testing.T) {
 	}
 	if path, written := urDaemonLogPath(state); !written || path != filepath.Join(blocked, urDaemonLogFileName) {
 		t.Fatalf("the log's place: %s %t", path, written)
+	}
+}
+
+// However often a daemon crashes, its folder holds the newest crashes within the bound, each one's first words kept, and a
+// daemon that was killed or that ends in order adds none. No process crashes here: the test writes what the runtime would.
+func TestUrDaemonCrashFilesAreBounded(t *testing.T) {
+	state := t.TempDir()
+	settings := &urDaemonLogSettings{CrashFileMaxByteCount: 20, CrashFileMaxCount: 3}
+	path := func(index int) string { return urDaemonCrashPath(state, index) }
+	start := func() (*urDaemonCrashFile, bool) {
+		file := newUrDaemonCrashFile(settings)
+		crashed, err := file.start(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file, crashed
+	}
+	for index := range 5 {
+		if _, crashed := start(); crashed != (0 < index) {
+			t.Fatalf("daemon %d says of the one before it: crashed %t", index, crashed)
+		}
+		if err := os.WriteFile(path(0), []byte(fmt.Sprintf("panic: crash %d %s", index, strings.Repeat("x", 100))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	killed, crashed := start()
+	if !crashed {
+		t.Fatal("the last crash is not told")
+	}
+	if crashes := urDaemonCrashes(state, settings); len(crashes) != 2 || crashes[0].path != path(1) || crashes[1].path != path(2) {
+		t.Fatalf("the crashes kept: %+v", crashes)
+	}
+	want := map[string]string{urDaemonCrashFileName: "", urDaemonCrashFileName + ".1": "panic: crash 4 xxxxx", urDaemonCrashFileName + ".2": "panic: crash 3 xxxxx"}
+	if logs := testUrDaemonLogs(t, state); !maps.Equal(logs, want) {
+		t.Fatalf("the folder holds %v", logs)
+	}
+	// killed: its empty file is the next one's
+	last, crashed := start()
+	if crashed || killed.path != path(0) {
+		t.Fatal("a daemon that was killed is told as one that crashed")
+	}
+	last.end()
+	delete(want, urDaemonCrashFileName)
+	if logs := testUrDaemonLogs(t, state); !maps.Equal(logs, want) {
+		t.Fatalf("after an orderly end the folder holds %v", logs)
 	}
 }

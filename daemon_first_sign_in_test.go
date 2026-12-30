@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // A daemon of instance in directory's state root, whose account has its home in home.
@@ -174,12 +173,7 @@ func TestEnrollFirstEphemeralKeepsAnEphemeralDeviceAlone(t *testing.T) {
 	}
 	// and written down beside what is sealed, for whoever is asked whether to erase it
 	noted := func() string { return world.sidecar.instance.currentDocument().networkName(world.api.networkId) }
-	for deadline := time.Now().Add(testScaled(10 * time.Second)); noted() != "a stranger's net" && time.Now().Before(deadline); {
-		runtime.Gosched()
-	}
-	if name := noted(); name != "a stranger's net" {
-		t.Errorf("the state calls the network %q", name)
-	}
+	testAwaitDone(t, "the network's name in the state", func() bool { return noted() == "a stranger's net" })
 
 	// a person's own ephemeral sign-in takes either key, as before
 	own := newTestEnrollWorld(t)

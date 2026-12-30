@@ -86,8 +86,19 @@ func TestUpdateRequiredWhileTheLogIsHeld(t *testing.T) {
 		}
 	}
 
-	// updated, on what the old version kept: held until it has read on, and it asks for no update meanwhile either
+	// started again on what it kept, before it could read the log: it still says so
 	client.Close()
+	unread := world.clientWith(settings(), func(args *ConfigClientArgs) {
+		args.Projection = &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
+	})
+	again, againTold := testUpgradeHoldSidecar(unread)
+	if hold := unread.Fork(); !hold.Held() || !again.UpdateRequired() {
+		t.Fatalf("the old version again, before it read on: asks for an update %t, held at %v", again.UpdateRequired(), hold)
+	}
+	tells("the old version again", againTold)
+	unread.Close()
+
+	// updated, on what the old version kept: held until it has read on, and it asks for no update meanwhile either
 	WithAuthFeaturesImplementedForTest(t, AuthFeatureAgentRepos, nil)
 	closed := &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
 	updated := world.clientWith(settings(), func(args *ConfigClientArgs) { args.Projection = closed })

@@ -74,8 +74,11 @@ func harnessJobLines(text string, from, lines *int) string {
 // queued, as job_wait's is.
 func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobReadArgs{}
-	if harnessDesignArgs(args, in) != nil || in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, in); err != nil {
+		return nil, err
+	}
+	if in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
+		return nil, refusalSaying(errHarnessAgentArguments, "job_read takes a job's id, and from and lines of 1 or more")
 	}
 	view, untrusted, err := caller.jobs.read(in.Id, false)
 	if err != nil {
@@ -113,8 +116,11 @@ func harnessJobStopCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	var in struct {
 		Id string `json:"id"`
 	}
-	if harnessDesignArgs(args, &in) != nil || in.Id == "" {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, &in); err != nil {
+		return nil, err
+	}
+	if in.Id == "" {
+		return nil, refusalSaying(errHarnessAgentArguments, "job_stop takes a job's id")
 	}
 	view, untrusted, err := caller.jobs.read(in.Id, true)
 	if err != nil {
@@ -154,13 +160,16 @@ func (self *harnessJobs) read(id string, stop bool) (*harnessJobView, bool, erro
 // Validate ids and timeout before yielding the parent's slot.
 func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobWaitArgs{}
-	if harnessDesignArgs(args, in) != nil || len(in.Ids) == 0 || in.Mode != "any" && in.Mode != "all" {
-		return nil, errHarnessAgentArguments
+	if err := harnessDesignArgs(args, in); err != nil {
+		return nil, err
+	}
+	if len(in.Ids) == 0 || in.Mode != "any" && in.Mode != "all" {
+		return nil, refusalSaying(errHarnessAgentArguments, "job_wait takes ids, and mode any or all")
 	}
 	seen := map[string]bool{}
 	for _, id := range in.Ids {
 		if id == "" || seen[id] {
-			return nil, errHarnessAgentArguments
+			return nil, refusalSaying(errHarnessAgentArguments, "ids names each job once")
 		}
 		seen[id] = true
 	}
@@ -168,7 +177,7 @@ func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	timeout := settings.AgentWaitTimeout
 	if in.TimeoutMs != nil {
 		if *in.TimeoutMs < 0 || *in.TimeoutMs > settings.AgentWaitMaxTimeout.Milliseconds() {
-			return nil, errHarnessAgentTimeout
+			return nil, harnessWaitTimeoutRefusal(settings)
 		}
 		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
 	}

@@ -56,7 +56,7 @@ var ErrEvsGitRepoName = errors.New("evs: a git repo name that names no repo")
 var ErrEvsGitNamesUnknown = errors.New("evs: this device has not read its network's repo names yet; try again, or name the repo id:<repo_id>")
 
 // The id form of <repo>.
-const evsGitRepoIdPrefix = "id:"
+const evsGitRepoIdPrefix = repoIdPrefix
 
 // The repo a git session's <repo> names by its id: id:<repo_id>, dashed or as 32 hex digits. A display name is refused,
 // the message naming the id form: EvsGitRepoNamed resolves one.
@@ -309,13 +309,14 @@ func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
 // offline rows). A push is taken then, its update queued for the holder, and a clone or a fetch gets what the mount's
 // repository holds, as this device last read it. Where this device has read nothing of the repo there is nothing to
 // fetch, and git would call it an empty repository. Nor is a repository served that was made again and lacks its history
-// yet (ready): a fetch would prune what the client holds.
+// yet (ready): a fetch would prune what the client holds. A holder that is there and refuses this device takes no push of
+// it later either (evsHolderRefuses).
 func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 	if !errors.Is(err, ErrEvsHolderOffline) || self.awaitsHistory() {
 		return false
 	}
 	if service == daemonGitReceivePack {
-		return true
+		return !evsHolderRefuses(err)
 	}
 	refs, err := self.GitRefs()
 	return err == nil && slices.ContainsFunc(refs, func(ref *EvsGitRef) bool { return ref.Version != 0 })
@@ -324,6 +325,17 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 // What git hears on a device that knows it is out of the network and cannot read the store: it shows nothing of what it
 // holds (owner decision 816).
 const evsGitOutRefusal = "this computer is no longer one of the network's devices"
+
+// What git hears where the store's holder is there and refuses this device, which may not have read why.
+const evsGitHolderRefusal = "the device that keeps this repo doesn't let this computer in"
+
+// Whether err is the refusal of the store's holder, which is there and denies this device its streams, as it does one that
+// its log has removed or suspended. The transport's error is the same as for a holder that is away (EvsHolderOfflineError),
+// and the device may not know of its removal: api tells it only where api took it out too, which it does at no word of a
+// device that an auth key let in.
+func evsHolderRefuses(err error) bool {
+	return errors.Is(err, ErrEvsHolderOffline) && errors.Is(err, ErrSocketDenied)
+}
 
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
@@ -338,6 +350,8 @@ func evsGitReadRefusal(err error) string {
 		return "this computer's disk is full: no space left on device for the repo's newest history"
 	case away && offline.Moving:
 		return "this repo is still moving to the hosted store from the device that kept it; try again once it has moved"
+	case evsHolderRefuses(err):
+		return evsGitHolderRefusal
 	case errors.Is(err, ErrEvsHolderOffline):
 		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
 	case errors.Is(err, ErrEvsFirstKeyWaits):
@@ -378,13 +392,20 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 
 // ReplayFollowed before git reads or writes the mount. Where the network's store went elsewhere, which a device learns
 // from its first such answer, the client has turned to the store it went to (FollowStoreMoved), so git is served from
-// there and not told of it.
+// there and not told of it. Nor is it told where the client turned to another store in the middle of a replay, however often:
+// what one ref's replay began at a store it ends there or not at all.
 func (self *EvsGitSyncEngine) replayForGit(ctx context.Context) error {
-	err := self.ReplayFollowed(ctx)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
-		err = self.ReplayFollowed(ctx)
+	for moved := false; ; {
+		at, _ := self.client.http.withQueueEndpoint(ctx)
+		err := self.ReplayFollowed(ctx)
+		switch {
+		case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) && !moved:
+			moved = true
+		case errors.Is(err, errEvsQueueStoreChanged) && at != ctx && ctx.Err() == nil && self.client.http.queueEndpointLeft(at):
+		default:
+			return err
+		}
 	}
-	return err
 }
 
 // Brings the mount up to the store before one of its own fronts, http or ssh, serves git, so a fetch there shows

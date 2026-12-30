@@ -126,7 +126,7 @@ func TestStorageJoinListStreamsSignedPages(t *testing.T) {
 	}
 	selected := listing.entries[holder.sidecarId]
 	entry, err := selected.listener()
-	if err != nil || entry.SidecarId != holder.sidecarId || !bytes.Equal(entry.StoreGenesis, correct[:]) ||
+	if err != nil || entry.SidecarId != holder.sidecarId || entry.AppMode != SocketStoreAppModeNetwork || !bytes.Equal(entry.StoreGenesis, correct[:]) ||
 		!bytes.Equal(entry.IdentityPublicKey, holder.identityKey.PublicKey()) {
 		t.Fatalf("key for holder log verification: %+v, %v", entry, err)
 	}

@@ -296,6 +296,16 @@ func TestAgentSendRepliesByProvenance(t *testing.T) {
 	if err != nil || toAll.Data.(*AgentSendToolResult).To != agentMessageToAll || toAll.Data.(*AgentSendToolResult).Seq != 3 {
 		t.Fatalf("an answer to all: %+v, %v", toAll, err)
 	}
+	// what a model took for the person's mail (SKL-19)
+	for _, thread := range []string{"710cf990", "[ur:fc9f31dc]"} {
+		_, err := env.tools.Inbox(ctx, fix.caller("fix"), &AgentInboxToolArgs{Thread: thread}, HarnessUntrustedText)
+		if want := "thread takes the id of a thread between agents, as agent_inbox or agent_send wrote it. For your person's mail, use mail_list or ur mail list"; !errors.Is(err, ErrAgentToolArguments) || err.Error() != want {
+			t.Errorf("the inbox answered %v, not %q", err, want)
+		}
+	}
+	if text := (&AgentInboxResult{}).ModelText(HarnessUntrustedText); text != "No messages from other agents. For your person's mail, use mail_list or ur mail list." {
+		t.Errorf("an empty inbox reads %q", text)
+	}
 	if _, err := env.tools.Send(ctx, fix.caller("fix"), &AgentSendToolArgs{To: "*", Body: "No thread."}); !errors.Is(err, ErrAgentToolArguments) {
 		t.Fatalf("to all with no thread: %v", err)
 	}
@@ -569,5 +579,68 @@ func TestAgentListIncludeTaintsTheHarnessRun(t *testing.T) {
 	file, err := world.runs.Get(bot.Run().Id())
 	if err != nil || !file.Tainted {
 		t.Fatalf("the run's file after include: %+v, %v", file, err)
+	}
+}
+
+// The answers have ids with dashes and repositories by name, and what they have is taken back. A thread is read by the start
+// of its id, which a message never goes by.
+func TestAgentsToolsAnswerWhatEveryToolTakes(t *testing.T) {
+	env := newTestAgentToolsEnv(t)
+	ctx := env.world.ctx
+	agentsRepo := env.world.agentsRepos[env.world.member]
+	env.tools.args.Places = func(ctx context.Context) *EvsPlaces {
+		return NewEvsPlaces(&EvsPlacesArgs{Names: func() (map[Id]string, error) { return map[Id]string{agentsRepo: "helpers"}, nil }})
+	}
+	helper, fix := &testAgentsCaller{}, &testAgentsCaller{}
+	answer, err := env.tools.Send(ctx, helper.caller("helper"), &AgentSendToolArgs{To: "fix", Body: "The review is done.",
+		Refs: []*AgentToolRef{{Repo: "helpers", Path: "notes/review.md", Version: 2}, {Path: "/evs/id:" + agentsRepo.String() + "/notes/plan.md"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := answer.Data.(*AgentSendToolResult)
+	if len(sent.Id) != 36 || len(sent.Thread) != 36 || !strings.HasPrefix(sent.Repo, "id:") || !strings.Contains(answer.Text, sent.Thread) {
+		t.Errorf("a sent message: %+v, %s", sent, answer.Text)
+	}
+	inboxOf := func(args *AgentInboxToolArgs) (*AgentInboxResult, *AgentsToolAnswer, error) {
+		answer, err := env.tools.Inbox(ctx, fix.caller("fix"), args, HarnessUntrustedText)
+		if err != nil {
+			return nil, nil, err
+		}
+		return answer.Data.(*AgentInboxResult), answer, nil
+	}
+	// the start that a model wrote (the evals of 2026-12-29), an id with dashes and one without
+	for _, thread := range []string{sent.Thread[:8], sent.Thread[:13], sent.Thread, strings.ReplaceAll(sent.Thread, "-", "")} {
+		inbox, answer, err := inboxOf(&AgentInboxToolArgs{Thread: thread})
+		if err != nil || len(inbox.Messages) != 1 {
+			t.Fatalf("the thread %s: %+v, %v", thread, inbox, err)
+		}
+		message := inbox.Messages[0]
+		if message.Id != sent.Id || message.Thread != sent.Thread || !strings.Contains(answer.Text, "thread "+sent.Thread) || len(message.Refs) != 2 ||
+			*message.Refs[0] != (AgentToolRef{Repo: "helpers", Path: "/evs/helpers/notes/review.md", Version: 2}) || message.Refs[1].Path != "/evs/helpers/notes/plan.md" {
+			t.Errorf("the thread %s: %+v, %+v, %s", thread, message, message.Refs, answer.Text)
+		}
+	}
+	if _, _, err := inboxOf(&AgentInboxToolArgs{Thread: "aaaaaaaa"}); !errors.Is(err, ErrAgentToolArguments) {
+		t.Errorf("a start of no thread: %v", err)
+	}
+	if _, err := env.tools.Send(ctx, fix.caller("fix"), &AgentSendToolArgs{Thread: sent.Thread[:8], Body: "Thanks."}); !errors.Is(err, ErrAgentToolArguments) {
+		t.Errorf("a message went by the start of a thread: %v", err)
+	}
+	if _, err := env.tools.Close(ctx, fix.caller("fix"), &AgentCloseToolArgs{Thread: sent.Thread}); err != nil {
+		t.Errorf("a thread's own id: %v", err)
+	}
+	// each of the tools as a model calls it, the text of a Harness and the members of MCP
+	for _, one := range []struct{ name, args string }{
+		{name: AgentToolRegister, args: `{"name":"fix"}`}, {name: AgentToolSummary, args: `{"text":"Reads the plan."}`}, {name: AgentToolList, args: `{}`},
+		{name: AgentToolFind, args: `{"task":"who reads the plan"}`}, {name: AgentToolBroadcast, args: `{"body":"The plan is read."}`},
+		{name: AgentToolSend, args: `{"to":"helper","body":"Thanks."}`}, {name: AgentToolInbox, args: `{}`}, {name: AgentToolClose, args: `{"thread":"` + sent.Thread + `"}`},
+	} {
+		answer, err := env.tools.Call(ctx, one.name, fix.caller("fix"), []byte(one.args), HarnessUntrustedText)
+		if err != nil {
+			t.Errorf("%s %s: %v", one.name, one.args, err)
+			continue
+		}
+		testHarnessAnswer(one.name, &HarnessToolResult{Text: answer.Text})
+		testHarnessAnswerData(t, one.name, answer.Data)
 	}
 }

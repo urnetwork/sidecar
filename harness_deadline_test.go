@@ -87,6 +87,46 @@ func TestHarnessDeadlineSummaryNeedsNoPlan(t *testing.T) {
 	}
 }
 
+// A tool that only fetches in one of its calls.
+type testHarnessFetchingTool struct {
+	HarnessTool
+}
+
+func (*testHarnessFetchingTool) fetches(args []byte) bool {
+	return strings.Contains(string(args), "clone")
+}
+
+// Bringing a project into the workspace is how an agent reads it, so it comes before the plan of what it understood.
+// A commit still waits for that (CO-249).
+func TestHarnessFetchingComesBeforeThePlan(t *testing.T) {
+	ran := []string{}
+	fetching := harnessLoopTool(HarnessToolGit, "", HarnessToolTierWrite, func(_ context.Context, args []byte) (*HarnessToolResult, error) {
+		ran = append(ran, string(args))
+		return &HarnessToolResult{Text: "done", Trust: HarnessToolTrusted}, nil
+	})
+	made := fetching.New
+	fetching.New = func(harness *Harness) (HarnessTool, error) {
+		tool, err := made(harness)
+		return &testHarnessFetchingTool{HarnessTool: tool}, err
+	}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], HarnessToolGit: fetching}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	const clone = `{"args":["clone","ur://orchard/lantern"]}`
+	world.router.script(harnessToolsCall([3]string{"clone", HarnessToolGit, clone}),
+		harnessToolsCall([3]string{"commit", HarnessToolGit, `{"args":["commit","-am","Later"]}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Turn the light off later.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 3 || len(ran) != 1 || ran[0] != clone || !strings.Contains(testHarnessAskToolText(t, calls[2], "commit"), errHarnessFirstPass.Error()) {
+		t.Fatalf("%d model calls, and git ran %v", len(calls), ran)
+	}
+}
+
 // DUE-2. A proposal has exactly one correction, a cap and explicit removal.
 func TestHarnessDeadlineCorrectedProposal(t *testing.T) {
 	world, value := newHarnessWorkEventWorld(t, nil)
@@ -652,5 +692,49 @@ func TestHarnessDeadlineFirstWriteNativeItems(t *testing.T) {
 	page, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "box"})
 	if err != nil || page == nil || len(page.Items) != 1 || page.Items[0].Id != "a" {
 		t.Fatalf("a complete first plan did not release the item: %+v, %v", page, err)
+	}
+}
+
+// SKL-19. The first plan's answer says what the next write would be refused for, and that refusal names only what is missing.
+func TestWorkPlanSaysWhatTheFirstWriteStillNeeds(t *testing.T) {
+	edits := 0
+	edit := harnessLoopTool("edit", "", HarnessToolTierWrite, func(context.Context, []byte) (*HarnessToolResult, error) {
+		edits += 1
+		return &HarnessToolResult{Text: "changed", Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], edit.Name: edit}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	const asked = `"ask":"The lantern project should switch the light off after 45 minutes now, not 30.","goal":"Switch the light off after 45 minutes","done":"Every place says 45 minutes, and it is pushed"`
+	const steps = `"steps":[{"id":"change","title":"Change the minutes","state":"doing","makes":["config.json"]}]`
+	world.router.script(
+		harnessToolsCall([3]string{"none", "edit", `{"path":"config.json"}`}),
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{` + asked + `,` + steps + `}`}),
+		harnessToolsCall([3]string{"half", "edit", `{"path":"config.json"}`}),
+		harnessToolsCall([3]string{"whole", AgentToolWorkPlan, `{` + asked + `,"first_pass":["change"],` + steps + `}`}),
+		harnessToolsCall([3]string{"write", "edit", `{"path":"config.json"}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Switch the light off after 45 minutes, in 20 minutes")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 6 || edits != 1 {
+		t.Fatalf("%d model calls, %d edits", len(calls), edits)
+	}
+	for id, want := range map[string]string{
+		"none":  "write what you understood first: work_plan's goal, done and first_pass. Reading, git clone and git fetch need no plan",
+		"plan":  "Work plan updated. It still needs first_pass before anything can be written: send it again, whole.",
+		"half":  "write what you understood first: your plan still needs first_pass, so send work_plan again, whole. Reading, git clone and git fetch need no plan",
+		"whole": "Work plan updated. It names no deadline, so the run's own holds.",
+		"write": "changed",
+	} {
+		if text := testHarnessAskToolText(t, calls[5], id); text != want {
+			t.Errorf("%s answered %q, not %q", id, text, want)
+		}
+	}
+	if err := harnessFirstPlanRefusal(nil, nil); !errors.Is(err, errHarnessFirstPass) || strings.Contains(err.Error(), "deadline") {
+		t.Errorf("a plan is asked for a deadline: %v", err)
 	}
 }

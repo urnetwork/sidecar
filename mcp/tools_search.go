@@ -52,7 +52,7 @@ import (
 type McpSearch interface {
 	Search(ctx context.Context, env *sidecar.SearchToolEnv, args *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error)
 	Agents(ctx context.Context, env *sidecar.SearchToolEnv, args *sidecar.SearchAgentsToolArgs) (*sidecar.SearchAgentsToolResult, error)
-	Status(args *sidecar.SearchStatusToolArgs) (*sidecar.SearchStatusToolResult, error)
+	StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error)
 }
 
 // How a tool reaches a call's search.
@@ -76,6 +76,41 @@ func mcpSearchDocumentKeys(ctx context.Context, call *McpCall, name string, out 
 		return name == "search_agents" && result.VerifiedSearchDocumentKeys(host.Sidecar, call.NetworkId, call.Session.SearchSessionId(), data, matcher)
 	}
 	return false
+}
+
+// The context key of when a call's first search began.
+type mcpSearchBeganKey struct{}
+
+// answer's result, its JSON and whether that holds a secret. A search whose proof of its document ids ended on the way
+// here, as when an entry of the record came in, reads those ids as secrets. It has shown nothing yet, so it begins anew,
+// as one that ends before its tool answers does (SearchToolSettings.RestartCount), inside the same wait. A page of a
+// cursor can't be read again, and answers that its search ended.
+func mcpAnswerAnew[In, Out any](ctx context.Context, call *McpCall, in *In, answer func(ctx context.Context) (*Out, []byte, bool, error)) (*Out, []byte, bool, error) {
+	began := time.Time{}
+	if call.Session != nil {
+		began = call.Session.server.clock.Now()
+	}
+	for restart := 0; ; restart += 1 {
+		out, data, isSecret, err := answer(ctx)
+		if search, ok := any(out).(interface{ ProofEnded() bool }); err != nil || !isSecret || !ok || !search.ProofEnded() {
+			return out, data, isSecret, err
+		}
+		page, isSearch := any(in).(*sidecar.SearchToolArgs)
+		if ctx.Err() != nil || isSearch && page.Cursor != "" || mcpSearchSettings(call).RestartCount <= restart {
+			return out, nil, false, errMcpSearchExpired
+		}
+		if restart == 0 {
+			ctx = context.WithValue(ctx, mcpSearchBeganKey{}, began)
+		}
+	}
+}
+
+// The bounds of a call's searches.
+func mcpSearchSettings(call *McpCall) *sidecar.SearchToolSettings {
+	if call.Session != nil && call.Session.server.settings.SearchTools != nil {
+		return call.Session.server.settings.SearchTools
+	}
+	return sidecar.DefaultSearchToolSettings()
 }
 
 // The production search of a call: its network's SearchTools, the hosted Sidecar's.
@@ -120,13 +155,17 @@ func mcpSearchError(err error) error {
 	switch {
 	case errors.As(err, &mcpError):
 		return err
+	case errors.Is(err, sidecar.ErrSearchToolArguments):
+		return mcpRefusalSaid(err, errMcpSearchArguments)
+	case sidecar.IsToolFormError(err):
+		return NewMcpError(McpCodeInvalidArguments, err.Error(), false)
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked
 	case errors.Is(err, sidecar.ErrSidecarSearchUnavailable):
 		return errMcpSearchUnavailable
 	case errors.Is(err, sidecar.ErrSearchToolUnbuilt):
 		return errMcpSearchUnbuilt
-	case errors.Is(err, sidecar.ErrSearchToolArguments), errors.Is(err, sidecar.ErrSearchRequest), errors.Is(err, sidecar.ErrSearchToolInclude):
+	case errors.Is(err, sidecar.ErrSearchRequest), errors.Is(err, sidecar.ErrSearchToolInclude):
 		return errMcpSearchArguments
 	case errors.Is(err, sidecar.ErrSearchQueryTooLong):
 		return errMcpSearchTooLong
@@ -146,23 +185,23 @@ func mcpSearchError(err error) error {
 
 // Takes one of the call's session's searches (McpSession.AdmitSearch) within the call's wait_ms, its default where
 // it names none: busy, retryable, past it. Answers the release and the wait_ms left for the search to page in, so
-// the call returns by wait_ms whatever it waited for its admission. A wait_ms outside its range is refused here as
-// the search would refuse it.
+// the call returns by wait_ms whatever it waited for its admission. A search begun anew (mcpAnswerAnew) is admitted
+// within what the call has left. A wait_ms outside its range is refused here as the search would refuse it.
 func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch bool) (func(), *int, error) {
-	settings := call.Session.server.settings.SearchTools
-	if settings == nil {
-		settings = sidecar.DefaultSearchToolSettings()
-	}
+	settings := mcpSearchSettings(call)
 	wait := settings.Wait
 	if waitMs != nil {
 		wait = time.Duration(*waitMs) * time.Millisecond
 		if *waitMs < 0 || settings.WaitMax < wait {
-			return nil, nil, errMcpSearchArguments
+			return nil, nil, mcpRefusalOfMember(errMcpSearchArguments, "wait_ms", fmt.Sprintf("0 to %d", settings.WaitMax.Milliseconds()))
 		}
 	}
 	clock := call.Session.server.clock
-	start := clock.Now()
-	release, err := call.Session.AdmitSearch(ctx, wait, newSearch)
+	start, isAnew := ctx.Value(mcpSearchBeganKey{}).(time.Time)
+	if !isAnew {
+		start = clock.Now()
+	}
+	release, err := call.Session.AdmitSearch(ctx, max(wait-clock.Now().Sub(start), 0), newSearch)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,6 +227,7 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		visible = host.Sidecar.AgentSearchVisible()
 	}
 	return &sidecar.SearchToolEnv{
+		Places:      call.evsPlaces(),
 		Visible:     visible,
 		Session:     call.Session.SearchSessionId(),
 		ExcludeMail: mailOff,
@@ -229,9 +269,9 @@ func mcpSearchTargets(call *McpCall, repos []string, pathPrefix string) ([]McpTa
 	}
 	targets := []McpTarget{}
 	for _, repo := range repos {
-		repoId, err := sidecar.ParseId(repo)
+		repoId, err := mcpEvsRepoId(call, repo)
 		if err != nil {
-			return nil, errMcpSearchArguments
+			return nil, mcpRefusalNaming(err, errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 		}
 		targets = append(targets, mcpEvsTarget(call, repoId, McpRepoSearch, pathPrefix))
 	}
@@ -239,12 +279,12 @@ func mcpSearchTargets(call *McpCall, repos []string, pathPrefix string) ([]McpTa
 }
 
 // The read grants a call naming repos needs: read on each.
-func mcpSearchAccess(repos []string) ([]McpAccess, error) {
+func mcpSearchAccess(call *McpCall, repos []string) ([]McpAccess, error) {
 	accesses := []McpAccess{}
 	for _, repo := range repos {
-		repoId, err := sidecar.ParseId(repo)
+		repoId, err := mcpEvsRepoId(call, repo)
 		if err != nil {
-			return nil, errMcpSearchArguments
+			return nil, mcpRefusalNaming(err, errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 		}
 		accesses = append(accesses, McpAccess{Action: protocol.AclAction_ACL_ACTION_READ, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: repoId}})
 	}
@@ -294,6 +334,10 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 			"spam and trash is left out unless include names them. Pages " +
 			"by cursor, and returns by wait_ms with what has landed.",
 		Targets: func(call *McpCall, in *sidecar.SearchToolArgs) ([]McpTarget, error) {
+			in, err := in.InPlaces(call.evsPlaces())
+			if err != nil {
+				return nil, mcpSearchError(err)
+			}
 			pathPrefix := ""
 			if in.Filters != nil {
 				pathPrefix = in.Filters.PathPrefix
@@ -301,7 +345,11 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 			return mcpSearchTargets(call, in.Repos, pathPrefix)
 		},
 		Access: func(call *McpCall, in *sidecar.SearchToolArgs) ([]McpAccess, error) {
-			return mcpSearchAccess(in.Repos)
+			in, err := in.InPlaces(call.evsPlaces())
+			if err != nil {
+				return nil, mcpSearchError(err)
+			}
+			return mcpSearchAccess(call, in.Repos)
 		},
 	}, func(ctx context.Context, call *McpCall, in *sidecar.SearchToolArgs, result *McpResult) (*sidecar.SearchToolResult, error) {
 		search, err := searchFor(call)
@@ -321,9 +369,12 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 		// the cursors it opens end with the session, at its close, or here once it returns past the close
 		call.Session.noteSearch(call.NetworkId, search)
 		defer call.Session.noteSearch(call.NetworkId, search)
-		args := *in
+		args, err := in.InPlaces(call.evsPlaces())
+		if err != nil {
+			return nil, mcpSearchError(err)
+		}
 		args.WaitMs = leftMs
-		out, err := search.Search(ctx, env, &args)
+		out, err := search.Search(ctx, env, args)
 		if err != nil {
 			return nil, mcpSearchError(err)
 		}
@@ -343,7 +394,7 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 			return mcpSearchTargets(call, in.Repos, "")
 		},
 		Access: func(call *McpCall, in *sidecar.SearchAgentsToolArgs) ([]McpAccess, error) {
-			return mcpSearchAccess(in.Repos)
+			return mcpSearchAccess(call, in.Repos)
 		},
 	}, func(ctx context.Context, call *McpCall, in *sidecar.SearchAgentsToolArgs, result *McpResult) (*sidecar.SearchAgentsToolResult, error) {
 		search, err := searchFor(call)
@@ -384,23 +435,23 @@ func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
 			}
 			targets := []McpTarget{}
 			for _, repo := range in.Repos {
-				repoId, err := sidecar.ParseId(repo)
+				repoId, err := mcpEvsRepoId(call, repo)
 				if err != nil {
-					return nil, errMcpSearchArguments
+					return nil, mcpRefusalNaming(err, errMcpSearchArguments, "repos", "repositories that evs_repos lists")
 				}
 				targets = append(targets, McpTarget{Kind: McpTargetRepo, RepoKind: network.RepoKind(repoId), Operation: McpRepoName})
 			}
 			return targets, nil
 		},
 		Access: func(call *McpCall, in *sidecar.SearchStatusToolArgs) ([]McpAccess, error) {
-			return mcpSearchAccess(in.Repos)
+			return mcpSearchAccess(call, in.Repos)
 		},
 	}, func(ctx context.Context, call *McpCall, in *sidecar.SearchStatusToolArgs, result *McpResult) (*sidecar.SearchStatusToolResult, error) {
 		search, err := searchFor(call)
 		if err != nil {
 			return nil, err
 		}
-		out, err := search.Status(in)
+		out, err := search.StatusIn(in, call.evsPlaces())
 		if err != nil {
 			return nil, mcpSearchError(err)
 		}

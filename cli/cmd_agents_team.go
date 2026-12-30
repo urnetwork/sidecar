@@ -74,6 +74,7 @@ const (
 var (
 	errUrAgentsTeamTerminal = errors.New("this shows what teammates wrote, so it prints only on a terminal")
 	errUrAgentsTeamNothing  = errors.New("nothing was changed")
+	errUrAgentsTeamUnread   = errors.New("the requests that wait for you can't be read right now: try again")
 )
 
 // Asks question on /dev/tty, and sends method confirmed on a yes.
@@ -351,6 +352,9 @@ func urAgentsTeamWaiting(ctx context.Context, cli *urCli, network string) ([]*si
 	reply := &sidecar.DaemonApprovalsAppReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsAppRequests, &sidecar.DaemonApprovalsAppParams{Network: network}, false, reply); err != nil {
 		return nil, err
+	}
+	if reply.Unread {
+		return nil, errUrAgentsTeamUnread
 	}
 	return slices.DeleteFunc(reply.Items, func(item *sidecar.DaemonApprovalsAppItem) bool {
 		return item == nil || item.TeamAgent == nil || item.ApprovalId == nil

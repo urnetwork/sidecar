@@ -315,6 +315,31 @@ func TestAnAdmissionsSignerDeliversTheFirstWrapWithNoAdminOnline(t *testing.T) {
 	}
 }
 
+// A device's key is read for the repo that the wrap is of, by which a client in the middle of a move knows the stores to ask:
+// a rotation's many, and a first wrap's one.
+func TestADevicesKeyIsReadForTheRepoOfItsWrap(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	d := world.admitReader("d")
+	d.row.AdmissionSigners = [][]byte{world.c.id.Bytes()}
+	world.stateFor()
+	if err := world.flows[world.c].client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if world.store.callCount("ReaderKey") == 0 || world.store.callCount("ReaderKeys") == 0 {
+		t.Fatalf("keys were read %d times for one device and %d times for many", world.store.callCount("ReaderKey"), world.store.callCount("ReaderKeys"))
+	}
+	world.store.stateLock.Lock()
+	defer world.store.stateLock.Unlock()
+	for _, repoId := range world.store.readerKeyRepoIds {
+		if repoId != world.repoId {
+			t.Errorf("a device's key was read for repo %s, not %s", repoId, world.repoId)
+		}
+	}
+}
+
 // gkm's pending hint: a writer that did not sign the admission waits PendingCommitDelay on the clock, then delivers the
 // first wrap, and a second hint in that time starts no second run.
 func TestAPendingHintDeliversAfterItsDelay(t *testing.T) {

@@ -229,7 +229,7 @@ func urEvsEraseMs(at time.Time) int64 {
 	return at.UnixMilli()
 }
 
-// A listed time as ur prints it.
+// A time as the preview of an erasure has it, which its questions follow.
 func urEvsEraseTime(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05Z")
 }
@@ -268,8 +268,8 @@ func urEvsEraseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// One device that may still hold a copy, a line.
-func urEvsEraseHolderLine(holder *urEvsEraseHolder) string {
+// One device that may still hold a copy, a line, with its time as timeText writes it.
+func urEvsEraseHolderLine(holder *urEvsEraseHolder, timeText func(ms int64) string) string {
 	line := "  " + holder.SidecarId
 	if holder.Name != "" {
 		line = "  " + holder.Name + " (" + holder.SidecarId + ")"
@@ -277,7 +277,7 @@ func urEvsEraseHolderLine(holder *urEvsEraseHolder) string {
 	if holder.LastSyncMs == 0 {
 		line += ", no sync known"
 	} else {
-		line += ", last known sync " + urEvsEraseTime(holder.LastSyncMs)
+		line += ", last known sync " + timeText(holder.LastSyncMs)
 	}
 	if holder.Removed {
 		line += ", access removed: it will not sync again"
@@ -299,7 +299,7 @@ func printUrEvsErasePreview(out io.Writer, preview *urEvsErasePreviewReply) {
 	if 0 < len(preview.Holders) {
 		fmt.Fprintf(out, "devices that keep a copy, if they opened it, until they next sync:\n")
 		for _, holder := range preview.Holders {
-			fmt.Fprintln(out, urEvsEraseHolderLine(holder))
+			fmt.Fprintln(out, urEvsEraseHolderLine(holder, urEvsEraseTime))
 		}
 	}
 	fmt.Fprintln(out, sidecar.SidecarErasureUnknownCopies)
@@ -369,12 +369,12 @@ func urEvsErasureState(erasure *urEvsErasure) string {
 		return "stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too"
 	case sidecar.SidecarErasureWaiting:
 		if erasure.NextTryMs != 0 {
-			return "waiting, next try " + urEvsEraseTime(erasure.NextTryMs)
+			return "waiting, next try " + sidecar.ToolMillisText(erasure.NextTryMs)
 		}
 		return "waiting"
 	case sidecar.SidecarErasureRewriting:
 		if erasure.FinishMs != 0 {
-			return "no version is served; the store starts deleting them by " + urEvsEraseTime(erasure.FinishMs)
+			return "no version is served; the store starts deleting them by " + sidecar.ToolMillisText(erasure.FinishMs)
 		}
 		return "its content is gone; its search index is being rewritten"
 	}
@@ -406,7 +406,7 @@ func runUrEvsErasures(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			what = urTypedName(erasure.Path) + ", " + what
 		}
 		if erasure.ErasedAtMs != 0 {
-			what += ", " + urEvsEraseTime(erasure.ErasedAtMs)
+			what += ", " + sidecar.ToolMillisText(erasure.ErasedAtMs)
 		}
 		if erasure.EraserName != "" {
 			what += " by " + erasure.EraserName
@@ -424,7 +424,7 @@ func runUrEvsErasures(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		default:
 			cli.printf("  may still be held by:\n")
 			for _, holder := range erasure.Holders {
-				cli.printf("  %s\n", urEvsEraseHolderLine(holder))
+				cli.printf("  %s\n", urEvsEraseHolderLine(holder, sidecar.ToolMillisText))
 			}
 		}
 	}

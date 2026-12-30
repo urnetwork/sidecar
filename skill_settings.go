@@ -22,6 +22,21 @@ import (
 
 // DESIGN-COMPUTE §20, the sidecar skill: agent names, cards, status, summaries and inboxes.
 type SkillSettings struct {
+	// Whether a new run may use the skill library, where this device's own setting says nothing (DESIGN-COMPUTE §60.4).
+	LibraryOn bool
+	// Whether an attached session starts with the text on ur (skill_standing.go).
+	StandingText bool
+	// How many skills one search answers with.
+	FindCount int
+	// How long the person's own skills are gone by before they are read again, so that a run of searches reads them once.
+	OwnReadInterval time.Duration
+	// The most own skills that are searched, the most files of one that are listed, and the largest of them that opens.
+	OwnCount         int
+	OwnFileCount     int
+	OwnFileByteCount int64
+	// How many files of a skill one push saves or removes.
+	OwnWriteCount int
+
 	// Attached sessions and their run threads. Shared by every path on this host.
 	Attached AttachedHarnessSettings
 
@@ -207,7 +222,8 @@ type SkillSettings struct {
 	// The least time between two of a watch's reads of its inboxes, however often their leases fire: a second, so a
 	// burst of changes costs one read. Positive.
 	WatchPassMinInterval time.Duration
-	// How long a watch waits before reading again after a read failed: 30 seconds. Positive.
+	// The longest a watch waits before reading again after a read or a lease failed: 30 seconds. The wait begins at
+	// WatchPassMinInterval and doubles up to it (agentsWatchPause). Positive.
 	WatchRetryWait time.Duration
 	// How many messages one take of untaken threads hands over at once: 1,024, the rest at the next. Positive.
 	UntakenMaxCount int
@@ -329,6 +345,15 @@ func DefaultSkillSettings() *SkillSettings {
 		EnclaveRepoWaitCount:  10,
 		AgentsRepoWait:        250 * time.Millisecond,
 		AgentsRepoWaitCount:   40,
+
+		LibraryOn:        false,
+		StandingText:     true,
+		FindCount:        3,
+		OwnReadInterval:  30 * time.Second,
+		OwnCount:         500,
+		OwnFileCount:     2000,
+		OwnFileByteCount: 8 * 1024 * 1024,
+		OwnWriteCount:    100,
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,

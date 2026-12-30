@@ -1,0 +1,13 @@
+ur app-daemon background: start ur when you sign in to Windows, for the app
+
+The URnetwork app starts this by itself at your sign-in, and does it only while
+"Keep running in the background" is on in the app. It starts the ur daemon where
+none runs, and prints one line of JSON that says what runs.
+
+Examples:
+  ur app-daemon background
+      what the app runs at your sign-in
+
+See also:
+  ur install-daemon
+  ur status

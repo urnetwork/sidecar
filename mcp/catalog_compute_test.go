@@ -84,9 +84,9 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
-	// §15.2's thirty-two tools include both open-thread tools, alongside support's three, skill_read, and go_build and
-	// go_run, with which an agent of any harness builds and runs a Go app of its own (§58.6).
-	if computeCount != 38 {
+	// §15.2's thirty-two tools include both open-thread tools, alongside support's three, skill_read, skill_find, and go_build
+	// and go_run, with which an agent of any harness builds and runs a Go app of its own (§58.6).
+	if computeCount != 39 {
 		t.Errorf("%d compute rows", computeCount)
 	}
 	for _, name := range []string{"evs_write", "mail_send", "search", "directory_request", "run_restore"} {

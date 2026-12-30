@@ -75,7 +75,8 @@ func S6ProofGatedRelease(t testing.TB, settings *S6SendSettings) *sidecartest.Sc
 }
 
 // The unauthenticated MX performs STARTTLS, then receives no secure SMTP command. The sender's
-// mailbox receives the refusal and delivery status notification.
+// mailbox receives the refusal, which names TL4 as the level the person may allow for the domain
+// (SmtpDomainOutcome.TlsLevel), and the delivery status notification.
 func S6UnauthenticatedMx(t testing.TB, settings *S6SendSettings) *sidecartest.Scenario {
 	return s6SendScenario(t, settings, s6DefaultCap, false, "", []s6Destination{{
 		S6SendTarget: S6SendTarget{Domain: s6PlainDomain, Outcome: sidecar.SmtpOutcomeTlsRefused},

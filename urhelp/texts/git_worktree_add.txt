@@ -1,0 +1,18 @@
+ur git worktree add: make another folder for this repository
+
+The folder has to be empty or not there. A branch can be in only one folder at a
+time.
+
+Options:
+  <path>  the new folder, whose name is also the branch's, made if it isn't there
+  -b <branch> | --detach  a new branch of this name, or no branch
+  <commit>  the branch or commit for it; the one you are on if left out
+
+Examples:
+  ur git worktree add ../porch
+      with the branch porch
+  ur git worktree add -b lights ../lights origin/main
+      with a new branch that starts at origin's main
+
+See also:
+  ur git worktree list

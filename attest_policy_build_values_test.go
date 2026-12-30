@@ -50,7 +50,15 @@ func testAttestWholeChanges(t *testing.T) *ComputePolicyChangeSet {
 	changes.Search, changes.Services = testAttestSearchLine(t), testAttestServicesLine(t)
 	changes.Disclosures = append(append(changes.Disclosures, testAttestSearchDisclosures(t)...), testAttestServiceDisclosures()...)
 	changes.Enclaves = json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))
+	changes.Disclosures = append(changes.Disclosures, testAttestCathedralDisclosure(2))
 	return changes
+}
+
+// The text of Cathedral's rooms at a version, without which their line isn't signed.
+func testAttestCathedralDisclosure(version uint32) *ComputePolicyDisclosureChange {
+	return &ComputePolicyDisclosureChange{
+		Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure(EnclaveCathedralDisclosureId, version, 0, 0, "cathedral one"),
+	}
 }
 
 // Gives profile one b200 with a VBIOS version of each release.
@@ -271,6 +279,46 @@ func TestPolicyBuilderWantsATextForEachSearchEngine(t *testing.T) {
 		Remove: &ComputePolicyRemovals{Search: true, Disclosures: []string{WebSearchDisclosureId(engines[0].Engine)}},
 	}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Cathedral's rooms sign only with the text that describes them as offered, since no device starts one without it or on
+// the version before. The refusal names the text, also when a later change takes it away.
+func TestPolicyBuilderWantsATextForCathedralsRooms(t *testing.T) {
+	for _, staging := range []bool{false, true} {
+		builder, _, _ := newTestAttestBuilder(t, staging, testAttestNow)
+		good, err := builder.Build(&ComputePolicyBuildArgs{Changes: testAttestWholeChanges(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		without := testAttestWholeChanges(t)
+		without.Disclosures = slices.DeleteFunc(without.Disclosures, func(change *ComputePolicyDisclosureChange) bool {
+			return change.Disclosure.Id == EnclaveCathedralDisclosureId
+		})
+		older := testAttestWholeChanges(t)
+		older.Disclosures = append(slices.Clone(without.Disclosures), testAttestCathedralDisclosure(1))
+		removed := &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Disclosures: []string{EnclaveCathedralDisclosureId}}}
+		for _, test := range []struct {
+			name string
+			args *ComputePolicyBuildArgs
+			says string
+		}{
+			{name: "never put in", args: &ComputePolicyBuildArgs{Changes: without}, says: "put in the disclosure " + EnclaveCathedralDisclosureId},
+			{name: "taken away", args: &ComputePolicyBuildArgs{Previous: good.Policy, Changes: removed}, says: "put in the disclosure " + EnclaveCathedralDisclosureId},
+			{name: "the version before", args: &ComputePolicyBuildArgs{Changes: older}, says: EnclaveCathedralDisclosureId + " at version 1"},
+		} {
+			_, err := builder.Build(test.args)
+			testAttestWantBuildRefused(t, test.name, err, errComputePolicyBuildValue)
+			if err != nil && !strings.Contains(err.Error(), test.says) {
+				t.Errorf("staging %t, %s: %v doesn't say %q", staging, test.name, err, test.says)
+			}
+		}
+
+		// with the rooms gone the text may go too
+		removed.Remove.Enclaves = true
+		if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: removed}); err != nil {
+			t.Errorf("staging %t: the rooms and their text taken away: %v", staging, err)
+		}
 	}
 }
 

@@ -195,15 +195,15 @@ func (self *Subprotocol) sendReplyWithin(reply subprotocolReply, timeout time.Du
 		}
 	}
 	var err error
-	start := self.clock.Now()
+	start, lane := self.clock.Now(), self.replyLane(reply.destinationId, reply.transferKey)
 	for _, envelope := range envelopes {
 		if 0 < timeout {
 			// each chunk waits what is left of the reply's one wait
 			remaining := max(timeout-self.clock.Now().Sub(start), 0)
-			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, remaining, self.replyLane(reply.transferKey), connect.Ctx(self.ctx))
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, remaining, lane, connect.Ctx(self.ctx))
 		} else {
 			// never connect's negative timeout, which waits for good
-			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey))
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, lane)
 		}
 		if err != nil {
 			break
@@ -266,7 +266,7 @@ func (self *Subprotocol) SendEdge(ctx context.Context, clientId Id, messageType 
 		} else {
 			testHookBarrier("rpc.send_edge.after", barrierKey)
 		}
-	})
+	}, nil)
 }
 
 // The one place this layer hands connect an envelope: to destinationId, waiting at most timeout for

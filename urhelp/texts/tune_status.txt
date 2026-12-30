@@ -1,0 +1,18 @@
+ur tune status: how far your tunings are
+
+Shows each tuning on this computer with its id, how far it is, what it used, and
+why it stands still where it does.
+
+Options:
+  <id>     only this tuning
+  --watch  go on showing what changes, until none runs
+
+Examples:
+  ur tune status
+      every tuning
+  ur tune status --watch
+      the same, as it goes on
+
+See also:
+  ur tune show
+  ur tune stop

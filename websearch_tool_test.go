@@ -260,9 +260,13 @@ func (self *testWebSearchToolWorld) call() *HarnessCall {
 func (self *testWebSearchToolWorld) execute(args string) (*harnessToolCallResult, error) {
 	spec := &HarnessToolSpec{Name: WebSearchToolName, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true,
 		New: func(*Harness) (HarnessTool, error) { return self.tool, nil }}
-	return harnessRunToolCall(context.Background(), self.call(), spec, self.tool, []byte(args), func(update *HarnessToolUpdate) {
+	ran, err := harnessRunToolCall(context.Background(), self.call(), spec, self.tool, []byte(args), func(update *HarnessToolUpdate) {
 		self.updates = append(self.updates, update)
 	})
+	if err == nil {
+		testHarnessAnswer(WebSearchToolName, ran.result)
+	}
+	return ran, err
 }
 
 const testWebSearchToolArgs = `{"objective":"synthetic objective","queries":["synthetic keyword query"]}`

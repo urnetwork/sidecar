@@ -530,15 +530,13 @@ func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
 // A copy whose log is short of what the signer read refuses, says why, and stays what it was; with what the signer read beside the yes it
 // takes the storage over.
 func TestACopyShortOfTheSignersLogRefuses(t *testing.T) {
-	t.Log("the copy's device read as far as the copy")
-	{
-		testACopyShortOfTheSignersLog(t, false)
-	}
-	// the refused yes had put what the device read into the copy's log, and the next yes finds the log as it was
-	t.Log("the copy's device read further")
-	{
-		testACopyShortOfTheSignersLog(t, true)
-	}
+	testACopyShortOfTheSignersLog(t, false)
+}
+
+// The same where the copy's device read further than the copy: the refused yes had put what the device read into the copy's
+// log, and the next yes finds the log as it was.
+func TestACopyShortOfTheSignersLogRefusesWhereItsDeviceReadFurther(t *testing.T) {
+	testACopyShortOfTheSignersLog(t, true)
 }
 
 func testACopyShortOfTheSignersLog(t *testing.T, readsPastCopy bool) {

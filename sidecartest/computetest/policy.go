@@ -327,6 +327,12 @@ func (self *FakeComputePolicy) Disclosure(id string, version uint32, since time.
 	}
 }
 
+// The driver and the VBIOS that the fake's GPU evidence names, and that the policy asks for. They stand here because a
+// policy is made for the page's build too, which has no evidence to make.
+func fakeTeeGpuVersions() (driver string, vbios string) {
+	return "595.112.13", "97.00.88.00.0f"
+}
+
 // A whole policy at version, signed now on the fake's clock and current PolicyLifetime from then, every line
 // synthetic:
 //
@@ -356,10 +362,10 @@ func (self *FakeComputePolicy) NewPolicy(version uint64) *sidecar.ComputePolicy 
 		Models:  []*sidecar.ComputePolicyModel{{Model: "testmodel", ProviderModelId: self.uuid("chutes testmodel"), GpuCount: 1}},
 	}
 	chutesProfile := self.TdxProfile("chutes-tdx-computetest-1")
-	evidence := DefaultFakeTeeEvidenceSettings()
+	gpuDriver, gpuVbios := fakeTeeGpuVersions()
 	chutesProfile.GpuModel, chutesProfile.GpuCount, chutesProfile.GpuTopology = "b200", 1, "single"
-	chutesProfile.GpuDriverMin = evidence.GpuDriverVersion
-	chutesProfile.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: evidence.GpuVbiosVersion, Release: "1.2.1"}}
+	chutesProfile.GpuDriverMin = gpuDriver
+	chutesProfile.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: gpuVbios, Release: "1.2.1"}}
 	chutes.Profiles = []*sidecar.ComputePolicyProfile{chutesProfile}
 	hippiusTdx := self.TdxProfile("hippius-tdx-computetest-1")
 	hippiusTdx.Rtmr3 = ""

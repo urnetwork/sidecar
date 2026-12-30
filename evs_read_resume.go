@@ -13,7 +13,8 @@
 //	          one whole answer: every piece names the paths, whose staged segments evs serves by them, and only the last
 //	          names the slots, the pushes and the maps
 //
-// A holder's own link asks nothing again here, as for any cut answer of its (evsHttp.asksAgain).
+// A read of a store that another device holds goes on so too, an answer that brought nothing asked for again
+// EvsSettings.HolderReadRetryCount times (evsHttp.asksAgain).
 
 package sidecar
 
@@ -265,7 +266,7 @@ func (self *EvsClient) sendReadResumed(ctx context.Context, call *evsCall, reque
 			attempt = 0
 			continue
 		}
-		if !call.cutOnce || !errors.Is(err, ErrEvsReplyCut) || self.http.currentEndpoint().peerAuthenticated {
+		if !call.cutOnce || !errors.Is(err, ErrEvsReplyCut) {
 			return nil, nil, err
 		}
 		if progressed {

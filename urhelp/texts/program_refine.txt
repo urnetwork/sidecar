@@ -1,0 +1,22 @@
+ur program refine: have a program try out its work before each run
+
+Each run first tries the task three times on copies, with better instructions
+that another model writes, and then does the work with what helped. It takes
+about 6 to 8 times as much of a run's model, and longer. ur shows the cost and
+asks you first, and such a run asks you before each thing it sends or changes
+elsewhere.
+
+Options:
+  on   refine its runs
+  off  run it once, as before
+  --model=<id>  the model that writes the better instructions, as ur models
+      lists it; ur picks one if left out
+
+Examples:
+  ur program refine 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 on
+      tries out each run first, after your yes
+  ur program refine 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 off
+      doesn't any more
+
+See also:
+  ur program show

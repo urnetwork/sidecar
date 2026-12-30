@@ -1,0 +1,28 @@
+ur approve: answer what waits for your yes
+
+By itself it lists what waits, each with its id: what an agent wants to send, a
+new device, a change in your Team. With an id it shows the whole of it and asks
+you in the terminal. Some answers also ask for this computer's unlock. Only a
+person can do this, never an agent.
+
+Options:
+  <approval_id>  the id that the list shows, or the long one that ur devices
+      revoke or ur admin members prints on another device
+  --deny  say no
+  --revoke  where ur warns of a device you don't know: take its access away
+  --uses=<n>  for a request that covers several uses: allow only this many
+  --events=<n,...>  for calendar changes: allow only these, by their numbers,
+      such as 1,3; the others are declined
+  <sidecar_id>  the waiting device's id, as the list shows it
+
+Examples:
+  ur approve
+      what waits
+  ur approve 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      shows one, and asks you
+  ur approve 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --deny
+      says no to it
+
+See also:
+  ur approvals
+  ur devices

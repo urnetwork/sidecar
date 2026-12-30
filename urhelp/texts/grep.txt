@@ -1,0 +1,22 @@
+ur grep: search your repositories as GNU grep does, or a folder here
+
+Takes grep's options and patterns and prints what grep would. A path is
+ur://<network>/<repository>, with /<path> after it for a part of it. With no
+ur:// path it searches the folder you are in. An index finds the files to read,
+so a large repository is quick. Status 0 is a match, 1 is none and 2 a mistake.
+
+Options:
+  <grep-argument>  grep's own words: options, the pattern, then paths, with -r
+      for a whole repository or folder
+  --network=<net>  which of your networks answers, where this computer is in
+      more than one; it goes before the other words
+
+Examples:
+  ur grep -rn "TODO" ur://plum-home/lantern
+      each line with TODO in the repository lantern, with its number
+  ur grep -rlE "dana|kim" ur://plum-home/house/letters
+      the names of the letters that name one of them
+
+See also:
+  ur rg
+  ur search

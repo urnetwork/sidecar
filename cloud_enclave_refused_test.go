@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,12 +108,25 @@ func TestCloudEnclaveRefusedTakesTheDiskItMade(t *testing.T) {
 		t.Errorf("the status without access: %+v", status)
 	}
 	world.currentWizard().network = &testCloudNoStoreHolder{cloudWizardNetwork: world.currentWizard().network}
-	world.usesStore(StorageStoreRef{Mode: StorageModeHosted})
+	record, err := world.stacks.Read(t.Context(), stackId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// whoever has the network's storage is told that this enclave will never take it
+	goneIds, gone := []Id{}, enclaveStoreGone
+	t.Cleanup(func() { enclaveStoreGone = gone })
+	enclaveStoreGone = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
+		goneIds = append(goneIds, enclaveId)
+		return nil
+	}
 	if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudDelete, &DaemonCloudDeleteParams{StackId: stackId}, true, nil); rpcErr != nil {
 		t.Fatalf("the delete: %+v", rpcErr)
 	}
 	if len(world.adapter.stacks) != 0 {
 		t.Error("the deleted stack stands")
+	}
+	if !slices.Equal(goneIds, []Id{*record.Record.EnclaveId}) {
+		t.Errorf("the storage's holder was told that %v are gone", goneIds)
 	}
 }
 

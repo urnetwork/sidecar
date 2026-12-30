@@ -174,7 +174,8 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") || strings.HasPrefix(want[i].name, "assistants.") || slices.Contains([]string{
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || strings.HasPrefix(want[i].name, "kept.") || strings.HasPrefix(want[i].name, "approvals.") ||
+			strings.HasPrefix(want[i].name, "assistants.") || slices.Contains([]string{
 			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}

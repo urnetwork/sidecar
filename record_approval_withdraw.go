@@ -14,14 +14,16 @@
 //	          which tries again until the log took it, so one withdrawn while the device is away, or just before the app
 //	          ends, goes out later
 //	elsewhere another of the person's devices takes back what this one asked for, by the same ApprovalCancel under its own
-//	          key (CancelAsked). Read beside a decision, a cancel comes first: that decision is not taken up any more
-//	again     the same action asked later is a new request: one withdrawn here refuses nothing. The log says of a cancel
-//	          from elsewhere only that the person took the request back, so an agent's same action is refused by it
+//	          key (CancelAsked). Read beside a decision, a cancel comes first: that decision is not taken up any more.
+//	          Until this device reads what the person stopped or dropped there, the cancel is their no, as an approver's
+//	          is, and the same action is refused (ErrApprovalCancelled)
+//	again     the same action asked later is a new request: a withdrawn one refuses nothing
 //	refused   the person's no to what this sidecar itself asks (ApprovalApprover.Decide) is no withdrawal: the same Cancel
 //	          row, marked refused, and the same cancel in the log, but the request stands as denied, so the same act of
 //	          that run and agent is refused and not filed again, after a restart too. It opens nothing, so it needs no
 //	          unlock, no presence key and no signature of a decision, and it is this ledger's word alone: a cancel in the
-//	          log refuses nothing, whoever filed it. Only the approver's side writes it, on the person's confirmation.
+//	          log makes no request denied, whoever filed it. Only the approver's side writes it, on the person's
+//	          confirmation.
 //	          A no and a use at the same moment leave one of the two: the no, or the use, which the person is then told
 //
 // Safe for concurrent use.
@@ -199,7 +201,9 @@ func (self *ApprovalInbox) withdrawOne(approvalId Id, person bool) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	switch approvalStatusOf(state, request, self.logCancelled(approvalId), self.args.Clock.Now()).State {
+	// where the person stopped or dropped it on another device, that device's cancel may be in the log already: their act
+	// takes the request back here all the same, so that the same action is a new request (§16.6's withdrawn row)
+	switch approvalStatusOf(state, request, !person && self.logCancelled(approvalId), self.args.Clock.Now()).State {
 	case ApprovalStatusPending, ApprovalStatusApproved:
 	default:
 		return false, nil

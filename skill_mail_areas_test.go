@@ -250,7 +250,7 @@ func TestMovedCoreRulesAreInTheirAreaSkills(t *testing.T) {
 			name:    "an objective and two or three short queries, fast unless depth",
 			core:    "give an objective and two or three short queries, mode fast unless you need depth",
 			areas:   []string{SkillSearchName},
-			phrases: []string{"give two or three short keyword queries", "an objective, one sentence on what you need", "mode fast unless you need depth"},
+			phrases: []string{"give two or three short keyword queries", "and an objective, one sentence on what you need", "mode fast unless you need depth"},
 		},
 		{
 			name:    "cite, do not hoard",

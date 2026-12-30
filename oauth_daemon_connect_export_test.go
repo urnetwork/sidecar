@@ -29,7 +29,8 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 	return startTestConnectDaemon(t, core, DaemonConnectionMethods())
 }
 
-// The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin).
+// The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin). Its
+// person has a models key that names no exit: a sign-in reads there how it leaves (DESIGN-COMPUTE §30.8).
 func (self *PlanDeviceForTest) Daemon(t *testing.T, end *PlanEnd) *ConnectDaemonForTest {
 	t.Helper()
 	core := withTestRuns(t, testComputeSidecar(), NewId())

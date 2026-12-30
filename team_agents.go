@@ -668,7 +668,7 @@ func (self *Sidecar) askTeamAgent(ctx context.Context, args *TeamAgentAskArgs, s
 		}
 	}
 	reason := directoryCutText(norm.NFC.String(strings.Join(strings.Fields(harnessShownText(args.Reason)), " ")), DirectoryReasonByteCount)
-	err = self.authorizeAgentRequest(ctx, stored, reason)
+	_, err = self.authorizeAgentRequest(ctx, stored, reason)
 	pending := &ApprovalPendingError{}
 	if errors.As(err, &pending) {
 		self.tellTeamAgents()
@@ -705,18 +705,20 @@ func (self *Sidecar) agentGrantFiler() (*AclGrantFiler, error) {
 	return NewAclGrantFiler(self, engine), nil
 }
 
-// Presents a request for a session to the gate: it is filed the first time, and once it is approved its grant is.
-func (self *Sidecar) authorizeAgentRequest(ctx context.Context, stored *StoredCanonicalAction, reason string) error {
+// Presents a request for a session to the gate: it is filed the first time, and once it is approved its grant is. The
+// outcome says how that went, nil where nothing was filed.
+func (self *Sidecar) authorizeAgentRequest(ctx context.Context, stored *StoredCanonicalAction, reason string) (*SidecarOutcome, error) {
 	filer, err := self.agentGrantFiler()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	action, err := NewSidecarAction(stored, SidecarRiskHigh, SidecarRiskNormal, nil, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	action.Summary, action.Effect = reason, filer.Effect(stored)
-	return self.Authorize(ctx, action, nil)
+	err = self.Authorize(ctx, action, nil)
+	return action.Outcome, err
 }
 
 // This device's newest request for each session, but those that were taken back and those whose access is over.

@@ -52,6 +52,8 @@ var (
 	// The core's statement poster is not wired (CORE-M2-02), so no access-log statement can be filed and nothing
 	// that needs one is sent.
 	ErrEvsNoStatementPoster = errors.New("evs: no statement poster")
+	// A deletion that can't be taken back, since the storage has moved on without the repo. Nothing was filed.
+	ErrEvsRestoreMoved = errors.New("evs: the storage in use has nothing of this repo, so it can't be restored: what is deleted stays behind when the storage moves")
 	// The client has no verified config state to judge statements at, so nothing reads as verified.
 	ErrEvsNoConfig = errors.New("evs: no verified config state")
 	// A repo this sidecar, which is no member device, created waits keying for a member device to form its group and
@@ -643,7 +645,20 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 		return nil, err
 	}
 	repo := self.Repo(repoId)
-	if self.formsNoGroup() {
+	formedByDevice := self.formsNoGroup()
+	if !formedByDevice {
+		groupArgs := &GkmCreateGroupArgs{
+			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
+			FormedByAny: EvsRepoKindTeams(args.Kind),
+		}
+		_, err := self.args.Gkm.CreateGroup(ctx, groupArgs)
+		// a member device that gkm's pending hint reached first formed the group of a tagged sidecar's repo
+		formedByDevice = errors.Is(err, ErrGkmGroupFormed) && self.devicesFormItsGroups()
+		if err != nil && !formedByDevice {
+			return nil, fmt.Errorf("evs: the repo's group: %w", err)
+		}
+	}
+	if formedByDevice {
 		// QD-638: a member device forms the group of a repo this sidecar creates, and wraps generation 1 to it;
 		// activation waits for that wrap, as KF1's waits for its deliveries
 		wait, waitCount := self.settings.GroupFormWait, self.settings.GroupFormWaitCount
@@ -655,14 +670,6 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 		}
 		if err := self.awaitFirstGeneration(ctx, repoId, wait, waitCount); err != nil {
 			return repo, err
-		}
-	} else {
-		groupArgs := &GkmCreateGroupArgs{
-			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
-			FormedByAny: EvsRepoKindTeams(args.Kind),
-		}
-		if _, err := self.args.Gkm.CreateGroup(ctx, groupArgs); err != nil {
-			return nil, fmt.Errorf("evs: the repo's group: %w", err)
 		}
 	}
 	if err := repo.callLifecycle(ctx, self.creatorCall(evsActivateCall(repoId))); err != nil {
@@ -815,6 +822,13 @@ func (self *EvsClient) selfRow() *bridge.SidecarRow {
 // creates (QD-638). False with no state, whose CreateGroup refuses for such a sidecar.
 func (self *EvsClient) formsNoGroup() bool {
 	return configRowEnclave(self.selfRow())
+}
+
+// Whether gkm has the network's member devices form the groups of the repos this sidecar creates, at a pending hint each
+// (QD-638; owner decision 365): a tagged or ephemeral one, which forms them itself where it comes first.
+func (self *EvsClient) devicesFormItsGroups() bool {
+	row := self.selfRow()
+	return row != nil && (0 < len(row.GetTagIds()) || row.GetEphemeral())
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:

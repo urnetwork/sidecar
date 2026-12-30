@@ -1,0 +1,15 @@
+ur redactions stores: take a secret out of files that other tools kept
+
+Codex, Claude Code and others keep their own files of a session, such as its
+transcript. ur names each one that holds the value and asks you about it. A file
+that is still in use is done when its session ends.
+
+Examples:
+  ur redactions stores 3f9a1c07
+      the files that hold that value
+  ur redactions stores 3f9a1c07 b2d4e688
+      those with either of two values
+
+See also:
+  ur redactions
+  ur redact

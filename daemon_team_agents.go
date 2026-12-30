@@ -9,7 +9,7 @@
 // tasks and answers are other people's text.
 //
 // A teammate's session that this person was allowed is asked whether it works, given a task and stopped with no unlock of
-// this computer (owner decision 1718): the four methods that do so hand teamAgentWay down, after the check of the person,
+// this computer (owner decision 1734): the four methods that do so hand teamAgentWay down, after the check of the person,
 // since a daemon has no member replica whose scope would open the link. It is written into this computer's record.
 
 package sidecar

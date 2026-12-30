@@ -211,6 +211,17 @@ func (self *RecordReader) HiddenCounts(logId Id) []*RecordHiddenCount {
 	})
 }
 
+// Whether an erasure entry only hides what it names: its writer was removed as compromised. A merged one was judged in its
+// source log.
+func (self *RecordReader) erasureHides(erasure *RecordReadEntry) bool {
+	auth := self.auth()
+	if _, merged := erasure.SourceLogId(); merged || auth == nil {
+		return false
+	}
+	_, compromised := auth.CompromisedSince(recordIdOf(erasure.Header.Header.GetWriterSidecarId()))
+	return compromised
+}
+
 // The ERASEs among erasures that count in full: what a device may go on from with its own signature.
 func recordErasuresJudged(erasures []*RecordStreamErasure) []*RecordStreamErasure {
 	return slices.DeleteFunc(slices.Clone(erasures), func(erasure *RecordStreamErasure) bool { return erasure.Unchecked })

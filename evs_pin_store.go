@@ -829,24 +829,6 @@ func (self *EvsPinStore) Pin(repoId Id, refId Id) (*EvsPin, bool, error) {
 	return pin, pin != nil && err == nil, err
 }
 
-// The version of a ref's pin as memory holds it, 0 for none: nothing is loaded and no append waited for. False where the
-// pins are not loaded.
-func (self *EvsPinStore) heldPinVersion(repoId Id, refId Id) (uint64, bool) {
-	if !self.bound.Load() {
-		return 0, false
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if !self.isLoadedWithLock() {
-		return 0, false
-	}
-	state := self.repoIdRepos[repoId]
-	if state == nil || state.refIdPins[refId] == nil {
-		return 0, true
-	}
-	return state.refIdPins[refId].Version, true
-}
-
 // Every pin of one repo, by ref id; every repo's for the zero id.
 func (self *EvsPinStore) Pins(repoId *Id) ([]*EvsPin, error) {
 	var pins []*EvsPin

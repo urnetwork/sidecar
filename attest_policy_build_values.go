@@ -11,7 +11,8 @@
 //	hashes     every root, measurement, digest, chip id and key: not all zeros, not one short pattern repeated, not
 //	           counting up or down, and none of the values this repository's own vectors carry
 //	time       no measurement profile and no enclave image whose end has passed
-//	cathedral  at least one image to start
+//	cathedral  at least one image to start, and the text enclave:cathedral that describes the rooms as offered, without
+//	           which no device starts one
 //	lines      the search and services lines as their own readers take them
 //	search     no engine a device would leave out unsaid, for its name or its rail, and the text search:<engine> of each,
 //	           without which no device asks that engine
@@ -293,6 +294,12 @@ func (self *computePolicyValueFaults) enclaves(policy *ComputePolicy, at time.Ti
 	}
 	if !rooms {
 		self.add("%s.room_images names no payload_root_sha256, so no cloud computer could start: put in the version, SHA-256, payload root and end of our image", line)
+	}
+	if disclosure := policy.Disclosure(EnclaveCathedralDisclosureId); disclosure == nil {
+		self.add("%s has no text for people to read, so no cloud computer could start: put in the disclosure %s", line, EnclaveCathedralDisclosureId)
+	} else if disclosure.Version < enclaveCathedralOfferedVersion {
+		self.add("%s has the text %s at version %d, which doesn't describe our rooms, so no cloud computer could start: put in version %d or a later one",
+			line, EnclaveCathedralDisclosureId, disclosure.Version, enclaveCathedralOfferedVersion)
 	}
 }
 

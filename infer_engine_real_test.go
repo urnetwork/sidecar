@@ -73,14 +73,20 @@ func newTestInferRealRouter(t *testing.T) *inferRouter {
 	return router
 }
 
-// Every event of request's answer, which must end well.
+// The answer to text, which must end well.
 func testInferRealAnswer(t *testing.T, router *inferRouter, text string) (string, *InferUsage) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), testInferRealWait)
-	defer cancel()
 	request := testInferRequest(testInferRealModel, "")
 	request.Messages[0].Parts[0].Text = text
 	request.MaxOutput = 64
+	return testInferRealRequestAnswer(t, router, request)
+}
+
+// Every event of request's answer, which must end well.
+func testInferRealRequestAnswer(t *testing.T, router *inferRouter, request *InferRequest) (string, *InferUsage) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testInferRealWait)
+	defer cancel()
 	begun := time.Now()
 	events, err := router.Infer(ctx, request)
 	if err != nil {
@@ -115,6 +121,32 @@ func TestLocalEngineRealAnswer(t *testing.T) {
 	}
 	if usage.InputTokens < 10 || usage.OutputTokens < 2 || 64 < usage.OutputTokens {
 		t.Errorf("the usage was %+v", *usage)
+	}
+}
+
+// Two runs of the Harness's with a salt each: the second starts from a copy of what the first read, in ur-engine itself.
+func TestLocalEngineRealRunsShareTheirOpening(t *testing.T) {
+	router := newTestInferRealRouter(t)
+	const count = 1500
+	for i := range 2 {
+		line, err := NewInferCacheSalt(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runId, agentId := NewId(), NewId()
+		request := testInferRequest(testInferRealModel, "")
+		request.RunId, request.AgentId, request.MaxOutput = &runId, &agentId, 32
+		request.Messages = []*InferMessage{
+			{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: inferCacheSaltText(line, "You help with a made-up garden club."+strings.Repeat(" The roses are red.", count/5))}}},
+			testInferUserMessage("Answer in one short sentence."), testInferUserMessage("What is the capital of France?"),
+		}
+		answer, usage := testInferRealRequestAnswer(t, router, request)
+		if !strings.Contains(answer, "Paris") {
+			t.Errorf("run %d was answered %q", i, answer)
+		}
+		if (count <= usage.CachedTokens) != (i == 1) {
+			t.Errorf("run %d reused what it didn't, or read all again: %+v", i, *usage)
+		}
 	}
 }
 

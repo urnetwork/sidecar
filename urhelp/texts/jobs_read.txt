@@ -1,0 +1,17 @@
+ur jobs read: what a job has printed so far, or its result
+
+An agent reads one of its own jobs with it. The answer is JSON: the job's
+status, and its output so far or, once it has ended, its result.
+
+Options:
+  --from=<line>    the first line to read, counted from 1; the start if left out
+  --lines=<count>  how many lines; all if left out
+
+Examples:
+  ur jobs read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      all of its output
+  ur jobs read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --from=200 --lines=40
+      forty lines of a long log
+
+See also:
+  ur jobs wait

@@ -1,0 +1,22 @@
+ur disconnect: end a connected service
+
+Shows what goes: the sign-ins of all your devices there, and the calendar links
+that use it. It is done after your yes, and no agent reaches the service from
+then on. Where a provider can't end a sign-in, ur names the page on which you
+remove the app yourself.
+
+Options:
+  <label>  the connection, by the name that ur connections ls shows
+  --all  every connected service and every plan that you signed in to, before you
+      leave the network
+
+Examples:
+  ur disconnect google
+      ends the connection google
+  ur disconnect --all
+      ends all of them, and the sign-ins of your plans
+
+See also:
+  ur connections
+  ur plan disconnect
+  ur team leave

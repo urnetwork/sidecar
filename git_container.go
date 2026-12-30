@@ -266,6 +266,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 			}
 		}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
+			call.wrotePushed(life, repository, push)
 			// one that moves nothing too: the device may have missed the push that moved it
 			if repository == nil || push == nil || !push.UpToDate && push.PushId == (Id{}) || push.NewTip == nil {
 				return
@@ -290,7 +291,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if personWanted {
 		result.Stderr += gitHostPersonWantedText
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, self.harness.checkedText)
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr+parsed.Note(), self.settings.OutputByteCount, self.harness.checkedText)
 	details := gitToolDetailsOf(parsed.Command, result, cut)
 	if outside != nil {
 		details.Outside = outside.outside
@@ -312,7 +313,7 @@ func (self *gitContainerTool) Execute(ctx context.Context, callId string, args [
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, err
 	}
-	argv, err := gitToolArgv(args)
+	argv, err := self.argv(call, args)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,13 @@
+ur tune stop: stop a tuning for now
+
+Nothing that was paid is lost: ur tune go goes on from there.
+
+Examples:
+  ur tune stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops it
+  ur tune stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same, with its state as JSON
+
+See also:
+  ur tune go
+  ur tune forget

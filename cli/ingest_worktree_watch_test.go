@@ -56,6 +56,20 @@ func (self *testWorktreeWatch) write(path string) {
 	}
 }
 
+// Waits until watches holds the directory, or let go of it, which nothing tells.
+func (self *testWorktreeWatch) awaitHeld(watches *urWorktreeWatches, directory string, held bool) {
+	self.t.Helper()
+	deadline := time.After(urTestTimeout)
+	for watches.holds(filepath.Join(self.root, filepath.FromSlash(directory))) != held {
+		select {
+		case <-deadline:
+			self.t.Fatalf("%s is still not as it should be: held %t", directory, held)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // The paths of the reports up to one naming path.
 func (self *testWorktreeWatch) await(path string) []string {
 	self.t.Helper()
@@ -96,15 +110,7 @@ func TestWorktreeWatchReportsWhatIsTheWorktrees(t *testing.T) {
 		}
 	}
 	paths = append(paths, worktree.await("made")...)
-	watched := time.After(urTestTimeout)
-	for !watches.holds(filepath.Join(worktree.root, "made", "kept")) {
-		select {
-		case <-watched:
-			t.Fatal("a directory made since isn't watched")
-		default:
-			runtime.Gosched()
-		}
-	}
+	worktree.awaitHeld(watches, "made/kept", true)
 	worktree.write("made/ignored/out")
 	worktree.write("made/kept/c.txt")
 	paths = append(paths, worktree.await("made/kept/c.txt")...)
@@ -117,15 +123,7 @@ func TestWorktreeWatchReportsWhatIsTheWorktrees(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(worktree.root, "made")); err != nil {
 		t.Fatal(err)
 	}
-	letGo := time.After(urTestTimeout)
-	for watches.holds(filepath.Join(worktree.root, "made", "kept")) {
-		select {
-		case <-letGo:
-			t.Fatal("a removed directory stays watched")
-		default:
-			runtime.Gosched()
-		}
-	}
+	worktree.awaitHeld(watches, "made/kept", false)
 	stop()
 	if len(watches.held) != 0 || watches.watcher != nil {
 		t.Errorf("%d paths are held once no worktree is watched", len(watches.held))

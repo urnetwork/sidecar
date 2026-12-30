@@ -177,9 +177,10 @@ func init() {
 
 // The repo and path of a URI's variables.
 func mcpEvsUriVariables(variables map[string]string) (sidecar.Id, string, error) {
-	repoId, err := mcpEvsRepoId(variables["repo"])
-	if err != nil {
-		return sidecar.Id{}, "", err
+	// a resource's address is one that evs_list gave, so it has the id
+	repoId, err := sidecar.ParseId(variables["repo"])
+	if err != nil || repoId == (sidecar.Id{}) {
+		return sidecar.Id{}, "", errMcpEvsRepo
 	}
 	path, err := mcpEvsPath(variables["path"], false)
 	if err != nil {

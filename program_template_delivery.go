@@ -312,6 +312,8 @@ type templateDeliveryWords struct {
 	// Whether they are the eval suite's proposals, and the reports they rest on (§41.19).
 	evals   bool
 	reports []string
+	// Whether every one of these is a practice task, which rests on no report (§60.5).
+	practices bool
 	// The proposals whose reports are too long to stand here.
 	unquoted int
 	// Whether the whole reports stay with the runner, as a hosted repository's do.
@@ -328,6 +330,12 @@ func (self *templateDeliveryWords) unkept() string {
 
 // "Guardrails: 12 fixes", "Changes checks: CI gate, 1 proposal".
 func (self *templateDeliveryWords) title(findings int) string {
+	if self.practices {
+		if findings == 1 {
+			return self.name + ": 1 practice task"
+		}
+		return fmt.Sprintf("%s: %d practice tasks", self.name, findings)
+	}
 	if self.evals {
 		if findings == 1 {
 			return self.name + ": 1 change to a rule"
@@ -373,7 +381,7 @@ func (self *ProgramTemplateDeliveredFinding) line() string {
 		text = "ignore `" + self.Rule + "` at `" + self.Place + "`"
 	case ProgramTemplateChangeOff:
 		text = "turn off `" + self.Rule + "` in " + text
-	case ProgramTemplateChangeRemove, ProgramTemplateChangeDraft, ProgramTemplateChangeAdd:
+	case ProgramTemplateChangeRemove, ProgramTemplateChangeDraft, ProgramTemplateChangeAdd, ProgramTemplateChangePractice:
 		text = self.evalLine()
 	default:
 		if self.Rule != "" && self.Rule != self.Check {
@@ -417,6 +425,9 @@ func (self *templateDeliveryWords) body(findings []ProgramTemplateDeliveredFindi
 		text.WriteString(fmt.Sprintf("\nToo long to be shown here: the reports of %d of these changes.\n", self.unquoted))
 	}
 	switch {
+	case self.practices:
+		text.WriteString("\nA model wrote these tasks. Each task's check failed with nothing done, failed on a wrong result and passed on the solution in its file, in rooms without a network. " +
+			"A task counts once you merge it, so read its check first.\n")
 	case self.evals && self.sealed:
 		text.WriteString("\nThe whole reports are kept in the agents' enclave that measured them.\n")
 	case self.evals:

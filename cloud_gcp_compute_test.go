@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack's Compute Engine resources against FakeGcp (STORAGE-814 T66; D-ENC-22; DESIGN-COMPUTE.md §11.3): no
 // ingress, the confidential configuration per family, the serial console read by its offset, and the kept acts.

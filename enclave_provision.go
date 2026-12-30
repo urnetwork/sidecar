@@ -391,6 +391,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	if _, err := self.save(ctx, EnclaveStepCreate); err != nil {
 		return errors.Join(ErrSidecarEffectNotDone, err)
 	}
+	EnclaveSellerAsked(ctx)
 	view, err := p.client.askRoom(ctx, launch, p.device.clock, p.store.settings)
 	if err == nil && (!self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING) {
 		err = ErrEnclaveLaunchChanged
@@ -958,7 +959,7 @@ func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target Encla
 	if err != nil || read.File == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	actual, _, err := enclaveKeeperTarget(read.File, self.store.settings)
+	actual, _, err := enclaveRanTarget(read.File, self.store.settings)
 	if err != nil || actual != target {
 		return nil, ErrEnclaveSettingsConflict
 	}
@@ -972,7 +973,8 @@ func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target Encla
 	if err != nil {
 		return nil, err
 	}
-	if review.Incarnation != target.Incarnation+1 || review.ReserveMonth || review.NeedsDisclosure {
+	// past one that never ran, the number is a later one
+	if review.Incarnation <= target.Incarnation || review.ReserveMonth || review.NeedsDisclosure {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	attempt, err := self.prepare(ctx, *review)

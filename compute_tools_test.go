@@ -602,8 +602,10 @@ func TestComputeBalanceToolHidesTheNetworksBalance(t *testing.T) {
 	host.left = &ComputeBudgetLeft{Day: &ComputeBudgetPeriodLeft{CapNanoUsd: &capNanoUsd, LeftNanoUsd: &left}}
 	answer, err := NewComputeTools(host).BalanceAnswer(ctx, NewId(), nil)
 	if err != nil || !answer.LeftKnown || *answer.Budget.Day.LeftNanoUsd != left || !strings.Contains(answer.ModelText(), "$1.50 left") {
-		t.Errorf("with CACL's view: %+v %v, %q", answer, err, answer.ModelText())
+		t.Fatalf("with CACL's view: %+v %v", answer, err)
 	}
+	testHarnessAnswer(HarnessToolComputeBalance, &HarnessToolResult{Text: answer.ModelText()})
+	testHarnessAnswerData(t, HarnessToolComputeBalance, answer)
 }
 
 // Where the server refuses every raise, an agent isn't offered to ask for one, and is told who changes its budget. What it
@@ -745,6 +747,7 @@ func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
 		!strings.Contains(result.Text, "last 30 days $3.00") {
 		t.Errorf("the tool's result: %+v %v", result, err)
 	}
+	testHarnessAnswer(HarnessToolComputeSpend, result)
 	if _, err := tool.Execute(harnessCallContext(context.Background(), call), "call-2", []byte(`{"by":"sidecar"}`), nil); err == nil {
 		t.Error("a breakdown by sidecar answered")
 	}
@@ -791,6 +794,7 @@ func TestComputeBudgetRaiseToolFilesKind21(t *testing.T) {
 	if err != nil || !strings.Contains(result.Text, "$12.50") || result.Trust != HarnessToolTrusted {
 		t.Errorf("the approved raise: %+v %v", result, err)
 	}
+	testHarnessAnswer(HarnessToolComputeBudgetRaise, result)
 	call.outcome = &SidecarOutcome{State: ApprovalOutcomeUncertain}
 	if _, err := tool.Execute(harnessCallContext(context.Background(), call), "call-2", nil, nil); err == nil {
 		t.Error("an uncertain raise answered as done")

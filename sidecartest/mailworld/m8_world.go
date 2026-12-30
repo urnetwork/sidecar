@@ -167,8 +167,9 @@ func (self *M8Api) Calls() map[string]int {
 }
 
 // §5.4's gate as another approval-capable device's decision leaves it (the file header's gate row): each action's
-// effect run once under a use key drawn from its bytes, a recorded outcome answered again for the same bytes while what
-// the use did still stands (SidecarEffectStanding) and the action's next use run otherwise, and each kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last and a removal
+// effect run once under a use key drawn from its bytes, a recorded outcome answered again with that key for the same
+// bytes while what the use did still stands (SidecarEffectStanding) and the action's next use run otherwise, and each
+// kind's Lookup kept as Sidecar.RegisterEffectLookup keeps it, a registration replacing the kind's last and a removal
 // taking only the one it added, so a component's stale removal leaves a newer one standing. Safe for concurrent use.
 type M8Gate struct {
 	stateLock sync.Mutex

@@ -1186,9 +1186,7 @@ func (self *MailWorld) Greet(mta *sidecartest.ScriptedMta, ehloName string) {
 	}
 }
 
-// STARTTLS, its 220 once the router's quiet time has passed on the world's clock, and the handshake under config. While
-// the router holds it for a receiver that isn't online (mxedgeservice/wake_hold.go), the clock goes on to each of the
-// hold's finds, so a handshake with no receiver ends as the hold does.
+// STARTTLS, its 220 once the router's quiet time has passed on the world's clock, and the handshake under config.
 func (self *MailWorld) StartTls(mta *sidecartest.ScriptedMta, config *tls.Config) (*tls.ConnectionState, error) {
 	self.t.Helper()
 	quietAt := self.Clock.Now().Add(mxedgeservice.DefaultMxEdgeSettings().StartTlsQuietTimeout)
@@ -1203,33 +1201,13 @@ func (self *MailWorld) StartTls(mta *sidecartest.ScriptedMta, config *tls.Config
 	}()
 	self.AwaitTimerAt(quietAt)
 	self.Clock.Advance(quietAt.Sub(self.Clock.Now()))
-	deadline := time.After(self.settings.StepTimeout)
-	for {
-		added, moved := self.stepWakeHold()
-		if moved {
-			deadline = time.After(self.settings.StepTimeout)
-		}
-		select {
-		case result := <-done:
-			return result.state, result.err
-		case <-added:
-		case <-deadline:
-			self.t.Fatal("STARTTLS never finished")
-			return nil, nil
-		}
+	select {
+	case result := <-done:
+		return result.state, result.err
+	case <-time.After(self.settings.StepTimeout):
+		self.t.Fatal("STARTTLS never finished")
+		return nil, nil
 	}
-}
-
-// Moves the clock to the next find of a delivery the router holds for a receiver that isn't online, where one is armed
-// from now, and whether it did; added closes once another timer is set.
-func (self *MailWorld) stepWakeHold() (added <-chan struct{}, moved bool) {
-	pending, added := self.Clock.WatchTimers()
-	findAt := self.Clock.Now().Add(mxedgeservice.DefaultMxEdgeSettings().WakeHoldFindInterval)
-	if slices.ContainsFunc(pending, findAt.Equal) {
-		self.Clock.AdvanceTo(findAt)
-		return added, true
-	}
-	return added, false
 }
 
 // One message from sender through the router to the receiver over TLS naming sni, a whole transaction: the reply to

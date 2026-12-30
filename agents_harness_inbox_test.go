@@ -9,7 +9,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -68,13 +67,11 @@ func newTestHarnessInboxWorld(t *testing.T, client *AgentsClient, settings *Harn
 // Waits until the watch has handed over what stands in its repos.
 func (self *testHarnessInboxWorld) passed(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(harnessTestGuard())
-	for from := self.passes.Load(); self.passes.Load() < from+3; runtime.Gosched() {
-		if deadline.Before(time.Now()) {
-			t.Fatal("the watch makes no pass")
-		}
+	from := self.passes.Load()
+	testAwaitDone(t, "three passes of the watch", func() bool {
 		self.watch.Poke()
-	}
+		return from+3 <= self.passes.Load()
+	})
 }
 
 // How many messages of body the open run of agent is held.

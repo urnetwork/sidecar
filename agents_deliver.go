@@ -313,10 +313,8 @@ type AgentInboxWatch struct {
 	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
 	held     map[agentInboxReceiptKey]*HarnessWaitRecord
 	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
-	// its alone too: the cards it keeps between its passes, and whether the pass went on without a lease of a repo,
-	// which nothing else would tell it of
-	cards    *agentCardsKept
-	unleased bool
+	// its alone too: the cards it keeps between its passes
+	cards *agentCardsKept
 }
 
 // Keeps key's message as waiting, since the first pass that found it so.
@@ -419,15 +417,16 @@ func (self *AgentInboxWatch) Poke() {
 	self.signal()
 }
 
-// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait after a failure. No
-// pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so nothing is handed to
-// an agent or taken past the end, and an ended watch asks the clock for nothing.
+// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, later after failures
+// (agentsWatchPause). No pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so
+// nothing is handed to an agent or taken past the end, and an ended watch asks the clock for nothing.
 func (self *AgentInboxWatch) run() {
 	defer close(self.done)
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
-	// ends the wait for the read after a pass that went on without a card its store would not give, or without a lease
+	pause := &agentsWatchPause{settings: self.settings}
+	// ends the wait for the read after a pass that went on without a card its store would not give, or a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
@@ -450,12 +449,14 @@ func (self *AgentInboxWatch) run() {
 			// a watch that ended as the pass ran asks the clock for nothing
 			return
 		}
-		wait := self.settings.WatchPassMinInterval
-		if err != nil {
-			// the next pass tries again, after the retry wait
-			wait = self.settings.WatchRetryWait
+		wait := pause.after(err)
+		if pause.withoutLease(err, wait) {
+			stopAgain = self.clock.AfterFunc(wait, self.signal)
+			wait = self.settings.WatchPassMinInterval
+		} else if err != nil {
+			// the next pass tries again
 			self.signal()
-		} else if self.unleased || 0 < len(self.client.goneWithout(started)) {
+		} else if 0 < len(self.client.goneWithout(started)) {
 			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
@@ -478,34 +479,81 @@ type agentWatchTarget struct {
 	person  bool
 }
 
-// Leases repoId's inbox/ once (§11.10), each change signalling the watch. A lease that is refused, as a repo's made a
-// moment ago can be, is asked for again: a message there would wake nobody else.
-func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
+// The pause of a watch of the agents' repos before its next pass (AgentInboxWatch, AgentDepositWatch): the least time
+// between two, SkillSettings.WatchPassMinInterval, after a pass that leased and read them all. After one that didn't it is
+// as short at first: the network's log names a new repo a moment before its key stands and evs keeps a lease of it, and
+// no change says when they do. It doubles with each further one, up to WatchRetryWait.
+type agentsWatchPause struct {
+	settings *SkillSettings
+	// the pause after the last pass where that failed, 0 where it did not
+	failed time.Duration
+}
+
+// The pause after a pass that answered err.
+func (self *agentsWatchPause) after(err error) time.Duration {
+	if err == nil {
+		self.failed = 0
+		return self.settings.WatchPassMinInterval
+	}
+	first := self.settings.WatchPassMinInterval
+	if first <= 0 {
+		first = self.settings.WatchRetryWait
+	}
+	self.failed = min(max(2*self.failed, first), self.settings.WatchRetryWait)
+	return self.failed
+}
+
+// Whether a pass that answered err read all it should and only lacks a lease of a repo, for longer than the least time
+// between two passes. The watch hears of every change in the other repos, so its pause doesn't hold those up: evs may refuse
+// the lease for as long as the watch runs, past its limit of leases above all.
+func (self *agentsWatchPause) withoutLease(err error, wait time.Duration) bool {
+	var unleased *agentsUnleasedError
+	return errors.As(err, &unleased) && self.settings.WatchPassMinInterval < wait
+}
+
+// Why a watch has no lease of a repo, as the answer of a pass that failed at nothing else.
+type agentsUnleasedError struct {
+	err error
+}
+
+// See error.
+func (self *agentsUnleasedError) Error() string {
+	return "no change of a repo is heard yet: " + self.err.Error()
+}
+
+// What evs answered.
+func (self *agentsUnleasedError) Unwrap() error {
+	return self.err
+}
+
+// Leases repoId's inbox/ once (§11.10), each change signalling the watch. An error where it could not: the watch hears
+// of no change there until a later pass does.
+func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) error {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return
+		return nil
 	}
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if !ok {
-		return
+		return nil
 	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{
 		Paths:   []string{agentInboxDirectory},
 		Changes: func(change *EvsRepoChange) { self.signal() },
 	})
 	if err != nil {
-		self.unleased = true
-		return
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.subscriptions[repoId] != nil || self.ctx.Err() != nil {
 		subscription.Close()
-		return
+		return nil
 	}
 	self.subscriptions[repoId] = subscription
+	return nil
 }
 
 // The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me. With
@@ -614,7 +662,6 @@ func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, ta
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
 func (self *AgentInboxWatch) pass() error {
 	ctx := self.ctx
-	self.unleased = false
 	place, err := self.client.placeWithRepo()
 	if err != nil {
 		return err
@@ -653,12 +700,15 @@ func (self *AgentInboxWatch) pass() error {
 			}
 		}
 	}()
+	var leaseErr error
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
 		if repo == nil {
 			continue
 		}
-		self.lease(repoId, repo)
+		if err := self.lease(repoId, repo); err != nil && leaseErr == nil {
+			leaseErr = &agentsUnleasedError{err: err}
+		}
 		threads, err := self.client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			if firstErr == nil {
@@ -680,6 +730,9 @@ func (self *AgentInboxWatch) pass() error {
 				firstErr = err
 			}
 		}
+	}
+	if firstErr == nil {
+		return leaseErr
 	}
 	return firstErr
 }

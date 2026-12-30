@@ -471,12 +471,17 @@ func TestTeamAgentEndInABrowserTakesThePersonsKey(t *testing.T) {
 func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	world := newTestTeamAgents(t)
 	keeper := world.keeper(t)
+	// why it gave no access yet, which is said in the log
+	said := []error{}
 	wakes := func() (posts int, again time.Duration) {
 		t.Helper()
 		before := len(world.api.posts)
+		said = nil
 		for range 5 {
-			// that it gives no access yet is said in the log
-			again, _ = keeper.presentGranted(t.Context())
+			var err error
+			if again, err = keeper.presentGranted(t.Context()); err != nil {
+				said = append(said, err)
+			}
 			world.install()
 		}
 		return len(world.api.posts) - before, again
@@ -507,8 +512,8 @@ func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	}
 	world.api.answers = nil
 	world.advance(teamAgentTryWait)
-	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
-		t.Errorf("once api answers there is no access, the next in %s", again)
+	if posts, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
+		t.Errorf("once api answers there is no access after %d posts, the next in %s: %v (the log: %v)", posts, again, said, world.api.refused)
 	}
 	if wait := teamAgentTryWaitOf(1000); wait != teamAgentTryWaitMax {
 		t.Errorf("the wait grows to %s", wait)
@@ -524,8 +529,13 @@ func TestTeamAgentGrantIsGivenUp(t *testing.T) {
 		world.api.answers = append(world.api.answers, "dropped")
 	}
 	world.gate.approve(t, world.asked(t, TeamAgentLevelPrompt), world.net.owner, world.net.ownerMemberId)
-	if again, _ := keeper.presentGranted(t.Context()); again != teamAgentTryWait || len(world.api.posts) == 0 {
+	again, err := keeper.presentGranted(t.Context())
+	if again != teamAgentTryWait || len(world.api.posts) == 0 {
 		t.Fatalf("%d posts, the next in %s", len(world.api.posts), again)
+	}
+	// what the log is told of the wait names its cause
+	if unconfirmed := (*AclGrantUnconfirmedError)(nil); !errors.As(err, &unconfirmed) {
+		t.Errorf("an access that isn't filed yet is said to wait for %v", err)
 	}
 	world.clock.advance(48 * time.Hour)
 	posts := len(world.api.posts)
@@ -561,7 +571,7 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 	if err != nil || len(list.Agents) != 1 || !list.Agents[0].Own || list.Agents[0].Name != "notes" {
 		t.Errorf("the person's own given session isn't in the list: %+v, %v", list, err)
 	}
-	// the session is closed for good, and one on another device gets its name: the answer that waits still has its page
+	// the session is closed for good, and once its name is free one on another device gets it: the answer that waits still has its page
 	if _, err := world.cards.client(world.net.owner.sidecarId).Retire(t.Context(), "notes"); err != nil {
 		t.Fatal(err)
 	}

@@ -904,8 +904,9 @@ func (self *testInstructionsUnplugged) RoundTrip(request *http.Request) (*http.R
 }
 
 // A run opens while the member's store is away: it takes the instructions, the cache mode, the models key of a model on this device and
-// who reviews its work as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). Each is the
-// Sidecar's own read.
+// who reviews its work as the store gave them last, and goes on without a memory this device has never read (D-PAR-10). A model
+// elsewhere starts only on what the person allows now, and a store whose front refuses has answered (owner decision 1142). Each is
+// the Sidecar's own read.
 func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	ctx := t.Context()
 	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"},`+
@@ -926,11 +927,14 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 		if read, err := core.ModelsKeyOnDevice(ctx); err != nil || read.Key.Default != "kept-model" {
 			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
 		}
-		if reviews, err := core.deliveryReviewSettings(ctx); err != nil || !reviews.agents["lead"].Reviewer.On {
+		if reviews, err := core.deliveryReviewSettings(ctx); err != nil || len(reviews.agents) != 1 || reviews.agents["lead"].Reviewer != (HarnessReviewer{Model: "auto", On: true}) {
 			t.Errorf("%s, the reviewers read %+v: %v", when, reviews, err)
 		}
 	}
 	check("with the store there")
+	if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
+		t.Errorf("with the store there, the models key for a remote model reads %+v: %v", read, err)
+	}
 
 	// a service that says it is down has answered, which lets no model go on by the key that was kept (store_no_answer.go)
 	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
@@ -941,6 +945,9 @@ func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
 	checkRun("with the store down")
 	if read, err := core.ModelsKeyOnDevice(ctx); read != nil || !harnessStoreAway(err) {
 		t.Errorf("with the store down, the models key reads %+v: %v", read, err)
+	}
+	if read, err := core.ModelsKey(ctx); read != nil || !harnessStoreAway(err) {
+		t.Errorf("with the store down, the models key for a remote model reads %+v: %v", read, err)
 	}
 	// a restore needs no network (DESIGN §16.7)
 	if read, err := core.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadStoreAway); err != nil || read.Key.Default != "kept-model" {

@@ -381,7 +381,9 @@ func TestComputeTeeEmptyAnswerGivesTheHoldsBack(t *testing.T) {
 
 // A status that says Chutes refused the call counts as refused before it was sent: every 4xx, a 503 and a 529 leave
 // neither the person's hold nor the account's, which is what a network's share counts, and the same request then runs on
-// the next instance. Any other failure may have come after the call ran, so both holds stay for its recovery.
+// the next instance. The device is told a refusal of our own account there as a 502, which it moves to no other instance,
+// since they all charge the one account. Any other failure may have come after the call ran, so both holds stay for its
+// recovery.
 func TestComputeTeeProviderRefusalGivesTheHoldsBack(t *testing.T) {
 	for _, status := range []int{400, 401, 402, 403, 404, 409, 422, 429, 499, 503, 529} {
 		made := newTestTeeMade(t, func(writer http.ResponseWriter) { writer.WriteHeader(status) })
@@ -394,7 +396,7 @@ func TestComputeTeeProviderRefusalGivesTheHoldsBack(t *testing.T) {
 		if !made.operations.finished || !made.operations.decision.release || !made.operations.reopened || held != 0 || exposure.heldUnits != 0 {
 			t.Fatalf("%d: %d holds stayed: %+v", status, held, exposure)
 		}
-		if told := refusal.deviceStatus(); (status == 401 || status == 402 || status == 403) && told != 503 ||
+		if told := refusal.deviceStatus(); (status == 401 || status == 402 || status == 403) && told != 502 ||
 			(status == 429 || status == 503 || status == 529 || status == 404) && told != status {
 			t.Fatalf("%d: the device is told %d", status, told)
 		}

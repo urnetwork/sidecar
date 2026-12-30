@@ -69,7 +69,10 @@
 //	found     Streams walks a stream it has not read at its head, every statement verified, and the read of it that
 //	          follows takes that walk at the same head rather than asking for and checking each statement again,
 //	          within StreamWalkByteCount of statements; past it, at another head, or once the config log has moved,
-//	          whose revocations every statement is judged by, the read walks for itself
+//	          whose revocations every statement is judged by, the read walks for itself, on from its own last walk where
+//	          it can (record_evs_walk.go)
+//	quiet     a stream that the listing gives at the head Streams verified last costs no request of its own, so a look at
+//	          a repo nobody pushed to is one listing, however many devices write there (listedUnchanged)
 //	ahead     a stream with a push pinned past this device's config state is answered up to that push, and says so
 //	          (record_evs_ahead.go)
 //	parts     a reader's sync takes a stream StreamPartPushCount pushes at a time (readStreamParts): the signed history
@@ -831,7 +834,8 @@ func (self *RecordEvsStreams) listHeads(ctx context.Context, repoId Id) ([]*prot
 }
 
 // The listed writer ids discover streams. Their versions come from the canonical, freshly verified refs, each as far as
-// this device can judge it (record_evs_ahead.go).
+// this device can judge it (record_evs_ahead.go), but for one that the listing gives as this device verified and pinned
+// it last: its head read would answer that row again.
 func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	heads, err := self.listHeads(ctx, repoId)
 	if err != nil {
@@ -860,7 +864,12 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 		}
 		// a look at the head needs its version alone, so it reads on from the newest walk: an unchanged ref costs no log
 		streamKey := recordStreamKey{repoId: repoId, writerSidecarId: ownerId}
-		verified, _, err := self.streamHead(ctx, repo, refId, streamKey, self.savedWalk(streamKey), true, nil)
+		start := self.savedWalk(streamKey)
+		if self.listedUnchanged(repoId, refId, ownerId, start, head) {
+			streams = append(streams, &RecordStreamHead{SidecarId: ownerId, Version: start.version, RefId: refId})
+			continue
+		}
+		verified, _, err := self.streamHead(ctx, repo, refId, streamKey, start, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -874,6 +883,27 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 	}
 	slices.SortFunc(streams, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
 	return streams, nil
+}
+
+// Whether listed, a stream's row in a listing made for this look, is the head that start, the newest walk of the stream,
+// ends at, which the pin still names. evs makes the row and a head read's answer of the same head (§11.9), and both are
+// its word, so where the row says that nothing was pushed since, the read would say so too. Any other row, a head below
+// or beside the pin among them, is for the head read to judge and to alarm.
+func (self *RecordEvsStreams) listedUnchanged(repoId Id, refId Id, writerSidecarId Id, start *recordStreamWalk, listed *protocol.EvsHeadSummary) bool {
+	if start == nil || start.version == 0 || listed.GetVersion() != start.version {
+		return false
+	}
+	chain, err := EvsChainFromBytes(listed.GetChain())
+	if err != nil {
+		return false
+	}
+	ask, err := self.client.pins.ask(repoId, refId)
+	if err != nil || ask.pin == nil || ask.pin.Version != start.version || ask.pin.Chain != chain {
+		return false
+	}
+	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Head: listed, Version: start.version, Chain: chain, ask: ask}
+	return start.leadsTo(head, self.client.MovedBoundary(repoId, refId)) &&
+		recordCheckStreamHead(head, writerSidecarId, start.before.push, start.chain()) == nil
 }
 
 // One push epoch's search of section 5.2's names under e/, and DESIGN-COMPUTE §24.5's under s/: see the file header's

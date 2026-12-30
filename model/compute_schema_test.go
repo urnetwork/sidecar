@@ -46,7 +46,8 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"storage_deleted_time",
 		"credit_expire_time",
 		"anchor",
-		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time", "monthly_start_time", "seen_time",
+		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time", "monthly_start_time",
+		"seen_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {

@@ -1,0 +1,18 @@
+ur jobs: a command that an agent left running while it does more
+
+When a tool of an agent of ur's own Harness takes long, its work goes on as a
+job, and the agent does something else meanwhile. An agent reads, waits for and
+stops its own jobs alone. At your own terminal there are none.
+
+Options:
+  <id>  the job's id, from the answer that said it goes on
+
+Examples:
+  ur jobs read 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      what the job has printed so far, or its result
+  ur jobs stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends it
+
+See also:
+  ur harness
+  ur agents

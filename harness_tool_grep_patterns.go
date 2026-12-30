@@ -23,7 +23,7 @@ var (
 // Resolves the ordered -e and -f operands. The caller supplies the remaining raw byte allowance
 // after applying device and request limits and passes the remainder on to the search.
 // gnu.MaxFilePatternCount counts lines across all -f operands in a call.
-func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWalkSettings, gnu rgGnuSettings, fileByteLimit int64, remainingReadByteCount *int64) ([]string, error) {
+func harnessResolveGrepPatterns(ctx context.Context, callWorkspace func(context.Context) (*harnessWorkspace, error), args *rgGnuArgs, walk rgWalkSettings, gnu rgGnuSettings, fileByteLimit int64, remainingReadByteCount *int64) ([]string, error) {
 	if remainingReadByteCount == nil || *remainingReadByteCount < 0 || fileByteLimit < 0 || walk.MaxDirectoryDepth < 0 {
 		return nil, errors.New("grep: invalid workspace read limits")
 	}
@@ -62,15 +62,20 @@ func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWal
 		patternPaths[index] = held
 	}
 
-	workspace, err := harnessCallWorkspace(ctx)
+	workspace, err := callWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
-	root := &rgWalkWorkspaceDirectory{workspace: workspace, root: workspace.root}
-	if err := root.usable(ctx); err != nil {
+	usable := func() error { return ctx.Err() }
+	var root *rgWalkWorkspaceDirectory
+	if workspace != nil {
+		root = &rgWalkWorkspaceDirectory{workspace: workspace, root: workspace.root}
+		usable = func() error { return root.usable(ctx) }
+		fileByteLimit = min(fileByteLimit, workspace.CapByteCount())
+	}
+	if err := usable(); err != nil {
 		return nil, err
 	}
-	fileByteLimit = min(fileByteLimit, workspace.CapByteCount())
 	limits := defaultRgArgsSettings()
 	patternBytesRemaining := limits.MaxArgByteCount
 	patternCountRemaining := limits.MaxArgCount
@@ -81,6 +86,9 @@ func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWal
 		held := patternPaths[index]
 		fromFile := held != ""
 		if fromFile {
+			if root == nil {
+				return nil, fmt.Errorf("grep: pattern file %q can't be read beside a ur:// path; give its patterns with -e", source.Value)
+			}
 			// One final LF separates file records and does not become a trailing empty pattern.
 			patternByteLimit := int64(patternBytesRemaining) + 1
 			callByteLimit := *remainingReadByteCount
@@ -118,7 +126,7 @@ func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWal
 		patternCountRemaining -= count
 		patterns = append(patterns, text)
 	}
-	if err := root.usable(ctx); err != nil {
+	if err := usable(); err != nil {
 		return nil, err
 	}
 	return patterns, nil
@@ -131,7 +139,7 @@ func harnessGrepWorkspacePath(name string) (string, error) {
 		return "", errors.New("grep: provide a workspace path")
 	case name == "-":
 		return "", errors.New("grep: standard input is unavailable; use ./- for a file named -")
-	case strings.HasPrefix(name, "ur://"):
+	case isEvsPlaceText(name):
 		return "", errors.New("grep: EVS paths require an authorized EVS search")
 	default:
 		return harnessWorkspacePath(name)

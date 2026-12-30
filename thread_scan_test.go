@@ -305,9 +305,9 @@ func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
 func TestThreadScanReadsWorktreesLinkedByRelativePaths(t *testing.T) {
 	fixture := newThreadTestFixture(t)
 	linked := filepath.Join(fixture.work, ".git/worktrees/wt")
-	// written here, since a git before 2.48 makes none
-	threadTestGit(t, fixture.work, "config", "extensions.relativeWorktrees", "true")
+	// written here, since a git before 2.48 makes none; the format first, without which git takes the extension for a fault
 	threadTestGit(t, fixture.work, "config", "core.repositoryformatversion", "1")
+	threadTestGit(t, fixture.work, "config", "extensions.relativeWorktrees", "true")
 	worktree, err := filepath.EvalSymlinks(fixture.worktree)
 	if err != nil {
 		t.Fatal(err)

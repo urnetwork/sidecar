@@ -1,0 +1,20 @@
+ur jj setup: have a jj that you installed commit as this device
+
+Writes the name and email of this device into the settings of one jj repository,
+and where jj git push -c puts its bookmarks. Changes that you made before are
+given the new committer; jj undo takes that back. jj has to be installed.
+
+Options:
+  <dir>  a folder of the repository; the one you are in if left out
+  --agent=<label>  the name to commit as; the one that ur mount add has for the
+      repository if left out, or else this device's id
+
+Examples:
+  ur jj setup
+      the repository of this folder
+  ur jj setup ~/code/lantern --agent=dana
+      another, with a name of your choice
+
+See also:
+  ur mount add
+  ur jj

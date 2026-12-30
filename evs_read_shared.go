@@ -26,7 +26,9 @@
 //	push     a push's sealed metadata as its checked record held it, still sealed: each use opens it with its own keys
 //	         and runs the signer's checks (evs_read_provenance.go). A record evs lacks is not kept
 //	trust    sharing work never shares trust: a caller's guard, its own head and path checks, the receipt gate, the
-//	         drop, size and mail checks and the store it began on are its own, in readFileOnline's order
+//	         drop, size and mail checks and the store it began on are its own, in readFileOnline's order. So is the ask
+//	         for the import that a head shows (evs_imported.go's unanswered row): it ends with half of what its caller
+//	         has left, and with the caller, and a head that nothing explains is that caller's to refuse and alarm
 //	memory   kept values are at most EvsSettings.ReadShareByteCount together, the least recently used going first. They
 //	         go when the instance locks and when the client closes, and work that either overtakes keeps nothing. It is
 //	         one client's memory and no file, so processes share none of it. On a holder's store each caller also gets
@@ -270,12 +272,8 @@ func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, r
 	key.known = known
 	// the work may outlive the caller that began it, which goes on to change its request
 	asked := proto.Clone(request).(*protocol.EvsReadRequest)
-	callerEnd, ends := ctx.Deadline()
 	shared, err := evsJoinWork(ctx, self.replies, key, func(ctx context.Context) (*evsSharedReply, error) {
-		if ends {
-			ctx = evsWithImportCallerEnd(ctx, callerEnd)
-		}
-		reply, objects, err := client.postReadWithin(ctx, repo.repoId, asked, nil)
+		reply, objects, err := client.fetchReadWithin(ctx, repo.repoId, asked, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -290,9 +288,12 @@ func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, r
 		return nil, nil, err
 	}
 	if shared.objects == nil {
-		return client.postReadWithin(ctx, repo.repoId, request, budget)
+		return client.postReadKnowing(ctx, repo.repoId, request, budget, &known)
 	}
 	reply := *shared.reply
+	if err := client.settleImportServed(ctx, repo.repoId, request, &reply, &known); err != nil {
+		return nil, nil, err
+	}
 	objects := newEvsReadObjectsWithin(client, budget)
 	shared.objects.addTo(objects)
 	return &reply, objects, nil

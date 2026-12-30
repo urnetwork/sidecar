@@ -1,0 +1,14 @@
+ur compute terms accept: accept the terms of web search
+
+Shows the whole text in the terminal and asks you. It is for the whole network,
+and an Owner or an Admin can do it, not an agent.
+
+Examples:
+  ur compute terms accept
+      the text, and your answer
+  ur compute terms accept --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur compute terms
+  ur web-search

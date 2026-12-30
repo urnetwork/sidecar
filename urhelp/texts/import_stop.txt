@@ -1,0 +1,14 @@
+ur import stop: stop a skill pack until it is needed again
+
+What it is doing ends, and it costs nothing while it is stopped. ur asks you
+first.
+
+Examples:
+  ur import stop garden-skills
+      after your yes
+  ur import stop garden-skills --json
+      also answers how it stands, for a program
+
+See also:
+  ur import show
+  ur import remove

@@ -141,7 +141,7 @@ func programThreadScheduleEntry(entry *RecordReadEntry) *programScheduleVersion 
 		return nil
 	}
 	return &programScheduleVersion{entryId: entry.EntryId, writer: recordIdOf(h.GetWriterSidecarId()),
-		writtenMillis: h.GetTimeMillis(), actionId: h.GetActionId(), enclaveWriter: entry.Header.programRunner, body: body}
+		writtenMillis: h.GetTimeMillis(), pushTimeMillis: entry.PushTimeMillis, actionId: h.GetActionId(), enclaveWriter: entry.Header.programRunner, body: body}
 }
 
 // Group a program's work once under its program and repository. Use the already
@@ -223,6 +223,7 @@ func (self *Harness) reviewPrograms(ctx context.Context, versions []*ThreadVersi
 				}
 				catalog.versions = append(catalog.versions, row)
 			}
+			programScheduleApprovals(source.record.writer.auth(), log, catalog.versions)
 			programThreadLabels(roots, catalog)
 		}
 	})

@@ -31,9 +31,9 @@ func (self *SidecarMigrationRepo) arrivesUnder(migrationId Id) Id {
 	return migrationId
 }
 
-// Notes that the repo's copy here is given up since key differs. The answer waits for the runner's next try; after
-// storageHomeCopyAgainCount copies it is the move's end, and the person's next try begins with a new copy and the count
-// at its start.
+// Notes that the repo's copy here is given up since key differs, or for what the copy can't take. The answer waits for the
+// runner's next try; after storageHomeCopyAgainCount copies it is the move's end, and the person's next try begins with a
+// new copy and the count at its start.
 func (self *storageMigrationRun) homeCopyAgain(repo *SidecarMigrationRepo, key string) error {
 	row := self.home().repo(repo.RepoId)
 	row.GivenUp, row.Proven = true, false

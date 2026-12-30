@@ -20,7 +20,7 @@ import (
 // the independent line command. All content, ids and state transitions here are synthetic.
 func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	if path := os.Getenv(testUrHarnessConsoleUnixPty); path != "" {
-		testUrHarnessBareConsoleChild(t, path)
+		testUrConsoleChild(t, path)
 		return
 	}
 	row := func(id, kind, title, folder string) *sidecar.ThreadReviewRow {
@@ -101,7 +101,7 @@ func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	cursor := out.String()
 	for _, group := range review.Groups {
 		for _, entry := range group.Rows {
-			_, rest, ok := strings.Cut(cursor, entry.Id)
+			_, rest, ok := strings.Cut(cursor, sidecar.ToolIdTextOf(entry.Id))
 			if !ok || !strings.Contains(rest, entry.Title) {
 				t.Fatal("missing or reordered thread", entry.Id, out.String())
 			}

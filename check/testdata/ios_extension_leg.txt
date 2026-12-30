@@ -312,6 +312,7 @@ gkm_paths.go
 gkm_pin_wait.go
 gkm_pinned_read.go
 gkm_pins.go
+gkm_records_earlier.go
 gkm_recovery.go
 gkm_reform.go
 gkm_rotate.go
@@ -372,7 +373,6 @@ identity_revoke_sign_out.go
 identity_sign.go
 identity_signs_out.go
 identity_worker_use.go
-identity_worker_use_go.go
 keys_instance.go
 keys_keychain.go
 keys_keychain_stream.go
@@ -482,6 +482,7 @@ record_writer_extension.go
 request_pause.go
 rpc_admission.go
 rpc_call.go
+rpc_contract_ack.go
 rpc_contract_class.go
 rpc_direct_links.go
 rpc_features.go

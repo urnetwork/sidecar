@@ -108,7 +108,9 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		}
 		openCtx, cancelOpen := self.clockContextAt(ctx, deadline)
 		stopOnClose := context.AfterFunc(self.ctx, cancelOpen)
-		stream, err := self.startStreamOpen(openCtx, peerId, edge, request, deadline)
+		watch := self.watchContract(peerId)
+		defer watch.end()
+		stream, err := self.startStreamOpen(openCtx, peerId, edge, request, deadline, watch)
 		stopOnClose()
 		cancelOpen()
 		if err != nil {
@@ -199,7 +201,7 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 }
 
 // Reserve an ID and submit this peer's open before letting another opener advance its watermark.
-func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id, edge bool, request *StreamOpenRequest, deadline time.Time) (*SubprotocolStream, error) {
+func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id, edge bool, request *StreamOpenRequest, deadline time.Time, watch *contractWatch) (*SubprotocolStream, error) {
 	firstByteCount := min(len(request.EarlyData), MaxStreamEarlyDataByteCount)
 
 	streams := &self.streams
@@ -290,13 +292,14 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	// connect holds the send until it has a session with the peer, so it ends with ctx: a dialer that gives a listener
 	// that is gone 5 s would otherwise wait out remaining, and have no time left for its next ticket (D-SOCK-6)
 	opts := append(slices.Clone(stream.opts), connect.Ctx(ctx))
-	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), stream.ackFunction(time.Time{}), remaining, opts...)
+	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), watch.ack(stream.ackFunction(time.Time{})), remaining, opts...)
 	testHookBarrier("stream.open.after", barrierKey)
 	if sendErr != nil {
 		stream.endLocal(protocol.StreamResetCode_RST_TRANSFER_FAILED)
 		self.removeStream(stream)
 		return nil, sendFailure(sendErr, 0)
 	}
+	watch.sent()
 	if err := stream.sendFrames(rest); err != nil {
 		return nil, err
 	}

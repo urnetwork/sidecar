@@ -96,9 +96,8 @@ func TestRecordSyncOnce(t *testing.T) {
 	step("a right that ended during the check", check, 5, ErrRecordNotReader)
 	auth = world.auth
 	step("the right given back", check, 5, nil)
-	recordSyncOnceOf(check).forget(log)
-	step("a log this device wrote in during the check", check, 6, nil)
-	step("its look after that", check, 6, nil)
+	step("a look that must see what this device wrote during the check", withoutRecordSyncOnce(check), 6, nil)
+	step("the check's own after that", check, 6, nil)
 	end()
 	step("the check over", check, 7, nil)
 }

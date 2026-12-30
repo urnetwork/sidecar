@@ -26,6 +26,9 @@ type cloudCreateProgress struct {
 	signInId Id
 	code     string
 	message  string
+	// what refused a run that answered its caller itself: no status shows it, and the next start of an enclave with the
+	// network's storage goes by it (storeStartGoesOn)
+	answered string
 }
 
 // What the person asks of a stack that stands, in the words a refusal uses: what to do again later, and what is being done.
@@ -181,6 +184,9 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 		stopped := cloudCreateProgress{direct: launch != nil && (err != nil || result != nil && result.Pending != "")}
 		if err == nil && result != nil && result.SignIn != nil {
 			stopped.signInId = result.SignIn.SignInId
+		}
+		if err != nil {
+			stopped.answered, _ = cloudProgressError(err)
 		}
 		self.setCreateProgress(stackId, stopped)
 		return result, err
@@ -428,7 +434,7 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		}
 		if err == nil && status.Code == "" && !status.Running && status.Record.Resources.Names[CloudNameLeft] != "" {
 			// the refusal outlives the process that ran the create, on each of the person's devices
-			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record, ""))
+			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record))
 		}
 	}
 	if left && ctx.Err() == nil {

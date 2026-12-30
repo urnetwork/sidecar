@@ -45,7 +45,7 @@ func (self *testEvsToolEnv) holderAway(repoId sidecar.Id) (*sidecar.EvsHolderOff
 	repo.stateLock.Lock()
 	repo.away = away
 	repo.stateLock.Unlock()
-	return away, &McpHolderOffline{Holder: "desktop", HolderId: holderId.String(), SinceMillis: since.UnixMilli()}
+	return away, &McpHolderOffline{Holder: "desktop", HolderId: holderId.String(), Since: sidecar.ToolTimeText(since)}
 }
 
 // The error a response answers holds UNAVAILABLE, retryable, EVS_HOLDER_OFFLINE, its data naming want, and none of
@@ -120,7 +120,7 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		if len(data.Repos) != 3 || envelope.Trust != McpTrustOwn {
+		if len(data.Repos) != 4 || envelope.Trust != McpTrustOwn {
 			t.Errorf("the repos beside the store: %d, trust %s", len(data.Repos), envelope.Trust)
 		}
 		return data.Store
@@ -137,7 +137,7 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 		GraceKind: "chosen", GraceEnd: graceEnd, StoreBytes: 1 << 30, CapBytes: 2 << 30, CacheBytes: 1 << 20,
 	})
 	want := `{"mode": "network", "holder": "desktop", "holder_id": "` + holderId.String() + `", "reachable": false, "queued": 2,
-		"full": true, "grace": {"kind": "chosen", "end_millis": ` + jsonNumber(graceEnd.UnixMilli()) + `}}`
+		"full": true, "grace": {"kind": "chosen", "end_time": "` + sidecar.ToolTimeText(graceEnd) + `"}}`
 	if store := storeOf(); !testJsonEqual(t, store, want) {
 		t.Errorf("a network store whose holder is away: %s", store)
 	}
@@ -151,8 +151,8 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 	}
 
 	setStorage(&sidecar.SidecarStorageState{Mode: string(sidecar.StorageModeHosted), GraceKind: "lapse", GraceReason: sidecar.StorageGraceReasonPaymentFailed, GraceEnd: graceEnd})
-	want = `{"mode": "hosted", "reachable": true, "queued": 0, "full": false, "grace": {"kind": "lapse", "end_millis": ` +
-		jsonNumber(graceEnd.UnixMilli()) + `}}`
+	want = `{"mode": "hosted", "reachable": true, "queued": 0, "full": false, "grace": {"kind": "lapse", "end_time": "` +
+		sidecar.ToolTimeText(graceEnd) + `"}}`
 	if store := storeOf(); !testJsonEqual(t, store, want) {
 		t.Errorf("a hosted store in a lapse's grace, whose reason no agent reads: %s", store)
 	}
@@ -167,12 +167,6 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 	if store := storeOf(); !testJsonEqual(t, store, want) {
 		t.Errorf("an indexer enclave's store: %s", store)
 	}
-}
-
-// A number as JSON writes it.
-func jsonNumber(value int64) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
 }
 
 // While a Community store's holder is away evs_read answers from this device's cache, never waiting (NoWait): the
@@ -242,7 +236,7 @@ func TestMcpEvsReadSaysThatARepoStillMoves(t *testing.T) {
 	arguments := map[string]any{"repo": env.general.String(), "path": "to-come.md"}
 	for _, named := range []bool{true, false} {
 		moving := &sidecar.EvsHolderOfflineError{Since: away.Since, Moving: true}
-		wantHolder := &McpHolderOffline{SinceMillis: want.SinceMillis}
+		wantHolder := &McpHolderOffline{Since: want.Since}
 		if named {
 			moving.HolderId, moving.Holder, wantHolder = away.HolderId, away.Holder, want
 		}

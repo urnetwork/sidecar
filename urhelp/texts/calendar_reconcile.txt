@@ -1,0 +1,22 @@
+ur calendar reconcile: say whether an event was written after all
+
+When a provider's answer is lost, ur can't know whether an event that you
+approved is in your calendar. Look there, and say so here. ur asks you first,
+and an agent can't answer.
+
+Options:
+  <approval-id>  the approval that the event was part of
+  <event>  the event's number in it, counted from 1
+  --applied  it is in the calendar
+  --send  it isn't: send it once more, as you approved it. If it was there after
+      all, the people invited may get another mail
+
+Examples:
+  ur calendar reconcile 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 1 --applied
+      you saw the first event in your calendar
+  ur calendar reconcile 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 1 --send
+      it isn't there, so it is sent again
+
+See also:
+  ur calendar
+  ur approvals

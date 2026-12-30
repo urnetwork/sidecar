@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -227,9 +226,9 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 			lines = append(lines, entry.Name+"/")
 			continue
 		}
-		line := entry.Name + "  " + harnessFormatSize(int(entry.ByteCount))
+		line := fmt.Sprintf("%s  %d bytes", entry.Name, entry.ByteCount)
 		if 0 < entry.ModifiedMs {
-			line += "  " + time.UnixMilli(entry.ModifiedMs).UTC().Format("2006-01-02 15:04") + " UTC"
+			line += "  " + ToolMillisText(entry.ModifiedMs)
 		}
 		lines = append(lines, line)
 	}

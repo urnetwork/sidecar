@@ -283,6 +283,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, nil, err
 	}
+	self.record.sealBacklog(ctx)
 	var previous *Program
 	var priorHealth *ProgramVersion
 	self.record.programWriteLock.Lock()

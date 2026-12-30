@@ -145,13 +145,13 @@ func (self *RedactionList) redactsShown() (bool, error) {
 	return self.historyRedacted, nil
 }
 
-// Masks every kept event of the agent as shown has it. An answer's deltas go: a value can lie across two of them, and the answer's
-// end holds the whole of it.
+// Masks every kept event of the agent as shown has it, also those that say what still holds. An answer's deltas go: a value can lie
+// across two of them, and the answer's end holds the whole of it. Of an event that shown answers nil for, its place alone stays.
 func (self *harnessViewLog) mask(agentId Id, shown func(*HarnessEvent) *HarnessEvent) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if ring, ok := self.agentRings[agentId]; ok {
-		ring.journal.rewrite(func(encoded json.RawMessage) json.RawMessage {
+		clean := func(encoded json.RawMessage) json.RawMessage {
 			event := &HarnessEvent{}
 			if err := json.Unmarshal(encoded, event); err != nil || event.Type == HarnessEventMessageUpdate {
 				return nil
@@ -160,12 +160,22 @@ func (self *harnessViewLog) mask(agentId Id, shown func(*HarnessEvent) *HarnessE
 			if masked == event {
 				return encoded
 			}
-			clean, err := masked.Json()
+			if masked == nil {
+				masked = &HarnessEvent{Type: event.Type, Agent: event.Agent, Seq: event.Seq, Enclave: event.Enclave}
+				return harnessViewStub(masked, len(encoded))
+			}
+			rewritten, err := masked.Json()
 			if err != nil {
 				return harnessViewStub(event, len(encoded))
 			}
-			return clean
-		})
+			return rewritten
+		}
+		ring.journal.rewrite(clean)
+		for id, standing := range ring.standing {
+			if standing.json = clean(standing.json); standing.json == nil {
+				delete(ring.standing, id)
+			}
+		}
 		self.countWithLock(ring)
 		self.notifyWithLock(ring)
 	}

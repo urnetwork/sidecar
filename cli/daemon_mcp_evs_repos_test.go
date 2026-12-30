@@ -17,7 +17,9 @@ import (
 
 // One evs_repos row as an agent reads it.
 type testUrMcpEvsRepoRow struct {
-	RepoId  string  `json:"repo_id"`
+	RepoId  string  `json:"id"`
+	Repo    string  `json:"repo"`
+	Path    string  `json:"path"`
 	Kind    string  `json:"kind"`
 	Write   bool    `json:"write"`
 	Url     *string `json:"url"`
@@ -163,6 +165,15 @@ func TestUrMcpEvsReposNameUrlAndRefMode(t *testing.T) {
 
 	if file, failure := tool("evs_read", map[string]any{"repo": repoId.String(), "path": "README"}); failure != "" || !strings.Contains(string(file), fileText) {
 		t.Fatalf("read: %s %s", file, failure)
+	}
+	// what the row has names the repo to every other tool
+	for _, path := range []string{row.Path, *row.Url, "/evs/" + row.Repo} {
+		if file, failure := tool("evs_read", map[string]any{"path": path + "/README"}); failure != "" || !strings.Contains(string(file), fileText) {
+			t.Fatalf("read by %s: %s %s", path, file, failure)
+		}
+	}
+	if file, failure := tool("evs_read", map[string]any{"path": "ur://" + sidecar.NewId().String() + "/id:" + repoId.String() + "/README"}); !strings.Contains(failure, "isn't of this session's network") {
+		t.Fatalf("read by another network's address: %s %s", file, failure)
 	}
 	after, raw := listing()
 	row = after[repoId.String()]

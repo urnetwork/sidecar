@@ -552,7 +552,7 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	if takesTask {
 		if HookTakesContext(event) {
-			params.reply = self.contextAtHook(ctx, hello, network, networkId, caller, event)
+			params.reply = self.withStandingText(event, self.contextAtHook(ctx, hello, network, networkId, caller, event))
 		} else {
 			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
 		}

@@ -43,6 +43,9 @@ func TestDaemonTeamAgentsAreForAPersonAlone(t *testing.T) {
 		if err := call(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, PeerPid: int64(os.Getpid())}, true, `{}`); !errors.Is(err, sidecar.ErrTeamAgentPerson) {
 			t.Errorf("%s answered an agent: %v", method.Name, err)
 		}
+		if err := call(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, true, `{}`); !errors.Is(err, sidecar.ErrTeamAgentPerson) {
+			t.Errorf("%s answered a process it doesn't know: %v", method.Name, err)
+		}
 		if err := call(nil, true, `{}`); !errors.Is(err, sidecar.ErrTeamAgentPerson) {
 			t.Errorf("%s answered whom it doesn't know: %v", method.Name, err)
 		}

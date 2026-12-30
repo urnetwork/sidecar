@@ -186,6 +186,7 @@ func TestThreadFinishOutlivesItsCaller(t *testing.T) {
 // nothing until the Harness registers one.
 func TestThreadFinishSpendsItsApprovalAtTheGate(t *testing.T) {
 	device, _, _ := newIdentityTestSidecar(t)
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +251,7 @@ func TestSidecarThreadsReadTheHarnesssClock(t *testing.T) {
 	clock := newTestEnvelopeClock()
 	device.settings.Harness = DefaultHarnessSettings()
 	device.settings.Harness.clock = clock
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)

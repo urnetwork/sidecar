@@ -57,7 +57,7 @@ const (
 	gateM6OutGate = "M6-out"
 )
 
-// FS-126 on T2, as sidecartest/p2p_test.go runs it: off by default, the move to P2P and back under a live RPC and
+// FS-126 on T2, as sidecartest/p2p_test.go runs it: on by default, the move to P2P and back under a live RPC and
 // stream, and a ControlId frame forged over P2P dropped.
 var gateFs126T2Test = &GateTest{
 	Repo:    "sidecar",

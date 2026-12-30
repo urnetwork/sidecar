@@ -254,6 +254,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "enclave_exec", tier: McpTierWrite, mayAct: true, owner: "ENC-M14-29", compute: true},
 	// §20.10's tiers; skill_read reads only the release's text and resolves no network (tools_skill.go)
 	{name: "skill_read", tier: McpTierRead, owner: "harness-skill-read", compute: true},
+	// §60.4's search over skills on this device (tools_skill_find.go)
+	{name: "skill_find", tier: McpTierRead, owner: "SKL", compute: true},
 	// §15.2's run tools (DESIGN-SECOND-PASS.md entry 29 items 6 and 7; DESIGN-MCP.md §51.11's subagent and hand-off),
 	// registered by tools_harness_run.go: harness_run and harness_run_steer W, O by kind 24 in a tainted session or off
 	// this device, so they may act; harness_models and harness_run_wait R; harness_run_stop W
@@ -302,6 +304,8 @@ var mcpCatalogUnbuilt = []string{
 	"connections_list", "service_call",
 	// registered by harness-skill-read-defaults (QD-1869), unreviewed until the review phase prunes the list
 	"skill_read",
+	// §60.4's, until the review phase
+	"skill_find",
 	// registered only while the release's support switch is on (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",
 }

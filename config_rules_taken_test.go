@@ -238,13 +238,13 @@ func TestPeoplesOwnDevicesAreGainedAndLostOnce(t *testing.T) {
 		"to nobody's":                  {from: testRulesTakenOwn, to: `{ "grants": [] }`, own: []string{"-own"}, warns: []string{AclPolicyWarnYou, AclPolicyWarnOwn}},
 		"to one of them alone":         {from: testRulesTakenOwn, to: grant(laptop, ""), own: []string{"-own"}, warns: []string{AclPolicyWarnYou, AclPolicyWarnOwn}},
 	} {
-		numbers := map[Id]int{}
+		numbers := map[string]int{}
 		side := func(policy string) *aclPolicyEffectSide {
 			plan, err := PlanAclSave(t.Context(), &AclSaveInput{Policy: []byte(policy), Head: head, State: state, Now: world.clock.Now(), Random: world.filer.random})
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			side, err := newAclPolicyEffectSideOf(state, plan.Head, compile, plan.Rows, plan.Local, numbers)
+			side, err := newAclPolicyEffectSideOf(state, plan.Head, compile, plan.Rows, plan.Local, nil, numbers)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}

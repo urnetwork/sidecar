@@ -80,6 +80,8 @@ var (
 	ErrEvsReceiptGate = errors.New("evs: read receipt gate not wired")
 	// The path is not there at the version read: never created, or removed, its removal's evidence checked.
 	ErrEvsPathAbsent = errors.New("evs: path absent")
+	// A read of a path where a directory stands (EvsOtherKind).
+	errEvsReadFolder = fmt.Errorf("%w: a directory, which List reads", ErrEvsTokenInvalid)
 	// An overlay's path the overlay holds no version of: its base ref answers it, which head mode does not read.
 	ErrEvsOverlayBase = errors.New("evs: path on the overlay's base")
 	// A file past the read's bound (EvsReadArgs.MaxByteCount) by its sealed size, refused before it is read.
@@ -554,6 +556,8 @@ type evsReadPath struct {
 	record     *EvsReadRecord
 	// the floor the call gathered, 0 none
 	floor uint64
+	// the floor an earlier read of the same walk gathered, 0 none: a removed path has no record to keep it
+	walkFloor uint64
 	// epochs the verifier needs proofs in, asked once more
 	more      []uint64
 	moreAsked bool
@@ -739,7 +743,7 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, ask 
 		if sharing := self.client.sharing; sharing != nil && !alone {
 			return sharing.reply(ctx, self, refId, request, known, budget)
 		}
-		return self.client.postReadWithin(ctx, self.repoId, request, budget)
+		return self.client.postReadKnowing(ctx, self.repoId, request, budget, &known)
 	}()
 	if err != nil {
 		return nil, nil, err
@@ -748,7 +752,7 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, ask 
 		objects.close()
 		request.Fresh = true
 		committed = epochs.committedVersion(self.repoId, refId)
-		if reply, objects, err = self.client.postReadWithin(ctx, self.repoId, request, budget); err != nil {
+		if reply, objects, err = self.client.postReadKnowing(ctx, self.repoId, request, budget, &known); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -891,7 +895,26 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
-	pinAsked := self.importPinAsked(repoId, request)
+	return self.postReadKnowing(ctx, repoId, request, budget, nil)
+}
+
+// postReadWithin for a caller that judges the head against what it knew of the ref as it asked: known, nil for a caller
+// that asked at no pin.
+func (self *EvsClient) postReadKnowing(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget, known *evsReadKnown) (*evsReadReply, *evsReadObjects, error) {
+	reply, objects, err := self.fetchReadWithin(ctx, repoId, request, budget)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := self.settleImportServed(ctx, repoId, request, reply, known); err != nil {
+		objects.close()
+		return nil, nil, err
+	}
+	return reply, objects, nil
+}
+
+// postReadWithin's request alone, which callers may share: each of them settles what its reply shows of an import itself
+// (settleImportServed), before it takes the reply.
+func (self *EvsClient) fetchReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	reply, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
@@ -905,19 +928,22 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	}
 	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
 	self.acceptMovedServed(repoId, request, reply)
-	// and an import's older history is taken before a pin past it refuses the head (evs_imported.go)
-	fell, err := self.takeImportServed(ctx, repoId, request, pinAsked, reply)
+	return reply, objects, nil
+}
+
+// Takes an import's older history where reply shows one, before a pin past it refuses the head (evs_imported.go), and
+// sends the ERASEs again that are due. ctx is the caller's own: its deadline bounds the ask for the import, and its end
+// says whose silence it was. known is postReadKnowing's. errEvsRoundStale where the reply's pin fell, or the client left
+// its store.
+func (self *EvsClient) settleImportServed(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply, known *evsReadKnown) error {
+	fell, err := self.takeImportServed(ctx, repoId, request, reply, known)
 	if err == nil && evsImportedErasuresAgain != nil {
 		evsImportedErasuresAgain(ctx, self, repoId)
 	}
 	if err == nil && fell || errors.Is(err, ErrEvsReadStale) {
-		err = errEvsRoundStale
+		return errEvsRoundStale
 	}
-	if err != nil {
-		objects.close()
-		return nil, nil, err
-	}
-	return reply, objects, nil
+	return err
 }
 
 // One read reply, whole, or an error with its blobs let go. onCut takes what came of an answer that was cut before that,
@@ -1166,8 +1192,9 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	if err != nil {
 		return nil, err
 	}
+	takesWritesMs := result.takesWritesMs
 	if args.takesWritesMs != nil {
-		args.takesWritesMs(result.takesWritesMs)
+		*args.takesWritesMs = takesWritesMs
 	}
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
@@ -1217,6 +1244,11 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
 			return nil, err
 		}
+		// An older list may name what its person has hidden since. The keeping of versionless versions drops it a while
+		// after the newer one lands (DESIGN-COMPUTE.md §26.6), and a reader that asks for it by number gets nothing before.
+		if args.Version != 0 && verified.Entry != nil {
+			return nil, fmt.Errorf("%w: a listeners file is read at its newest version alone", ErrEvsCollected)
+		}
 	}
 	switch {
 	case verified.Base != nil:
@@ -1224,7 +1256,7 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	case verified.Removal != nil, verified.Absent:
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
-		return nil, fmt.Errorf("%w: a directory, which List reads", ErrEvsTokenInvalid)
+		return nil, errEvsReadFolder
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
@@ -1296,6 +1328,17 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	return info, nil
 }
 
+// A file past what a read takes, with what was learned of it before any of its content was read: its version and its
+// size. It is ErrEvsReadTooLarge.
+type EvsReadTooLargeError struct {
+	Info *EvsFileInfo
+	text string
+}
+
+func (self *EvsReadTooLargeError) Error() string { return self.text }
+
+func (self *EvsReadTooLargeError) Unwrap() error { return ErrEvsReadTooLarge }
+
 // The file info a verified version gives, before its sealed fields are opened.
 func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *EvsFileInfo {
 	push := verified.Statement.Push
@@ -1322,7 +1365,7 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 
 // A merged ref's Signed EvsMoved, which evs keeps at reseed/<repo>/<ref> and serves in the reseed frame with every head
 // (§11.13.1's boundary row): checked and kept as the ref's boundary (EvsVerifier.AcceptMoved), then taken off the
-// reply, so the reseed row never reads it as an EvsReseed. Every read of a head passes here (postReadWithin), a
+// reply, so the reseed row never reads it as an EvsReseed. Every read of a head passes here (fetchReadWithin), a
 // path's, a directory's, an epoch map's, an export's and the mirror's, so whichever read meets the ref first after a
 // start keeps its boundary before anything walks. The bytes already kept for the ref are not checked again. One that
 // does not verify is warned of and dropped: the history below it is then judged as any, and refuses where its pins

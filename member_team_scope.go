@@ -14,7 +14,7 @@
 // person runs there (program_enclave_entry.go), the agents there that ur harness ls and an agent's own listing ask for, an
 // agent that an agent here starts there (internalHarnessScope), and the person's decision about a thread that one holds
 // (thread_owner_link.go), and so does the link to a teammate's session that its person allowed this one, for the daemon's
-// team methods alone (teamAgentWay; owner decision 1718). Nothing else does: opening an agent on another device by any
+// team methods alone (teamAgentWay; owner decision 1734). Nothing else does: opening an agent on another device by any
 // other call, a device's management,
 // an agent's own listing of devices and a program's export by any other call stay refused without a replica. A capture
 // pins this device's committed enrollment (its network row, the opened keychain and the hash of its signed identity

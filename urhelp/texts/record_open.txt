@@ -1,0 +1,22 @@
+ur record open: open entries of your own vault for a packet
+
+The Team's record names an entry and keeps its text closed, since the text is in
+its author's vault. The author runs this on a device of theirs and gives the
+file to whoever runs ur record disclose with --content. ur asks for your yes,
+and your record says what you opened. An agent can't do this.
+
+Options:
+  --entry=<id>  the entry in your vault; may be given more than once
+  --recipient=<recipient>  who gets it, as you want the record to say it
+  --purpose=<purpose>      what for, in a few words
+  --out=<file>  the file to write, which must not be there yet
+
+Examples:
+  ur record open --entry=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --out=dana.open
+      opens one entry
+  ur record open --entry="$a" --entry="$b" --recipient=Plum --out=dana.open
+      two, with their ids in $a and $b, and says for whom
+
+See also:
+  ur record disclose
+  ur record verify

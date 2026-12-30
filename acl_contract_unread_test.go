@@ -52,7 +52,13 @@ func TestAGateThatCannotTellIsToldFromARefusal(t *testing.T) {
 	}
 	// (two of its sidecars would witness each other by a control contract, so one end is an app's)
 	net.states.install(net.networkId, net.fixture.state(t))
-	if verdict := aclContractDecide(gate, net.sidecarEnd(a), net.clientEnd(NewId(), net.owner, true), false); verdict.Allowed() || verdict.Unread() || verdict.Reason != AclContractReasonNoReach {
+	if verdict := aclContractDecide(gate, net.sidecarEnd(a), net.clientEnd(NewId(), net.owner, true), false); verdict.Allowed() || verdict.Unread() ||
+		verdict.Reason != AclContractReasonNoReach {
 		t.Errorf("a pair that no rule reaches: %+v", verdict)
+	}
+	// two sidecars that no rule lets reach each other still witness each other, over a control contract alone
+	if verdict := aclContractDecide(gate, net.sidecarEnd(a), net.sidecarEnd(b), false); !verdict.Allowed() || verdict.Unread() ||
+		verdict.Class != AclContractClassControl || verdict.Reason != AclContractReasonWitness {
+		t.Errorf("two sidecars that no rule lets reach each other: %+v", verdict)
 	}
 }

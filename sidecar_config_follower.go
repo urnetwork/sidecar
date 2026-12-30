@@ -2022,13 +2022,28 @@ func (self *sidecarConfigFollowerProjection) readPage(ctx context.Context, after
 	return projection, err
 }
 
-// Publishes a signed base through the same bound store as the projection reader.
+// Publishes a signed base through the same bound store as the projection reader. A base goes after its network's log as a
+// statement does (Sidecar.postConfigDelta): where the store that was asked says that the log is elsewhere, and this device
+// knows where, the same bytes go there at once.
 func (self *sidecarConfigFollowerProjection) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
-	client, _, err := self.storeLogClient(ctx)
+	client, handle, err := self.storeLogClient(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return client.PublishConfigBase(ctx, base)
+	from := handle.logStore()
+	pin, err := client.PublishConfigBase(ctx, base)
+	if _, moved := StorageMoveClaimOf(err); !moved && !sidecarLogIsElsewhere(err) || ctx.Err() != nil {
+		return pin, err
+	}
+	client, handle, nextErr := self.storeLogClient(ctx)
+	if nextErr != nil || storageSameStore(from, handle.logStore()) {
+		return nil, err
+	}
+	pin, nextErr = client.PublishConfigBase(ctx, base)
+	if sidecarLogIsElsewhere(nextErr) {
+		return nil, err
+	}
+	return pin, nextErr
 }
 
 // api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does

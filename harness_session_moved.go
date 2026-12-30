@@ -256,8 +256,10 @@ func (self *Harness) followLost(runId Id) {
 	if self.openRuns == nil || self.runReader == nil {
 		return
 	}
+	self.noteFollowed(runId, 1)
 	self.beside(func(ctx context.Context) {
 		defer self.runWaitsNoMore(runId)
+		defer self.noteFollowed(runId, -1)
 		unread := 0
 		for {
 			wait := self.settings.SessionClaimAskAgainAfter
@@ -280,12 +282,39 @@ func (self *Harness) followLost(runId Id) {
 			if !harnessReopensLater(err) {
 				return
 			}
-			if harnessClaimWaits(err) || harnessReadSilent(err) {
+			if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) || harnessReadSilent(err) {
+				// nothing of the run was read
 				unread = 0
 			} else {
 				unread += 1
 			}
 		}
+	})
+}
+
+// Counts change more followers of the run.
+func (self *Harness) noteFollowed(runId Id, change int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.followedRuns[runId] += change; self.followedRuns[runId] == 0 {
+		delete(self.followedRuns, runId)
+	}
+}
+
+// Whether run is a launched child's whose parent has a run that isn't open yet and is followed. A child that opens before its parent
+// stays without one: what it spends would count against no budget of the parent's, and the parent would hear nothing of it.
+func (self *Harness) opensAfterParent(run *harnessOpenRun) bool {
+	if run.Parent == nil {
+		return false
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.agents[*run.Parent] == nil && slices.ContainsFunc(runs, func(other *harnessOpenRun) bool {
+		return other.AgentId == *run.Parent && 0 < self.followedRuns[other.RunId]
 	})
 }
 
@@ -302,13 +331,18 @@ func (self *Harness) beside(work func(ctx context.Context)) {
 // The longest wait until a run whose nodes didn't read back is read again.
 const harnessReopenAgainMax = 10 * time.Minute
 
-// Whether err leaves a run to be reopened later: its claim is held or can't be asked for, or its nodes, or the model that it runs on,
-// can't be read now, as by a device that starts before its network is there.
+// Whether err leaves a run to be reopened later: its claim is held or can't be asked for, its parent's run is itself reopened later, or
+// its nodes, or the model that it runs on, can't be read now, as by a device that starts before its network is there. A store that refuses
+// to give the nodes has answered, so that run waits for the next start.
 func harnessReopensLater(err error) bool {
 	if err == nil || errors.Is(err, errHarnessRunPartGone) || errors.Is(err, ErrHarnessClosed) {
 		return false
 	}
-	return harnessClaimWaits(err) || errors.Is(err, ErrHarnessReopenUnread)
+	if harnessClaimWaits(err) || errors.Is(err, errHarnessParentNotOpen) || StoreUnanswered(err) || evsReadOvertaken(err) {
+		return true
+	}
+	_, isRefused := EvsErrorOf(err)
+	return errors.Is(err, ErrHarnessReopenUnread) && !isRefused
 }
 
 // Whether err is a claim that another device or a store that is away holds up, which no number of tries ends.
@@ -408,6 +442,9 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (reope
 	}()
 	if _, open := self.agentOf(run.AgentId); open {
 		return nil, nil
+	}
+	if self.opensAfterParent(run) {
+		return nil, errHarnessParentNotOpen
 	}
 	agent, err := self.reopen(ctx, run)
 	var moved *SessionMovedError

@@ -71,13 +71,15 @@ type ProgramTemplateEvalRef struct {
 	Library       string        `json:"library,omitempty"`
 	LibrarySha256 ProgramSha256 `json:"library_sha256,omitzero"`
 	Teach         string        `json:"teach,omitempty"`
+	// The other files of a practiced skill's folder, zero for none.
+	FolderSha256 ProgramSha256 `json:"folder_sha256,omitzero"`
 }
 
 // A change a report speaks for.
 type templateEvalProposal struct {
 	rule *templateEvalRule
-	// ProgramTemplateChangeRemove, ProgramTemplateChangeDraft with the draft's scope, or ProgramTemplateChangeAdd with the
-	// new skill's files, each of which is the rule's text.
+	// ProgramTemplateChangeRemove, ProgramTemplateChangeDraft with the draft's scope, ProgramTemplateChangeAdd with the
+	// new skill's files, each of which is the rule's text, or ProgramTemplateChangePractice with a task's file as the rule.
 	change string
 	paths  []string
 	scope  string
@@ -107,8 +109,15 @@ type templateEvaluation struct {
 	// One run's expected price, never zero.
 	perRun uint64
 	drafts *ProgramTemplateDraftQuote
-	// The library whose first skill is written, "" for an evaluation of the repository's own rules.
+	// The library whose first skill is written, and the skill whose practice tasks are drafted. With "" for both it
+	// evaluates the repository's own rules.
 	library string
+	skill   string
+	// Of a practiced skill: the last drafting, nil for none, and the files that an open pull request would add.
+	practiced *ProgramTemplatePracticeRun
+	waiting   []string
+	// This device's secrets, which no drafted task may hold. Nil leaves that to the delivery.
+	secrets func() (SafetySecretMatcher, error)
 	// What the schedule's record has of earlier reports.
 	reports []ProgramTemplateEvalRef
 	// Keeps on the runner what the run came to so far, nil for nowhere. Where the runner stops before the run's end, its
@@ -291,8 +300,10 @@ func (self *ProgramTemplateEvalReport) public(rule string) string {
 		High          float64  `json:"high"`
 		WordingSpread float64  `json:"wording_spread"`
 		Verdict       string   `json:"verdict"`
+		TooEasy       int      `json:"too_easy,omitempty"`
+		TooHard       int      `json:"too_hard,omitempty"`
 	}{Rule: templateDeliveryLine(rule, 200), Model: self.Preview.Model, CliVersion: self.Preview.CliVersion, Runs: self.Preview.TotalRuns, Minimum: self.Preview.Minimum,
-		Gain: self.Gain, Low: self.Low, High: self.High, WordingSpread: self.WordingSpread, Verdict: self.Verdict}
+		Gain: self.Gain, Low: self.Low, High: self.High, WordingSpread: self.WordingSpread, Verdict: self.Verdict, TooEasy: self.TooEasy, TooHard: self.TooHard}
 	for _, task := range self.Tasks {
 		view.Tasks = append(view.Tasks, templateDeliveryLine(task, 120))
 	}
@@ -301,6 +312,8 @@ func (self *ProgramTemplateEvalReport) public(rule string) string {
 		switch {
 		case self.Preview.Library != "":
 			name = []string{"no skill", "the new skill"}[min(i, 1)]
+		case self.Preview.Skill != "" && i < 2:
+			name = []string{"no skill", "the skill as written"}[i]
 		case i == 1:
 			name = "the rule as written"
 		case i > 1:
@@ -707,6 +720,9 @@ func templateEvalMeasuredWords(measured []ProgramTemplateEvalRef) string {
 func (self *templateEvaluation) evaluate(ctx context.Context) (*ProgramTemplateRunResult, []templateEvalProposal, error) {
 	outcome := &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Reports: slices.Clone(self.reports)}
 	say := func(words string) { outcome.Words = self.name + ": " + words }
+	if self.skill != "" {
+		return self.practice(ctx)
+	}
 	choice := templateEvalRules(self.files, self.settings)
 	if self.library != "" {
 		skill := templateLibrarySkill(self.library)

@@ -352,9 +352,13 @@ func (self *ComputeTools) readSpend(ctx context.Context, by ComputeSpendBy, opti
 // ModelText, so a name no signed source vouches for comes between the untrusted-data markers.
 func ComputeSpendViewModelText(view *ComputeSpendView) string {
 	dayCount := len(view.Days)
+	window := ""
+	if dayCount != 0 {
+		window = view.Days[0] + " to " + view.Days[dayCount-1] + ", " + ToolTimeText(view.WindowStart) + " to " + ToolTimeText(view.WindowEnd)
+	}
 	lines := []string{
 		"Where your person's compute credits went, exact as of " + view.UpdateTime.UTC().Format(time.RFC3339) + ".",
-		fmt.Sprintf("The last %d days are UTC days (%s).", dayCount, ComputeSpendWindowText(view, time.UTC)),
+		fmt.Sprintf("The last %d days are UTC days (%s).", dayCount, window),
 	}
 	if view.FirstChargeDay != "" {
 		lines = append(lines, "Totals are since the first charge, on "+view.FirstChargeDay+".")

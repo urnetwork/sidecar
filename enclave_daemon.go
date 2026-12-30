@@ -814,19 +814,59 @@ func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 }
 
 // The two read-only vault sources bound to an agents' incarnation, which the role reads before each of its steps: a read
-// that the vault's other writers overtook is made again (readSponsorVaultAgain).
+// that the vault's other writers overtook is made again (readSponsorVaultAgain). The steps of one check share one read
+// (withModelEnclaveConfigCheck).
 func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
 	read, err := self.enclaveDaemonSponsorReadOnce(enclaveId, sidecarId)
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
-		return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+		return self.enclaveSponsorSettingsOnce(ctx, enclaveId, sidecarId, func() (*EnclaveDaemonSponsorSettings, error) {
+			return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+		})
 	}, nil
 }
 
 // EnclaveDaemonSponsorReader's one try, for a caller that makes a longer read again as a whole.
 func (self *Sidecar) enclaveDaemonSponsorReadOnce(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
+	stores, err := self.enclaveSponsorStores(enclaveId, sidecarId)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		return readEnclaveDaemonSponsorSettings(ctx, enclaveId, stores.enclave, stores.harness)
+	}, nil
+}
+
+// The stores through which an agents' incarnation reads its sponsor's vault. Every read asks who stands and which
+// version is newest, and the stores hold the rest from one read to the next: how far they walked a file's versions, and
+// the Harness file's newest content, which a program's run would else fetch at each of its steps (TMPL-3).
+type enclaveSponsorStores struct {
+	enclaveId Id
+	sidecarId Id
+	enclave   *EnclaveSettingsStore
+	harness   *MemberHarnessConfig
+}
+
+// The stores of this enclave and incarnation, made at their first use. The Sidecar keeps the last ones asked for: an
+// incarnation serves one enclave.
+func (self *Sidecar) enclaveSponsorStores(enclaveId Id, sidecarId Id) (*enclaveSponsorStores, error) {
+	self.enclaveSponsor.lock.Lock()
+	defer self.enclaveSponsor.lock.Unlock()
+	if held, ok := self.enclaveSponsor.value.(*enclaveSponsorStores); ok && held.enclaveId == enclaveId && held.sidecarId == sidecarId {
+		return held, nil
+	}
+	stores, err := self.newEnclaveSponsorStores(enclaveId, sidecarId)
+	if err != nil {
+		return nil, err
+	}
+	self.enclaveSponsor.value = stores
+	return stores, nil
+}
+
+// See enclaveSponsorStores.
+func (self *Sidecar) newEnclaveSponsorStores(enclaveId Id, sidecarId Id) (*enclaveSponsorStores, error) {
 	selfId := func() (Id, error) {
 		identity := self.Identity()
 		if identity == nil || identity.SidecarId != sidecarId {
@@ -874,9 +914,7 @@ func (self *Sidecar) enclaveDaemonSponsorReadOnce(enclaveId Id, sidecarId Id) (f
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
-		return readEnclaveDaemonSponsorSettings(ctx, enclaveId, enclave, harness)
-	}, nil
+	return &enclaveSponsorStores{enclaveId: enclaveId, sidecarId: sidecarId, enclave: enclave, harness: harness}, nil
 }
 
 // Takes the settings only after both trusted store reads succeeded.
@@ -888,13 +926,22 @@ func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave
 	if enclaveRead.File == nil || enclaveRead.File.Role != "agents" {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	harnessRead, err := harness.Read(ctx)
+	harnessRead, err := readSponsorHarnessConfig(ctx, harness)
 	if err != nil {
 		return nil, err
 	}
-	switch harnessRead.Source {
+	return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead, enclaveRead: enclaveRead}, nil
+}
+
+// The sponsor's Harness file, which reads as missing where they wrote none.
+func readSponsorHarnessConfig(ctx context.Context, harness *MemberHarnessConfig) (*MemberHarnessConfigRead, error) {
+	read, err := harness.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch read.Source {
 	case MemberHarnessConfigSourceFile, MemberHarnessConfigSourceMissing:
-		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead, enclaveRead: enclaveRead}, nil
+		return read, nil
 	default:
 		return nil, ErrHarnessConfigUnavailable
 	}

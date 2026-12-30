@@ -128,9 +128,10 @@ func TestProgramScheduleReplacementAtLimit(t *testing.T) {
 	}
 }
 
-// Two inactive versions branching from the same active schedule leave the state
-// unproved. A single inactive successor frees one slot for the member.
-func TestProgramScheduleCountsOnlyUnambiguousActiveHeads(t *testing.T) {
+// Two inactive versions branching from the same active schedule are settled alike by
+// every reader, and the member's other schedule keeps its own slot and stays proved. A
+// single inactive successor frees one slot for the member.
+func TestProgramScheduleCountsOnlyActiveHeads(t *testing.T) {
 	for _, state := range []uint32{2, 3} {
 		world := newTestStandingWorld(t)
 		world.scheduleLimit(1)
@@ -151,8 +152,8 @@ func TestProgramScheduleCountsOnlyUnambiguousActiveHeads(t *testing.T) {
 		deactivate()
 		world.gate.approvalId = sidecar.NewId()
 		if filed, err := world.standing.File(t.Context(), world.review(world.request())); filed != nil ||
-			!errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
-			t.Fatalf("state %d with a forked history: %+v, %v", state, filed, err)
+			!errors.Is(err, sidecar.ErrProgramScheduleLimit) || errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
+			t.Fatalf("state %d changed on two devices: %+v, %v", state, filed, err)
 		}
 		if len(world.schedules(first.ScheduleId)) != 3 || len(world.schedules(second.ScheduleId)) != 1 {
 			t.Fatalf("unexpected successor count for state %d", state)

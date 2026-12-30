@@ -53,7 +53,13 @@ func (self *testConfigNet) verifyMemberAct(device testConfigDevice, statement *t
 // all that a stolen sign-in can make, signs nothing that counts.
 func TestAMemberActIsTakenForItselfAlone(t *testing.T) {
 	net := newTestConfigNet(t)
-	admin := net.admitAdmin("an")
+	// an Admin's device that they agreed to, and one that the Owner let in for them and they never confirmed
+	adminId, admin := net.consentedMember("an Admin")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminId.Bytes()},
+	})
+	loaner := net.device("the Admin's loaner", adminId)
+	net.admitDevice(net.owner, loaner, 0)
 	member, first := net.consentedMember("somebody")
 	other, _ := net.consentedMember("somebody else")
 	helper, helpers := net.consentedMember("a helper with the devices right")
@@ -108,6 +114,7 @@ func TestAMemberActIsTakenForItselfAlone(t *testing.T) {
 		{name: "a Member's", signer: first, about: other, want: ErrMemberActRight},
 		{name: "one's own", signer: net.owner, about: net.ownerMemberId, want: ErrMemberActRight},
 		{name: "an Admin's of the only Owner", signer: admin, about: net.ownerMemberId, want: ErrMemberActRight},
+		{name: "an Admin's, on a device that they never confirmed", signer: loaner, about: member, want: ErrMemberActRight},
 		{name: "a person, by the devices right", signer: helpers, about: member, want: ErrMemberActRight},
 		{name: "clients, by a Member", signer: first, says: aboutClients(clientIds...), asked: func(expected *MemberActExpectation) { expected.Subject = clients }, want: ErrMemberActRight},
 

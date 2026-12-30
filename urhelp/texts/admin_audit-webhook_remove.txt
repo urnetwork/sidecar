@@ -1,0 +1,13 @@
+ur admin audit-webhook remove: stop sending events to an address
+
+No event goes there any more. The events themselves stay: ur admin events. You
+agree in your browser.
+
+Examples:
+  ur admin audit-webhook remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that one
+  ur admin audit-webhook remove 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --device
+      the same, from a server
+
+See also:
+  ur admin audit-webhook

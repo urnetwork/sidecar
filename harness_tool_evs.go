@@ -69,7 +69,7 @@ const (
 
 // The tools' descriptions, MCP's text: fixed by the build.
 const (
-	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
+	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
 	harnessEvsListDescription    = "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked."
 	harnessEvsHistoryDescription = "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path."
 	harnessEvsReadDescription    = "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run."
@@ -81,37 +81,37 @@ const (
 var (
 	harnessEvsReposSchema = []byte(`{"type":"object","properties":{},"additionalProperties":false}`)
 	harnessEvsListSchema  = []byte(`{"type":"object","properties":{` +
-		`"repo":{"type":"string","description":"The repo's id."},` +
-		`"path":{"type":"string","description":"A directory, empty for the root."},` +
+		`"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"A directory, as /evs/<repo>/<path> or inside repo; empty for the root."},` +
 		`"include_index":{"type":"boolean","description":"Names the search index's files too."}},` +
-		`"required":["repo"],"additionalProperties":false}`)
+		`"additionalProperties":false}`)
 	harnessEvsHistorySchema = []byte(`{"type":"object","properties":{` +
-		`"repo":{"type":"string","description":"The repo's id."},` +
-		`"path":{"type":"string","description":"The path: names joined by /."}},` +
-		`"required":["repo","path"],"additionalProperties":false}`)
+		`"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The file, as /evs/<repo>/<path> or inside repo."}},` +
+		`"required":["path"],"additionalProperties":false}`)
 	harnessEvsReadSchema = []byte(`{"type":"object","properties":{` +
-		`"repo":{"type":"string","description":"The repo's id."},` +
-		`"path":{"type":"string","description":"The path: names joined by /."},` +
+		`"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The file, as /evs/<repo>/<path> or inside repo."},` +
 		`"version":{"type":"integer","minimum":0,"description":"An older version of the path, 0 the newest."},` +
 		`"hit":{"type":"string","description":"A file's search hit, its hit_id, in place of repo, path and version."}},` +
 		`"additionalProperties":false}`)
 	harnessEvsWriteSchema = []byte(`{"type":"object","properties":{` +
-		`"repo":{"type":"string","description":"The repo's id."},` +
-		`"path":{"type":"string","description":"The path: names joined by /."},` +
+		`"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The file, as /evs/<repo>/<path> or inside repo."},` +
 		`"content":{"type":"string","description":"The file's new content."},` +
 		`"base_version":{"type":"integer","minimum":0,"description":"The path's version the content was made on, 0 for a path that does not stand."},` +
 		`"base_push_id":{"type":"string","description":"The push_id read with base_version, which tells that version from another device's of the same number."},` +
 		`"base_queue_id":{"type":"string","description":"In place of a version, with base_version 0: the queue_id of the queued change the content was made on."},` +
 		`"message":{"type":"string","description":"A git-mode ref's commit message."},` +
 		`"versioning":{"type":"string","enum":["on","off"],"description":"Omitted, the path's own."}},` +
-		`"required":["repo","path","content","base_version"],"additionalProperties":false}`)
+		`"required":["path","content","base_version"],"additionalProperties":false}`)
 	harnessEvsDeleteSchema = []byte(`{"type":"object","properties":{` +
-		`"repo":{"type":"string","description":"The repo's id."},` +
-		`"path":{"type":"string","description":"The path: names joined by /."},` +
+		`"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The file, as /evs/<repo>/<path> or inside repo."},` +
 		`"base_version":{"type":"integer","minimum":0,"description":"The path's version the removal was made on."},` +
 		`"base_push_id":{"type":"string","description":"The push_id read with base_version, which tells that version from another device's of the same number."},` +
 		`"base_queue_id":{"type":"string","description":"In place of a version, with base_version 0: the queue_id of the queued change the removal was made on."}},` +
-		`"required":["repo","path","base_version"],"additionalProperties":false}`)
+		`"required":["path","base_version"],"additionalProperties":false}`)
 )
 
 // The ref every tool reads and writes: §16.2's tools write main.
@@ -127,13 +127,12 @@ const harnessCanonicalActionVersionVersioning = 2
 const harnessEvsQueuedState = "queued"
 
 // What a pending drop's version reads with (§16.5), MCP's text.
-const harnessEvsDropPendingWarning = "a drop lists this version: from not_before_millis its history is dropped, and it reads no more"
+const harnessEvsDropPendingWarning = "a drop lists this version: from not_before its history is dropped, and it reads no more"
 
 // The evs tools' refusals, each constant, MCP's meaning in the Harness's words.
 var (
 	errHarnessEvsUnavailable = errors.New("this sidecar holds no evs client for the network yet: the person can run ur status in their own terminal")
-	errHarnessEvsRepo        = errors.New("repo is a repo's id")
-	errHarnessEvsPath        = errors.New("path is names joined by /, with no empty name and no . or ..")
+	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is")
 	errHarnessEvsErased      = errors.New("this version was erased")
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
@@ -202,15 +201,6 @@ func init() {
 			schema: harnessEvsDeleteSchema, tier: HarnessToolTierWrite, runTier: harnessEvsWriteTier,
 			outward: harnessEvsWriteOutward, execute: harnessEvsWriteCall}
 	})
-}
-
-// The repo a call names, its id parsed.
-func harnessEvsRepoId(text string) (Id, error) {
-	repoId, err := ParseId(text)
-	if err != nil || repoId == (Id{}) {
-		return Id{}, errHarnessEvsRepo
-	}
-	return repoId, nil
 }
 
 // A path a call names: names joined by /, none empty, "" the root alone where root is allowed. No name is . or .., which
@@ -382,6 +372,11 @@ func harnessEvsError(err error) error {
 	case errors.Is(err, ErrEvsWriteInvalid):
 		return errHarnessEvsInvalid
 	}
+	if isFile, isDirectory := EvsOtherKind(err); isFile {
+		return errHarnessEvsFile
+	} else if isDirectory {
+		return errHarnessEvsFolder
+	}
 	return err
 }
 
@@ -403,9 +398,15 @@ func harnessEvsEntryKindName(kind protocol.EvsEntryKind) string {
 
 // One repo evs_repos names, MCP's.
 type harnessEvsRepoOut struct {
-	RepoId string `json:"repo_id"`
-	Kind   string `json:"kind"`
-	Write  bool   `json:"write"`
+	// Its name as this person knows it, id:<id> where it has none of its own.
+	Repo string `json:"repo"`
+	// Its folder in the network; absent for one that is locked.
+	Path  string `json:"path,omitempty"`
+	Id    string `json:"id"`
+	Kind  string `json:"kind"`
+	Write bool   `json:"write"`
+	// A secret repo, named and never opened.
+	Locked bool `json:"locked,omitempty"`
 	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
 	Url string `json:"url,omitempty"`
 	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
@@ -415,13 +416,19 @@ type harnessEvsRepoOut struct {
 // evs_repos' data, MCP's.
 type harnessEvsReposOut struct {
 	Repos []*harnessEvsRepoOut `json:"repos"`
+	// What a query picked of them.
+	Note string `json:"note,omitempty"`
 }
 
 // evs_list's arguments, MCP's.
 type harnessEvsListIn struct {
-	Repo         string `json:"repo"`
+	Repo         string `json:"repo,omitempty"`
 	Path         string `json:"path,omitempty"`
 	IncludeIndex bool   `json:"include_index,omitempty"`
+	// ls's limit on a path of /evs; nil for every entry
+	limit *int
+	// what evs_read says of a folder that it lists
+	note string
 }
 
 // One child a listing names, MCP's.
@@ -434,39 +441,47 @@ type harnessEvsEntryOut struct {
 
 // evs_list's data, MCP's.
 type harnessEvsListOut struct {
-	Guidance    string                `json:"repository_guidance,omitempty"`
-	Path        string                `json:"path"`
-	HeadVersion uint64                `json:"head_version"`
+	Guidance string `json:"repository_guidance,omitempty"`
+	// Absent for /evs, whose entries are the repositories.
+	Repo string `json:"repo,omitempty"`
+	Path string `json:"path"`
+	// The repository's newest version, which is none of a file's.
+	RepoVersion uint64                `json:"repo_version,omitempty"`
 	Entries     []*harnessEvsEntryOut `json:"entries"`
+	// Entries past the limit that the call gave.
+	More int `json:"more,omitempty"`
+	// Why this is a list, where a read was asked for.
+	Note string `json:"note,omitempty"`
 }
 
 // evs_history's arguments, MCP's.
 type harnessEvsHistoryIn struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	Path string `json:"path"`
 }
 
 // One version of a path, MCP's.
 type harnessEvsVersionOut struct {
-	Version         uint64 `json:"version"`
-	CommitVersion   uint64 `json:"commit_version"`
-	PushId          string `json:"push_id"`
-	SignerId        string `json:"signer_id"`
-	TimeMillis      int64  `json:"time_millis"`
-	Removed         bool   `json:"removed,omitempty"`
-	Versioning      string `json:"versioning"`
-	State           string `json:"state"`
-	DropId          string `json:"drop_id,omitempty"`
-	DropSignerId    string `json:"drop_signer_id,omitempty"`
-	NotBeforeMillis int64  `json:"not_before_millis,omitempty"`
+	Version       uint64 `json:"version"`
+	CommitVersion uint64 `json:"commit_version"`
+	PushId        string `json:"push_id"`
+	SignerId      string `json:"signer_id"`
+	Time          string `json:"time"`
+	Removed       bool   `json:"removed,omitempty"`
+	Versioning    string `json:"versioning"`
+	State         string `json:"state"`
+	DropId        string `json:"drop_id,omitempty"`
+	DropSignerId  string `json:"drop_signer_id,omitempty"`
+	NotBefore     string `json:"not_before,omitempty"`
 }
 
 // evs_history's data, MCP's.
 type harnessEvsHistoryOut struct {
 	Guidance    string                  `json:"repository_guidance,omitempty"`
 	Held        bool                    `json:"held,omitempty"`
+	Repo        string                  `json:"repo"`
 	Path        string                  `json:"path"`
-	HeadVersion uint64                  `json:"head_version"`
+	RepoVersion uint64                  `json:"repo_version"`
 	Versions    []*harnessEvsVersionOut `json:"versions"`
 }
 
@@ -476,33 +491,56 @@ type harnessEvsReadIn struct {
 	Path    string `json:"path,omitempty"`
 	Version uint64 `json:"version,omitempty"`
 	Hit     string `json:"hit,omitempty"`
+	// what a tool of the workspace takes of the file's bytes, whose answer is returned in their place; nil for all of them
+	lines func(name string, content []byte) (string, error)
+}
+
+// The lines that a read wants of a file.
+type harnessReadLines struct {
+	args      *harnessReadArgs
+	settings  *HarnessSettings
+	documents FileDocuments
+}
+
+// The lines wanted of a file of this name, and of a document that holds none its text's (harnessEvsReadIn.lines).
+func (self *harnessReadLines) of(name string, content []byte) (string, error) {
+	lines, note, err := harnessReadableFile(self.documents, name, bytes.NewReader(content))
+	if err != nil {
+		return "", err
+	}
+	text, err := self.args.window(lines, self.settings)
+	if err == nil && note != "" {
+		text += "\n\n" + note
+	}
+	return text, err
 }
 
 // evs_read's data, MCP's.
 type harnessEvsReadOut struct {
-	Guidance        string `json:"repository_guidance,omitempty"`
-	Held            bool   `json:"held,omitempty"`
-	Path            string `json:"path"`
-	Version         uint64 `json:"version"`
-	CommitVersion   uint64 `json:"commit_version"`
-	PushId          string `json:"push_id,omitempty"`
-	SignerId        string `json:"signer_id"`
-	TimeMillis      int64  `json:"time_millis"`
-	Size            uint64 `json:"size"`
-	Encoding        string `json:"encoding"`
-	Content         string `json:"content"`
-	Versioning      string `json:"versioning"`
-	State           string `json:"state"`
-	DropId          string `json:"drop_id,omitempty"`
-	DropSignerId    string `json:"drop_signer_id,omitempty"`
-	NotBeforeMillis int64  `json:"not_before_millis,omitempty"`
-	QueueId         string `json:"queue_id,omitempty"`
-	Warning         string `json:"warning,omitempty"`
+	Guidance      string `json:"repository_guidance,omitempty"`
+	Held          bool   `json:"held,omitempty"`
+	Repo          string `json:"repo"`
+	Path          string `json:"path"`
+	Version       uint64 `json:"version"`
+	CommitVersion uint64 `json:"commit_version"`
+	PushId        string `json:"push_id,omitempty"`
+	SignerId      string `json:"signer_id"`
+	Time          string `json:"time,omitempty"`
+	Size          uint64 `json:"size"`
+	Encoding      string `json:"encoding"`
+	Content       string `json:"content"`
+	Versioning    string `json:"versioning"`
+	State         string `json:"state"`
+	DropId        string `json:"drop_id,omitempty"`
+	DropSignerId  string `json:"drop_signer_id,omitempty"`
+	NotBefore     string `json:"not_before,omitempty"`
+	QueueId       string `json:"queue_id,omitempty"`
+	Warning       string `json:"warning,omitempty"`
 }
 
 // evs_write's arguments, MCP's.
 type harnessEvsWriteIn struct {
-	Repo        string `json:"repo"`
+	Repo        string `json:"repo,omitempty"`
 	Path        string `json:"path"`
 	Content     string `json:"content"`
 	BaseVersion uint64 `json:"base_version"`
@@ -515,7 +553,7 @@ type harnessEvsWriteIn struct {
 
 // evs_delete's arguments, MCP's.
 type harnessEvsDeleteIn struct {
-	Repo        string `json:"repo"`
+	Repo        string `json:"repo,omitempty"`
 	Path        string `json:"path"`
 	BaseVersion uint64 `json:"base_version"`
 	// As evs_write's.
@@ -526,7 +564,10 @@ type harnessEvsDeleteIn struct {
 // evs_write's and evs_delete's data, MCP's.
 type harnessEvsWriteOut struct {
 	// written, or queued with queue_id and how many changes wait, no version until the store's holder gives one
-	Status     string `json:"status"`
+	Status string `json:"status"`
+	// What was written; absent in a record from before the tools wrote it.
+	Repo       string `json:"repo,omitempty"`
+	Path       string `json:"path,omitempty"`
 	Version    uint64 `json:"version,omitempty"`
 	PushId     string `json:"push_id,omitempty"`
 	QueueId    string `json:"queue_id,omitempty"`
@@ -575,18 +616,34 @@ func (self harnessQueuedReads) ReadHead(ctx context.Context, args *EvsReadArgs, 
 }
 
 // evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each, each but the config repo with
-// its url and main's ref mode where they can be told; secret repos never named.
+// its url and main's ref mode where they can be told; then the secret repos, locked, as ls /evs shows them.
 func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
-	if err := harnessDesignArgs(args, &struct{}{}); err != nil {
+	in := &struct {
+		// taken and not declared (harnessToolTaken)
+		Query string `json:"query"`
+	}{}
+	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
+	repos, err := harnessEvsRepoRows(ctx, tool, network)
+	if err != nil {
+		return nil, err
+	}
+	out := &harnessEvsReposOut{}
+	out.Repos, out.Note = PickRepos(repos, in.Query, func(row *harnessEvsRepoOut) (string, string) { return row.Id, row.Repo })
+	result := newHarnessDesignResult(call)
+	result.SetSource("evs:repos")
+	return result.toolResult(network, out, nil)
+}
+
+// Each repo that evs_repos names. See harnessEvsRepos.
+func harnessEvsRepoRows(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork) ([]*harnessEvsRepoOut, error) {
 	if network.Identity() == nil {
 		return nil, errHarnessDesignUnenrolled
 	}
-	result := newHarnessDesignResult(call)
-	result.SetSource("evs:repos")
 	now := tool.now()
-	out := &harnessEvsReposOut{Repos: []*harnessEvsRepoOut{}}
+	places := tool.places(ctx, network)
+	repos := []*harnessEvsRepoOut{}
 	repoIds := harnessGuardOmit(network.RepoIds(), func(repoId Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")
 	})
@@ -602,8 +659,8 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 		}
 		writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
 		kind := network.RepoKind(repoId)
-		row := &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(kind), Write: writable.Allowed}
-		out.Repos = append(out.Repos, row)
+		row := &harnessEvsRepoOut{Repo: places.Repo(repoId), Path: places.Path(repoId, ""), Id: ToolIdText(repoId), Kind: harnessRepoKindName(kind), Write: writable.Allowed}
+		repos = append(repos, row)
 		if EvsRepoKindHasRemote(kind) {
 			rows[repoId] = row
 			kinds[repoId] = kind
@@ -616,6 +673,68 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 			}
 		}
 	}
+	for _, repoId := range network.RepoIds() {
+		if network.RepoKind(repoId) == protocol.RepoKind_REPO_KIND_SECRET {
+			repos = append(repos, &harnessEvsRepoOut{Repo: places.Repo(repoId), Id: ToolIdText(repoId), Kind: harnessRepoKindName(protocol.RepoKind_REPO_KIND_SECRET), Locked: true})
+		}
+	}
+	return repos, nil
+}
+
+// The place a call names by its repo and path: /evs itself or a repo's root only where isFolder.
+func harnessEvsPlaceOf(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, repo string, path string, isFolder bool) (*EvsPlaces, *EvsPlace, error) {
+	places := tool.places(ctx, network)
+	place, err := places.Place(repo, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if place.Ref == harnessEvsMainRef {
+		place.Ref = ""
+	}
+	switch {
+	case !isFolder && place.RepoId == (Id{}):
+		return nil, nil, places.Explained(ErrEvsPlaceRepo, repo, path)
+	case !isFolder && place.Path == "":
+		return nil, nil, errHarnessEvsPath
+	}
+	return places, place, nil
+}
+
+// The guard's target of a call reaching place by operation.
+func harnessEvsPlaceTarget(ctx context.Context, network harnessDesignNetwork, place *EvsPlace, operation harnessRepoOperation) harnessGuardTarget {
+	target := harnessEvsTarget(ctx, network, place.RepoId, operation, place.Path)
+	if place.Ref != "" {
+		target.Ref = place.Ref
+	}
+	return target
+}
+
+// What evs reads of a place.
+func (self *EvsPlace) readArgs() *EvsReadArgs {
+	args := &EvsReadArgs{Path: self.Path}
+	if self.Ref != "" {
+		args.RefName = []byte(self.Ref)
+	}
+	return args
+}
+
+// The entries of /evs: the repositories, as evs_repos names them.
+func harnessEvsRootList(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, limit *int, note string) (*HarnessToolResult, error) {
+	repos, err := harnessEvsRepoRows(ctx, tool, network)
+	if err != nil {
+		return nil, err
+	}
+	out := &harnessEvsListOut{Path: evsPlaceRoot, Entries: []*harnessEvsEntryOut{}, Note: note}
+	for _, repo := range repos {
+		entry := &harnessEvsEntryOut{Name: repo.Repo, Kind: "repo"}
+		if repo.Locked {
+			entry.Kind = "locked repo"
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	out.cut(limit)
+	result := newHarnessDesignResult(call)
+	result.SetSource("evs:repos")
 	return result.toolResult(network, out, nil)
 }
 
@@ -625,15 +744,20 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
-	repoId, err := harnessEvsRepoId(in.Repo)
+	return in.list(ctx, tool, call, network)
+}
+
+// See harnessEvsList.
+func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork) (*HarnessToolResult, error) {
+	places, place, err := harnessEvsPlaceOf(ctx, tool, network, self.Repo, self.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	path, err := harnessEvsPath(in.Path, true)
-	if err != nil {
-		return nil, err
+	if place.RepoId == (Id{}) {
+		return harnessEvsRootList(ctx, tool, call, network, self.limit, self.note)
 	}
-	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, repoId, harnessRepoList, path)}); err != nil {
+	repoId, path := place.RepoId, place.Path
+	if err := harnessGuard([]harnessGuardTarget{harnessEvsPlaceTarget(ctx, network, place, harnessRepoList)}); err != nil {
 		return nil, err
 	}
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
@@ -651,21 +775,25 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 	result := newHarnessDesignResult(call)
 	result.Member()
 	result.SetSource("evs:" + repoId.String())
-	listing, err := repo.List(ctx, &EvsReadArgs{Path: path, Settings: true, IndexFiles: in.IncludeIndex})
+	listed := place.readArgs()
+	listed.Settings, listed.IndexFiles = true, self.IncludeIndex
+	listing, err := repo.List(ctx, listed)
 	if err != nil {
-		return nil, harnessEvsError(err)
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
 	entries := harnessGuardOmit(listing.Entries, func(entry *EvsListEntry) harnessGuardTarget {
-		return harnessEvsTarget(ctx, network, repoId, harnessRepoList, harnessEvsJoin(path, string(entry.Name)))
+		child := *place
+		child.Path = harnessEvsJoin(path, string(entry.Name))
+		return harnessEvsPlaceTarget(ctx, network, &child, harnessRepoList)
 	})
-	out := &harnessEvsListOut{Path: path, HeadVersion: listing.HeadVersion, Entries: []*harnessEvsEntryOut{}}
-	out.Guidance, err = result.guidance(ctx, network, repo, repoId, "")
+	out := &harnessEvsListOut{Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: listing.HeadVersion, Entries: []*harnessEvsEntryOut{}, Note: self.note}
+	out.Guidance, err = result.guidance(ctx, network, repo, repoId, place.Ref)
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
 		full := harnessEvsJoin(path, string(entry.Name))
-		if !in.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
+		if !self.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
 			continue
 		}
 		shown := &harnessEvsEntryOut{Held: entry.Held, Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
@@ -674,7 +802,16 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		}
 		out.Entries = append(out.Entries, shown)
 	}
+	out.cut(self.limit)
 	return result.toolResult(network, out, nil)
+}
+
+// Keeps limit entries at most, and counts the rest.
+func (self *harnessEvsListOut) cut(limit *int) {
+	if limit != nil && max(0, *limit) < len(self.Entries) {
+		self.More = len(self.Entries) - max(0, *limit)
+		self.Entries = self.Entries[:max(0, *limit)]
+	}
 }
 
 // evs_history: a path's versions, newest first.
@@ -683,15 +820,12 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
-	repoId, err := harnessEvsRepoId(in.Repo)
+	places, place, err := harnessEvsPlaceOf(ctx, tool, network, in.Repo, in.Path, false)
 	if err != nil {
 		return nil, err
 	}
-	path, err := harnessEvsPath(in.Path, false)
-	if err != nil {
-		return nil, err
-	}
-	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, repoId, harnessRepoRead, path)}); err != nil {
+	repoId := place.RepoId
+	if err := harnessGuard([]harnessGuardTarget{harnessEvsPlaceTarget(ctx, network, place, harnessRepoRead)}); err != nil {
 		return nil, err
 	}
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
@@ -709,12 +843,13 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	result := newHarnessDesignResult(call)
 	result.Member()
 	result.SetSource("evs:" + repoId.String())
-	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
+	history, err := repo.History(ctx, place.readArgs())
 	if err != nil {
-		return nil, harnessEvsError(err)
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
-	out := &harnessEvsHistoryOut{Held: history.Held, Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
-	out.Guidance, err = result.guidance(ctx, network, repo, repoId, "")
+	out := &harnessEvsHistoryOut{Held: history.Held, Repo: places.Repo(repoId), Path: places.File(*place), RepoVersion: history.HeadVersion,
+		Versions: []*harnessEvsVersionOut{}}
+	out.Guidance, err = result.guidance(ctx, network, repo, repoId, place.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -728,14 +863,14 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 			CommitVersion: version.CommitVersion,
 			PushId:        version.PushId.String(),
 			SignerId:      version.SignerSidecarId.String(),
-			TimeMillis:    version.Time.UnixMilli(),
+			Time:          ToolTimeText(version.Time),
 			Removed:       version.Removed,
 			Versioning:    harnessEvsVersioningName(version.Versioning),
 			State:         state,
 		}
 		if version.DropId != (Id{}) {
 			shown.DropId, shown.DropSignerId = version.DropId.String(), version.DropSignerId.String()
-			shown.NotBeforeMillis = version.DropNotBefore.UnixMilli()
+			shown.NotBefore = ToolTimeText(version.DropNotBefore)
 		}
 		out.Versions = append(out.Versions, shown)
 	}
@@ -743,17 +878,13 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 }
 
 // evs_read's file: its repo, path and version as named, or as its hit names them, a file's hit standing alone.
-func harnessEvsReadOf(network harnessDesignNetwork, call *HarnessCall, in *harnessEvsReadIn) (*SearchHitRef, error) {
+func harnessEvsReadOf(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, call *HarnessCall, in *harnessEvsReadIn) (*SearchHitRef, error) {
 	if in.Hit == "" {
-		repoId, err := harnessEvsRepoId(in.Repo)
+		_, place, err := harnessEvsPlaceOf(ctx, tool, network, in.Repo, in.Path, false)
 		if err != nil {
 			return nil, err
 		}
-		path, err := harnessEvsPath(in.Path, false)
-		if err != nil {
-			return nil, err
-		}
-		return &SearchHitRef{RepoId: repoId, Path: path, Version: in.Version}, nil
+		return &SearchHitRef{RepoId: place.RepoId, RefName: place.Ref, Path: place.Path, Version: in.Version}, nil
 	}
 	if in.Repo != "" || in.Path != "" || in.Version != 0 {
 		return nil, errHarnessHitAlone
@@ -887,7 +1018,15 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
-	ref, err := harnessEvsReadOf(network, call, in)
+	return in.read(ctx, tool, call, network)
+}
+
+// See harnessEvsReadCall.
+func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork) (*HarnessToolResult, error) {
+	if self.namesFolder(ctx, tool, network) {
+		return self.folder(ctx, tool, call, network)
+	}
+	ref, err := harnessEvsReadOf(ctx, tool, network, call, self)
 	if err != nil {
 		return nil, err
 	}
@@ -921,6 +1060,10 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	// read only up to the most a result holds, never the whole file (owner decision 815): a file past it is refused by
 	// its sealed size before any of it is read, and the buffer takes no byte past it besides
 	limit, tooLarge := harnessEvsReadLimit(network.Mcp())
+	if self.lines != nil {
+		// a part is returned, and what it is a part of may be longer than a result
+		limit, tooLarge = network.Mcp().ResourceByteCount, errHarnessEvsTooLarge
+	}
 	content := &harnessLimitedBuffer{limit: limit}
 	// First take a verified cache hit or learn which holder is away. Only
 	// a job-capable loop can keep trying without holding the whole turn.
@@ -943,10 +1086,19 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		if errors.As(err, &dropped) {
 			return nil, errHarnessEvsDropped
 		}
-		return nil, harnessEvsError(err)
+		if self.Hit != "" {
+			return nil, harnessEvsError(err)
+		}
+		if _, isDirectory := EvsOtherKind(err); isDirectory {
+			return self.folder(ctx, tool, call, network)
+		}
+		if ref.Version != 0 && errors.Is(err, ErrEvsPathAbsent) {
+			return nil, errHarnessEvsNoVersion
+		}
+		return nil, harnessEvsAbsentError(ctx, tool, network, repo, EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}, err)
 	}
-	if in.Hit != "" {
-		current, err := harnessHitOfKind(network, call, in.Hit, IndexDocFile)
+	if self.Hit != "" {
+		current, err := harnessHitOfKind(network, call, self.Hit, IndexDocFile)
 		if err != nil {
 			return nil, err
 		}
@@ -958,12 +1110,14 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
+	places := tool.places(ctx, network)
 	out := &harnessEvsReadOut{Held: info.Held,
-		Path:          ref.Path,
+		Repo:          places.Repo(ref.RepoId),
+		Path:          places.File(EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}),
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,
 		SignerId:      info.SignerSidecarId.String(),
-		TimeMillis:    info.Time.UnixMilli(),
+		Time:          ToolTimeText(info.Time),
 		Size:          info.Size,
 		Encoding:      "utf-8",
 		Versioning:    harnessEvsVersioningName(info.Versioning),
@@ -975,15 +1129,20 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if drop := info.Drop; drop != nil {
 		out.State = EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
-		out.NotBeforeMillis = drop.NotBefore.UnixMilli()
+		out.NotBefore = ToolTimeText(drop.NotBefore)
 		out.Warning = harnessEvsDropPendingWarning
 	}
 	if queued := info.Queued; queued != nil {
 		// this device's own change, which has no version or time from the holder yet
 		out.State, out.QueueId = harnessEvsQueuedState, queued.QueueId.String()
-		out.SignerId, out.TimeMillis = identity.SidecarId.String(), 0
+		out.SignerId, out.Time = identity.SidecarId.String(), ""
 	}
 	text := content.buffer.String()
+	if self.lines != nil {
+		if text, err = self.lines(ref.Path, content.buffer.Bytes()); err != nil {
+			return nil, err
+		}
+	}
 	if !utf8.ValidString(text) {
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
@@ -1027,7 +1186,10 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 type harnessEvsWritePlan struct {
 	repoId Id
 	path   string
-	base   uint64
+	// both as the answer writes them
+	repo string
+	file string
+	base uint64
 	// the push that made base, nil where the call named none (EvsPathWrite.IfPushId)
 	basePushId *Id
 	baseQueued *Id
@@ -1067,14 +1229,28 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	if err != nil {
 		return nil, err
 	}
-	repoId, err := harnessEvsRepoId(in.Repo)
+	places := tool.places(ctx, network)
+	placeOf := places.Place
+	if remove {
+		placeOf = places.PlaceWhole
+	}
+	place, err := placeOf(in.Repo, in.Path)
 	if err != nil {
 		return nil, err
 	}
-	path, err := harnessEvsPath(in.Path, false)
+	switch {
+	case place.RepoId == (Id{}):
+		return nil, ErrEvsPlaceRepo
+	case place.Ref != "" && place.Ref != harnessEvsMainRef:
+		return nil, ErrEvsPlaceRef
+	case place.Path != "" && EvsPlaceIsFolder(in.Repo, in.Path):
+		return nil, ErrEvsPlaceFolder
+	}
+	path, err := harnessEvsPath(place.Path, false)
 	if err != nil {
 		return nil, err
 	}
+	repoId := place.RepoId
 	operation := harnessRepoWrite
 	if remove {
 		operation = harnessRepoDelete
@@ -1088,7 +1264,7 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	if in.Versioning == EvsVersioningOff && network.EvsRepoLocked(repoId) {
 		return nil, errHarnessEvsVersioning
 	}
-	plan := &harnessEvsWritePlan{repoId: repoId, path: path, base: in.BaseVersion, basePushId: basePushId, baseQueued: baseQueued, remove: remove, message: in.Message,
+	plan := &harnessEvsWritePlan{repoId: repoId, path: path, repo: places.Repo(repoId), file: places.Path(repoId, path), base: in.BaseVersion, basePushId: basePushId, baseQueued: baseQueued, remove: remove, message: in.Message,
 		versioning: in.Versioning}
 	if !remove {
 		plan.content = []byte(in.Content)
@@ -1106,7 +1282,7 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 			}
 		}
 	}
-	plan.outward = shared && harnessAgentConfigPath(network.Ingest(), path)
+	plan.outward = shared && (harnessAgentConfigPath(network.Ingest(), path) || harnessSkillsOwnPath(network, repoId, path))
 	if plan.outward && plan.baseQueued != nil {
 		return nil, errHarnessEvsQueuedBase
 	}
@@ -1167,6 +1343,16 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	if !plan.outward {
 		return nil, ErrHarnessToolUngated
+	}
+	if plan.remove {
+		// before the person is asked for a deletion that wouldn't be done
+		repo, err := harnessEvsRepoOf(network, plan.repoId)
+		if err != nil {
+			return nil, err
+		}
+		if err := EvsRemovesFile(ctx, repo, plan.path); err != nil {
+			return nil, harnessEvsError(err)
+		}
 	}
 	summary := ""
 	if len(call.announcedApprovals) != 0 {
@@ -1252,11 +1438,16 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 }
 
 // evs_write and evs_delete: the W push, or for the outward case what the gate's effect came to.
-func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
+func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (answer *HarnessToolResult, err error) {
 	plan, err := harnessEvsWritePlanOf(ctx, tool, network, args)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err == nil {
+			call.wrotePlace(EvsPlace{RepoId: plan.repoId, Path: plan.path}, int64(len(plan.content)), plan.remove)
+		}
+	}()
 	result := newHarnessDesignResult(call)
 	result.SetSource("evs:" + plan.repoId.String())
 	if plan.outward {
@@ -1266,7 +1457,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			// the before-hook ran no gate for this call: nothing outward runs ungated
 			return nil, errHarnessEvsOutward
 		case outcome.State == ApprovalOutcomeDone:
-			out := &harnessEvsWriteOut{Status: "written"}
+			out := &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file}
 			if pushId, pathVersion, err := ParseEvsEffectRef(outcome.EffectRef); err == nil {
 				out.Version, out.PushId = pathVersion, pushId.String()
 				result.Meter(int64(len(plan.content)))
@@ -1281,6 +1472,11 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err != nil {
 		return nil, err
 	}
+	if plan.remove {
+		if err := EvsRemovesFile(ctx, repo, plan.path); err != nil {
+			return nil, harnessEvsError(err)
+		}
+	}
 	_, agentId := call.Run().commandOrigin()
 	// the run's taint as this call finds it, before anything is written: what the push's provenance seals (QD-042)
 	tainted := call.Run().Tainted()
@@ -1290,7 +1486,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err == nil {
 		if queued := written.Queued; queued != nil {
 			// nothing has reached the store's holder, so nothing is metered and no version is there to link
-			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, QueueId: queued.QueueId.String(), QueueCount: queued.Count}, nil)
+			return result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsQueuedState, Repo: plan.repo, Path: plan.file, QueueId: queued.QueueId.String(), QueueCount: queued.Count}, nil)
 		}
 		if !plan.remove {
 			kind := uint32(3)
@@ -1300,7 +1496,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			harnessEvsActivity(ctx, call, network, plan.repoId, "", plan.path, written.PathVersion, kind)
 		}
 		result.Meter(int64(len(plan.content)))
-		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Version: written.PathVersion, PushId: written.PushId.String()}, nil)
+		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: written.PathVersion, PushId: written.PushId.String()}, nil)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, harnessEvsError(err)
@@ -1328,5 +1524,5 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, harnessEvsError(err)
 	}
 	result.Meter(int64(len(plan.content)))
-	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Version: committed.PathVersion, PushId: committed.PushId.String()}, nil)
+	return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Repo: plan.repo, Path: plan.file, Version: committed.PathVersion, PushId: committed.PushId.String()}, nil)
 }

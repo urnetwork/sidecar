@@ -175,8 +175,8 @@ func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
 		}
 		// a rotation stages its deliveries before the claim
 		staged := world.store.callCount("UploadWraps")
-		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation || staged == 0 {
-			t.Fatalf("expected a cached rotation with its deliveries staged, landed %t: %d uploads", landed, staged)
+		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation || staged != 1 {
+			t.Fatalf("expected a cached rotation with its deliveries staged once, landed %t: %d uploads", landed, staged)
 		}
 
 		// Use the same draft in the fake keychain after the client reads a bit-3 row.

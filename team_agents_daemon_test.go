@@ -3,7 +3,7 @@
 package sidecar
 
 // A teammate's session from a computer that runs ur daemon, which has no member replica and asks for no unlock (owner
-// decision 1718): over the daemon's own team methods and a real SSH connection to the teammate's device, what is allowed,
+// decision 1734): over the daemon's own team methods and a real SSH connection to the teammate's device, what is allowed,
 // and each thing that stays refused. Synthetic values only.
 
 import (

@@ -1,0 +1,16 @@
+ur mail deletions delete: delete for good what a removed device had deleted
+
+Shows how many logins and messages it is and asks you, and then this computer's
+unlock is needed. They are gone on all of your devices, and this can't be
+undone. Status 1 says that some could not be deleted yet, which the list still
+shows.
+
+Examples:
+  ur mail deletions delete old-phone
+      all that old-phone had deleted, after your yes and your unlock
+  ur mail deletions delete 01a2c0c8
+      the same for a device named by the start of its id
+
+See also:
+  ur mail deletions
+  ur mail deletions keep

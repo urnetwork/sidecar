@@ -65,8 +65,9 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 		instance, _, _ := enrolledInstance(t)
 		return newHarnessTestRunBudgets(t, instance, clock)
 	}
-	source := cards.client(caller)
+	source, clock := cards.client(caller), newHarnessTestClock()
 	self.left = newTestAgentsHarness(t, source, func(args *HarnessArgs) {
+		args.Clock = clock
 		args.Network = &harnessSidecarNetwork{sidecar: core}
 		self.budgets = budgets(args.Clock)
 		args.RunBudgets = self.budgets
@@ -90,10 +91,11 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	}
 	self.asker = &RunAsker{Agent: "builder", AgentId: &self.agentId, Harness: "claude", RunId: &runId, Depth: 1}
 	self.host = RemoteHarnessHost{
-		answers: func(context.Context, RemoteHarnessTarget) error { return self.offlineErr },
+		// a host that opens anything has to be able to say what it reaches; a start by name looks at no device before it asks
 		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
 			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
 		},
+		answers: func(context.Context, RemoteHarnessTarget) error { return self.offlineErr },
 		launch: func(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget) (*HarnessRemoteSession, error) {
 			self.launches += 1
 			ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)
@@ -118,7 +120,7 @@ func newTestRemoteSubagents(t *testing.T) *testRemoteSubagents {
 	go func() {
 		defer close(pumped)
 		for ctx.Err() == nil {
-			self.left.harness.clock.(*harnessTestClock).Advance(self.left.harness.settings.WorkEventInterval)
+			clock.Advance(self.left.harness.settings.WorkEventInterval)
 			time.Sleep(2 * time.Millisecond)
 		}
 	}()
@@ -146,12 +148,17 @@ func (self *testRemoteSubagents) authorize(ctx context.Context, request *Harness
 }
 
 func (self *testRemoteSubagents) start(changes ...func(start *HarnessRemoteSubagentStart)) (*HarnessRemoteSubagent, error) {
+	return self.startWithin(self.t.Context(), changes...)
+}
+
+// start, given up as ctx ends.
+func (self *testRemoteSubagents) startWithin(ctx context.Context, changes ...func(start *HarnessRemoteSubagentStart)) (*HarnessRemoteSubagent, error) {
 	start := &HarnessRemoteSubagentStart{Asker: self.asker, On: "device:" + self.devices.desktop.sidecarId.String(), Model: harnessTestModel,
 		Task: "summarize the release notes", Authorize: self.authorize}
 	for _, change := range changes {
 		change(start)
 	}
-	return self.left.harness.StartRemoteSubagent(self.t.Context(), start)
+	return self.left.harness.StartRemoteSubagent(ctx, start)
 }
 
 func (self *testRemoteSubagents) wantRefused(code string, reason string, changes ...func(start *HarnessRemoteSubagentStart)) {
@@ -287,9 +294,106 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	}
 }
 
-// A session may have several at once. Each stands under a label of its own here, by which both devices know its run: under
-// one label, the start of the second ended the first.
+// The agents client of a Harness of the world's.
+func (self *testRemoteSubagents) client(world *testAgentsHarnessWorld) *AgentsClient {
+	self.t.Helper()
+	client, err := world.harness.skill.(*AgentsHarnessSkill).client()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return client
+}
+
+// Two at once: each stands under a name of its own, so the second's status doesn't take the place of the one that both
+// devices hold the first's child to, and each gives its own answer. The other device has the card of the first name, so
+// the names that the two get are not the ones they ask for.
 func TestHarnessRemoteSubagentsRunBesideEachOther(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	if _, err := world.client(world.right).Register(t.Context(), &AgentRegisterArgs{Name: "builder-subagent", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	subagents, answers := []*HarnessRemoteSubagent{}, []string{"the first answer", "the second answer"}
+	for _, answer := range answers {
+		world.right.router.script(&harnessScriptedCall{events: harnessTextCall(answer).events, release: release})
+		// answered once this one's status stands
+		subagent, err := world.start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-world.right.router.called
+		subagents = append(subagents, subagent)
+	}
+	for i, subagent := range subagents {
+		agent := subagent.agent
+		status, err := world.client(world.left).Status(t.Context(), AgentName(agent.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Status == nil || status.Status.RunId != agent.run.Id() {
+			t.Errorf("the status of %s, which stands for subagent %d, is another run's", agent.name, i+1)
+		}
+	}
+	if first, second := subagents[0].agent.name, subagents[1].agent.name; first != "builder-subagent-2" || second != "builder-subagent-3" {
+		t.Errorf("the two stand as %s and %s", first, second)
+	}
+	close(release)
+	for i, subagent := range subagents {
+		if progress := world.end(subagent); progress.State != HarnessSubagentDone || progress.Result != answers[i] || progress.StopReason != HarnessStopEnded {
+			t.Errorf("the end of subagent %d: %+v", i+1, progress)
+		}
+	}
+	if names := len(world.left.harness.heldNames); names != 0 {
+		t.Errorf("%d names are held after the end", names)
+	}
+}
+
+// One right after another starts at once: it doesn't wait until the status of the one before may be written over, which
+// takes longer than its caller waits.
+func TestHarnessRemoteSubagentStartsRightAfterAnother(t *testing.T) {
+	world := newTestRemoteSubagents(t)
+	// the clock runs on by itself, and never far enough
+	world.client(world.left).settings.StatusMinInterval = 365 * 24 * time.Hour
+	for _, answer := range []string{"the first answer", "the second answer"} {
+		world.right.router.script(harnessTextCall(answer))
+		// ends only a start that waits for the other's status
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		subagent, err := world.startWithin(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("the start for %s: %v", answer, err)
+		}
+		if progress := world.end(subagent); progress.Result != answer || progress.StopReason != HarnessStopEnded {
+			t.Fatalf("the end: %+v", progress)
+		}
+	}
+}
+
+// The name is the asking agent's, and however long that is, a suffix stays in the child's name on the other device.
+func TestHarnessRemoteSubagentIsNamedAfterItsAsker(t *testing.T) {
+	settings := DefaultSkillSettings()
+	harness := &Harness{skillSettings: settings}
+	for _, c := range []struct {
+		asker string
+		want  string
+	}{
+		{asker: "builder", want: "builder-subagent"},
+		{asker: "", want: "agent-subagent"},
+		{asker: strings.Repeat("a", settings.NameMaxByteCount), want: strings.Repeat("a", 29) + "-subagent"},
+	} {
+		name := harness.carriedName(&RunAsker{Agent: c.asker})
+		if name != c.want {
+			t.Errorf("the subagent of %q is %s, want %s", c.asker, name, c.want)
+		}
+		last := string(AgentNameWithSuffix(AgentName(name), settings.NameSuffixMax, settings))
+		if want := name + "-99"; last != want || settings.NameMaxByteCount < len(last+harnessCarriedChildNameTail) {
+			t.Errorf("the last name for %q is %s, want %s and room for its child's", c.asker, last, want)
+		}
+	}
+}
+
+// A session may have several at once, each with its own hold on the asker's budget, which gets back what each didn't spend.
+func TestHarnessRemoteSubagentsHoldTheirBudgetsBesideEachOther(t *testing.T) {
 	world := newTestRemoteSubagents(t)
 	before := world.budgets.ledger.Room(world.agentBudget())
 	releases, subagents := []chan struct{}{}, []*HarnessRemoteSubagent{}
@@ -407,29 +511,23 @@ func TestHarnessRemoteSubagentEndsWithItsLink(t *testing.T) {
 			world.right.router.script(&harnessScriptedCall{events: harnessTextCall("never read").events, release: make(chan struct{})})
 			subagent, err := world.start()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.reason+":", err)
 			}
 			<-world.right.router.called
 			if err := c.end(world, subagent); err != nil {
-				t.Fatal(err)
+				t.Fatal(c.reason+":", err)
 			}
 			if progress := world.end(subagent); progress.State != HarnessSubagentDone || progress.Result != "" || progress.StopReason != c.reason {
-				t.Fatalf("the end: %+v", progress)
+				t.Fatalf("%s: the end: %+v", c.reason, progress)
 			}
 			if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || before <= room {
-				t.Fatalf("after it: %d holds, room %d of %d", world.budgets.holds(), room, before)
+				t.Fatalf("%s: after it: %d holds, room %d of %d", c.reason, world.budgets.holds(), room, before)
 			}
-			for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+			testAwaitDone(t, "the end of the run there", func() bool {
 				world.right.harness.stateLock.Lock()
-				agents := len(world.right.harness.agents)
-				world.right.harness.stateLock.Unlock()
-				if agents == 0 {
-					break
-				}
-				if deadline.Before(time.Now()) {
-					t.Fatal("the run there goes on")
-				}
-			}
+				defer world.right.harness.stateLock.Unlock()
+				return len(world.right.harness.agents) == 0
+			})
 		}
 	}
 }

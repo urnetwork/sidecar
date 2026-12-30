@@ -223,7 +223,7 @@ func (self *CaseSurprises) read(ctx context.Context) (*CaseReading, error) {
 			reading.Findf("%s", surprise)
 			continue
 		}
-		matches[index] = append(matches[index], surprise.String())
+		matches[index] = append(matches[index], fmt.Sprintf("%s (at %s)", surprise, surprise.at.UTC().Format("15:04:05.000")))
 	}
 	for reason, count := range reasonCounts {
 		reading.Note("caused: "+reason, fmt.Sprint(count))

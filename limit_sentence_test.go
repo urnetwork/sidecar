@@ -33,12 +33,14 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 			want: "Your network's plan doesn't include groups in access rules. A higher plan lifts this."},
 		{refusal: &QuotaRefusal{LimitKey: "dns_changes_per_hour", Limit: 60, Used: 60, RetryAfterMs: 90_000},
 			want: "Your network has reached the limit of 60 DNS changes an hour. Try again in 2 minutes."},
+		{refusal: &QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 8 * 1024 * 1024, Used: 8 * 1024 * 1024, RetryAfterMs: 3_600_000},
+			want: "Your network has reached the limit of 8.3 MB of uploads that remove history a day. Try again in 1 hour."},
 		// a limit every plan has is lifted by no plan, whatever a refusal says
 		{refusal: &QuotaRefusal{LimitKey: "evs_subscribers_per_repo", Limit: 1000, Used: 1000, Upgrade: true},
 			want: "This repo has reached the limit of 1,000 connected devices."},
 		{refusal: &QuotaRefusal{LimitKey: "evs_drop_previews_per_day"}, want: "This repo can't have more removal previews now."},
 		{refusal: &QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 1 << 30, Used: 1 << 30, RetryAfterMs: 7_200_000},
-			want: "Your network has reached the limit of 1.0 GB of uploads for history removals a day. Try again in 2 hours."},
+			want: "Your network has reached the limit of 1.0 GB of uploads that remove history a day. Try again in 2 hours."},
 		{refusal: &QuotaRefusal{LimitKey: "compute_balance", Limit: 9, Upgrade: true},
 			want: "Your network's compute balance can't cover more storage on URnetwork's servers. Adding credit lifts this."},
 		{refusal: &QuotaRefusal{LimitKey: "team", Upgrade: true}, want: "This needs the Team plan."},
@@ -56,6 +58,30 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 	}
 	if !LimitKeyKnown("dns_entries") || LimitKeyKnown("api") {
 		t.Error("the known keys are not the table's")
+	}
+}
+
+// A wait is said in the largest unit it fills once it is rounded up, so none reads 60 seconds or 60 minutes: what is
+// left of an hour's window as its limit is reached is a little less than the hour.
+func TestLimitWaitIsSaidInItsLargestUnit(t *testing.T) {
+	for _, test := range []struct {
+		wait time.Duration
+		want string
+	}{
+		{wait: time.Millisecond, want: "1 second"},
+		{wait: 59 * time.Second, want: "59 seconds"},
+		{wait: 59*time.Second + time.Millisecond, want: "1 minute"},
+		{wait: time.Minute, want: "1 minute"},
+		{wait: time.Minute + time.Millisecond, want: "2 minutes"},
+		{wait: 59 * time.Minute, want: "59 minutes"},
+		{wait: 59*time.Minute + time.Millisecond, want: "1 hour"},
+		{wait: time.Hour - time.Millisecond, want: "1 hour"},
+		{wait: time.Hour, want: "1 hour"},
+		{wait: time.Hour + time.Millisecond, want: "2 hours"},
+	} {
+		if got := limitWaitWords(test.wait); got != test.want {
+			t.Errorf("a wait of %s reads %q, want %q", test.wait, got, test.want)
+		}
 	}
 }
 

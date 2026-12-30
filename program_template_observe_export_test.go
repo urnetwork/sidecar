@@ -83,6 +83,19 @@ func AskProgramTemplateStandsForTest(ctx context.Context, scheduler *ProgramSche
 	return scheduler.RunDue(ctx, schedule)
 }
 
+// Runs the one due occurrence of schedule, whose work is step: prove proves as a run of the installed daemon does, before
+// and after each of its steps, that the run still stands.
+func ProveProgramTemplateForTest(ctx context.Context, scheduler *ProgramScheduler, schedule Id, step func(prove func() error) error) (*ProgramScheduleResult, error) {
+	scheduler.runner = &Sidecar{identity: &SidecarIdentity{SidecarId: scheduler.RunnerId}}
+	scheduler.review = func(context.Context, *HarnessCall) (*programStandingDecision, error) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	scheduler.Run = func(ctx context.Context, start *ProgramScheduledStart) error {
+		return step(func() error { return scheduler.currentTemplate(ctx, start) })
+	}
+	return scheduler.RunDue(ctx, schedule)
+}
+
 // What a person's tap writes who marks the first finding of the program's entry as not useful, as reviewed now.
 func MarkProgramTemplateFindingForTest(ctx context.Context, standing *ProgramStanding, program, entry Id) (func() error, error) {
 	record, store, err := standing.open()

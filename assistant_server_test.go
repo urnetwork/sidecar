@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -79,7 +78,7 @@ func newTestAssistantComputer(t *testing.T) *testAssistantComputer {
 			return self.refusal
 		},
 		Host: func(ctx context.Context) (string, []string, error) {
-			return "assistant-test", []string{testAssistantHost}, nil
+			return testAssistantLabel, []string{testAssistantHost}, nil
 		},
 		Publish: func(ctx context.Context, host string, handler http.Handler, held func(now time.Time) bool) (io.Closer, error) {
 			self.stateLock.Lock()
@@ -199,15 +198,10 @@ func (self *testAssistantApprovals) Status(approvalId Id) (*ApprovalStatus, erro
 func (self *testAssistantComputer) say(answer ApprovalStatusState) (approvalId Id) {
 	self.t.Helper()
 	var update ApprovalUpdateFunction
-	for end := time.Now().Add(10 * time.Second); ; runtime.Gosched() {
+	testAwaitDone(self.t, "a request to the person", func() bool {
 		self.set(func() { approvalId, update = self.pending, self.update })
-		if approvalId != (Id{}) {
-			break
-		}
-		if !time.Now().Before(end) {
-			self.t.Fatal("no request reached the person")
-		}
-	}
+		return approvalId != (Id{})
+	})
 	self.set(func() { self.answer = answer })
 	update(approvalId)
 	return approvalId
@@ -267,20 +261,19 @@ func (self *testAssistantComputer) ask(clientId string, areas ...string) (wait s
 // Where the browser goes from the page that waits, once that is over.
 func (self *testAssistantComputer) returned(wait string, cookie *http.Cookie) url.Values {
 	self.t.Helper()
-	for end := time.Now().Add(10 * time.Second); ; runtime.Gosched() {
-		page := self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
-		if page.Code == http.StatusOK && page.Header().Get("Refresh") != "" && time.Now().Before(end) {
-			continue
-		}
-		address, err := url.Parse(page.Header().Get("Location"))
-		if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
-			self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
-		}
-		if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
-			self.t.Errorf("the browser goes back with %s", address)
-		}
-		return address.Query()
+	var page *httptest.ResponseRecorder
+	testAwaitDone(self.t, "the page to stop waiting", func() bool {
+		page = self.request("GET", wait, nil, func(r *http.Request) { r.AddCookie(cookie) })
+		return page.Code != http.StatusOK || page.Header().Get("Refresh") == ""
+	})
+	address, err := url.Parse(page.Header().Get("Location"))
+	if err != nil || !strings.HasPrefix(address.String(), testAssistantRedirect+"?") {
+		self.t.Fatalf("the page that waits answers %d %q: %s", page.Code, address, page.Body)
 	}
+	if address.Query().Get("state") != "the-state" || address.Query().Get("iss") != "https://"+testAssistantHost {
+		self.t.Errorf("the browser goes back with %s", address)
+	}
+	return address.Query()
 }
 
 func (self *testAssistantComputer) token(form url.Values) (tokens *assistantTokens, status int) {
@@ -342,7 +335,7 @@ func TestAssistantsAreOffUntilTurnedOn(t *testing.T) {
 	if metadata.Code != http.StatusOK || !strings.Contains(metadata.Body.String(), `"authorization_servers":["https://`+testAssistantHost+`"]`) {
 		t.Errorf("the computer doesn't name itself as the one that signs in: %s", metadata.Body)
 	}
-	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.bringyour.com" }); other.Code != http.StatusMisdirectedRequest {
+	if other := computer.request("GET", assistantPathResource, nil, func(r *http.Request) { r.Host = "mcp.example" }); other.Code != http.StatusMisdirectedRequest {
 		t.Errorf("it answers under another name: %d", other.Code)
 	}
 }
@@ -393,7 +386,7 @@ func TestAssistantGetsInWithTheYesAlone(t *testing.T) {
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("a code is good twice: %d", status)
 	}
-	form.Set("resource", "https://mcp.bringyour.com/mcp")
+	form.Set("resource", "https://mcp.example/mcp")
 	if _, status := computer.token(form); status != http.StatusBadRequest {
 		t.Errorf("the computer gives a sign-in for another server: %d", status)
 	}

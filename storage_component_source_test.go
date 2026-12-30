@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -150,6 +151,47 @@ func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
 	component.Close()
 }
 
+// The key client of a device asks its own moves about a repo: one it is still bringing, or was told to leave out, it names,
+// and one that is over there or that no move names it doesn't. The newest move that names a repo answers.
+func TestAKeyClientKnowsWhatItsOwnMovesBring(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, holderId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	args, err := sidecar.GkmGroupClientArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moving, left, freed, waiting, stranger := NewId(), NewId(), NewId(), NewId(), NewId()
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	destination := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}
+	names := func(when string, want ...Id) {
+		t.Helper()
+		for name, repoId := range map[string]Id{"moving": moving, "left out": left, "freed": freed, "waiting": waiting, "of no move": stranger} {
+			if got := args.OwnMove(repoId); got != slices.Contains(want, repoId) {
+				t.Errorf("%s, the repo %s: its own move names it %t", when, name, got)
+			}
+		}
+	}
+	record := func(state SidecarMigrationState, repos ...*SidecarMigrationRepo) {
+		t.Helper()
+		if err := sidecar.StorageMigrations().save(&SidecarMigration{
+			MigrationId: NewId(), Reason: SidecarMigrationDesignated, State: state,
+			Source: source, Destinations: []StorageStoreRef{destination}, Destination: &destination, Repos: repos,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names("with no move")
+	record(SidecarMigrationClashed,
+		&SidecarMigrationRepo{RepoId: moving, Admin: true, Step: SidecarMigrationStepPlaced},
+		&SidecarMigrationRepo{RepoId: left, Admin: true, Step: SidecarMigrationStepSkipped},
+		&SidecarMigrationRepo{RepoId: freed, Admin: true, Step: SidecarMigrationStepFreed},
+		&SidecarMigrationRepo{RepoId: waiting, Admin: true})
+	names("with the store full", moving, left, waiting)
+	record(SidecarMigrationDone, &SidecarMigrationRepo{RepoId: left, Admin: true, Step: SidecarMigrationStepFreed})
+	names("once a later move brought the one left out", moving, waiting)
+}
+
 // The device that held the network's store until another took it, and that the log then let go, opens the store it gave
 // again as a source beside its own island, now and after a restart, since that store's jobs free what went. A device
 // that never held the store opens none.
@@ -189,6 +231,48 @@ func TestAStoreThatLeftItsHolderStaysOpenToFreeWhatWent(t *testing.T) {
 			component.Close()
 		}
 	}
+}
+
+// A store whose move to the hosted store freed everything is removed by that move: from its record of the directory on, the
+// store that stood open as the move's source closes, and neither the finished move nor a restart opens it again.
+func TestAStoreThatItsMoveRemovesIsNoSourceAnyMore(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, holderId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	component := newTestStorageComponent(t, sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	source := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	migration, err := sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.reconcile()
+	opened := component.sourceService(source)
+	if opened == nil || !component.sourceStandsAt(opened.Directory()) {
+		t.Fatal("the move's source did not open")
+	}
+	migration.Upgrade = &SidecarMigrationToHosted{LogMoveId: NewId(), LeftStore: opened.Directory()}
+	for _, state := range []SidecarMigrationState{SidecarMigrationRunning, SidecarMigrationDone} {
+		migration.State = state
+		if err := sidecar.StorageMigrations().save(migration); err != nil {
+			t.Fatal(err)
+		}
+		component.reconcile()
+		if component.sourceService(source) != nil || component.sourceStandsAt(opened.Directory()) {
+			t.Errorf("the store stands open while its move removes it, the move %s", state)
+		}
+	}
+	component.Locked()
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.sourceStandsAt(opened.Directory()) {
+		t.Error("a restart opened the store that is gone")
+	}
+	component.Close()
 }
 
 // A source this device holds starts from the device's own keys: its pin, each generation as held,

@@ -82,9 +82,7 @@ func (self *Sidecar) planEnclaveSettings() (*EnclaveSettingsStore, error) {
 	})
 }
 
-// The directory can suggest ids, never grant access. Only open a file whose
-// id matches the tag in the verified admission. No offline or stale listing
-// authorizes a new login copy.
+// The settings file of the enclave that admission names, nil where the vault lists none.
 func (self *Sidecar) planEnclaveFile(ctx context.Context, admission *ConfigEnclaveAdmission) (*EnclaveSettingsFile, error) {
 	store, err := self.planEnclaveSettings()
 	if err != nil {
@@ -94,8 +92,23 @@ func (self *Sidecar) planEnclaveFile(ctx context.Context, admission *ConfigEncla
 	if err != nil {
 		return nil, err
 	}
-	vault, ok := place.vault.(*EvsRepo)
-	if !ok || vault == nil || place.memberId != admission.MemberId {
+	id, err := place.planEnclaveListed(ctx, admission)
+	if err != nil || id == nil {
+		return nil, err
+	}
+	read, err := store.readAt(ctx, place, *id)
+	if err != nil {
+		return nil, err
+	}
+	return read.File, nil
+}
+
+// The id of the enclave that admission names, as the vault lists its file now, nil for none. The directory can suggest
+// ids, never grant access: only an id that matches the tag in the verified admission is taken, and its file still has to
+// name the incarnation. No offline or stale listing authorizes a new login copy.
+func (self *enclaveSettingsPlace) planEnclaveListed(ctx context.Context, admission *ConfigEnclaveAdmission) (*Id, error) {
+	vault, ok := self.vault.(*EvsRepo)
+	if !ok || vault == nil || self.memberId != admission.MemberId {
 		return nil, ErrPlanEnclave
 	}
 	list, err := vault.List(ctx, &EvsReadArgs{Path: strings.TrimSuffix(enclaveSettingsDirectory, "/")})
@@ -110,11 +123,7 @@ func (self *Sidecar) planEnclaveFile(ctx context.Context, admission *ConfigEncla
 		if err != nil || EnclaveIdTagAtom(id) != admission.EnclaveTagId || enclaveSettingsDirectory+string(entry.Name) != EnclaveSettingsPath(id) {
 			continue
 		}
-		read, err := store.readAt(ctx, place, id)
-		if err != nil {
-			return nil, err
-		}
-		return read.File, nil
+		return &id, nil
 	}
 	return nil, nil
 }

@@ -333,13 +333,15 @@ func TestProgramTemplateEvaluationTeachGuards(t *testing.T) {
 	}
 }
 
-// Once the skill is merged, the program measures that skill and no other rule of the repository.
+// Once the skill is merged, the program measures that skill and no other rule of the repository, on the repository's tasks
+// as it measures any skill.
 func TestProgramTemplateEvaluationTaughtSkill(t *testing.T) {
 	evaluation, _, agents := newTemplateTeachTest(t, 24, map[string]string{testTeachPath: testTeachSkill, "AGENTS.md": "Run make.\n"})
 	evaluation.drafts = nil
+	agents.notes = true
 	agents.solves = func(rule string, module int) bool { return true }
 	outcome, proposals, err := evaluation.runForTest(t)
-	if err != nil || len(proposals) != 0 || len(outcome.Reports) != 1 || outcome.Reports[0].Rule != testTeachPath || outcome.Reports[0].Library != "" || len(agents.lists) != 0 {
+	if err != nil || len(proposals) != 0 || len(outcome.Reports) != 1 || outcome.Reports[0].Rule != testTeachPath || outcome.Reports[0].Library != "" || len(agents.lists) != 0 || agents.noted == 0 {
 		t.Fatalf("a merged skill came to %+v with %d proposals: %v", outcome, len(proposals), err)
 	}
 }

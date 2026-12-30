@@ -274,6 +274,8 @@ type storageProgramTestHost struct {
 	err     error
 	// holds one end of a restored store's lock-down
 	aloneEnded chan struct{}
+	// holds one stop of the log for its next holder
+	logReleased chan struct{}
 }
 
 var _ StorageHeldHost = (*storageProgramTestHost)(nil)
@@ -303,6 +305,10 @@ func (self *storageProgramTestHost) AloneEnded() {
 	self.aloneEnded <- struct{}{}
 }
 
+func (self *storageProgramTestHost) LogReleased() {
+	self.logReleased <- struct{}{}
+}
+
 func (self *storageProgramTestHost) HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
 	if string(genesisSha256) != "a genesis" {
 		return ConfigHostedLog{}, ErrConfigHostedLog
@@ -322,7 +328,7 @@ func (self *storageProgramTestHost) SendWakes(ctx context.Context, items []*Side
 // the store judged it by, which crosses beside the peer.
 func TestStorageProgramAsksItsSidecar(t *testing.T) {
 	programs := newStorageProgramTest(t, nil)
-	host := &storageProgramTestHost{hosted: ConfigHostedLog{MigrationId: testConfigId("a move")}, aloneEnded: make(chan struct{}, 1)}
+	host := &storageProgramTestHost{hosted: ConfigHostedLog{MigrationId: testConfigId("a move")}, aloneEnded: make(chan struct{}, 1), logReleased: make(chan struct{}, 1)}
 	storeId := NewId()
 	programs.page.hosts.set(storeId, &storageProgramHeldStore{page: programs.page, id: storeId, host: host})
 	remote := &storageProgramHost{side: programs.started().side, storeId: storeId, now: newStorageProgramHostNow(storeId, host)}
@@ -368,11 +374,9 @@ func TestStorageProgramAsksItsSidecar(t *testing.T) {
 	}
 
 	remote.AloneEnded()
-	select {
-	case <-host.aloneEnded:
-	case <-t.Context().Done():
-		t.Fatal("the page wasn't told that the lock-down ended")
-	}
+	testAwait(t, host.aloneEnded, "word to the page that the lock-down ended")
+	remote.LogReleased()
+	testAwait(t, host.logReleased, "word to the page that the log went to its next holder")
 
 	// a store that closed asks nobody
 	programs.page.hosts.remove(storeId)

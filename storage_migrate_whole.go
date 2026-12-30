@@ -88,8 +88,14 @@ type StorageMigrationWholeAccess struct {
 	// Places a repo the source has cut at the destination and copies its key objects there, idempotently.
 	// arrivalId is the id that the destination keeps the arrival under, migrationId's own but for a copy made anew.
 	Arrive func(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error
+	// Whether the destination still deletes a copy of the repo that it gave away earlier, so that Arrive would wait
+	// (StorageStillFrees); nil where the destination is no store of this device's.
+	StillFrees func(ctx context.Context, repoId Id) (bool, error)
 	// Has this device's clients use the destination, idempotently.
 	Switch func(ctx context.Context) error
+	// Ends what the network's log says of other devices on their way to the source, idempotently, once the clients use the
+	// destination. unplaced are the repos that the source never held. nil for nothing.
+	Leaves func(ctx context.Context, unplaced []Id) error
 	// Whether the source has nothing left to say before the switch: this device's clients use the destination already,
 	// after a run cut off between its switch and its end, or the source is gone.
 	SourceOver bool
@@ -269,6 +275,9 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		repos = append(repos, held)
 	}
+	if err := self.homeLeaves(repos); err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
 	migration.Repos = repos
 	migration.Clashes = nil
 	for _, repo := range repos {
@@ -331,14 +340,24 @@ func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, liste
 }
 
 // Judges the repos the stopped log names against the move's: one it does not hold, or holds no longer by right, came
-// in since they were listed, so the next run lists them again.
+// in since they were listed, and one it holds that the log no longer names was deleted, so the next run lists them again.
 func (self *storageMigrationRun) checkWholeRepos(repos []*SidecarMigrationRepo) error {
 	for _, repo := range repos {
 		if held := self.migration.repo(repo.RepoId); held == nil || !repo.Admin && !held.Finished() {
 			return errStorageWholeReposChanged
 		}
 	}
+	if slices.ContainsFunc(self.migration.Repos, func(held *SidecarMigrationRepo) bool {
+		return !held.Finished() && !storageWholeLists(repos, held.RepoId)
+	}) {
+		return errStorageWholeReposChanged
+	}
 	return nil
+}
+
+// Whether repoId is among repos.
+func storageWholeLists(repos []*SidecarMigrationRepo, repoId Id) bool {
+	return slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.RepoId == repoId })
 }
 
 // Hands the log over before the first repo moves, recorded before the first cut.
@@ -411,6 +430,17 @@ func (self *storageMigrationRun) switchStores(ctx context.Context) error {
 	if err := self.whole.Switch(ctx); err != nil {
 		return err
 	}
+	if self.whole.Leaves != nil {
+		unplaced := []Id{}
+		for _, repo := range self.migration.Repos {
+			if repo.Unplaced {
+				unplaced = append(unplaced, repo.RepoId)
+			}
+		}
+		if err := self.whole.Leaves(ctx, unplaced); err != nil {
+			return err
+		}
+	}
 	if self.migration.removesStore() {
 		if err := self.keepRemoval(ctx); err != nil {
 			return err
@@ -468,7 +498,11 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 		}
 		return SidecarMigrationStepPlaced, self.homeStillFrees(err)
 	case SidecarMigrationStepPlaced:
-		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
+		err := self.copyRound(ctx, repo)
+		if self.home() != nil && errors.Is(err, errEvsReplayOrderPassed) {
+			err = self.homeCopyAgain(repo, err.Error())
+		}
+		return SidecarMigrationStepFinal, err
 	case SidecarMigrationStepFinal:
 		return SidecarMigrationStepVerified, self.homeVerify(ctx, repo)
 	case SidecarMigrationStepVerified:

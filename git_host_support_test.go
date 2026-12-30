@@ -12,9 +12,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +38,8 @@ func (self *testGitSupportNetwork) HarnessAncestor(ctx context.Context, pid int)
 
 // A support bundle made after a person brought their key, a host refused a push with words of its own and a host showed
 // another key holds that git failed, and no part of the key, no word of the host, and neither its name, the
-// repository's nor the person's. The device's own ring is read too, as it is stored.
+// repository's nor the person's. The device's own ring is read too, as it is stored. What the git tool answers the agent
+// meanwhile has the host's words, and no part of the key either.
 func TestGitHostInNoSupportBundle(t *testing.T) {
 	const words = "PLANTED-words: go to https://planted.invalid/key"
 	directory := t.TempDir()
@@ -91,22 +94,30 @@ func TestGitHostInNoSupportBundle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(host.server.root, "acme/app.git", "hooks", "update"), []byte(hook), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if text, details := world.git("clone", "git@code.example:acme/app.git"); details.ExitCode != 0 {
+	// what the tool answers the agent, which has the host's words and the names, and nothing of the key
+	answers := []string{}
+	text, details := world.git("clone", "git@code.example:acme/app.git")
+	if details.ExitCode != 0 {
 		t.Fatal(text)
 	}
+	answers = append(answers, text, fmt.Sprintf("%+v", details))
 	world.write("app/README.md", "two\n")
 	world.git("-C", "app", "commit", "-am", "Second")
-	if text, details := world.git("-C", "app", "push"); details.ExitCode != 1 || !strings.Contains(text, words) {
+	text, details = world.git("-C", "app", "push")
+	if details.ExitCode != 1 || !strings.Contains(text, words) {
 		t.Fatalf("the host refused nothing: %s", text)
 	}
+	answers = append(answers, text, fmt.Sprintf("%+v", details))
 	worktree := filepath.Join(world.workspace.hostPath, "app")
 	shell(worktree, "push")
 
 	// a host that shows another key
 	host.args.Hosts[0].HostKeys = []GitHostKeyPin{testGitHostPin(newTestGitHostKey(t).PublicKey())}
-	if text, details := world.git("-C", "app", "fetch"); details.ExitCode == 0 {
+	text, details = world.git("-C", "app", "fetch")
+	if details.ExitCode == 0 {
 		t.Fatalf("a changed key was taken: %s", text)
 	}
+	answers = append(answers, text, fmt.Sprintf("%+v", details))
 	shell(worktree, "fetch")
 
 	log.flush()
@@ -137,12 +148,21 @@ func TestGitHostInNoSupportBundle(t *testing.T) {
 		"the key": private.Seed(), "its file": file[len(file)/2 : len(file)/2+24], "its public half": public[len(public)-16:],
 		"the host's words": []byte("PLANTED"), "the host": []byte("code.example"), "the repository": []byte("acme"), "the person": []byte("people.example"),
 	}
+	holds := func(content []byte, part []byte) bool {
+		return slices.ContainsFunc([][]byte{part, []byte(hex.EncodeToString(part)), []byte(base64.StdEncoding.EncodeToString(part)), []byte(base64.RawURLEncoding.EncodeToString(part))},
+			func(form []byte) bool { return bytes.Contains(content, bytes.TrimRight(form, "=")) })
+	}
 	for name, content := range stored {
 		for what, part := range planted {
-			for _, form := range [][]byte{part, []byte(hex.EncodeToString(part)), []byte(base64.StdEncoding.EncodeToString(part)), []byte(base64.RawURLEncoding.EncodeToString(part))} {
-				if bytes.Contains(content, bytes.TrimRight(form, "=")) {
-					t.Errorf("%s holds %s", name, what)
-				}
+			if holds(content, part) {
+				t.Errorf("%s holds %s", name, what)
+			}
+		}
+	}
+	for _, answer := range answers {
+		for _, what := range []string{"the key", "its file"} {
+			if holds([]byte(answer), planted[what]) {
+				t.Errorf("the tool's answer to the agent holds %s: %.200q", what, answer)
 			}
 		}
 	}

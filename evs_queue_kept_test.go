@@ -27,7 +27,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -943,9 +942,7 @@ func TestEvsQueueSeesRoomAtTheHolder(t *testing.T) {
 	defer cancel()
 	asked := room.count()
 	grown := queue.watchRoom(ctx)
-	for room.count() < asked+2 && ctx.Err() == nil {
-		runtime.Gosched()
-	}
+	testAwaitDone(t, "two more looks at the holder's room", func() bool { return asked+2 <= room.count() })
 	room.set(&protocol.EvsStoreStatus{StoreByteCount: 100, CapByteCount: 5000})
 	select {
 	case <-grown:

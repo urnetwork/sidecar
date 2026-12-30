@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -257,14 +259,37 @@ func TestAClosedMoveIsOfferedNowhere(t *testing.T) {
 			t.Fatalf("open %t: this device was asked for its part: %t", open, !open)
 		}
 		state := &SidecarStorageState{}
-		if state.readHosted(limits); state.CanMoveToHosted != open {
+		if state.readHosted(limits, true); state.CanMoveToHosted != open {
 			t.Fatalf("open %t: the storage's page offers it: %t", open, state.CanMoveToHosted)
+		}
+		// Pro without a compute plan keeps its storage on its devices (DESIGN-UI ST13)
+		if state.readHosted(limits, false); state.CanMoveToHosted {
+			t.Fatalf("open %t: the storage's page offers the move to a plan that keeps no storage with our servers", open)
 		}
 	}
 	// closed since the limits were read
 	mover.set(func() { mover.lookErr = errStorageMoveClosed })
 	if look, err := moves.Look(t.Context()); err != nil || look != nil {
 		t.Fatalf("the look %+v, %v", look, err)
+	}
+}
+
+// The storage's page offers the move once api says that the plan has storage with our servers (DESIGN-UI ST13). On Pro
+// alone a Team's move could begin, and nothing is offered.
+func TestThePlansStorageIsOfferedOnceApiSaysSo(t *testing.T) {
+	moves, _, _ := newTestStorageMoves(t, t.Context())
+	limits := ""
+	moves.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusOK, limits, nil), nil
+	}})
+	for _, offered := range []bool{false, true, false} {
+		limits = fmt.Sprintf("{\"tier\":\"pro\",\"limits\":{},\"storage_hosted\":false,\"storage_move_open\":true,\"storage_offered\":%t}", offered)
+		if err := moves.sidecar.refreshStorageLimits(t.Context(), moves.sidecar.sidecarApi); err != nil {
+			t.Fatal(err)
+		}
+		if state := moves.sidecar.StorageStatus(); state.CanMoveToHosted != offered {
+			t.Errorf("api says %t, and the storage's page offers the move: %t", offered, state.CanMoveToHosted)
+		}
 	}
 }
 
@@ -478,6 +503,64 @@ func TestAMoveIsUnpaidOnlyOnceOurServersSaidSo(t *testing.T) {
 	})
 }
 
+// The hosted store hears of a payment some seconds after our servers do and refuses the files until then. The move of a
+// person who has paid never tells them that they haven't, and goes on within seconds of the store's news (HOME-7). A store
+// that keeps to its refusal is believed after a minute, and once it is over a later payment has its own minute.
+func TestAPaidMoveGoesOnOnceTheHostedStoreHeardOfIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		heard, tries := time.Time{}, 0
+		migration := testStorageMove(StorageMoveStagePay)
+		if err := mover.engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		mover.set(func() {
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				tries += 1
+				if err := mover.step(migrationId, StorageMoveStageFiles); err != nil {
+					return err
+				}
+				if heard.IsZero() || time.Now().Before(heard) {
+					return storageUpgradeMissing(&EvsError{Status: http.StatusPaymentRequired, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT})
+				}
+				migration, err := mover.engine.Get(migrationId)
+				if err != nil {
+					return err
+				}
+				migration.State, migration.Stage = SidecarMigrationDone, ""
+				return mover.engine.save(migration)
+			}
+		})
+		waits := func(when string, want StorageMoveWait) {
+			t.Helper()
+			synctest.Wait()
+			if view := moves.View(migration.MigrationId); view.WaitsFor != want {
+				t.Fatalf("%s the move waits for %q, not %q, after %d tries", when, view.WaitsFor, want, tries)
+			}
+		}
+		// the store refuses for longer than its news takes
+		moves.goOn()
+		waits("right after the payment", StorageMoveWaitNone)
+		time.Sleep(storageMovePaidTimeout + storageMovePaidInterval)
+		waits("a minute after the payment", StorageMoveWaitPayment)
+		// our servers say so too, and then the person pays again
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesUnpaid}
+		})
+		time.Sleep(storageMoveSlowInterval + time.Second)
+		waits("while our servers say that it isn't paid", StorageMoveWaitPayment)
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo} })
+		heard = time.Now().Add(10 * time.Second)
+		moves.goOn()
+		waits("right after the next payment", StorageMoveWaitNone)
+		time.Sleep(10*time.Second + storageMovePaidInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, migration.MigrationId, SidecarMigrationDone, "")
+	})
+}
+
 // The person's second device brings nothing in before their own yes on it: no step runs and our servers hear nothing of it.
 // The yes is a confirmed one with their presence key where they have one, and a second yes does nothing more. One to other
 // names than the record has is none: it signs nothing, and the move still asks.
@@ -544,6 +627,59 @@ func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
 	})
 }
 
+// Another device's move is shown by the name that the network gives the device, as every other page does. Our servers can't
+// read that one, and the account has none of its own for a computer that an auth key let in. A device that has not read the
+// network's settings yet, as an app that has just been opened, says the name they last gave the store's holder.
+func TestAnotherDevicesMoveHasTheNetworksNameForIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		nasId, phoneId, oldId := NewId(), NewId(), NewId()
+		authority := &storageHolderNameTestAuthority{names: map[Id]string{nasId: "nas", phoneId: "Sam's phone"}}
+		moves.sidecar.authorities.authority = authority
+		now := time.Now().UnixMilli()
+		move := func(sidecarId Id, name string) *StorageServedMove {
+			return &StorageServedMove{
+				StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, SidecarId: sidecarId, ClientId: NewId(),
+				DeviceName: name, HeardAtMs: now,
+			}
+		}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo,
+				Moves: []*StorageServedMove{move(nasId, ""), move(phoneId, "Pixel"), move(oldId, "old-laptop")}}
+		})
+		moves.Elsewhere()
+		synctest.Wait()
+		shows := func(when string, want ...string) {
+			t.Helper()
+			names := []string{}
+			for _, device := range moves.Devices(t.Context(), nil) {
+				names = append(names, device.Name)
+			}
+			if shown := moves.ElsewhereShown(); shown == nil || shown.DeviceName != want[0] || !slices.Equal(names, want) {
+				t.Errorf("%s the move is shown as %+v, and the devices as %q, not %q", when, shown, names, want)
+			}
+		}
+		shows("with the settings read", "nas", "Sam's phone", "old-laptop")
+		moves.sidecar.storageHolderName(nasId)
+		authority.names = nil
+		shows("before they are read", "nas", "Pixel", "old-laptop")
+		if served.answer.Moves[0].DeviceName != "" {
+			t.Error("our servers' answer was changed")
+		}
+
+		// the page before a move names the device that has the storage the same way
+		moves.mover = nil
+		moves.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity, StorageMoveOpen: true})
+		moves.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &nasId, "", true })
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices, LogDeviceName: ""} })
+		if look, err := moves.Look(t.Context()); err != nil || look == nil || look.Blocked != StorageMoveBlockedDevice || look.BlockedName != "nas" {
+			t.Errorf("the storage is named to be at %+v, %v", look, err)
+		}
+	})
+}
+
 // Another device's move is shown as our servers said it last, at once and also while they don't answer. An older answer is
 // asked for again beside it, and the pages are told of another one. This device's own move is none of them.
 func TestAnotherDevicesMoveIsShownWithoutWaiting(t *testing.T) {
@@ -607,6 +743,182 @@ func TestAnotherDevicesMoveIsShownWithoutWaiting(t *testing.T) {
 			t.Fatalf("this device's own move is another's: %+v", known)
 		}
 	})
+}
+
+// A person who looked for moves just before one began on another device sees it as soon as this device hears that the log
+// went to our servers: the answer that named none isn't kept for its minute, and an open page is told.
+func TestAnotherDevicesMoveIsShownOnceTheLogWent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		moves.Elsewhere()
+		synctest.Wait()
+		nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+		})
+		time.Sleep(time.Second)
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("CONTROL FAILED: with nothing heard our servers were asked %d times", asked)
+		}
+		version := moves.sidecar.StorageStatus().MoveVersion
+		moves.sidecar.hostedRepos().setLog(true)
+		if moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("no page was told that the log went")
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 1 || known[0].ClientId != nas.ClientId {
+			t.Fatalf("once the log went our servers were asked %d times, and the list has %d moves", served.askedCount(), len(known))
+		}
+	})
+}
+
+// Answers for the hosted store that none of the repos it is asked for is there.
+type testHostedEvsTransport struct{}
+
+func (self testHostedEvsTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
+}
+
+// The device that moves the storage goes off right after our servers took the log and before anything else is there. They
+// take questions of this device from then on, which they refused before, and with their first answer it asks for the move:
+// the holder's silence would tell it only half a minute later.
+func TestAnotherDevicesMoveIsShownOnceOurServersAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		repos, configId, refused := moves.sidecar.hostedRepos(), NewId(), true
+		repos.args.View = func() *storageHostedView {
+			return &storageHostedView{configRepoId: configId, repoIds: []Id{configId}, sources: []Id{NewId()}}
+		}
+		repos.args.Evs = func() (StorageEndpoint, error) {
+			return StorageEndpoint{Url: "http://evs.test", Transport: testHostedEvsTransport{}, Token: func(ctx context.Context, resource string, scopes []string) (string, error) {
+				if refused {
+					return "", errors.New("a Community network's evs is its local store's")
+				}
+				return "token", nil
+			}}, nil
+		}
+		ask := func() {
+			repos.wakeForTest()
+			synctest.Wait()
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		ask()
+		nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+		served.set(func() {
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+		})
+		version := moves.sidecar.StorageStatus().MoveVersion
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 || moves.sidecar.StorageStatus().MoveVersion != version {
+			t.Fatalf("CONTROL FAILED: with every question refused our servers were asked for moves %d times", asked)
+		}
+
+		refused = false
+		time.Sleep(storageHostedReposRetryInterval)
+		ask()
+		if repos.hasLog() {
+			t.Fatal("CONTROL FAILED: the settings are there")
+		}
+		if moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("no page was told that our servers answer")
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 1 || known[0].ClientId != nas.ClientId {
+			t.Fatalf("once our servers answered they were asked for moves %d times, and the list has %d", served.askedCount(), len(known))
+		}
+
+		// further answers say nothing new
+		time.Sleep(storageHostedReposAskInterval)
+		version = moves.sidecar.StorageStatus().MoveVersion
+		repos.wakeFor(true)
+		synctest.Wait()
+		if moves.sidecar.StorageStatus().MoveVersion != version {
+			t.Error("each further answer tells the pages once more")
+		}
+	})
+}
+
+// Our servers give no answer about other devices' moves, as they do for a moment while they take a log: the next look at the
+// page asks again within seconds and not after the minute that an answer is kept.
+func TestAnotherDevicesMoveIsAskedForAgainWithoutAnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, _, served := newTestStorageMoves(t, ctx)
+		served.set(func() { served.err = ErrStorageMoveAway })
+		moves.Elsewhere()
+		synctest.Wait()
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("CONTROL FAILED: two looks at one moment asked our servers %d times", asked)
+		}
+		served.set(func() { served.err = nil })
+		time.Sleep(storageMoveElsewhereInterval)
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 2 {
+			t.Errorf("%s after no answer our servers were asked %d times in all, not twice", storageMoveElsewhereInterval, asked)
+		}
+	})
+}
+
+// The log goes to our servers while they are being asked about other devices' moves. Their answer is from before that and
+// names none, so an open page is told once more as it comes: it looks again and shows the move. With nothing heard meanwhile an
+// answer that says the same tells nobody.
+func TestAnotherDevicesMoveIsShownWhereTheLogWentDuringAQuestion(t *testing.T) {
+	for _, heard := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			moves, _, served := newTestStorageMoves(t, ctx)
+			moves.Elsewhere()
+			synctest.Wait()
+			hold := make(chan struct{})
+			served.set(func() { served.hold = hold })
+			time.Sleep(storageMoveElsewhereQuietInterval)
+			moves.Elsewhere()
+			synctest.Wait()
+			if asked := served.askedCount(); asked != 2 {
+				t.Fatalf("CONTROL FAILED: our servers were asked %d times", asked)
+			}
+			if heard {
+				moves.sidecar.hostedRepos().setLog(true)
+				// the page looks as it is told, and the question under way is the only one
+				moves.Elsewhere()
+				time.Sleep(storageMoveElsewhereInterval)
+			}
+			synctest.Wait()
+			version := moves.sidecar.StorageStatus().MoveVersion
+			close(hold)
+			synctest.Wait()
+			if told := moves.sidecar.StorageStatus().MoveVersion != version; told != heard {
+				t.Errorf("the log went %t while our servers were asked, and as they answer the open page is told to look again: %t", heard, told)
+			}
+			if !heard {
+				return
+			}
+			nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: time.Now().UnixMilli()}
+			served.set(func() {
+				served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{nas}}
+			})
+			moves.Elsewhere()
+			synctest.Wait()
+			if known := moves.Elsewhere().Moves; served.askedCount() != 3 || len(known) != 1 {
+				t.Errorf("as the page looks again our servers were asked %d times, and it shows %d moves", served.askedCount(), len(known))
+			}
+		})
+	}
 }
 
 // Going on without a device is a confirmed act with the person's presence key, and our servers are asked again at once.

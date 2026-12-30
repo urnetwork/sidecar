@@ -417,7 +417,7 @@ func TestAnOwnRequestIsSaidBeforeTheKeyApprovesIt(t *testing.T) {
 	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), own.ApprovalId(), decision, SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("on a refused check: %v", err)
 	}
-	if len(said) < 2 || said[0] != "1 act: "+harnessSaveWordKind+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
+	if len(said) < 2 || said[0] != "act: "+harnessSaveWordKind+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
 		t.Errorf("the sheet says %q", said)
 	}
 }

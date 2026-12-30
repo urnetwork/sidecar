@@ -20,6 +20,10 @@
 //	             harness's words, never its salt
 //	no run       a fresh salt for each call
 //
+// The salt is for a cache that others share. This device's own engine serves this device alone, so a Harness's call to a
+// local model is read without the line, and agents with the same text and tools share what was read of them
+// (inferEngineRequestOf, infer_engine_opening.go). The record keeps the line, and a remote call carries it, as said here.
+//
 // The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
 // gives the line apart from the request, since a provider's half writes it first (InferProviderRequestArgs).
 //

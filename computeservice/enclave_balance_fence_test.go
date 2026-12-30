@@ -20,8 +20,10 @@ import (
 // Model the predecessor, wallet and lease fence in a single transaction.
 type testKeeperRestartDb struct {
 	operator.DbTx
-	t                               *testing.T
-	prior, current                  EnclaveRecord
+	t              *testing.T
+	prior, current EnclaveRecord
+	// The incarnation before prior, nil for none that says anything.
+	cause                           *EnclaveRecord
 	eligible                        bool
 	deadline                        *time.Time
 	account                         model.ComputeAccountState
@@ -54,6 +56,20 @@ func (self *testKeeperRestartRow) Scan(dest ...any) error {
 	return nil
 }
 
+// Copies r into the columns of enclaveRecordColumns.
+func testKeeperRecordScan(r *EnclaveRecord) func([]any) {
+	return func(d []any) {
+		*d[0].(*sidecar.Id), *d[1].(*int64), *d[2].(*sidecar.Id) = r.Ref.EnclaveId, int64(r.Ref.Incarnation), r.Ref.NetworkId
+		*d[3].(*sidecar.Id), *d[4].(*string), *d[5].(*int16) = r.SponsorSidecarId, r.ShapeId, int16(ComputeProviderCodeCathedral)
+		*d[7].(*bool), *d[8].(*int16), *d[9].(*string) = r.VmGone, int16(r.Role), string(r.Egress)
+		*d[10].(*int64), *d[11].(*[]byte) = r.PricePerHourNanoUsd, r.BootstrapSha256[:]
+		*d[15].(*int16), *d[16].(*int16) = int16(r.State), int16(r.StateCause)
+		*d[17].(*time.Time), *d[18].(*time.Time) = r.StateTime, r.CreatedTime
+		*d[22].(*int64), *d[23].(*int) = r.stateSequence, 1
+		*d[25].(*bool) = r.KeeperStart
+	}
+}
+
 // Supply the lifecycle and wallet reads and model revocation at lease claim.
 func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...any) (operator.DbRows, error) {
 	sql = strings.TrimSpace(sql)
@@ -72,7 +88,20 @@ func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...an
 	case strings.HasPrefix(sql, "SELECT lease_fence"):
 		return &testEnclaveFenceRows{pending: true, fence: self.fence}, nil
 	case strings.HasPrefix(sql, "SELECT "+enclaveRecordColumns):
-		previous := strings.Contains(sql, "ORDER BY incarnation DESC")
+		previous, end := strings.Contains(sql, "ORDER BY incarnation DESC"), strings.Contains(sql, "incarnation <= $2")
+		if end {
+			// what enclaveKeeperCause finds: past prior where prior is a keeper's start that failed before it ran
+			if args[0] != self.prior.Ref.EnclaveId || args[1] != int64(self.prior.Ref.Incarnation) || args[2] != self.prior.Ref.NetworkId {
+				self.t.Fatal("the cause was looked for elsewhere")
+			}
+			if p := self.prior; p.KeeperStart && p.State == enclaveFailed && p.StateCause != EnclaveCauseProviderLost && p.VmGone && p.RemovedTime.IsZero() {
+				if self.cause == nil {
+					return &testEnclaveFenceRows{}, nil
+				}
+				return row(testKeeperRecordScan(self.cause)), nil
+			}
+			return row(testKeeperRecordScan(&self.prior)), nil
+		}
 		if !previous {
 			if len(args) != 3 || args[0] != self.prior.Ref.EnclaveId || args[2] != self.prior.Ref.NetworkId {
 				self.t.Fatal("incarnation query lost its scope")
@@ -91,17 +120,13 @@ func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...an
 		} else if self.inserts == 0 {
 			return &testEnclaveFenceRows{}, nil
 		}
-		return row(func(d []any) {
-			*d[0].(*sidecar.Id), *d[1].(*int64), *d[2].(*sidecar.Id) = r.Ref.EnclaveId, int64(r.Ref.Incarnation), r.Ref.NetworkId
-			*d[3].(*sidecar.Id), *d[4].(*string), *d[5].(*int16) = r.SponsorSidecarId, r.ShapeId, int16(ComputeProviderCodeCathedral)
-			*d[7].(*bool), *d[8].(*int16), *d[9].(*string) = r.VmGone, int16(r.Role), string(r.Egress)
-			*d[10].(*int64), *d[11].(*[]byte) = r.PricePerHourNanoUsd, r.BootstrapSha256[:]
-			*d[15].(*int16), *d[16].(*int16) = int16(r.State), int16(r.StateCause)
-			*d[17].(*time.Time), *d[18].(*time.Time) = r.StateTime, r.CreatedTime
-			*d[22].(*int64), *d[23].(*int) = r.stateSequence, 1
-		}), nil
+		return row(testKeeperRecordScan(&r)), nil
 	case strings.HasPrefix(sql, "SELECT balance_stop_time"):
-		if args[0] != self.prior.Ref.EnclaveId || args[1] != int64(self.prior.Ref.Incarnation) || args[2] != self.prior.Ref.NetworkId {
+		stopped := self.prior.Ref
+		if self.cause != nil {
+			stopped = self.cause.Ref
+		}
+		if args[0] != stopped.EnclaveId || args[1] != int64(stopped.Incarnation) || args[2] != stopped.NetworkId {
 			self.t.Fatal("read eligibility for the wrong incarnation")
 		}
 		return row(func(d []any) { *d[0].(**time.Time), *d[1].(*bool) = self.deadline, self.eligible }), nil
@@ -324,6 +349,64 @@ func TestEnclaveKeeperRequiresConfirmedLoss(t *testing.T) {
 	} {
 		if err := store.checkKeeperCause(t.Context(), nil, row); !errors.Is(err, ErrEnclaveConflict) {
 			t.Fatal("invalid predecessor could authorize dispatch")
+		}
+	}
+}
+
+// §11.10: a keeper's start that failed is made again on what it was made for, which has to stand still. A start that a
+// person made, or one whose room is not gone, is never passed over.
+func TestEnclaveKeeperStartsAgainOnItsFailedStartsCause(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(db *testKeeperRestartDb)
+		starts bool
+	}{
+		{name: "after a loss", starts: true, change: func(db *testKeeperRestartDb) {
+			db.cause.State, db.cause.StateCause = enclaveFailed, EnclaveCauseProviderLost
+		}},
+		{name: "after a balance's stop", starts: true, change: func(*testKeeperRestartDb) {}},
+		{name: "after a balance's stop, unfunded", change: func(db *testKeeperRestartDb) { db.funds = 0 }},
+		{name: "after a person's stop since", change: func(db *testKeeperRestartDb) { db.eligible = false }},
+		{name: "after a person's failed start", change: func(db *testKeeperRestartDb) { db.prior.KeeperStart = false }},
+		{name: "while its room is not gone", change: func(db *testKeeperRestartDb) { db.prior.VmGone = false }},
+		{name: "once it is removed", change: func(db *testKeeperRestartDb) { db.prior.RemovedTime = db.prior.CreatedTime.Add(time.Second) }},
+		{name: "with nothing before it", change: func(db *testKeeperRestartDb) { db.cause = nil }},
+	} {
+		rooms, db, provider, _, request := pendingKeeperReplay(t)
+		cause := db.prior
+		cause.Ref.Incarnation--
+		db.cause = &cause
+		db.prior.State, db.prior.StateCause, db.prior.KeeperStart = enclaveFailed, EnclaveCauseProvisioningRefused, true
+		test.change(db)
+		_, err := rooms.Start(t.Context(), request)
+		if (err == nil) != test.starts || err != nil && !errors.Is(err, ErrEnclaveConflict) || (provider.createCount == 1) != test.starts {
+			t.Errorf("%s: %d rooms, %v", test.name, provider.createCount, err)
+		}
+	}
+}
+
+// The route's own check of the same: an offer that says what the failed start rests on lets the keeper follow it.
+func TestEnclaveKeeperMayFollow(t *testing.T) {
+	for _, test := range []struct {
+		state   protocol.EnclaveState
+		cause   EnclaveTransitionCause
+		lost    bool
+		funded  bool
+		present bool
+		follows bool
+	}{
+		{state: enclaveFailed, cause: EnclaveCauseProviderLost, follows: true},
+		{state: enclaveFailed, cause: EnclaveCauseTimeout},
+		{state: enclaveFailed, cause: EnclaveCauseTimeout, lost: true, follows: true},
+		{state: enclaveFailed, cause: EnclaveCauseProvisioningRefused, funded: true, follows: true},
+		{state: enclaveFailed, cause: EnclaveCauseTimeout, lost: true, present: true},
+		{state: enclaveStopped, funded: true, follows: true},
+		{state: enclaveStopped, lost: true},
+		{state: enclaveRunning, lost: true, funded: true},
+	} {
+		prev := &EnclaveRecord{State: test.state, StateCause: test.cause, VmGone: !test.present}
+		if follows := enclaveKeeperMayFollow(prev, &EnclaveBrokerOffer{LossConfirmed: test.lost, SuspensionRecovered: test.funded}); follows != test.follows {
+			t.Errorf("%+v: %t", test, follows)
 		}
 	}
 }

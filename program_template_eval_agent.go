@@ -6,6 +6,8 @@
 //	          holds the budget, so the one raise (kind 21) is its
 //	drafter   a child for each draft, on the model the person approved for drafts, with no tool either: it reads runs of
 //	          the rule as written, between untrusted-data marks, and writes text
+//	session   a child on that same model that drafts or solves a skill's practice task (program_template_eval_practice.go),
+//	          in a room as a measured one is
 //	measured  a child for each run of a task, on the approved model, with bash alone, in a room of its own
 //	          (program_template_eval_room.go) and with a cap of its own. It reads its rule and its task as instructions,
 //	          since nothing it does leaves the room, and no reviewer, check or note of the program's adds to them
@@ -22,6 +24,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -80,7 +83,9 @@ type programTemplateEvalAgents struct {
 	entry    *InferCatalogEntry
 	// One measured run's cap.
 	runNanoUsd uint64
-	writer     *harnessAgent
+	// Held while the writer starts, since the agents of a batch may be the first to need it.
+	openLock sync.Mutex
+	writer   *harnessAgent
 	// What the ended children were charged.
 	spent atomic.Uint64
 }
@@ -120,6 +125,8 @@ func (self *programTemplateEvalAgents) spec(name string) (*HarnessAgentSpec, err
 
 // The run's first agent, started once, with the run's whole budget and no tool.
 func (self *programTemplateEvalAgents) open(ctx context.Context) error {
+	self.openLock.Lock()
+	defer self.openLock.Unlock()
 	if self.writer != nil {
 		return nil
 	}
@@ -333,10 +340,7 @@ func (self *programTemplateEvalAgents) WorkListed(ctx context.Context, room *pro
 
 // One measured agent's work in a room, its tools' events kept in record unless that is nil.
 func (self *programTemplateEvalAgents) measured(ctx context.Context, room *programTemplateRoom, prompt string, record *templateEvalRecord) (*templateEvalAttempt, error) {
-	if err := self.open(ctx); err != nil {
-		return nil, err
-	}
-	program, limits := self.start.Version.Program, self.settings.templateEval()
+	program := self.start.Version.Program
 	role := program.Entry
 	if slices.ContainsFunc(program.Agents, func(agent ProgramAgent) bool { return agent.Spec.Name == "runner" }) {
 		role = "runner"
@@ -345,12 +349,51 @@ func (self *programTemplateEvalAgents) measured(ctx context.Context, room *progr
 	if err != nil {
 		return nil, err
 	}
+	spec.Instructions = "You are a coding agent. The current folder holds a repository, and there is no network. Do the task, then say in one sentence what you changed."
+	return self.inRoom(ctx, room, spec, self.entry, self.runNanoUsd, prompt, record)
+}
+
+// See templatePracticeAgents. The model is the one the approval names for drafts, and its cap is made as a measured
+// run's is.
+func (self *programTemplateEvalAgents) Session(ctx context.Context, room *programTemplateRoom, model, role, prompt string) (*templateEvalAttempt, error) {
+	entry, err := self.draftEntry(ctx, model)
+	if err != nil {
+		return nil, err
+	}
+	nanoUsd := uint64(0)
+	if call, priced := self.worst(entry); priced && harnessRunBudgetBinds(entry) {
+		_, _, each := self.settings.templateEval().price(entry)
+		nanoUsd = each + call
+	}
+	programId := self.start.Version.Program.Id
+	spec := &HarnessAgentSpec{Name: templateDraftAgent, Model: model, Profile: HarnessProfileEnclave, SingleAttempt: true, Program: &programId, Instructions: role}
+	return self.inRoom(ctx, room, spec, entry, nanoUsd, prompt, nil)
+}
+
+// The catalog's entry of the drafting model, for a model that the run's approval names as that.
+func (self *programTemplateEvalAgents) draftEntry(ctx context.Context, model string) (*InferCatalogEntry, error) {
+	if !self.origin.covers(templateDraftAgent, model) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	selection, err := self.harness.modelEntry(self.origin.modelContext(ctx, model), model)
+	if err != nil {
+		return nil, err
+	}
+	return selection.Entry, nil
+}
+
+// One agent's work in a room by spec, with bash alone and at most nanoUsd, 0 for no cap of its own.
+func (self *programTemplateEvalAgents) inRoom(ctx context.Context, room *programTemplateRoom, spec *HarnessAgentSpec, entry *InferCatalogEntry, nanoUsd uint64, prompt string, record *templateEvalRecord) (*templateEvalAttempt, error) {
+	if err := self.open(ctx); err != nil {
+		return nil, err
+	}
+	limits := self.settings.templateEval()
 	if spec.Tools = self.origin.ceiling([]string{harnessToolBash}); len(spec.Tools) == 0 || room == nil {
 		return nil, ErrProgramStandingNotCovered
 	}
-	spec.Budget, spec.Instructions = nil, "You are a coding agent. The current folder holds a repository, and there is no network. Do the task, then say in one sentence what you changed."
-	if self.runNanoUsd != 0 {
-		spec.Budget = &HarnessBudget{RunNanoUsd: self.runNanoUsd}
+	spec.Budget = nil
+	if nanoUsd != 0 {
+		spec.Budget = &HarnessBudget{RunNanoUsd: nanoUsd}
 	}
 	agent, err := self.child(ctx, spec, &harnessAgentStart{template: &harnessTemplateTask{measured: true, room: room}})
 	if err != nil {
@@ -380,7 +423,7 @@ func (self *programTemplateEvalAgents) measured(ctx context.Context, room *progr
 		attempt.record = record.read(ctx, self.harness.clock)
 	}
 	charged := attempt.read(agent)
-	costHit := (reason == string(InferErrorInsufficientQuota) || reason == HarnessStopCost) && self.ownCap(charged)
+	costHit := (reason == string(InferErrorInsufficientQuota) || reason == HarnessStopCost) && self.ownCap(entry, nanoUsd, charged)
 	attempt.limitHit = working.Err() != nil || reason == HarnessStopMaxTurns || costHit
 	switch {
 	case working.Err() != nil, reason == HarnessStopEnded, reason == HarnessStopMaxTurns, reason == HarnessStopLoop, reason == HarnessStopNoProgress:
@@ -397,18 +440,18 @@ func (self *programTemplateEvalAgents) measured(ctx context.Context, room *progr
 	return attempt, nil
 }
 
-// The most one call on the model can cost, false where this device keeps no budgets or the model has no price.
-func (self *programTemplateEvalAgents) worst() (uint64, bool) {
+// The most one call on a model can cost, false where this device keeps no budgets or the model has no price.
+func (self *programTemplateEvalAgents) worst(entry *InferCatalogEntry) (uint64, bool) {
 	if self.harness.runBudgets == nil {
 		return 0, false
 	}
-	return self.harness.runBudgets.WorstCase(self.entry)
+	return self.harness.runBudgets.WorstCase(entry)
 }
 
-// Whether a run that spent charged was stopped by its own cap: another call would have passed it.
-func (self *programTemplateEvalAgents) ownCap(charged uint64) bool {
-	call, priced := self.worst()
-	return self.runNanoUsd != 0 && priced && self.runNanoUsd-min(charged, self.runNanoUsd) < call
+// Whether a run that spent charged was stopped by its own cap of nanoUsd: another call would have passed it.
+func (self *programTemplateEvalAgents) ownCap(entry *InferCatalogEntry, nanoUsd, charged uint64) bool {
+	call, priced := self.worst(entry)
+	return nanoUsd != 0 && priced && nanoUsd-min(charged, nanoUsd) < call
 }
 
 // Takes an ended agent's tokens, its words and its commands, and answers what it was charged.
@@ -429,7 +472,7 @@ func (self *templateEvalAttempt) read(agent *harnessAgent) uint64 {
 		fmt.Fprintf(words, "%s: %s\n", message.Role(), message.Text())
 		for _, call := range message.ToolCalls() {
 			arguments := struct{ Command string }{}
-			if json.Unmarshal(call.Arguments, &arguments) == nil && arguments.Command != "" {
+			if json.Unmarshal(call.recordedArguments(), &arguments) == nil && arguments.Command != "" {
 				fmt.Fprintf(words, "$ %s\n", arguments.Command)
 			}
 		}
@@ -478,10 +521,25 @@ func (self *programTemplateEvalAgents) Raise(ctx context.Context, nanoUsd uint64
 
 // See templateEvalAgents.
 func (self *programTemplateEvalAgents) Room() (month, run, call uint64, bound bool) {
-	if !harnessRunBudgetBinds(self.entry) {
+	return self.roomFor(self.entry)
+}
+
+// See templatePracticeAgents.
+func (self *programTemplateEvalAgents) SessionRoom(ctx context.Context, model string) (month, run, call uint64, bound bool, err error) {
+	entry, err := self.draftEntry(ctx, model)
+	if err != nil {
+		return 0, 0, 0, false, err
+	}
+	month, run, call, bound = self.roomFor(entry)
+	return month, run, call, bound, nil
+}
+
+// Room for calls of one model.
+func (self *programTemplateEvalAgents) roomFor(entry *InferCatalogEntry) (month, run, call uint64, bound bool) {
+	if !harnessRunBudgetBinds(entry) {
 		return 0, 0, 0, false
 	}
-	call, priced := self.worst()
+	call, priced := self.worst(entry)
 	if !priced {
 		return 0, 0, 0, true
 	}

@@ -54,7 +54,7 @@ func TestStubFieldsWithheldOffGrammar(t *testing.T) {
 	}
 	stub := scraper.Stub
 	if stub.Name != "scraper" || stub.Model != AgentStubWithheld || stub.State != "working" || stub.Parent != "fix" ||
-		stub.Run != agentCardIdText(testConfigId("cloud run")) || stub.Host != "host of "+world.cloud.String()[:8] {
+		stub.Run != testConfigId("cloud run").String() || stub.Host != "host of "+world.cloud.String()[:8] {
 		t.Fatalf("the stub: %+v", stub)
 	}
 	text := stub.Text()

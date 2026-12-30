@@ -242,6 +242,37 @@ func TestConfigLocalStoreMovedKeepsSignedActAcrossOSReopen(t *testing.T) {
 	assertConfigMovedDelta(t, wire, 2, signed[0])
 }
 
+// Our servers take no entry of a log that a store of the network's holds, or that is still on its way to them. A device
+// that uses them hears that as an answer about the log and not about what its person did, which waits with the device.
+func TestConfigLocalStoreKeepsSignedAct(t *testing.T) {
+	const path = "/network/config/delta"
+	local := configMovedWireReply{path: path, status: http.StatusConflict, code: "local_store"}
+	wire := &configMovedWire{replies: []configMovedWireReply{local, local, local}}
+	device, _ := openConfigMovedDevice(t, t.TempDir(), newFakeKeyStore(), newIdentityTestClock(), wire, true)
+	act := configMovedConfirmedAct(t, device, 1)
+	if pins, err := act.Run(t.Context(), nil); len(pins) != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("the act doesn't wait: %d entries, %v", len(pins), err)
+	}
+	kept := configMovedQueue(t, device)
+	if err := device.PostPendingStatements(t.Context()); err == nil || len(kept) != 2 || !maps.EqualFunc(kept, configMovedQueue(t, device), bytes.Equal) {
+		t.Fatalf("posted again: %d records kept, %v", len(kept), err)
+	}
+	// bytes that a caller keeps itself, as forwarding's setup does its Delegation's
+	pendings, err := device.pendingStatements()
+	if err != nil || len(pendings) != 1 {
+		t.Fatalf("%d pending, %v", len(pendings), err)
+	}
+	if err := device.dropPendingAct(pendings[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.postSignedAgain(t.Context(), act.Signed()[0]); err == nil || errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a caller's own copy: %v", err)
+	}
+	if len(wire.bodies) != 3 {
+		t.Fatalf("%d posts", len(wire.bodies))
+	}
+}
+
 func TestConfigHostedConflictStillDropsPendingAct(t *testing.T) {
 	for _, test := range []struct {
 		name   string

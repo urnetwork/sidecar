@@ -165,8 +165,7 @@ type mcpTeamAgentOut struct {
 	Ephemeral       bool     `json:"ephemeral"`
 	Revoked         bool     `json:"revoked"`
 	Parked          bool     `json:"parked"`
-	// ms since the epoch, 0 for none
-	NotAfterMillis int64 `json:"not_after_millis,omitempty"`
+	NotAfter        string   `json:"not_after,omitempty"`
 }
 
 // One Delegation.
@@ -174,12 +173,11 @@ type mcpTeamDelegationOut struct {
 	DelegationId string   `json:"delegation_id"`
 	SignerId     string   `json:"signer_id"`
 	TagIds       []string `json:"tag_ids"`
-	// ms since the epoch, 0 for none
-	NotAfterMillis int64  `json:"not_after_millis,omitempty"`
-	Ended          bool   `json:"ended"`
-	Admissions     uint32 `json:"admissions"`
-	MaxAdmits      uint32 `json:"max_admits"`
-	Forwarding     bool   `json:"forwarding"`
+	NotAfter     string   `json:"not_after,omitempty"`
+	Ended        bool     `json:"ended"`
+	Admissions   uint32   `json:"admissions"`
+	MaxAdmits    uint32   `json:"max_admits"`
+	Forwarding   bool     `json:"forwarding"`
 }
 
 // team_agents' data.
@@ -200,9 +198,8 @@ type mcpAclGrantOut struct {
 	SourceRuleId string   `json:"source_rule_id,omitempty"`
 	Actions      []string `json:"actions"`
 	Targets      []string `json:"targets"`
-	// ms since the epoch, 0 for none
-	ExpiresMillis int64 `json:"expires_millis,omitempty"`
-	PortsLimited  bool  `json:"ports_limited,omitempty"`
+	Expires      string   `json:"expires,omitempty"`
+	PortsLimited bool     `json:"ports_limited,omitempty"`
 }
 
 // acl_grants' data.
@@ -316,12 +313,12 @@ func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTea
 			continue
 		}
 		agent := &mcpTeamAgentOut{
-			SidecarId:      sidecarId.String(),
-			TagIds:         []string{},
-			Ephemeral:      facts.Ephemeral,
-			Revoked:        facts.Row.GetRevokedAt() != 0,
-			Parked:         state.Parked(sidecarId),
-			NotAfterMillis: facts.Row.GetNotAfter(),
+			SidecarId: sidecarId.String(),
+			TagIds:    []string{},
+			Ephemeral: facts.Ephemeral,
+			Revoked:   facts.Row.GetRevokedAt() != 0,
+			Parked:    state.Parked(sidecarId),
+			NotAfter:  sidecar.ToolMillisText(facts.Row.GetNotAfter()),
 		}
 		for _, tagId := range facts.TagIds {
 			agent.TagIds = append(agent.TagIds, tagId.String())
@@ -339,14 +336,14 @@ func mcpTeamAgents(state *sidecar.ConfigState, sponsorFilter sidecar.Id) *mcpTea
 			continue
 		}
 		listed := &mcpTeamDelegationOut{
-			DelegationId:   hex.EncodeToString(delegation.GetDelegationId()),
-			SignerId:       mcpIdText(delegation.GetSigner()),
-			TagIds:         []string{},
-			NotAfterMillis: delegation.GetNotAfter(),
-			Ended:          delegation.GetEndedAt() != 0,
-			Admissions:     delegation.GetAdmissions(),
-			MaxAdmits:      delegation.GetMaxAdmits(),
-			Forwarding:     0 < len(delegation.GetForwardSidecarId()),
+			DelegationId: hex.EncodeToString(delegation.GetDelegationId()),
+			SignerId:     mcpIdText(delegation.GetSigner()),
+			TagIds:       []string{},
+			NotAfter:     sidecar.ToolMillisText(delegation.GetNotAfter()),
+			Ended:        delegation.GetEndedAt() != 0,
+			Admissions:   delegation.GetAdmissions(),
+			MaxAdmits:    delegation.GetMaxAdmits(),
+			Forwarding:   0 < len(delegation.GetForwardSidecarId()),
 		}
 		for _, atom := range delegation.GetTagAtoms() {
 			listed.TagIds = append(listed.TagIds, mcpIdText(atom))
@@ -364,14 +361,14 @@ func mcpAclGrants(network McpTeamNetwork, state *sidecar.ConfigState, action pro
 			continue
 		}
 		listed := &mcpAclGrantOut{
-			GrantId:       hex.EncodeToString(grant.GrantId),
-			Actions:       []string{},
-			Targets:       []string{},
-			ExpiresMillis: grant.ExpiresMs,
-			PortsLimited:  grant.PortsLimited,
+			GrantId:      hex.EncodeToString(grant.GrantId),
+			Actions:      []string{},
+			Targets:      []string{},
+			Expires:      sidecar.ToolMillisText(grant.ExpiresMs),
+			PortsLimited: grant.PortsLimited,
 		}
 		if 0 < len(grant.SourceRuleId) {
-			listed.SourceRuleId = hex.EncodeToString(grant.SourceRuleId)
+			listed.SourceRuleId = sidecar.ToolIdTextOf(hex.EncodeToString(grant.SourceRuleId))
 		}
 		for _, granted := range grant.Actions {
 			listed.Actions = append(listed.Actions, sidecar.AclActionName(granted))
@@ -398,8 +395,7 @@ type mcpAclKeyOut struct {
 	Purpose  string `json:"purpose"`
 	MemberId string `json:"member_id"`
 	Revoked  bool   `json:"revoked"`
-	// ms since the epoch, 0 for none
-	NotAfterMillis int64 `json:"not_after_millis,omitempty"`
+	NotAfter string `json:"not_after,omitempty"`
 }
 
 // The data ur://acl/grants carries: grants, membership and key changes as ids.
@@ -423,11 +419,11 @@ func mcpAclGrantsView(call *McpCall, result *McpResult) (any, error) {
 	for _, memberId := range state.MemberIds() {
 		for _, key := range state.MemberKeys(memberId) {
 			out.Keys = append(out.Keys, &mcpAclKeyOut{
-				KeyId:          hex.EncodeToString(key.GetKeyId()),
-				Purpose:        strings.TrimPrefix(strings.ToLower(key.GetPurpose().String()), "key_purpose_"),
-				MemberId:       memberId.String(),
-				Revoked:        key.GetRevokedAt() != 0,
-				NotAfterMillis: key.GetNotAfter(),
+				KeyId:    hex.EncodeToString(key.GetKeyId()),
+				Purpose:  strings.TrimPrefix(strings.ToLower(key.GetPurpose().String()), "key_purpose_"),
+				MemberId: memberId.String(),
+				Revoked:  key.GetRevokedAt() != 0,
+				NotAfter: sidecar.ToolMillisText(key.GetNotAfter()),
 			})
 		}
 	}
@@ -451,7 +447,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamMembersIn, result *McpResult) (*mcpTeamMembersOut, error) {
 		memberFilter, err := mcpIdFilter(in.Member)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "member", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {
@@ -471,7 +467,7 @@ func addTeamTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpTeamAgentsIn, result *McpResult) (*mcpTeamAgentsOut, error) {
 		sponsorFilter, err := mcpIdFilter(in.Sponsor)
 		if err != nil {
-			return nil, err
+			return nil, mcpRefusalNaming(err, errMcpTeamFilter, "sponsor", sidecar.ToolTakesId)
 		}
 		_, state, err := mcpTeamNetworkOf(call)
 		if err != nil {

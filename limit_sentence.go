@@ -82,8 +82,8 @@ var limitKeyWords = map[string]*limitWords{
 	"evs_closure_bytes_per_day":      {bytes: true, many: " of rewriting for erasure", none: "rewriting for erasure", window: " a day", subject: "This device", everyPlan: true},
 	"evs_closure_uploads_per_s":      {one: "erasure upload", many: "erasure uploads", window: " a second", everyPlan: true},
 	"evs_closure_uploads_per_min":    {one: "erasure upload", many: "erasure uploads", window: " a minute", subject: "This device", everyPlan: true},
+	"evs_drop_upload_bytes_per_day":  {bytes: true, many: " of uploads that remove history", none: "uploads that remove history", window: " a day", everyPlan: true},
 	"evs_erasure_pushes_per_min":     {one: "erasure", many: "erasures", window: " a minute", everyPlan: true},
-	"evs_drop_upload_bytes_per_day":  {bytes: true, many: " of uploads for history removals", none: "uploads for history removals", window: " a day", everyPlan: true},
 	"evs_drop_previews_per_day":      {one: "removal preview", many: "removal previews", window: " a day", subject: "This repo", everyPlan: true},
 	"evs_subscribers_per_repo":       {one: "connected device", many: "connected devices", subject: "This repo", everyPlan: true},
 	"evs_repos_per_client":           {one: "followed repo", many: "followed repos", subject: "This device", everyPlan: true},
@@ -197,7 +197,7 @@ func limitCountWords(count int64) string {
 }
 
 // A wait in the largest whole unit of seconds, minutes and hours, rounded up, so a person who waits it out never comes
-// back early.
+// back early. One that rounds up to a whole minute or hour is said as that: 59 minutes and 1 second is 1 hour.
 func limitWaitWords(wait time.Duration) string {
 	in := func(unit time.Duration, one string, many string) string {
 		count := int64((wait + unit - 1) / unit)
@@ -207,9 +207,9 @@ func limitWaitWords(wait time.Duration) string {
 		return fmt.Sprintf("%d %s", count, many)
 	}
 	switch {
-	case wait <= time.Minute:
+	case wait <= time.Minute-time.Second:
 		return in(time.Second, "second", "seconds")
-	case wait <= time.Hour:
+	case wait <= time.Hour-time.Minute:
 		return in(time.Minute, "minute", "minutes")
 	default:
 		return in(time.Hour, "hour", "hours")

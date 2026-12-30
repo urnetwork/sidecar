@@ -60,7 +60,8 @@ func testSshEnclaveDocument(t *testing.T, state *ConfigState, source string) (*C
 	return next, local
 }
 
-// A document of these grants, whose tags every member may apply.
+// A document of these grants, whose tags every member may apply. An enclave's own tag is none of them: a save refuses
+// owners for it (acl_validate.go).
 func testSshEnclaveGrants(tags []string, grants ...string) string {
 	owners := []string{}
 	for _, tag := range tags {
@@ -111,11 +112,11 @@ func TestSshEnclaveSponsorNeedsTheDocumentsRule(t *testing.T) {
 	}{
 		{name: "no rule", agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
 		{name: "every enclave", tags: []string{"tag:enclave"}, rules: []string{testSshEnclaveGrant(member, "tag:enclave", agent, "")}, root: errAclEnclaveNoRule},
-		{name: "this enclave", tags: []string{own}, rules: []string{testSshEnclaveGrant(member, own, both, "")}},
+		{name: "this enclave", rules: []string{testSshEnclaveGrant(member, own, both, "")}},
 		{name: "its sidecar", rules: []string{testSshEnclaveGrant(member, "sidecar:"+host.device.String(), agent, "")}, root: errAclEnclaveNoRule},
 		{name: "one's own", rules: []string{sshEnclaveSponsorRule}},
 		{name: "root alone", rules: []string{testSshEnclaveGrant(member, "autogroup:self", `"root"`, "")}, agent: errAclEnclaveNoRule},
-		{name: "another enclave", tags: []string{other}, rules: []string{testSshEnclaveGrant(member, other, both, "")}, agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
+		{name: "another enclave", rules: []string{testSshEnclaveGrant(member, other, both, "")}, agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
 		{name: "every tagged sidecar", rules: []string{testSshEnclaveGrant(member, "autogroup:tagged", both, "")}, agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
 		{name: "other people", rules: []string{testSshEnclaveGrant("autogroup:owner", "autogroup:self", both, "")}, agent: errAclEnclaveNoRule, root: errAclEnclaveNoRule},
 		{name: "a dial", tags: []string{"tag:enclave"}, rules: []string{`{"src": ["autogroup:member"], "dst": ["tag:enclave", "autogroup:self"], "allow": ["dial"]}`},
@@ -343,7 +344,7 @@ func TestAclSavePreviewNamesAnEnclaveRuleWithACheck(t *testing.T) {
 	const member, check = "autogroup:member", `, "check": "12h"`
 	own, agents := "tag:enclave-"+hex.EncodeToString(host.id.Bytes()), "sidecar:"+host.device.String()
 	desk := "sidecar:" + hex.EncodeToString(caller.net.sponsorDevice.sidecarId.Bytes())
-	source := testSshEnclaveGrants([]string{"tag:enclave", own, "tag:build"}, sshEnclaveSponsorRule,
+	source := testSshEnclaveGrants([]string{"tag:enclave", "tag:build"}, sshEnclaveSponsorRule,
 		testSshEnclaveGrant(member, "autogroup:self", `"agent"`, check), testSshEnclaveGrant(member, own, `"agent", "root"`, check),
 		testSshEnclaveGrant(member, agents, `"root"`, check), testSshEnclaveGrant(member, "tag:build", `"agent"`, check),
 		testSshEnclaveGrant(member, desk, `"agent"`, check), testSshEnclaveGrant(member, "tag:enclave", `"agent"`, ""))

@@ -155,8 +155,26 @@ func TestCloudWorldDaemonWizardLifetime(t *testing.T) {
 		t.Fatalf("the daemon lost its wizard between calls: %v", err)
 	}
 	world.DropWizard()
-	if next, err := world.daemonWizard(); err != nil || next == nil || next == daemon {
+	next, err := world.daemonWizard()
+	if err != nil || next == nil || next == daemon {
 		t.Fatalf("the restarted daemon needs a fresh wizard: %v", err)
+	}
+
+	// what a test gives the daemon's wizard, the one that stands has and each restarted one too
+	prepared := []*sidecar.CloudWizard{}
+	if err := world.ChangeEachWizard(func(wizard *sidecar.CloudWizard) error {
+		prepared = append(prepared, wizard)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.DropWizard()
+	last, err := world.daemonWizard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(prepared, []*sidecar.CloudWizard{next, last}) {
+		t.Fatalf("%d wizards were prepared, want the standing one and the restarted one", len(prepared))
 	}
 }
 

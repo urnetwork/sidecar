@@ -113,8 +113,11 @@ func (self *Sidecar) nameFileSession(host string, agentId Id) {
 
 // Leads a file of an attached agent's to the agent's host. A repo's file is the same from every host, and stays here.
 func (self *Sidecar) fileHostArgs(args FileOpenArgs) FileOpenArgs {
+	if args.Host == "" {
+		args.Path = self.fileAddress(context.Background(), args.Path)
+	}
 	id, err := ParseId(args.AgentId)
-	if err != nil || args.Host != "" || args.Node != "" || strings.HasPrefix(args.Path, "ur://") {
+	if err != nil || args.Host != "" || args.Node != "" || strings.HasPrefix(args.Path, gitRemoteScheme) {
 		return args
 	}
 	registry := self.editors()
@@ -310,7 +313,7 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 	if len(result.Cards) > limit {
 		return nil, ErrHarnessRpcMalformed
 	}
-	result.Deleted, result.DeletedCount, result.Away = nil, 0, ""
+	result.Deleted, result.DeletedCount, result.Away = nil, 0, nil
 	if args.Typing && self.settings.CardCount < len(result.Cards) {
 		result.More += len(result.Cards) - self.settings.CardCount
 		result.Cards = result.Cards[:self.settings.CardCount]

@@ -307,10 +307,14 @@ func TestHarnessCoverageCountsPrivateInputsOfAnIdleRun(t *testing.T) {
 	if _, err := list.Drop(view.Asks[0].Id); err != nil {
 		t.Fatal(err)
 	}
-	// the answer is one of the run's queued writes
-	if err := world.recorder.wait(t.Context(), agent.Run().Id()); err != nil {
-		t.Fatal(err)
+	// the coverage takes its place in the run's queue to the record, which holds up no answer of the person
+	recorded := func() {
+		t.Helper()
+		if err := world.recorder.wait(t.Context(), agent.Run().Id()); err != nil {
+			t.Fatal(err)
+		}
 	}
+	recorded()
 	want := &protocol.PrivateCounts{InputsAsked: 4, InputsAnswered: 2, InputsDeclined: 2,
 		Values: []*protocol.PrivateValueCount{{Kind: "github-pat", Found: 1, Asked: 1, Kept: 1}}}
 	counts(want)
@@ -327,6 +331,7 @@ func TestHarnessCoverageCountsPrivateInputsOfAnIdleRun(t *testing.T) {
 	if _, err := list.Redact([]byte(pat)); err != nil {
 		t.Fatal(err)
 	}
+	recorded()
 	if later, _ := world.record.ofKind(RecordKindCoverage); len(later) != len(coverages) {
 		t.Fatalf("a closed harness wrote %d coverage entries", len(later)-len(coverages))
 	}

@@ -20,18 +20,28 @@ import (
 	"time"
 )
 
-// What a *SidecarApiError of route, status, code and refusal says, which is all it may say: a refusal's part is the
-// limit's sentence (DESIGN 20.7).
-func sidecarApiErrorText(route string, status int, code string, refusal *QuotaRefusal) string {
-	if refusal != nil {
-		// a limit's refusal is the sentence that ur prints of it, at the clock of the answer
-		return QuotaRefusalTextOf(refusal, testApiClock()).English(time.Local)
+// Whether apiErr says all it may say and no more: its route, status and code, or for a limit's refusal the sentences of
+// the one mapping alone (quota_refusal_text.go, owner decision 1496). Those name the minute a wait ends, by the clock of
+// the answer; where no answer's read dated the error, the words are held to the ones of just before it was asked and of just
+// after.
+func sidecarApiErrorSays(apiErr *SidecarApiError) (string, bool) {
+	textAt := func(now time.Time) string {
+		if apiErr.QuotaRefusal != nil {
+			return QuotaRefusalTextOf(apiErr.QuotaRefusal, now).English(time.Local)
+		}
+		text := fmt.Sprintf("sidecar api %s refused: %d", apiErr.Route, apiErr.Status)
+		if apiErr.Code != "" {
+			text += " " + apiErr.Code
+		}
+		return text
 	}
-	text := fmt.Sprintf("sidecar api %s refused: %d", route, status)
-	if code != "" {
-		text += " " + code
+	if !apiErr.ToldAt.IsZero() {
+		text := apiErr.Error()
+		return text, text == textAt(apiErr.ToldAt)
 	}
-	return text
+	before := textAt(time.Now())
+	text := apiErr.Error()
+	return text, text == before || text == textAt(time.Now())
 }
 
 func FuzzSidecarApiError(f *testing.F) {
@@ -72,8 +82,8 @@ func FuzzSidecarApiError(f *testing.F) {
 		if apiErr.Code != "" && !isSidecarApiCode(apiErr.Code) {
 			t.Fatalf("code %q", apiErr.Code)
 		}
-		if text := apiErr.Error(); text != sidecarApiErrorText(route, status, apiErr.Code, apiErr.QuotaRefusal) {
-			t.Fatalf("the error says more than its route, status, code and limit: %q", text)
+		if text, ok := sidecarApiErrorSays(apiErr); !ok {
+			t.Fatalf("the error says more than its route, status and code, or its limit: %q", text)
 		}
 		if refusal := apiErr.QuotaRefusal; refusal != nil && refusal.LimitKey != "" && !LimitKeyKnown(refusal.LimitKey) && !isSidecarApiCode(refusal.LimitKey) {
 			// a key that is no code is the server's text, and the sentence is the same for any
@@ -81,6 +91,10 @@ func FuzzSidecarApiError(f *testing.F) {
 			other.LimitKey = "another key"
 			if sentence := LimitSentence(refusal); sentence != LimitSentence(&other) {
 				t.Fatalf("the limit's sentence shows the key %q: %q", refusal.LimitKey, sentence)
+			}
+			now := time.Now()
+			if text := QuotaRefusalTextOf(refusal, now).English(time.Local); text != QuotaRefusalTextOf(&other, now).English(time.Local) {
+				t.Fatalf("the refusal's words show the key %q: %q", refusal.LimitKey, text)
 			}
 		}
 		if !json.Valid(body) {
@@ -172,8 +186,9 @@ func FuzzSidecarApiReplies(f *testing.F) {
 				if apiErr.Route != route || apiErr.Status != wantStatus || apiErr.Code != "" && !isSidecarApiCode(apiErr.Code) {
 					t.Fatalf("%s: %+v", route, apiErr)
 				}
-				if err.Error() != sidecarApiErrorText(route, wantStatus, apiErr.Code, apiErr.QuotaRefusal) {
-					t.Fatalf("%s: the error says more than its route, status, code and limit: %q", route, err)
+				// what err was wrapped in would be text of its own
+				if text, ok := sidecarApiErrorSays(apiErr); !ok || err != error(apiErr) {
+					t.Fatalf("%s: the error says more than its route, status and code, or its limit: %q, %q", route, text, err)
 				}
 				return false
 			}

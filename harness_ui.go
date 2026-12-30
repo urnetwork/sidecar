@@ -494,7 +494,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	} else if 0 < asked.TimeoutMs {
 		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
 	}
-	if asked.unwatched && asked.Method != HarnessUiDisclosure {
+	if asked.unwatched && asked.Method != HarnessUiDisclosure && !request.waitDeadline.IsZero() {
 		// as long as its asker says; a disclosure waits its day, watched or not
 		wait.Deadline = request.waitDeadline
 	}

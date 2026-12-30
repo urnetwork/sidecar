@@ -18,7 +18,7 @@ import (
 // repo's generation, its record is what --status reads, and no job starts once the network's clients closed.
 func TestDaemonRunsRekeyJobs(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
-	engines := enginenet.NewEngines(t, world.net, nil)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	network := world.networks[0]
 	networkId := network.NetworkId()
 	engines.OpenNetwork(networkId)

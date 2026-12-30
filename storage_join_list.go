@@ -37,6 +37,7 @@ func newStorageJoinListing() *storageJoinListing {
 
 // A discovery read always supplies the holder's key. Only a legacy restart, which
 // has a saved join instead of a live registration, can read without a listed key.
+// The listing's entries are the live registrations of the network's storage alone (offer).
 func (self storageJoinListHolder) listener() (*SocketListenerInfo, error) {
 	if self.key == nil || self.key.Size() != bridge.SigningPublicKeyByteCount {
 		return nil, storageJoinRefused("the listing names no holder key")

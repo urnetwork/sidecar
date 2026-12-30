@@ -271,6 +271,7 @@ func TestWebSearchTaintsAnotherNetworksRun(t *testing.T) {
 func TestHarnessUrTerminalTaintsAnotherNetworksRun(t *testing.T) {
 	network := newHarnessTestNetwork()
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	network.names = map[Id]string{repoId: "notes"}
 	network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
 		return map[Id]EvsRepoRemote{repoId: {Url: "ur://acme/notes"}}
 	}

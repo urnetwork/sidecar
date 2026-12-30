@@ -16,7 +16,10 @@
 //	global    -C <dir> before the command, the worktree the command runs in, relative to where it runs and never
 //	          leaving it; --no-pager and -P, which change nothing since nothing pages; every other global option is
 //	          refused, -c and --config among them, so no command sets config (§13.7)
-//	no-ops    --no-color on diff, log, show and grep, which change nothing since nothing is colored
+//	no-ops    --no-color on diff, log, show and grep, which change nothing since nothing is colored, and how much clone and
+//	          fetch say (--quiet, --progress)
+//	passed    the flags of clone and fetch that only have less of the history come (--depth, --single-branch). It comes whole
+//	          here, so the command goes on without them, and its answer says so (GitParsedArgs.Note)
 //
 // Package functions, safe for concurrent use.
 
@@ -53,6 +56,8 @@ type gitArgsCommand struct {
 	flags []gitArgsFlag
 	// Flags that change nothing here, dropped from the argv.
 	noOps []string
+	// Flags dropped as well, which the answer says the command went on without.
+	passed []gitArgsFlag
 	// Prefixes a flag's whole value rides on (log's --pretty=format:).
 	prefixes []string
 	// Takes -<count>, log's.
@@ -61,6 +66,14 @@ type gitArgsCommand struct {
 	reads bool
 	// The first argument's names that make it read alone (stash list, branch with no name, tag with no name).
 	readForms []string
+}
+
+// How much clone and fetch say of what they do, which is the same here whatever is asked.
+var gitArgsSaid = []string{"-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress"}
+
+// How much of the history clone and fetch bring.
+var gitArgsHistory = []gitArgsFlag{
+	{names: []string{"--depth", "--shallow-since", "--filter"}, value: true}, {names: []string{"--single-branch", "--no-tags"}},
 }
 
 // What does the job of some of §13.5's unsupported commands, which their answers add.
@@ -72,10 +85,11 @@ var gitArgsHints = map[string]string{
 
 // The whitelist: see the file header.
 var gitArgsCommands = map[string]*gitArgsCommand{
-	"init": {usage: []string{"init [ur://<net>/id:<repo> | ur://<net>]"}},
+	"init": {usage: []string{"init [ur://<net>/id:<repo> | ur://<net>]"}, noOps: []string{"-q", "--quiet"}},
 	"clone": {
 		usage: []string{"clone ur://<net>/id:<repo> [<dir>] [--branch <branch>] [--sparse <prefix>]"},
 		flags: []gitArgsFlag{{names: []string{"--branch", "-b"}, value: true}, {names: []string{"--sparse"}, value: true}},
+		noOps: gitArgsSaid, passed: gitArgsHistory,
 	},
 	"status": {
 		usage: []string{"status [-s | --short] [-b | --branch] [--porcelain[=v1]] [--long]"},
@@ -138,7 +152,7 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 		flags: []gitArgsFlag{{names: []string{"--soft"}}, {names: []string{"--mixed"}}, {names: []string{"--hard"}}},
 	},
 	"merge": {usage: []string{"merge [<commit>]", "merge --abort"}, flags: []gitArgsFlag{{names: []string{"--abort"}}}},
-	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}},
+	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}, noOps: gitArgsSaid, passed: gitArgsHistory},
 	"pull":  {usage: []string{"pull [origin] [<branch>]"}},
 	"push": {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]", "push [--force] [--delete] [origin] <branch or tag>... (outside hosts)"},
 		flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}, {names: []string{"-f", "--force"}}, {names: []string{"-d", "--delete"}}}},
@@ -237,8 +251,18 @@ type GitParsedArgs struct {
 	Args []string
 	// Whether the command writes nothing.
 	Reads bool
+	// The flags that the command goes on without (gitArgsCommand.passed), each once.
+	Passed []string
 	// The argv is ur jj's, which GitRun reads itself.
 	jj bool
+}
+
+// The line of the answer on what the command went on without, "" for nothing.
+func (self *GitParsedArgs) Note() string {
+	if len(self.Passed) == 0 {
+		return ""
+	}
+	return "git " + self.Command + ": went on without " + harnessReadbackNames(self.Passed) + ": the whole history comes\n"
 }
 
 // Reads argv as the front end a call takes: git's, or ur jj's (jj_args.go).
@@ -299,14 +323,15 @@ func gitParseArgs(argv []string) (*GitParsedArgs, error) {
 	refuse := func(flag string) error {
 		return &GitUnsupportedError{Command: parsed.Command, Flag: flag, Supported: command.usage}
 	}
-	find := func(name string) *gitArgsFlag {
-		for at := range command.flags {
-			if slices.Contains(command.flags[at].names, name) {
-				return &command.flags[at]
+	among := func(flags []gitArgsFlag, name string) *gitArgsFlag {
+		for at := range flags {
+			if slices.Contains(flags[at].names, name) {
+				return &flags[at]
 			}
 		}
 		return nil
 	}
+	find := func(name string) *gitArgsFlag { return among(command.flags, name) }
 	parsed.Args = []string{parsed.Command}
 	rest := argv[at+1:]
 	paths := false
@@ -331,6 +356,19 @@ func gitParseArgs(argv []string) (*GitParsedArgs, error) {
 			continue
 		case command.count && strings.Trim(arg[1:], "0123456789") == "" && 1 < len(arg):
 			parsed.Args = append(parsed.Args, arg)
+			continue
+		}
+		if name, _, valued := strings.Cut(arg, "="); among(command.passed, name) != nil && find(arg) == nil {
+			flag := among(command.passed, name)
+			switch {
+			case valued && !flag.value, flag.value && !valued && len(rest) <= index+1:
+				return nil, refuse(name)
+			case flag.value && !valued:
+				index += 1
+			}
+			if !slices.Contains(parsed.Passed, name) {
+				parsed.Passed = append(parsed.Passed, name)
+			}
 			continue
 		}
 		if slices.ContainsFunc(command.prefixes, func(prefix string) bool { return strings.HasPrefix(arg, prefix) }) {
@@ -540,7 +578,10 @@ func gitToolArgv(args []byte) ([]string, error) {
 	}{}
 	decoder := json.NewDecoder(strings.NewReader(string(args)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(in); err != nil || in.Args == nil {
+	if err := decoder.Decode(in); err != nil {
+		return nil, harnessArgumentsRefused(errGitToolArgs, err, in)
+	}
+	if in.Args == nil {
 		return nil, errGitToolArgs
 	}
 	return in.Args, nil

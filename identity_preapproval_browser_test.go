@@ -14,25 +14,25 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The bridge tests' authority with the log's state, as a device's own follower has it: what ends a statement is planned there.
-type testPreApprovalAuthority struct {
-	*testBridgeFileAuthority
-}
-
-func (self *testPreApprovalAuthority) configVerifiedState() *ConfigState {
-	return self.net.log.State()
-}
-
 // The person's key signs what lets the devices in, once and before the server is asked for anything, and the statement says
 // what they chose, whatever the page answers. A no asks nobody and signs nothing. Where no key comes of it, the statement is
 // taken back and the server's key is ended.
 func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
 	key := newTestPresenceKey(t, "a browser's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	authority := &testPreApprovalAuthority{testBridgeFileAuthority: &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}}
-	authority.liveKeys = append(authority.liveKeys, key.row())
-	authority.covered[bridge.SignedType_SIGNED_DELEGATION] = true
-	t.Cleanup(world.sidecar.InstallAuthority(authority))
+	// the browser signs by the log that it follows, where its person's key stands for it
+	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_KEY_REGISTER)
+	register, err := world.sidecar.Sign(purpose, bridge.SignedType_SIGNED_KEY_REGISTER,
+		world.net.presenceRegisterBodyAsked(testGoodPresenceAssertion(), world.net.ownerMemberId, key, key, world.net.timeMs+testConfigHourMs, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict := world.net.pushSigned(register); !verdict.Accepted() {
+		t.Fatalf("the browser's key: %v", verdict.Refusal)
+	}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.clock}
+	client.configLog.Store(world.net.log)
+	t.Cleanup(world.sidecar.setAuthority(&ConfigAuthority{client: client}))
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.sidecar)
 	check := (*world.sidecar.savePresence.Load())(t.Context(), &HarnessSaveStep{Save: HarnessSaveTeamAuthKey})
@@ -72,6 +72,12 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	}
 	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveTeamAuthKey}) {
 		t.Errorf("asked for %v", saver.asked)
+	}
+	// the sheet is the key origin's own, where nothing else says which network the devices join
+	said := saver.facts[len(saver.facts)-1]
+	if network := slices.IndexFunc(said, func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactNetwork }); network < 0 ||
+		!slices.ContainsFunc(said[network].Values, func(value *ApprovalNoteValue) bool { return value.Text == world.net.networkId.String() }) {
+		t.Errorf("the question doesn't name the network: %v", testFactTexts(said))
 	}
 	authKey, err := ParseAuthKey(made.AuthKey, nil)
 	if err != nil || authKey.Bearer() != bearer || made.AuthKeyId != (Id{4}) || len(ended) != 0 {

@@ -62,9 +62,7 @@ func newTestCloudEraseWorld(t *testing.T) (*testCloudClaimWorld, *testCloudErasi
 	adapter := &testCloudErasingAdapter{testCloudClaimAdapter: world.cloud}
 	world.rebuild(t, adapter)
 	stackId, enclaveId := testConfigId("the phone's stack"), testConfigId("the phone's enclave")
-	world.write(t, stackId, world.store.phone, func(record *CloudStackRecord) {
-		testCloudIndexerEnclave(record, enclaveId)
-	})
+	world.write(t, stackId, world.store.phone, func(record *CloudStackRecord) { testCloudIndexerEnclave(record, enclaveId) })
 	world.network.indexers = map[Id]bool{enclaveId: true}
 	return world, adapter, stackId, enclaveId
 }
@@ -111,9 +109,7 @@ func TestCloudClaimedDeleteEndsTheIndexersDesignation(t *testing.T) {
 		world, _, _, _ := newTestCloudEraseWorld(t)
 		enclaveId := testConfigId("the laptop's enclave")
 		world.network.indexers = map[Id]bool{enclaveId: true}
-		world.write(t, world.stackId, world.store.laptop, func(record *CloudStackRecord) {
-			testCloudIndexerEnclave(record, enclaveId)
-		})
+		world.write(t, world.stackId, world.store.laptop, func(record *CloudStackRecord) { testCloudIndexerEnclave(record, enclaveId) })
 		var err error
 		if way == "deleted" {
 			facts := world.shown(t)

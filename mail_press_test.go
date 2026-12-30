@@ -39,52 +39,49 @@ func TestMailPressAfterTheirOwnNoAsksAnew(t *testing.T) {
 			return client.DeleteAlias(ctx, "letters", MailConfigActionArgs{})
 		}},
 	} {
-		t.Log(act.name)
-		{
-			host := newTestMailCompletionHost(t)
-			client, world := host.mail.client, host.world
-			approve := func(request *StoredApprovalRequest) {
-				if _, err := world.inbox.Receive(t.Context(), world.approve(request)); err != nil {
-					t.Fatal(err)
-				}
+		host := newTestMailCompletionHost(t)
+		client, world := host.mail.client, host.world
+		approve := func(request *StoredApprovalRequest) {
+			if _, err := world.inbox.Receive(t.Context(), world.approve(request)); err != nil {
+				t.Fatal(act.name+":", err)
 			}
-			if act.before != nil {
-				approve(world.pendingRequest(act.before(t.Context(), client)))
-				if err := act.before(t.Context(), client); err != nil {
-					t.Fatal(err)
-				}
+		}
+		if act.before != nil {
+			approve(world.pendingRequest(act.before(t.Context(), client)))
+			if err := act.before(t.Context(), client); err != nil {
+				t.Fatal(act.name+":", err)
 			}
-			press := func(waited ...Id) error {
-				return act.press(WithPersonWaits(WithPersonStart(t.Context(), act.kind), waited...), client)
-			}
-			denied := world.pendingRequest(press())
-			denial := world.decision(denied, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
-			if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
-				t.Fatal(err)
-			}
-			world.clock.advance(time.Second)
-			if err := press(denied.ApprovalId()); !errors.Is(err, ErrApprovalDenied) {
-				t.Fatalf("the press that waited on the no answers %v", err)
-			}
-			// not the person's own press
-			if err := act.press(t.Context(), client); !errors.Is(err, ErrApprovalDenied) {
-				t.Fatalf("a call that nobody pressed answers %v", err)
-			}
-			next := world.pendingRequest(press())
-			if next.ApprovalId() == denied.ApprovalId() {
-				t.Fatal("the next press waits on the request that was denied")
-			}
-			// it waits as every other does, and does nothing before its own yes
-			if again := world.pendingRequest(press(next.ApprovalId())); again.ApprovalId() != next.ApprovalId() || len(world.state(next.ApprovalId()).Reserves) != 0 {
-				t.Fatal("the next press did not wait")
-			}
-			approve(next)
-			if err := press(next.ApprovalId()); err != nil {
-				t.Fatalf("after its yes: %v", err)
-			}
-			if len(world.state(next.ApprovalId()).Reserves) != 1 || len(world.state(denied.ApprovalId()).Reserves) != 0 {
-				t.Fatal("a use of the wrong request")
-			}
+		}
+		press := func(waited ...Id) error {
+			return act.press(WithPersonWaits(WithPersonStart(t.Context(), act.kind), waited...), client)
+		}
+		denied := world.pendingRequest(press())
+		denial := world.decision(denied, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
+		if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
+			t.Fatal(act.name+":", err)
+		}
+		world.clock.advance(time.Second)
+		if err := press(denied.ApprovalId()); !errors.Is(err, ErrApprovalDenied) {
+			t.Fatalf("%s: the press that waited on the no answers %v", act.name, err)
+		}
+		// not the person's own press
+		if err := act.press(t.Context(), client); !errors.Is(err, ErrApprovalDenied) {
+			t.Fatalf("%s: a call that nobody pressed answers %v", act.name, err)
+		}
+		next := world.pendingRequest(press())
+		if next.ApprovalId() == denied.ApprovalId() {
+			t.Fatal(act.name + ": the next press waits on the request that was denied")
+		}
+		// it waits as every other does, and does nothing before its own yes
+		if again := world.pendingRequest(press(next.ApprovalId())); again.ApprovalId() != next.ApprovalId() || len(world.state(next.ApprovalId()).Reserves) != 0 {
+			t.Fatal(act.name + ": the next press did not wait")
+		}
+		approve(next)
+		if err := press(next.ApprovalId()); err != nil {
+			t.Fatalf("%s: after its yes: %v", act.name, err)
+		}
+		if len(world.state(next.ApprovalId()).Reserves) != 1 || len(world.state(denied.ApprovalId()).Reserves) != 0 {
+			t.Fatal(act.name + ": a use of the wrong request")
 		}
 	}
 }

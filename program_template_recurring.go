@@ -79,9 +79,11 @@ func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *Pro
 // Confirm the running claim, activation, deadline, current scope and
 // member version immediately before crossing a workspace boundary.
 func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *ProgramScheduledStart) error {
-	// one answer, from one read of the vault
-	ctx, end := withinRecordSyncOnce(ctx)
-	defer end()
+	return programProved(ctx, func(ctx context.Context) error { return self.currentTemplateOnce(ctx, start) })
+}
+
+// One such proof.
+func (self *ProgramScheduler) currentTemplateOnce(ctx context.Context, start *ProgramScheduledStart) error {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return err
@@ -218,7 +220,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel, template.Selection.Library)
+	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel, template.Selection.Library, template.Selection.Practice)
 	if err != nil {
 		return nil, err
 	}

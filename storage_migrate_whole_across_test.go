@@ -126,9 +126,86 @@ func TestTheStoresNextHolderListensAsItsLogArrives(t *testing.T) {
 	}
 }
 
+// A store whose log went to our servers goes on listening for the network's other devices, which read there what has yet to
+// move: also once it has read on in the log there, whose entries it keeps as a copy that is marked as an arriving log is. It
+// is hidden while its log comes home to it.
+func TestAStoreWhoseLogWentToOurServersStillListens(t *testing.T) {
+	ctx := t.Context()
+	net := newStorageJoinTestNet(t, "network that moves up", "designating device")
+	signer := newTestSocketSigner("listener")
+	holder := testConfigDevice{sidecarId: signer.sidecarId, memberId: net.ownerMemberId, key: signer.privateKey}
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(holder, false))
+
+	device := newStorageJoinTestDevice(t, net.networkId, holder)
+	sidecar := device.sidecar
+	socket := newTestListenFixtureIn(t, net.networkId)
+	sidecar.setIdentity(nil, socket.generation.identity)
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component, socket.component}}
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holder.sidecarId, "", true })
+	component.Opened(&SidecarStoreEnv{NetworkId: net.networkId})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the network service did not open")
+	}
+	gate := &storageAuthTestStates{}
+	gate.install(t, net.log.State())
+	var source AclContractStateSource = gate
+	service.states.source.Store(&source)
+	sequencer := service.ConfigSequencer()
+	readLog := func() *ConfigAdoptedRun {
+		t.Helper()
+		run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.descended = true
+		return run
+	}
+	if err := service.TakeRunBack(ctx, readLog(), Id{}); err != nil {
+		t.Fatal(err)
+	}
+	join := sidecar.storageJoin()
+	listens := func(when string, want bool) {
+		t.Helper()
+		settings, deviceSettings := sidecar.storageJoinSettings()
+		join.passLock.Lock()
+		defer join.passLock.Unlock()
+		if err := sidecar.storageJoinListen(ctx, settings, deviceSettings.JoinReadTimeout); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if have := join.networkListener != nil; have != want {
+			t.Fatalf("%s the store listens: %t", when, have)
+		}
+	}
+	listens("before its move", true)
+
+	if err := service.StopLogForHosted(ctx, holder.sidecarId, NewId(), net.log.State().Pin()); err != nil {
+		t.Fatal(err)
+	}
+	listens("as its log went", true)
+	net.admitDevice(net.owner, net.device("a device let in since", net.ownerMemberId), 0)
+	gate.install(t, net.log.State())
+	if err := sequencer.writeRun(ctx, net.networkId, readLog(), configAdoptArriving, nil); err != nil {
+		t.Fatal(err)
+	}
+	if arriving, err := sequencer.Arriving(ctx, net.networkId); err != nil || !arriving {
+		t.Fatalf("the copy of the log there is marked as arriving: %t, %v", arriving, err)
+	}
+	listens("with an entry of the log there", true)
+
+	home := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder.sidecarId, GenesisSha256: storageJoinTestGenesis(net)})
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreHome = &home }); err != nil {
+		t.Fatal(err)
+	}
+	listens("while its log comes home", false)
+}
+
 // The device the log names begins the store's whole move to itself, once, on the Owner's word in the log alone; the
 // holder, a device not named and one with no store open to it propose nothing, and a log that names the old holder again
-// takes the move back.
+// takes the move back with what it had fetched, unless a person began it on this device.
 func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 	across := newStorageAcrossTestNet(t)
 	held := across.store(across.holder)
@@ -167,19 +244,73 @@ func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 		}
 		return migration
 	}
+	// the Owner's word in the log is the yes, so the move is begun as it is recorded (3552ca3a7a)
 	first := propose()
-	if first == nil || !first.Whole || first.State != SidecarMigrationRunning || first.Reason != SidecarMigrationStoreMoved {
+	if first == nil || !first.Whole || first.State != SidecarMigrationRunning || first.Reason != SidecarMigrationStoreMoved ||
+		first.Home == nil || !first.Home.Named || !first.HomeCancels() {
 		t.Fatalf("the move recorded: %+v", first)
 	}
 	if again := propose(); again == nil || again.MigrationId != first.MigrationId {
 		t.Fatalf("recorded twice: %+v", again)
 	}
+	// a start that hasn't read the store in use yet gives up nothing that is under way
+	if _, err := device.sidecar.proposeStoreTake(t.Context(), engine, device.sidecar.currentIdentity(), StorageStoreRef{}, false, across.net.log.State()); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := engine.List(); err != nil || len(left) != 1 || left[0].MigrationId != first.MigrationId {
+		t.Fatalf("a device that can't judge the log now is left with %+v, %v", left, err)
+	}
+	mirrors, err := device.sidecar.LocalStore().Directory(evsComponentName, evsComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetched, err := evsMigrationMirrorStore(mirrors, first.Repos[0].RepoId, first.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := fetched.store.Create("fetched")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("a part")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writer.Commit(), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
 	across.designate(across.holder, across.next)
+	// while its run holds the record, the run ends it
+	release, err := engine.claimRun(first.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migration := propose(); migration != nil {
+		t.Fatalf("a move the log no longer names: %+v", migration)
+	}
+	release()
 	if migration := propose(); migration != nil {
 		t.Fatalf("a move the log no longer names: %+v", migration)
 	}
 	if left, err := engine.List(); err != nil || len(left) != 0 {
 		t.Fatalf("the proposal was not taken back: %+v, %v", left, err)
+	}
+	if left, err := fetched.store.List(""); err != nil || len(left) != 0 {
+		t.Fatalf("what it had fetched stays: %+v, %v", left, err)
+	}
+
+	// a move that the person began on this device ends with its reason, and they put it away
+	across.designate(across.next, across.holder)
+	own := propose()
+	if own == nil {
+		t.Fatal("the device named again records no move")
+	}
+	if _, err := engine.updateRecord(own.MigrationId, func(migration *SidecarMigration) { migration.Home.ByLog = false }); err != nil {
+		t.Fatal(err)
+	}
+	across.designate(across.holder, across.next)
+	propose()
+	if left, err := engine.List(); err != nil || len(left) != 1 || left[0].MigrationId != own.MigrationId {
+		t.Fatalf("a person's own move went: %+v, %v", left, err)
 	}
 }
 
@@ -376,8 +507,19 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved != nil {
 		t.Fatalf("a refused release stopped the log: %+v, %v", moved, err)
 	}
+	// the old holder's own clients follow the store at the join's next pass, which is minutes away unless the release wakes it
+	join := device.sidecar.storageJoin()
+	select {
+	case <-join.wake:
+	default:
+	}
 	if status, code := release(peer(across.next)); status != http.StatusOK {
 		t.Fatalf("the device the log names: %d %s", status, code)
+	}
+	select {
+	case <-join.wake:
+	default:
+		t.Fatal("the release did not wake the old holder's join, and its own clients stay in the store that it gave")
 	}
 	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.HolderId != across.next.sidecarId {
 		t.Fatalf("the stop: %+v, %v", moved, err)
@@ -537,8 +679,8 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 	designate(next, world.holder)
 	device.pass()
 	moves := offered()
-	if len(moves) != 1 || moves[0].State == SidecarMigrationPending || moves[0].State == SidecarMigrationDone || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
-		t.Fatalf("the device the log names has begun %d moves: %+v", len(moves), moves)
+	if len(moves) != 1 || moves[0].State != SidecarMigrationRunning || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
+		t.Fatalf("the device the log names offers %+v", moves)
 	}
 	if status := device.sidecar.StorageStatus(); status.HolderThis || status.HolderId == nil || *status.HolderId != world.holder.sidecarId {
 		t.Fatalf("a store named to this device and not moved yet reads as held by %v, this device %t", status.HolderId, status.HolderThis)

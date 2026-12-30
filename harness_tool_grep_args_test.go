@@ -141,3 +141,35 @@ func TestHarnessGrepCommandArgvEncodedLimit(t *testing.T) {
 		}
 	}
 }
+
+// grep's two ways at once, by the declaration that takes words and by Pi's own. Where both say the same search it goes on;
+// where they differ nothing is searched, and both are named.
+func TestHarnessGrepReadsBothWaysAtOnce(t *testing.T) {
+	const differ = `"args" and "pattern" say two searches.`
+	testToolReadings(t, NewToolArguments("grep", []byte(harnessGnuGrepSchema), true), []testToolReading{
+		{args: `{"args":["-i","\"Aunt Pell\""],"path":"/evs/family/","pattern":"Aunt Pell"}`,
+			want: `{"args":["-r","-i","Aunt Pell","/evs/family/"]}`, note: `"pattern" and "path" as words of "args"`},
+		{args: `{"args":["-rn","plum","notes"],"pattern":"plum","path":"notes/"}`, want: `{"args":["-rn","plum","notes"]}`, note: `"pattern" and "path"`},
+		{args: `{"args":["-i"],"pattern":"plum|pear","path":"notes"}`, want: `{"args":["-r","-e","plum|pear","-E","-i","notes"]}`, note: `"pattern" and "path"`},
+		{args: `{"args":["-iF"],"pattern":"plum","literal":false,"glob":""}`, want: `{"args":["-r","-e","plum","-iF","."]}`, note: `"pattern" and "path"`},
+		{args: `{"args":["-F","absent","notes.txt"],"pattern":"a+b","path":"notes.txt"}`, refused: differ},
+		{args: `{"args":["-e","a","-e","b"],"pattern":"a"}`, refused: differ},
+		// one word beside a pattern is the path, where it can be one, and else another search
+		{args: `{"args":["-n","/evs/family"],"pattern":"plum"}`, want: `{"args":["-e","plum","-E","-n","/evs/family"]}`, note: `"pattern" and "path"`},
+		{args: `{"args":["-o","train [0-9]{1,2}:[0-9]{2}"],"pattern":"plum"}`, refused: differ},
+		{args: `{"args":["-F","a+b","notes.txt"],"pattern":"a+b","path":"other.txt"}`, refused: `"args" and "path" say two searches.`},
+		{args: `{"args":["a+b"],"pattern":"a+b","glob":"*.md"}`, refused: `"args" and "glob" both say how to search.`},
+		// a command line in one text is its words, and a text that may be a pattern is one
+		{args: `{"args":"-rn \"Aunt Pell\" /evs/family"}`, want: `{"args":["-rn","Aunt Pell","/evs/family"]}`, note: `"args" as the words of its line`},
+		{args: `{"args":"Aunt Pell"}`, want: `{"args":["Aunt Pell"]}`, note: `"args" as a list of one`},
+		{args: `{"args":"-n \"\\\\bPell\" /evs"}`, want: `{"args":["-n \"\\\\bPell\" /evs"]}`, note: `"args" as a list of one`},
+		// words alone stay as they are, a quote inside one too
+		{args: `{"args":["-F","\"Aunt Pell\"","notes.txt"]}`},
+		{args: `{"pattern":"\"Aunt Pell\"","path":"notes.txt"}`},
+	})
+	testToolReadings(t, NewToolArguments("grep", []byte(harnessGrepSchema), true), []testToolReading{
+		{args: `{"args":["-i","\"Aunt Pell\""],"path":"family","pattern":"Aunt Pell"}`, want: `{"pattern":"Aunt Pell","path":"family","ignoreCase":true}`, note: `"args" as "pattern"`},
+		{args: `{"args":["-l","plum"],"pattern":"plum"}`, refused: `"args" says more than "pattern" and "path" do`},
+		{args: `{"args":["-F","absent","notes.txt"],"pattern":"a+b"}`, refused: differ},
+	})
+}

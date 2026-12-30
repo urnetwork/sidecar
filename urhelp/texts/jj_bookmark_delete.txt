@@ -1,0 +1,13 @@
+ur jj bookmark delete: take bookmarks away here
+
+The changes stay, and so does the branch at origin.
+
+Examples:
+  ur jj bookmark delete porch-lights
+      one bookmark
+  ur jj bookmark delete porch-lights draft
+      two of them
+
+See also:
+  ur jj bookmark forget
+  ur jj undo

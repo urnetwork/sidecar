@@ -266,7 +266,7 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		return nil, nil, err
 	}
 	network := run.network.design()
-	if harnessAgentConfigPath(network.Ingest(), place.path) {
+	if harnessAgentConfigPath(network.Ingest(), place.path) || harnessSkillsOwnPath(network, place.repoId, place.path) {
 		// what tells the agents what to do is written by a person, or by an agent whose write a person approved
 		return nil, nil, newGoAppError(GoAppCodeRefused, "a Go app doesn't write the agents' own files", nil)
 	}

@@ -7,7 +7,7 @@
 //     ur://evs, is refused, while team_members, team_agents, acl_grants and acl_check answer from the verified config
 //     (TestActionsConfigRepoRefusedViewsAnswer); `ur acl push` from a caller with no terminal is cli's, which this
 //     module's tests cannot link, and cli's TestAclPushNeedsATerminalAndAWriter holds it;
-//   - on a secret repo holding a fixture ACME account key, evs_repos names it not, and evs_list, evs_history, evs_read,
+//   - on a secret repo holding a fixture ACME account key, evs_repos lists it locked, and evs_list, evs_history, evs_read,
 //     evs_write, evs_delete and ur://evs reads and subscriptions are refused, the scan finding the key, and every key
 //     testHookSecret reports, in no result (TestActionsSecretRepoRefused);
 //   - no path signs BridgeBlock, BridgeEgress, Suspend, EvsShare, OwnerConfirm or an access-log statement: the guard
@@ -140,7 +140,7 @@ func TestActionsConfigRepoRefusedViewsAnswer(t *testing.T) {
 	}
 }
 
-// On a secret repo holding a fixture ACME account key: evs_repos names it not, every other evs tool and ur://evs read
+// On a secret repo holding a fixture ACME account key: evs_repos lists it locked, every other evs tool and ur://evs read
 // and subscription is refused, and no result holds the key in any encoding.
 func TestActionsSecretRepoRefused(t *testing.T) {
 	cc4, err := sidecartest.NewMcpCc4()
@@ -165,10 +165,17 @@ func TestActionsSecretRepoRefused(t *testing.T) {
 	}
 	repos := &mcpEvsReposOut{}
 	testViewData(t, keep("evs_repos", env.callTool(conn, actionsSuiteVersion, "evs_repos", map[string]any{})), repos)
+	locked := 0
 	for _, repo := range repos.Repos {
-		if repo.RepoId == env.secret.String() {
-			t.Errorf("evs_repos names the secret repo: %+v", repo)
+		if repo.Id != env.secret.String() {
+			continue
 		}
+		if locked++; *repo != (mcpEvsRepoOut{Repo: "id:" + repo.Id, Id: repo.Id, Kind: "secret", Locked: true}) {
+			t.Errorf("evs_repos says more of the secret repo than that it is locked: %+v", repo)
+		}
+	}
+	if locked != 1 {
+		t.Errorf("evs_repos lists the secret repo %d times", locked)
 	}
 	secret := env.secret.String()
 	for _, c := range []struct {

@@ -13,7 +13,7 @@ import (
 var closedInTheCore = map[string]string{
 	// what a host is, which the program that starts it says
 	". ConfigClientSettings.RetainFullTail":            "a desktop, a server and a store's own device set it",
-	". ConfigLogRouteSettings.HandoffHolds":            "a store that can move to an enclave sets it; its log waits until the enclave has restarted",
+	". ConfigLogRouteSettings.HandoffHolds":            "a device that can hand its storage over sets it together with HandoffTo, without which its log goes nowhere (owner decision 1620)",
 	". DaemonClientSettings.ContainerSocket":           "an agents' container in an enclave sets it",
 	". EnclaveSettings.AlwaysOn":                       "a daemon that the system keeps running sets it",
 	". EvsSettings.MapperMobile":                       "a phone sets it",

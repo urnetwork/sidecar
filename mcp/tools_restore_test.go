@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -215,7 +216,7 @@ func TestDryRunThenApply(t *testing.T) {
 	env.work.hookedWrite("toolu_2", "new.txt", "created\n")
 	conn := env.conn("2025-06-18")
 	preview := env.data(env.call(conn, "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
-	if preview.Status != "preview" || len(preview.Diff) != 2 || len(preview.PreviewId) != 32 {
+	if preview.Status != "preview" || len(preview.Diff) != 2 || len(preview.PreviewId) != 36 {
 		t.Fatalf("dry run %+v", preview)
 	}
 	if diff := preview.Diff[0]; diff.Path != "committed.txt" || diff.From.Kind != "file" || diff.To.Mode != "100644" ||
@@ -237,7 +238,7 @@ func TestDryRunThenApply(t *testing.T) {
 	}
 	restores := env.writer.restores()
 	if len(restores) != 1 || restores[0].GetRestoredCount() != 2 || !bytes.Equal(restores[0].GetRestoredRunId(), env.runId.Bytes()) ||
-		hex.EncodeToString(restores[0].GetPreviewId()) != preview.PreviewId || len(restores[0].GetApprovalId()) != 0 {
+		sidecar.ToolIdTextOf(hex.EncodeToString(restores[0].GetPreviewId())) != preview.PreviewId || len(restores[0].GetApprovalId()) != 0 {
 		t.Errorf("restore entries %+v", restores)
 	}
 	sunk := env.sink.sunk()
@@ -285,7 +286,7 @@ func TestTaintedRestoreNeedsDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(stored.Action.GetRestoreRunId(), env.runId.Bytes()) || hex.EncodeToString(stored.Action.GetRestorePreviewId()) != preview.PreviewId ||
+	if !bytes.Equal(stored.Action.GetRestoreRunId(), env.runId.Bytes()) || sidecar.ToolIdTextOf(hex.EncodeToString(stored.Action.GetRestorePreviewId())) != preview.PreviewId ||
 		len(stored.Action.GetRestorePaths()) != 0 {
 		t.Errorf("the canonical action %+v", stored.Action)
 	}
@@ -416,39 +417,55 @@ func TestShellPathRefusedWithoutPathsAndDecision(t *testing.T) {
 	}
 }
 
-// A dry run right after a shell call, whose scan follows the hook's answer, waits for that scan: the shell's change is
-// the run's own, never one that nobody made.
+// The harness hears of a tool's end before the tool's scan, and the next call, another session's say, asks for the run's
+// restore at once: the preview waits for the scan. It names what an edit changed, and a shell's change is the run's own,
+// never one that nobody made.
 func TestDryRunWaitsForTheCaptureBeforeIt(t *testing.T) {
-	env := newTestRestoreToolEnv(t)
-	ctx := context.Background()
-	env.work.write("committed.txt", "by the shell\n")
-	shell := env.work.claudePayload("PostToolUse", "Bash", "toolu_1", map[string]any{"command": "echo"})
-	followers := &env.server.hooks.followers
-	key := restorePointKey{networkId: env.networkId, runId: env.runId}
-	followers.noteOpen(key)
-	awaited := make(chan struct{})
-	env.awaited = sync.OnceFunc(func() { close(awaited) })
-	scanned := make(chan error, 1)
-	if !followers.follow(key, int64(len(shell)), hookFollowLimit{count: 1, byteCount: int64(len(shell))}, func() {
-		// the scan comes only once the dry run was asked for
-		select {
-		case <-awaited:
-		case <-time.After(30 * time.Second):
-			t.Error("run_restore never waited for the run's captures")
-			scanned <- nil
-			return
+	for _, tool := range []struct {
+		name    string
+		restore int
+		reasons []string
+	}{
+		{name: "Write", restore: 1},
+		{name: "Bash", reasons: []string{RestoreReasonShell}},
+	} {
+		t.Log(tool.name)
+		env := newTestRestoreToolEnv(t)
+		waiting, answered := make(chan struct{}), make(chan struct{})
+		env.awaited = sync.OnceFunc(func() { close(waiting) })
+		input := map[string]any{"command": "echo"}
+		if tool.name == "Write" {
+			input = map[string]any{"file_path": filepath.Join(env.work.dir, "committed.txt"), "content": "edited\n"}
+			env.work.preToolUse(tool.name, "toolu_1", input)
 		}
-		_, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude", shell), shell)
-		scanned <- err
-	}) {
-		t.Fatal("the shell call's capture did not follow its answer")
-	}
-	preview := env.data(env.call(env.conn("2025-06-18"), "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
-	if err := <-scanned; err != nil {
-		t.Fatal(err)
-	}
-	if len(preview.Diff) != 0 || len(preview.Conflicts) != 1 || preview.Conflicts[0].Reason != RestoreReasonShell {
-		t.Fatalf("a dry run beside the shell call's scan: %+v", preview)
+		env.work.write("committed.txt", "edited\n")
+		payload := env.work.claudePayload("PostToolUse", tool.name, "toolu_1", input)
+		event := env.work.parse("claude", payload)
+		followers, key := &env.server.hooks.followers, restorePointKey{networkId: env.networkId, runId: env.runId}
+		followers.noteOpen(key)
+		var captureErr error
+		if !followers.follow(key, int64(len(payload)), env.server.hookFollowLimit(), func() {
+			// the scan is made once the call waits for it, or was answered without it
+			select {
+			case <-waiting:
+			case <-answered:
+			}
+			_, captureErr = env.work.points.NoteEvent(context.Background(), env.hookTestEnv.network, env.networkId, env.runId, event, payload)
+		}) {
+			t.Fatal("the capture does not follow the hook's answer")
+		}
+		preview := env.data(env.call(env.conn("2025-06-18"), "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
+		close(answered)
+		if err := followers.wait(t.Context(), key); err != nil || captureErr != nil {
+			t.Fatal(err, captureErr)
+		}
+		reasons := []string(nil)
+		for _, conflict := range preview.Conflicts {
+			reasons = append(reasons, conflict.Reason)
+		}
+		if len(preview.Diff) != tool.restore || !slices.Equal(reasons, tool.reasons) || tool.restore == 1 && preview.Diff[0].Path != "committed.txt" {
+			t.Fatalf("a dry run beside the scan of the run's last tool, %s: %+v", tool.name, preview)
+		}
 	}
 }
 
@@ -639,7 +656,15 @@ func TestARestoreGoesOnByTheSettingsLastVerified(t *testing.T) {
 	if string(env.work.read("committed.txt")) != "edited\n" {
 		t.Fatal("a refused apply moved something")
 	}
+	// a device that never verified any settings knows no rule: neither the preview nor the apply goes on
+	env.network.holdReadFloor(false)
 	env.network.setReadFloor("", harness, none, away)
+	wantMcpError(t, env.call(conn, version, map[string]any{"run_id": env.runId.String(), "dry_run": true}), McpCodeRefused, "cannot verify")
+	wantMcpError(t, apply(), McpCodeRefused, "cannot verify")
+	if string(env.work.read("committed.txt")) != "edited\n" || len(env.writer.restores()) != 0 {
+		t.Fatal("an apply that no verified settings allow moved something or recorded an apply")
+	}
+	env.network.holdReadFloor(true)
 	if applied := env.data(apply()); !slices.Equal(applied.Restored, []string{"committed.txt"}) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
 		t.Fatalf("with the store away the apply answers %+v", applied)
 	}

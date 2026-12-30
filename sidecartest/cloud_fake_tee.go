@@ -175,8 +175,7 @@ func (self *cloudWorldEnclaveGuest) end() {
 // The world's enclave state (NewCloudWorld fills it where the settings name enclaves).
 type cloudWorldEnclaveState struct {
 	settings *CloudWorldEnclaves
-	provider *sidecar.CloudEnclaveProvider
-	// what the provider is made of, again at each start of the daemon (CloudWorld.DropWizard)
+	// what each wizard's provider is made of (newEnclaveProvider)
 	providerArgs *sidecar.CloudEnclaveProviderArgs
 	supportLog   *cloudWorldSupportLog
 	guests       map[cloudWorldVmKey]*cloudWorldEnclaveGuest
@@ -229,18 +228,13 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	providerArgs := &sidecar.CloudEnclaveProviderArgs{
+	state.providerArgs = &sidecar.CloudEnclaveProviderArgs{
 		Sidecar: device, Verifier: verifier, Admitter: admitter, Policy: enclaves.Policy, Settings: self.cloudSettings.Enclave,
 		Release: enclaves.Release, ReleaseKeys: enclaves.ReleaseKeys, Collateral: enclaves.Collateral, Clock: self.net.Clock(),
 		// some of the wizard's machines can't pass yet by what they are; the world's TEE gives each a sound report or quote,
 		// which is judged against the release as any
 		ReleaseMissing: func(cloud string) string { return "" },
 	}
-	state.provider, err = sidecar.NewCloudEnclaveProvider(providerArgs)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	state.providerArgs = providerArgs
 	self.enclaves = state
 	// a network a release implementing the feature created has it on from its first head; another turns it on with a base
 	admission := self.world.Admission()
@@ -350,12 +344,13 @@ func (self *CloudWorld) AwaitEnclaveBoot(ctx context.Context, stackId sidecar.Id
 	return guest.view(), nil
 }
 
-// The wizard's provider, nil in a world without enclaves.
-func (self *CloudWorld) enclaveProvider() *sidecar.CloudEnclaveProvider {
+// A new wizard's own provider, as a device's wizard has one, which keeps the release it read; nil in a world without
+// enclaves.
+func (self *CloudWorld) newEnclaveProvider() (*sidecar.CloudEnclaveProvider, error) {
 	if self.enclaves == nil {
-		return nil
+		return nil, nil
 	}
-	return self.enclaves.provider
+	return sidecar.NewCloudEnclaveProvider(self.enclaves.providerArgs)
 }
 
 // The guest's launch, as the VM's metadata service gives it: what FakeCloud's metadata holds for the stack now.

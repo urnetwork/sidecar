@@ -7,7 +7,7 @@
 //	load          {libraries, dawn, gpu_plugins, model, settings} → result {handle}: the engine's libraries and every
 //	              file beside them and the model, each with the SHA-256 the release manifest pins, which the helper
 //	              checks before it loads anything, and the engine's settings
-//	generate      {handle, conversation, messages, tools, tool_choice, schema, max_output, sampling, effort}
+//	generate      {handle, conversation, run_mark, messages, tools, tool_choice, schema, max_output, sampling, effort}
 //	              → events: InferEvent JSON, ending in exactly one end or error
 //	cancel        {id} → result {}: stops the generate of that id, which then ends canceled
 //	unload        {handle} → result {}: frees the engine
@@ -85,6 +85,23 @@ type inferEngineLoadSettings struct {
 	// How many engines of the model the helper holds, each running one call at a time with one live conversation
 	// (#2807): 1 on a phone, up to 2 on a desktop with the memory for both.
 	InstanceCount int `json:"instance_count"`
+	// What each engine keeps of the openings it has read (infer_engine_opening.go), as InferSettings' EngineOpening fields
+	// say; nothing without a count.
+	OpeningMaxCount              int     `json:"opening_max_count,omitempty"`
+	OpeningMinByteCount          int     `json:"opening_min_byte_count,omitempty"`
+	OpeningMinFreeMemoryFraction float64 `json:"opening_min_free_memory_fraction,omitempty"`
+}
+
+// What a load configures of settings' bounds, for instances engines on backend.
+func newInferEngineLoadSettings(settings *InferSettings, backend string, maxTokenCount int64, instances int) *inferEngineLoadSettings {
+	return &inferEngineLoadSettings{
+		Backend:                      backend,
+		MaxTokenCount:                maxTokenCount,
+		InstanceCount:                instances,
+		OpeningMaxCount:              settings.EngineOpeningMaxCount,
+		OpeningMinByteCount:          settings.EngineOpeningMinByteCount,
+		OpeningMinFreeMemoryFraction: settings.EngineOpeningMinFreeMemoryFraction,
+	}
 }
 
 // load's params.
@@ -110,14 +127,17 @@ type inferEngineGenerateParams struct {
 	Handle uint64 `json:"handle"`
 	// The daemon's opaque key for the agent's conversation: calls of one key continue its conversation while it is
 	// live, and reopen it from their messages otherwise.
-	Conversation string          `json:"conversation"`
-	Messages     []*InferMessage `json:"messages"`
-	Tools        []*InferTool    `json:"tools,omitempty"`
-	ToolChoice   string          `json:"tool_choice,omitempty"`
-	Schema       json.RawMessage `json:"schema,omitempty"`
-	MaxOutput    int             `json:"max_output,omitempty"`
-	Sampling     *InferSampling  `json:"sampling,omitempty"`
-	Effort       InferEffort     `json:"effort"`
+	Conversation string `json:"conversation"`
+	// The line that its first message starts with, in place of the run's salt, which is not among the messages; empty for a
+	// call that had none (infer_engine_opening.go).
+	RunMark    string          `json:"run_mark,omitempty"`
+	Messages   []*InferMessage `json:"messages"`
+	Tools      []*InferTool    `json:"tools,omitempty"`
+	ToolChoice string          `json:"tool_choice,omitempty"`
+	Schema     json.RawMessage `json:"schema,omitempty"`
+	MaxOutput  int             `json:"max_output,omitempty"`
+	Sampling   *InferSampling  `json:"sampling,omitempty"`
+	Effort     InferEffort     `json:"effort"`
 }
 
 // cancel's params: the generate to stop.

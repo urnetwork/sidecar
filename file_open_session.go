@@ -83,8 +83,9 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 	}
 	var shared []*fileNameSet
 	var coverage []string
+	var away *FileReposAway
 	if !alone {
-		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{More: query.More}, harnessFindRepos(ctx, network, self.clock)); err != nil {
+		if shared, coverage, away, err = fileRepoSets(ctx, FileFindArgs{More: args.More}, harnessFindRepos(ctx, network, self.clock)); err != nil {
 			return nil, err
 		}
 		folders, partial, err := self.folderSets(ctx, FileFindArgs{})
@@ -142,7 +143,7 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 			}
 		}
 	}
-	result.Coverage = coverage
+	result.Coverage, result.Away = coverage, away
 	if args.Query != "" && !args.NamesOnly && target.agent.run != nil {
 		// the list a person narrows as they type is no find of its own
 		target.agent.run.countFind(ctx, result)

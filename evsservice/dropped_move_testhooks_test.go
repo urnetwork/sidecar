@@ -507,16 +507,16 @@ func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.clock.Advance(DefaultDropSettings().TableCacheTtl)
-	check := func(want error, others []error, state string) {
+	check := func(repo *sidecar.EvsRepo, want error, others []error, state string) {
 		t.Helper()
 		for version := uint64(1); version <= 3; version += 1 {
 			var content bytes.Buffer
-			_, err := next.repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
+			_, err := repo.ReadVersion(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, &content)
 			if !errors.Is(err, want) || slices.ContainsFunc(others, func(other error) bool { return errors.Is(err, other) }) || content.Len() != 0 {
 				t.Errorf("version %d reads %d bytes, want it %s: %v", version, content.Len(), state, err)
 			}
 		}
-		history, err := next.repo.History(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"})
+		history, err := repo.History(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,11 +528,14 @@ func TestMovedDroppedVersionsAreNotServedWithoutTheirDrop(t *testing.T) {
 			t.Errorf("history says %v, want the first three %s", states, state)
 		}
 		var kept bytes.Buffer
-		if _, err := next.repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
+		if _, err := repo.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt"}, &kept); err != nil || kept.Len() == 0 {
 			t.Errorf("the head reads %d bytes: %v", kept.Len(), err)
 		}
 	}
-	check(sidecar.ErrEvsContentProvisional, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentLost, sidecar.ErrEvsObjectMissing}, sidecar.EvsVersionStateProvisional)
+	check(next.repo, sidecar.ErrEvsContentProvisional, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentLost, sidecar.ErrEvsObjectMissing}, sidecar.EvsVersionStateProvisional)
 	next.endReseeding()
-	check(sidecar.ErrEvsContentLost, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentProvisional}, sidecar.EvsVersionStateLost)
+	// for the device that read them before, and for one that never did
+	for _, repo := range []*sidecar.EvsRepo{next.repo, next.secondDevice(t).Repo(next.repoId)} {
+		check(repo, sidecar.ErrEvsContentLost, []error{sidecar.ErrEvsDropped, sidecar.ErrEvsContentProvisional}, sidecar.EvsVersionStateLost)
+	}
 }

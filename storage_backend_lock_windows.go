@@ -21,3 +21,8 @@ func lockStorageOsFile(file *os.File) error {
 	}
 	return storageFsError(err)
 }
+
+// Gives up the lock on file at once, which Windows may do only later when the file merely closes.
+func unlockStorageOsFile(file *os.File) error {
+	return storageFsError(windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &windows.Overlapped{}))
+}

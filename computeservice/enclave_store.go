@@ -56,6 +56,8 @@ type EnclaveRecord struct {
 	// The chip of the host the policy named at the start, which a keeper's next start is held to (§11.7). Empty where
 	// none was named.
 	ChipId string
+	// A keeper asked for it by itself.
+	KeeperStart bool
 
 	stateSequence int64
 	tryCount      int
@@ -96,7 +98,7 @@ func NewEnclaveStore(env operator.Env) *EnclaveStore {
 const enclaveRecordColumns = `enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 	provider_vm_id, vm_gone, role, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
 	effect_key, state, state_cause, state_time, create_time, last_seen_time, catalog_out, removed_time,
-	state_sequence, try_count, chip_id`
+	state_sequence, try_count, chip_id, keeper_start`
 
 // Reads one row, with nil for an absent row. A malformed row gives no authority to act.
 func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) (*EnclaveRecord, error) {
@@ -120,7 +122,7 @@ func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, 
 	err = rows.Scan(&record.Ref.EnclaveId, &incarnation, &record.Ref.NetworkId, &record.SponsorSidecarId,
 		&record.ShapeId, &provider, &vmId, &record.VmGone, &role, &egress, &record.PricePerHourNanoUsd,
 		&bootstrapSha256, &approvalId, &approvalUse, &effectKey, &state, &cause, &record.StateTime,
-		&record.CreatedTime, &seenTime, &record.CatalogOut, &removedTime, &record.stateSequence, &record.tryCount, &chipId)
+		&record.CreatedTime, &seenTime, &record.CatalogOut, &removedTime, &record.stateSequence, &record.tryCount, &chipId, &record.KeeperStart)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +161,15 @@ func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, 
 		record.Authorization = &EnclaveAuthorization{ApprovalId: *approvalId, Use: *approvalUse, EffectKey: [sha256.Size]byte(effectKey)}
 	}
 	return record, rows.Err()
+}
+
+// Whether a stop of this room by the device that asked for it says that its start failed: while that device verifies the
+// room, and for a keeper's start until it runs, since no app offers a person to stop a room before that. Such a start is
+// made again (§11.10), and its stop is no person's word. One that has failed by then stays as it is.
+func (self *EnclaveRecord) stopFailsStart() bool {
+	return self.State == enclaveAttesting ||
+		self.KeeperStart && self.LastSeenTime.IsZero() &&
+			(enclaveRequested <= self.State && self.State <= enclaveJoining || self.State == enclaveFailed)
 }
 
 // Reads the identified incarnation in its own network.
@@ -350,11 +361,12 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 			// The device checked placement and standing authority before dispatch.
 			// Compare the current cause again under the same fence as admission.
 			if limits.keeperRestart {
-				if err := self.checkKeeperCause(ctx, tx, latest); err != nil {
+				cause, err := self.checkKeeperEnd(ctx, tx, latest.Ref)
+				if err != nil {
 					return err
 				}
 				if requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
-					if err := enclaveCheckIndexerKeeper(ctx, tx, ref, requested.CreatedTime, limits); err != nil {
+					if err := enclaveCheckIndexerKeeper(ctx, tx, ref, cause.Ref.Incarnation, requested.CreatedTime, limits); err != nil {
 						return err
 					}
 				}
@@ -383,6 +395,7 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		if charge := requested.charge; charge != nil {
 			chargeMemberId, catalogVersion, priceRead, chargeCost = &charge.MemberId, &charge.CatalogVersion, &charge.PriceRead, &charge.CostPerHourNanoUsd
 		}
+		requested.KeeperStart = limits.keeperRestart
 		var chipId *string
 		if requested.ChipId != "" {
 			chipId = &requested.ChipId
@@ -400,7 +413,7 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
 			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
 			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.monthOff,
-			chargeMemberId, catalogVersion, priceRead, chargeCost, limits.keeperRestart, chipId)
+			chargeMemberId, catalogVersion, priceRead, chargeCost, requested.KeeperStart, chipId)
 		if err != nil {
 			return err
 		}

@@ -62,6 +62,19 @@ func urProgramScheduleNote(row *sidecar.ProgramListRow) string {
 	return "The run due " + schedule.LastTime.UTC().Format(urProgramScheduleTime) + " " + became
 }
 
+// The line that tells of this device's change of a schedule that another device's overtook, "" for none.
+func urProgramScheduleOvertaken(schedule *sidecar.ProgramListSchedule) string {
+	if schedule == nil || schedule.Overtaken == nil {
+		return ""
+	}
+	became := "doesn't count, because another device changed the schedule at the same time."
+	if schedule.Overtaken.Device != "" {
+		became = "was overtaken by one from " + sidecar.HarnessSanitizeLine(schedule.Overtaken.Device) + "."
+	}
+	return "Your change of this schedule of " + schedule.Overtaken.Time.UTC().Format(urProgramScheduleTime) + " " + became +
+		" To have yours, set it again."
+}
+
 // The command that sets the schedule again as it is, which shows it and asks. The person's own devices wrote its parts.
 func urProgramScheduleAgain(program sidecar.Id, schedule *sidecar.ProgramListSchedule) string {
 	quoted := func(text string) string { return urDoctorQuote(sidecar.HarnessSanitizeLine(text)) }

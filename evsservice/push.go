@@ -186,8 +186,11 @@ type pushAttempt struct {
 	tokenNetworkId sidecar.Id
 
 	// step 4's reads, kept across reruns of 5 (b-h)
-	reads  *pushReads
-	pushes *RecordPushSource
+	reads *pushReads
+	// the entries of a run whose step 7 found its window past (windowPassed), which the next run of step 4 takes in
+	// place of reading them again; nil otherwise
+	keptEntries map[string]*EvsPathRead
+	pushes      *RecordPushSource
 	// the head the next step 7 writes on
 	head *EvsStoredHead
 
@@ -475,8 +478,8 @@ func (self *pushAttempt) runSteps() *pushOutcome {
 		refusal := self.check()
 		if refusal != nil {
 			if self.restsOnCache(refusal) {
-				// every refusal rests on a head read from the cluster, and one on repo/'s keying or deleted state on a
-				// repo/ read from it
+				// every refusal rests on a head read from the cluster, and one on repo/'s keying, arriving or deleted
+				// state on a repo/ read from it
 				continue
 			}
 			return self.refuse(refusal)
@@ -562,10 +565,11 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 }
 
 // Whether refusal rests on a read step 4 took from a cache, so step 4 runs again from the cluster before it is
-// answered: the push's own head, for 5h's DROPPED any head the fence read (check_dropped.go), and for 5c's keying or
-// deleted state the repo/ it judged, which the creator's activation or a restore may have moved on since on another
-// process: answered from the cache, the refusal would be recorded and stand for the push id (check_refs.go's
-// evsRepoStateMovesOn). A step 4 from the cluster reads repo/ there too (push_step4.go).
+// answered: the push's own head, for 5h's DROPPED any head the fence read (check_dropped.go), for a wait on a copy any
+// reuse source's (reseed.go's checkReseedCopied), and for 5c's keying, arriving or deleted state the repo/ it judged,
+// which an activation or a restore may have moved on since on another process: answered from the cache, the refusal
+// would end a save that the repo takes (check_refs.go's evsRepoStateMovesOn). A step 4 from the cluster reads
+// repo/ there too (push_step4.go).
 func (self *pushAttempt) restsOnCache(refusal *EvsCheckRefusal) bool {
 	if self.head.Cached {
 		return true
@@ -573,7 +577,8 @@ func (self *pushAttempt) restsOnCache(refusal *EvsCheckRefusal) bool {
 	if evsRepoStateMovesOn(refusal) && self.reads != nil && self.reads.repo != nil && self.reads.repo.Cached {
 		return true
 	}
-	return refusal.Reason == EvsCheckReasonDropped && self.reads != nil && evsDroppedOnCachedHead(self.reads.view)
+	return (refusal.Reason == EvsCheckReasonDropped || refusal.Reason == EvsCheckReasonCopyRunning) && self.reads != nil &&
+		evsDroppedOnCachedHead(self.reads.view)
 }
 
 // 429 BUSY: another attempt of the push may still land, so the client retries the same statement.

@@ -1,0 +1,16 @@
+ur install-daemon: keep ur running on this computer, from sign-in on
+
+ur has a background program, its daemon, which other commands start when they
+need it and which ends when nothing uses it. This has the system start it when
+you sign in, or with the computer on a server, and keep it running. Do this on a
+computer that shares something, takes in mail or runs programs on a schedule. It
+also lets URnetwork's browser extension reach ur. Running it again does no harm.
+
+Examples:
+  ur install-daemon
+      starts it now, and at every sign-in from then on
+
+See also:
+  ur uninstall-daemon
+  ur status
+  ur indexer add

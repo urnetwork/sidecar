@@ -290,6 +290,8 @@ type importRoomsTestWorld struct {
 	left   error
 	// Whom Claude Code comes from.
 	publisher *importPackageTestPublisher
+	// What the daemon's own disk still held as the room last refused a call, before the answer went out.
+	refusedHolding []string
 	// The gateway grants a room asked for again, and what refuses them.
 	grants     []string
 	grantError error
@@ -495,8 +497,11 @@ func (self *importRoomsTestWorld) host(incarnation uint64) {
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
 		packageRoots: self.publisher.roots,
-		Refused:      func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
-		Driver:       self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Refused: func(op string, err error) {
+			self.refusedHolding = self.scratchFiles()
+			self.t.Logf("the room refused %s: %v", op, err)
+		},
+		Driver: self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		Billing: func(agentId Id) error { return self.bill(agentId) },
 		Grant: func(ctx context.Context, harness string) error {
 			self.grants = append(self.grants, fmt.Sprintf("%s of incarnation %d after %d starts", harness, incarnation, len(self.driver.starts)))

@@ -4,13 +4,14 @@
 // it over, so it would lie on its disk for good. It goes once two things say that all of it went along:
 //
 //	log      the network's log, which moved with the storage, holds the copy's end, and the copy was not ahead of its holder
-//	holder   at that end and from it on the log names no other device for the storage than the one the copy is of. So what
-//	         moved is the storage the copy is of, later than the copy, and the move held each of its objects to a proof
-//	         before it counted
+//	holder   at that end and from it on the log names no other device for the storage than the one the copy is of. One that was
+//	         named and stands behind the holder at that end counts too, since the end of the holder's own word alone gives it the
+//	         storage. So what moved is the storage the copy is of, later than the copy, and the move held each of its objects to a
+//	         proof before it counted
 //
-// Where another device had it in between, or this device no longer has the entries that would say so, the copy stays, and the
-// page of the copies has its row (StorageCopyAhead). An island in use says nothing of the network's storage: this device may be
-// one that was taken out of the network by mistake.
+// Where another device had it, or this device no longer has the entries that would say so, or the copy's log doesn't read, the
+// copy stays, and the page of the copies has its row (StorageCopyAhead). An island in use says nothing of the network's storage:
+// this device may be one that was taken out of the network by mistake.
 
 package sidecar
 
@@ -90,14 +91,15 @@ func (self *Sidecar) removeMovedStorageCopy(ctx context.Context, own *storageCop
 
 // nil where everything of own's copy went to our servers with the storage it is of (the file header), else what the page says of
 // the copy.
-func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigState, own *storageCopyOwn) (*storageCopyAnswer, error) {
+func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigState, own *storageCopyOwn) (_ *storageCopyAnswer, movedErr error) {
 	copied, err := self.openOwnStorageCopy(ctx, own)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { movedErr = errors.Join(movedErr, copied.Close()) }()
 	last, err := copied.state(ctx)
 	answer, answerErr := self.readOwnStorageCopy(ctx, copied)
-	if err = errors.Join(err, answerErr, copied.Close()); err != nil {
+	if err = errors.Join(err, answerErr); err != nil {
 		return nil, err
 	}
 	if last == nil {
@@ -132,7 +134,29 @@ func (self *Sidecar) storageMovedWithCopy(ctx context.Context, state *ConfigStat
 	if holderId == nil || storageHolderNow(state, *holderId) != storageHolderNow(state, *own.HolderId) {
 		return answer, nil
 	}
+	if reads, err := copied.logReads(ctx, last); err != nil || !reads {
+		return answer, err
+	}
 	return nil, nil
+}
+
+// Whether the copy's own log reads as far as the end that last has for it. One that doesn't says nothing for the copy, which may
+// hold what no store has any more.
+func (self *storageCopy) logReads(ctx context.Context, last *storageCopyState) (bool, error) {
+	cluster, err := self.backend.BlobStore().FirstCluster()
+	if err != nil {
+		return false, err
+	}
+	_, held, err := storageExportLog(ctx, last.NetworkId, cluster)
+	if errors.Is(err, ErrStorageExportInvalid) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// a taking over that was cut off may have left entries after that end
+	_, err = held.StateAt(last.pin())
+	return err == nil, nil
 }
 
 // The device that had the network's storage at position through of the log of state, whose entries this device keeps are

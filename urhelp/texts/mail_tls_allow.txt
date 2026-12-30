@@ -1,0 +1,20 @@
+ur mail tls allow: let mail go to a domain whose server can't be verified
+
+Such mail could be read on its way, so ur asks you, and then for an approval,
+which this computer's unlock can give. It holds for mail from this device
+alone. Allowing the same domain again replaces the end it had.
+
+Options:
+  <domain>  what stands after the @ in the address, such as club.example
+  --until=<date>  the end, which has to be named: a date such as 2027-02-01, which
+      is its first moment in UTC, or a time such as 2027-02-01T12:00:00Z
+
+Examples:
+  ur mail tls allow club.example --until=2027-02-01
+      mail to club.example goes out until February 1
+  ur mail tls allow club.example --until=2027-01-05T18:00:00Z
+      until that hour
+
+See also:
+  ur mail tls end
+  ur approvals

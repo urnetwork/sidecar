@@ -912,6 +912,45 @@ func (self *urBridgeDaemon) returnOwedTun(networkId sidecar.Id, running *sidecar
 	return err
 }
 
+// Owes the network the tun that ended with its root helper, and brings it back over the same bridge, at once and then
+// every SyncRetryInterval: until it is up, ur tun down ends the debt, the helper is gone for good, or the daemon ends.
+func (self *urBridgeDaemon) returnLostTun(networkId sidecar.Id, running *sidecar.Sidecar) {
+	started := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.tun != nil {
+			return false
+		}
+		self.owedTun = &networkId
+		self.followers.Add(1)
+		return true
+	}()
+	if !started {
+		return
+	}
+	go func() {
+		defer self.followers.Done()
+		for {
+			err := self.returnOwedTun(networkId, running)
+			if err == nil {
+				return
+			}
+			self.log.Warningf("[tun]%s did not come back after its helper ended: %s", networkId, err)
+			if errors.Is(err, errUrTunPrivilege) {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.owedTun = nil
+				return
+			}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-self.clock.After(self.settings.SyncRetryInterval):
+			}
+		}
+	}()
+}
+
 // Brings the instance's tun up over the network's bridge, or answers it as it is when it carries that network
 // already, with change applied to the network's choices for default traffic first, kept, and planned at once where the
 // tun is up (tun_default.go; QD-1052). Refuses where the platform has no tun, while the tun carries another network,
@@ -968,6 +1007,7 @@ func (self *urBridgeDaemon) tunUpWithLock(networkId sidecar.Id, running *sidecar
 		Links:     network.links,
 		Settings:  self.settings,
 		Log:       self.log,
+		Clock:     self.clock,
 		Withheld: func() []urSharedBlock {
 			return self.sharedBlocksFor(networkId)
 		},
@@ -976,8 +1016,13 @@ func (self *urBridgeDaemon) tunUpWithLock(networkId sidecar.Id, running *sidecar
 		Translator: func() (netip.Prefix, error) {
 			return urTunTranslatorPrefix(network.translator)
 		},
-		OnClose: self.forgetTun,
-		OnSync:  self.onTunSync,
+		OnClose: func(tun *urTun, reason error) {
+			self.forgetTun(tun, reason)
+			if errors.Is(reason, errUrTunHelperLost) {
+				self.returnLostTun(networkId, running)
+			}
+		},
+		OnSync: self.onTunSync,
 	})
 	if err != nil {
 		return nil, err

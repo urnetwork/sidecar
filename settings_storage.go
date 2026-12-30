@@ -168,6 +168,12 @@ type SidecarStorageMigrateSettings struct {
 	CopyRoundCount int
 	// 1 MiB: the most bytes one mirror read of a copy round asks, inside §11.15's 4 MiB working set.
 	CopyRangeByteCount int64
+	// 20,000: how many staged segments the verification holds in memory at once, some 2 MiB, as it looks for the one that a
+	// copy lacks (storage_migrate_staged.go). It reads the copy's list of segments once for each so many.
+	StagedChunkCount int
+	// 1 MiB: how much of the rows of a repo's proof to its source stays in memory, those of some 12,000 objects
+	// (storage_home_rows.go). The rest lies sealed on disk until the source has taken them.
+	ProofMemoryByteCount int64
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row), until the move's own is measured.
 	EstimateByteRate int64
 	// 10 s: how much copying EstimateByteRate counts as beside the measured rate (storage_migrate_estimate.go), so that
@@ -216,6 +222,9 @@ type SidecarStorageDeviceSettings struct {
 	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
 	// cached for the store's quota and StorageMode with no I/O.
 	LimitsRefreshInterval time.Duration
+	// 1 s: the first wait before api is asked again where the network's storage went elsewhere than its answer says,
+	// doubled each time up to LimitsRefreshInterval, which ends the asking (followStorageLimits).
+	LimitsFollowInterval time.Duration
 	// 15 s: how old the component's last ask may be while a page shows the storage, whose hosted size is in that answer; an
 	// older one is asked again (StorageViewed).
 	LimitsViewedInterval time.Duration
@@ -290,6 +299,8 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,
 			CopyRangeByteCount:        1024 * 1024,
+			StagedChunkCount:          20000,
+			ProofMemoryByteCount:      1024 * 1024,
 			EstimateByteRate:          4 * 1024 * 1024,
 			EstimateSetTime:           10 * time.Second,
 			ProposalCountTimeout:      1 * time.Minute,
@@ -307,6 +318,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
+			LimitsFollowInterval:  1 * time.Second,
 			LimitsViewedInterval:  15 * time.Second,
 			LimitsBilledMaxAge:    24 * time.Hour,
 			OpenRetryInterval:     1 * time.Minute,

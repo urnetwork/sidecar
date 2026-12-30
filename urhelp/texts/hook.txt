@@ -1,0 +1,29 @@
+ur hook: what a coding tool tells ur about its session
+
+Codex, Claude Code, Grok, Antigravity and the others that ur install sets up
+start this by themselves at each step of a session, with what happened on
+standard input. That is how ur knows what an agent read and changed, saves
+files as they change, and gives a session the tasks of ur run. It ends within
+moments, and never stops the tool where ur can't be reached, except with
+--required.
+
+Options:
+  <harness>  the tool, by the name that ur install takes, such as codex
+  --required  end with status 2 where ur couldn't take the step, so that the
+      tool stops; a Team that has to keep a record sets this
+  --tui  the step comes from Grok's own window
+  --wait  wait for a task that somebody gives this session, and print it
+  --session=<id>  the tool's own id of the session to wait for; the one here if
+      left out
+  --follow  print one task after another, each as one line of JSON
+  --sidecar  Antigravity's app keeps this open to get its tasks
+
+Examples:
+  ur hook claude --wait
+      what Claude Code keeps open to get tasks
+  ur hook claude --wait --follow
+      the same for every task until the session ends
+
+See also:
+  ur install
+  ur run

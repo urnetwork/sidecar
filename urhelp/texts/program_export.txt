@@ -1,0 +1,17 @@
+ur program export: a program as a file that you can keep or give away
+
+Shows what goes into the file, and what was taken out because it looked like a
+secret, and asks you before it writes it. ur program import reads it.
+
+Options:
+  -o <file>  the new file to write, such as report.agentx
+
+Examples:
+  ur program export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 -o report.agentx
+      the program without its runs
+  ur program export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 -o all.agentx --history
+      with what was said and done in them
+
+See also:
+  ur program import
+  ur program share

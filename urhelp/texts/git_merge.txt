@@ -1,0 +1,20 @@
+ur git merge: bring another branch's commits into yours
+
+Where both changed the same lines, the files show both versions between marks.
+Edit them, add them with ur git add and end with ur git commit, or give it up
+with --abort. For a binary file both versions are kept beside it, as .ours and
+.theirs.
+
+Options:
+  <commit>  the branch or commit to merge; what your branch follows if left out
+  --abort  give up a merge that has conflicts, and put the files back
+
+Examples:
+  ur git merge origin/main
+      what ur git fetch brought
+  ur git merge --abort
+      as before the merge
+
+See also:
+  ur git pull
+  ur git status

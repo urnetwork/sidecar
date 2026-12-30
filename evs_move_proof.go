@@ -12,6 +12,9 @@ package sidecar
 //
 // The mover has compared each object's SHA-256 with the store's list before (storage_migrate_verify.go), so the fold
 // says which rows it did that for, and the store hashes no object again.
+//
+// The mover names the keys beside a run that no version of the source names, or none names any more, and the store leaves
+// each of those out of its fold whether it lists the key or not (storage_home_proof.go).
 
 import (
 	"crypto/sha256"
@@ -97,7 +100,8 @@ func EvsMoveProofRefKey(refId Id) string {
 }
 
 // Whether a mover may leave key out as one that no version of the source names: a push's parts that came before a push
-// which was then refused, or whose device never sent it. No ref, map or marker is one.
+// which was then refused, or whose device never sent it, and what a versionless file had before it was replaced. No ref,
+// map or marker is one.
 func EvsMoveProofMayLack(key string) bool {
 	object, err := ParseEvsMirrorName(key)
 	if err != nil {

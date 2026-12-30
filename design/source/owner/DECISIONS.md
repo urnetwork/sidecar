@@ -241,6 +241,7 @@ Asked one at a time, in the architecture reviewer's priority order. Each answer 
 56. **Q-TEAM-3 (a) — SCIM provisioning is in Team v1** (with OIDC SSO, JIT provisioning, and the re-authentication deadline).
 57. **Q-MCP-2 (b) — bare `ur` speaks stdio MCP when stdin is not a terminal, and prints help on a terminal.** `ur mcp` always speaks MCP.
     - Amendment: CO-61 to CO-63 change the terminal default to the console. Use `ur --help` for help.
+    - Amendment, 2026-12-29 (CO-257): "i prefer plain `ur` without a terminal prints help, and `ur mcp` runs the cli mcp", and then "i think `ur harness` should launch the harness in tty not `ur`. `ur` on its own should be only help." So bare `ur` prints help, with a terminal and without one. It speaks no MCP and opens no console.
 58. **Q-MAIL-5 revised (owner): "a hybrid of team and per-device to give the user a choice."**
     - Each team chooses between (a) team-designated receivers (tagged devices receive for the whole network, disclosed) and (b) per-member or per-device receivers with their own mail subdomains (e.g. `<member>.<me>.ur.network`, each with its own MX host and DANE keys), so only that member's devices see that member's mail.
     - Supersedes decision 54's single option.
@@ -6117,6 +6118,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: Open the console. Keep explicit help and nonterminal MCP. This changes decision 57.
     - Cost: The CLI must manage input focus, history and terminal restoration.
     - Not taken: Printing help on every interactive launch.
+    - Amendment, 2026-12-29 (CO-257): `ur harness` opens the console, and bare `ur` prints help alone, with a terminal and without one.
     - Source: DESIGN-COMPUTE.md, CO-61, 2026-12-04.
 
 944. **CO-62 · How does the console introduce its features?**
@@ -9655,6 +9657,29 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: Yes, where the person started the session that asks: "Have the agent in build1 run the tests and tell me" are the owner's own words (CO-23), and without this they did nothing where that agent was idle. The asking session is untainted and on a device of the person's, which the receiving core reads from the signed push. Such a turn counts against the wake limits, isn't the person's word and approves nothing. The prompt goes through the agent's inbox alone: the command over the management link isn't built in this release. Every other message of an agent waits for the next turn. Amends 1477. DESIGN-COMPUTE.md §7.10 and §20.7 carry it.
     - Taken by the lead, 2026-12-30.
 
-1718. **Should a computer ask for its unlock before it opens a teammate's session?**
+1718. **Does `ur tun` get a helper, so that `ur` needs no special rights?**
+    - Question: the owner's, 2026-12-29: “I have one question, how does tun ask for root privilieges to install the tun device?” It didn't ask: opening a tunnel takes root on macOS, CAP_NET_ADMIN on Linux and an administrator on Windows, and ur's daemon runs as the person. Offered was “a small helper that asks once”.
+    - Answer: “ok let's go the helper direction. `ur setup` can just preinstall the helper also”. §17.11.1 is its design, and DESIGN-COMPUTE.md §38.7 has it in `ur setup`.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1719. **Does all internet traffic through `ur tun`'s root helper need a yes of its own?**
+    - Question: the helper runs as root and opens ur's tunnel. Should a network that sends all internet traffic of the computer through its exits need a second yes, apart from installing the helper? Recommended was yes.
+    - Answer: “No, one yes covers all”. The one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts' too.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1720. **Does the whole first release of `ur` wait for the review of `ur tun`'s root helper, and who reviews it?**
+    - Question: the helper runs as root, so it should be reviewed before it ships. Recommended was that each system's helper comes after its own review and no release waits. Asked next was who should review it, about 1,100 lines for the Mac now, then roughly 700 for Linux and 1,300 for Windows.
+    - Answer: “Yes, wait for the review”, and then “we will review in house”.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1721. **Is `ur tun`'s root helper ever replaced without a password?**
+    - Answer: No, by our release signatures alone it isn't. It comes along where ur's own update runs as root anyway. Elsewhere the person is asked once more, and only when the helper itself must change.
+    - Taken by the lead as recommended, 2026-12-29.
+
+1722. **Does the Windows helper of `ur tun` bring `wintun.dll`?**
+    - Answer: Yes, the pinned one, once counsel has read its license. Until then a person fetches it, as owner decision 222 has it, and no release waits for counsel.
+    - Taken by the lead as recommended, 2026-12-29.
+
+1734. **Should a computer ask for its unlock before it opens a teammate's session?**
     - Answer: “No unlock (Recommended)”: on a computer that runs `ur daemon`, `ur` and the desktop apps open a session that a teammate allowed (decision 1490) without the computer's own unlock: they see whether it works, give it a task and stop it. The teammate's approval is the limit: that one session, its spending limit and its end. The risk was named: a harmful program under the person's account could give that session tasks in their name within those limits. The person's own other devices keep the unlock, and agents' tools stay refused. The link is written into this computer's record, as links to own devices are (taken by the lead). DESIGN-COMPUTE.md §7.10 carries it.
     - Statement: the owner's own answer, 2026-12-30.

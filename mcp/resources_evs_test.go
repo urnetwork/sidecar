@@ -135,7 +135,7 @@ func TestLargeEvsReadReturnsTheSelectedRevision(t *testing.T) {
 	env.daemon.host(t, env.network.Status().State, env.clock)
 	oldLink := read(first.version)
 	for _, uri := range []string{headLink, oldLink} {
-		if got := readLink(uri); got.Content != before || got.Version != first.version || got.Path != path {
+		if got := readLink(uri); got.Content != before || got.Version != first.version || got.Path != "/evs/id:"+env.general.String()+"/"+path {
 			t.Errorf("the link read version %d of %q, %d bytes", got.Version, got.Path, len(got.Content))
 		}
 	}

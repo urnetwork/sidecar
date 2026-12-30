@@ -85,13 +85,82 @@ func harnessCorrectedMinutes(minutes, percent int) time.Duration {
 	return time.Duration(minutes) * (time.Minute / 100) * time.Duration(percent)
 }
 
-// No model text can move a bound by restating it in work_plan.
-var errHarnessFirstPass = errors.New("write what you understood first: work_plan's goal, done, first_pass and deadline")
+// No model text can move a bound by restating it in work_plan. errors.Is finds it in every refusal of a write before the
+// first plan (harnessFirstPlanRefusal), whose words name what that plan lacks.
+var errHarnessFirstPass = errors.New("write what you understood first: work_plan's goal, done and first_pass")
+
+// What an agent may do before its first plan, as the refusal of anything else says it.
+const harnessBeforeFirstPlan = ". Reading, git clone and git fetch need no plan"
+
+// A write that the run's first plan has to come before, with what the plan still lacks.
+type harnessFirstPlanError struct {
+	missing []string
+	// A plan stands and lacks only those.
+	planned bool
+}
+
+func (self *harnessFirstPlanError) Error() string {
+	missing := harnessReadbackNames(self.missing)
+	if self.planned {
+		return "write what you understood first: your plan still needs " + missing + ", so send work_plan again, whole" + harnessBeforeFirstPlan
+	}
+	return "write what you understood first: work_plan's " + missing + harnessBeforeFirstPlan
+}
+
+func (self *harnessFirstPlanError) Is(target error) bool { return target == errHarnessFirstPass }
+
+// The members of the private declaration that a plan lacks, in the order its text names them, none once it is whole. A
+// deadline is none of them: every run that has one has it before its plan does (harness_deadline.go), so a plan that names
+// none is due when the run is, and work_plan's answer says so.
+func harnessFirstPlanMissing(plan *AgentWorkPlan, intent *agentWorkIntent) []string {
+	if intent == nil {
+		intent = &agentWorkIntent{}
+	}
+	missing := []string{}
+	if plan == nil || strings.TrimSpace(plan.Goal) == "" {
+		missing = append(missing, "goal")
+	}
+	if strings.TrimSpace(intent.Done) == "" {
+		missing = append(missing, "done")
+	}
+	if len(intent.FirstPass) == 0 {
+		missing = append(missing, "first_pass")
+	}
+	return missing
+}
 
 // Whether the checked plan contains the minimum private declaration.
-func harnessDeadlineIntent(plan *AgentWorkPlan, intent *agentWorkIntent, reading HarnessDeadline) bool {
-	return plan != nil && harnessWorkPlanHasIntent(plan.Goal, intent) && len(intent.FirstPass) > 0 &&
-		(reading.Due.IsZero() || strings.TrimSpace(intent.Deadline) != "")
+func harnessDeadlineIntent(plan *AgentWorkPlan, intent *agentWorkIntent) bool {
+	return len(harnessFirstPlanMissing(plan, intent)) == 0
+}
+
+// The refusal of a write that comes before the first plan, by the plan that stands.
+func harnessFirstPlanRefusal(plan *AgentWorkPlan, intent *agentWorkIntent) error {
+	refusal := &harnessFirstPlanError{missing: harnessFirstPlanMissing(plan, intent), planned: plan != nil}
+	if len(refusal.missing) == 0 {
+		// a whole plan that the run did not take as its first, as one whose steps go in a circle
+		refusal.missing, refusal.planned = harnessFirstPlanMissing(nil, nil), false
+	}
+	return refusal
+}
+
+// What work_plan's answer adds to a run's first plan: what the next write would still be refused for, or that the plan has
+// the run's deadline where it names none. Empty for any other plan (CO-252).
+func (self *harnessAgent) firstPlanNote(staged *agentWorkRun) string {
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	plan, intent := staged.deadlinePlan()
+	if plan == nil || self.firstPlanMissing(reading) == nil {
+		return ""
+	}
+	missing := harnessFirstPlanMissing(plan, intent)
+	switch {
+	case len(missing) != 0:
+	case !reading.Due.IsZero() && strings.TrimSpace(intent.Deadline) == "":
+		return " It names no deadline, so the run's own holds."
+	default:
+		return ""
+	}
+	return " It still needs " + harnessReadbackNames(missing) + " before anything can be written: send it again, whole."
 }
 
 // A weak model keeps its own order only while the first pass remains on schedule.
@@ -288,7 +357,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	if reading.Revision == 0 {
 		return
 	}
-	if state.scope == nil && harnessDeadlineIntent(plan, intent, reading) {
+	if state.scope == nil && harnessDeadlineIntent(plan, intent) {
 		state.scope = intent.clone()
 		reading.FirstCount = len(intent.FirstPass)
 		reading.LaterCount = len(intent.Later)
@@ -347,6 +416,12 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	}
 }
 
+// A tool that writes, with calls that only bring something into the agent's own workspace. Those come before the first
+// plan, as a read does.
+type harnessFetchingTool interface {
+	fetches(args []byte) bool
+}
+
 // Resolve capability from the original authenticated profile (QD-2024).
 // A smaller tool set selected by an agent cannot turn the gate off.
 func (self *harnessAgent) needsFirstPlan() bool {
@@ -355,6 +430,19 @@ func (self *harnessAgent) needsFirstPlan() bool {
 	}
 	_, _, present := self.harness.tools.Tool(AgentToolWorkPlan, self.profile)
 	return present
+}
+
+// Why nothing may be written yet, nil once the run has its first plan or where it needs none.
+func (self *harnessAgent) firstPlanMissing(reading HarnessDeadline) error {
+	state := &self.deadline
+	state.lock.Lock()
+	hasPlan := state.scope != nil
+	state.lock.Unlock()
+	if reading.Revision == 0 || hasPlan || !self.needsFirstPlan() {
+		return nil
+	}
+	plan, intent := self.run.work.deadlinePlan()
+	return harnessFirstPlanRefusal(plan, intent)
 }
 
 // Run this after resolving the tool's actual tier and any ur command. Reads
@@ -393,16 +481,14 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan && spec.BuiltIn && spec.Name == AgentToolWorkPlan {
 		return nil
 	}
-	state := &self.deadline
-	state.lock.Lock()
-	hasPlan := state.scope != nil
-	state.lock.Unlock()
 	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
 	// the agent's own account of its work, asked for in the next turn, whatever that turn's prompt is (§20.6)
 	reports := spec.BuiltIn && spec.Name == AgentToolSummary
-	if !hasPlan && !files && !reports && self.needsFirstPlan() {
-		return errHarnessFirstPass
+	if !files && !reports {
+		if err := self.firstPlanMissing(reading); err != nil {
+			return err
+		}
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {
 		return errors.New("finish the step in hand before delivery")
