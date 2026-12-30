@@ -608,9 +608,11 @@ func (self *CaseClose) callLines() string {
 }
 
 // Reads every source that needs the world, once, after the case's last step and before anything closes. A case that
-// ends without it fails, unless it had already failed or skipped. One that skips after it is judged.
+// ends without it fails, unless it had already failed or skipped. One that skips after it is judged. A case whose own time
+// ends by then is read like any other, each source for its ProbeTimeout: ctx gives its values, and not its end.
 func (self *CaseClose) CheckWorld(ctx context.Context) {
 	self.reporter.Helper()
+	ctx = context.WithoutCancel(ctx)
 	probes, why := func() ([]*caseProbe, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

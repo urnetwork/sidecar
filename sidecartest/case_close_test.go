@@ -236,6 +236,38 @@ func TestCaseCloseFailsASourceThatReadNothing(t *testing.T) {
 	}
 }
 
+// A case whose own time ended before its close is looked at like any other: every source of its world is read, each with
+// a time of its own.
+func TestCaseCloseReadsTheWorldOfACaseWhoseTimeEnded(t *testing.T) {
+	recorder := &caseRecorder{}
+	caseClose := NewCaseClose(recorder, "CASE-1", caseTestSettings())
+	for _, check := range CaseChecks() {
+		if check != CaseCheckMoney {
+			caseClose.LeaveOut(check, "this test is of money")
+		}
+	}
+	readCount := 0
+	for _, name := range []string{"ledger", "other ledger"} {
+		caseClose.Probe(CaseCheckMoney, name, func(ctx context.Context) (*CaseReading, error) {
+			readCount++
+			if _, bounded := ctx.Deadline(); !bounded {
+				return nil, errors.New("the source has no time of its own")
+			}
+			reading := NewCaseReading()
+			reading.Looked("lines", 1)
+			return reading, ctx.Err()
+		})
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	caseClose.CheckWorld(ended)
+	recorder.end()
+	requireCaseErrors(t, "a case past its time", recorder)
+	if readCount != 2 {
+		t.Errorf("%d of 2 sources were read", readCount)
+	}
+}
+
 func TestCaseCloseJudgesNoSkippedCaseItNeverReadAndOnlyLogsAFailedOnes(t *testing.T) {
 	skipped := &caseRecorder{}
 	NewCaseClose(skipped, "CASE-1", caseTestSettings())
