@@ -290,7 +290,26 @@ type testProviderKeyDevice struct {
 	*testDeviceSealDevice
 	repos *testProviderKeyRepos
 	keys  *ProviderKeyStore
-	pokes int
+	// who a browser's store asks before agents get more of a key; nil in every other build, which asks nobody
+	person *testProviderKeyPerson
+	pokes  int
+}
+
+// The person at their page's passkey window, who holds a live presence key of their own and answers with it.
+type testProviderKeyPerson struct {
+	*testHarnessSaver
+	core *Sidecar
+}
+
+func newTestProviderKeyPerson(t *testing.T) *testProviderKeyPerson {
+	t.Helper()
+	page := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
+	return &testProviderKeyPerson{testHarnessSaver: page.saver(t), core: page.core}
+}
+
+// Has the device's store ask person, as a browser's store does.
+func (self *testProviderKeyDevice) asks(person *testProviderKeyPerson) {
+	self.person, self.keys.gate = person, person.core.openHarnessSave
 }
 
 // A connection's repos whose deletion fails where a test says.
@@ -317,6 +336,8 @@ type testProviderKeyDeviceArgs struct {
 	suffixes []string
 	// whether a provider's key may be used; nil for every one
 	admit func(ctx context.Context, definition *ProviderKeyDefinition) error
+	// who a browser's store asks; nil for one of the device's own (newTestProviderKeyPerson)
+	person *testProviderKeyPerson
 	// an enclave's incarnation
 	enclave bool
 	// ur.io's page Worker with its keys installed, whose own build no test here is
@@ -358,7 +379,9 @@ func testProviderKeyDeviceSealer(sealer *DeviceSealer, page bool) *DeviceSealer 
 	return &device
 }
 
-func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *testProviderKeyDeviceArgs) *testProviderKeyDevice {
+// In a browser's build the device's store asks its person before it saves what lets agents do more, as the build's own does
+// (openHarnessSave): with nobody to answer, no key of these tests would be saved there.
+func newTestProviderKeyDevice(t *testing.T, world *testDeviceSealWorld, args *testProviderKeyDeviceArgs) *testProviderKeyDevice {
 	t.Helper()
 	testStandInsOnly(t)
 	device := &testProviderKeyDevice{testDeviceSealDevice: world.device(args.device)}
@@ -406,19 +429,31 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 		t.Fatal(err)
 	}
 	device.keys.sealer = testProviderKeyDeviceSealer(device.keys.sealer, args.page)
+	if harnessSavesInBrowser {
+		person := args.person
+		if person == nil {
+			person = newTestProviderKeyPerson(t)
+		}
+		device.asks(person)
+	}
 	return device
 }
 
 // A person's world with a desktop and a laptop, both theirs.
-func newTestProviderKeyWorld(t testing.TB, args *testProviderKeyDeviceArgs) (*testDeviceSealWorld, Id, *testProviderKeyDevice, *testProviderKeyDevice) {
+func newTestProviderKeyWorld(t *testing.T, args *testProviderKeyDeviceArgs) (*testDeviceSealWorld, Id, *testProviderKeyDevice, *testProviderKeyDevice) {
 	t.Helper()
 	world := newTestDeviceSealWorld(t)
 	member := NewId()
 	if args == nil {
 		args = &testProviderKeyDeviceArgs{}
 	}
+	person := args.person
+	if harnessSavesInBrowser && person == nil {
+		person = newTestProviderKeyPerson(t)
+	}
 	device := func() *testProviderKeyDevice {
 		own := *args
+		own.person = person
 		own.device = &testDeviceSealDeviceArgs{member: &member, consented: true}
 		return newTestProviderKeyDevice(t, world, &own)
 	}
@@ -437,7 +472,7 @@ func newTestProviderKeyWorld(t testing.TB, args *testProviderKeyDeviceArgs) (*te
 
 // Another device of member's. One that joins after a key was saved holds no copy: a save seals the key for the devices of
 // that moment (DESIGN-COMPUTE §25.6).
-func testProviderKeyAnotherDevice(t testing.TB, world *testDeviceSealWorld, member Id) *testProviderKeyDevice {
+func testProviderKeyAnotherDevice(t *testing.T, world *testDeviceSealWorld, member Id) *testProviderKeyDevice {
 	t.Helper()
 	return newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
 }

@@ -24,8 +24,8 @@
 // Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
 // browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
-// its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
-// the person starts the move this host then lists (`ur storage migrate`); rm refuses the store indexer's network
+// its store over, an Owner's own device alone: the same act ends the old designation's store, and this host then
+// takes the store by itself, which `ur storage migrate` follows; rm refuses the store indexer's network
 // designation, whose store goes only by a move. rm --store records that move on the computer that will keep the store,
 // whichever holds it now: `ur storage migrate` there says what moves, what each other device keeps and loses and what
 // stays readable, and starts it (sidecar's storage_migrate_keep.go). The daemon also serves
@@ -94,6 +94,22 @@ type urIndexerParams struct {
 type urIndexerDesignateReply struct {
 	// signed, and sent again until the network's log takes it, as while its store is on its way to another device
 	Pending bool `json:"pending,omitempty"`
+	// With Store: why the device that holds the network's storage took no such change. Nothing was named, and nothing waits.
+	Refusal *sidecar.DaemonStorageRefusal `json:"refusal,omitempty"`
+}
+
+// indexer.designate's answer for err, what became of the designation.
+func urIndexerDesignated(params *urIndexerParams, err error) (*urIndexerDesignateReply, error) {
+	if errors.Is(err, sidecar.ErrSidecarActPending) {
+		return &urIndexerDesignateReply{Pending: true}, nil
+	}
+	if refusal := sidecar.StoreNamingRefusal(err); params.Store && refusal != nil {
+		return &urIndexerDesignateReply{Refusal: &sidecar.DaemonStorageRefusal{Code: refusal.Code, Message: refusal.Message}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &urIndexerDesignateReply{}, nil
 }
 
 // One indexer as indexer.list answers it.
@@ -179,10 +195,7 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 					err = call.Sidecar.DesignateIndexer(ctx, protocol.IndexerScope(params.Scope), services, false,
 						follower.CurrentConfigKey, sidecar.SidecarActConfirmed, nil)
 				}
-				if err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
-					return nil, err
-				}
-				return &urIndexerDesignateReply{Pending: err != nil}, nil
+				return urIndexerDesignated(params, err)
 			},
 		},
 		{
@@ -395,6 +408,9 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, urMethodIndexerDesignate, params, true, reply); err != nil {
 		return err
 	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
+	}
 	// an indexer restarts at login: its unit, installed if absent (CORE-M2-09)
 	if _, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
 		return fmt.Errorf("designated, and the daemon's unit did not install: %w", err)
@@ -405,7 +421,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if store {
 		cli.printf("this device is the network's store indexer. On a device that has storage of its own, ur storage join brings its files in\n" +
-			"a store another device holds stays there until you start its move here: ur storage migrate\n")
+			"a store another device holds moves here by itself: ur storage migrate follows it\n")
 		return nil
 	}
 	cli.printf("this device is the %s indexer\n", urIndexerScopeName(scope))

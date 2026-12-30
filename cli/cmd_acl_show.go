@@ -23,10 +23,6 @@ type urAclSourceParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-type urAclSourceReply struct {
-	Source string `json:"source"`
-}
-
 var _ = registerUrAclPart(&urAclPart{
 	word: "show",
 	usage: []string{
@@ -38,15 +34,19 @@ var _ = registerUrAclPart(&urAclPart{
 func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "--file") {
-		reply := &urAclSourceReply{}
-		err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, reply)
+		document := &sidecar.AclPolicyDocument{}
+		err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, document)
 		if err != nil && strings.Contains(err.Error(), sidecar.ErrAclPolicyEditNoDocument.Error()) {
 			return runUrAclShowDocument(ctx, cli, network)
 		}
 		if err != nil {
 			return urAclEditError(err)
 		}
-		cli.printAclSource(reply.Source)
+		if document.Saved {
+			// a daemon of before it was said names no version
+			cli.sayAclPolicySaved(document)
+		}
+		cli.printAclSource(document.Source)
 		return nil
 	}
 	access, err := cli.teamAccess(ctx, network)
@@ -242,7 +242,7 @@ func urAclPeopleText(people []*sidecar.TeamAccessPerson) string {
 }
 
 // The policy in force, for a device that may save one.
-func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+func (self *urDaemonNetwork) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}

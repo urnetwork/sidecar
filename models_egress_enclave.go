@@ -268,10 +268,14 @@ type modelEnclaveConfigCheck struct {
 	device    *Sidecar
 	stateLock sync.Mutex
 	read      *MemberHarnessConfigRead
+	// both of the sponsor's files as an agents' incarnation read them in this check, and which one did
+	settings  *EnclaveDaemonSponsorSettings
+	enclaveId Id
+	sidecarId Id
 }
 
-// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
-// next check reads it again, so what the person changed holds from there.
+// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file, on an
+// agents' enclave with its own settings file. The next check reads again, so what the person changed holds from there.
 func (self *Sidecar) withModelEnclaveConfigCheck(ctx context.Context) context.Context {
 	return context.WithValue(ctx, modelEnclaveConfigCheckKey{}, &modelEnclaveConfigCheck{device: self})
 }
@@ -294,6 +298,36 @@ func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRea
 	defer self.stateLock.Unlock()
 	self.read = config
 	return config, nil
+}
+
+// The sponsor's settings of an agents' incarnation: what an earlier step of the same check read (withModelEnclaveConfigCheck),
+// and read's outside one. The caller judges them anew at each step. A check takes nothing from another incarnation's
+// read, nor from a failed one.
+func (self *Sidecar) enclaveSponsorSettingsOnce(ctx context.Context, enclaveId Id, sidecarId Id,
+	read func() (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonSponsorSettings, error) {
+	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if check == nil || check.device != self {
+		return read()
+	}
+	kept := func() *EnclaveDaemonSponsorSettings {
+		check.stateLock.Lock()
+		defer check.stateLock.Unlock()
+		if check.enclaveId != enclaveId || check.sidecarId != sidecarId {
+			return nil
+		}
+		return check.settings
+	}()
+	if kept != nil {
+		return kept, nil
+	}
+	settings, err := read()
+	if err != nil {
+		return nil, err
+	}
+	check.stateLock.Lock()
+	defer check.stateLock.Unlock()
+	check.settings, check.enclaveId, check.sidecarId = settings, enclaveId, sidecarId
+	return settings, nil
 }
 
 // On the daemon the sponsor's authenticated Harness file is the read source.
@@ -325,8 +359,35 @@ func readSponsorVaultAgain[T any](ctx context.Context, settings *ModelsKeySettin
 	return evsReadAgain(ctx, settings.ConfigReadAttemptCount, read)
 }
 
+// The one enclave and incarnation whose sponsor's settings read reads, held once a listing of the vault named them. A tag
+// is one enclave's for good, so no later read lists the vault for it. Each still asks which version of both files is
+// newest and whether its writer counts, and takes a harness file that did not change from the read before.
+type modelEnclaveSponsor struct {
+	tagId  Id
+	device Id
+	read   func(context.Context) (*EnclaveDaemonSponsorSettings, error)
+}
+
+// What reads the settings of tagId's enclave for device, nil where no listing named it yet.
+func (self *fetchEnclaveComponent) sponsorOf(tagId Id, device Id) *modelEnclaveSponsor {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.sponsor == nil || self.sponsor.tagId != tagId || self.sponsor.device != device {
+		return nil
+	}
+	return self.sponsor
+}
+
+// Holds sponsor for the reads after this one.
+func (self *fetchEnclaveComponent) holdSponsor(sponsor *modelEnclaveSponsor) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sponsor = sponsor
+}
+
 // One read, under the admission and the incarnation that stand as it is made. A vault that did not answer it is no
-// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor.
+// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor. Every step of an agent's run reads, so
+// only the first lists the vault for this enclave's file (modelEnclaveSponsor).
 func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
@@ -341,24 +402,53 @@ func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHar
 	if !ok {
 		return nil, ErrPlanEnclave
 	}
-	file, err := self.planEnclaveFile(ctx, admission)
+	component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
+	if err != nil {
+		return nil, err
+	}
+	if sponsor := component.sponsorOf(admission.EnclaveTagId, device); sponsor != nil {
+		settings, err := sponsor.read(ctx)
+		if err == nil && planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+			return settings.Harness, nil
+		}
+		if err != nil && !errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			return nil, err
+		}
+		// the file is gone or names another incarnation, which the listing below judges as a first read does
+	}
+	listing, err := self.planEnclaveSettings()
+	if err != nil {
+		return nil, err
+	}
+	place, err := listing.place()
+	if err != nil {
+		return nil, err
+	}
+	enclaveId, err := place.planEnclaveListed(ctx, admission)
 	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 		return nil, err
 	}
 	// a vault that lists no enclave names this one no more than a file of another incarnation does
-	if !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+	if enclaveId == nil {
 		return nil, ErrPlanEnclave
 	}
-	read, err := self.enclaveDaemonSponsorReadOnce(file.EnclaveId, device)
+	stores, err := self.enclaveSponsorStores(*enclaveId, device)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := read(ctx)
+	enclave, err := stores.enclave.Read(ctx, *enclaveId)
 	if err != nil {
 		return nil, err
 	}
-	if !planEnclaveIncarnation(settings.Enclave, admission.EnclaveTagId, device) {
+	if !planEnclaveIncarnation(enclave.File, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
-	return settings.Harness, nil
+	harness, err := readSponsorHarnessConfig(ctx, stores.harness)
+	if err != nil {
+		return nil, err
+	}
+	component.holdSponsor(&modelEnclaveSponsor{tagId: admission.EnclaveTagId, device: device, read: func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		return readEnclaveDaemonSponsorSettings(ctx, *enclaveId, stores.enclave, stores.harness)
+	}})
+	return harness, nil
 }

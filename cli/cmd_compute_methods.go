@@ -19,7 +19,7 @@ import (
 var errUrComputeRedeemUnderHarness = errors.New("only a person redeems a promotion code, not a program that an agent started")
 
 // What compute.refund answers a caller under a harness.
-var errUrComputeRefundUnderHarness = errors.New("only a person refunds a purchase, not a program that an agent started")
+var errUrComputeRefundUnderHarness = errors.New("a purchase is refunded by a person, not by a program that an agent started")
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
 // cannot name the caller or its network. A test replaces it.

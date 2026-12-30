@@ -250,7 +250,7 @@ func TestMovedCoreRulesAreInTheirAreaSkills(t *testing.T) {
 			name:    "an objective and two or three short queries, fast unless depth",
 			core:    "give an objective and two or three short queries, mode fast unless you need depth",
 			areas:   []string{SkillSearchName},
-			phrases: []string{"give two or three short keyword queries", "an objective, one sentence on what you need", "mode fast unless you need depth"},
+			phrases: []string{"give two or three short keyword queries", "and an objective, one sentence on what you need", "mode fast unless you need depth"},
 		},
 		{
 			name:    "cite, do not hoard",
@@ -332,7 +332,8 @@ func TestSkillCalendarAndSearchTextsCoverTheDesign(t *testing.T) {
 			"`calendar_add` for up to 20 events a call",
 			"`calendar_update` and `calendar_delete` with each event's uid",
 			"answers scope_required",
-			"a write without attendees goes at once",
+			"the first change that a session's agents make to a google calendar waits for the person's yes",
+			"a run that has read nothing untrusted writes at once where an event has no attendees",
 			"over mcp every write waits",
 			"a write to an event with attendees always waits",
 			"`approval_pending`",

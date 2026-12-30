@@ -85,7 +85,9 @@ func TestUrStorageCopiesAsksAboutAnUnknownHolder(t *testing.T) {
 				page.OtherHolderId, page.OtherHolderName, page.OtherHolderSinceMs = &otherId, one.name, 1_800_000_000_000
 			}),
 			page(func(page *sidecar.StorageCopies) {}),
-			page(func(page *sidecar.StorageCopies) { page.HolderId, page.HolderName = &copyId, "desk" }),
+			page(func(page *sidecar.StorageCopies) {
+				page.HolderId, page.HolderName, page.TakeOver = &copyId, "desk", sidecar.StorageTakeOverDone
+			}),
 		}}
 		started := pages.start(t, sidecar.DaemonMethodStorageCopiesPage, sidecar.DaemonMethodStorageCopiesAct)
 		cli, stdout, tty, stderr := newTestMigrateUrCli(started.socketPath, one.answers...)

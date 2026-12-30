@@ -1,0 +1,23 @@
+ur provider-key price: what a model costs, where ur can't know it
+
+For a model you chose whose price ur doesn't know, as on a server of your own,
+so that it counts toward the key's limit. Prices are in dollars for a million
+tokens, and 0 is free. ur asks for your yes.
+
+Options:
+  <model>              one model that you chose, by its id
+  <in>                 what a million tokens cost that go in
+  <out>                what a million tokens cost that come out
+  --cache-read=<usd>   what a million tokens cost that come from the cache
+  --cache-write=<usd>  what a million tokens cost that go into it
+  --window=<tokens>    how many tokens the model takes at once, such as 131072
+
+Examples:
+  ur provider-key price plumkey plum-large 0.40 1.60
+      40 cents in and 1.60 dollars out
+  ur provider-key price plumkey plum-large 0 0 --window=131072
+      free, with room for 131072 tokens
+
+See also:
+  ur provider-key models
+  ur provider-key limit

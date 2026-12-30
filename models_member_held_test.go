@@ -20,7 +20,9 @@ import (
 // A vault that can be away, answer wrongly, or say nothing at all.
 type testHeldVault struct {
 	*testMemberConfigVault
-	err     error
+	err error
+	// noted as a request of the read is refused, before it hangs
+	refused error
 	hang    bool
 	slow    chan struct{}
 	waiting chan struct{}
@@ -30,6 +32,7 @@ type testHeldVault struct {
 func (self *testHeldVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.count += 1
 	if self.hang {
+		noteStoreAnswer(ctx, self.refused)
 		self.waiting <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -199,6 +202,74 @@ func TestHarnessConfigHeldOnlyWhileSilent(t *testing.T) {
 		world.vault.err = answer
 		if read, err := world.process(t, world.phone).ReadOnDevice(ctx); !errors.Is(err, answer) || read != nil {
 			t.Errorf("%s: the copy was used: %v %v", name, read, err)
+		}
+	}
+}
+
+// A restore of an agent's edits needs no network (DESIGN 16.7): the copy decides for it also where the store's front says that the store is
+// down, at once or for as long as it is asked. An answer of the store's own, and a connection that isn't safe, decide against it. What it
+// goes on with, a start does not.
+func TestHarnessConfigHeldServesARestoreWhileTheStoreIsAway(t *testing.T) {
+	ctx := t.Context()
+	world := newTestHeldWorld(t)
+	world.vault.err = &EvsError{Status: 503}
+	if read, err := world.process(t, world.phone).ReadStoreAway(ctx); err == nil {
+		t.Fatal("a device that never read the settings went on anyway:", read)
+	}
+	world.vault.err = nil
+	world.vault.put(world.laptop, []byte(testHeldConfig))
+	if read, err := world.process(t, world.phone).ReadStoreAway(ctx); err != nil || read.OnDevice {
+		t.Fatal(read, err)
+	}
+
+	for name, answer := range map[string]error{
+		"no holder":   ErrStorageHolderOffline,
+		"unavailable": &EvsError{Status: 503},
+		"bad gateway": &EvsError{Status: 502},
+	} {
+		world.vault.err = answer
+		store := world.process(t, world.phone)
+		if read, err := store.ReadStoreAway(ctx); err != nil || !read.OnDevice || testHeldText(t, read) != "Answer in Dutch." {
+			t.Errorf("%s: the copy did not serve: %v %v", name, read, err)
+		}
+		if _, answered := answer.(*EvsError); !answered {
+			continue
+		}
+		if read, err := store.ReadOnDevice(ctx); !errors.Is(err, answer) || read != nil {
+			t.Errorf("%s: a start used the copy after a restore did: %v %v", name, read, err)
+		}
+	}
+	for name, answer := range map[string]error{
+		"revoked":       ErrEvsUnauthorized,
+		"forbidden":     &EvsError{Status: 403},
+		"too many":      &EvsError{Status: 429},
+		"a certificate": &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}},
+		"a false entry": ErrEvsEntryRefused,
+		"an old head":   ErrEvsChainBroken,
+	} {
+		world.vault.err = answer
+		if read, err := world.process(t, world.phone).ReadStoreAway(ctx); !errors.Is(err, answer) || read != nil {
+			t.Errorf("%s: the copy was used: %v %v", name, read, err)
+		}
+	}
+
+	// the read asks again after each refusal, until its time is up
+	world.vault.err, world.vault.hang = nil, true
+	for _, test := range []struct {
+		refused  error
+		isServed bool
+	}{{&EvsError{Status: 503}, true}, {&EvsError{Status: 403}, false}} {
+		world.vault.refused = test.refused
+		store := world.process(t, world.phone)
+		served := make(chan bool, 1)
+		go func() {
+			read, err := store.ReadStoreAway(ctx)
+			served <- err == nil && read.OnDevice
+		}()
+		<-world.vault.waiting
+		world.clock.Advance(world.settings.ConfigOfflineAfter)
+		if isServed := <-served; isServed != test.isServed {
+			t.Errorf("after %v until its time was up, the copy served: %t", test.refused, isServed)
 		}
 	}
 }

@@ -1,0 +1,15 @@
+ur run show: how one task is doing, and what came of it
+
+Shows its state, the session's last words, its result, and the question it waits
+with. Where the question can be answered here, its id is shown for ur run
+answer.
+
+Examples:
+  ur run show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      that task
+  ur run show 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur run ls
+  ur run answer

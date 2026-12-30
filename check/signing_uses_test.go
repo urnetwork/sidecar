@@ -171,16 +171,16 @@ func defaultCurveUses() map[string]curveUse {
 			why: "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"fill/copy.go p-256": {
-			question: "the sealed copy for Apple's AutoFill (fill/copy.go): no row in 2.6 yet",
-			why:      "HPKE's P-256 public key that the app seals the logins' copy to, whose private half a helper's Secure Enclave holds: encryption, not a signature",
+			question: "owner decision 1593",
+			why:      "§18.8's copy for Apple's extension: the two keys that the app seals to are points of P-256, the kind that the Secure Enclave holds for the unlock. No session and no statement rests on them",
 		},
 		"fill/passkey.go p-256": {
 			row: "passkey",
 			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
 		},
 		"fill/saved.go p-256": {
-			question: "the sealed copy for Apple's AutoFill (fill/copy.go): no row in 2.6 yet",
-			why:      "HPKE's P-256 key that a helper seals what it saved to, the app's alone to open: encryption, not a signature",
+			question: "owner decision 1593",
+			why:      "§18.8's login saved while filling, sealed to the same two keys as fill/copy.go's copy, and taken out once the vault has it",
 		},
 		"git_host_person_key.go ed25519": {
 			row: "ssh-host",
@@ -232,11 +232,11 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"mail_passkey_windows_request.go p-256": {
 			row: "outside",
-			why: "Windows 11's own signature on a passkey request, under the key it gave when the app signed up: Windows' choice",
+			why: "the signature by which Windows says that a passkey's request is its own (§18.8), under the key of Windows' choice that webauthn.dll names; a request that passes still asks the person",
 		},
 		"mail_passkey_windows_request.go rsa-2048": {
 			row: "outside",
-			why: "the least RSA taken of the key Windows signs its passkey requests with: Windows' choice",
+			why: "the same signature under an RSA key of Windows' choice, and the least modulus taken",
 		},
 		"page_member_presence_browser.go p-256": {
 			row: "presence",
@@ -244,11 +244,11 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"plan_jwks.go p-256": {
 			row: "outside",
-			why: "xAI's ES256 signature on its ID token, under a key at its own metadata's address",
+			why: "xAI's ID token at a plan's sign-in (DESIGN-COMPUTE §30.5), ES256 as xAI signs it, under a key that it publishes",
 		},
 		"plan_jwks.go rsa-2048": {
 			row: "outside",
-			why: "the least RSA taken of OpenAI's RS256 key for its ID token",
+			why: "OpenAI's ID token at a plan's sign-in (DESIGN-COMPUTE §30.5), RS256 as OpenAI signs it, under a key that it publishes, and the least modulus taken",
 		},
 		"presence_auth_data.go p-256": {
 			row: "presence",

@@ -245,6 +245,22 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	}}}
 }
 
+// The daemon and its unit, and beside them the last crash that a daemon of this instance left a trace of.
+func (self *urDoctor) daemonAndCrashes(ctx context.Context) []urDoctorFinding {
+	findings := self.daemon(ctx)
+	crashes := urDaemonCrashes(self.state, self.cli.settings.DaemonLog)
+	if len(crashes) == 0 {
+		return findings
+	}
+	message := "The daemon crashed on " + crashes[0].at.UTC().Format("2006-01-02 at 15:04 UTC") + ". Its trace is " + crashes[0].path + "."
+	if earlier := len(crashes) - 1; earlier == 1 {
+		message += " An earlier one is beside it."
+	} else if 1 < earlier {
+		message += fmt.Sprintf(" %d earlier ones are beside it.", earlier)
+	}
+	return append(findings, urDoctorNote(message))
+}
+
 // Do not restart a unit into a port conflict, even when the other loopback address works.
 func urDoctorGatewayBusy(status *sidecar.GatewayServerStatus) bool {
 	for _, address := range status.Addresses {
@@ -454,8 +470,8 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
 			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
-	for _, advice := range status.CredentialStoreAdvice {
-		findings = append(findings, urDoctorFailure(advice))
+	for _, store := range status.CredentialStores {
+		findings = append(findings, urDoctorFailure(store.Advice))
 	}
 	return findings
 }

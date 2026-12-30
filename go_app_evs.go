@@ -185,7 +185,7 @@ func (self *goAppRun) inSource(repoId Id, path string) (string, bool) {
 // Works out where a call reaches and which folder the person is asked for, or why the path is none.
 func (self *goAppRun) evsPlace(ctx context.Context, request *goAppRequest, args *wire.EvsRequest, write bool, isList bool) (*goAppEvsPlace, error) {
 	// before a name is looked up, so that an agent's Go app learns nothing from which error it gets
-	if err := self.agentMay(request.name()); err != nil {
+	if err := self.agentMay(ctx, request.name()); err != nil {
 		return nil, err
 	}
 	if write && EvsPlaceIsFolder("", args.Path) {
@@ -238,7 +238,7 @@ func (self *goAppRun) evsPlace(ctx context.Context, request *goAppRequest, args 
 
 // The three checks before anything is reached: for each operation the guard's table and §8's allow for this device, then
 // the person's permission. A refusal in a repo that the program may not see says that it isn't there.
-func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operations ...harnessRepoOperation) (goAppEvsRepo, error) {
+func (self *goAppRun) evsCheck(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operations ...harnessRepoOperation) error {
 	network := self.network.design()
 	refusedAs := func(refusal *GoAppError) error {
 		self.recordAct(request.name(), place.need.name, GoAppActRefused, "")
@@ -251,26 +251,37 @@ func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place
 		return refusedAs(newGoAppError(GoAppCodeRefused, "a Go app can't reach this", cause))
 	}
 	if network.RepoKind(place.repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
-		return nil, refused(ErrHarnessGuardRefused)
+		return refused(ErrHarnessGuardRefused)
 	}
 	for _, operation := range operations {
 		if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, place.repoId, operation, place.path)}); err != nil {
-			return nil, refused(err)
+			return refused(err)
 		}
 		action := protocol.AclAction_ACL_ACTION_READ
 		if operation == harnessRepoWrite || operation == harnessRepoDelete {
 			action = protocol.AclAction_ACL_ACTION_WRITE
 		}
 		if err := harnessDesignAllow(network, self.clock.Now(), harnessDesignRepoAccess(place.repoId, action)); err != nil {
-			return nil, refused(err)
+			return refused(err)
 		}
 	}
 	if _, err := self.need(ctx, request, place.need); errors.Is(err, errGoAppRefused) {
-		return nil, refusedAs(errGoAppRefused)
+		return refusedAs(errGoAppRefused)
 	} else if err != nil {
 		self.recordAct(request.name(), place.need.name, goAppOutcomeOf(err), "")
-		return nil, err
+		return err
 	}
+	return nil
+}
+
+// The repo that a call reaches, once the checks passed.
+func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operations ...harnessRepoOperation) (goAppEvsRepo, error) {
+	if !goAppChecksSwitchedOff() {
+		if err := self.evsCheck(ctx, request, place, operations...); err != nil {
+			return nil, err
+		}
+	}
+	network := self.network.design()
 	if place.need.write && (harnessAgentConfigPath(network.Ingest(), place.path) || harnessSkillsOwnPath(network, place.repoId, place.path)) {
 		// what tells the agents what to do is written by a person, or by an agent whose write a person approved
 		return nil, newGoAppError(GoAppCodeRefused, "a Go app doesn't write the agents' own files", nil)
@@ -315,7 +326,7 @@ func goAppEvsReadCall(ctx context.Context, run *goAppRun, request *goAppRequest)
 	operations := []harnessRepoOperation{harnessRepoRead}
 	if args.ToWrite {
 		// it is opened to be written, so what would refuse the write refuses it now
-		if err := run.agentMay(goAppAreaEvs + "." + wire.CallWrite); err != nil {
+		if err := run.agentMay(ctx, goAppAreaEvs+"."+wire.CallWrite); err != nil {
 			return nil, nil, err
 		}
 		operations = append(operations, harnessRepoWrite)

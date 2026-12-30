@@ -264,10 +264,15 @@ func (self *mcpAttachedBindings) taskQueue() *sidecar.HarnessSessionQueue {
 // time that it has one. The task that ran in the turn ends with it all the
 // same: its result needs no hook, and the session would never take another.
 func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess, event *HookEvent, task sidecar.AgentThreadId) {
-	if event.attached == nil {
+	if event.attached == nil && !event.locked {
 		return
 	}
 	host, relay, err := self.toldTaskPeerOf(hello, network, caller)
+	if err == nil && event.attached == nil {
+		// what the turn answered was not captured, and the run would hold the session's place for good
+		host.EndUncaptured(ctx, relay, event.SessionId, task)
+		return
+	}
 	if err == nil {
 		ctx, cancel := self.toldAfterHook(ctx)
 		defer cancel()

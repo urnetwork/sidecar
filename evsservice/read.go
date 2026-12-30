@@ -72,10 +72,11 @@
 // after its horizon hold no more, which is so below a creation whose fold replaced what the entry held, the ref's
 // statements below them, newest first, the window's and then their log pages' (scanBelow). So History walks from a
 // creation into the removal before it and the life that removal ended. A path with nothing at or below the number
-// answers with no version. The scan finds the path only in the epochs the request names it in, and ends at a
-// statement of another, answering none below it; it reads at most ReadVersionScanCount versions below the window,
-// past which the read answers 503, unfinished, rather than a path that may hold an earlier life read as holding
-// none (question evs-read-earlier-lives-scan-bound).
+// answers with no version. The scan finds the path in the epochs the request names it in, and in an older one by
+// what evs keeps of the cut-over (read_older_epochs.go), and ends at the cut-over right below a creation, answering none
+// below it (owner decision 568); it reads at most ReadVersionScanCount versions below the window, past which the read
+// answers 503, unfinished, rather than a path that may hold an earlier life read as holding none (question
+// evs-read-earlier-lives-scan-bound).
 //
 // A version a re-seed brought back without its content answers so, the newest too, unless it is replaced or dropped: its
 // entry version, statement and proof with a state of its own (read_absent.go).
@@ -215,6 +216,8 @@ type readAttempt struct {
 	// format 2: the repo's drops as this read found them, and the DROP statements and bodies it has carried
 	// (read_drop.go)
 	drops *readDrops
+	// The bytes of path map parts, and of the parts of a tail in parts, read so far (read_older_epochs.go).
+	pathMapByteCount int64
 }
 
 // The attempt for body, its paths parsed and its bounds held.
@@ -985,8 +988,8 @@ func (self *readAttempt) versionByNumber(path *readPath, reply *protocol.EvsRead
 	}
 	if !served {
 		if err := self.belowVersion(path, reply); err != nil {
-			if errors.Is(err, errReadScanBound) && self.engine.log.V(1).Enabled() {
-				self.engine.log.Infof("[evs] read: repo %s ref %s: a read by number past its scan bound", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId))
+			if (errors.Is(err, errReadScanBound) || errors.Is(err, errReadPathMap)) && self.engine.log.V(1).Enabled() {
+				self.engine.log.Infof("[evs] read: repo %s ref %s: a read by number unfinished: %v", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), err)
 			}
 			return err
 		}
@@ -1112,6 +1115,7 @@ func (self *readAttempt) belowVersion(path *readPath, reply *protocol.EvsReadPat
 		return err
 	}
 	limit := self.head.Head.GetVersion() + 1
+	var oldest *EvsNewest
 	for {
 		event, err := scan.below(limit)
 		if err != nil {
@@ -1126,11 +1130,11 @@ func (self *readAttempt) belowVersion(path *readPath, reply *protocol.EvsReadPat
 		if evsNewestNumber(event) <= path.version {
 			return self.answerNumbered(path, reply, event)
 		}
-		limit = event.CommitVersion
+		oldest, limit = event, event.CommitVersion
 	}
-	// below holds every window version after the horizon and every version the entry holds below limit, so what is
-	// left is at or below both
-	event, err := self.scanBelow(path, min(limit-1, path.read.FoldedThrough))
+	// what is left stands below limit; a prefix's removal the window holds after the horizon may be of it, since below
+	// passes over one that ended no version it can see, as one of an epoch the request doesn't name
+	event, err := self.scanBelow(path, limit-1, oldest)
 	if err != nil || event == nil {
 		return err
 	}
@@ -1150,26 +1154,55 @@ func (self *readAttempt) answerNumbered(path *readPath, reply *protocol.EvsReadP
 // The path's newest version or removal at or below path.version among the ref's statements from version from down:
 // the window's records, then those their log pages place (readPushes.at), each by its digest and then its change list
 // under the path's token path in its own epoch, an inline list from its statement and only a write's entry version
-// from its payload. A prefix's removal ends the path one past the version below it, when one stood there. nil where
-// nothing stands at or below the number down to version 1, or down to a statement of an epoch the request names the
-// path in none of, where evs cannot find it; errReadScanBound past ReadVersionScanCount versions below the window.
-func (self *readAttempt) scanBelow(path *readPath, from uint64) (*EvsNewest, error) {
+// from its payload. A prefix's removal ends the path one past the version below it, when one stood there. An older epoch
+// that the request doesn't name the path in is read by the token path that evs finds itself, from the oldest version the
+// entry holds or the cut-over's map (read_older_epochs.go), but the scan ends at the cut-over right below a creation
+// (owner decision 568). oldest is the lowest of what the entry and the window hold, nil for nothing. nil where nothing
+// stands at or below the number down to version 1 or to the scan's end; errReadScanBound past ReadVersionScanCount
+// versions below the window.
+func (self *readAttempt) scanBelow(path *readPath, from uint64, oldest *EvsNewest) (*EvsNewest, error) {
 	head := self.head.Head
 	current := EvsHeadCurrentEpoch(head)
 	windowFirst := EvsHeadWindowFirstVersion(head)
+	window, err := EvsHeadWindow(head)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrEvsHeadInvalid, err)
+	}
+	// the newest cut-over the window holds, 0 for none: every version of the window above it is of the current epoch, whose
+	// digest alone passes over it, its record unread
+	cutOver := uint64(0)
+	for i, entry := range window {
+		if entry.PathEpoch() {
+			cutOver = windowFirst + uint64(i)
+		}
+	}
+	// whether the lowest thing met of the path so far is a creation
+	created, err := self.nameOldest(path, oldest)
+	if err != nil {
+		return nil, err
+	}
 	// the lowest prefix removal met since the last change of the path itself: it ended the path only if one stood
 	var prefixRemoval *EvsNewest
 	for version := from; 1 <= version; version -= 1 {
 		if version < windowFirst && uint64(self.settings.ReadVersionScanCount) < windowFirst-version {
 			return nil, errReadScanBound
 		}
+		if windowFirst <= version && cutOver < version && !window[version-windowFirst].PathsDigest.MayChange(path.tokens.Current) {
+			continue
+		}
 		push, err := self.pushes.at(version)
 		if err != nil {
 			return nil, err
 		}
-		tokenPath := path.tokens.In(max(1, push.statement.Push.GetPathEpoch()), current)
+		epoch := max(1, push.statement.Push.GetPathEpoch())
+		tokenPath := path.tokens.In(epoch, current)
+		if tokenPath == nil && !created {
+			if tokenPath, err = self.tokenPathBefore(path, version, epoch); err != nil {
+				return nil, err
+			}
+		}
 		if tokenPath == nil {
-			// an epoch the request names the path in none of: evs cannot find the path there
+			// an epoch nothing names the path in: it didn't stand at the cut-over above, or a creation ends the scan
 			return nil, nil
 		}
 		if !push.entry.PathsDigest.MayChange(tokenPath) {
@@ -1211,6 +1244,8 @@ func (self *readAttempt) scanBelow(path *readPath, from uint64) (*EvsNewest, err
 		if own == nil {
 			if prefixRemoved {
 				prefixRemoval = &EvsNewest{CommitVersion: version, PushId: pushId, RemovedByPrefix: true}
+				// the life it ended, if one stood, may have come across the cut-over below
+				created = false
 			}
 			continue
 		}
@@ -1230,6 +1265,7 @@ func (self *readAttempt) scanBelow(path *readPath, from uint64) (*EvsNewest, err
 		if evsNewestNumber(event) <= path.version {
 			return event, nil
 		}
+		created = own.WritesEntry() && own.Change.GetBaseEntryVersion() == 0
 	}
 	return nil, nil
 }

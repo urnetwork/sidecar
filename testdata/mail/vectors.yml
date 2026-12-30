@@ -525,6 +525,18 @@ messages:
       retry_after_ms: 60000
       update_time_ms: 1793923200000
       tls_level: 3
+  - name: outcome-at-a-limit
+    type: MailOutcome
+    hex: "0a0f6f7574736964652e6578616d706c65280338e0d4034080e89ef19a345218736d74705f636f6e6e656374696f6e735f7065725f646179583260326801"
+    text: |
+      domain: "outside.example"
+      outcome: MAIL_OUTCOME_DEFERRED
+      retry_after_ms: 60000
+      update_time_ms: 1793923200000
+      limit_key: "smtp_connections_per_day"
+      limit: 50
+      used: 50
+      upgrade: true
   - name: outcome-record
     type: MailOutcomeRecord
     hex: "0a1d0a0e73656e6465722e6578616d706c65100128014080e89ef19a3448010a1e0a0f6f7574736964652e6578616d706c65280338e0d4034081e89ef19a34"

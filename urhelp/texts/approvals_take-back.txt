@@ -1,0 +1,16 @@
+ur approvals take-back: end something you approved for longer
+
+Shows what ends and what stays, and asks you first. The agent, device or person
+then has to ask you again.
+
+Options:
+  <id>  the id that ur approvals lasting shows
+
+Examples:
+  ur approvals take-back 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that approval, after your yes
+  ur approvals take-back 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same, where you are in more than one network
+
+See also:
+  ur approvals lasting

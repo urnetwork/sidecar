@@ -50,6 +50,8 @@ const (
 	// One kind's signatures are over other bytes.
 	FakeReleaseEd25519OverOtherBytes FakeReleaseBreak = "ed25519-signature-over-other-bytes"
 	FakeReleaseMldsaOverOtherBytes   FakeReleaseBreak = "mldsa-signature-over-other-bytes"
+	// The signature for install.sh is the right key's under another namespace. ur never reads that one, and takes the release.
+	FakeReleaseOtherInstallNamespace FakeReleaseBreak = "install-signature-under-another-namespace"
 	// The signed sums' line for ur-release.json is not the served statement's.
 	FakeReleaseOtherStatement FakeReleaseBreak = "statement-not-the-one-listed"
 	// The signed sums hold no line for ur-release.json.
@@ -62,8 +64,8 @@ const (
 func FakeReleaseBreaks() []FakeReleaseBreak {
 	return []FakeReleaseBreak{
 		FakeReleaseNoSig, FakeReleaseNoSigs, FakeReleaseNoMldsaSignature, FakeReleaseOtherEd25519Key, FakeReleaseOtherMldsaKey,
-		FakeReleaseOtherMldsaContext, FakeReleaseEd25519OverOtherBytes, FakeReleaseMldsaOverOtherBytes, FakeReleaseOtherStatement,
-		FakeReleaseUnlistedStatement, FakeReleaseOtherArtifacts,
+		FakeReleaseOtherMldsaContext, FakeReleaseEd25519OverOtherBytes, FakeReleaseMldsaOverOtherBytes, FakeReleaseOtherInstallNamespace,
+		FakeReleaseOtherStatement, FakeReleaseUnlistedStatement, FakeReleaseOtherArtifacts,
 	}
 }
 
@@ -295,7 +297,7 @@ func (self *FakeRelease) sum() {
 // Signs the sums as Break leaves it.
 func (self *FakeRelease) sign() error {
 	edPair, mldsaPair := self.Pair, self.Pair
-	mldsaContext := releasesig.ReleaseContext
+	mldsaContext, sshNamespace := releasesig.ReleaseContext, FakeInstallNamespace
 	edMessage, mldsaMessage := self.Sums, self.Sums
 	otherMessage := append([]byte("other "), self.Sums...)
 	if self.Break == FakeReleaseOtherEd25519Key || self.Break == FakeReleaseOtherMldsaKey {
@@ -313,6 +315,8 @@ func (self *FakeRelease) sign() error {
 	switch self.Break {
 	case FakeReleaseOtherMldsaContext:
 		mldsaContext = "urnetwork-policy-1"
+	case FakeReleaseOtherInstallNamespace:
+		sshNamespace = "ur-compute-policy"
 	case FakeReleaseEd25519OverOtherBytes:
 		edMessage = otherMessage
 	case FakeReleaseMldsaOverOtherBytes:
@@ -326,7 +330,7 @@ func (self *FakeRelease) sign() error {
 		}
 		lines = append(lines, line)
 	}
-	sshsig, err := edPair.SignSsh(FakeInstallNamespace, edMessage)
+	sshsig, err := edPair.SignSsh(sshNamespace, edMessage)
 	if err != nil {
 		return err
 	}

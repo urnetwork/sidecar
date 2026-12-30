@@ -446,7 +446,7 @@ func TestUrGoDaemonBuildsWithTheCompilerInsideUr(t *testing.T) {
 func TestUrGoHelpShowsHowTheSourceOpensAFile(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("")
 	code := cli.main(t.Context(), []string{"ur", "go", "--help"})
-	for _, want := range []string{"ur go build [<folder>]", `import "github.com/urnetwork/` + `sidecar/ur":`, `ur.Open("/evs/family/visits.csv", "r")`} {
+	for _, want := range []string{"github.com/urnetwork/" + "sidecar/ur", `ur.Open("/evs/family/visits.csv", "r")`} {
 		if code != urExitOk || !strings.Contains(stdout.String(), want) {
 			t.Errorf("the help: %d, without %q in\n%s", code, want, stdout)
 		}

@@ -28,6 +28,7 @@ EvsRepoObject.migration_group_forms: {number: 17, type: bytes, row: evs-1, sees:
 EvsRepoObject.migration_activation_receipt: {number: 18, type: bytes, row: evs-1, sees: "activation identity, source Genesis, signed GroupForm and ref proof digests"}
 EvsRepoObject.migration_source_cut: {number: 19, type: bytes, row: evs-1, sees: "random identity of the protected source cut"}
 EvsRepoObject.moved_frees: {number: 20, type: EvsMovedFrees, row: evs-1, sees: "whether the removal of a moved repo's history has begun and ended"}
+EvsRepoObject.move_proof: {number: 22, type: EvsMoveProof, row: evs-1, pending: "DESIGN.md 11.13.1's proof row: evs-1 gains how far a mover has proven its copy while the repo is moving (owner decision 1593)"}
 EvsRepoObject.lost_ref_ids: {number: 23, type: repeated bytes, row: evs-1, sees: "up to 64 ref ids that came back after a site loss without content nothing explains"}
 EvsRepoObject.lost_refs_more: {number: 24, type: bool, row: evs-1, sees: "whether there were more"}
 
@@ -108,9 +109,23 @@ EvsListedObject.key: {number: 1, type: string, row: evs-10, sees: "object key wi
 EvsListedObject.byte_count: {number: 2, type: uint64, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.sha256: {number: 3, type: bytes, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.entry_state: {number: 4, type: string, row: evs-10, sees: "no object metadata but an idx/ entry's state while its head lists sources"}
+# The store's word that its own disk gives no size or checksum for the key, or no bytes. It is in a store snapshot's answers alone.
+EvsListedObject.damaged: {number: 5, type: bool, row: evs-10, sees: "object key with its size, checksum"}
 EvsMoveRequest.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
 EvsMoveRequest.to: {number: 2, type: EvsRepoState, row: evs-1, sees: "arriving, moving and moved"}
 EvsMoveRequest.moved_to: {number: 3, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}
+EvsMoveProof.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
+EvsMoveProof.through: {number: 2, type: string, row: evs-1, pending: "as EvsRepoObject.move_proof"}
+EvsMoveProof.whole: {number: 3, type: bool, row: evs-1, pending: "as EvsRepoObject.move_proof"}
+EvsMoveProofRequest.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
+EvsMoveProofRequest.after: {number: 2, type: string, row: evs-1, pending: "as EvsRepoObject.move_proof: one run of the repo's keys, their count and a hash over them, and the keys that no version names"}
+EvsMoveProofRequest.through: {number: 3, type: string, row: evs-1, pending: "as EvsRepoObject.move_proof: one run of the repo's keys, their count and a hash over them, and the keys that no version names"}
+EvsMoveProofRequest.object_count: {number: 4, type: uint64, row: evs-1, pending: "as EvsRepoObject.move_proof: one run of the repo's keys, their count and a hash over them, and the keys that no version names"}
+EvsMoveProofRequest.sha256: {number: 5, type: bytes, row: evs-1, pending: "as EvsRepoObject.move_proof: one run of the repo's keys, their count and a hash over them, and the keys that no version names"}
+EvsMoveProofRequest.unnamed: {number: 6, type: repeated string, row: evs-1, pending: "as EvsRepoObject.move_proof: one run of the repo's keys, their count and a hash over them, and the keys that no version names"}
+EvsMoveProofReply.through: {number: 1, type: string, row: evs-1, pending: "as EvsRepoObject.move_proof"}
+EvsMoveProofReply.whole: {number: 2, type: bool, row: evs-1, pending: "as EvsRepoObject.move_proof"}
+EvsMoveProofReply.differs: {number: 3, type: bool, row: evs-1, pending: "as EvsRepoObject.move_proof"}
 EvsLeaseRequest.ref_id: {number: 1, type: bytes, row: evs-2, sees: "ref ids"}
 EvsLeaseRequest.base_version: {number: 2, type: uint64, row: evs-12, sees: "base version and chain"}
 EvsLeaseRequest.ms: {number: 3, type: uint32, row: evs-3, sees: "any seal lease"}
@@ -267,18 +282,3 @@ EvsPidxRecord.place: {number: 5, type: EvsPlace, row: evs-17, sees: "each record
 EvsPidxLogPage.page: {number: 1, type: uint64, row: evs-17, sees: "offsets for the versions and log pages it holds"}
 EvsPidxLogPage.offset: {number: 2, type: uint64, row: evs-17, sees: "offsets for the versions and log pages it holds"}
 EvsPidxLogPage.length: {number: 3, type: uint32, row: evs-17, sees: "offsets for the versions and log pages it holds"}
-
-# What a mover proves of its destination before the move is whole.
-EvsRepoObject.move_proof: {number: 22, type: EvsMoveProof, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProof.migration_id: {number: 1, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProof.through: {number: 2, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProof.whole: {number: 3, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.migration_id: {number: 1, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.after: {number: 2, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.through: {number: 3, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.object_count: {number: 4, type: uint64, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.sha256: {number: 5, type: bytes, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofRequest.unnamed: {number: 6, type: repeated string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofReply.through: {number: 1, type: string, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofReply.whole: {number: 2, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}
-EvsMoveProofReply.differs: {number: 3, type: bool, row: evs-1, pending: "how far a move's destination is proven: evs-1 shows a move's id and state, and its words do not name the proof yet"}

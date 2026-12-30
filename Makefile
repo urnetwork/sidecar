@@ -19,7 +19,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test tagged-test tagged-linux-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -119,6 +119,14 @@ stack-test:
 # The rooms of an evaluation's measured agents on a Linux kernel (DESIGN-COMPUTE §41.19), in a container of Docker's.
 rooms-test:
 	GO="$(GO)" local/rooms.sh
+
+# The tests that only a build with a tag of its own has, which ./... leaves out: those that this machine runs, and those
+# that need a Linux kernel, in a container of Docker's.
+tagged-test:
+	GO="$(GO)" TEST_TIMEOUT="$(TEST_TIMEOUT)" local/tagged.sh
+
+tagged-linux-test:
+	GO="$(GO)" TEST_TIMEOUT="$(TEST_TIMEOUT)" local/tagged.sh --linux
 
 # §22.7's list: the fenced block under **The list** in §2.8, byte for byte and comments included, at
 # the top of the repository. check/metadata_list_test.go fails when the two differ, so a row changes

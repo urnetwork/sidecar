@@ -1,0 +1,19 @@
+ur cloud delete: delete a server and its disk
+
+Asks your cloud what the server is, shows you its answer, and deletes the server
+and everything on it after your yes. Of one that wasn't finished it deletes what
+was made. It can't be undone.
+
+Options:
+  --cloud=<cloud>  where to look, gcp or aws; where ur's record has it if left
+      out
+
+Examples:
+  ur cloud delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      deletes that server, after your yes
+  ur cloud delete 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --cloud=aws
+      the same, where the record names the wrong cloud
+
+See also:
+  ur cloud forget
+  ur cloud stop

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An abandoned project picker and the lifetime of its setup token, on the fake GCP adapter (QD-1857).
 

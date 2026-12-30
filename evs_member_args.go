@@ -121,8 +121,8 @@ func (self *Sidecar) evsConfigFollow(ctx context.Context) error {
 
 // EvsClientArgs.ConfigWait: waits until the network's config follower's client has applied position n
 // (ConfigClient.WaitForPin), the client whose newest verified state the follower's VerifiedState gives, standing or
-// still catching up to its anchor. ErrEvsNoConfig at once where no follower or client runs, which withholds the
-// statement as before.
+// still catching up to its anchor; a read's wait (evsReadWaitKey) ends sooner where the follows go on failing
+// (waitForReadersPin). ErrEvsNoConfig at once where no follower or client runs, which withholds the statement as before.
 func (self *Sidecar) evsConfigWait(ctx context.Context, n uint64) error {
 	follower := self.ConfigFollower()
 	if follower == nil {
@@ -132,7 +132,11 @@ func (self *Sidecar) evsConfigWait(ctx context.Context, n uint64) error {
 	if client == nil {
 		return ErrEvsNoConfig
 	}
-	_, err := client.WaitForPin(ctx, n)
+	wait := client.WaitForPin
+	if ctx.Value(evsReadWaitKey{}) != nil {
+		wait = client.waitForReadersPin
+	}
+	_, err := wait(ctx, n)
 	return err
 }
 

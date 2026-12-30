@@ -96,6 +96,16 @@ func (self *RecordAuthTestNetwork) Revoke(signerId Id, sidecarId Id, sinceN uint
 	return self.net.n
 }
 
+// The row of a device the network admitted as its config log has it now, with when it was removed.
+func (self *RecordAuthTestNetwork) DeviceRow(sidecarId Id) *bridge.SidecarRow {
+	self.net.t.Helper()
+	row := self.net.log.State().SidecarRow(sidecarId)
+	if row == nil {
+		self.net.t.Fatal("the network never admitted the device")
+	}
+	return row
+}
+
 // Publishes a base that leaves the fold where it is, as every saved config head does (ConfigWriter.SaveHead).
 func (self *RecordAuthTestNetwork) SaveConfig() uint64 {
 	self.net.t.Helper()

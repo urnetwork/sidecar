@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -147,6 +148,18 @@ func (self *Sidecar) busyWith() string {
 	}
 	if sidecarIndexerBusy != nil && sidecarIndexerBusy(self) {
 		return "indexer"
+	}
+	return ""
+}
+
+// The harness of an open session that this device offers to the person's other devices, "" for none: Claude Code, Codex or
+// a similar program that they started themselves. It keeps the keychain open (owner decision 1716). A daemon needs nothing of
+// it to stay up, whose `ur mcp` session of that program already keeps it.
+func (self *Sidecar) offeredHarness() string {
+	for _, harness := range self.offeredHarnesses.Get() {
+		if name := harness(); name != "" {
+			return name
+		}
 	}
 	return ""
 }
@@ -513,8 +526,9 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 }
 
 // For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
-// the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked, or as ctx ends, with the instance's
-// error while it stays shut. Nothing that runs by itself calls this.
+// the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked or its run loop has left it there, or
+// as ctx ends, with the instance's error while it stays shut, and with ErrSidecarStoreFailed where this network's own
+// keychain fails (D-CORE-15). Nothing that runs by itself calls this.
 func (self *Sidecar) Use(ctx context.Context) error {
 	if self.instance == nil || self.isClosed() {
 		return ErrSidecarClosed
@@ -526,7 +540,40 @@ func (self *Sidecar) Use(ctx context.Context) error {
 		return nil
 	}
 	self.wake()
-	return self.awaitState(ctx, func(state SidecarState) bool { return state != SidecarStateLocked })
+	return self.awaitUnlocked(ctx)
+}
+
+// Waits until the Sidecar has left Locked, or until the run loop has acted on all it was told and left it there, as it does
+// where the network's keychain fails (lockFailedKeychain): the caller's own request says so then, and none of the person's,
+// `ur status` above all, stands still for it.
+func (self *Sidecar) awaitUnlocked(ctx context.Context) error {
+	if self.done == nil {
+		return self.instance.stateError()
+	}
+	for {
+		pass, passed := self.passes.Get()
+		instanceState, instanceChanged := self.instance.State()
+		// read after the pass, which sets it
+		state, stateChanged := self.state.Get()
+		if state != SidecarStateLocked {
+			return nil
+		}
+		if pass == (sidecarPass{wakeCount: self.wakes.Value(), instanceState: instanceState}) {
+			if err := self.instance.stateError(); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w: this network's keychain does not open", ErrSidecarStoreFailed)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-stateChanged:
+		case <-passed:
+		case <-instanceChanged:
+		}
+	}
 }
 
 // Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of

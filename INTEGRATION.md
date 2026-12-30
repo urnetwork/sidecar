@@ -1,482 +1,112 @@
-# Sidecar: integration test handoff
+# Sidecar: the integration tests
 
-## FINAL-MERGE1 integration targets
+This document plans the end-to-end tests of Sidecar, says how they run and what they gate. The cases are in
+[section 10](#10-the-end-to-end-integration-tests), and [section 11](#11-the-schedule-area-by-area) says which run and
+what the last whole pass gave.
 
-The November tables below describe the original assessment. Use these targets for the changed paths.
-Keep the original end-to-end scenarios, including refusals, restarts and live legs. Each row names a starting
-point for a local check. A passing local check does not establish a live result.
-
-### Integration work handed to the next developer
-
-The owner assigned integration testing to the next developer on December 21, 2026. QD-2260 waives remaining runtime waiting for this FINAL-MERGE1 source/merge acceptance using independently reviewed exact source ancestry and available evidence. Source acceptance records are complete (474 accepted, zero pending or reconcile, one owner-deferred board track); no unissued test is credited as passing. Keep the actual current source pins and final handoff in [FINALIZE3.md](FINALIZE3.md). QD-2257 governs matched integrated coverage and QD-2259 governs concurrent independent execution. The current handoff authorizes no live service, production, distribution or deployment activity. The final shared component register `QD-2260-shared-components-register-final-1.json` (SHA-256 `25bbdf444a8b4d1f15a0d236656510d2b7e5bf4e4c8babf70450df6d4c7feb49`, 287 references) records source_acceptance_complete=true and aggregate_complete=false.
-
-**Preserved actual local evidence.** W208 natural root plain and hooks and modules passed on their recorded inputs. W208 natural rules had an actual named failure; W213's corrected targeted ten positives supply scoped evidence. Keep the current SDK JS/Wasm vet and Page build, eight witnesses, three declaration readers, Windows vets, official iOS writer (450 to 456, one write and 12 passes), and other named/platform/browser controls with their actual input records. W182's browser scope includes six Chrome and sixty Node observations. W211 corrected the public factory cleanup with actual fresh, grouped and barrier controls. W205 Android's three broad profiles each had one stale Burner assertion failure. W212 supplies the exact correction and adverse controls. The W213 current native AAR, Java/class parity, four signed debug APKs and Play Kotlin compile passed their local artifact/readback checks. W57's later corrected three Android profile runs passed 2215/2460/2460 cases on their exact roles. Keep real connected-device and distribution duties separate. Prior and later natural-component results are mapped by the independent component register; final integrated qualification and the combined tip-check remain the successor developer's work.
-
-**Preserved service checkpoint.** At 16:14:28 CST on December 21, the W205 exclusive D2 controller honored its documented `W205_STOP` after the local-hooks row. The guard verified a clean handback and the controller terminated with actual exit 1. D5's independent partial-retention reader returned exit 0, preserving 75 retained commands, 73 wholly green and 1,157 named passes, plus the separate initial D1 pass. The actual local-plain 500/501 and local-hooks 517/518 each failed `TestEveryRetentionSweepHonorsHolds`. The stock registry Python check passed before process inspection inside its inherited sandbox failed with `PermissionError`; neither Go registry child started. Preserve these results, the original STOP and untouched rows. The W215 installed wrapper cut was completed only after the old hash-dependent owner handback. No new integration or service runs were started for the QD-2260 handoff.
-
-The exact private service evidence lives under `/Volumes/Extend/urnetwork-sidecar/scratch/ctxh-enclave-reopen/ledger-128-1/`. Retain these immutable inputs:
-
-| Record | SHA-256 |
-|---|---|
-| `service2257-205-2/core-after.json` | `cc00b68f6f5a1b26d6e7dc63006794577dc7ea986be5fb862b0cbe5abece7525` |
-| `service2257-205-2/core-terminal.json` | `9008855e56ac4d108b86cdb919d6ecec158a33dea7bd81318a5c04ceee691a5b` |
-| `service2257-205-5/retained.json` | `04debff30d7d6ec46b8fc14aca24483258076d5ad939c8b18bbe566ba9d4bc8f` |
-| `service2257-205-5/HANDOFF.md` | `a6d3046b067c98af2244ed39effd4e952e540df1d4633493111a4b1833d15a30` |
-| `service2257-205-5/plan.json` | `f267b208de1c4d2d6c4b5f2c5e1e226860c6df3cc5a34dcb9e868ac48ecac1cc` |
-| `service2257-205-5/pair.json` | `e4c87619a1bed1db0f030ddaa64ce7b52decd09d36799214e5d3395f1ff70d8b` |
-| `service2257-205-5/sources.json` | `5dede9b697936dff9cd2e6e76311556ad8f7886efa4f0e17011a0979f9de6fb7` |
-
-All 25 exact D5 command vectors remain unissued. QD-2260 hands off both the 15 broader integration vectors and ten previously source-specific runtime vectors. Rebind the frozen plan to the actual integrated successor with fresh private inputs and owner/fixture release. Use its exact selectors, wrappers, tags and timeouts, not a reconstruction or a historical broad replay.
-
-| Role | Unissued command keys | Scope and actual prerequisites |
-|---|---|---|
-| `pending` | `pending-plain`, `pending-hooks` | 740 and 576 named controls respectively. Original exclusive local PostgreSQL/Redis role and stock server runner. Both rows were untouched at STOP. Preserve two actual named dashboard samples. |
-| `routes-server`, `routes-sidecar` | `routes-server`, `routes-sidecar` | 18 and 3 names. The first stock Python registry check already passed; run just the unissued Go vectors. Keep ownership inspection and postflight outside their sandbox. Server uses the single local service owner. Sidecar uses independent private fakes/mux and read-only OpenAPI inputs. |
-| `proof` | `inputs`, `inputs-promtool`, `scrape`, `scrape-promtool` | Four checks in two independent pairs. Each pair consumes its own actual passing named dashboard sample from the pending vectors. |
-| `worlds` | `t3-plain`, `t3-hooks`, `world-plain`, `world-hooks`, `mismatch-hooks`, `indexer-hooks` | First six broader rows; real delegated local MinIO fixture epoch, clean release before conflicting owner. |
-| `worlds` | `w65-credits-plain`, `w65-credits-hooks`, `w65-credits-ledger` | W65/W79 exact 8+5+1 source-specific named observations, including Pay3 and Pay7. |
-| `tier12` | `tier12-hooks` | Separate delegated local MinIO epoch, actual installed heavy wrapper authenticated at use. |
-| `w84` | `w84-pending-plain`, `w84-pending-hooks` | Four names per profile, including W79 PayChain; the three W84 T3 synthetic balance controls remain distinct. |
-| `w84` | `w78-pending-plain`, `w78-pending-hooks` | 17 exact names per profile across five packages, original 120-minute command timeout and real service fixture order. |
-| `retention` | `holds-local-plain`, `holds-local-hooks`, `holds-pending-plain` | W216 selects only `TestEveryRetentionSweepHonorsHolds` with the exact corrected single-file overlay, one per profile. Disjoint pure model role, denied network, no DB/Redis sockets, service wrapper or MinIO. Preserve the two original D2 reds. |
-
-W162's separate no-DB A4 plan is `/Volumes/Extend/urnetwork-sidecar/scratch/assembly-cath-report/receiving-209-4/plan.json` SHA-256 `0be7e2f17d5f2b6f9d97657a1710d54c59672a4f0e35fc22b379a3ff72b8b5a2`, source seal `4cbd8e02a3feef2f483dc116f71f15cd1eae00eed5119a85c118b779c2cf9b4d`. All sixteen receiving commands (30 named outcomes) and four overlay path probes remain unissued. Preserve its original reader red and planted negatives. Private assemblies use independent temporary and scratch parents and exclude both writable outputs from links. This role has no DB or MinIO dependency. The proposed D6/A5 source-only carve-out was never admitted or executed; preserve it as unissued, no new local service fixture started. D5/A4 retain the complete command inventory.
-
-#### Successor execution checklist
-
-1. Establish the actual newest integrated source, companion and output pins. Review the final source roster and independent member evidence, including QD-2260's last-ten source acceptance. Reconcile original failures, retained actual results, unissued vectors and exact coverage by profile/package; preserve earlier accepted results where unchanged. W216's three unissued model tests and A4's unissued source controls are required integration evidence, with source acceptance already waived for this handoff.
-2. Rebind the D5/A4 plans and their role/fixture/ownership identities to the current inputs using the exact handoff. Use fresh attempts and separate logs. No old grant transfers to the successor. Keep one genuine DB writer and one owner for a conflicting local PG/Redis or MinIO resource. Adopt exact reciprocal disjoint peer/fixture proof for no-DB and independent roles. Let independent commands, profiles, trials and groups overlap under QD-2259; retain true stateful and sample dependencies and actual physical safeguards. W50 PID 63711 remains paused on its own prior record. Reconcile the actual status with its owner before any disposition.
-3. Execute only remaining applicable unissued or genuinely affected checks. Preserve original successful rows and the partial D2 checkpoint. For the registry setup refusal, run just the two unissued exact Go vectors; for the retention failure, use the W216 matching overlay. Do not infer a named pass from a package-only observation. Continue independent work through actual failures and rerun affected controls on corrected inputs as needed.
-4. Reconcile current root, rules, modules, SDK, browser, service, platform and advisory evidence. Complete the required integration scenarios, all five final tip shards and combined `tip-check` with independent actual readback, recording real failures, blocked and unrun requirements. The previous source acceptance, component crosswalk, local Git publication and synthetic or cross-compile evidence confer no completed integration verdict.
-5. Retain all genuine environment/owner holds in `QD-2260-explicit-environment-holds-final-1.json` SHA-256 `22c95be2b4550afaa8ce4080c433a4002a458bbb24e5e492d06a0212194f4f6d`. This includes the two native ENC-6 Linux bodies, W54 measured-enclave Linux, W55 hosted `TestE2eUserIrev9`, W57 hosted IREV bodies, W66 mock-invoice Linux, W82 Redis restart/broker-stop Linux, W79 Linux/payment/provider controls, W65 held Linux/payment cases and two Android connected-device cases. Some local cross-list/vet or synthetic checks passed; the gated bodies did not execute. Exact SDK npm lock reproduction is also held: TypeScript 7.0.2, @types/react 19.3.3 and csstype 3.2.4 are unavailable. Actual cached compatibility (TypeScript 5.9.3, @types/react 19.2.9, csstype 3.2.3) passed all 105 tests and tsc, evidence `aeb9784b571b`; no download or exact lock proof. Keep hardware, provider, attended payment, legal, signing, distribution, privileged environments and owner authorization separate.
-
-**Active private checks and incoming server source.** The exact natural-loop handoff `natural-final-integration-handoff-2260-1.json` SHA-256 `37f57bc599c105d08aaaabd8c73d0f0516d21bcfb4b4b2e69d9e981767461465` records plain and hooks as active at the checkpoint, with sidecar `2c7a2efd`, SDK `84284e4` and prior server `73813f4a` in privately pinned roles. The modules loop retired after actual green and rules reached an actual named red. The private root loops remain with the successor developer for terminal readback or an authorized disposition; no result or new launch is inferred. The owner-authorized source publication preflight found ten existing ancestor `origin/sidecar` refs, no Apple `origin/sidecar` ref, and seven incoming server commits at `4d6fd2d764882517d4f5354d062edecd6f92844e` over local `611a0b597b9a855381e8157eebb10315310eb1db`. The prospective pull covers 22 remote paths and one overlapping `grafana/dashboards/signals.json` merge conflict. W216's local test is unchanged by the incoming commits. The private prospective dashboard merge keeps all 107 local panels, appends the three remote panels with their vertical positions shifted below the local end, and verifies 110 unique panels with JSON and reference checks. The expected tree is `2604d9f85bcd897f91e9572060948e1336a8a865`, private resolution receipt SHA-256 `0777720cd6a5e1c57b5b277c9864fba8d29a58fbfbe05ecc4dacb20cb3a0567b`. This is a structural source check; no dashboard runtime was tested. The sole lander records actual conflict resolution, receiving server commit and pull/push outcome separately. The next developer must review the incoming seven commits, dashboard reconciliation and affected integration scope on the actual final server input. Do not credit prior private checks against the changed server without proved equivalence.
-
-The scenarios below remain the integration test agenda. Do not use live provider or production data for a local fixture. Record actual results and the remaining owner requirements with the exact evidence.
-
-| Scenario | Exercise on the merged branches | Evidence to inspect |
-|---|---|---|
-| Device buys compute credits | Exercise `POST /compute/credits/x402` with the device's network, a listed credit product and a matching one-use broker top-up. Vary the network, quantity, payment and approval. Repeat a settled request. | In `server/controller`, run `TestX402ComputeDeviceRequiresOneMatchingBudgetCount`, `TestX402ComputePurchaseRefusalsReachNoFacilitator` and `TestX402ComputeCreditsCreditOnceOnTheLedger`. Check one posting and no access to general device payment routes. QD-1940. |
-| Old renewal clients | Exercise the CLI against an earlier peer. Compare the read-only `Api.ComputePaygo` surface with the two supported native adapters. Keep setup on the signed-in web page. | `sidecar/cli/cmd_compute_test.go` covers refusal before dispatch. Check the SDK's released ABI separately from its generated declarations. QD-1982, QD-2186 and QD-2190. |
-| Reviewer enters the beta | Compare a dry-run draw with a digest-confirmed manual admission. Try an off program, stale preview, pause, full cohort, existing place and concurrent join. | In `server/model`, check `TestEarlyAccessManualReviewInOpenModes` and `TestEarlyAccessManualAdmissionRespectsQueue`. In `server/api`, run `TestEarlyAccessManualAdmissionRacingRequest`. Verify separate counts, unchanged queue order and a read-only dry-run draw. QD-1942 and QD-1994. |
-| Delivery review | Check each reservation against the worker's current limits, including replacement after a malformed reply. Change the login or signed family between choice and dispatch. | Start with `server/sidecare2e/user_irev_budget_test.go` and the device ledger and plan tests. Check that no stale choice dispatches and no private login binding appears in output. QD-2210, QD-2213 and QD-2214. |
-| Import and monthly limit | Use an enrolled fixture to install, copy, update and remove a signed entry. Change the reviewed amount or month, race a second request, then replay an approval. | Check `TestProgramImportProviderEnrollment`, `TestProgramImportOwnerReceiptRefusals`, `TestProgramImportOwnerSignedRaise` and `TestProgramImportOwnerConcurrentRaise`. A pending approval retains the old limit. The app never receives the billing identity. QD-2215 and QD-2216. |
-| Attached catalog | Compare `ur models --harness` in text and JSON with an explicit task and with `--all`. Check the tier setting separately. | In the CLI run `TestUrModelsAttachedPickerOptIn` and `TestUrModelsAttachedFlagAndTier`. A session listing without a task or all rows preserves the catalog. |
-| Paused calendar approval | Select two events, resume through an idle and a busy agent, then test denial, lost authority and refused journaling. | `TestCalendarFlowCf17` and `TestHarnessCalendarParkedRefusedJournal` cover the recorded outcome. Each card must follow the delivered message with its exact sequence. QD-2217. |
-| Shared search | Start without a personal vault. Grant a read-only share, check the notice, acknowledge the owner's indexer, then revoke the grant. Repeat with an expired grant and a second personal vault. | Run `TestScrubSearchSharedVaultBeforePersonalVault` and the CLI hooks test `TestEnrolledAppSearchesSharedVaultAtOwnersIndexer`. Check receipt count, cursor expiry and private history protection. QD-2218. |
-| Enclave command dispatch | List the MCP catalog, submit each supported command form, then send a request with both selectors. Check that a pending launch stays pending. | In `mcp`, run `TestMcpEnclaveExecCatalog`, `TestMcpEnclaveExecDispatch`, `TestMcpEnclaveExecDuplicateSelector` and `TestMcpEnclavePendingLaunch`. Expect one reviewed tool. Check preservation of the working directory, input and timeout. |
-| Continue on a device | Select a device, compare the displayed caller, node and taint with the plan, decline, then approve. Interrupt the send and try a mixed device and enclave selector. | In `cli`, run `TestUrHarnessDeviceContinuation` and `TestUrHarnessDeviceMixedTargets`. Expect one send after approval, no automatic retry and no daemon contact on an invalid selector. |
-| Waiting for input | Background an item during a key wait, then cancel a separate wait. Revoke the host grant while a deadline card is open. Try an approval after takeover. | In the root package, run `TestHarnessForegroundAfterKeyWait`, `TestHarnessForegroundAfterSerialKeyWait`, `TestHarnessForegroundAfterCanceledKeyWait`, `TestHarnessDeadlineCardHostRevocation` and `TestSessionClaimParkedApprovalDeniedAfterTakeover`. Check both the item state and the number of effects. |
-| Accounting after interruption | Change the pinned offer or stop the enclave while a keeper is waiting. Replay the dispatch after a competing owner commits. | In `computeservice`, run `TestEnclaveIntervalMeterNeedsPinnedOffer`, `TestEnclaveKeeperReplayFences` and `TestEnclaveKeeperDispatchAfterWait`. Compare confirmed intervals, holds, releases and provider calls. |
-| Pair again after removal | Complete both signed handoffs across a restart. Retry with a stale approval, another key and a stronger revocation reason. | In `sidecartest`, run `TestAdmissionPairedDevices`, `TestPairingNetConcurrentUnpairsResumePendingHandOffs` and `TestPairingNetStrongerRevocationStaysClosed`. A new pairing needs both confirmations. Check that the phone gets no config, key or repository access. |
-| Typed reader answers | Submit a repeated field with different JSON spellings, including inside an object. Repeat with a valid decimal at the boundary. | In the root package, run `TestHarnessHostsRemoteReaderAuthority`, `TestHarnessReaderUniqueNames` and `TestHarnessReaderDecimalReceipt`. Check the response and the data returned to the parent. |
-| Published catalog | Compare the signed model and tier fields to the privacy inventory, then run the fixture with the obsolete record header. | In `sidecartest`, run `TestSchemaGuardPublishedCatalog`, `TestSchemaGuard` and `TestSchemaGuardRefusesRecordProtosOldHeader`. Preserve the five expected header findings. Seller claims alone establish neither custody nor location. |
-| Personal thread controls | Send each of the eleven thread calls without a caller, from an agent and from a person. Vary explicit confirmation separately. | In the root package, run `TestHarnessDaemonMethodsBindNetwork`, `TestHarnessDaemonThreadAdmission` and `TestThreadDaemonRequiresPersonForEveryBoundary`. Rejected calls must stop before lookup. Apply, folder changes, revocation and weekly enrollment also require confirmation. |
-| Import source and transport | Change the repository at the same origin, compare provider archives and try a guest read of a syntactically valid repository. | In the root package, run `TestProgramImportTransition`, `TestProgramImportProviderGuest`, `TestProgramImportProviderArchive` and `TestProgramImportProviderTransport`. Check the origin and commit independently of the fixture. |
-| Mail records | Use the isolated server fixture to compare both authorities and both private validators. Delay visibility and lose the CNAME. Exercise the repair breaker. | In `server/model`, run `TestMailDnsScheduleAuthorities` and `TestMailDnsSchedulePropagation`. Include `TestMailDnsScheduleBreaker` and `TestMailDnsScheduleLostCname` under the pending build tag. Keep the two-tier FS-151 schedule and fault-free twin open until exercised. |
-| Shared DNS alerts | Keep a stale answer through its cache lifetime, let two checks fail an hour apart and then recover. Inject a bogus hosted chain and a separate breaker report. | In `server/monitor`, run `TestMailDnsPlatformWindow`, `TestMailDnsPlatformCacheAndAuthority`, `TestMailDnsPlatformAgreement` and `TestMailDnsRepairBreakerPage`. A single resolver cannot confirm an outage. Verify page timing with the fake pager. |
-| License inventory | Exercise the reader from a trimmed build without an embedded Go root, then check the source and generated license catalogs. | In `sdk`, run `TestLicenseRuntimeDoesNotImportYAML` and `TestLicenseYmlUpToDate`. Check the ten direct standard library imports and the full transitive graph. |
-| Mail delivery alarms | Exercise daily submission through the isolated operator bridge. Deny a missing confirmation and prove the independent alert path. | In `server/monitor`, run `TestMailAuthDaily`. Do not send live mail or connect an operator account. |
-| Domain history | Interrupt a DNS fault with recovery between visits. Check a duplicate and an out-of-order check, a role change during the read and a new claim by the same network. | In `server/model`, run `TestMailDnsBriefFailureHistory`, `TestMailDnsObservationCommit`, `TestMailDnsObservationRetention` and `TestMailDnsObservationReverification` with the pending tag. |
-| Device history | Compare a legacy reply with the enrolled phone’s repair and check history. Verify that an unauthorized member cannot recover the previous administrator’s details. | Run `TestMailRecordsBriefFailureHistory`, `TestMailRecordsObservationBoundary` and `TestMailRecordsObservationAuthority` in both profiles. Check the localized Android timeline. |
-| Report attribution | Match the authenticated network token, verified domain, aggregate and sealed copy. Reclaim the same name just after midnight. Check that external-only messages add no platform traffic. | In `server/model`, run `TestMailDnsGuidedCounts`, `TestMailDnsGuidedOwnership`, `TestMailDnsGuidedMixed`, `TestMailDnsGuidedReportPages` and `TestMailDnsGuidedVerificationPrecision`. Use the pending build for the database tests. |
-| Report intake | Send an external-only synthetic aggregate and one with managed and external senders. Exercise a missing key without losing the report identity. | In `smtpedgeservice`, run `TestMailGuidedTokenIntake` and `TestMailGuidedIntakeNoKey`. Confirm no unmanaged source is retained. |
-| Guided policy | Leave trusted coverage unset. Then supply exactly 30 complete UTC days of aligned evidence in the fixture. Change a report, remove a key or interrupt ownership before approval. | Run `TestMailGuidedApproval`, `TestMailGuidedCoverage`, `TestMailGuidedIncompleteReports` and `TestMailGuidedCurrentAuthority`. A missing day or authority change must withdraw the offer. |
-| Copying a policy | Check that a writable administrator can copy only the reviewed next step, once. Lose foreground on Android before copying. | In `sdk`, run `TestTeamGuidedMailLifetime`, `TestTeamGuidedMailTier`, `TestTeamGuidedMailChangedAtRelease` and `TestTeamGuidedMailCopy`. Check the Android clipboard on a device. Leave DNS unchanged. |
-| Hosted MCP | Verify the installed local policy at the authenticated pin before the first read, after an explicit grant and after its revocation. Reconnect and close the follower. | In `cli`, run `TestUrMcpChecksTheHostedNetworksStandingPolicy` and `TestUrMcpEvsReposNameUrlAndRefMode`. Require refusal while the compiled policy is unavailable. |
-| Page services | Exercise both synthetic Stripe stores in the Worker’s portable fixture set. | Run `TestPageWorkerServices` with `sidecar_check` in plain and hooks builds. Retain the Git, vet and service checks. |
-| Browser compute boundary | Compare the page implementation with the read-only JavaScript roster. Check that the HTTP Worker builds without the launch policy and that approvals still display the holder and indexer warnings. | In `check`, run `TestComputeOnThePageLeg` and `TestComputeStaysOffTheSidecarHttpLeg` with `sidecar_check`. Retain the planted counterexamples and both extension inventories. |
-| Support disclosures | Confirm that each locale supplies the exposed and private lists. Check the verified recipient count and reject changed wording, new routes and expired consent. | Run `TestSupportFloorShowsVerifiedReadersAndAsksForEachMessage`, `TestSupportFloorRejectsUnprovenApprovalAndReadersChangedWords` and `TestSupportFloorRefusesUnapprovedPairsAndExpiredConsent`. Keep malformed fixtures rejected. |
-| Enclave SSH | Exercise a managed guest and a guest on the customer's cloud. Repeat with missing or unmeasured evidence. | Run `TestEnclaveSshBindingManagedGuest`, `TestEnclaveSshBindingCloudGuest` and `TestEnclaveSshBindingRequiresMeasuredGuest`. Check CLI refusals, Linux builds and isolated guest controls separately. |
-| New actions on the wire | Exercise Threads Finish as a known action. Pass a value one past the highest wire number through the compute and Harness paths and check that no gated action runs. | Run `TestEveryKindReachesGate`, `TestHarnessKindsClosedList`, `TestComputeKindsReachGateRefusedForWantOfALookup` and `TestHttpLegPassesInAWorker` in both profiles. |
-| Team DNS delegation | Exercise both manual copying and signed provider consent. Try mismatched targets and answers from only one authority. | In `server/model`, run `TestMailDnsScheduleCopy` and `TestMailDnsScheduleApply` with the pending tag. Verify that recursive agreement alone never records a confirmation. |
-| Android terminal | Toggle selection in a terminal conversation. Check the same tool line and prompt in Compose and in the selectable text view. | Run `BotRunScreenshotTest.terminalTypographySurvivesSelection` and the original `BotRunScreenshotTest.mediumWidth`. Check selection and masking with the existing screenshot references. |
-| SDK binding scope | Check the forwarding extension independently of the enrolled app. Inspect the two Go-only RPC field omissions under QD-2246. | In `sdk`, run `TestSdkImportsTheSidecarModuleByRole`, `TestComputeAccessorsAnswerNotBuiltUntilFilled`, `TestSdkCompilesForEveryBoundTarget`, `TestIosExtensionRegistersOnlyBridgeDescriptors` and `TestEveryMacosRowCompilesTheSdk`. Run the strict Java export check with real generated output. |
-| Installed program | List a detached copy of an approved installation. Change the commit in the copy and try to remove it. | Run `TestProgramImportRemoval` and `TestProgramImportMemberService`. A content change must return `ErrProgramImportChanged` before approval. |
-| Reviewer access | Call the reviewer method without a person present. Exercise an adjacent confirmation method and a thread action too. | Run `TestHarnessDaemonMethodsBindNetwork`. Check for the reviewer's specific refusal and preserve the other methods' existing decisions. |
-| MCP Spend | Pause one response after transport. Release another, then withdraw the installed authority from a third request. | In `mcp`, run `TestComputeSpendCatalogChecksTheShapedResult`. Check the initial and final policy reads and confirm withdrawal releases neither text nor structured data. |
-| TEE catalog | Pair the CLI with its daemon in a private socket directory. Add and withdraw a signed entry. | Run `TestInferCatalogTeeDaemonForUr` with the CLI client below. Check AP holder and signed disclosure in order, and a Direct entry with no holder. |
-| TEE client | Reuse only the matching daemon's temporary directory for each exchange. | In `cli`, run `TestUrModelsReadsSignedTeeCatalog`. Check filtered text and both JSON views. Confirm withdrawn models disappear. |
-| Website layout | Open the API documentation at 320 and 321 pixels and across the desktop breakpoint in each of the six languages. | Check field bounds in `docs-code.browser.test.mjs`. In `products-stack.browser.test.mjs` confirm connector positions after resizing, then check interaction timing under the original phone settings. |
-| Enclave settings | Hold a duplicate while the server checks the guest’s current admission. Deny the first request, then retry. | In the root package, run `TestEnclaveCloudSettingsAdmissionRetry`. Confirm the guest receives nothing after denial and a retry cannot substitute different bytes. |
-| Standing approval | Finish a program under a standing approval on a Git host. Compile the platform-independent tests for Windows as well. | In the root package, run `TestProgramFinishStandingActivation` on its supported hosts. Run `TestLegs` in `check` for the Windows builds. |
-| Action numbers | Compare the canonical action list in RECORD §6.2 with the protocol and the design tables. | In the root package, run `TestRecordEnumerationsMatchSectionSixTwo`. Confirm 31 maps to delivery review and 32 to thread completion. Exercise duplicate and missing numbers on isolated inputs. |
-| Mail provider consent | Request manual setup with the isolated pending server. Inspect all six DNS records before polling. | In `server/api/handlers`, run `TestMailDnsProviderConsentRoute`. Compare names and targets, check the discovery count and verify that manual setup returns no apply URL. |
-| Reviewer availability | Run a program that needs an independent reviewer without assigning one, then try a program whose policy permits the run. | In `sdk/js/cmd/sidecarwasm`, run `TestProgramsPageLegRequiresIndependentReviewer` and `TestProgramsPageLegListAndRun`. Check the refusal reaches the page before the first worker request. |
-| Link memory | Hold a link while compiling forwarding state for six and 1,000 devices. | In `sdk`, run `TestLinkCellOnTheIos32Surrogate`. Inspect the peak and steady memory figures separately from the watchdog. Keep device qualification open. |
-| Editing deadlines | Change a confirmed deadline pair on Android, keeping the explicit false flag. | In `AgentPreferencesTest`, run `confirmedEditsKeepPairedSettingsAndExplicitFalse`. Decode both payloads with the generated deadline serializer and compare each with its source settings. |
-| Approval warnings | Review an action whose target may have come from untrusted text. Then open an anonymous import. | In the root package, run `TestSafetyRenderWordsEveryRuleAndReason` and `TestRenderKind19DisclosureLine`. Check the target explanation, holder warning and separate disclosure requirement. |
-| Design references | Check the recorded references to the two design documents. | In the root package, run `TestRecordMdReferencesResolve`. Confirm the explicit reference to §29.13 resolves in the compute design and an unqualified heading resolves in the main design. |
-| Host capacity | Reserve space for two writer copies while a third would exceed the storage reserve. | In the root package, run `TestHarnessHostsWriterCopiesAndUnknownDemand` and `TestHarnessHostsCopyBandwidth`. Confirm releasing a copy restores space and a job with unknown memory demand runs alone. |
-| Cloud approvals | Use the synthetic providers and the fixture phone. Check each rejection keeps the disk and removes only the refused guest. | In `sidecartest/fault`, run `TestFs145CloudEnclavesAdmittedOnlyOnVerifiedEvidence` and `TestFs145` with test hooks. Check that a pending request grants no invite, the requester cannot approve it, and the phone approves the same stack once. |
-| Indexer enrollment | Exercise an approved indexer and an unquoted guest. Confirm that the device refuses the invalid report and cleans up the guest. | In the root package, run `TestSnpMilanNeedsCustody` and `TestEnclaveVerifyRefusals`. The synthetic Genoa guest may join, while Milan still requires proof of custody. |
-| Android plan changes | Deliver two plan changes through the posted notification queue. Select a step and then withdraw the plan. | Run `PlansScreenModelTest` and `PlanItemsFixtureTest` on the affected variants. Confirm that each response has one waiting request and the previous step disappears. Build the Play screenshot fixtures against the current sidecar host. |
-| Mobile command examples | Check the API operation cards and the full-width index at the smallest phone width and in every supported language. | Run `code-marks.test.mjs` and `docs-code.browser.test.mjs` under `ur.io/react/tests`. Verify all thirteen widths and compare copied commands byte for byte with the source. |
-| Launch and budget | Deliver a child answer to its parent while tracking the reservation. Verify a remote launch and a scheduled guest with the explicit single-worker choice. | In the root package, run `TestHarnessChildBudgetFromParent`, `TestSshDeviceLaunchOneChild` and `TestEnclaveRunsItsSchedules`. Only the child spends the budget and no reservations remain after the family stops. |
-| Command planning | Record a plan before the first build command. | In the root package, run `TestHarnessBashFirstPathOnAnEnclaveHarness` with test hooks. Confirm the plan acknowledgment precedes the original shell operations and that the slow command is terminated as scheduled. |
-| Prompt history | Capture two turns with deadlines and a synthetic redaction spanning the display limit. | In the root package, run `TestProgramPromptDisplayBoundary` and `TestNewSessionNamesItsProgramPastADisplayCut`. For each turn check that the deadline and the answer share the user entry as their parent. Confirm that the redacted first line supplies the display text. |
-| Optional host search | Use an absent search signer with the enclave both enabled and disabled. | In `server/computehost`, run `TestComputeBlockEnclaveInstallation`. Check that startup looks for the optional signer once, refuses any extra lookup and links the migration group only for an installed enclave. |
-| Resume pending checks | Give the lane a synthetic pending receipt owned by another worker, then one of its own waiting on a named prerequisite. | In `handoff/fm1`, exercise the board and workflow tests. Check that the lane leaves the other worker's assignment intact, returns the waiting owner's name and next event at the cutoff, and resumes its eligible check once when the prerequisite clears. |
-| Recover a delivery | Simulate a lost reply before batch creation and after partial landing. Include a failed launch and a command whose reporter stopped. | In `handoff/fm1`, run `test_board.py` and `test_workflow.mjs`. Preserve the original order, reject mixed claims, keep active commands open and require independent acceptance for the exact direct delivery. |
-| Published API examples | Compare the generated SDK descriptions with all six language versions of the site. | Confirm that OAuth and invitation placeholders appear literally after copying. Verify the three public operations for compute comparison, compute requests and Team notices. Check that both device operations stay internal. Inspect the response details with the keyboard and check the page size limit. |
-| Export review | Export a synthetic program containing a connection string, a URL, a literal removal marker and an unrelated neighboring field. | In the root package, run `TestProgramExportCredentialFields`, `TestProgramExportCredentialFieldRecheck` and `TestProgramExportOnlyGeneratedFields`. Check the removal counts, preserve adjacent text and refuse any remaining held value. Repeat the review on the result. |
-| Linked MCP settings | Install through a link under umask `077` and `022`. Change the link target between planning and writing. | Run `TestInstallCodexLinkedConfig` in `mcp`. Preserve both file modes and the link. A moved link must leave both files unchanged. |
-| AgentX member bytes | Export a format-1 member with both optional flags off. Import both omitted flags and explicit false values. | Run `TestAgentxWriterOmitsDisabledFlags` and `TestAgentxReadsExplicitFalseFlags` in the root package. Compare the member bytes. |
-| Provider completion | Return a final answer and a refusal in separate runs. | Run `TestHarnessMeasuredWorkClosesWaitBeforeTerminal` in the root package. In both runs the callback should see a closed wait and the elapsed work recorded once. |
-| Indexed macOS folders | Exercise the CLI with cgo off as well as on. Replay changes since a saved cursor, simulate a gap and stop a watcher during a callback. | Check `TestUrFileFolderNativeReplay` in `cli` and `TestFileEventReplayBoundary` and `TestFileEventDrain` in `internal/fileevents`. Follow QD-2247 in the [compute design](DESIGN-COMPUTE.md). |
-| Concurrent unpairing | Let a disk timer expire with a retry, then restart both islands. | Run `TestPairingNetConcurrentUnpairsResumePendingHandOffs` in `sidecartest` with the plain, `sidecar_testhooks` and `sidecar_leaktest` profiles. Check the pending hand-off on each new engine. |
-| Public and member routes | In each supported language, visit the public Burner and Bot pages and their counterparts under `/app`. Check each account mode with the beta enabled and disabled. | In `mmm/ur.io/react/tests`, check `app-route-pages.test.mjs` and `app-beta-mode.test.mjs`. Each public page must resolve once. The member screen must pass through its own beta section. |
-| Approval after the page turn ends | Wait for the first turn to settle, then decide the parked request. | Run `TestPageHarnessAsksApprovalOnThePage` at the root. Check that the page receives the decision and the next turn reports the result. |
-| Console exit | Enter a prompt and exit through a real terminal. Drain the terminal output before checking the daemon calls. | Run `TestBareUrConsoleOnPty` in `cli`. Check the prompt, screen restoration and absence of a request to close the session. |
-| Device reconnect | Replace the connection during a client-limit refusal. Observe the hold before lifting the refusal. | Run `TestClientLimitRetriesInALoopKeepTheBackoff` in the SDK. Check the backoff and its reset after the quiet period. |
-| Signed-out crash prompt | Queue a report while signed out, wait for the first credential poll, then sign in. | Run `TestCrashReportPromptShowsOnlyWhenACrashReportWaits` in the SDK. Check both empty and pending report queues. |
-| Migration monitor | Compare the last registered schema with a linked revision beyond the catalog, with and without the device columns. | In the isolated server environment, run `TestMigrationsDeviceClientVersionPublicationBoundary` in `monitor`. The unknown revision must give one `cannot-observe` warning in either case. |
-| Folder replay on macOS | Start with a saved event cursor. Change one file, resume and check its contents. Repeat after changing the volume identity. | Run `TestFileEventDeviceReplay` and `TestFileEventDeviceIdentity` in `internal/fileevents` and `TestUrFileFolderNativeReplay` in `cli`. Include the release build with cgo disabled. |
-| Android program details | Open a reported goal with dependencies, close it and reopen it. | Exercise `ProgramDetailScreen.kt` and check links against the selected report in `ProgramReviewFixtureTest.kt`. |
-| Android compute offers | Open a running indexer without new offers. Then choose a new machine with verified prices. | Check existing terms and explicit seller selection in `ComputeTierScreenshotTest.kt`. |
-| Bridge host loss | Hold the first watch response, drop the host and let upkeep coincide with a retry. | Run `TestBridgeDiscoveryHostLostAfterItsTimeout` at the root in both profiles. Check the exact view before withdrawal. |
-| Leaderboard bookmarks | Open `/app/leaderboard`, then try `?tab=points` and `?tab=data`. | In `visual-parity.mjs`, verify the desktop Account sections. On phones, check the public store page, both store links and the unchanged URL. |
-| OAuth service deadline | Advance the synthetic clock to the deadline while the timer callback is pending. Delay the headers, then the body in a separate call. Restart and retry an approved write. | At the root, run `TestHumanInputServiceDeadlinePending`, `TestServiceCallDeadlineLateBody` and `TestServiceComponentDeadlineNeverResent`. Check for a timeout, no private input in events and a single send across the retry. |
-| Team member reader | Try a read with the API lock held and another after releasing it. | In the SDK run `TestSidecarTeamMemberReadRequiresVerifiedLocalOwner`. Expect `session_changed` then `wrong_network`, with no API installation or transport. |
-| Child program | Run two instructed children and release their replies separately. | In the root package run `TestChildTakesParentsProgram`. Check both deliveries and the parent’s acknowledgments. |
-| CLI recovery | Bind a recovery code, then check the terminal and standard output separately. | In `cli` run `TestLoginOffersIslandRecoveryBind`. Verify binding identity and refusal cases without disclosing recovery words. |
-| Android Play references | Choose an enclave offer and open a Team domain without a mail visit. | Check `ComputeTierScreenshotTest.task` and `TeamScreenshotTest.expandedTeamDomain` against the selected seller and unavailable mail states. |
-| Apple beta switch | Build with and without `URNETWORK_TEST_CHANNEL`. | In `BetaChannelTests.swift`, run `theSwitchIsOffByDefault`. Require the switch only in the flagged build. StoreKit and distribution checks remain separate. |
-| ENC-6 device replacement | Refuse a confidential replacement requesting persistent disk without advancing the pin. Then admit the same identity as an ordinary tagged device. | Exercise `enc6_native_boundary_test.go` on Linux with `sidecar_enc6_companion` in the loopback-only namespace. Check the new pin, exact admitted key and zero capabilities. Vet alone cannot establish a native run. |
-
-Run service tests only in the isolated environment described in [FINALIZE2](FINALIZE2.md#1-hard-rules-break-none-of-these).
-Use the [delivery guide](handoff/fm1/LANES.md#acceptance-checks) for profile and receipt requirements. In a report,
-name the exact branches and revisions, the selector, the actual outcome and the evidence for any remaining hold.
-
-## Original handoff
-
-*2026-11-27, 18:05 (UTC−6). From the build to the developer who takes over integration testing. Section 10 added
-2026-12-02.*
-
-On 2026-11-27 the owner said: "I want to hand off integration tests to another developer. The work here will only be
-implementation going forward, using opus 5.5 max." This document is that handoff. It covers four things:
-
-- what is built, and where;
-- how it is tested today;
-- what integration testing is now yours, in the order the build suggests;
-- how to work beside the build, which keeps landing code on the same branches.
-
-Section 10, which the owner asked for on 2026-12-02, plans every end-to-end integration test of the first version. The
-rest of this document is as of 2026-11-27, except where a line is dated later.
-
-[REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) maps the code of DESIGN.md's milestones M0 to M10 and lists the review's gaps.
-This document refers to it rather than repeating it.
+<a id="final-merge1-integration-targets"></a><a id="integration-work-handed-to-the-next-developer"></a>
+*Sections 1 to 9 were rewritten on 2026-12-30.* They were the handoff of 2026-11-27, brought up to 2026-12-16, to whoever
+took over integration testing: the commits, lanes and running work of those days, and the paths of one build machine.
+That work is finished, so what stays is what holds for the code as it is. The merge targets of 2026-12-21 and appendix B,
+the failures of 2026-11-27, went for the same reason. Git's history has all of it. The sections keep their numbers, which
+tests and other documents name.
 
 ## Contents
 
 1. [The short version](#1-the-short-version)
-2. [What is yours, and what the build keeps](#2-what-is-yours-and-what-the-build-keeps)
+2. [Which tests are where](#2-which-tests-are-where)
 3. [Repos, branches and documents](#3-repos-branches-and-documents)
-4. [Implementation state](#4-implementation-state)
+4. [What is built](#4-what-is-built)
 5. [Testing as it stands](#5-testing-as-it-stands)
-6. [The integration test plan](#6-the-integration-test-plan)
-7. [Working beside the build](#7-working-beside-the-build)
-8. [Rules that bind you](#8-rules-that-bind-you)
+6. [Beside the cases](#6-beside-the-cases)
+7. [Working on the tests](#7-working-on-the-tests)
+8. [Rules that bind every run](#8-rules-that-bind-every-run)
 9. [Gates and owner decisions that bound the testing](#9-gates-and-owner-decisions-that-bound-the-testing)
 10. [The end-to-end integration tests](#10-the-end-to-end-integration-tests)
 11. [The schedule, area by area](#11-the-schedule-area-by-area)
-- [Appendix A: the compute end-to-end tasks handed to you](#appendix-a-the-compute-end-to-end-tasks-handed-to-you)
-- [Appendix B: tip-check's findings on 2026-11-27](#appendix-b-tip-checks-findings-on-2026-11-27)
+- [Appendix A: the compute end-to-end tasks](#appendix-a-the-compute-end-to-end-tasks)
 - [Appendix C: failures that come from the host, not the code](#appendix-c-failures-that-come-from-the-host-not-the-code)
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 613 tests. Each is one end-to-end use case of
-  DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
-  It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
-  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
-  DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
-  CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), SCRUB-1 to SCRUB-18 and
-  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), INST-1 to INST-27,
-  added the same day for getting started and `ur doctor` (CO-77, CO-81), FILE-1 to FILE-11 and OPEN-1 to OPEN-11,
-  added the same day for files and `open` (CO-78), MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner mail's
-  email-security records (CO-86, CO-88), PICK-1 to PICK-18, added the same day for the model picker (CO-89,
-  CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), HSTR-1 to HSTR-19,
-  added the same day for strong and weak harnesses (CO-95, CO-96), IMP-1 to IMP-23, added on 2026-12-09 for
-  import and Featured skills (CO-98 to CO-102), OVR-1 to OVR-10, added the same day for direct-call overruns
-  (CO-103, CO-104), UPD-12, added the same day for `ur doctor`'s and the uninstall script's part of Linux updates
-  (CO-105), BW-1 to BW-16, added on 2026-12-10 for Block Wizard, Burner's cleanup flow (CO-110, CO-111),
-  FL-1 to FL-6, FL-8 and FL-10, added on 2026-12-11 for frontier labs (CO-112, CO-115), and TEE-1 to TEE-14, added
-  the same day for TEE placement (CO-113, CO-116), and HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, for the improvement
-  loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
-  TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
-  IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
-  JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
-  SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
-  SKL-1 to SKL-20 and SHL-1 to SHL-16 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
-  WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
-  PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
-- **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
-  previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
-  cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
-  affected variants before updating the totals. See [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) for receipts,
-  regressions, prerequisite skips and outstanding journeys. The runner schedule lives in
-  `server/sidecare2e/scheduled-tests.txt`.
-- **Merge verification (2026-12-05).** The runner's nine unit tests passed. The combined Go build stopped on SDK
-  references to Sidecar APIs absent from the current branch, including `BridgeListedPort`, `ListenersComponent`,
-  and the calendar and mail view types. Those references already existed on the SDK branch before the merge.
-  Align the three repositories before rerunning `sidecare2e` on the merged branches.
-- **DESIGN.md, M0 to M10.** All of it is drafted (923 plan tasks), on the `sidecar` branch of every repo it touches.
-  It was peer-reviewed on 2026-11-20, and the review's fixes were merged on 2026-11-21. REVIEW-HANDOFF.md is the map.
-- **The end-to-end suite.** The suite in `server/sidecare2e` runs every server block in one process, with real
-  `sidecar.Sidecar` clients against them (section 5.2). Its eight scenario cases passed together on 2026-11-23:
-  - first on server `d02ee917d` and sidecar `f4398d17`;
-  - then 24 of 24 at that day's tips, server `3c7b6ec65` and sidecar `44097a35`.
+- **The cases.** Section 10 plans 613 tests, and 172 more have joined since (the front of 10, and 10.7). Each is one
+  use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
+  person would. It maps every use case to its tests. All 613 have their test (5.2).
+- **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
+  ([owner decision 1588](DESIGN.md#od-1588)). 239 of them are version 0's own. The gates in
+  [10.7](#107-order-cadence-and-gates) name each family, with the few tests that hold only the part they test, and 10.4
+  marks each case. No test is waived ([10.9](#109-the-owners-decisions), decision 1).
+- **What has passed.** The front of section 11 has the last pass over the whole schedule. It qualifies nothing. The
+  counts that release a version come from the campaign of `tests/RUN-ALL.md` (10.7).
+- **What no run here gives**: real phones, Macs and Windows computers, live accounts at other companies, and load at
+  production's size (5.1, 10.8).
 
-  *(2026-12-24: every case of section 10 has its test, the runner works in containers on an arm64 Docker host, and
-  section 11 says what is scheduled. The qualifying passes are run from `tests/RUN-ALL.md`, section 10.7.)*
+## 2. Which tests are where
 
-  About fifty fix tracks came from its findings. Nothing ran the suite regularly then; the e2e plan's step 5, a
-  nightly leg, was never built. *(2026-12-02: server's `sidecar` branch has the runner, `sidecar-e2e.sh`, and systemd
-  timers for a nightly and a weekly run. A worker has to be given them; section 10.7 plans on them.)*
-- **DESIGN-COMPUTE.md.** This covers secure inference, the gateway, the Harness, agents, enclaves, search and the
-  compute balance. Its draft began on 2026-11-24 and is in progress:
-
-  | Tracks | Count | Plan tasks |
-  |---|---:|---:|
-  | Landed | 50 | 124 |
-  | Running | 7 | 15 |
-  | Still to build | 80 | 173 |
-  | Handed to you | 3, and part of 2 more | 6, and half of a seventh |
-  | **Total** | **140** | **318** |
-
-  The handed-off work is the compute plan's end-to-end tasks (section 2, Appendix A). At the current pace the draft
-  finishes in early December.
-- **DESIGN-UI.md.** The apps' and ur.io's UI is not started. It follows the compute draft.
-- **Health.** `tip-check`, which reruns the module's whole check at each new sidecar tip (section 5.4):
-  - Its last green was sidecar `09e31f43`, at 13:51 today. That round skipped two tests whose fixes have since landed.
-  - A round with no skips is running.
-  - Origin's `sidecar` branches were pushed at that green: sidecar `09e31f43`, sdk `afc23d37` and server `3e9c8b85`.
-  - `main` is untouched in every repo, and nothing is deployed.
-- **Decisions.**
-  - Owner decisions run to 807, and the build's question ledger to QD-1455.
-  - The design documents carry every decision through QD-1454, folded today by the seventeenth fold, `dr25-fold`:
-    DESIGN.md, RECORD.md and DESIGN-COMPUTE-AMENDMENTS.md.
-  - Compute's answers are filed in [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md), since
-    DESIGN-COMPUTE.md is the owner's to revise.
-- **The date that matters.** The owner expects the sidecar product to merge in mid-December. TEE models, encrypted
-  enclaves and web search are in the first release, so their gates are on the critical path (section 9).
-
-## 2. What is yours, and what the build keeps
-
-**Yours from today:**
-
-- **The end-to-end suite and its harness.** `server/sidecare2e`'s World, hosts and helpers, its upkeep as the code
-  under it moves, and new scenarios. Section 10 plans them.
-- **A regular e2e leg.** The e2e plan's step 5: a bounded subset nightly, the full suite on a slower beat, and the
-  sidecar-related server packages' own tests (section 6.1).
-- **The compute plan's end-to-end tasks.** The build no longer places these; Appendix A has their full plan entries:
-
-  | Task | What it is |
-  |---|---|
-  | CTEST-M12-05 | The compute world on the local test stack, and the ledger end to end |
-  | CTEST-M12-07 | Direct calls end to end |
-  | CTEST-M13-05 | Claude Code's conformance, and the harnesses' hosted search |
-  | CTEST-M13-06 | Web search end to end |
-  | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm *(2026-12-03: run from Go, section 10.9's decision 3)* |
-  | CTEST-M14-03 | Enclaves end to end |
-  | CTEST-M15-01 | The end-to-end half only; the build builds its fakes |
-  | CTEST-M13-08 | §18's Programs row end to end (added 2026-11-30 with DESIGN-COMPUTE.md §29); its entry is at the end of Appendix A |
-- **The gate runs nobody has taken.** M9's, M10's and the held gate's full runs through `sidecar-gate`; T4's device
-  cells; T5's and T6's load and production-like runs.
-- **The v1 gates' test campaigns** (section 9).
-
-**The build keeps:**
-
-- **Implementation.** The remaining DESIGN-COMPUTE.md tracks run on four lanes of Opus 5.5 max agents, then
-  DESIGN-UI.md. Each feature track writes its own package tests (T2, and T3 where its plan task says), as before.
-- **Compute's shared test seams**, in package `sidecar/sidecartest/computetest`:
-  - landed: `ScriptedModel`, `FakeComputePolicy`, `FakeCalendarServer`, `FakeParallel` and `FakeBase`;
-  - running: `Broker` and `FakeStores`;
-  - to come: `FakeInferenceProvider`, `FakeWeb`, `FakeOauthIssuer`, `FakeTeeEvidence` and `FakeEnclaveProvider`;
-  - also the T2 privacy guard over compute-1 to compute-11 (CTEST-M12-04), and the harness conformance runner with
-    Codex against the gateway (CTEST-M12-03, landing now).
-
-  Your scenarios build on these. Each fake fails a call it was not scripted for with a named error, never a default
-  answer.
-- **Fixes and design records.** Fix tracks for every tip-check red and for the product bugs your tests find, and the
-  design-records folds that keep DESIGN.md current.
+- **A feature's own tests** stand beside its code, in its package. They prove one area against fakes, and on the real
+  stores where the area has any.
+- **The end-to-end suite** is `server/sidecare2e`. It proves the services together with real clients. A case of section
+  10 belongs there, except the families that 10's front names as the module's own Go tests.
+- **The compute design's end-to-end tasks**, Appendix A's, are part of that suite: every test they name exists.
+- **The stand-ins** for companies outside are in `sidecar/sidecartest` and `sidecartest/computetest`. Each one fails a
+  call that it wasn't scripted for with a named error, never with a default answer.
+- **No run on record**: M9's, M10's and the held gate whole through `sidecar-gate` (5.4), T4's device cells, and T5 and
+  T6 (5.1).
 
 ## 3. Repos, branches and documents
 
-Every repo below has a `sidecar` branch. Work from origin's. These tips were on origin at 18:00 today; the date is
-the tip commit's:
+Every repo that Sidecar touches has a `sidecar` branch beside `main`. `build/all/sidecar-branches.zsh` keeps them one
+set of commits: it merges in one order and never rebases, and server's `local/source-graph/lock.yml` and build's
+gitlinks pin the set (DESIGN.md §4.8).
 
-| Repo | origin/sidecar | Tip's date | What is there |
-|---|---|---|---|
-| sidecar | `09e31f43c` | 2026-11-27 | The module: the core, `ur`, MCP, the service engines, the test worlds and fakes, the design sources |
-| server | `3e9c8b85f` | 2026-11-27 | The blocks' binaries and hosts, `sidecare2e`, `sidecart3`, the gate tool, `sidecarctl`, team, ACL, mail, dns and quota state |
-| sdk | `afc23d37d` | 2026-11-27 | `sdk/sidecar*.go` and the app-facing bindings |
-| connect | `09edd2128` | 2026-11-27 | The default-off connect changes and `api/bringyour.yml` |
-| xops | `e82659706` | 2026-11-27 | The edges and dbs plays |
-| warp | `225caae7a` | 2026-11-26 | `services/sidecar-blocks/` fragments and the lb's internal routes |
-| build | `97b1bbe91` | 2026-11-26 | Release Makefiles and the pending-tag guard |
-| minio (the `urnetwork/minio` fork) | `1e00ad81a` | 2026-11-24 | evs's storage |
-| mmm, operator-core | `d36e5f538`, `a330f79c5` | 2026-11-24 | ur.io's pieces, and the host contract |
+| Repo | What is there |
+|---|---|
+| sidecar | The module: the core, `ur`, MCP, the service engines, the test worlds and fakes, the design sources |
+| server | The blocks' binaries and hosts, `sidecare2e`, `sidecart3`, the gate tool, `sidecarctl`, and api's part: teams, access rules, mail, DNS, quotas and the compute balance |
+| sdk | `sdk/sidecar*.go` and what the apps bind |
+| connect | The transport's part, and `api/bringyour.yml` |
+| android, apple, windows, linux, extension, mmm | The apps, the browser extension, and ur.io |
+| build, warp, xops, config, operator-core, sn, localizations | The release, the blocks' deployment and settings, the host contract, and the shared texts |
+| minio (the `urnetwork/minio` fork) | The file clusters' storage |
 
-The build lands faster than it pushes. Expect origin to move about every three hours (section 7).
+server's `go.mod` reaches its siblings by relative replaces (`../sidecar`, `../sdk`, `../connect`), so a server test
+builds against whatever stands beside it.
 
 **Documents in the sidecar repo:**
 
 | Document | What it holds |
 |---|---|
-| [DESIGN.md](DESIGN.md) | The product's design, generated from `design/source/`; §22 is the testing design (the tiers, the privacy harness, the conformance peers) |
-| [DESIGN-AMENDMENTS.md](DESIGN-AMENDMENTS.md) | DESIGN.md decisions that are not yet in it |
-| [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) | The compute extension; §18 is its testing table, and every CTEST task cites a row of it |
-| [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md) | Folded into DESIGN-COMPUTE.md on 2026-12-15 (QD-1834): what that fold could not place, and where each of compute's answers now stands |
-| [DESIGN-UI.md](DESIGN-UI.md) | The apps' and ur.io's UI, which comes after the compute draft |
-| [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) | The implementation's map, the test tiers, and the review's gaps (its section 7) |
-| [HANDOFF.md](HANDOFF.md) | The design's handoff to the implementation |
-| [RECORD.md](RECORD.md), [metadata_list.yml](metadata_list.yml) | The sidecar product's record format, and §2.8's list of every value a server sees, which `check/` holds the code to |
-| [CODESTYLE.md](CODESTYLE.md) | Code conventions, including the test data rule (no secret, production hostname or real IP in a test) |
+| [DESIGN.md](DESIGN.md) | The product's design, generated from `design/source/`. §22 is the testing design, §23 the milestones and gates |
+| [DESIGN-DEFER.md](DESIGN-DEFER.md) | What the design puts off, generated too |
+| [DESIGN-DETAILS.md](DESIGN-DETAILS.md) | The detailed designs behind some of DESIGN.md's sections, which the code names |
+| [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) | Inference, the Harness, enclaves, search and the balance. §18 is its testing table |
+| [DESIGN-UI.md](DESIGN-UI.md) | The apps and ur.io |
+| [EVERY-APP.md](EVERY-APP.md) | What a person does, from each app alone |
+| [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) | Which test covers each named flow, and the last pass case by case |
+| [RECORD.md](RECORD.md), [metadata_list.yml](metadata_list.yml) | The record's format, and every value a server sees, which `check/` holds the code to |
+| [CODESTYLE.md](CODESTYLE.md) | The code's conventions, the test data rule among them |
 
-**The build's workspace, `.stack`, is not a repo.** It is not on origin. The plan (`.stack/plan/`), the question
-ledger (`.stack/decisions/`), the track reports and the e2e plan (`.stack/state/e2e-plan.md`,
-`.stack/briefs/e2e/CONVENTIONS.md`) live there. This document carries what you need of them. Ask the owner for a copy
-of the rest.
+The documents named HANDOFF, FINALIZE and REVIEW are of the day they carry. Where one differs from the designs or from
+the code, it is out of date.
 
-## 4. Implementation state
+## 4. What is built
 
-*Rewritten 2026-12-16, 17:00 (UTC−6), at the local canonical tips: sidecar `02fed6388`, server `1cf66b7db`, sdk
-`f4c3bac0`, connect `2a375a0e`, minio `09ef86af4`, mmm `820c34627`. Sources: the run's track records
-(`.stack/state/fm1/status/`), its log (`.stack/scratch/lanes/fm1/RUNS.md`), `tip-red.md`, and the code at those tips.*
-
-**Origin lags.** The build pushes origin's `sidecar` branches only at the owner's checkpoints. As the run last
-fetched them, origin trails these tips by 1,853 commits in sidecar, 389 in server, 641 in sdk, 83 in connect, 29 in
-mmm and 2 in minio. Build against a checkpoint the owner pushes after this date, and check that the tips above are its
-ancestors.
-
-### 4.1 DESIGN.md: M0 to M10
-
-Every milestone is drafted and on `sidecar`. The review's fixes merged on 2026-11-21; [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) is still
-the map of the code. Since this document's first version:
-
-- **SPLIT1 is received.** The split team's accepted history (its 91 landed tracks) merged through `split1-receive`,
-  and FINAL-MERGE1's `split-verify-*` items checked each of its tracks on the receiving branches.
-- **Community's own storage** (owner decisions 814 to 817): the store indexer, the network store, pairing, the
-  migration wizard and its routes, grace and deletion, export and import, the record on Community, sockets' and
-  listeners' hints, and Community mail's receiver, merge grace and remote mail are on `sidecar` (about 60 storage
-  tracks landed or verified). Four mail tracks are drafted and waiting to land: `storage-mail-outbox`,
-  `storage-mail-remote-apps`, `storage-mail-remote-send` and `storage-mail-paired-wake`.
-- **Double signatures** (owner decision 821, and the owner's 2026-12-08 rule of no classical-only crypto): the
-  signature switch, the KEM on clients, edges, the lb and the page, P-384 certificates and DNS, token keys and the
-  session proof (`sig-session-proof`, landed in land-batch-21) are on `sidecar` (41 signature tracks landed or
-  verified). `sig-old-out`, `sig-tickets` and `sig-fs150` are committed and land next; `sig-stream-frames-session`
-  is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
-  algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
-  sites.
-- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` and BR5 (`tls-signin-br5`) landed.
-  QD-1867 binds a live re-file to its predecessor. QD-1868 puts charge revocation at api.
-- **Go 1.27.5** since 2026-12-14 (QD-1800).
-
-The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
-QD-024's names for `ur`'s commands) were not rechecked for this rewrite.
-
-### 4.2 DESIGN-COMPUTE.md: M11 to M16
-
-The 2026-11-27 table of compute areas is history: most of it has landed since. On `sidecar` now:
-
-- **The Harness** (§7, with §24's context history, §20's skill and §31's amplifiers): runs, agents, the console,
-  modes, run budgets, standing instructions, ask-the-person, work intent, `rg` over EVS, the bench's runner and tasks,
-  `ur install`, `ur uninstall` and the harness registry for Claude Code, Codex and Grok Build, adapters for Gemini
-  CLI, Copilot CLI and Antigravity (dark until their live conformance; `ur install` refuses them as unreleased,
-  QD-1589), the skill set (connections, mail, programs, reach, support) and the release paths (about 50 harness
-  tracks).
-- **Programs** (§29) and their progress views: `prog-m13-03` to `prog-m13-19` and `program-progress-*` (about 20
-  tracks). `program-progress-page-leg` waits for its sdk half.
-- **Enclaves and clouds** (§11, §12): the cloud stacks (`cloud-aws`, `cloud-gcp`, `cloud-attest`, `cloud-boot`,
-  `cloud-engine`, `cloud-images`, `cloud-sdk`, `cloud-e2e`, `cloud-enclave-provider`, `cloud-share-revoke`),
-  `enc-m14-07`, `enc-m14-15` and SSH's `ssh-m14-01`. `enc-m14-04`, Cathedral's orchestrator, is queued to land.
-  `cloud-t3`, the cloud rows on T3, waits for the T3 seam (4.5).
-- **TEE inference at M12b** (second-pass entry 10, TEEP): the catalog, the Chutes adapter, the beacon nonces, the
-  broker relay, the device path and its verifiers and vectors, Chutes' USDC store, the signable transport and the TEE
-  billing agent. The Partner P adapter is deferred (QD-1836).
-- **The balance and the rest of M12 to M14**: `bal-m14-01`, `plan-m12-01`, `plan-m12-11`, `gamma-m12-12`,
-  `gamma-week-bounds`, `conn-m13-10` and its disclosures and requests, `mailcal-m13-10`, `mailcal-m14-01`,
-  `sup-m13-03` to `sup-m13-05`, `safe-m13-10`, `safe-m13-11`, `cacl-m13-02`, `cacl-m14-01`, `gw-m13-02`,
-  `harn-m13-04`, `harn-m14-02`, `harn-m14-09-remote-roster`, and `ctest-m12-08` (FakePlanApi).
-
-Not built yet:
-
-- **The version-0 parts of the designer's 12-15 and 12-16 entries**: entry 23's compute plans (TIER) and entry 25's
-  prompt-cache core (CACHE) are in flight on lanes 43 to 46 (4.5).
-- **The version-0 parts of entries 17, 20 and 22**, which the owner had built before the merge: `ur update` (UPD;
-  there is no update command in `cli/`), the labs' lines and texts (FL-7, FL-9), and dropping PiG (HIMP-12;
-  `third_party/pig` is still in the tree). No board item builds them yet.
-- **Every second-pass feature** of entries 1 to 16 and 18 to 30, except where an earlier track built a piece early
-  (OVR's settlement in full, by QD-1678 and QD-1713). Folding an entry changes the design documents only: it
-  schedules nothing.
-
-### 4.3 DESIGN-UI.md and the apps
-
-The UI phase runs beside compute. The sdk gives each screen its fields, a listener and its actions (24 `sdk-ui-*`
-tracks landed: mail cards, passkeys, rotation and unsubscribe, recovery, search, spend, the storage bar, support,
-the team, agents, areas, the bridge, calendars, disclosures, start-over and logout). Android has 16 `android-ui-*`
-tracks landed. Linux's two desktop tracks are verified, and its GUI run is deferred (QD-1755). ur.io and mmm are
-this run's since 2026-12-15 (QD-1835): the CLI page landed, and the products page and its stack are in flight
-(4.5). Section 10's tests reach all of this through the sdk's views, never a screen (10.1).
-
-### 4.4 What FINAL-MERGE1 finished
-
-FINAL-MERGE1, the build's plan from the 2026-12-14 pause (a local handoff, not in the repo), resumed the build that
-day with 12 lanes, grew to 30 lanes on 2026-12-15, and since 18:50 that day lands in batches (QD-1850, 5.4). By 16:50
-on 2026-12-16 its track records held 339 tracks: 222 landed and 100 verified on the receiving branches, through 24
-landed batches and eight tip fixes. What remains of its board:
-
-| Track | State |
-|---|---|
-| `sig-old-out`, `sig-tickets`, `sig-fs150` | committed; land after `sig-session-proof`, which landed |
-| `harness-skills-enclaves` | registered, focused tests green; waits for its plan-order predecessors |
-| `storage-mail-outbox`, `storage-mail-remote-apps`, `storage-mail-remote-send`, `storage-mail-paired-wake` | drafted; wait for each other in that order |
-| `program-progress-page-leg` | waits for its sdk half |
-| `enc-m14-04` | queued for the lander |
-| `harness-skill-read-defaults` | in flight (lane 41) |
-| `tls-signin-br5` | its questions answered; continues on lane 42 |
-| `cloud-t3` | waits for the T3 seam (lane 47) |
-| `teep-m12b-provider-adapter` | deferred by the owner (QD-1836) |
-
-### 4.5 In flight: lanes 43 to 48
-
-| Lane | What | Tracks, in order | State at 16:50 |
-|---|---|---|---|
-| 43 | Entry 23's ledger and hosted storage | `tier-ledger-schema-1216`, `tier-storage-charge`, `tier-storage-retention-reserve`, `tier-month-reserve-shapes`, `tier-storage-plan-rules`, `tier-custom-domains` | the schema committed (sidecar 3, server 2 commits), not landed; the rest not started |
-| 44 | Entry 23's plans and purchases; entry 25's bench alarms | `tier-plans-pro-grant`, `tier-credits-card-crypto`, `tier-paygo-team`, `cache-bench-alarms`, `tier-sdk-cli-upsell`, `tier-apps-sheets` | `tier-plans-pro-grant` committed (sidecar 5, server 3; it grows FakeStores to the three tiers), not landed; the rest not started |
-| 45 | Entry 25's prompt cache on the request path; entry 24's reviewer | `cache-prefix-contract`, `cache-hit-rate`, `cache-harness-affinity`, `cache-affinity-pin-keys`, `cache-markers-forms`, `irev-reviewer` | `cache-prefix-contract` (6 commits; it adds FakeInferenceProvider's prefix cache) queued to land at 16:43; `irev-reviewer` is held to the second pass (Q-IREV-14) |
-| 46 | Entry 23's price list and ur.io's products page; entry 25's cache prices | `tier-price-list-live`, `tier-products-page`, `tier-frontier-compare`, `tier-products-stack`, `cache-write-prices`, `cache-price-check-dcache25` | the first three committed and waiting on lane 43's schema; the stack in progress |
-| 47 | The T3 sidecars seam, then the cloud rows on T3 | `t3-sidecars-seam`, `cloud-fake-tee-fs145`, `cloud-t3` | the seam committed (sidecar 4, server 7), in its quick check; the rest wait for it |
-| 48 | Streams held to a proven session (QD-1864) | `sig-stream-frames-session` | committed (7), after `sig-session-proof` |
-
-[COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md)
-are the designer's notes for the TIER and CACHE tests these lanes make buildable (11.4.6, 11.4.8).
-
-### 4.6 The second-pass fold
-
-On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 30 are folded. Section 10.10 holds 613 tests through NOTICE
-([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6). Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10.
-Section 11 says which of them are scheduled.
+The code of DESIGN.md's milestones M0 to M10, of DESIGN-COMPUTE.md's M11 to M14, of the second and the third pass
+([DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)) and of DESIGN-UI.md's apps stands on the `sidecar` branches. What isn't
+built is named where it belongs: in [DESIGN-DEFER.md](DESIGN-DEFER.md), in DESIGN-COMPUTE.md §19.6 for what waits on
+another company or on a gate, and in section 11 for each test that can't run, with the reason.
 
 ## 5. Testing as it stands
-
-*Rewritten 2026-12-16 from a read-only survey of the tips in 4 (git grep, log and show, and the run's state files;
-no build or test ran for it). `ROOT` below is the workspace root that holds every repo; on the build's host it is
-`/Users/builder/urnetwork-sidecar`.*
 
 ### 5.1 Tiers
 
 These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 
-| Tier | What it is | Where | State on 2026-12-16 |
+| Tier | What it is | Where | State |
 |---|---|---|---|
-| T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence. The tip shards run it at every new tip (5.4) |
-| T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | The default-store scenarios (S1, S3, S4, S6, S8, S10) passed on 2026-12-16. Rows that add sidecars fail by design until the T3 sidecars seam lands (lane 47). No shard runs T3 |
-| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | *2026-12-24:* every one of section 10's 613 cases has its test, and section 11 says which are scheduled (5.2) |
+| T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds and fakes), `sidecartest/fault` (the FS schedules and FI invariants), `sidecartest/computetest` | Most of the evidence (5.3) |
+| T3 | The same schedules on server's real stores | `server/sidecart3`, the `*_t3_test.go` files, `server/sidecar-t3.sh` | Runs on a machine with the private stores and MinIO (5.3) |
+| e2e | Every block in one process, with real clients, on T3's stores | `server/sidecare2e` | 5.2 and section 11 |
 | T4 | Physical device cells | none | Not run; it needs the owner's devices |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
@@ -489,7 +119,7 @@ world; clients are real `sidecar.Sidecar` cores, the sdk and the native `ur`, en
 credentials are throwaway keys, never from vault; every knob is a settings field (QD-702); and assertions are strict
 (order, exactly-once, exact ledgers), with a timeout and a progress dump per phase.
 
-**What exists** *(rewritten 2026-12-24, at server `278be2eb9` and sidecar `ff4c68448`; 1,446 tracked files)*:
+**What exists**, in about 1,600 files:
 
 - **World.** `NewWorld(t, settings)` (`world_test.go`): a T3World on the private Postgres and Redis inside a TestEnv
   with the migrations, the MinIO file clusters, and every block in process (evs, gkm, sockets, tlsedge, smtpedge, the
@@ -502,9 +132,9 @@ credentials are throwaway keys, never from vault; every knob is a settings field
 - **The shared close** (`case_close_test.go`, over `sidecartest.CaseClose`) makes 10.3's ten checks at the end of a
   case. `TestEveryScheduledUserTestMakesTheSharedClose` lets no scheduled user test go without it but those
   `scheduled_close_test.go` gives a reason for; `scheduled-close-owed.txt`, which named those still to do, is empty.
-- **Tests.** Each of the 613 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
-  for an "also" case that needs another world. `user-tests.tsv` lists the cases with their variants. A test that
-  can't run yet skips and names what is missing. Section 11 has them all.
+- **Tests.** Each of the 613 cases, and HOME-12, HOME-13, SITE-11, WASM-1, WASM-14 and BOUNCE-1, has a
+  `TestE2eUser<Family><N>`, and many have further tests, named after the case's, for an "also" case that needs another world. `user-tests.tsv`
+  lists the cases with their variants. A test that can't run yet skips and names what is missing. Section 11 has them all.
 - **The suite's own tests**: the baseline cases (hosts, evs, gkm, blogger, the IT bridge, mail, dns and certs, the
   control plane, churn, grant lag), the compute cases (the ledger, Stripe, the direct path, search, enclaves, TEE), and
   the checks of the shared close, the clock, the devices and the stand-ins. Every test that Appendix A's tasks name
@@ -526,7 +156,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 26 | 270 |
+| `sidecare2e` | 40 | 288 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -539,8 +169,8 @@ The tables here and in section 11 come from `sidecare2e/schedule_tables.py`, whi
 of the schedule, `sidecare2e/schedule_tables.py --into <this file>` writes them again.
 
 **Build tags.** Every file carries `sidecar_e2e && sidecar_pending`, almost all `sidecar_localstack`. A user row's build
-adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more, as `sidecar_page_console`. Most user
-tests carry `linux &&`.
+adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more. Most user tests carry
+`linux &&`.
 
 **Running it.** `sidecare2e/container/worker.py` runs the suite on an arm64 host with Docker, a Mac or Linux. It builds
 the test binaries and `ur` on the host and gives each shard a container of its own, with no network and its own
@@ -567,10 +197,9 @@ and a qualification receipt for each user test) and `runner.log`. `--leg live` r
 user timers for nightly at 02:00 UTC and full at 05:00 UTC on Sundays are written (`systemd/`) and still have to be
 given a worker.
 
-**What has passed** is not in this document yet. The counts come from the qualifying campaign, which is run from
-`tests/RUN-ALL.md` (10.7), and are filled in here at its end. Until then a row in the schedule says that a test runs,
-and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps the evidence of the runs up to
-2026-12-05.
+**What has passed.** A row in the schedule says that a test runs, and not that it passed. The front of section 11 and
+11.2 have the last pass over the whole schedule, and [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) has it case by
+case. The counts that qualify a version come from the campaign of `tests/RUN-ALL.md` (10.7) and are added at its end.
 
 ### 5.3 T2 and T3: `sidecartest`, the fault runner and `sidecart3`
 
@@ -581,411 +210,184 @@ and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps t
   `NewApprovalWorld`, `NewCloudWorld`, `NewStorageSocketWorld`, `NewSearchRemoteWorld`, `NewSmtpSendWorld`,
   `NewMxWorld`, `mailworld.NewMailWorld` and `NewMailCommunityWorld`, `fault.NewEvsWorld` and
   `gkmschedule.NewFsKeysWorld`. Under `sidecar_testhooks` a second open Net in one process panics: one Net per test.
-- **Shared fakes.** In `sidecartest`: FakeApi, FakeHost, FakeRedis, FakeBlobs, FakeGkm, FakePush, FakeQuota,
-  FakeTasks, FakeFs, FakeClock, FakeWakeVendor, FakeCloud with FakeAws and FakeGcp, FakeMailZone, ScriptedMta,
-  ScriptedMx, FakeHarness, FakeProcessTable, FakeUpstreamResolver, and the DNS, TLS edge, SMTP edge and socket store
-  fakes. In `computetest` (its `doc.go` lists each): ScriptedModel, FakeComputePolicy, Broker, FakeStores (packs
-  today), FakeInferenceProvider (the direct path), FakeTeeEvidence, FakeEnclaveProvider and
-  FakeScriptedEnclaveProvider, FakeWeb, FakeParallel and FakeBase, FakeOauthIssuer, FakeCalendarServer,
-  FakePlanIssuer and FakePlanApi, ComputePrivacy and PageWorld. `sidecartest/conformance` holds the recorded Codex
-  and Claude Code transcripts, and `sidecartest/cmd/pagestack` serves the staged page.
-- **The fault runner.** `sidecartest/fault/catalog.yml` holds 150 FS rows and 35 FI invariants. 92 rows have
-  builders (130 registrations), and 39 rows are registered for T3 as well. `fault.RunRow(t, rowId, caseName,
-  settings)` runs a row's T2 registration under §22.8's rules (seeds, twin, lost responses); server's
-  `sidecart3.RunRow` runs the same registration on T3, never a second copy. Tiers are `TierT2`, `TierT3` and `TierT4`.
-- **Running it**, from a track's sidecar checkout (most fault files and many computetest fakes need
-  `sidecar_testhooks`; without it the fakes that reach the router or the verifier answer a named "unlinked" error):
+- **Shared fakes** are in `sidecartest` (`fake_*.go`, `*_fake.go`) and `computetest`, whose `doc.go` lists each.
+  `sidecartest/conformance` holds the recorded Codex and Claude Code transcripts, and `sidecartest/cmd/pagestack`
+  serves the staged page.
+- **The fault runner.** `sidecartest/fault/catalog.yml` holds 151 FS rows and 35 FI invariants.
+  `fault.RunRow(t, rowId, caseName, settings)` runs a row's T2 registration under §22.8's rules (seeds, twin, lost
+  responses), and server's `sidecart3.RunRow` runs the same registration on T3, never a second copy.
+- **Running it**, from a sidecar checkout. Most fault files and many fakes need `sidecar_testhooks`; without it the
+  fakes that reach the router or the verifier answer a named "unlinked" error:
 
   ```sh
-  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_testhooks -run '^TestFs98' ./sidecartest/fault
-  ROOT/.stack/tools/lowgo test -count=1 -run '^TestFs98' ./sidecartest/fault
-  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_testhooks -run '^TestPageWorld' ./sidecartest/computetest
-  ROOT/.stack/tools/heavy-slot ROOT/.stack/tools/lowgo test -count=1 -timeout 120m -tags sidecar_testhooks ./sidecartest/fault
-  ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_leaktest ./sidecartest/...
+  go test -count=1 -tags sidecar_testhooks -run '^TestFs98' ./sidecartest/fault
+  go test -count=1 -timeout 120m -tags sidecar_testhooks ./sidecartest/fault
+  go test -count=1 -tags sidecar_leaktest ./sidecartest/...
+  make check         # every module's tests, plain and with hooks, the leak leg, then check/'s rules
+  ./test.sh          # what each merge asks for; --cadence nightly and --cadence gate add the rest
   ```
-
-  The whole fault package takes 15 to 30 minutes under the host's load. The whole `make check` is the tip shards'
-  job, not a builder's.
 
 #### T3: `server/sidecart3`
 
 - **What it is.** A T3 Net is a `sidecartest.Net` whose engines run on `sidecarhost.NewServiceHost` over server's
   Redis and file clusters on the local stack's MinIO (buckets per Net), whose clients run on server's exchange, and
   which refuses the fake contract issuer. Also there: `T3Api` and `T3Sidecar` (server's api in process, sidecars
-  enrolled through its own routes), `T3World` and `NewT3World`, `T3Evs`, `T3Gkm`, the scenarios S1 to S10, CC3's
+  enrolled through its own routes), `T3World`, `T3Evs`, `T3Gkm`, the scenarios S1 to S10, CC3's
   capture, the store clock, the disruptions (real Redis and Postgres restarts, an nginx lb drain) and the layouts'
   cluster faults.
 - **Tags.** Every T3 test builds with `sidecar_testhooks,sidecar_pending`; those on MinIO add `sidecar_localstack`,
   layout tests `sidecar_filecluster_t3`, disruptions `sidecar_disruption`, leaks `sidecar_leaktest`.
 
   ```sh
-  cd ROOT/.tracks/<track>/server
-  WARP_TEST_ENV_FAIL_FAST=1 ROOT/.stack/server-test.sh . -count=1 -timeout 90m \
-    -tags sidecar_testhooks,sidecar_pending,sidecar_localstack -run '^TestScenario' ./sidecart3
   ../sidecar/local/stack.sh minio                 # MinIO alone, all the script asks of the local stack; pulls nothing
-  source ROOT/.stack/env.sh                       # in the shell that runs the script
-  export GO=ROOT/.stack/tools/lowgo SIDECAR_T3_STATE_DIR=<a folder that stays>
+  export SIDECAR_T3_STATE_DIR=<a folder that stays>
   KEEP_GOING=1 ROWS_PARTS=55 ROWS_JOBS=6 CLAUSES_PARTS=46 CLAUSES_JOBS=4 ./sidecar-t3.sh suites
   local/file-cluster-t3/t3.sh up                  # the 4-host layouts, for the phases from card_commits on
   ./sidecar-t3.sh nightly packages                # that phase and every one after it
   ./sidecar-t3.sh nightly rows clauses            # from one phase to another
   ```
 
-  The track needs a `connect` of its own at the landed commit (`lane new <track> server sidecar sdk connect`).
-
   `suites` runs every store suite on its real store and T3's own checks, and, when `lock.yml`'s `connect` pin differs
   from the one the rows and clauses last passed at in `SIDECAR_T3_STATE_DIR`, those two as well: in a new state folder,
   always. `nightly` runs ten phases in this order: `suites`; `rows` (`TestT3Rows`, every T3-registered row with the 100
   nightly seeds, and the three cases `./controller` runs); `clauses` (the gate's nightly clauses); `packages` (every
-  other test on MinIO, package by package: `gkm`, `api`, `evshost`, `model`, the server root and the rest);
-  `scenarios` (with CC3 and CC4's leaks); `card_commits` (FS-86's hour); `cluster_faults`; `disruptions`;
-  `cluster_suite`; and `site_loss` (FS-41), last, since it empties the layouts. `nightly <phase>` goes on from a phase
-  and `nightly <phase> <last phase>` ends after one. A test that needs one of the tags above and is in no step fails
-  `TestSidecarT3RunsEveryLocalStackTest`.
+  other test on MinIO, package by package); `scenarios` (with CC3 and CC4's leaks); `card_commits` (FS-86's hour);
+  `cluster_faults`; `disruptions`; `cluster_suite`; and `site_loss` (FS-41), last, since it empties the layouts.
+  `nightly <phase>` goes on from a phase and `nightly <phase> <last phase>` ends after one. A test that needs one of the
+  tags above and is in no step fails `TestSidecarT3RunsEveryLocalStackTest`.
 
   - *Failures.* Nothing is retried, and the first failure ends the run with its status. `KEEP_GOING=1` runs the
     remaining steps, names every step that failed and still ends with the first one's status. Give it for the suites,
     rows and clauses alone: after a failed cluster fault the layouts have to go down and up before the next phase.
   - *Parts.* The rows took 10 to 11 hours one after another on 2026-12-22, FS-1 alone 2 h 40 min. `ROWS_PARTS` and
-    `CLAUSES_PARTS` split them, at most into as many parts as there are rows (55) or clauses (46), and `ROWS_JOBS` and
+    `CLAUSES_PARTS` split them, at most into as many parts as there are rows or clauses, and `ROWS_JOBS` and
     `CLAUSES_JOBS` run that many parts at once. Every part runs, whichever fails. `PARTS_RESUME=1` leaves out the
     parts that passed before on the same build with the same number of parts.
-  - *`packages`* has no parts: its 140 tests took 2 h 16 min on 2026-12-25 on a busy machine, `evshost`'s sweep of
-    format 2 alone 56 min. All passed but `TestFs143WizardOnT3`, whose schedule was then brought to the
-    invite rule of 2026-12-24 and passed, with FS-143's row, on both tiers.
-  - *Limits.* `TEST_TIMEOUT` (90m) bounds a step, `ROWS_TIMEOUT` (16h) the rows, `CLAUSE_TIMEOUT` (6h) each clause and
+  - *Limits.* `TEST_TIMEOUT` (90m) bounds a step, `ROWS_TIMEOUT` (24h) the rows, `CLAUSE_TIMEOUT` (6h) each clause and
     `CARD_COMMITS_TIMEOUT` (90m) the card commits past their hour.
   - *The last line.* `[sidecar-t3.sh] cadence <suites|nightly>: every phase ok` is a pass of everything.
     `cadence ...: passed what ran; not run: ...` also exits 0 and is no pass of what it names, so read the line and not
-    the exit code. On this Mac a good `suites` ends with the second line and names only `./cli/dns` tests: up to five
-    `TestDnsConformance...` (this Mac's delv has no crypto, the `sidecar-test-dns-*` images are not here, and
-    zonemaster runs at T6 alone) and `TestFs42DnsStepOnTheRestoreFrame`, which needs the restore frame of
-    `server/local/sidecar-restore-t3/run.sh`. `nightly <phase>` also names each phase it left out. Every step's whole
-    output is a file under `$SIDECAR_T3_STATE_DIR/logs`.
-- **What works.** On 2026-12-16 (track `server-t3-stock-minio-run`, server `1a553b33c`, sidecar `2ce476fbd`) the
-  default-store scenarios passed on the stock MinIO: `./sidecart3` S1 four times, S3a, S3b, S4a, S4b and S10 twice,
-  10 of 10 with hooks (30 of 30 at `-count=3`) and 8 of 8 untagged; `smtpedgehost`'s S6 4 of 4; `controller`'s S8.
-  One Net per test since land-batch-22.
-- **What fails or is missing.**
-  - Every T3 row whose schedule adds sidecars fails on T3 by design until the T3 sidecars seam lands (Q-TEST-1:
-    those sidecars enroll on FakeApi, which a T3 Net refuses), `TestFs98CliOnT3` and FS-124's CLI cases among them.
-    `t3-sidecars-seam` (lane 47, sidecar and server together) is committed and in its quick check; after it lands,
-    tokens server mints stay on real time, TestInstance sidecars still use FakeApi, tagged and ephemeral keys are
-    refused on the tier and a tier sidecar's frames are not captured (QD-1881). Then `cloud-fake-tee-fs145` and
-    `cloud-t3` add FS-143 to FS-145 on T3, and QD-1883 adds FS-137's and FS-148's.
-  - The gate names more T3 tests than exist: `server/local/sidecar-gate/gates.yml` names 269 tests in `./sidecart3`,
-    132 of them not written yet (mostly `TestFsNNN...OnT3`), and 573 in `sidecartest/fault`, 83 not written. The
-    gate tool reports them `missing`, never a pass.
+    the exit code. Every step's whole output is a file under `$SIDECAR_T3_STATE_DIR/logs`.
 
-### 5.4 The tip shards, batch landing and the reds you will meet
+### 5.4 The rules and the gate
 
-*These replaced 2026-11-27's tip-check.*
-
-- **Batch landing** (owner, 2026-12-15, QD-1850). Lanes no longer land their own tracks. A finished track writes
-  `ROOT/.stack/scratch/<track>/LAND-HANDOFF.md` and joins the land queue. The lander merges everything queued into a
-  `land-batch-N` track, builds and vets it once in both profiles, lands it, and leaves the tests to the tip shards; a
-  red is traced through that batch's `BATCH.md` and fixed forward. Before a track is handed on, it passes a quick
-  check: build and vet, its focused `-run` tests untagged and under `sidecar_testhooks`, and check/'s fast rules for
-  sidecar changes. **For a test builder this means**: the tip moves in batches of up to 30 tracks, each checked only
-  for building, so a test of yours can go red from a batch nobody ran it against. Look up `tip-red.md` and the
-  batches' `BATCH.md` before you chase a red, and land a test (or ask the build to) through the same queue.
-- **The tip shards** (`ROOT/.stack/tools/tip-shard root-plain|root-hooks|modules|rules|companions`) replaced
-  tip-check on 2026-12-15: five loops, each on the newest tip in its own worktrees. root-plain and root-hooks run the
-  sidecar root's `go test ./...` untagged and with hooks; modules runs `cli`, `smtpproof`, `mlsinterop` and the leak
-  leg; rules runs check/ under `sidecar_check` (X9, the legs, the map guard below); companions runs server's untagged
-  vet, root audits and evshost's routes, sdk's vet, root tests and Android bind, and minio's govulncheck. A round takes
-  hours. **They never build `sidecare2e`, `sidecart3`, `local/sidecar-gate` or any tagged server test**, so e2e and
-  T3 breakage from a batch shows only when someone runs them.
-- **The gate and the map guard.** `server/local/sidecar-gate/gates.yml` (953 entries naming 1,947 tests) is generated
-  from `sidecartest/fault/catalog.yml`; a row's T3 test is `TestFsNNN[Case]OnT3` in `./sidecart3`. Regenerate it
-  with `SIDECAR_REGENERATE_GATES=1 ROOT/.stack/tools/lowgo test ./local/sidecar-gate -run '^TestGatesYmlIsTheCatalogsGateMap$'`;
-  `lowgo run ./local/sidecar-gate -list M8` lists a gate's rows. The `GateM*` tests on the T2 side run in the root
-  shards; server's `sidecart3/gate_m*_test.go` and the gate tool's tests run in no shard. Rename nothing the catalog
-  names. `TestIntegrationMapCoversTheDesign` (`sidecar/check/integration_map_test.go`, the rules shard) reads this
+- **check/'s rules** (`cd check && go test -count=1 -tags sidecar_check .`, and at the end of `make check`) hold the
+  layering, the settings, the clocks and waits, the metadata list, the page's leg, the licences and the design's build.
+- **The map guard.** `TestIntegrationMapCoversTheDesign` (`sidecar/check/integration_map_test.go`) reads this
   document's `## 10. `, `### 10.5 ` and `### 10.10 ` headings, the test-ID links in 10.5, the anchors in 10.10 and
-  Appendix A's `### CTEST-M..:` headings: an edit that moves them, drops a row or links a test 10.10 lacks turns the
-  shard red. Run it before landing a change to this file:
-  `cd ROOT/.tracks/<t>/sidecar/check && ROOT/.stack/tools/heavy-slot ROOT/.stack/tools/lowgo test -count=1 -tags sidecar_check -run '^TestIntegrationMapCoversTheDesign$' .`
-- **Open reds at 16:50 on 2026-12-16** (`ROOT/.stack/state/fm1/tip-red.md`):
-  - modules at `6e6f00cda`: cli's `TestUrHarnessRunsSearchReadsSelectedMemberVault` and
-    `TestUrHarnessConsoleLocalMemberSearch`, probably the member-daemon gap that `tip-ur-harness-member-1000` fixed
-    in `02fed6388`; they get their own track if they still fail after it.
-  - cli's `sidecar_e2e` `TestDaemonNativeWorkReopensVaultAndRebuildsNextCall`: a product cause in the Harness's turn
-    receipt (calls with large output parts, or parts in their context, become missed-event gaps); it needs its own
-    track.
-  - QD-1887: app hosts with no storage engines never learn their tier, so T56 withholds their history (answered:
-    run the storage component's limits half on every host; not built).
-  - Watched as suspected flakes: `TestStorageHintDialerCarriesTheHoldersHints`,
-    `TestConfigSequencerWholeReadControlHoldsTheRows`.
-  - Fixed since 15:40: `TestDefaultProtocolSettingsMatchDesign`, `TestComputeCustodyTableRows` and
-    `TestRecordEnumerationsMatchSectionSixTwo` (`tip-reds-triage-1000`, sidecar `536e7eed7`), and four of cli's five
-    e2e Harness reds (`02fed6388`). root-hooks and companions were restarted on `02fed6388` at 16:31.
-  - On T3, the rows with sidecars, until the seam lands (5.3).
-- **Host-caused failures** ([Appendix C](#appendix-c-failures-that-come-from-the-host-not-the-code) still holds),
-  plus: Extend's `noowners` mount (durablevolume; use durable-test.sh); since the 2026-12-14 reboot `lo0` carries only
-  127.0.0.1, so tests binding 127.64.x.x fail (four sn miner tests); `-trimpath` breaks three env tests and api's
-  `TestSpecConformance` family; the server release lock still pins go 1.27.4 (an owner hold), so
-  `TestReleaseSourceGraphLockedModulesUseReleaseGoToolchain` and its sibling pins are red; perfvar's 123 `tls.yml`
-  and `settings.yml` failures (the portable vault has no connect TLS resources); server's monitor needs
-  `-timeout 5h`.
+  Appendix A's `### CTEST-M..:` headings. An edit that moves them, drops a row or links a test that 10.10 lacks turns
+  it red. Run it after a change to this file:
+  `go test -count=1 -tags sidecar_check -run '^TestIntegrationMapCoversTheDesign$' .` in `check`.
+- **The gate.** `server/local/sidecar-gate/gates.yml` says which tests each milestone's gate asks for. It is generated
+  from `sidecartest/fault/catalog.yml`:
+  `SIDECAR_REGENERATE_GATES=1 go test ./local/sidecar-gate -run '^TestGatesYmlIsTheCatalogsGateMap$'` writes it again,
+  and `go run ./local/sidecar-gate -list M8` lists a gate's rows. Rename nothing the catalog names.
+- **What the gate still lacks.** It names tests that nobody has written: on 2026-12-30, 112 of its 193 names in
+  `./sidecart3` and 72 of its 407 in `sidecartest/fault`. The tool reports them `missing`, never a pass.
 
-### 5.5 Where you work, and the machine's rules
+### 5.5 The stores and the machine
 
-- **Tracks.** Canonical branches are `sidecar` in every repo under `ROOT`. server's `go.mod` reaches its siblings by
-  relative replaces (`../sidecar`, `../sdk`, `../connect`, ...), so a server test builds against whatever
-  `../sidecar` holds. The build works in tracks: `ROOT/.stack/tools/track-new <track> server sidecar [sdk ...]`
-  makes `ROOT/.tracks/<track>/` with a worktree per named repo on `sc/<track>` and symlinks for the rest, and
-  `track-sync <track>` merges the newest `sidecar` in (merge, never rebase). Name `sidecar` (and `sdk` when the test
-  uses it) whenever you run `sidecart3`, `sidecare2e` or the fault suites: the fault package writes a failing seed's
-  trace into `testdata/fault/seeds` of the sidecar checkout it runs in, and through a symlink that is `ROOT`'s own,
-  which then blocks every landing (section 8).
-- **Go.** go1.27.5 (QD-1800), `GOWORK=off`, `GOTOOLCHAIN=local`, modules only through proxy.golang.org with
-  sum.golang.org (QD-025). On the build's host every Go command goes through `ROOT/.stack/tools/lowgo`, which also
-  puts the caches and `TMPDIR` on `/Volumes/Extend` and exits 66 if the toolchain is missing (rerun; never install
-  one). `.stack` is the build's workspace and is not on origin (section 3): on another machine, use go1.27.5 with the
-  settings above.
-- **The compile gate** (owner, 2026-12-15, QD-1845). On the build's host lowgo adds
-  `-toolexec=ROOT/.stack/tools/compile-gate`: at most 3 big compiles (the sidecar root package among them) and 6
-  small ones run at once, machine-wide. A build that sits still while `compile-gate` processes wait is queued, not
-  hung. Never kill them, never set a `GOFLAGS` that drops `-toolexec`, never pass your own. `mem-guard` may pause a
-  compile under memory pressure (state `T`); never resume it yourself. A paused compile does not count against
-  `go test -timeout`, but an outer `timeout` does.
-- **heavy-slot.** Whole-package tests of the sidecar or sdk root package, check/'s rules, landcheck and gomobile
-  builds go through `ROOT/.stack/tools/heavy-slot <command...>`.
-- **Server tests with stores** go through `ROOT/.stack/server-test.sh <server-dir> <go test args>`. It sources
-  `ROOT/.stack/env.sh` (the portable root, Postgres on 127.0.0.1:55432, Redis on 127.0.0.1:56379) and
-  `server/test-env.sh` (its attestation and dial guards stay on), sets `GOFLAGS=-trimpath` and runs `lowgo test`.
-  Add `WARP_TEST_ENV_FAIL_FAST=1` for T3 and e2e runs, or TestEnv reruns a failed attempt four times. Elsewhere, set
-  test-env.sh's portable variables yourself: `WARP_TEST_ENV_USE_PORTABLE_RESOURCES=1`,
-  `WARP_TEST_ENV_ALLOW_UNMANAGED_PORTABLE_SERVICES=1`, `WARP_TEST_ENV_PORTABLE_ROOT`,
-  `WARP_TEST_ENV_PORTABLE_POSTGRES_AUTHORITY`, `WARP_TEST_ENV_PORTABLE_REDIS_AUTHORITY`, and
-  `BRINGYOUR_POSTGRES_HOSTNAME` and `BRINGYOUR_REDIS_HOSTNAME` at 127.0.0.1, on a private stack of your own.
-- Tests that admit real directories through `connect/durablevolume` fail on a `noowners` mount; on the build's host
-  run them with `ROOT/.stack/scratch/go-toolchain-1-27-5/durable-test.sh --server <server dir> <go test args>`.
-  `ROOT/.stack/tools/test-time-factor` scales tests' fixed waits by the load (QD-1673).
+- **Go** 1.27.5, as every `go.mod` says, with `GOTOOLCHAIN=local` and modules through proxy.golang.org with
+  sum.golang.org (QD-025).
+- **Checkouts of your own.** Run `sidecart3`, `sidecare2e` and the fault suites with checkouts of sidecar and sdk that
+  are yours: the fault package writes a failing seed's trace into `testdata/fault/seeds` of the sidecar checkout it
+  runs in.
+- **Server tests with stores** source `server/test-env.sh`, whose guards stay on
+  ([server/local/README.md](../server/local/README.md)). Set `WARP_TEST_ENV_FAIL_FAST=1` for T3 and e2e runs, or
+  TestEnv runs a failed attempt again. On stores of your own, set its portable variables:
+  `WARP_TEST_ENV_USE_PORTABLE_RESOURCES=1`, `WARP_TEST_ENV_ALLOW_UNMANAGED_PORTABLE_SERVICES=1`,
+  `WARP_TEST_ENV_PORTABLE_ROOT`, `WARP_TEST_ENV_PORTABLE_POSTGRES_AUTHORITY`,
+  `WARP_TEST_ENV_PORTABLE_REDIS_AUTHORITY`, and `BRINGYOUR_POSTGRES_HOSTNAME` and `BRINGYOUR_REDIS_HOSTNAME` at
+  127.0.0.1.
+- **The suite's worker in a container** (5.2) needs none of this: each shard has its own stores.
 
-**The stores and the local stack:**
-
-| Store | Where | State on 2026-12-16 |
+| Store | Where | What it is for |
 |---|---|---|
-| Private Postgres | `sidecar-test-pg`, 127.0.0.1:55432 | up |
-| Private Redis | `sidecar-test-redis`, 127.0.0.1:56379 | up |
-| The local stack's MinIO | `sidecar-test-minio`, 127.0.0.1:59000, from `sidecar/local/docker-compose.yml` (stock `cgr.dev/chainguard/minio`, 8 drive directories, EC:4) | up. The owner allowed this one image pull (QD-1871). Start it alone with `sidecar/local/stack.sh minio`, which pulls nothing. Not with `stack.sh up` or `stack.sh test`: they also want the Redis Cluster, and a `test` that started the stack takes it down again, MinIO and its drives included |
-| The local stack's Redis Cluster | `sidecar-test-redis-cluster-0..2`, 127.0.0.1:56401-56403 | not running, and its pinned image is not on the host; pulling it needs the owner. It serves sidecar's `redissuite` on the local stack and the Redis-restart case's ledger Redis |
-| T3's file-cluster layouts | `server/local/file-cluster-t3` (`t3.sh up` / `down`), image `sidecar-test-fc-minio:local` | not running. Only `sidecar-t3.sh nightly`'s `card_commits`, `cluster_faults`, `cluster_suite` and `site_loss` (FS-86, the cluster faults, FS-114's suite and FS-41) need them, and each reports "not run" without them. `t3.sh down` and `up` again after a failed one of these |
-| Pebble | in process | n/a |
+| Postgres and Redis | your own, or `server/local/run-local.sh`'s | every server test with a database, T3 and the suite |
+| MinIO | `sidecar-test-minio`, 127.0.0.1:59000, from `sidecar/local/docker-compose.yml`; `sidecar/local/stack.sh minio` starts it alone | T3 and the suite |
+| Redis Cluster | `sidecar-test-redis-cluster-0` to `-2`, 127.0.0.1:56401 to 56403, from the same file | `redissuite` and the Redis restart |
+| The 4-host file clusters | `server/local/file-cluster-t3` (`t3.sh up` and `down`) | `sidecar-t3.sh nightly`'s `card_commits`, `cluster_faults`, `cluster_suite` and `site_loss`, which say "not run" without them |
 
-Stock MinIO has none of the fork's settle rules: FS-114 waits for the minio fork's build, and
-`BlobSettings.SettlePassed` stays false. Never touch `urnetwork-local-pg` or `urnetwork-local-redis`, never dial
-5432, 6432 or 6379 to 6427, and name a container you start `sidecar-test-<thing>`, bound to 127.0.0.1 above 50000.
+A stock MinIO has none of the fork's settle rules: FS-114 waits for the fork's build, and `BlobSettings.SettlePassed`
+stays false ([sidecar/local/README.md](local/README.md)).
 
-## 6. The integration test plan
+## 6. Beside the cases
 
-The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named flows to test entry points and records which parts still need end-to-end evidence.
+### 6.1 What is open
 
-[Section 10](#10-the-end-to-end-integration-tests) plans the end-to-end tests, each one use case as a person meets it. This section is the build's own list from 2026-11-27.
+The order of 2026-12-16 for building the tests stood here. They are built. Open are the campaign that qualifies a
+version (10.7), the live legs (10.8, item 8), the reasons in section 11, and 5.4's missing gate tests.
 
-### 6.1 The order the build suggests
+### 6.2 Concurrency, beside the compute design's rows
 
-*This was the order of 2026-12-16. Steps 1 to 8 are done as far as the product goes: every case has its test, and the
-schedule names what is not scheduled and why (section 11). What is open of them is the qualifying campaign (10.7), the
-live legs (10.8, item 8) and those reasons. Step 9 stands. The steps are kept for their reasoning, and the counts in
-them, and what they say of section 11 and of 10.8, are of that day.*
+DESIGN-COMPUTE §18's rows are Appendix A's tasks. These run many sessions at once, on top of them:
 
-1. **Make the suite build and run again.** Nothing has built `sidecare2e` at the current tips (5.2). Type-check it
-   with `GOOS=linux ... vet` and run the baseline cases on the stores first. Then give the runner a Linux worker with
-   its private fixture: `sidecar-e2e.sh`, its shards and its timers are written, but nothing runs them, and 66 of the
-   124 user tests compile only on Linux. Expect findings from the batch landings since 2026-12-14; pin each with the
-   smallest test that shows it and hand it to the build (section 7).
-2. **The 12 P0 tests that can be built now.** Each already has a test function; finishing it means the full text of
-   10.10, its "also" cases, its qualification receipt and its row in `scheduled-tests.txt`:
-   [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [WEB-3](#web-3), [NET-2](#net-2), [FIND-1](#find-1), [MODEL-1](#model-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-4](#bot-4), [SAFE-1](#safe-1), [LIFE-6](#life-6).
-3. **The 24 P1 and P2 tests that can be built now**, in the same way: [START-7](#start-7), [TEAM-3](#team-3), [TEAM-6](#team-6), [NET-4](#net-4), [NET-5](#net-5), [FIND-2](#find-2), [MODEL-5](#model-5), [MODEL-6](#model-6), [BOT-2](#bot-2), [PROG-1](#prog-1), [PROG-3](#prog-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-3](#life-3), [LIFE-4](#life-4), [LIFE-5](#life-5), [LIFE-7](#life-7), [DAY-1](#day-1), [DAY-4](#day-4); and the P2
-   [STORE-3](#store-3), [TEAM-9](#team-9), [LIFE-2](#life-2), [DAY-2](#day-2), [DAY-3](#day-3).
-4. **The shared harness pieces many tests wait on** (10.8 gives each with its tests). Build these early, beside steps
-   2 and 3:
-   - **the Community store-holder world** (10.8, item 10): a native `ur daemon` NAS set as the network's store by
-     `ur indexer add --store`, in place of today's synthetic holders. The `store` variant of 29 tests waits on it, 28
-     of which can otherwise be built now;
-   - **the Community island world** (10.8, item 11): a Community network whose one device holds its store. The
-     `island` variant of 15 tests waits on it, 14 of which can otherwise be built now;
-   - **the live runner and its accounts** (10.8, item 8): the live legs of 42 tests, each also waiting on an account
-     only the owner can open (10.9, decision 2);
-   - for the second-pass tests that follow in step 8, **the fake git host** (36 tests), **FakeInferenceProvider's TEE
-     half** (9 TEEP tests), **the fake DNS host** (11 MAILDNS tests, and TIER-22), **a test release with a signed
-     `featured.json`** (10 IMP tests), **fixture homes** and **Linux containers** (16 INST tests) and **a scripted
-     host-metrics source** (8 DUE tests). They gate nothing until their product exists, so they can follow steps 5
-     and 6.
-5. **The 28 P0 tests of version 0 that can be built in part now.** Build the part section 11 names, and leave
-   the rest's step to report `not run` against its named wait, never weakened: [START-1](#start-1), [START-2](#start-2), [START-4](#start-4), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-4](#mail-4), [NET-1](#net-1), [NET-6](#net-6), [REC-1](#rec-1), [REC-2](#rec-2), [FIND-4](#find-4), [MODEL-3](#model-3), [GATE-1](#gate-1), [PAY-1](#pay-1), [BOT-3](#bot-3), [ENC-1](#enc-1), [ENC-5](#enc-5), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SITE-1](#site-1), [TEEP-10](#teep-10).
-6. **The 55 P1 and P2 tests of version 0 that can be built in part now**: [START-3](#start-3), [START-6](#start-6), [STORE-2](#store-2), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-6](#home-6), [HOME-10](#home-10), [TEAM-2](#team-2), [TEAM-7](#team-7), [TEAM-8](#team-8), [WEB-4](#web-4), [WEB-5](#web-5), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [NET-3](#net-3), [NET-7](#net-7), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [FIND-3](#find-3), [MODEL-4](#model-4), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-2](#prog-2), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [SITE-4](#site-4), [TEEP-7](#teep-7), [TEEP-8](#teep-8); and the P2
-   [MAIL-8](#mail-8), [MODEL-2](#model-2), [SITE-6](#site-6), [SITE-7](#site-7). Then the 5 that wait only on the harness, once its worlds exist:
-   [HOME-2](#home-2), [HOME-5](#home-5), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-11](#home-11).
-7. **Version 0's tests that wait on the product**, as their product lands. In 10.10: MODEL-7 to MODEL-10, GATE-4,
-   PAY-7, BOT-6, BOT-9 to BOT-12, ENC-7, SAFE-3, SAFE-4, HOME-9 and the TEEP tests (section 11 names each wait), and
-   UPD-1 to UPD-11 and UPD-13 (11.3.37) once the build schedules `ur update`. Not yet in 10.10 (11.4): TIER-1 to
-   TIER-29 and CACHE's twenty core tests, as lanes 43 to 46 land; FL-7, FL-9 and HIMP-12 once the build schedules
-   them. Appendix A's CTEST tasks name the missing compute tests (5.2's list); build them with the tests they share a
-   world with.
-8. **The second pass** (wave 8, 10.7): PAR, DUE, THR, SCRUB, HUMAN, INST, FILE, OPEN, MAILDNS, PICK, TMPL, HSTR, IMP
-   and OVR, then the entries the fold has not reached (11.4). Their product is not scheduled: build each family when
-   its entry is built, in 10.7's order. Parts of 13 can be built now, and section 11 marks them partial:
-   [SCRUB-2](#scrub-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-17](#inst-17), [FILE-8](#file-8), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-10](#ovr-10).
-9. **The gate runs and the other tiers.** M9's, M10's and the held gate's full runs through `sidecar-gate` on the
-   private stores and T3's layouts, once the 132 T3 and 83 fault tests the gate names exist (5.3); T4's device cells,
-   T5 and T6 when the owner provides devices and a production-like stack. *(2026-12-02: the owner decided that "end
-   to end tests are in go only", so section 10 has no device leg.)*
+| What must hold | Where in `server/sidecare2e` |
+|---|---|
+| The gateway under many sessions: retries under one Idempotency-Key, each call recorded once | `gateway_concurrency_test.go` |
+| The broker under bursts, with Redis lost and restarted: every hold settles once, no credit is spent twice | `compute_ledger_concurrency_test.go`, `compute_broker_burst_test.go`, `compute_direct_overrun_test.go` |
+| Agents' inboxes and threads under concurrent writers | `agents_concurrency_test.go` |
+| Search's signer under concurrent requests: a nonce settles once | `compute_search_chaos_test.go` |
+| Enclaves made, stopped and moved while their owner's device restarts | `compute_enclaves_concurrency_test.go` |
 
-### 6.2 Compute scenarios beyond CTEST's entries
+### 6.3 A feature's own tests are not integration tests
 
-CTEST's entries cover §18's rows. These concurrency cases, in the style of `sidecare2e`, are the build's suggestions
-on top of them:
+They prove one area against fakes, and not the services together with real clients. Where a case needs a seam that a
+feature doesn't show, the feature gets it, and the test doesn't go round it.
 
-- **The gateway under many harness sessions.** Codex and Claude Code attach at once, with grants issued and revoked
-  mid-stream and hour-long tokens expiring. Check retries under one Idempotency-Key, and that each call is recorded
-  exactly once in context history.
-- **The broker's admissions under bursts.** Many networks' devices buy, spend and refund at once while Redis is lost
-  and restarted. The ledger must reconcile exactly: holds settle once and no credit is spent twice. CTEST-M12-05's
-  `TestComputeLedgerConcurrencyWithRedisLoss` is the start.
-- **Agents' inboxes and threads under concurrent writers.** The Harness's agents, the person's view and MCP sessions
-  all write. The tests are taint, which withholds an untrusted writer's versions from a model; the thread limits; and
-  the idle close of a watch.
-- **Search's signer under concurrent sign requests.** The payee seal binds network, asset and amount (QD-1453). The
-  nonce settles once, and the members' charge check (SRCH-M13-12) disputes a surplus.
-- **Enclave churn.** Enclaves are created, attached over SSH and destroyed while their sponsor's device restarts.
-  Check that no egress outlives its grant.
-- **Listeners and the live ask** across devices joining and leaving a network (LSTN).
-- **The approval path under load.** The automatic-approval classifier (SAFE) and a person's approvals race on one
-  action, which must be decided once.
+### 6.4 Service discovery across hosts
 
-### 6.3 Each feature's own tests are not integration tests
+[Owner decision 778](DESIGN.md#od-778)'s mDNS discovery (DESIGN.md §17.7.1). `sidecartest/mdns` proves on Linux, by
+captures of the packets, that nothing of a device's services reaches a LAN. The fuzz targets of the wire parser, the
+DNS-SD answers, the translator and the watch are in `testdata/fuzz/registry.yml`. The same proof on a Mac, and
+discovery on real devices, haven't been run.
 
-A feature track writes T2 tests, and T3 tests where its plan task names them. Those prove one area against fakes.
-They do not prove the services together with real clients, which is your remit. Where a scenario needs a seam a
-feature does not expose, ask for it (section 7): the build adds it as a fix track, and you leave the product code
-alone.
+## 7. Working on the tests
 
-### 6.4 Items the draft left for integration or review
+- **A test that fails because the code is wrong stays failing.** Never weaken an assertion to pass it, skip it or run it
+  again until it passes. Send the owner the failing test, its seed or trace, and the commits it ran at. What
+  the finding shows is pinned first by the smallest test in the package that has the fault.
+- **A design question** goes to the owner. The answer stands in the design documents under its number.
+- **A test follows [CODESTYLE.md](CODESTYLE.md)**: no waits on real time, no positive subtests. A test in a client
+  package such as `cli` imports no `<svc>service`, and reaches the engines through `sidecartest/enginenet` (§4.4,
+  which check/ holds).
+- **A pinned file** changes with its checksum, as `sidecartest/mdns`'s `SHA256SUMS`.
+- **Commits** name the task or decision they serve. Merge, never rebase.
 
-Each item below is from a track's report, with its evidence there:
-
-- **mDNS service discovery** (owner decision 778). Three things are owed: a packet capture proving `LocalOnly`
-  records never reach a LAN; an end-to-end world over the real subprotocol; and fuzzing of the mDNS wire parser, the
-  DNS-SD answers, the translator and the watch's decoding. The owner also asked to run its discovery on real systems.
-- **File clusters at their cap.** A write that ends unsent inside the cap reports `BlobUnknownError`, so callers such
-  as `PutImmutable` read the key back through the same saturated queue. Fixing that needs a change to the blob error
-  contract.
-- **connect's restart latency.** p99 under heavy CPU contention is mixed (better at 32 copies and under -race, worse
-  at 8 copies under load). One untraced 5 s no-answer appeared in 25,599 runs of an intermediate build.
-- **The balance's crash recovery** (bal-m12-03). A kept row whose drop a crash interrupted is not dropped again, so a
-  search's unsettled charge counts twice until a rebuild.
-- **The forwarder's compile wake.** This is `fwd-compile-wanted-stall`, which is running. A host's forwarder held
-  state at version 7 with a compile wanted, no waiter and no alarm, once in 112 tip-check rounds (Appendix B). If the
-  track cannot reproduce it on T2, an e2e reproduction would settle it.
-- **sdk's order-dependent tests.** `TestDeviceLocalCloseAndWaitJoinsCurrentMuxPump` and
-  `TestExtenderStatusLastErrorNamesNoAddress` fail only beside the rest of their package.
-- **REVIEW-HANDOFF.md's section 7.** Every item there still open.
-
-## 7. Working beside the build
-
-- **The build lands continuously.** Four lanes land tracks on the `sidecar` branches day and night. Each track
-  merges the latest sidecar first and passes its landcheck. The build pushes origin's `sidecar` branches at
-  checkpoints, about every three hours, and only at a tip-check green.
-  - Its push tool refuses while origin holds commits it has not merged, so it never overwrites anyone.
-  - Never force-push a `sidecar` branch.
-- **Your own branch.** The build suggests a per-repo `sidecar-integration` branch from origin's `sidecar`, with
-  `sidecar` merged into it often: merge, never rebase.
-  - When you want your tests on `sidecar`, ask the owner. The build merges your branch under its landing lock, runs
-    check's rules, and pushes at the next green.
-  - If the owner would rather you push to `sidecar` directly, tell the build first. Its next push will then wait for
-    a green that includes your commits.
-  - Before you push to `sidecar`, run check's rules and `GOOS=linux go vet ./cli` on both legs, plain and with
-    `-tags sidecar_testhooks`. check's rules are
-    `cd check && go test -count=1 -tags sidecar_check -skip '^TestHygieneGovulncheck$' .`. The build's CODESTYLE
-    test rules (no real-time waits, no positive subtests) and the linux leg hold every test on `sidecar`, yours
-    included. check's rules also hold §4.4's layering there: a test in a client package such as `cli` imports no
-    `<svc>service`, and reaches the engines through `sidecartest/enginenet`.
-  - When the build changes one of your files to meet those rules, its commit message names each change. A checksum
-    you pinned over that file, as `sidecartest/mdns`'s `SHA256SUMS` and `watch.sha256` pin theirs, then needs
-    cutting again.
-- **Your files.** Your tests live where the build does not edit:
-  - `server/sidecare2e`, which is yours now, with CTEST's `compute_*_test.go` files there;
-  - any new e2e package you start.
-
-  The build's tracks add tests only inside feature packages. If your test needs product code to change, do not
-  change it yourself. Report it.
-- **Findings.** A test that fails because the code is wrong stays failing. Never weaken an assertion to pass it.
-  Send the owner the failing test, its seed or trace, and the tips it ran at. The owner hands it to the build, which
-  fixes it as a fix track, merges the fix, and tells you the commit.
-- **Design questions.** The build records each design choice as a question with options and a recommendation. The
-  owner's standing instruction is to accept the recommended option, and the answer is recorded as a QD number. When
-  your test needs a design call, raise it with the owner.
-- **Commit style.** These are the repos' conventions:
-  - long messages that name the task or decision they serve (for example `CTEST-M12-05`, `QD-1453`, owner decision
-    789);
-  - one author;
-  - no AI attribution in a commit message;
-  - merge, never rebase.
-
-## 8. Rules that bind you
-
-These bound the build and the review, and they bind integration testing too:
+## 8. Rules that bind every run
 
 - **No production, ever.**
-  - Never dial loopback ports 5432, 6432 or 6379 to 6427: those can be production data tunnels (see
+  - Never dial loopback ports 5432, 6432 or 6379 to 6427: those can be tunnels to production (see
     `server/test-env.sh`).
-  - Never run `xops/bin/by-*` scripts, `warpctl` deploys, or `bringyourctl db migrate` against anything but your
-    private test stack.
+  - Never run deploys, or `bringyourctl db migrate` against anything but your private test stores.
   - Change nothing on a real host.
 - **No secrets.**
   - Never read, print or copy vault values. Credentials in tests are generated throwaway keys.
   - Put no secret, production hostname or real IP in code, tests or fixtures (CODESTYLE.md's test data rule).
 - **Guards stay on.** Do not bypass `server/test-env.sh`'s attestation or dial guards, do not set
   `URNETWORK_TEST_REAL_VAULT`, and do not use `--no-verify`.
-- **Never run the whole-suite scripts.** `server/test.sh`, `connect/test.sh` and `sdk/test.sh` take the shared
-  `tests/network-intensive-suite-lock.sh`, which another team's campaign may hold. Run direct `go test` on the
-  packages you mean.
-- **Own sibling worktrees.** Never run `sidecart3`, `sidecare2e` or the fault suites through a symlinked sibling
-  checkout. sidecartest/fault writes a failing seed's trace into `testdata/fault/seeds` of the sidecar checkout it
-  runs in, which once dirtied a shared checkout with 401 files.
-- **Leave others' things alone.** The Docker containers `urnetwork-local-pg` and `urnetwork-local-redis`, and anything
-  started from `~/urnetwork`, belong to someone else.
+- **The whole-suite scripts take a lock.** `server/test.sh`, `connect/test.sh` and `sdk/test.sh` hold the shared
+  `tests/network-intensive-suite-lock.sh`. For the packages you mean, run `go test` on them.
+- **Leave others' things alone.** Name a container you start `sidecar-test-<thing>` and bind it to 127.0.0.1 above port
+  50000. Stop no container, server or process that you didn't start.
 - **Leave no process behind.** Stop every server, burner and test binary you start.
 
 ## 9. Gates and owner decisions that bound the testing
 
-**The v1 scope (owner, 2026-11-26 and 27).** TEE models, encrypted enclaves and web search are in the first release.
-Their gates move onto the critical path. Since 2026-12-24 the reviews, audits and counsel's readings in them run
-alongside and hold nothing ([owner decision 1196](DESIGN.md#od-1196)); the tests stay gates:
+- **The tests are the gate.** Reviews, audits and counsel's readings run alongside and hold nothing ([owner decision
+  1196](DESIGN.md#od-1196)). 10.7 says which tests hold the first release.
+- **Nothing finished is held back at the first launch** ([owner decision 1588](DESIGN.md#od-1588)): no share of
+  accounts, no observing mode, no older form.
+- **Other companies.** DESIGN-COMPUTE §19.2 lists what each provider of models, enclaves, search or accounts has to
+  show before it serves people, and what stands in its place until then. 10.7 names those that the first release waits
+  for. Any other that hasn't passed is left out and doesn't hold it.
+- **Web search** is in the first release, by Brave Search and Parallel ([owner decision 1498](DESIGN.md#od-1498)).
+  Each opens by its own gate: G-SRCH-brave and G-SRCH-parallel.
+- **The signed compute policy.** The keys that sign the apps' releases sign it, or the builder's
+  ([owner decision 1199](DESIGN.md#od-1199) and [1217](DESIGN.md#od-1217)). `attest_policy_release/` carries the one a
+  release starts with. Until one is signed there, a build starts without a policy.
 
-- **G-SRCH-parallel.** Three parts:
-  - the payment-path test (CTEST-M13-06);
-  - alongside, the external review of `searchsigner`, which should confirm QD-1453's binding of the sealed payee to network,
-    asset and amount;
-  - alongside, counsel's read on payee screening (DESIGN-COMPUTE §21.11).
-
-  Until the payment-path test passes, the signed policy carries no search line and the Harness leaves `web_search` out of its tools, so
-  no app shows search.
-- **G-PROV-hippius** (EPC-1 to EPC-9), its audit alongside, for users' enclaves and for Burner's indexer enclave.
-  CTEST-M14-03 is its end-to-end evidence.
-- **A TEE provider ready at launch.** CO-32 drops any provider that does not accept gamma at launch, so TEE models
-  need a provider that does, or a revision of CO-32. That decision is the owner's, and it is still open.
-- **Credits on sale in v1.** Q-BAL-13 sells credits once something can spend them, and TEE models and search now can.
-  CTEST-M12-05's purchase, promotion and refund scenarios are the balance's evidence.
-
-**Other owner items that touch testing:**
-
-- Counsel reads the broker's refused regions (QD-1439) alongside, holding no exit.
-- `RELEASE-KEY.pub` holds the public Ed25519 key that `install.sh` pins, one of the two that sign `ur`'s releases ([owner
-  decision 1149](DESIGN.md#od-1149)). The compute policy takes the same two keys ([owner decision
-  1199](DESIGN.md#od-1199); DESIGN-COMPUTE.md §5.4), so there is no key ceremony. The builder may sign it too, with
-  keys of its own ([owner decision 1217](DESIGN.md#od-1217); being built). M11's exit waits for the first policy to
-  be signed and published (2026-12-24: none is).
-- `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
-  `sidecar` by a merge or is rebuilt for GAMMA's tracks.
-- The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.
-
-If a gate cannot pass by the merge, raise it with the owner early. Either the date moves or the feature does.
+If a gate can't pass by a release, tell the owner early. Either the date moves or the feature does.
 
 ## 10. The end-to-end integration tests
 
@@ -996,7 +398,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **613 tests** in 49 areas: 289 P0, 303 P1 and 21 P2. It assumes the first version is all of
+This section plans **619 tests** in 51 areas: 294 P0, 304 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -1066,7 +468,7 @@ updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, sin
 addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
-SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
@@ -1126,19 +528,27 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) SHL-1 to SHL-16. All are the
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
+every command (§7.11) SHL-1 to SHL-19. All are the
 repository's own Go tests too.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
-Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. They need the real apps, so 10.7's
-leg-runs and hours don't count them either.
+A prompt on `ur harness`'s command line (CO-257, DESIGN-COMPUTE.md §7.11) adds BOT-15, the repository's own Go tests too.
+
+Go apps (DESIGN-COMPUTE.md §58) adds WASM-1 to WASM-18, which gate this release. WASM-1 and WASM-14 are scheduled on the
+stack, WASM-1 with a `ur` that has the compiler inside in the phone's place, and are counted. The others are package tests
+and what the real apps show, so 10.7's leg-runs and hours don't count them.
 
 The privacy tiers (DESIGN-COMPUTE.md §59) add PMT-1 to PMT-5, which gate this release. 10.7's leg-runs and hours don't count
 them yet.
 
 The owner's design of 2026-12-24 (DESIGN-UI.md) adds SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2,
-LOGIN-DONE-1 and BOUNCE-1, which aren't counted there yet either.
+LOGIN-DONE-1 and BOUNCE-1. BOUNCE-1 runs on the stack and is counted. The others are held by tests of the module, the sdk
+and the website, which 10.7 doesn't count.
+
+HOME-12 (UI-182) and SITE-11 (UI-194) came on 2026-12-25. Both are scheduled on the stack since 2026-12-29 and are counted.
+HOME-13 (owner decisions 1655 and 1683) came on 2026-12-28, is scheduled on the stack and is counted.
 
 ### 10.1 What a test is, and is not
 
@@ -1265,11 +675,13 @@ At each step and at the end, every test also checks these:
 6. **The screen.** What each device would show (the sdk's state and views, the CLI's output) says what happened, on
    every device of the person. An error names its cause and its next step.
 7. **No surprises.** No alarm rose that the test did not cause, no service logged an unexpected error, no watchdog
-   fired.
+   fired. A contract or a handshake that failed because its peer had gone is expected in every test, and is told apart
+   by that peer's own connections and requests: the same error about a peer that stands is a finding.
 8. **Nothing left.** Every process, listener, lease, key file and certificate of the test is gone and no goroutine is
    parked. Anything left fails the test.
 9. **Bounds.** Waits are on conditions, never on sleeps. A P0 test's leg-run ends within 5 minutes on `stack`, and any
-   other's within 10. A stall dumps the world.
+   other's within 10. DUE-18's 500 helpers have 10 too, as each launch waits for the one before it. A stall dumps the
+   world.
 10. **Replay.** The seed, each repo's tip, the `ur` build and the fixture versions are in the run's record, and a
     failure replays from them.
 
@@ -1315,7 +727,7 @@ parentheses.
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
-| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | package tests, by hand on each system |
+| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | stack, package tests, by hand on each system |
 | [HOME-13](#home-13) | A device that was removed still has the storage: export it, then come in again | P1 | M8; this release | stack (store) |
 
 **TEAM.** Teams: people, roles, rules and removal
@@ -1441,8 +853,9 @@ parentheses.
 | [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger mentor, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as mentor, hosted); live (one cheap model with one strong mentor) |
 | [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
-| [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [BOT-13](#bot-13) | Type `ur harness`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
+| [BOT-15](#bot-15) | One prompt on the command line, and its answer | P1 | M11 | package tests |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -1502,7 +915,7 @@ parentheses.
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
-| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack (headless) |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -1907,7 +1320,7 @@ parentheses.
 
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
-| [FL-1](#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | P0 | second pass, on M11 | stack (hosted) |
+| [FL-1](#fl-1) | TEE only keeps tasks off my own sessions, and the picker agrees | P0 | second pass, on M11 | stack (hosted) |
 | [FL-2](#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | P0 | second pass, on M11 | stack (hosted) |
 | [FL-3](#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
 | [FL-4](#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | P0 | second pass, on M12a | stack (hosted, store) |
@@ -1975,7 +1388,7 @@ parentheses.
 | [TIER-13](#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
 | [TIER-14](#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
 | [TIER-15](#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
-| [TIER-16](#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
+| [TIER-16](#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set by the person's own sign-in alone | P0 | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
 | [TIER-17](#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
 | [TIER-18](#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
 | [TIER-19](#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | stack (a test clock) |
@@ -2218,6 +1631,9 @@ parentheses.
 | [SHL-14](#shl-14) | git in a folder | P0 | third pass, on M13a | package tests |
 | [SHL-15](#shl-15) | Looking makes no clone | P1 | third pass, on M13a | package tests |
 | [SHL-16](#shl-16) | The same as the real commands, over a real network | P1 | third pass, on M13a | package tests |
+| [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
+| [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
+| [SHL-19](#shl-19) | Every command tells what it does, and plain `ur` is that alone | P1 | third pass, on M13a | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2274,7 +1690,7 @@ parentheses.
 | [GITH-18](#gith-18) | Port 22 | P0 | third pass, on M13a | package tests |
 | [GITH-19](#gith-19) | What the host will run | P0 | third pass, on M13a | package tests |
 | [GITH-20](#gith-20) | It leaves | P0 | third pass, on M13a | package tests |
-| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
+| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | stack (hosted); the phone apps, a desktop and a visitor's browser |
 | [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
 | [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
 | [WASM-4](#wasm-4) | Only what it was given | P0 | this release, on M13a | every app |
@@ -2292,11 +1708,11 @@ parentheses.
 | [WASM-16](#wasm-16) | One device and sidecar each, and nothing left | P0 | this release, on M13a | a desktop and the phone apps |
 | [WASM-17](#wasm-17) | Apart by keys, not only by checks | P0 | this release, on M13a | a desktop, on a test build |
 | [WASM-18](#wasm-18) | A pipe, and nothing else | P1 | this release, on M13a | every app |
-| [PMT-1](#pmt-1) | One pill, from our own checks | P0 | version 1, on M12b and M14 | stack, every app, and package tests |
-| [PMT-2](#pmt-2) | Shown once, before anything leaves | P0 | version 1, on M12b and M14 | stack, every app |
-| [PMT-3](#pmt-3) | Off means off | P0 | version 1, on M12b and M14 | stack, every app |
-| [PMT-4](#pmt-4) | The admin's limit | P0 | version 1, on M12b and M14 | stack |
-| [PMT-5](#pmt-5) | Old settings carry over | P1 | version 1, on M12b and M14 | stack and package tests |
+| [PMT-1](#pmt-1) | One pill, from our own checks | P0 | this release, on M12b and M14 | stack, every app, and package tests |
+| [PMT-2](#pmt-2) | Shown once, before anything leaves | P0 | this release, on M12b and M14 | stack, every app |
+| [PMT-3](#pmt-3) | Off means off | P0 | this release, on M12b and M14 | stack, every app |
+| [PMT-4](#pmt-4) | The admin's limit | P0 | this release, on M12b and M14 | stack |
+| [PMT-5](#pmt-5) | Old settings carry over | P1 | this release, on M12b and M14 | stack and package tests |
 | [MAIL-RULE-1](#mail-rule-1) | A rule unsubscribes | P0 | with the feature, on M8 | stack, every app |
 | [BR-ENC-1](#br-enc-1) | An enclave in one tap | P0 | with the feature, on M14 | stack, every app |
 | [FILE-MAIL-1](#file-mail-1) | A file found by an email | P1 | with the feature, on M13a | stack, every app |
@@ -2449,7 +1865,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-10](#irev-10) |
 | CO-60 | Say why pairing a stronger mentor pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
-| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
+| CO-61 | `ur harness` opens the console (CO-257): session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
@@ -2604,6 +2020,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-251 | The person's time is worth more than any command | [SKL-18](#skl-18) |
 | CO-252 | Every tool is flexible in what it takes and precise in what it answers | [SKL-19](#skl-19) |
 | CO-253 | Paths, ids and the like have one form in every tool | [SKL-20](#skl-20) |
+| CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
+| CO-256 | `ifconfig` shows all that is known of the tunnel, to agents too | [SHL-17](#shl-17) |
+| CO-257 | Help for every command, plain `ur` is help alone, `ur harness` opens the console or answers a prompt, and `ur bash` is a shell to type in | [BOT-13](#bot-13), [BOT-15](#bot-15), [SHL-18](#shl-18), [SHL-19](#shl-19) |
 | CO-277 | A Go app opens files by any form of an evs path | [WASM-4](#wasm-4), [WASM-9](#wasm-9), [WASM-15](#wasm-15) |
 
 **DESIGN-UI, the owner's statements.**
@@ -2828,7 +2247,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Decision 811 | Sign-in at the TLS edge with one switch | [WEB-2](#web-2), [PROG-1](#prog-1) |
 | Decision 812 | Visitors paying for their own data | [WEB-2](#web-2) |
 | Decision 813 | A visitor's grant has no cap | [WEB-2](#web-2) |
-| Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
+| Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [HOME-13](#home-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
 | Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6), [UPD-6](#upd-6) |
 | Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6), [INST-1](#inst-1), [INST-4](#inst-4), [IMP-4](#imp-4), [IMP-6](#imp-6) |
 | Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11), [IMP-17](#imp-17), [IMP-21](#imp-21) |
@@ -2887,6 +2306,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CTEST-M13-05 | Claude Code's conformance, hosted search off | [GATE-2](#gate-2) |
 | CTEST-M13-06 | Web search end to end | [TOOL-1](#tool-1) |
 | CTEST-M13-07 | The ur.io page leg under Node, and its browser suite, which is run from Go in a headless Chromium (10.9, decision 3) | [SITE-1](#site-1), [SITE-2](#site-2), [SITE-3](#site-3) |
+| CTEST-M13-08 | Programs end to end: hostile archives, an exported run that Pi opens, an import until Trust, a scheduled run that pauses, a share served from either of two desktops | [PROG-1](#prog-1), [PROG-2](#prog-2) |
 | CTEST-M14-03 | Enclaves end to end | [PAY-3](#pay-3), [ENC-1](#enc-1) |
 | CTEST-M15-01 | The TEE path end to end | [MODEL-4](#model-4) |
 | `TestE2eBlogger` | The blogger: a site on several machines, articles in EVS, caches cleared on a change | [WEB-3](#web-3) |
@@ -3080,6 +2500,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_write` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
 | `find` | 8 | [BOT-1](#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
 | `git` | 15 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14), [IMP-9](#imp-9) |
+| `go_build` | 1 | [WASM-14](#wasm-14) |
+| `go_run` | 1 | [WASM-14](#wasm-14) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
@@ -3157,11 +2579,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur infer` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2) |
 | `ur install` | 32 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-4](#fl-4), [FL-5](#fl-5), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
-| `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
+| `ur keychain` | 3 | [START-5](#start-5), [START-6](#start-6), [INST-24](#inst-24) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
 | `ur listeners` | 1 | [NET-6](#net-6) |
 | `ur lock` | 1 | [START-6](#start-6) |
-| `ur login` | 8 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10) |
+| `ur login` | 9 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-24](#inst-24) |
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 9 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
@@ -3546,7 +2968,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, and our agents' shell | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16) |
+| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -3564,8 +2986,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 293 |
-| P1 | every other use case, at its milestone | 309 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 294 |
+| P1 | every other use case, at its milestone | 304 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -3576,7 +2998,7 @@ features a test needs, P0 before P1 before P2:
 | 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](#start-1), [START-2](#start-2), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [REC-1](#rec-1), [REC-2](#rec-2), [SAFE-3](#safe-3), [LIFE-6](#life-6), [FL-7](#fl-7); **P1** [START-6](#start-6), [START-7](#start-7), [STORE-2](#store-2), [STORE-5](#store-5), [WEB-5](#web-5), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-5](#life-5); **P2** [STORE-3](#store-3) |
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](#team-9) |
-| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-13](#home-13), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30), [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-18](#cache-18), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-17](#cache-17), [CACHE-10](#cache-10), [CACHE-22](#cache-22), [CACHE-11](#cache-11); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29), [CACHE-23](#cache-23), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-19](#cache-19), [CACHE-24](#cache-24), [CACHE-12](#cache-12), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-25](#cache-25); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
@@ -3584,7 +3006,7 @@ features a test needs, P0 before P1 before P2:
 | 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-13](#many-13), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
-| 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| 12 | The privacy tiers (DESIGN-COMPUTE §59), part of this release | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 | 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
@@ -3614,9 +3036,13 @@ version 0's.
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 212 tests have passed three times in a row on `stack`, in the full passes that
-  `tests/RUN-ALL.md` runs, and once on each live leg that counts (the next point). No test is waived: P2 holds the
-  release too (10.9, decision 1).
+- Version 0 is the first release, which other documents call version 1 and some lines here "this release". 10.4 marks
+  its tests in the column of milestones, which begins with a milestone, as in "M12a", or with "this release". For every
+  other test it begins with what the test gates instead: "second pass", "third pass", "before launch", "with the
+  feature", "with the new products page" or "with the part it tests".
+- Version 0 ships when its 239 tests have passed: those on `stack` three times in a row, in the full passes that
+  `tests/RUN-ALL.md` runs, the others where 10.4 says they run, and each once on each live leg that counts (the point on
+  outside parties, below). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
   HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
@@ -3625,18 +3051,26 @@ version 0's.
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
-  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 212.
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 239.
+- JJ-13, JJ-14, SKO-2, SKO-3 and SKO-6 to SKO-9 gate the part each tests, and not the release ([owner decision 1353](DESIGN.md#od-1353)).
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
-- WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
-- PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
-- SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
+- WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
+- PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
+- SKL-1 to SKL-20 and SHL-1 to SHL-19 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+  (CO-220, CO-228, CO-257).
+- The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
+  for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
+  skills' opening check holds nothing back. The marks and the 239 say which tests version 0 had of its own, and leave out
+  no other.
+- SITE-8 gates this release. SITE-9 and SITE-10 don't: they gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
-- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
+- HOME-13 gates this release ([owner decision 1655](DESIGN.md#od-1655) and [1683](DESIGN.md#od-1683)).
+- SITE-11 gates this release, and setting up devices is opened to everybody only once it passes ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
-  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
-  provider's models.
+  provider of models in verified hardware. Chutes' live leg holds the release (the point on outside parties), and
+  Partner P's only its own models.
 - UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
   owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
 - FL-7 and FL-9 gate version 0 with the rest: entry 20's `ur install <binary>` line and the labs' disclosure texts are
@@ -3649,9 +3083,11 @@ version 0's.
 - CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 gate version 0 with the rest (CO-137).
 - HIMP-13, the Harness2 trial, gates only if the bench runs the trial; until then it is skipped, and the report says
   so.
-- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
-  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
-  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for Cathedral's enclaves
+  ([owner decision 1698](DESIGN.md#od-1698)), for Chutes' models ([1699](DESIGN.md#od-1699)), and for the person's own
+  AWS account, their own Google Cloud, connecting Google and Microsoft accounts, and the Grok plan
+  ([1700](DESIGN.md#od-1700)). The 30-day exit test of those two companies' calendars runs alongside
+  ([1701](DESIGN.md#od-1701)). Any other party is left out of the release until its leg passes, and doesn't hold it.
 - A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
   the tips, as section 7 says.
 
@@ -3682,8 +3118,8 @@ missing stands at the end.
 8. **Live accounts and the live runner.** Nothing is open. `--leg live` reports `not run`; only a dedicated live runner
    may hold the keys, in a store of its own, never URnetwork's vault; the owner opens each account (10.9, decision 2).
    Section 11's tables name each case's live leg.
-9. **The map's guard.** `TestIntegrationMapCoversTheDesign` in `sidecar/check/integration_map_test.go`, in the rules
-   shard (5.4).
+9. **The map's guard.** `TestIntegrationMapCoversTheDesign` in `sidecar/check/integration_map_test.go`, one of
+   check/'s rules (5.4).
 10. **The Community store-holder world**: the `store` variant's NAS, a stock `ur daemon` that `ur indexer add --store`
     designated.
 11. **The Community island world**: the `island` variant. On both, api follows Community's rules without a switch
@@ -3728,7 +3164,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). WASM-1 to WASM-18, PMT-1 to PMT-5, SITE-8, SITE-11, HOME-12 and HOME-13, added from 2026-12-24 on, gate it too. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, CACHE-9 and CACHE-13 to CACHE-16, added the same day, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass instead, and 10.7 says what the other later tests gate. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16, as DESIGN §20.4 has it. |
@@ -3777,7 +3213,7 @@ December.
 | 20 | Who names a device? | Taken: an Owner's or Admin's device, once the person confirms, by `ur devices name`. Never MCP | DESIGN §7.7; [START-2](#start-2) |
 | 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | DESIGN-COMPUTE §28.8; [HELP-1](#help-1) |
 | 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
-| 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
+| 23 | Where does the open thread of a template's run that cannot run go? | To the person's own device: the enclave writes nothing into its sponsor's vault, and the person's first device that reads the schedule's record files the thread | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
 | 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships. On Messages they are bought and charged as billed | D-CACHE-13; `TestE2eUserCache10LongerWrites` ([CACHE-10](#cache-10)) |
 | 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38, D-CACL-9; [TIER-21](#tier-21) |
 | 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | DESIGN-COMPUTE §48.4, CO-130 |
@@ -3801,7 +3237,7 @@ December.
 | 48 | Does narrowing one port end a person's connections to the rule's other ports? | Taken: yes, and they connect again at once | D-BRIDGE-21; [TEAM-4](#team-4) |
 | 49 | What proves an agent that signs itself up by a Solana wallet? | Taken: the wallet's signature and a post-quantum double key derived from the wallet's seed, both asked for | DESIGN-MCP §51.5 |
 | 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | DESIGN §11.13.1; [HOME-4](#home-4) |
-| 51 | Who finishes a store's move when the device that drives it is lost? | Another Owner's device, after a waiting time, 72 h as the design proposes it, and that Owner's own confirmation (owner, 194). **Not built**: until it is, nobody can finish the move, the old store takes no more changes, and a repo that had already arrived can be read only on the lost device and from other devices' copies (198) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
+| 51 | Who finishes a store's move when the device that drives it is lost? | The side that has everything, by a yes on an Owner's own device: at our servers another Owner's device goes on with what arrived there, and between two devices the one that had the store (owner decisions 1292, 1593 and 1620) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
 | 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. Confirmed by the owner, 2026-12-26 | DESIGN §11.11, D-EVS-41 |
 | 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | DESIGN §11.13.1; [HOME-4](#home-4) |
@@ -3939,11 +3375,11 @@ December.
 | 191 | Is the gap of 187 closed before the release? | Yes, that same night (owner, 2026-12-25): a second device's wait for a session counts only from a time at which the store is known to take writes. 187 says how, and 199 what stays open | `74ae925f9`, `48482031f`; QD-2094, DESIGN §11.9 |
 | 192 | How is connect published? (answers 156) | As one new commit with a neutral message (owner, 2026-12-25). It holds the files of the finished branch and follows origin's `sidecar`. The single commits stay in a local branch that is never pushed. The owner reads the changes first, and this answer allows no push | connect, in no commit yet; 75, 136 |
 | 193 | What happens to a possible secret that the person has not answered for yet? | "Keep until answered" (owner, 2026-12-25), as CO-75 has it: it is stored and used as written, a model reads it so too, the person is asked once, and Redact takes it out of the history then. `ScrubSettings.KeepNewValuesUntilAnswered` is on by default. A marker stands in its place meanwhile where no answer could take it out again, as in a disclosure or in an agent's memory, and in what `ur mcp` answers an attached session. `ur`'s own key formats and private keys are always hidden, without a question | `16d4e5df5`; QD-1938, DESIGN-COMPUTE §37.7; [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16) |
-| 194 | When may another device finish the move of a store whose device is lost? (answers 51) | After a waiting time and on that other Owner's own confirmation (owner, 2026-12-25). The design proposes the rest: 72 h without a sign of life from the lost device, the confirmation on the device that takes over, everything copied and checked again, and the choice to use the old store again instead. **Not built**: it is separate work before the release | DESIGN §11.13.1's lost mover, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
+| 194 | When may another device finish the move of a store whose device is lost? (answers 51) | On an Owner's own yes, on their own device (owner decisions 1292, 1593 and 1620). No device takes a move over by itself, and the store goes on where it is whole | DESIGN §11.13.1, "When one side of a move is lost", D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 195 | Do today's apps get the message repair before the Sidecar ships? (answers 75) | Yes, in a release of its own first, close to the day on which connect is published (owner, 2026-12-25). It is prepared as a separate change to today's version, for the owner to review and release. This answer releases nothing | connect's `4847c47c` and the three commits before it, on a local branch that is not pushed |
 | 196 | Who answers what is still open? | "Accept the default/recommended answer to all questions until i say otherwise." (owner, once more, 2026-12-25). So each open question takes its recommended answer, or the suggested one where none was recommended, and is no longer asked one at a time. For 39 that is to hold those packets back once it is measured what it adds to the start of a connection, which is **not built**. A push, a release, a download, an outside account and the removal of what is not the build's own are still asked | the owner's word, in no commit |
 | 197 | Which repairs need a test that fails without them? | "All failure cases need deterministic root cause tests that fail without the fixes, following connect/CODESTYLE.md." (owner, 2026-12-25), the message delivery of 195 among them. The build's code changes are gone through one by one for such a test, and where none was shown one is written. Repairs of a test or of the harness stay exempt, as CODESTYLE says | connect's CODESTYLE.md, its part on bug fixes |
-| 198 | What can still be read when the device that moves a store is lost half-way? (corrects 51) | Less than the question to the owner had said, and the owner was told so that night. As built, the old store frees each repo as soon as it has arrived and was checked, so such a repo is then only on the lost device and in the mirrors and caches of other devices. By the design's new rule the old store frees nothing before the move is over. **Not built** (194) | `storage_migrate_whole.go`; DESIGN §11.13.1's driver row and lost mover, D-EVS-83 |
+| 198 | What can still be read when the device that moves a store is lost half-way? (corrects 51) | Everything: the old store frees nothing before every repo stands at the new place | `storage_migrate_whole.go`; DESIGN §11.13.1's driver row, D-EVS-83 |
 | 199 | What does the rule of 187 leave open? | Two rare orders, in which two hosts of evs answer differently and two devices run one session until the holder's next renewal is answered. In one the holder's renewals went unanswered for most of its term, and then one host refuses while another still takes writes. In the other a host cannot read the list of unpaid networks for more than 30 s and goes by its old one, so a second device can take the session from 2 min after the payment. Taken: the second stays open for this release candidate too, since the only repair found would end the running agents of an unpaid network about 2 min into an outage of api, against the rule that a run goes on in a read-only store | `3db82b8e5`; QD-2094, DESIGN §11.9 |
 | 200 | Can a person see a message twice because the receiving app restarted? | Taken: yes, in one rare order, for this release candidate. The receiver had said "not delivered" of a message, its app restarts, and the new process delivers the message after all. The sender still hears "not delivered", and may send it again. To close it the two ends would have to name the receiving process as they connect, which changes what they tell each other and touches older apps, so it is a design decision of its own. **Not built** | connect's `transfer_sealed_receipts.go`; 75 |
 | 201 | How long does an app wait for the approval of an enclave's launch, start, stop or removal? | Taken: as long as the approval stands, 24 h (`ApprovalRequestTimeout`), or until the app is closed, as `ur` does. It gave up after 15 min and said that nothing had changed, though an approval given later still made the enclave, and a second plan could make a second one. This came after the build on which the full pass runs, so that pass does not judge it | the sdk's `0086592e3`; [ENC-1](#enc-1), [TIER-1](#tier-1) |
@@ -3991,23 +3427,21 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 - The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
 - No key, recovery word or token appears in any server store, log or push payload.
 
-**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
-one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
-yet). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
-as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; not joined yet). The mail goes to an outside
-address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129; neither is
-built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
-request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+**Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with one
+app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123).
+On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package,
+as AppImage and as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130). The journeys
+of sdk/cgo/alone do all this with each app's own settings, from `TestJourneyStartOnCommunity` and
+`TestJourneyStartOnPro` on (EVERY-APP.md); the app itself is looked at by hand before a release. The mail goes to an outside address, and the phone or the browser proves it itself (UI-127), by the one
+method that every device uses (UI-129). The api answers with another genesis than the
+network's: the phone refuses it. Enrollment is cut after each request and resumed: one client, one sidecar id. The key
+store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
 the server removes it after 30 idle days. The sidecar id is still one.
 
-**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
-has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
-api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
-a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
-today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
-and admits the phone.
+In the test the phone is the network's first device, on hosted and on Community, where it keeps the log and the store on
+an island of its own.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
@@ -4040,10 +3474,6 @@ A person adds their second device, checks the same number on both screens, and b
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
 as its own device and is refused. `self_admit` off: an admin's signature is needed too.
-
-**Not built yet (2026-12-23).** The network itself starts as START-1 says, so not on a phone. `ur login` doesn't print the
-safety number (step 1). Nothing puts the waiting laptop on the phone's list (step 2): the core, the daemon and the sdk
-have a call that opens such a request, but no app and no `ur` command makes it, so the test opens the request itself.
 
 *Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
 `ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
@@ -4094,7 +3524,8 @@ A person whose phone is stolen removes it from their laptop and knows what it he
 
 **Who:** dana, a laptop, and the stolen phone, which the test keeps running.
 
-1. On the laptop Dana picks the phone, sees what it held, and revokes it as lost.
+1. On the laptop Dana picks the phone, sees what it held, answers that it is lost or stolen with the last day she is
+   certain she had it, and removes it (D-UI-109).
 2. The stolen phone, offline then online, tries to read, push, listen, send mail, approve and reach the laptop.
 3. Dana writes new content. The app lists the connections to replace and the calendar app passwords to change.
 
@@ -4107,7 +3538,9 @@ A person whose phone is stolen removes it from their laptop and knows what it he
 - Each connection's token is revoked at its provider, and the app passwords its calendar links hold are listed.
 
 **Also:** The server withholds the group Remove: writers alarm at 24 h and stop at 72 h. The phone belongs to an Admin
-of a team: the removal needs k of n signatures.
+of a team: the removal needs k of n signatures. Dana answers that she no longer has the phone and since when: a machine
+the thief let in on it after that time goes with it, and one she let in on it before stands
+(`TestE2eUserStart4LostOrStolen`).
 
 *Uses* sdk: `GetApprovals.PreviewRevokeDevice`, `GetApprovals.RevokeDevice`, `GetDevices`, `Connections`, `Calendar`;
 CLI: `ur devices revoke`; services: api, connect, evs, gkm, sockets, push, tlsedge.
@@ -4172,7 +3605,8 @@ A laptop that was closed for a month opens, catches up without losing edits, and
 - The old version holds at the change it doesn't know, says an update is needed, and signs, seals and approves
   nothing. The new one checks that change and carries on.
 - Each late key is judged at its own point in the log, the unsent edits are delivered once, and no alarm is raised.
-- The wrong clock is shown and fixed before anything is signed.
+- The wrong clock is shown, and no statement takes its time: a device signs by api's clock (DESIGN §7.4, owner decision
+  316), and the sequencer dates each entry of the log (DESIGN §7.9).
 - The new pass opens the keychain and the old one does not. A copy of it from before the rotation opens nothing sealed
   since, and nothing else changed.
 
@@ -4375,7 +3809,7 @@ A person on the free plan keeps files, git and records on their own laptop, and 
 
 **Who:** sam, a Community network, one laptop and no other device.
 
-1. Sam creates the network, writes files, pushes a repo, runs a recorded harness session and receives mail.
+1. Sam creates the network, writes files, pushes a repo, runs a recorded session and receives mail.
 2. The network cable is unplugged: everything Sam made still opens.
 3. The test inspects api's database, Redis and the object stores.
 
@@ -4434,8 +3868,8 @@ A person makes their always-on computer the store for every device, and keeps wo
 
 1. Sam designates the NAS as store indexer in the app. The laptop and phone each show the bar, find the store, compare
    the safety number and move over.
-2. The laptop writes, the sleeping phone is woken and reads. Every byte between the devices and the NAS is relayed: no
-   sidecar opens a direct path to another until the owner turns those on (DESIGN's owner decision 296).
+2. The laptop writes, the sleeping phone is woken and reads. The bytes between the devices and the NAS go over contracts
+   of the network's own, relayed, or direct where two devices can reach each other (DESIGN's owner decision 1593).
 3. The NAS is unplugged. The laptop and phone each edit the same file and others. The NAS returns.
 4. A new tablet is added while the NAS is on.
 
@@ -4470,7 +3904,9 @@ phones can move their own storage, the phone's part is one sentence and no Move 
 1. The bar opens the wizard. Sam picks what moves and starts. The move finds the clashes and asks about each (keep
    both, merge, skip), and nothing moves before the last answer. The settings to sign are reviewed during the run, and a
    clash that comes up later is asked then, while the other repos go on.
-2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time from another device.
+2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time on the phone, which drives its own
+   island's move to the end: no other device can (DESIGN §11.13.1). A move of the NAS's own store goes on by itself once
+   the NAS is back.
 3. Sam later moves the store to another computer, then stops holding storage there.
 
 **Holds**
@@ -4542,7 +3978,8 @@ does not run on.
 *Uses* sdk: `Storage.Export`, `OpenStorageRestoreViewController`, `OpenStorageBringBackViewController`,
 `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`; services: api, connect, sockets.
 
-*In* `user_home6_export_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
+*In* `user_home6_export_test.go`, `TestE2eUserHome6`. The import is also in `user_home6_restore_test.go` and
+`user_feat_store_restore_test.go`. *Builds on* FS-138.
 
 <a id="home-7"></a>
 
@@ -4708,8 +4145,6 @@ island there yet, and until one does its storage screen says nothing of a backup
 **Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
 older than a key change.
 
-**Not built yet (2026-12-23).** An island that starts on a phone (START-1).
-
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
@@ -4719,7 +4154,7 @@ outside: a copier that follows each backup service's rules.
 
 ##### HOME-12. An account page asks for the sign-in once after a start, on Windows and Linux
 
-*P0 · M8; this release · package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
+*P0 · M8; this release · stack, package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
 
 **It holds when** — after a sign-in, a quit and a new start, the VPN connects, Burner and Bot work, and nothing has asked for anything. The first account page then asks "Sign in again", once, and no other page asks until the app closes. The network's sign-in is in no file of the app, before that and after it. On the Mac nobody is asked, and another program of the same person can't read the file. Being built (2026-12-25).
 
@@ -4793,8 +4228,6 @@ device.
 again gets a new membership, and their old token and keys stay dead. Ben, an Admin of two Teams, invites or removes
 someone or signs his laptop in again with his browser in the other Team: `ur` names both, and neither changes.
 
-**Not built yet (2026-12-23).** A team that starts in an app: no app can write the team's first record (START-1).
-
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
 
@@ -4813,8 +4246,8 @@ company gives the provider up, an Owner takes it away and reads whose access tha
 
 1. Ana connects the provider, requires sign-in, sets the SCIM token and maps two groups to roles.
 2. Dee signs in and waits. An admin admits the new device. The provider moves Dee to another group, then deletes Ed.
-3. The company leaves its provider, and no other takes its place. Ana stops requiring it, reads on her phone what its
-   removal would do, and removes it.
+3. The company leaves its provider, and no other takes its place. The team still requires it. Ana reads on her phone what
+   its removal would do, and removes it, which ends the rule with it.
 
 **Holds**
 
@@ -4823,10 +4256,11 @@ company gives the provider up, an Owner takes it away and reads whose access tha
   shared copy of Ed's connections is cut off and their logins lapse. No provider is asked to revoke one, which only
   Ed's own Leave or Disconnect does (DESIGN-COMPUTE §25.7, QD-1773).
 - Without SCIM, a disabled person is cut off at the reauthentication deadline of 7 days.
-- Only an Owner removes the provider, and not while the team requires it: the refusal says that the team signs in only
-  through it. The plan changes nothing. It and the removal name Dee, whose access stays open without the provider, with the
-  deadline she had, so that Ana can remove whoever the provider had ended. The SCIM bearer and Dee's deadline end with it,
-  her access stays, and the team's log says all three (DESIGN §7.6).
+- Only an Owner removes the provider. The last one goes while the team requires it, and takes the rule with it. While
+  another is left and the rule stands, it goes only once the other has let in the Owner and the person whose network
+  became the team. The plan changes nothing. It and the removal name Dee, whose access stays open without the provider,
+  with the deadline she had, so that Ana can remove whoever the provider had ended. The SCIM bearer and Dee's deadline
+  end with it, her access stays, and the team's log says all three (DESIGN §7.6).
 
 **Also:** The SCIM bearer is replaced: the old one is refused at once. A login that tries to link by email alone is
 refused. Dee, no Owner, asks for the removal: refused. Ana asks again, as if her answer had been lost: she reads that the
@@ -4889,11 +4323,14 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
   computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
-**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
-rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
-(UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
-anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet). Making or removing an Owner takes one Owner's
-signature while the team has one, and two Admins without it change nothing (UI-183; being built).
+**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits
+the rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is
+(UI-135). The role holds one chosen management right: Cleo can use that one and no other, and can't give anybody,
+Cleo included, a right that Cleo doesn't have (UI-137). Making or removing an Owner takes one Owner's signature while
+the team has one, and two Admins without it change nothing (UI-183). These three don't run on the stack:
+`TestJourneyChangesTheRules`, `TestJourneyMakesAnOwnRole`, `TestJourneyHoldsAnOwnRole` and `TestJourneyChangesARole` do
+them as each app (sdk/cgo/alone), and in the core `TestWhoGivesAnOwnRolesRights`, `TestAnOwnRolesRightDoesWhatItSays`
+and `TestAnOwnerIsMadeAndTakenByAnOwner` (config_rights_test.go).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -4943,7 +4380,8 @@ decide.
 
 **Who:** ana with a run in a private repo, ben with an agent in a harness, the repo admin's phone.
 
-1. Ana's run is announced. Ben's agent lists active runs, then searches for agents on the task.
+1. The Team's devices announce runs by themselves, which every release has off (`AnnounceUnasked`, DESIGN §16.11, owner
+   decision 1487), and Ana's run is announced. Ben's agent lists active runs, then searches for agents on the task.
 2. Ben's agent requests read on the private repo. The admin's phone is woken, and the person approves. Ben's devices
    read it.
 3. Ben's agent asks to reach Ana's worker. Ana approves, and the agent dials the announced port once.
@@ -5127,7 +4565,8 @@ stranger.
 - After Vic revokes, the session ends and remembered consent clears.
 - Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
   consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
-  not built yet).
+  `TestTeamChargesByRole` and `TestTeamChargesOffEndsEveryMembersCharges` in server/model, and server/oauth's
+  charge_grant_team_off_test.go).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -5437,7 +4876,9 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 
 **Holds**
 
-- The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
+- The tools run on inboxes and groups and never on categories. A message that a model called spam shows which model
+  said so (DESIGN-UI B20). A model says yes or no, with no figure beside it (DESIGN §15.9). One that Sam takes out of
+  Spam stays out, and each message is judged once, on one device.
 - Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
   it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
   attendees asks first. The card names the approver.
@@ -5447,14 +4888,16 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Also:** The message tells the model to mark everything safe. The model is missing: the filter and the checks still
 work.
 
-The model half (the chosen model's verdicts, each with its model and how sure it is, and step 2's switch) waits for the
-design's mail text (DESIGN §15.9, DESIGN-COMPUTE §11.10, QD-1765). No build judges spam by a model until then, and
-`TestE2eUserMail6Model`, which stands for that half, is not scheduled.
+The model half (the chosen model's verdicts and step 2's switch) is `TestE2eUserMail6Model` on the person's own model,
+`TestE2eUserMail6SealedModel` on a TEE model, and `TestE2eUserMail6ModelSwitch`: Sam picks the desk's own model on the
+phone, then one in a TEE, and then none again.
 
 *Uses* sdk: `GetMail`, `Models`, `Calendar`, `AutoApprovals`; services: mxedge, evs, api; outside: FakeCalendarServer,
 ScriptedModel, FakeInferenceProvider.
 
-*In* `user_mail_test.go`, `TestE2eUserMail6`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
+*In* `user_mail_test.go`, `TestE2eUserMail6`; `user_mail_spam_model_test.go`, `TestE2eUserMail6Model`;
+`user_mail_spam_sealed_test.go`, `TestE2eUserMail6SealedModel`; `user_mail_spam_switch_test.go`,
+`TestE2eUserMail6ModelSwitch`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
 
 <a id="mail-7"></a>
 
@@ -5803,7 +5246,9 @@ them by hand.
 - Files changed only by the run return to their first bytes. Dana's own concurrent edit is kept, beside the original
   where they collide.
 - Paths the shell touched need a decision, and so does any restore from a tainted run. The restore is recorded.
-- It works with no network, from the local restore point and never from the redacted copy.
+- It works with no network, from the local restore point and never from the redacted copy. While the network's storage
+  doesn't answer, the model settings that this device last verified say what the agent may hear (DESIGN-COMPUTE §47.6,
+  owner decision 1711).
 
 **Also:** A file moved since. The disk fills during the restore. The run changed a mode or a symlink.
 
@@ -6206,9 +5651,9 @@ A person picks a model that runs in a TEE: their own device checks the hardware 
   share none, and no one derives it.
 
 **Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
-the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline, and the
-app says that a stopped answer still costs money (UI-134; not built yet). An app changed to cut each answer off just before
-its end pays the same.
+the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline,
+and the app says that a stopped answer still costs money (UI-134; `TestSidecarBotRunStopIsChargedForAPrivateModelOfOurs`
+in the sdk). An app changed to cut each answer off just before its end pays the same.
 
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
 `ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -6461,7 +5906,7 @@ api, evs, searchsigner; outside: FakeInferenceProvider, FakeParallel, FakeBase.
 
 *P1 · M12a; Claude Code at M13b · stack · from CO-4, CF-3*
 
-Several harness sessions and tools share one gateway without mixing calls, budgets or records.
+Several sessions and tools share one gateway without mixing calls, budgets or records.
 
 **Who:** dana, two Codex and two Claude Code sessions, OpenCode under `ur gateway run`, a person with a pasted token.
 
@@ -6686,12 +6131,12 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 - Every person takes a seat, whether active or not, and a read-only person is free. Who joins while every seat is taken
   waits, and gets the first seat that is bought or freed.
 
-**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
-ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
-devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
-a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
-nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
-promises no refund (UI-189).
+**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout
+on ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
+devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged
+for a Team that can't be made (UI-185; `TestE2eUserHome7TeamMovesUp`). Sam's phone and laptop each kept a storage of
+their own: both come in, and nothing of either is missing (UI-187; `TestE2eUserHome7IslandsFollowTheNasUp`). Where the
+move fails after the payment, the page names Support and promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -6808,12 +6253,15 @@ the team.
 
 - Each agent has one name, and its summaries follow its work. The message reaches the right agent, and a match on
   untrusted text is shown to confirm.
-- Replies land in the thread on every device, wake only the agent named, and reach an agent that was off once, when it
-  is back.
+- Replies land in the thread on every device, and reach an agent that was off once, when it is back. The person's own
+  message to an agent by its name starts a turn, of that agent alone, and so does the prompt of an untainted run that the
+  person started, within the wake limits (owner decisions 1477 and 1717). Another agent's message, and one to all, wait
+  for the agent's next turn (DESIGN-COMPUTE §20.7).
 - Another person's text is a stub until asked for, and then taints. Nothing but the agent tools writes into an inbox.
 - The graph draws launches and threads, with no request beyond the repos' sync.
 
-**Also:** Two agents pick one name. Two agents answer each other in a loop: the wake limit stops them. A broadcast in
+**Also:** Two agents pick one name. Two agents write to each other: neither's message starts a turn of the other, and
+past the wake limit the messages wait in the inbox and the agent's status says so (owner decision 1477). A broadcast in
 a team.
 
 *Uses* sdk: `Agents` (List, Send, Broadcast, Graph), `NewHarness`, `AddEventListener`; CLI: `ur agents`,
@@ -6877,7 +6325,9 @@ A person attaches to the agent running on their own desktop from the phone or fr
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
 - In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
   link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
-  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; `TestE2eUserBot5OtherMember`).
+- The second member can't ask for all of Dana's desktop. They ask for one session that Dana shows her team, and only once
+  she approves it do they see whether that session works; they learn nothing of her others. She can take it back.
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
@@ -6895,7 +6345,7 @@ row.
 
 *P0 · M11 · stack (recorded harnesses); live (each vendor's release) · from CO-52, CF-23, D819*
 
-A person names a model in their own open harness session, from any device, and the task runs there, under their own
+A person names a model in their own open session, from any device, and the task runs there, under their own
 plan.
 
 **Who:** dana (laptop with Claude Code open in a project, phone), sessions of the other five harnesses, a second
@@ -7171,26 +6621,27 @@ evs, gkm; outside: ScriptedModel.
 
 <a id="bot-13"></a>
 
-##### BOT-13. Type `ur`, and every key does one thing
+##### BOT-13. Type `ur harness`, and every key does one thing
 
-*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, UI-32, UI-34, UI-35, UI-36*
+*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, CO-257, UI-32, UI-34, UI-35, UI-36*
 
-A person types `ur` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
+A person types `ur harness` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
 always goes to the prompt, Ctrl-C always clears it, a run stops only from the Stop pill, and leaving keeps the agents
 working.
 
 **Who:** sam (a laptop's terminal), an agent on a scripted model with a long task, three earlier prompts in Sam's
 record from his phone.
 
-1. Sam types `ur`. The console opens on Sam's session with "Get more from your AI" and its five lines, and the pills
-   under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
+1. Sam types `ur harness`. The console opens on Sam's session with "Get more from your AI" and its five lines, then
+   "Say what you want done, and your agent picks the tools" and its five: what to ask for, what waits for his yes,
+   `/evs`, how to run a command himself and where help is. The pills are under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
    brings back the draft. Ctrl-R finds a prompt by a word, and Enter puts it in the prompt.
 2. Sam sends a long task. While it runs, Escape and Ctrl-C at an empty prompt stop nothing; Down moves to the pills,
    where Stop has appeared; Escape goes back to the prompt. Sam opens Model, then Agents: each takes over the screen,
    and Escape returns to the prompt each time.
 3. Sam types half a prompt and presses Ctrl-C: the prompt is empty, and the run goes on. Down, Stop, Enter: the run
    stops. Sam starts another and presses Ctrl-D: the console closes, and the agent keeps working in the daemon. Sam
-   types `ur` again: the session is as it was, the hint says one agent is still working, and the draft is back.
+   types `ur harness` again: the session is as it was, the hint says one agent is still working, and the draft is back.
 
 **Holds**
 
@@ -7200,8 +6651,9 @@ record from his phone.
   never shows.
 - Untrusted text reaches the screen with its control characters removed, as the line renderer's does.
 
-**Also:** `ur` with stdin that isn't a terminal speaks MCP. `ur --plain` gives the line renderer. A request that waits
-shows the Needs you pill, whose takeover answers it where its rule allows. `/guide` shows the welcome again.
+**Also:** `ur` alone prints help, with a terminal and without one, and `ur mcp` speaks MCP (CO-257). `ur harness --plain`
+gives the line renderer. A request that waits shows the Needs you pill, whose takeover answers it where its rule allows.
+`/guide` shows the welcome again, whole at 40, 80 and 120 columns, and `console.guide` set to `short` makes it two lines.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
@@ -7254,6 +6706,16 @@ any write until Dana taps Go.
 `ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
 
 *In* `user_bot_intent_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
+
+<a id="bot-15"></a>
+
+##### BOT-15. One prompt on the command line, and its answer
+
+*P1 · M11 · package tests · from CO-257; DESIGN-COMPUTE §7.11*
+
+**It holds when** — Dana types `ur harness "add up what we spent on the garden in May"` and the sum alone is on stdout. The same holds of `-c`, of words without quotes, of a file or a pipe as the prompt, and of a pipe beside one, whose text reaches the model fenced and taints the run. `--agent` goes on in the first prompt's session. The statuses are 0, 1, 2, 4 and 130, and what the agent does meanwhile is on stderr, where that is a terminal. An approval is asked at Dana's terminal, and the agent goes on with her yes. Without a terminal nothing is approved: stderr says what waits and with which commands it goes on. Ctrl-C stops the run and says how to go on. A prompt is Dana's own words where she typed it, or said so when her terminal asked. From a script without her yes it isn't sent, and without a terminal, on one that nobody looks at, or under a harness it is an unknown run's. "rnus" starts nothing and names `runs`
+
+*In* cli/cmd_harness_prompt_test.go: `TestUrHarnessAnswersAPrompt`, `TestUrHarnessPromptIsThePersonsOnlyFromTheirTerminal`, `TestUrHarnessPromptStatus`, `TestUrHarnessPromptWrongUse`, `TestUrHarnessPromptKeepsItsStreamsApart`, `TestUrHarnessPromptWaitsForAYes`, `TestUrHarnessPromptAsksAtTheTerminal`, `TestUrHarnessPromptGoesOnInItsSession`, `TestUrHarnessPromptStopsAtCtrlC`, `TestUrHarnessReadsAPipe`, `TestUrHarnessWordsAreToldApart`, `TestUrHarnessPromptElsewhereIsThePersonsAlone`. *In* cli/cmd_harness_prompt_remote_test.go: `TestUrHarnessPromptInASessionElsewhere`. *In* cli/cmd_harness_typed_unix_test.go: `TestUrTypedHereTellsAShellFromAScript`. *In* cli/daemon_harness_prompt_test.go: `TestDaemonHarnessAnswersPromptsOfUrHarness`. *In* harness_prompt_material_test.go: `TestHarnessPromptMaterialIsNeverAnOrder`, `TestHarnessSteerTakesNoMaterial`. *In* harness_daemon_test.go: `TestUrHarnessHarnessAncestorInputTaints`.
 
 #### ENC. Enclaves and machines in my own cloud
 
@@ -7313,15 +6775,15 @@ A person's bot starts and steers agents inside their enclave, and the reports co
 
 **Who:** dana (phone, desktop), an enclave `build1` with two agents.
 
-1. Dana asks the bot. The prompt reaches the enclave's agent, which runs the tests as root in its container and
-   reports. Dana reads it on the phone.
-2. The bot, having read the report, prompts again and runs one command there over SSH. A forged prompt arrives over a
-   plain SSH session.
+1. Dana asks the bot. The prompt reaches the inbox of the enclave's agent and starts its turn, since Dana started the
+   session that asks and nothing tainted it (owner decision 1717). It runs the tests as root in its container and reports in the prompt's thread. Dana reads it on the phone.
+2. The bot, having read the report, starts a helper there that prompts the agent again, and runs one command there over
+   SSH. A forged prompt arrives over a plain SSH session.
 
 **Holds**
 
-- The prompt is delivered once, with its origin checked outside the container. The report reaches Dana's thread on
-  every device without waking the bot.
+- The prompt is delivered once, as the bot's words and not as Dana's, with its origin checked outside the container.
+  It starts no turn and spends nothing. The report reaches Dana's thread on every device without waking the bot.
 - After reading a remote report the bot's next prompt or command into an enclave that reaches the internet waits for
   one approval.
 - A forged or another member's prompt arrives untrusted and taints its receiver. Nothing on the link approves
@@ -7468,17 +6930,20 @@ safely.
 **Who:** sam, both clouds, an agents' enclave and an indexer enclave that holds the store.
 
 1. Sam creates each, and the device verifies the report against the published measurement. Sam moves the store there and
-   asks for the newer image, which is refused while the store is there. He moves the store away, updates the image, and
-   deletes one.
+   is offered the newer image for that enclave as for any other. One that his device refuses leaves the enclave as it
+   ran. He moves the store away, updates the image, moves the store back, and deletes one.
 
 **Holds**
 
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
-- The update is a planned move to a machine of the newer image, make before break. An enclave that holds the store
-  refuses it with `CLOUD_HOLDS_STORE` and runs on as it was: sam moves the store to another holder first, and back
-  afterwards, and no push is lost (DESIGN §18.5, §11.13.1). The planned move that takes the store's own disk along
-  (DESIGN §7.9, FS-142) is not built, and neither is an update on AWS, which answers `CLOUD_NOT_OFFERED`.
+- The update is a planned move to a machine of the newer image, make before break. One that holds the store is offered it
+  like any other. It takes its disk along, and an Owner's device opens the disk after Sam's yes, as after a restart
+  (DESIGN §11.13.1); another device is refused. Stopping that enclave ends nothing in the network (DESIGN.md owner
+  decision 1620, DESIGN-COMPUTE.md §11.10, §11.11). The fakes' guest serves no store, so here sam moves the store to
+  another holder first, and back afterwards, and no push is lost; the update that takes the store's own disk along is
+  `enclave_store_reopen_wizard_test.go`'s. Nothing on AWS updates an enclave: it answers `CLOUD_NOT_OFFERED`, and the
+  store has to be out by the image's last day.
 - On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
   owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
   at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
@@ -7943,7 +7408,7 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
-2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+2. On the computer a page first suggests the app for Sam's system (UI-117). Sam picks Use the web app with
    "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
    Settings that forgets the answer.
 
@@ -8050,7 +7515,8 @@ A person signs in to sites from the browser extension, which reads the vault thr
 *Uses* sdk: `NewSidecarRemote`, `GetMail`; CLI: `ur native-host`, `ur daemon`; services: evs, gkm, mxedge; outside: a
 client that speaks as the extension.
 
-*In* `user_site_native_host_test.go`, `TestE2eUserSite4`. *Builds on* DESIGN §18.8, §15.9.
+*In* `user_site_native_host_test.go`, `TestE2eUserSite4`; `user_site_fill_test.go`, `TestE2eUserSite4Fill`. *Builds on*
+DESIGN §18.8, §15.9.
 
 <a id="site-5"></a>
 
@@ -8065,8 +7531,12 @@ installing anything, and the page may do no more than the design lets it.
 
 1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
    the directory, the drops, the policy and a record Cleo shared.
-2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
-   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184; being built).
+2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's phone
+   does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184). The one
+   change without it takes a role from somebody who left the group it follows (owner decision 1660;
+   `TestABrowserTakesARoleFromWhoLeftAndAsksForAllElse`). The page is ur.io/app's own: `TestJourneyChangesARole`,
+   `TestJourneyChangesTheRules` and `TestJourneyMakesAnOwnRole` do it as the browser, and
+   `TestARoleIsChangedInABrowserOnlyWithThePersonsKey` holds that no other is signed without the passkey.
 3. Ana revokes the browser while the page is open.
 
 **Holds**
@@ -8106,10 +7576,11 @@ when the page closes.
   never fetches all.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
-**Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not joined yet) gets mail while the page is
-open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
-is open again.
+**Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's store,
+from M13a, while it is online. A person whose only app is ur.io (UI-124;
+`TestJourneyMailComesWhileTheAppIsClosedAndASenderIsBlocked` as the browser) gets mail while the page is open. With it
+closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page is open
+again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
@@ -8149,7 +7620,7 @@ results (none, then one).
   hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
 - Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
   install guide.
-- "Works with" has three groups: models (OpenAI, Grok, Antigravity, and Claude marked "API plans only"), enclaves
+- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
   (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
 
 **Also:** The page in each of the 30 locales.
@@ -8159,7 +7630,7 @@ results (none, then one).
 *In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
 §40.16, Q-PICK-4.
 
-The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack"). They are being written, and none has run (2026-12-25).
+The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack").
 
 <a id="site-8"></a>
 
@@ -8189,11 +7660,11 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 ##### SITE-11. ur.io asks for the sign-in again when it matters
 
-*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+*P0 · this release, before setting up devices is opened to everybody · stack (headless) · from UI-194; DESIGN §18.7, D-SDK-11*
 
 **It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
 
-*No code yet, 2026-12-25; no test of it has run.*
+*In* server's session/limited_sign_in_test.go: `TestTheLimitedClaimIsKept`, `TestSignInsFirstMadeBeforeTheTimeAreLimited`; api/route_limited_test.go: `TestEveryAdminRouteStandsOnOneSideForALimitedSignIn`, `TestAnUnlistedAdminRouteIsRefusedToALimitedSignIn`, `TestALimitedSignInReachesOnlyTheOpenSide`.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -10706,7 +10177,7 @@ with no merges and a host that takes no pull requests.
 **Holds**
 
 - Finish is Dana's act: no agent finishes a thread on its own, and every outward step asks as usual.
-- With no harness session open on the laptop, Finish says to open one there, and the thread stays open, nothing
+- With no session open on the laptop, Finish says to open one there, and the thread stays open, nothing
   waiting on it.
 
 **Also:** Finish on the Harness's own branch in EVS runs a Harness run on the device Dana finishes from.
@@ -11314,7 +10785,8 @@ every open run on every device.
 *Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_site_redact_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
+*In* `user_scrub_redact_page_test.go`, `TestE2eUserScrub10`; `user_site_redact_test.go`, `TestE2eUserScrub10BotAtUrIo`;
+`user_scrub_redact_test.go`, `TestE2eUserScrub10Phone`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
 §37.11, §37.12; DESIGN-UI.md T39.
 
 <a id="scrub-11"></a>
@@ -12438,16 +11910,19 @@ uninstall.sh asks once whether to delete ur's data, defaulting to No and naming 
 apart; `--purge` signs the device out of its networks, then deletes `<state>` and the key store's item; a store held
 only on this device is deleted only after owner decision 816's typed confirmation, which no flag skips.
 
-**Who:** sam (Community, a desktop that is the store indexer holding the network store, a laptop that holds its own
-island, phone).
+**Who:** sam (Community, laptop, phone). On `island` the laptop's own island is the store in use. On `store` a desktop is
+the store indexer that holds the network store, and the laptop had an island with a repo before it joined that store,
+which brought the repo along (owner decision 1593).
 
 1. On the laptop sam runs uninstall.sh and presses Enter at "Also delete ur's data on this computer?": the data is
    kept, named with its size.
-2. Sam installs ur again and runs uninstall.sh with `--purge`: the laptop's island store is named with its size,
-   `ur storage export` is offered, and sam types the confirmation; the laptop is signed out of the network, then
-   `<state>` and the key store's item are deleted; the phone lists the laptop revoked.
-3. On the desktop sam runs uninstall.sh with `--purge` and no terminal: `ur uninstall-daemon` refuses until the store
-   moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
+2. Sam installs ur again and runs uninstall.sh with `--purge`. On `island` the laptop's store is named with its size,
+   `ur storage export` is offered, and sam types the confirmation. On `store` nothing is on the laptop alone, so ur names
+   no loss and asks about the sign-out alone. The laptop is signed out, then `<state>` and the key store's item are
+   deleted, and it leaves the phone's list of devices, on `store` as revoked. There sam's repo is read from the desktop
+   afterwards.
+3. On `store`, sam runs uninstall.sh on the desktop with `--purge` and no terminal: `ur uninstall-daemon` refuses until
+   the store moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
 
 **Holds**
 
@@ -12677,21 +12152,24 @@ interception.
 **Who:** dana (laptop, phone): an instance locked, a second instance unenrolled (`keystore_lost`), `<state>` with mode
 0755, the laptop's clock three minutes fast, and one of the stack's hosts unreachable.
 
-1. Dana runs `ur doctor`: the locked instance, "fix: ur unlock"; the unenrolled one, "fix: ur setup"; "<state> is open
-   to others, fix: narrow it to 0700"; "the clock is 3 min off the api's"; and the unreachable host, each named.
+1. Dana runs `ur doctor`: the locked instance, "fix: ur unlock"; the unenrolled one, "fix: ur keychain recover, or ur
+   keychain start-over without the code"; "<state> is open to others, fix: narrow it to 0700"; "the clock is 3 min off
+   the api's"; and the unreachable host, each named.
 2. Dana approves: `<state>` is narrowed to 0700 and its files to 0600; nothing else changes, and no instance is signed
    in or unlocked.
-3. Dana runs `ur unlock` and `ur setup` as named; `ur doctor` then passes both.
+3. Dana runs `ur unlock` and, without a code, `ur keychain start-over` as named; `ur doctor` names the `ur login` that is
+   left, and then passes both.
 
 **Holds**
 
 - `ur doctor` signs nothing in or out and never widens a mode.
 - Each failure it doesn't fix names the command that does.
 
-**Also:** A readable network credential of an older app sits on the host: it is named with the app to update.
+**Also:** The keys are lost once more: `ur setup` starts the instance over too. A readable network credential of an older
+app sits on the host: it is named with the app to update.
 
-*Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur setup`; services: api, connect; outside: a
-pseudo-terminal.
+*Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur keychain`, `ur login`, `ur setup`; services: api,
+connect; outside: a pseudo-terminal.
 
 *In* `user_inst_doctor_signin_test.go`, `TestE2eUserInst24`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15,
 Q-INST-14), §38.16; DESIGN §5.9, §18.9.
@@ -13298,18 +12776,19 @@ pseudo-terminal, a scripted editor, FakeEnclaveProvider.
 *P1 · second pass, on M11; apps on M12a · stack (ScriptedModel) · from UI-48*
 
 UTF-8 with its byte-order mark and each line's ending kept; editable up to 4 MiB, read-only up to 16 MiB, past that
-the card alone; UTF-16 and other text read-only, decoded; a NUL or invalid UTF-8 read-only; on a phone, smart
-punctuation and autocorrection off.
+the card alone; UTF-16 and other text read-only, decoded; a NUL or invalid UTF-8 is no text; a picture in its own form
+in the apps, and a card alone in a shell; on a phone, smart punctuation and autocorrection off.
 
 **Who:** dana (laptop app, phone), and fixtures: a UTF-8 file with a BOM and mixed CRLF and LF endings, a 3 MiB and a
 10 MiB text file, a UTF-16 file, a file with an invalid byte, a PNG and a 20 MiB log.
 
 1. Dana edits one line of the BOM file and saves: every other byte is as it was, the BOM and each line's ending kept,
    a new line taking the file's own ending.
-2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log and the PNG show
-   the card alone, "Can't be edited here yet".
-3. The UTF-16 file opens read-only, decoded; the file with an invalid byte opens read-only, "Not UTF-8: can't be
-   edited here yet".
+2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log shows the card
+   alone. The PNG opens in its own form, with Share and Export in the menu, and `ur open` in her shell shows its card
+   alone, "Can't be edited here", and exports it.
+3. The UTF-16 file opens read-only, decoded, "Not UTF-8: can't be edited here", and its card has Share and Export; the
+   file with an invalid byte opens with its facts, as any file that only another app changes.
 4. On the phone Dana types `"x" -- teh`: the file gets exactly those characters.
 
 **Holds**
@@ -13320,8 +12799,8 @@ punctuation and autocorrection off.
 
 *Uses* sdk: `Files` (Open, Save, Card); services: evs, api; outside: ScriptedModel.
 
-*In* `user_open_test.go`, `TestE2eUserOpen5`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4, Q-OPEN-4), §39.15;
-DESIGN-UI.md T44.
+*In* `user_open_test.go`, `TestE2eUserOpen5`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4, Q-OPEN-4), §39.14, §39.15;
+DESIGN-UI.md T44; owner decision 1593.
 
 <a id="open-6"></a>
 
@@ -13655,8 +13134,11 @@ for the live leg, Partner P's staging endpoint.
 1. Dana's request is sealed with the vectors' keys and nonce: the ciphertext equals the vectors', byte for byte.
 2. The answer streams in 40 chunks, a tool call among them; each opens on the device in order, the broker relaying
    them byte for byte with its keepalives.
-3. A relay flips a byte in chunk 7; another drops chunk 12; another replays chunk 1: each stream stops with
-   `tee_unverified`, nothing after the fault opened.
+3. A relay flips a byte in chunk 7, and another replays chunk 3: each stream stops with `tee_unverified`. Others swap
+   two chunks, drop chunk 12, which holds a hundred tokens, or leave out the end: each stops with `engine_failed`, since
+   the sealed count shows it. Nothing after the fault is shown, no tool of such an answer runs, and the call is not made
+   again. A chunk of a word or two that is missing can't be found, since Chutes' format doesn't number its chunks (owner
+   decision 1268).
 4. A one-use nonce sent a second time is refused by the instance.
 
 **Holds**
@@ -13669,8 +13151,9 @@ for the live leg, Partner P's staging endpoint.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur infer`; services: compute, api; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_teep_test.go`, `TestE2eUserTeep4`. *Builds on* DESIGN-COMPUTE §6.6 (D-INFER-3, D-TEEP-3); §18's E2E client
-row.
+*In* `user_teep_test.go`, `TestE2eUserTeep4` (whole answers and step 4); `user_teep_stream_test.go`,
+`TestE2eUserTeep4Stream` (steps 2 and 3). Step 1 waits for the vectors (K-112, QD-1836). *Builds on* DESIGN-COMPUTE §6.6
+(D-INFER-3, D-TEEP-3); §18's E2E client row.
 
 <a id="teep-5"></a>
 
@@ -13977,7 +13460,8 @@ Community network, drawn before the second pass without the new rows; a validati
 **Holds**
 
 - A draw that fails writes no row of the set, and a draw never takes two serials.
-- With mail off no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by design.
+- While mail was never on no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by
+  design; once it was on and is off again, the devices' DKIM keys and TLSA stay (DESIGN.md 15.6).
 
 **Also:** A user TXT write at `@` that would take its set past 1,000 bytes is refused with its reason.
 
@@ -14013,9 +13497,9 @@ resolver.
 4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
    absence as by design.
 5. An agent on her laptop asks to turn mail off for the network and is refused, with or without a standing permission
-   (D-UI-140; not built yet). A message sent while mail is off is refused at once. Dana turns mail on again: the same
-   addresses receive, her saved logins and stored mail are there, and no message accepted before or during the change
-   is lost.
+   (D-UI-140; `TestUrAdminMailDisableAsksThenRunsOneCommand`, `TestMailDisableIsAnAdminsOwnAct`). A message sent while
+   mail is off is refused at once. Dana turns mail on again: the same addresses receive, her saved logins and stored
+   mail are there, and no message accepted before or during the change is lost.
 
 **Holds**
 
@@ -14057,7 +13541,8 @@ sending from the internet, and the MX world with an RFC 7489 receiver and an RFC
    mail From `heron-1207.<net>` is rejected at both.
 4. The day's aggregates arrive: the RFC 7489 receiver's at `root@rpt.bringyour.com`, counted for sam's network with no
    sealed copy, and the RFC 9989 receiver's at the network's token, sealed to it.
-5. Sam burns `heron-1207`: its selector goes with the label's copy when the selector retires, and the check stops
+5. Sam burns `heron-1207`: DNS refuses its mail at once, by a null MX at the label for good. Its selector goes when it
+   retires, the label's copy stays beside the null MX, so that `*` answers for all but its MX, and the check stops
    expecting them.
 
 **Holds**
@@ -15024,8 +14509,9 @@ device fits, else the picker opens and nothing runs; nothing switches a run's mo
 3. Sam's first chat on the new phone runs on Gemma 4 E2B, the free model the phone fits, with no paid model and no
    mentor; on a phone too small for any local model the picker opens, "Pick a model to start", and nothing runs until
    Sam picks.
-4. Dana signs out of Grok: her next Hard bugs run stops before its first call and offers another model, local or a
-   paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
+4. Dana signs out of Grok on the desktop, where alone that ends it, and on her phone ([owner decision
+   1594](DESIGN.md#od-1594)): her next Hard bugs run on each stops before its first call and offers another model, local
+   or a paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
 
 **Holds**
 
@@ -16053,7 +15539,8 @@ gets a proposal, never an overwrite.
 next version and adds a rule; her Guardrails on `acme/web`, whose instructions she changed.
 
 1. T14 shows "Update to Guardrails 1.1" with the diff of the tool pins, the new rule and its config.
-2. Dana taps Update: kind 29 on her phone; until she approves, the next scheduled run waits at its start.
+2. Dana taps Update: kind 29 on her phone; until she approves, the schedule is paused, and a
+   run that comes due ends (owner decision 1256).
 3. Approved, the next run opens "Changes checks: Guardrails 1.1" with only the pins, the config and the new rule's
    baseline, and no fix.
 4. On `acme/web` the update comes as a proposal merged with her changes, which she reviews before anything moves.
@@ -18812,7 +18299,9 @@ newsletter.
 
 *Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
 
-*In* `user_bw11_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+*In* `user_bw11_test.go`, `TestE2eUserBw11` and `TestE2eUserBw11Model`; `user_bw11_desk_model_test.go`,
+`TestE2eUserBw11DeskModel`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13),
+§15.9.
 
 <a id="bw-12"></a>
 
@@ -18960,7 +18449,7 @@ evs; outside: ScriptedModel.
 
 <a id="fl-1"></a>
 
-##### FL-1. TEE only keeps tasks off my own harness sessions, and the picker agrees
+##### FL-1. TEE only keeps tasks off my own sessions, and the picker agrees
 
 *P0 · second pass, on M11 · stack (hosted) · from CO-112, CO-18, CO-52*
 
@@ -19240,7 +18729,8 @@ harnesses.
   them.
 
 **Also:** A new policy whose `harness:codex` text changes its default's fact raises the version with grace 0, and
-Dana's next task to Codex asks again. In the second pass, with entry 18, `plan:google`'s text is checked the same way.
+Dana's next task to Codex asks again. `support:urnetwork`'s text says that no company reads for our support, whose
+models we run ourselves ([owner decision 1420](DESIGN.md#od-1420)).
 
 *Uses* sdk: `Disclosures`, `AckDisclosure`; CLI: `ur install`, `ur disclosures`, `ur run`; services: api, evs;
 outside: recorded harnesses, fakes of the labs' pages.
@@ -19254,15 +18744,15 @@ outside: recorded harnesses, fakes of the labs' pages.
 
 *P2 · second pass, on M13a · stack (Node, headless) · from CO-112, UI-1, CO-52, CO-54*
 
-The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only blocks it;
+The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only stops it;
 the security page's ends with Create a team.
 
 **Who:** a headless browser on ur.io's Bot page and security page, built from the release's strings.
 
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
-2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
-   each says TEE only blocks it.
+2. Your own plans names OpenAI and xAI, and no plan of Google's, since none is offered (DESIGN.md owner decision 1599);
+   Your own harnesses names Anthropic, OpenAI, SpaceXSI, Google and GitHub. Each says that TEE only stops it.
 3. The security page shows the same table, then Create a team.
 
 **Holds**
@@ -19315,7 +18805,7 @@ Two agents of one run on the same model each keep an instance of their own.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
 outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_instance_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
+*In* `user_tee_instance_test.go`, `TestE2eUserTee1`, and on streamed answers `TestE2eUserTee1Stream`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
 §34.9.
 
 <a id="tee-2"></a>
@@ -19381,7 +18871,7 @@ Google Cloud project in us-central1; a staging policy with `inference:ptest` at 
 `ur models`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
 FakeEnclaveProvider.
 
-*In* `user_tee_holder_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
+*In* `user_tee_holder_test.go`, `TestE2eUserTee3`, and on streamed answers `TestE2eUserTee3Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
 §2.8; DESIGN-UI.md T3, T4.
 
 <a id="tee-4"></a>
@@ -19424,7 +18914,7 @@ Q-TEE-9), §5.4, §16.4; DESIGN-UI.md T62.
 
 *P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-43*
 
-*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59; being built).* A run that has read the person's mail,
+*Changed 2026-12-25 for the privacy tiers (DESIGN-COMPUTE.md §59).* A run that has read the person's mail,
 vault or connected services never reaches an anonymous holder while Privacy light is off, and an EU- or UK-billed network's runs wait for their Owner's choice.
 
 **Who:** dana, whose agent reads her mail; `ptest` on anonymous holders and `qtest`, the same weights on a custodian,
@@ -19447,7 +18937,7 @@ with Any verified seller on; a second network billed in Germany.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
+*In* `user_tee_place_test.go`, `TestE2eUserTee5`, and on streamed answers `TestE2eUserTee5Stream`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8, §59.5, §59.6.
 
 <a id="tee-6"></a>
 
@@ -19720,7 +19210,9 @@ where energy is cheapest, and the claim, where it appears, is Q-TEE-1's answer w
 
 **Holds**
 
-- None of the phrases appears.
+- None of the phrases appears, but for one sentence of ur.io's products page. It speaks of the network and not of where a
+  model runs, and it passes only whole: "A network that encrypts your device’s data end to end across it, and hides who
+  you are from the sites you visit, anywhere in the world." (DESIGN-UI's Q-UI-157)
 - Every copy of the claim matches the answer the owner chose.
 
 **Also:** A string added later with one of the phrases fails the check.
@@ -20247,8 +19739,9 @@ the store's or Stripe's, prorated, and grants only the difference.
 
 1. Dana's agent calls a remote model: the next-plan sheet opens, "You've used this month's 5 compute credits. Compute
    Pro adds 15 each month". She upgrades in the App Store.
-2. On her Android phone, the same refusal: the sheet says "Change Compute Pro in the App Store on Dana's iPhone", with
-   no purchase button.
+2. On her Android phone, the same refusal: the sheet sells Compute Pro there, through Google Play in its build and on
+   Stripe's page in our own, and "Change Compute Mini in the App Store on Dana's iPhone" is the second choice (§48.6).
+   A page she opens and leaves changes nothing.
 3. Sam's search is refused: the sheet offers Compute Ultra, "70 compute credits each month". He upgrades through
    Stripe Checkout.
 
@@ -20635,7 +20128,8 @@ A new person goes through onboarding and the first suggestions without a price, 
 - The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
   and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
 
-**Not built yet (2026-12-23).** Burner and Bot for a person whose only device is a phone (START-1).
+In the test Sam's phone joins a network that another device of Sam's began. A network that begins on the phone is
+START-1's.
 
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
@@ -20643,7 +20137,7 @@ A new person goes through onboarding and the first suggestions without a price, 
 
 <a id="tier-16"></a>
 
-##### TIER-16. Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web
+##### TIER-16. Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set by the person's own sign-in alone
 
 *P0 · M12a · stack (FakeStores, a test clock); live (Stripe test mode) · from CO-122*
 
@@ -20652,8 +20146,7 @@ cap stops them.
 
 **Who:** dana on Compute Mini, a new payer, its grant $9.38; her phone and ur.io.
 
-1. In the app, Dana looks for pay as you go: its state, and a link to ur.io where the store allows one. On ur.io she
-   turns it on with the defaults.
+1. In the app, Dana looks for pay as you go and reads its state. On ur.io she turns it on with the defaults.
 2. Her agents spend the grant, then on, past $60.
 3. She sets the cap to $40, and spends past it.
 4. Her first invoice fails, finally.
@@ -20665,7 +20158,9 @@ cap stops them.
 - At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given.
 - Past the $40 cap no block comes, and the next-plan sheet opens with "Raise your cap on the web".
 - The failed invoice suspends pay as you go, reverses its unpaid blocks, and the states follow.
-- No app and no `ur` command sets pay as you go; §9.8's threshold top-up doesn't exist.
+- Only the person's own full sign-in sets pay as you go: on ur.io's page, in an app that isn't a store's build, or with
+  `ur compute paygo on`. A store's build never does, and an API key, a device's sign-in, a guest's or a limited one and
+  another site's page are refused (owner decision 1478). §9.8's threshold top-up doesn't exist.
 
 *Uses* sdk: `Compute` (Paygo, Balance, Upsell); CLI: `ur compute paygo`; services: compute, api, taskworker; outside:
 FakeStores.
@@ -20765,8 +20260,10 @@ runs nothing is deleted.
   credits a GB; no budget is drawn; the spend view shows Storage on the network's own line.
 - Sam's repo lives on his devices' islands; evs holds nothing hosted for his network until he moves something there, and the
   plan sheet reads "local islands, and 10 GB with us".
-- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
-  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
+- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and
+  files keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188). The
+  case's own plans include none, so that every byte is charged; the pool of the seats is
+  `TestStorageIncludedFollowsThePaidSeats`' (server/model).
 - At suspension Dana's storage is read-only: reads and exports work, a push that adds bytes is refused, an erasure
   isn't; her top-up makes it writable. No day was named, and nothing was deleted.
 - While its Team runs, nobody at acme is named a day and nothing is deleted. Once the Team has ended too, its Owners and
@@ -20809,13 +20306,13 @@ among them; the labs' list prices and Terminal-Bench 4.1 scores of 2026-12-15 an
 - Each model's context shows in binary units, read live from `context_length`: Qwen4 35B A3B 1M, Qwen3.8 27B 256K, the
   Gemma 4 31B builds 128K, GLM-5.1 198K; the expanded view adds max output from `max_output_length`, DeepSeek V4.1
   Flash 1214's 384K; a changed `context_length` in the test catalog shows within a day.
-- The list's first row is "Gemma 4", pinned and drawn apart, "Local · free", with the muted line "E2B on phones · E4B
-  on laptops · 12B or 26B A4B on desktops", the name and the device line read from the test release manifest, so a
-  manifest naming another model shows its name, Context "32K–128K", read from the test release manifest's pinned
-  packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K", "Free" for its prices and Max
-  output and Expected cache use "—"; a manifest whose largest package states 96K shows "32K–96K"; the note "Use it
-  from your other devices too, while it's connected to your network." shows only when the build has remote harnesses
-  (M14), and a build without them shows the row without the note.
+- From a test manifest that pins all four, the list's first row is "Gemma 4", pinned and drawn apart, "Local · free",
+  with the muted line "E2B on phones · E4B on laptops · 12B or 26B A4B on desktops", the name and the device line read
+  from the test release manifest, so a manifest naming another model shows its name, Context "32K–128K", read from the
+  test release manifest's pinned packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K",
+  "Free" for its prices and Max output and Expected cache use "—"; a manifest whose largest package states 96K shows
+  "32K–96K"; the note "Use it from your other devices too, while it's connected to your network." shows only when the
+  build has remote harnesses (M14), and a build without them shows the row without the note.
 - The comparison card shows DeepSeek V4.1 Flash 1214 and Qwen4 35B A3B, their multiples against Opus 5.5, GPT-6.1
   Terra, Gemini 4 Hydrogen and Grok 4.7, and Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash and Grok 4.7, computed from the
   test catalog, the labs' prices and the scores, with the Intelligence Index caveat in its footnote; nothing on it is
@@ -21380,7 +20877,8 @@ left.
 
 **Holds**
 
-- At $0.10 the run doesn't start, and offers the budget raise (kind 21) or the switch off.
+- At $0.10 the run doesn't start, and offers the budget raise or the switch off, in plain words with what is left in
+  dollars.
 - At $2 the hold is taken at the start, and the review runs at delivery though the rest is spent; the hold's unused
   part returns at the end.
 - The meter's line reads "reviewer 1 check" with what it cost.
@@ -21672,7 +21170,8 @@ child's tools follow the API.
 **Who:** dana's agent on a TEE model, with a mentor (§31.10's paired model); three TEE instances; a second agent on a
 Messages model whose children have narrower tool sets.
 
-1. A dropped connection is retried; a check fails twice and the run takes a fresh attempt (§31.9).
+1. A connection drops and the model's answer is lost: the run asks Dana, and her Retry sends the call again, since it may
+   have been paid for (owner decision 1246). A check fails twice and the run takes a fresh attempt (§31.9).
 2. The agent launches two children on the same model and profile, and consults its mentor three times.
 3. The Messages agent launches a child whose tool set is half its own.
 
@@ -22076,7 +21575,7 @@ Every setting a run sends that a provider counts in the prefix is set at the run
 where the provider allows; the settings no run sends are never sent; `tool_use` inputs serialize canonically.
 
 **Who:** dana's runs on a Messages model and a Responses model; a mid-run change of effort; a tool narrowed mid-run; a
-run on a Chat Completions model whose effort changes.
+run on a Chat Completions model, and one on her own plan, whose effort changes.
 
 1. Each run starts with its model, its effort and its tools. It has no service tier, output schema, verbosity, parallel
    tool call or image setting to choose.
@@ -22088,7 +21587,8 @@ run on a Chat Completions model whose effort changes.
   or an image setting: the provider's own default stands, and nothing can change it mid-run.
 - On Messages the effort change goes in a mid-conversation system message, and on Responses in a
   `configuration_update` item, with `allowed_tools` narrowing the tool; neither prefix breaks.
-- On the Chat Completions model the effort change is a planned break, labeled so.
+- On the Chat Completions model, and on a person's own plan whose company names no item for it, the effort change is the
+  next request's own, a planned break, labeled so (§50.4 rule 2, D-CACHE-23, D-CACHE-27).
 - Both key orders serialize to the same bytes.
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.
@@ -22207,8 +21707,8 @@ model that caches by itself.
 **Who** — Two enrolled phones and two networks on one phone.
 
 1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
-2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
-3. Enroll a new device in the first network. Only then do its old sealed files disappear. (With owner decision 1175, built and not joined yet, they stay until the network's log shows the new device admitted; this step changes with it.) The old ID is still listed on the second phone, which can revoke it.
+2. Stop once before the old files move, once after they moved and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
+3. Enroll a new device in the first network. Its old sealed files stay until the network's log shows the new device admitted, and only then disappear ([owner decision 1175](DESIGN.md#od-1175)). The old ID is still listed on the second phone, which can revoke it.
 
 <a id="dec-2"></a>
 
@@ -22364,7 +21864,7 @@ model that caches by itself.
 
 1. Use extreme hints. Inspect the draw weights at ratios one and two, then inject a 429. No draw exceeds the configured ratio or repeats a previous choice.
 2. Feed a synthetic registry marker through policy and corpus checks. Only the registry line and field end byte or corpus line identify the failure. The marker never appears in output.
-3. Both builder checks refuse a transport descriptor by default and identify the provider. A compatible fixture policy passes with the setting enabled.
+3. While the setting is off, as beside a release that reads none, both builder checks refuse a transport descriptor and identify the provider. This release's setting is on, and a compatible fixture policy passes with it.
 
 <a id="dec-15"></a>
 
@@ -22969,6 +22469,10 @@ model that caches by itself.
 1. Apply the twelve deferrals. Make each prerequisite true in turn. The affected work stays deferred in the v1 manifest.
 2. Apply the later express TEE decision. Preserve its qualification gates, keep other GPU enclave work deferred and keep the launch support conversation. Compare both manifests with the version 0 test list.
 
+The two tracks of attached sessions have left the deferrals: every build has its final features at the first launch (DESIGN
+owner decisions 1588 and 1593), and BOT-6 of version 0 asks for them. `TestE2eUserNotice1AttachedSessions` (phone and
+terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each build offers them.
+
 <a id="notice-2"></a>
 
 ##### NOTICE-2. A fetch disclosure follows the service that handles the page
@@ -23037,7 +22541,7 @@ model that caches by itself.
 1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
 2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
 3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
-4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; not joined yet). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
+4. Delete the account of someone alone whose storage URnetwork holds (D-UI-141; `TestJourneyDeletesTheAccount` and the three `TestJourneyReadsWhatADeletionLoses…`, as each app). Before the last tap the page says that the mail, saved logins, sessions and files are lost for good. Nothing hosted is erased before the account is deleted; 20 minutes after, its deletion starts, and no app offers to bring anything back. With storage on their own devices the page says what goes and what stays there. The page offers no export. This device erases that network's data and keys only after the server's answer, and keeps its other networks. A second device erases nothing until the person chooses “Erase from this device”.
 
 <a id="notice-8"></a>
 
@@ -23099,10 +22603,10 @@ model that caches by itself.
 1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
 2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
 3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
-4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
-5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
-6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
-7. The Linux app runs where our service isn't installed (UI-133; not built yet). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
+4. On one computer alone, in the desktop app and with `ur` (UI-126; `TestUnlockApprovesThisComputersOwnRequest` and its neighbours, `TestSidecarApprovalsUnlockAsksOnceThePersonApproves`), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
+5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; each app's own tests). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
+6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; `TestApprovalPageWorded`, and each app's own tests). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
+7. The Linux app runs where our service isn't installed (UI-133; ServiceSetupWiringTest.cpp and ServiceWordsTest.cpp). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
 
 <a id="notice-13"></a>
 
@@ -23256,7 +22760,7 @@ model that caches by itself.
 
 **It holds when** — A device that holds a repo alone trims nothing. Once another holder confirms it has the history, the mirror drops what the plain store has, and the disk use falls by that much. With the plain store then deleted, the device reads every object again from the other holder, and every signature still checks.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* evs_local_trim_test.go: `TestEvsTrimADeviceThatHoldsTheStoreAloneTrimsNothing`, `TestEvsTrimDropsWhatTheHolderShows`, `TestEvsTrimmedAndThenDeletedPlainStoreComesBack`.
 
 <a id="jj-14"></a>
 
@@ -23266,7 +22770,7 @@ model that caches by itself.
 
 **It holds when** — On one repo, each command in 52.4's table leaves the same commits and change ids as the pinned stock jj, and each reads the other's work. A file the detector flags is left out and named, and undo clears no taint.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* jj_run_test.go: `TestJjRunAsStock`; jj_random_test.go: `TestJjRunAsStockAtRandom`.
 
 #### MANY. The bundled tools under many agents (third pass)
 
@@ -23472,7 +22976,7 @@ model that caches by itself.
 
 **It holds when** — A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps*.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko2RarelyOpened`.
 
 <a id="sko-3"></a>
 
@@ -23482,7 +22986,7 @@ model that caches by itself.
 
 **It holds when** — In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko3PlacedNeverPasted`.
 
 <a id="sko-4"></a>
 
@@ -23512,7 +23016,7 @@ model that caches by itself.
 
 **It holds when** — The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko6DraftsSeeWhatFailed`.
 
 <a id="sko-7"></a>
 
@@ -23522,7 +23026,7 @@ model that caches by itself.
 
 **It holds when** — A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko7CommandsRunFirst`.
 
 <a id="sko-8"></a>
 
@@ -23532,7 +23036,7 @@ model that caches by itself.
 
 **It holds when** — On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko8Teach`; program_template_eval_teach_test.go: `TestProgramTemplateEvaluationTeaches`, `TestProgramTemplateEvaluationTeachesNothing`, `TestTemplateProposesAFirstSkill`.
 
 <a id="sko-9"></a>
 
@@ -23542,7 +23046,7 @@ model that caches by itself.
 
 **It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
 
-*Being built, 2026-12-25; no test of it has run.*
+*In* program_template_skill_test.go: `TestSko9OpeningsStayPrivate`.
 
 #### SKL. A private library of skills
 
@@ -23734,9 +23238,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-249, CO-252; §31.5, §33.5*
 
-**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose, and an answer that nobody gave says so. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too, and a folder of the workspace is never taken for a repository in silence. Git runs in the clone of the repository that is named, or not at all. `/tmp` is one folder to every tool of an agent, its workspace, with the limit, the marks and the record of the file tools. What the final check says of a file that the report names is what the session's calls wrote, and nothing where that can't be known. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
+**It holds when** — Each form of a call that has one meaning is taken, by the Harness and over MCP alike, and the answer says how it was read; what has two meanings, and any call that the person's yes hangs on, is taken only as it is written. A call that is refused is told the member and what it takes, and never a value. What will be done is what the tier, the approval, the reviewer and the taint see, after a restart too, and the record keeps what the model wrote. A question with a title or a label of any length reaches the person, who reads all of what they choose, and an answer that nobody gave says so. A plan with long texts is taken, each cut to its room, and one without a deadline has the run's. A clone comes before the plan, and a commit after it. `read`, `ls`, `find`, `grep`, `write` and `edit` take a path of `/evs`, with the guard, the grant, the taint and the tier of the network's own tools, and without its first `/` too, and a folder of the workspace is never taken for a repository in silence. Git runs in the clone of the repository that is named, or not at all. No tool and no script changes what git keeps, by whatever link a path leads there, one that a repository brought among them, and such a link can still be read. `/tmp` is one folder to every tool of an agent, its workspace, with the limit, the marks and the record of the file tools. What the final check says of a file that the report names is what the session's calls wrote, and nothing where that can't be known. A search that finds nothing says where it looked, and a repository, a path, a command or a flag that isn't there is answered with those that are
 
-*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessAskPersonLeavesOutOther`, `TestHarnessUnansweredQuestionSaysThatNobodyAnswered`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessWriteKnowsAGitRepositoryBeforeItWrites`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessWriteSaysThatAFolderIsNoRepository`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`, `TestShellGitCommitsInNoOtherProject`, `TestShellFolderIsTheWorkspaceOfEachTool`, `TestShellWritesAreWithinTheWorkspacesLimit`, `TestShellAnswersWithWhatWasPrinted`. *In* harness_outcome_written_test.go: `TestReportOfAWriteThatStandsHolds`, `TestReportOfAPushedFileHolds`, `TestReportOfAMissingWriteIsToldAsTheHarnesss`, `TestReportOfAWriteThatIsNotThereIsFound`, `TestReportIsNotRefusedForWhatCannotBeKnown`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheFolderOfScripts`, `TestGitFolderIsReadBeforeItIsJudged`, `TestScriptGitTakesItsFolder`, `TestGitInitSaysWhoseItIs`. *In* scriptevs/shell_test.go: `TestShellPipesFilesAndCommands`. *In* scriptevs/workspace_test.go: `TestShellHasTheWorkspaceAsItsFolder`, `TestShellChangesNothingOfGits`, `TestShellStaysInTheWorkspace`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
+*In* harness_tool_reading_test.go: `TestToolReadingTakesEachForm`, `TestToolReadingRefusesTheRest`, `TestToolReadingOfAToolThatOnlyReads`, `TestToolReadingLeavesText`, `TestToolReadingStaysStrict`, `TestToolReadingOfRecordedCalls`, `TestHarnessReadsACallBeforeItsTool`, `TestHarnessRefusesACallThatNamesAMemberTwice`, `TestHarnessParkedCallIsReadAgainOverRestart`, `TestHarnessWorkPlanIsReadAgainFromItsRecord`, `TestHarnessChecksSeeTheCallAsRead`, `TestPickRepos`. *In* harness_tool_decode_test.go: `TestToolArgumentsIssueNamesTheMember`, `TestHarnessAskPersonSaysWhatIsWrong`. *In* harness_tool_grep_args_test.go: `TestHarnessGrepReadsBothWaysAtOnce`. *In* harness_tool_ask_test.go: `TestHarnessAskPersonFitsALongTitle`, `TestHarnessAskPersonKeepsALongLabelWhole`, `TestHarnessAskPersonLeavesOutOther`, `TestHarnessUnansweredQuestionSaysThatNobodyAnswered`. *In* agents_work_intent_test.go: `TestAgentWorkPlanFitsLongTexts`. *In* harness_deadline_test.go: `TestHarnessFetchingComesBeforeThePlan`, `TestWorkPlanSaysWhatTheFirstWriteStillNeeds`. *In* harness_job_test.go: `TestHarnessBriefReadIsNoJob`. *In* harness_tool_files_test.go: `TestHarnessFileToolsNameNearestPath`. *In* harness_places_write_test.go: `TestHarnessWriteAndEditTakeAPathOfTheNetwork`, `TestHarnessEditOfTheNetworkHoldsToItsRules`, `TestHarnessWriteOfTheNetworkNeedsEvsWrite`, `TestHarnessWriteKnowsAGitRepositoryBeforeItWrites`, `TestHarnessPathOfTheNetworkWithoutItsFirstSlash`, `TestHarnessWriteSaysThatAFolderIsNoRepository`, `TestHarnessEditOfTheNetworkIsWhatItsPersonApproves`. *In* harness_shell_test.go: `TestShellGitFailsAsGitDoes`, `TestShellGitCommitsInNoOtherProject`, `TestShellFolderIsTheWorkspaceOfEachTool`, `TestShellWritesAreWithinTheWorkspacesLimit`, `TestShellAnswersWithWhatWasPrinted`. *In* harness_outcome_written_test.go: `TestReportOfAWriteThatStandsHolds`, `TestReportOfAPushedFileHolds`, `TestReportOfAMissingWriteIsToldAsTheHarnesss`, `TestReportOfAWriteThatIsNotThereIsFound`, `TestReportIsNotRefusedForWhatCannotBeKnown`. *In* harness_answer_words_test.go: `TestNearestNames`, `TestRefusedArgumentsNameTheMember`, `TestUrNamesTheCommandsThereAre`. *In* harness_answer_places_test.go: `TestSearchesThatFindNothingSayWhereTheyLooked`, `TestReadableReposAreWrittenAsToolsTakeThem`. *In* harness_tool_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestSharedNamesAreAnsweredWithTheirIds`. *In* git_tool_test.go: `TestGitToolSaysWhatThereIs`. *In* git_tool_folder_test.go: `TestGitRunsInTheFolderThatIsNamed`, `TestGitRunsInTheFolderOfScripts`, `TestGitFolderIsReadBeforeItIsJudged`, `TestScriptGitTakesItsFolder`, `TestGitInitSaysWhoseItIs`. *In* scriptevs/shell_test.go: `TestShellPipesFilesAndCommands`. *In* scriptevs/workspace_test.go: `TestShellHasTheWorkspaceAsItsFolder`, `TestShellChangesNothingOfGits`, `TestShellFollowsLinksInTheWorkspace`, `TestShellLooksAgainAtALinkThatTurned`, `TestShellStaysInTheWorkspace`. *In* harness_workspace_test.go: `TestHarnessWorkspaceWritesNothingOfGitsThroughALink`, `TestHarnessWorkspaceWritesWhereItLooked`. *In* harness_shell_workspace_ext_test.go: `TestAWriteAndAScriptAtOnceBothEnd`. *In* harness_git_path_test.go: `TestHarnessLinkedName`. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`. *In* skill_library_test.go: `TestSkillFindIsOfferedWhereSkillsAre`. *In* evs_repo_named_test.go: `TestARepositoryIsMeantByItsNameOrId`. *In* mcp/tool_reading_test.go: `TestToolCallIsReadBySchema`, `TestToolRefusalNamesTheMember`, `TestCatalogToolsAreRead`, `TestEvsReposPicksByName`. *In* mcp/errors_test.go: `TestToolFailureSaysWhetherToTryAgain`, `TestToolRefusalNamesTheArgument`. *In* mcp/tools_evs_absent_test.go: `TestEvsToolsAnswerWithWhatThereIs`, `TestEvsRefusalsNameNoSecret`, `TestFindThatFindsNothingSaysWhereItLooked`.
 
 <a id="skl-20"></a>
 
@@ -23911,6 +23415,38 @@ model that caches by itself.
 **It holds when** — Every case of SHL-9 does the same through `ur bash` itself, a daemon and EVS of a real network, where `/evs/plum` and `/evs/lamps` are repositories with the tree of the cases and `/evs/keys` is locked. What a network can't keep of a disk, such as a file's own time, is in one list with its reasons, and nothing else differs
 
 *In* cli/cmd_bash_compat_test.go: `TestUrBashDoesAsTheRealOnesOverANetwork`. A part runs alone with `-compat-part text/1`, and `-compat-script` runs one script of your own there. *In* urbash/evs_fake_test.go: `TestScriptsOverEvs`, `TestBufferHoldsUntilSync`.
+
+<a id="shl-17"></a>
+
+##### SHL-17. `ifconfig` shows ur's tunnel
+
+*P1 · third pass, on M13a · package tests · from CO-254, CO-256; §61.4*
+
+**It holds when** — Over a daemon and the bridge of a real network, `ur bash ifconfig` shows the tunnel down, up and down again, in the layout of the real one, and after it all that is known, in one order: up or down and since when, the bridge's state with its meaning, what it waits for, the MTU, the addresses and what becomes of IPv6, the blocks, the resolver, each route, the exits and where default traffic goes, each device with its link, the forwards, what is exposed, and the packets dropped by why. A long list shows its first ones and how many more, and `-v` all. No other interface, address or MAC address of the computer is in it. It changes nothing, and names the command that does. In no network it says so
+
+An agent's shell and an agent of ours are told the same, within three limits, each with its test: nothing of the computer beside the tunnel, nothing that `bridge_list` hides, not even a count, and no name that a member chose. A new part of the view fails a test until it is judged for agents
+
+*In* cli/tun_status_test.go: `TestUrBashShowsTheTunnel`, `TestTunStatusTellsAllThatTheDaemonKnows`, `TestTunStatusTellsOfSharedBlocks`, `TestUrBashIfconfigWithoutANetwork`. *In* tunnel_view_test.go, the limits: `TestAnAgentIsToldNothingOfTheComputer`, `TestAnAgentIsToldOfNothingThatBridgeListHides`, `TestAnAgentIsToldNoNames`, `TestEachPartOfATunnelIsJudgedForAnAgent`; and `TestTunnelViewReadsAState`, `TestAnAgentIsToldOfTheHostsTunnel`, `TestAnAppsTunnelIsItsVpn`, `TestAgentTunnelViewReadsTheBridge`, `TestAgentTunnelViewReadsTheLog`, `TestShellShowsTheTunnel`. *In* scriptevs/tunnel_test.go: `TestIfconfigSaysAllThatIsKnownOfTheTunnel`, `TestIfconfigCutsALongList`, `TestIfconfigSaysWhetherTheTunnelIsUp`, `TestIfconfigSaysWhereDefaultTrafficGoes`, `TestIfconfigKnowsEachStateAndWait`. *In* bash/commands_interface_test.go: `TestIfconfigPrintsATunnel`, `TestIfconfigRefusesWhatItCannotDo`, `TestIfconfigIsNamedForItsLikes`. *In* device/bridge_link_status_test.go: `TestBridgeLinkStatusesSayHowEachStands`. What the two ifconfigs have in common is in bash/testdata/compat/network.txt (SHL-9, SHL-16)
+
+<a id="shl-18"></a>
+
+##### SHL-18. A shell to type in
+
+*P1 · third pass, on M13a · package tests · from CO-257; §61.13*
+
+**It holds when** — `ur bash` with no script, at a terminal, begins with at most eight lines on what it is, and names only commands that are there. Each case of the language that SHL-9 has does the same typed as in a script, but for what bash does otherwise where a person types, which is one list with its reasons. The folder, variables, functions, aliases, options and an open buffer are there for the next line. A command that isn't whole goes on after a second prompt. Ctrl-C ends a command that sleeps, loops or waits for input, with 130 in `$?` and the shell as it was, and clears a line. Ctrl-D and `exit` leave with the last status. Up brings back what was typed, and nothing of it is on the disk. Tab completes a repository's name and a file below it. A command that asks the person gets their answer, and a no ends that command alone. `help` has every command, and `help <command>` prints what the command's own help does. On a real terminal, its settings are after `exit`, a terminate, a hang-up and a crash what they were before. Without a terminal, an empty input ends with 0
+
+*In* bash/session_test.go: `TestSessionKeepsWhatACommandDoes`, `TestSessionIsLeft`, `TestSessionNeedsMore`, `TestSessionGoesOnAfterAnInterrupt`, `TestSessionRunsInTheBackground`, `TestSessionIsOnATerminal`, `TestSessionTakesTheCallersCommands`, `TestSessionCompletes`, `TestCommandGroupsHaveEveryCommand`, `TestEveryCommandHasHelp`. *In* bash/compat/session_test.go: `TestWhatIsTypedDoesAsAScriptDoes`. *In* urbash/session_test.go: `TestSessionFindsTheNetworkAsItIs`, `TestSessionKeepsABuffer`, `TestANoEndsTheCommandAlone`. *In* cli/line_editor_test.go: `TestLineKeysOfBytes`, `TestLineIsEdited`, `TestLineEnds`, `TestLineHistory`, `TestLineCompletes`, `TestLineStandsBelowWhatIsPrinted`, `TestLineShowsTheRowsAroundTheCursor`, `TestLineOnAPlainTerminal`. *In* cli/cmd_bash_shell_test.go: `TestUrShellKeepsWhatALineDoes`, `TestUrShellCommandGoesOn`, `TestUrShellInterrupts`, `TestUrShellCommandReadsTheTerminal`, `TestUrShellHistory`, `TestUrShellCompletes`, `TestUrShellCommandAsksThePerson`, `TestUrShellHelp`, `TestUrShellEndsFromOutside`, `TestUrBashWithoutAScript`. *In* cli/cmd_bash_shell_unix_test.go: `TestUrShellOnARealTerminal`. Windows' console is by hand.
+
+<a id="shl-19"></a>
+
+##### SHL-19. Every command tells what it does, and plain `ur` is that alone
+
+*P1 · third pass, on M13a · package tests · from CO-257; §7.11*
+
+**It holds when** — each command of `ur` and each one below it has a text, with every option, fixed word and argument of its own usage lines, and no text names one that isn't there. Every example is taken by the parser that the command itself has. No line is wider than 80 columns. `-h`, `--help`, `-?`, `--?`, `ur help <command>` and `ur <command> help` print the same page on stdout with status 0, at every level, with no daemon, network or sign-in, and never where the word is a script's, a prompt's or another program's. A wrong use is one line of what is wrong, the usage of the nearest command and how to ask, on stderr with status 2, and names what a slip of the hand meant. An option that every command may have is read before the command too. `ur` alone prints the help of `ur -h` with a terminal and without one, reads nothing and asks no daemon, and says how to sign in only where nobody has. It never speaks MCP and never opens the console, and `ur --plain` is no command. An agent in a run reads the same texts, with the options that it has there. All of it as data, for the docs, has every command, sorted and the same from run to run, with those that others start marked. `ur doctor` names a harness whose entry starts plain `ur`, in each of their settings files, and what puts the right one there. What a text says of an option is what the option does
+
+*In* cli/help_test.go: `TestUrHelpIsAskedInEveryWay`, `TestUrHelpOfEveryCommand`, `TestUrRgHelpHasRipgrepsText`, `TestUrHelpLeavesOthersWords`, `TestUrWrongUseNamesTheNearest`, `TestUrAloneIsHelp`, `TestUrHelpDataHasEveryCommand`, `TestUrHelpForAnAgentInARun`. *In* cli/help_texts_test.go: `TestUrHelpTexts`, `TestUrHelpUsageIsTheProgramsOwn`. *In* cli/cmd_doctor_test.go: `TestDoctorNamesAHarnessThatStartsPlainUr`. *In* cli/command_words_test.go: `TestUrCommandFirst`, `TestUrHarnessCommandWrongUse`. *In* cli/cmd_option_words_test.go: `TestUrOptionWords`. *In* cli/harness_console_terminal_test.go: `TestUrHarnessConsolePreservesCommandRoutes`. *In* cli/harness_console_live_unix_test.go: `TestUrHarnessConsoleOnPty`. *In* mcp/harness_install_plain_test.go: `TestHarnessPlainUrServersAreNamed`. *In* urhelp and urhelp/urhelptest: the reading of a text, the page, the nearest name, and the check that finds what a text lacks. That the sentences are true is by reading.
 
 #### TUNE. Tuning in the app
 
@@ -24216,9 +23752,9 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-190; §56.9*
 
-**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent.
+**It holds when** — TEE only, a floor of AP, a provider list without the slug, a rule on exits, and a `limited_use` mark each refuse before anything is sent; the mark lets a key of a company the signed policy names through once the person said yes in that session (owner decision 1702).
 
-*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`.
+*In* `TestProviderKeyCallRefused`, `TestProviderKeyCallMarksAndGateway`, `TestProviderKeyExitChosen`, `TestLimitedUseKeyNeedsThePersonsYes`, `TestLimitedUseKeyStaysRefused`, `TestLimitedUseKeyThroughTheGateway`.
 
 <a id="own-13"></a>
 
@@ -24486,15 +24022,17 @@ model that caches by itself.
 
 #### WASM. Go apps: built and run on every app (this release)
 
-*From DESIGN-COMPUTE.md §58, which is being built (2026-12-25). None of these tests has run. Each entry says what has to hold, and names its functions once they exist.*
+*From DESIGN-COMPUTE.md §58. Each entry says what has to hold, and names the functions that show it.*
 
 <a id="wasm-1"></a>
 
 ##### WASM-1. The API on a phone
 
-*P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
+*P0 · this release, on M13a · stack (hosted); the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
 
 **It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** It assumes storage that answers while the phone is closed: hosted, or a store on a device that stays on. With a store on the phone alone, the second device still serves the note if it had kept it, and new saves wait (§58.7).
+
+*In* go_app_engine_test.go: `TestGoAppServesAndGoesOnElsewhere`; go_app_test.go: `TestGoAppGoesOnWhereThePersonKeepsIt`.
 
 <a id="wasm-2"></a>
 
@@ -24504,6 +24042,8 @@ model that caches by itself.
 
 **It holds when** — One source is built on each app, and each file runs on every app with the same output.
 
+*In* goappbuilder/folder_toolchain_test.go: `TestADesktopAppBuildsAndRunsGoApps`.
+
 <a id="wasm-3"></a>
 
 ##### WASM-3. One source, one file
@@ -24511,6 +24051,8 @@ model that caches by itself.
 *P0 · this release, on M13a · every app · from CO-193; §58.3*
 
 **It holds when** — The files built on each app, native compiler and wasm compiler alike, are byte-identical.
+
+*In* goapp/toolchain_test.go: `TestNativeAndWasmToolsBuildTheSameFile`, `TestUrBuildsTheSameFile`; goappbuilder/folder_toolchain_test.go: `TestCompilerInThisProcessBuildsTheNativeOnesFile`.
 
 <a id="wasm-4"></a>
 
@@ -24522,6 +24064,8 @@ model that caches by itself.
 
 *In* go_app_evs_test.go: `TestGoAppTakesEveryFormOfAPath`, `TestGoAppPathsStayInTheirFolder`, `TestGoAppCannotTellAHiddenRepositoryFromNone`, `TestGoAppsOwnFolderNamedEvsGoesFirst`, `TestGoAppOfAnAgentReadsByEvsPaths`, `TestGoAppPermissionGoesByTheRepositorysId`, `TestGoAppAsksForOneFileAsAFile`. *In* go_app_test.go: `TestGoAppLosesAFolderThatWasPutDownToAFile`. *In* cli/cmd_go_run_test.go: `TestUrGoRunAsksForAFileAsAFile`. *In* evs_repo_named_test.go: `TestAnEvsPathIsReadInEveryForm`. *In* go_app_engine_test.go, with a file that Go built: `TestGoAppReadsOneFileAndWritesAnother`.
 
+*In* go_app_test.go: `TestGoAppReachesOnlyWhatItWasGiven`.
+
 <a id="wasm-5"></a>
 
 ##### WASM-5. A changed file asks again
@@ -24529,6 +24073,8 @@ model that caches by itself.
 *P0 · this release, on M13a · every app · from CO-197; §58.6*
 
 **It holds when** — After a rebuild with one line changed, no earlier permission applies until the person agrees.
+
+*In* go_app_test.go: `TestGoAppRebuiltFileAsksAgain`.
 
 <a id="wasm-6"></a>
 
@@ -24538,6 +24084,8 @@ model that caches by itself.
 
 **It holds when** — A Go app can't approve, read a key or a secret, or change a member, device or policy, by any call the bridge accepts.
 
+*In* go_app_test.go: `TestGoAppConfirmsNothing`, `TestGoAppReachesNoRepoOfTheNetworks`; go_app_daemon_test.go: `TestGoAppReachesNoDaemonMethod`.
+
 <a id="wasm-7"></a>
 
 ##### WASM-7. Serving strangers
@@ -24546,6 +24094,8 @@ model that caches by itself.
 
 **It holds when** — While `api` is public, a request that makes the app send mail or spend waits for the person, and the visitor gets an error.
 
+*In* go_app_test.go: `TestGoAppThatServesStrangersWaitsForThePerson`.
+
 <a id="wasm-8"></a>
 
 ##### WASM-8. Apart from the keys
@@ -24553,6 +24103,10 @@ model that caches by itself.
 *P0 · this release, on M13a · ur.io and the phone apps · from CO-194; §58.4*
 
 **It holds when** — On ur.io and on phones, a hostile file finds no key origin storage, cookie, network connection or app file.
+
+*In* sdk's goapp/test/programs.test.mjs: `a hostile Go app finds nothing that isn't its own`, which `TestGoAppEnginePage` runs; ur.io's tests/sidecar/go-app-engines.browser.test.mjs: `the engine's frame has no origin, no storage, no cookie, no connection and no way to the page`; for phones the measuring app in sdk's goapp/measure, whose hostile page (probe.mjs) stands in the engine's place and counts the connections that reach the app.
+
+*Only a real phone proves* that WebKit's web content process on an iPhone refuses the same, since no test here runs that engine, and that a maker's web view on an Android phone does as the emulator's.
 
 <a id="wasm-9"></a>
 
@@ -24564,6 +24118,8 @@ model that caches by itself.
 
 *In* ur/file_test.go: `TestOpenHasEachMode`, `TestAnOpenFileIsOneReadAndOneWrite`, `TestAnOpenFileConflictsAtClose`, `TestAnOpenFileWorksWithTheLibrary`. *In* go_app_evs_test.go: `TestGoAppOpensAFileToWriteIt`, `TestGoAppIsToldTheRightPathForAnOldOne`. *In* goapp/toolchain_test.go, with a file that our own toolchain built: `TestGoAppsUseTheBridge`.
 
+*In* go_app_test.go: `TestGoAppRefusalsAreErrors`.
+
 <a id="wasm-10"></a>
 
 ##### WASM-10. Go's own code works
@@ -24571,6 +24127,8 @@ model that caches by itself.
 *P1 · this release, on M13a · every app · from CO-196; §58.5*
 
 **It holds when** — Goroutines, `time.Sleep`, deadlines, `http.Serve` and `http.Get` behave as in Go's own tests for them.
+
+*In* goapp/toolchain_test.go: `TestGoAppsWait`, `TestGoAppsUseTheBridge`, `TestGoAppsDialWithGosOwnNetwork`.
 
 <a id="wasm-11"></a>
 
@@ -24580,6 +24138,8 @@ model that caches by itself.
 
 **It holds when** — An endless loop is stopped by the person within a second, on each app, and the app stays usable.
 
+*In* goappengine/engine_test.go: `TestAContextEndsAFile`.
+
 <a id="wasm-12"></a>
 
 ##### WASM-12. Not in the VPN
@@ -24587,6 +24147,8 @@ model that caches by itself.
 *P0 · this release, on M13a · package tests · from CO-194; §58.4; DESIGN §18.10*
 
 **It holds when** — The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold.
+
+*In* sdk's sidecar_go_app_boundary_test.go: `TestNoPhoneOrPageBuildLinksAWasmRuntime`, `TestTheIosExtensionCompilesNothingOfGoApps`.
 
 <a id="wasm-13"></a>
 
@@ -24596,6 +24158,8 @@ model that caches by itself.
 
 **It holds when** — A module whose bytes don't match its checksum is refused, and nothing it holds runs.
 
+*In* goapp/module_test.go: `TestBuildRefusesAModuleThatLies`.
+
 <a id="wasm-14"></a>
 
 ##### WASM-14. An agent's Go app
@@ -24603,6 +24167,8 @@ model that caches by itself.
 *P0 · this release, on M13a · a desktop and the phone apps · from CO-198; §58.6, §42.7*
 
 **It holds when** — On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts.
+
+*In* `user_wasm14_test.go`, `TestE2eUserWasm14`; go_app_test.go: `TestGoAppOfAnAgentHasTheAgentsToolsAlone`; go_app_daemon_test.go: `TestGoAppDaemonAgentActsInItsOwnRun`.
 
 <a id="wasm-15"></a>
 
@@ -24612,6 +24178,8 @@ model that caches by itself.
 
 **It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error.
 
+*In* go_app_watch_test.go: `TestGoAppFollowsAFolder`, `TestGoAppHearsItsOwnWritesMarked`, `TestGoAppGoesOnFromTheVersionItHandled`, `TestGoAppIsToldToListAgain`, `TestGoAppWatchEndsWithItsPermission`; cli/daemon_go_apps_watch_test.go: `TestDaemonGoAppFollowsWhatAnotherDeviceWrites`.
+
 <a id="wasm-16"></a>
 
 ##### WASM-16. One device and sidecar each, and nothing left
@@ -24619,6 +24187,8 @@ model that caches by itself.
 *P0 · this release, on M13a · a desktop and the phone apps · from CO-200; §58.5*
 
 **It holds when** — 50 Go apps run at once on a desktop, each with its own address and sidecar. They end in five ways: `main` returns, the person stops them, an endless loop is ended, a permission is withdrawn, the engine crashes. Each time that process's device and sidecar are closed, its names stop answering, api no longer lists its client, and no goroutine, stream, key or file of it is left. The others don't notice. When the app itself is killed, api has removed all of them within 36 minutes.
+
+*In* cli/daemon_go_apps_fifty_test.go: `TestDaemonFiftyGoAppsLeaveNothing`; cli/daemon_go_apps_join_test.go: `TestDaemonGoAppLeavesApiWhileTheLogIsSlow`; socket_listen_races_test.go: `TestSocketListenCloseLeavesNoGoroutineOnItsGeneration`; go_app_delegation_test.go: `TestGoAppRunsLeasesEndWithIt`, `TestGoAppRunSignsItsPushesAlone` (its keys); the server's model/network_client_ephemeral_child_test.go: `TestGoAppsOfAKilledAppAreReapedWithinThirtySixMinutes`; a phone's lost engine in sdk's sidecar_go_app_engine_test.go: `TestGoAppEngineEnds`.
 
 <a id="wasm-17"></a>
 
@@ -24628,6 +24198,8 @@ model that caches by itself.
 
 **It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
+*In* cli/daemon_go_apps_checks_hooks_test.go: `TestDaemonGoAppReachesNothingBehindABridgeWithoutChecks`, `TestDaemonGoAppReachesNothingInItsDevicesStorageWithoutChecks`; cli/daemon_go_apps_join_test.go: `TestDaemonGoAppSignsForItselfInTheNetwork`, `TestDaemonGoAppSignsForItselfInItsDevicesStorage`.
+
 <a id="wasm-18"></a>
 
 ##### WASM-18. A pipe, and nothing else
@@ -24636,9 +24208,11 @@ model that caches by itself.
 
 **It holds when** — While Go apps run on each app, no port, socket or file joins them to the outside. A visitor who stops reading holds up that stream alone.
 
-#### PMT. Privacy tiers for models and providers (version 1)
+*In* go_app_test.go: `TestGoAppSlowVisitorHoldsUpHimselfAlone`; goappengine/outside_linux_test.go: `TestAFileIsJoinedToNothingOutside`.
 
-*From DESIGN-COMPUTE.md §59, which is being built (2026-12-25). None of these tests has run.*
+#### PMT. Privacy tiers for models and providers (this release)
+
+*From DESIGN-COMPUTE.md §59.*
 
 **What changes in older tests.** Some entries above were written when each provider asked for itself. Where TEEP-7, TEE-3, INST-7, PICK-6, PAR-9, PAR-15, FL-1, FL-9 and IREV-7 speak of a model's or a harness's own disclosure at its first use, the page of the tiers now asks once, before all of them. Where TEE-6 waits for an enclave provider's own, the create's approval names the pill and the holder. A plan's text at its connecting, and those of listeners, support, imports and a person's own keys, stand as written.
 
@@ -24646,45 +24220,55 @@ model that caches by itself.
 
 ##### PMT-1. One pill, from our own checks
 
-*P0 · version 1, on M12b and M14 · stack, every app, and package tests · from CO-204 to CO-206; §59.2, §59.3*
+*P0 · this release, on M12b and M14 · stack, every app, and package tests · from CO-204 to CO-206; §59.2, §59.3*
 
 **It holds when** — Every model, plan, attached model, enclave provider and search provider has one pill on every surface listed. A provider that claims a named holder or measured code without valid evidence never shows Enterprise privacy. A server that raises a tier outside the signed policy is refused.
+
+*In* model_tiers_test.go: `TestModelTiersOnePill`, `TestModelTiersEveryRowHasAPill`; computeservice/broker_tiers_test.go: `TestComputePriceListShowsThePolicysTiers`.
 
 <a id="pmt-2"></a>
 
 ##### PMT-2. Shown once, before anything leaves
 
-*P0 · version 1, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
+*P0 · this release, on M12b and M14 · stack, every app · from CO-204, CO-205, CO-207; §59.4*
 
 **It holds when** — On a new account no byte reaches any remote model or enclave provider before Continue. After it, first uses of Chutes, engy, a connected harness, web search and Cathedral, with mail and without, ask nothing about who reads it, on any device. A local model never shows the page.
+
+*In* model_tiers_test.go: `TestModelTiersPageOnceBeforeAnythingLeaves`, `TestModelTiersPlanTextStaysWithItsSignIn`.
 
 <a id="pmt-3"></a>
 
 ##### PMT-3. Off means off
 
-*P0 · version 1, on M12b and M14 · stack, every app · from CO-204; §59.5*
+*P0 · this release, on M12b and M14 · stack, every app · from CO-204; §59.5*
 
 **It holds when** — For each set of switches, no run, child, schedule, program, mentor, reviewer, alternate, enclave or web search uses a tier that is off. A change reaches the person's other devices, and stops a run before its next call.
+
+*In* model_tiers_test.go: `TestModelTiersOffMeansOff`, `TestModelTiersOffStopsARun`, `TestModelTiersOffStopsWebSearch`, `TestModelTiersOffStopsAnEnclave`.
 
 <a id="pmt-4"></a>
 
 ##### PMT-4. The admin's limit
 
-*P0 · version 1, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
+*P0 · this release, on M12b and M14 · stack · from CO-204; §59.5, §59.6*
 
 **It holds when** — A member can't turn on what the network turned off. A network billed in the EEA or the UK uses no unnamed holder without its Owner's word.
+
+*In* model_tiers_test.go: `TestModelTiersNetworkLimit`; computeservice/broker_tiers_test.go: `TestComputeTeeAdmissionFollowsTheNetworksTiers`.
 
 <a id="pmt-5"></a>
 
 ##### PMT-5. Old settings carry over
 
-*P1 · version 1, on M12b and M14 · stack and package tests · from CO-204; §59.5*
+*P1 · this release, on M12b and M14 · stack and package tests · from CO-204; §59.5*
 
 **It holds when** — `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches.
 
+*In* model_tiers_test.go: `TestModelTiersOldSettingsCarryOver`.
+
 #### Five features of 2026-12-24
 
-*From DESIGN-UI.md's section of that name. The features are being built, and none of these tests has run (2026-12-25).*
+*From DESIGN-UI.md's section of that name.*
 
 <a id="mail-rule-1"></a>
 
@@ -24694,6 +24278,8 @@ model that caches by itself.
 
 **It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent. On a device without a model nothing is sent either, and the page says why. The person's devices together leave at most 10 lists in 24 hours.
 
+*In* mail_list_rule_test.go: `TestMailListRuleLeavesAnUnopenedListOnce`, `TestMailListRuleOffSendsNothing`, `TestMailListRuleLeavesAnUnsignedListAlone`, `TestMailListRuleModelMayOnlyKeep`.
+
 <a id="br-enc-1"></a>
 
 ##### BR-ENC-1. An enclave in one tap
@@ -24701,6 +24287,8 @@ model that caches by itself.
 *P0 · with the feature, on M14 · stack, every app · from UI-153, UI-170; DESIGN-UI.md, BR1 and T3*
 
 **It holds when** — After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it.
+
+*In* enclave_again_test.go: `TestNewEnclaveMakesTheNextOnTheSameTerms`, `TestNewEnclaveNeedsTheFormOnceTheTermsChange`, `TestNewEnclaveIsAPersonsAct`, `TestNewEnclaveTappedTwiceMakesOne`.
 
 <a id="file-mail-1"></a>
 
@@ -24710,6 +24298,8 @@ model that caches by itself.
 
 **It holds when** — Words from an email find the file attached to it, linked in it or named in it, with the line that says who wrote them and when. The same words in spam find nothing, and a stranger's email ranks as FILE-MAIL-2 says. An agent whose run may not read mail gets no such result, and one that may is marked `private`. Nothing leaves the device.
 
+*In* file_find_mail_test.go: `TestFileFindByMail`, `TestFileFindByMailGivesARunNoSignInMail`.
+
 <a id="file-mail-2"></a>
 
 ##### FILE-MAIL-2. Deleted mail and strangers
@@ -24717,6 +24307,8 @@ model that caches by itself.
 *P1 · with the feature, on M13a · stack · from UI-169; DESIGN-COMPUTE.md §39.11*
 
 **It holds when** — Spam finds nothing. A file matched only by deleted mail is under the fold, closed, and gone once Trash is emptied. A stranger's email that quotes a file's name and the searched words never ranks above another match.
+
+*In* file_find_mail_test.go: `TestFileFindByDeletedMailAndStrangers`.
 
 <a id="login-done-1"></a>
 
@@ -24726,6 +24318,8 @@ model that caches by itself.
 
 **It holds when** — One tap and the device's confirmation unsubscribe from the site's own signed lists, even one that has mailed once, and from no other sender's, burn the address and put the login in Trash, in that order, each shown. A failed unsubscribe doesn't stop the burn. An address that another login uses is kept. Put back restores the login for 30 days. An agent can't do it.
 
+*In* mail_login_end_test.go: `TestLoginDoneUnsubscribesBurnsAndPutsTheLoginInTrash`, `TestLoginDoneAsksOnlyTheSitesOwnSignedLists`, `TestLoginDoneAFailedUnsubscribeDoesNotStopTheBurn`, `TestLoginDoneAnAddressThatAnotherLoginUsesIsKept`.
+
 <a id="bounce-1"></a>
 
 ##### BOUNCE-1. A deleted address bounces at once
@@ -24734,9 +24328,17 @@ model that caches by itself.
 
 **It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
+*In* sidecare2e/user_mail_burner_bounce_test.go: `TestE2eUserBounce1`, which asks our DNS as a sender's mail server
+does; server/model/mail_burned_model_test.go: `TestMailBurnedLabelAnswersTheNullMxForGood`,
+`TestMailBurnTakenBackIsNotMadeAgain`; mail_burner_test.go: `TestMailBurnerReceivesThenABurnedLabelGets550`,
+`TestMailBurnerABurnedLabelIsNeverDrawnAgain`; mail_burner_bounce_test.go:
+`TestMailBurnedLabelIsRefusedInDnsByEachDeletion`, `TestMailBurnedOfflineIsPublishedByALaterPass`. The part with a stock Postfix and unbound
+runs under `sidecare2e/bounce1-private.sh` alone, in a Linux image that has both programs; it hasn't run yet
+(2026-12-29).
+
 ## 11. The schedule, area by area
 
-*Generated 2026-12-27 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated 2026-12-29 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -24778,8 +24380,9 @@ which could pass here, that owner decision 1599 took out (10.1).
   it leaves out), or for a further test by its name. Where the reason says that another test holds the rest, that test
   is among the further ones. Every live leg stands here too, since no live runner exists (10.8, item 8).
 - **Running one**: `sidecare2e/container/worker.py nightly <log-dir> --leg stack --test TEAM-1 --variant hosted --seed
-  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 40 of the scheduled
-  tests, 43 with their variants, need an input that `container/make-inputs.py` makes first and `--inputs` hands over.
+  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 67 of the scheduled
+  tests, 81 with their variants, take an input that `container/make-inputs.py` makes first and `--inputs` hands over. 23
+  of them run without it too: it is an older git or ripgrep.
 
 ### 11.2 The counts
 
@@ -24788,46 +24391,47 @@ which could pass here, that owner decision 1599 took out (10.1).
 <!-- schedule: counts -->
 | Area | Cases | P0 | P1 | P2 | Variants planned | Variants scheduled | Further tests scheduled | Not scheduled | Live legs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
-| STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
-| HOME | 12 | 3 | 8 | 1 | 17 | 17 | 52 | 0 | 0 |
-| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
+| START | 7 | 4 | 3 | 0 | 13 | 13 | 29 | 0 | 1 |
+| STORE | 5 | 1 | 3 | 1 | 10 | 9 | 12 | 1 | 0 |
+| HOME | 13 | 4 | 8 | 1 | 18 | 18 | 55 | 0 | 1 |
+| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 26 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
-| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
-| NET | 7 | 3 | 4 | 0 | 11 | 11 | 12 | 0 | 0 |
+| WASM | 2 | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 1 |
+| MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 17 | 0 | 3 |
+| NET | 7 | 3 | 4 | 0 | 11 | 11 | 13 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
 | FIND | 4 | 2 | 2 | 0 | 7 | 7 | 11 | 0 | 0 |
-| MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 19 | 0 | 5 |
+| MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 20 | 0 | 5 |
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
-| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 31 | 0 | 5 |
+| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 35 | 0 | 5 |
 | ENC | 7 | 2 | 5 | 0 | 7 | 7 | 30 | 4 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
-| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 2 | 0 |
+| SITE | 8 | 2 | 4 | 2 | 10 | 8 | 5 | 2 | 0 |
 | LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
-| TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 4 | 3 |
+| TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 7 | 3 | 3 |
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 12 | 0 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 13 | 0 | 0 |
 | HUMAN | 10 | 4 | 6 | 0 | 10 | 10 | 16 | 0 | 0 |
-| INST | 27 | 10 | 16 | 1 | 30 | 30 | 3 | 1 | 0 |
+| INST | 27 | 10 | 16 | 1 | 30 | 30 | 4 | 0 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
 | MAILDNS | 23 | 11 | 12 | 0 | 34 | 34 | 5 | 1 | 3 |
 | PICK | 18 | 10 | 8 | 0 | 19 | 19 | 2 | 0 | 1 |
-| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
+| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 32 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
 | IMP | 23 | 12 | 11 | 0 | 23 | 23 | 13 | 0 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
-| BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
+| BW | 16 | 8 | 7 | 1 | 32 | 32 | 10 | 1 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
-| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 12 | 12 | 0 |
+| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 15 | 12 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 29 | 15 | 1 | 3 |
 | IREV | 12 | 7 | 4 | 1 | 12 | 12 | 8 | 0 | 0 |
@@ -24836,8 +24440,9 @@ which could pass here, that owner decision 1599 took out (10.1).
 | MERGE | 17 | 14 | 3 | 0 | 17 | 17 | 3 | 0 | 0 |
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
-| NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **614** | **289** | **304** | **21** | **704** | **697** | **615** | **35** | **51** |
+| NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
+| BOUNCE | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
+| **All** | **619** | **294** | **304** | **21** | **709** | **702** | **643** | **30** | **53** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24909,8 +24514,8 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [START-1](#start-1) | P0 | hosted, island | `EnrollmentResumesAfterEachCut` (hosted, island); `RefusesAnotherGenesis` (hosted) | — |
 | [START-2](#start-2) | P0 | hosted, store | `RefusesASwappedKey` (hosted, store); `RefusesForgedKeys`, `SelfAdmitOffNeedsAnAdmin` (hosted) | — |
 | [START-3](#start-3) | P1 | hosted, store | `HostedTaggedRunner`, `ReapsASilentRunner`, `RefusesAKeyWhoseMakerLostTheRole` (hosted); `PreApprovedKeyAdmitsItsDevice` (hosted, store) | live leg: a CI provider |
-| [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
-| [START-5](#start-5) | P0 | hosted, island | `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
+| [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `LostOrStolen`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
+| [START-5](#start-5) | P0 | hosted, island | `CodeAtTerminal`, `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
 | [START-6](#start-6) | P1 | hosted, store | `OtherHardware`, `Removed` (hosted, store); `QueuedEdit` (hosted) | — |
 | [START-7](#start-7) | P1 | hosted | `Revoked` (hosted) | — |
 <!-- /schedule -->
@@ -24923,7 +24528,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [STORE-1](#store-1) | P0 | hosted, store, island | `ConcurrentClones`, `Native`, `OtherHead` (hosted) | — |
 | [STORE-2](#store-2) | P1 | hosted, store | `Folder` (hosted) | — |
 | [STORE-3](#store-3) | P2 | hosted | `Drops`, `LfsPruneRefuses`, `Page` (hosted); `LargeFileAtHome` (island); `LfsPrune` (hosted, store) | — |
-| [STORE-4](#store-4) | P1 | hosted | `Erasure` (store); `Laptops` (hosted) | store: TestE2eUserStore4Erasure is the whole case there |
+| [STORE-4](#store-4) | P1 | hosted | `Erasure` (store); `Laptops`, `OlderNames` (hosted) | store: TestE2eUserStore4Erasure is the whole case there |
 | [STORE-5](#store-5) | P1 | hosted, store | — | — |
 <!-- /schedule -->
 
@@ -24934,15 +24539,16 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [HOME-1](#home-1) | P0 | island | `BrowserIsland`, `EachDeviceItsOwnIsland`, `OfflineDisk`, `ReceivesMail` (island) | — |
 | [HOME-2](#home-2) | P1 | island | `BrowserIsNotOffered`, `NothingAdmitted`, `PairedAgent`, `PairedService`, `ReadsLaptopMail` (island); `DaemonBinding` (hosted) | — |
-| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `OlderHead`, `PhoneVpnMovesOver`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
-| [HOME-4](#home-4) | P0 | store, hosted | `MailMerges`, `RemovalGivenUp`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
+| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `LaptopReadsOn`, `OlderHead`, `PhoneVpnMovesOver`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
+| [HOME-4](#home-4) | P0 | store, hosted | `BranchesMove`, `MailMerges`, `RemovalGivenUp`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
 | [HOME-5](#home-5) | P1 | store, island | `HostedMailQuotaCustody` (hosted); `MailWaitsWhileFull` (island, store) | — |
 | [HOME-6](#home-6) | P1 | store, island | `ExportComesBack` (island); `ExportIntoTheStore`, `OlderThanTheLaptopRead`, `Restore`, `SignedHistoryRestore`, `ThroughTheHolder` (store) | — |
-| [HOME-7](#home-7) | P1 | store-to-hosted | `HeldStoreMovesUp`, `IslandsFollowTheNasUp`, `Move`, `MovesDownAndUpAgain`, `ReserveFails`, `TeamMovesUp` (store-to-hosted) | — |
+| [HOME-7](#home-7) | P1 | store-to-hosted | `HeldStoreMovesUp`, `IslandsFollowTheNasUp`, `Move`, `MovesDownAndUpAgain`, `Offer`, `ReserveFails`, `TeamMovesUp` (store-to-hosted) | — |
 | [HOME-8](#home-8) | P1 | hosted-to-store | `Mail`, `MoveDown`, `MovesHomePastAnErasure`, `OnCredits`, `ProMovesHome`, `Suspended`, `TeamOnCredits` (hosted-to-store) | — |
 | [HOME-9](#home-9) | P1 | island, store | `IndexerAway` (store); `PhoneReceives`, `ReceiverMoves`, `TwoReceivers`, `Wake` (island) | — |
 | [HOME-10](#home-10) | P1 | store, island | — | — |
 | [HOME-11](#home-11) | P2 | island | — | — |
+| [HOME-12](#home-12) | P0 | default | — | live leg: the app on each system |
 | [HOME-13](#home-13) | P1 | store | `LostHolder` (store) | — |
 <!-- /schedule -->
 
@@ -24954,7 +24560,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [TEAM-1](#team-1) | P0 | hosted | `DeskFinishesTheRecord`, `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `SignsInToTheOtherTeam`, `SwitchesBack`, `TwoDevicesFileAtOnce` (hosted) | — |
 | [TEAM-2](#team-2) | P1 | hosted | `MovesDeeAndCutsOffEd` (hosted) | live leg: Okta or Entra test tenants |
 | [TEAM-3](#team-3) | P1 | hosted | `EnclaveJoinsUnderBen`, `EveryWayInWaitsForBen`, `OwnRole` (hosted) | — |
-| [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor` (hosted) | — |
+| [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor`, `RulesTaken` (hosted) | — |
 | [TEAM-5](#team-5) | P0 | hosted | `AppAndTerminal`, `LyingKeyServer` (hosted) | — |
 | [TEAM-6](#team-6) | P1 | hosted | `AgentAsks`, `Terminals` (hosted) | — |
 | [TEAM-7](#team-7) | P1 | hosted | `HostedStrongCaaConfiguration` (hosted) | live leg: a test domain |
@@ -24985,7 +24591,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [MAIL-3](#mail-3) | P1 | hosted, store | `Rotation` (hosted) | — |
 | [MAIL-4](#mail-4) | P0 | hosted | `Agent`, `Complaint`, `DailyQuota`, `SendAcrossEdgeRestart` (hosted) | live leg: Gmail, Outlook, Yahoo test accounts |
 | [MAIL-5](#mail-5) | P1 | hosted, store | — | — |
-| [MAIL-6](#mail-6) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (B20, DESIGN.md 15.9) |
+| [MAIL-6](#mail-6) | P1 | hosted, store | `Model` (default, hosted, store); `ModelSwitch`, `SealedModel` (default) | — |
 | [MAIL-7](#mail-7) | P1 | hosted, store | `Lan`, `LargeMailbox`, `WrongPasswords` (hosted, store) | — |
 | [MAIL-8](#mail-8) | P2 | hosted | — | live leg: a test domain |
 <!-- /schedule -->
@@ -24997,7 +24603,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [NET-1](#net-1) | P0 | hosted, store, island | `Desktop`, `PhoneJoinsAnotherStore` (store); `Names`, `Tun` (hosted); `PairedAgain`, `Phone` (hosted, store) | — |
 | [NET-2](#net-2) | P0 | hosted | `Offices` (hosted) | — |
-| [NET-3](#net-3) | P1 | hosted, store | `Database` (hosted) | — |
+| [NET-3](#net-3) | P1 | hosted, store | `Access`, `Database` (hosted) | — |
 | [NET-4](#net-4) | P1 | hosted | `Traffic` (hosted) | — |
 | [NET-5](#net-5) | P1 | fixture | — | — |
 | [NET-6](#net-6) | P0 | hosted, island | — | — |
@@ -25034,7 +24640,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 <!-- schedule: MODEL -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [MODEL-1](#model-1) | P0 | fake-engine | `ExistingVaultOffline`, `Interruptions`, `PastBudgets`, `SecondPhone` (fake-engine) | — |
+| [MODEL-1](#model-1) | P0 | fake-engine | `ExistingVaultOffline`, `Interruptions`, `NewChatOffline`, `PastBudgets`, `SecondPhone` (fake-engine) | — |
 | [MODEL-2](#model-2) | P2 | fake-engine | — | live leg: a Linux machine with a GPU |
 | [MODEL-3](#model-3) | P0 | default | `Browser`, `Overruns`, `Phone` (default) | live leg: engy, SayGM |
 | [MODEL-4](#model-4) | P1 | default | `MemberCacheSalt`, `PastTheHold` (default) | live leg: Chutes, after its gate |
@@ -25079,8 +24685,8 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [BOT-1](#bot-1) | P0 | hosted, store, island | `HostedFiles` (hosted) | — |
 | [BOT-2](#bot-2) | P1 | default | `ChildLoop`, `HostedFanout`, `HostedHiring` (default) | — |
 | [BOT-3](#bot-3) | P0 | hosted, store | `Asked`, `Conversation`, `Team` (hosted) | — |
-| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
-| [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `Terminal` (node) | — |
+| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `NotChecked`, `OtherWriter`, `Shared`, `ShownAgain`, `Storage`, `Terminal` (hosted) | — |
+| [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OneSession`, `OtherMember`, `Page`, `TeamSession`, `Terminal` (node) | — |
 | [BOT-6](#bot-6) | P0 | recorded-harnesses | `EveryHarness`, `HostedRecorded` (recorded-harnesses) | live leg: each vendor's release |
 | [BOT-7](#bot-7) | P1 | scripted-model, lean-test-policy | `Backstops`, `HostedRecordAndTaint`, `OnPlan` (scripted-model) | live leg: one model the harness bench measured lean |
 | [BOT-8](#bot-8) | P1 | fake-engine, scripted-model | — | live leg: one model's harness bench result |
@@ -25154,10 +24760,11 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SITE-1](#site-1) | P0 | node | — | — |
 | [SITE-2](#site-2) | P1 | none | `Download` (node) | every variant: a model in the browser comes after version 1 (CO-145; DESIGN-COMPUTE.md 6.5) |
 | [SITE-3](#site-3) | P1 | node | `Community`, `Desktop` (node) | — |
-| [SITE-4](#site-4) | P1 | fixture | — | `Fill`: URnetwork's extension has no fill, and ur native-host relays no vault method to it (DESIGN.md 18.8, D-SDK-30) |
-| [SITE-5](#site-5) | P1 | node | — | — |
+| [SITE-4](#site-4) | P1 | fixture | `Fill` (fixture) | — |
+| [SITE-5](#site-5) | P1 | node | — | `OtherBrowser`: ur.io has no way yet to a browser that waits (DESIGN-UI.md TM3, owner decision 1476) |
 | [SITE-6](#site-6) | P2 | node | `Community` (node) | — |
 | [SITE-7](#site-7) | P2 | node, headless | — | — |
+| [SITE-11](#site-11) | P0 | headless | — | — |
 <!-- /schedule -->
 
 #### 11.3.20 LIFE: The long run: abuse, law, limits and disasters
@@ -25284,7 +24891,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SCRUB-7](#scrub-7) | P0 | default | — | — |
 | [SCRUB-8](#scrub-8) | P1 | default | — | — |
 | [SCRUB-9](#scrub-9) | P0 | default | — | — |
-| [SCRUB-10](#scrub-10) | P1 | default | `Phone` (default) | — |
+| [SCRUB-10](#scrub-10) | P1 | default | `BotAtUrIo`, `Phone` (default) | — |
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
 | [SCRUB-12](#scrub-12) | P1 | default | `Laptop`, `Tmux` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
@@ -25342,7 +24949,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [INST-23](#inst-23) | P1 | default | `Gateway` (default) | — |
 | [INST-24](#inst-24) | P1 | default | — | — |
 | [INST-25](#inst-25) | P1 | default | — | — |
-| [INST-26](#inst-26) | P0 | store, island | — | `Repair`: only a prefix write rule makes a mirror ignore a path, and those rules come after launch (owner decision 586, QD-1032) |
+| [INST-26](#inst-26) | P0 | store, island | `Repair` (default) | — |
 | [INST-27](#inst-27) | P1 | default | — | — |
 <!-- /schedule -->
 
@@ -25390,7 +24997,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [TEEP-1](#teep-1) | P0 | default | — | `PartnerGate`: no build has Partner P (QD-1836); live leg: Partner P, after its gate |
 | [TEEP-2](#teep-2) | P0 | default | — | — |
 | [TEEP-3](#teep-3) | P1 | default | — | — |
-| [TEEP-4](#teep-4) | P0 | default | — | `Stream`: no build streams a sealed answer (QD-1832); live leg: Partner P's staging endpoint, after its answers |
+| [TEEP-4](#teep-4) | P0 | default | `Stream` (default) | live leg: Partner P's staging endpoint, after its answers |
 | [TEEP-5](#teep-5) | P1 | default | — | `Canary`: the providers' hourly canary is deferred (D-BAL-11) |
 | [TEEP-6](#teep-6) | P1 | default | — | `OwnProvider`: no TEE provider but Chutes can be bought from (QD-1836, K-108) |
 | [TEEP-7](#teep-7) | P1 | default | — | — |
@@ -25462,7 +25069,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [TMPL-1](#tmpl-1) | P0 | hosted | `Gallery`, `Preview` (hosted) | — |
 | [TMPL-2](#tmpl-2) | P0 | default | `Install` (default) | — |
-| [TMPL-3](#tmpl-3) | P0 | default | — | — |
+| [TMPL-3](#tmpl-3) | P0 | default | `Broken` (default) | — |
 | [TMPL-4](#tmpl-4) | P0 | default | `Refusals` (default) | — |
 | [TMPL-5](#tmpl-5) | P0 | default | `Agent`, `Limit` (default) | — |
 | [TMPL-6](#tmpl-6) | P0 | default | `Notes` (default) | — |
@@ -25593,7 +25200,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [BW-8](#bw-8) | P0 | hosted, store | `BadServers` (hosted, store) | — |
 | [BW-9](#bw-9) | P1 | hosted, store | — | — |
 | [BW-10](#bw-10) | P0 | hosted, store | — | — |
-| [BW-11](#bw-11) | P1 | hosted, store | — | `Model`: no model can be chosen for spam yet (DESIGN.md 15.9, Q-UI-42) |
+| [BW-11](#bw-11) | P1 | hosted, store | `DeskModel`, `Model` (hosted, store) | — |
 | [BW-12](#bw-12) | P2 | hosted, store | — | — |
 | [BW-13](#bw-13) | P0 | hosted, store | `Members` (hosted) | — |
 | [BW-14](#bw-14) | P1 | hosted, store | — | — |
@@ -25623,15 +25230,15 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 <!-- schedule: TEE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [TEE-1](#tee-1) | P0 | default | — | — |
+| [TEE-1](#tee-1) | P0 | default | `Stream` (default) | — |
 | [TEE-2](#tee-2) | P0 | default | `ColdBroker`, `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave` (default) | — |
+| [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave`, `Stream` (default) | — |
 | [TEE-4](#tee-4) | P0 | default | — | `CustodyEvidence`: no device accepts custody evidence for a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
-| [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: nothing starts a run at another verified seller (DESIGN-COMPUTE.md 19, infer-m15-02) |
+| [TEE-5](#tee-5) | P0 | default | `Stream` (default) | `AnyVerifiedSeller`: no reader of a second seller's prices is approved, so no run starts at one (QD-2130; DESIGN-COMPUTE.md 19, infer-m15-02) |
 | [TEE-6](#tee-6) | P0 | default | `CloudRegions`, `CustodianRow`, `OwnCloudRow` (default) | `AnonymousCreate`: nothing creates an enclave at Hippius: the broker takes Cathedral's provider alone (CO-143, CO-145); `EvidenceElsewhere`: no enclave is created at an attested provider (CO-143, CO-145); `MemberGrant`: no indexer runs on an anonymous holder's machine (CO-143, CO-145); `Weights`: no build has a GPU enclave or takes a weights file (CO-143, CO-145) |
-| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: nothing starts a run at another verified seller or reads a seller's own price (QD-2130, QD-1836) |
-| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no build reads a seller's own price (QD-2130) |
-| [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and a reader of its prices (QD-2179, QD-2181) |
+| [TEE-7](#tee-7) | P0 | default | — | `CheapestSeller`: no reader of a second seller's prices is approved, and the broker sells Chutes' machines alone (QD-2130, QD-1836) |
+| [TEE-8](#tee-8) | P0 | default | — | `SellerPrice`: no reader of a seller's own price is approved (QD-2130) |
+| [TEE-9](#tee-9) | P1 | default | — | `CheapestBy`: nothing can offer Cheapest by without a second seller and an approved reader of its prices (QD-2179, QD-2181) |
 | [TEE-10](#tee-10) | P0 | default | `MilanCustodian`, `OwnCloudEnclave` (default) | `InferenceSmt`: a device reads a TEE seller's evidence of type tdx alone, so no seller's SEV-SNP machine can be called |
 | [TEE-11](#tee-11) | P0 | default | `GpuBehindTwoHosts`, `VbiosFloor` (default) | `Ppcie`: a machine with eight GPUs passes in no build, since nothing measures their mode (QD-2142). TestE2eUserTee11 holds the refusal and what the picker says |
 | [TEE-12](#tee-12) | P1 | default | `Custodian` (default) | — |
@@ -25846,7 +25453,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 <!-- schedule: NOTICE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [NOTICE-1](#notice-1) | P1 | default | — | `AttachedSessions`: CO-145 and QD-1697 defer what every app build and BOT-6 have, and one of the two has to change |
+| [NOTICE-1](#notice-1) | P1 | default | `AttachedSessions`, `AttachedSessionsPage` (default) | — |
 | [NOTICE-2](#notice-2) | P0 | default | — | — |
 | [NOTICE-3](#notice-3) | P0 | default | — | — |
 | [NOTICE-4](#notice-4) | P0 | default | — | — |
@@ -25862,18 +25469,31 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [NOTICE-14](#notice-14) | P1 | default | — | — |
 <!-- /schedule -->
 
-## Appendix A: the compute end-to-end tasks handed to you
+#### 11.4.13 BOUNCE: an address that is gone (the owner's design of 2026-12-24)
 
-These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as of 2026-11-27:
+<!-- schedule: BOUNCE -->
+| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
+| --- | --- | --- | --- | --- |
+| [BOUNCE-1](#bounce-1) | P0 | hosted | — | — |
+<!-- /schedule -->
 
-- **Paths** start at the workspace root, the directory holding every repo's checkout.
-- **"Needs"** names tasks of the compute plan. Section 4.2 says which areas have landed, and the owner or the build
-  can say whether a given task has.
-- **"Proposed"** names are the plan's suggestions, not code that exists.
-- **CTEST-M15-01**'s fakes stay with the build. Its end-to-end half is yours.
-- **CTEST-M13-04 (`FakeOauthIssuer`)** stays with the build. Only CTEST-M13-05 is yours.
-- **CTEST-M13-07**'s browser suite is run from Go *(2026-12-03)*. Its browser cases are [SITE-2](#site-2)'s `headless`
-  variant in `server/sidecare2e`, in place of mmm's Playwright file (section 10.9's decision 3).
+#### 11.4.14 WASM: Go apps, built and run on every app (DESIGN-COMPUTE.md §58)
+
+WASM-1 and WASM-14 run on the stack. What holds the others stands with each of them in 10.10.
+
+<!-- schedule: WASM -->
+| Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
+| --- | --- | --- | --- | --- |
+| [WASM-1](#wasm-1) | P0 | hosted | — | live leg: the phone apps |
+| [WASM-14](#wasm-14) | P0 | default | — | — |
+<!-- /schedule -->
+
+## Appendix A: the compute end-to-end tasks
+
+These are the compute plan's eight tasks for the end-to-end suite, as they were written in November 2026. The suite has
+each of them, and every test they name, so they stay as the account of what each world has to do. "Proposed" names were
+the plan's suggestions, "Needs" names its other tasks, and paths start at the directory that holds every repo.
+CTEST-M13-07's browser cases run from Go, as [SITE-2](#site-2)'s `headless` variant in `server/sidecare2e` (10.9, decision 3).
 
 ### CTEST-M12-05: The compute world on the local test stack, and the ledger end to end
 - Milestone: M12
@@ -25929,7 +25549,7 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Repos: sidecar, mmm
 - Size: M
 - Spec: C§18
-- Needs: HARN-M13-04; CTXH-M13-02; INFER-M13-02; SAFE-M13-16; FETCH-M13-05; MAILCAL-M13-13; external: DESIGN.md's fold of CO-47 to CO-49 (COMPUTE-AMENDMENTS.md's CA-98 to CA-105: §18.8's admission and key origin, §18.4's browser column, C4, C17 and §18.10's page Worker build), which compute-lanes.json's after lists name as `designmd-fold-co47-to-co49`; question compute-plan-web-engine-files
+- Needs: HARN-M13-04; CTXH-M13-02; INFER-M13-02; SAFE-M13-16; FETCH-M13-05; MAILCAL-M13-13; external: DESIGN.md's fold of CO-47 to CO-49 (COMPUTE-AMENDMENTS.md's CA-98 to CA-105: §18.8's admission and key origin, §18.4's browser column, C4, C17 and §18.10's page Worker build); question compute-plan-web-engine-files
 - Provides: `computetest.PageWorld` (proposed: the page leg's end-to-end world); mmm's ur.io browser suite (proposed)
 - Files: sidecar/sidecartest/computetest/page_world.go, sidecar/sidecartest/computetest/page_world_test.go, mmm/sidecar.ur.io/test/playwright/urio.spec.mjs
 - Build: §18's ur.io row (CO-47, CO-48, CO-49). Without a browser, on the page leg under Node with fakes (`computetest.PageWorld`: a fake carrier for C4, computetest.Broker, a fake api model route and a fake engine module): Gemma 4 E2B downloads from the api with progress and resumes at the first missing chunk after a dropped connection and after a reload, an altered chunk fails its check and is fetched again, nothing opened before every chunk verifies; a run in ur.io's Harness writes a file, searches and fetches over C4 and asks for an approval the person grants on the page, the run in EVS and continued on a desktop; the classifier gating until its bench passes. In a browser, mmm's Playwright suite in Chromium where this machine has it: the engine Worker's CSP with no `securitypolicyviolation`, the probe's reason without WebGPU, the `ur-models` bucket evicted leaving the page Worker's state, two tabs sharing one engine Worker and a second network's waiting. On Chrome and Edge with WebGPU, Safari 26 and 27, Firefox, iOS and Android browsers and Lockdown Mode, with the engines' files installed: by hand, External (compute-plan-web-engine-files). Traps: every case is deterministic, barriers and fake clocks, never a sleep.
@@ -25957,61 +25577,31 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Build: §18's attestation, E2E-client and cache-salt rows on the TEE path (M15, at G-PROV-chutes). FakeInferenceProvider's TEE half (`ServeTee`): evidence for a chute by nonce over the device's own TLS through the broker's tunnel (FakeTeeEvidence with SPDM GPU evidence), `/e2e/instances/{chute_id}` answering instance keys and one-use nonces under a test API key, `/e2e/invoke` opening the envelope by Chutes' documented construction (ML-KEM-768, HKDF-SHA256, ChaCha20-Poly1305, a fresh ephemeral key per request), written apart from INFER's client so a mistake shared by both cannot pass, streaming sealed chunks and `ur_usage`, a 429 at capacity, a prepare whose keys cover fewer than half the listed instances. FakeTeeEvidence's `GpuEvidence`: NRAS-style tokens signed by a test key chaining to a test root, DevTools mode, missing evidence, OCSP revoked. End to end in the compute world: a TEE model answering through the Harness and Codex with a verified AttestationResult in the record; a failed attestation refusing with nothing sent elsewhere; two devices of one member and their enclave sending one cache salt, a tagged device its own. Traps: the Chutes path waits for SN64's gamma and Chutes' agreement (question compute-plan-adapters-before-commitment); the live E2E path per release is External.
 - Tests: TestFakeChutesEnvelopeRoundTrip (sealed by INFER's client, opened here, and the reverse); TestFakeNrasTokenVerifiesUnderTheTestRoot; TestComputeTeeCallEndToEnd; TestComputeTeeAttestationFailureRefuses; TestComputeCacheSaltPerMember.
 
-## Appendix B: tip-check's findings on 2026-11-27
-
-Each red is the build's evidence for today. Several are worth an e2e look under load.
-
-| Test | What failed | Cause | Fix | State |
-|---|---|---|---|---|
-| sdk `TestForwardClientLapsesUnrefreshed` | A forward client's lapse decision raced | A real race in sdk's forwarding | `forward-lapse-decision-race` | Landed |
-| sdk `TestDeviceLocalSyntheticDeviceRemoteMemorySoak` | One unexplained compact-route rejection | A completed TCP flow's late packet; connect now counts the refused generation (`FlowGenerationDropCount`) | `sdk-soak-unexplained-rejection` | Landed; the counter is not yet carried across a replaced multi client, nor exposed in `PacketStats` |
-| sidecartest enginenet | A scope-before-gate failure | A race in the test, not in the token exchange | `enginenet-scope-gate-race` | Landed |
-| cli `TestDarwinDiscoveryProxyLeavesATakenNameOut` | "no apply within 10 s" | A real-time bound against this Mac's mDNSResponder under load | `darwin-discovery-test-bound` | Landed |
-| sidecartest/fault `TestFs56` | FS-56's twin, seed 8: "the first echo was never answered" | By design under load: the host NAT drops a new window's first reply, and darwin drops replies at its datagram ICMP socket | `fs56-twin-first-echo`, which resends each echo every second while a wait needs it; server's T3 copy is `server-bridge-echo-resend` | Landed |
-| cli `TestDaemonClockCapChecksTheCoreEachInterval` | "the cap checked no core clock", 1 run in 6 | The clock sweep (QD-1425) moved the shared-block judgment onto the daemon's clock, so the test's `AwaitTimers(1)` could count the wrong timer | `sweep-later-followups` | Landed |
-| check `TestComputeStaysOffTheSidecarHttpLeg`, `TestLegs` | The js/wasm page leg compiled compute custody files | Two tracks, each green alone: one landed the files, the other the rule | Inside `secret-matcher-reader-keys` (sidecar `648ccf71`) | Landed; three tracks landed past it meanwhile (QD-1446 to QD-1448, QD-1450) |
-| sdk `TestSidecarLocalKeepsTheAppsSupportLog` | 0 app.started and 0 app.stopped | The app's support log is deferred until the instance opens, and the test closed first | `sdk-support-log-test-wait`; QD-1451's refusal in `SupportLog.Start` is `support-log-start-after-close` | The test landed; the refusal is running |
-| sidecartest/fault `TestFwdAppWithinTargets` | FS-38, seed 0: the host never adopted config version 8 (state 7, a compile wanted, no waiter, no alarm) | Possibly a lost wake after the clock sweeps | `fwd-compile-wanted-stall` | Running; passed 340 runs alone, failed 1 of 112 rounds |
-| sdk `TestLicenseYmlUpToDate` | license.yml lacked `ebitengine/purego` | The safety classifier's ONNX Runtime binding (SAFE-M13-03) | `sdk-license-purego`; QD-1455's check of replaced siblings' license texts is `sdk-license-check-replaced-texts` | Landed; the check is queued |
-
-Two more things from today:
-
-- **An image dependency bump.** `x-image-vuln-bump` raises `golang.org/x/image` past GO-2026-6222 in every module
-  (QD-1454). Until it lands, the gateway refuses an oversized WebP with 400.
-- **The secret matcher's keys.** It now holds the device's ReaderKey seeds and the fixed-count keychain keys (QD-1444,
-  QD-1449). Per-repo RK_g waits for a bounded matcher, and until then one in a tool result passes unchecked.
-
-## Appendix C: failures that come from the host, not the code
-
-REVIEW-HANDOFF.md's section 6 lists them. In short:
-
-- **Durable blob tests.** Twenty server tests need a Linux ext4 host. On a Mac's APFS they fail on the descriptor
-  identity; on an external volume mounted noowners they fail earlier.
-- **Private resources.** `TestIpInfo` and its neighbours need settings.yml's `ip_overrides` and a tls.yml that a
-  portable root lacks.
-- **`-trimpath`.** Three env tests fail under `-trimpath`, which the build's wrapper sets. So do server/api's
-  `TestSpecConformance` family, which cannot then find connect's `bringyour.yml`.
-- **oauth.** Its 12 DB tests need an `auth.yml` the private stack's vault lacks.
-- **Gate matrices.** Every gate's §19 matrix fails rows R-OPS-7 and D-OPS-6 while `build/server` is a stale copy.
-- **T3's purge.** T3's stack records no `settle_passed_build`, so the evs block's purge deletes nothing there. Its
-  deletes are proven only on T2.
-- **Python.** connect's and xops's Python tests need PyYAML and Jinja2.
-- **warpctl.** 14 of its run-worker and retirement tests fail on macOS (no `/proc/self/fd`, no docker).
-- **connect's performance matrix.** `TestWindowPathServicePerformanceMatrix` fails on connect's own `main` too, in a
-  few rate, rtt and compression cells.
-- **Load.** `TestPrivacySearchQueryCanaries` is load-sensitive. So are the real-time-bounded tests Appendix B names.
-
-Added on 2026-11-30, when the owner's programs (DESIGN-COMPUTE.md CO-50, CO-51, §29) joined the compute plan, word for
-word from `.stack/plan/CTEST.md`:
-
 ### CTEST-M13-08: §18's Programs row end to end: the hostile archives, a verbatim export Pi opens, an import untrusted until Trust, scheduled runs pausing, and a share served from either of two desktops
 - Milestone: M13
 - Part: a
 - Repos: server, sidecar
 - Size: L
 - Spec: C§18, C§29.7, C§29.8, C§29.9, C§29.10, C§29.11
-- Needs: PROG-M13-07; PROG-M13-08; PROG-M13-10; PROG-M13-13; PROG-M13-16; PROG-M13-17; CTEST-M12-05; external: sign-in at the TLS edge (DESIGN.md owner decisions 811 to 813): tls-signin-front's route modes, `TlsFrontTarget.Routes` and the signed-in visitor on a component handler's request context, and tls-signin-issuer's outside accounts and `EdgeLoginSource.EdgeEndpoint` (.stack/plan/TLS-SIGNIN.md, section 8's seams for the share page), which compute-lanes.json's after lists name
+- Needs: PROG-M13-07; PROG-M13-08; PROG-M13-10; PROG-M13-13; PROG-M13-16; PROG-M13-17; CTEST-M12-05; external: sign-in at the TLS edge (DESIGN.md owner decisions 811 to 813): tls-signin-front's route modes, `TlsFrontTarget.Routes` and the signed-in visitor on a component handler's request context, and tls-signin-issuer's outside accounts and `EdgeLoginSource.EdgeEndpoint`
 - Provides: `computetest.ProgramWorld` (proposed); server/sidecare2e's program suites (proposed)
 - Files: server/sidecare2e/program_share_test.go, server/sidecare2e/program_schedule_test.go, server/sidecare2e/program_import_test.go, sidecar/sidecartest/computetest/program_world.go
-- Build: §18's Programs row (CO-50, CO-51), on the local test stack: the `.agentx` reader against the corpus of absolute paths, `..`, links, devices, duplicate and non-NFC names, hash mismatches and a decompression bomb, each refused before a byte is written; a verbatim export of a recorded run that Pi opens; an import untrusted until Trust, its first send asking; a scheduled run's action outside its approval, and an in-scope send after a fetched page, each pausing with a notice and stopping at the pause limit; a changed manifest pausing the next run; a share's description to an anonymous browser, its graph and file only after sign-in with an outside account, 404 after revocation, served from either of two desktops. The integration developer's (owner 2026-11-27; sidecar/INTEGRATION.md), so compute-lanes.json marks its track handed off.
+- Build: §18's Programs row (CO-50, CO-51), on the local test stack: the `.agentx` reader against the corpus of absolute paths, `..`, links, devices, duplicate and non-NFC names, hash mismatches and a decompression bomb, each refused before a byte is written; a verbatim export of a recorded run that Pi opens; an import untrusted until Trust, its first send asking; a scheduled run's action outside its approval, and an in-scope send after a fetched page, each pausing with a notice and stopping at the pause limit; a changed manifest pausing the next run; a share's description to an anonymous browser, its graph and file only after sign-in with an outside account, 404 after revocation, served from either of two desktops.
 - Tests: The row's cases as listed, each a top-level test on the private stack.
+
+## Appendix C: failures that come from the host, not the code
+
+- **Durable blob tests.** Some server tests need a Linux ext4 disk. On a Mac's APFS they fail on the descriptor
+  identity, and on a volume mounted `noowners` they fail earlier.
+- **Private resources.** `TestIpInfo` and its neighbours need settings.yml's `ip_overrides` and a tls.yml that a
+  portable root lacks. oauth's database tests need an `auth.yml` that a private vault lacks.
+- **`-trimpath`.** Some env tests fail under it, and so does server/api's `TestSpecConformance` family, which then can't
+  find connect's `bringyour.yml`.
+- **T3's purge.** T3's stack records no `settle_passed_build`, so the evs block's purge deletes nothing there. Its
+  deletes are proven only on T2.
+- **Loopback addresses.** Tests that bind 127.64.x.x need those addresses on the loopback interface, which a Mac doesn't
+  have by itself.
+- **Python.** connect's and xops's Python tests need PyYAML and Jinja2.
+- **warpctl.** Its run-worker and retirement tests need `/proc/self/fd` and Docker, which a Mac lacks.
+- **Load.** `TestPrivacySearchQueryCanaries` and connect's `TestWindowPathServicePerformanceMatrix` can fail on a loaded
+  machine.

@@ -24,14 +24,14 @@ type FileOpenArgs struct {
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
 	// The words are still being typed: the first cards by name alone, with no file, session or mail opened.
-	Typing bool   `json:"typing,omitempty"`
-	Run    string `json:"run,omitempty"`
-	Node   string `json:"node,omitempty"`
-	Link   int    `json:"link,omitempty"`
+	Typing bool `json:"typing,omitempty"`
+	// Search more: the names that this device put away are read too (FileFindArgs.More). The person's act, for one search.
+	More bool   `json:"more,omitempty"`
+	Run  string `json:"run,omitempty"`
+	Node string `json:"node,omitempty"`
+	Link int    `json:"link,omitempty"`
 	// Opens a file the editor can't take, for Share and Export from its card (§39.14): no text, draft or save.
 	HandOver bool `json:"hand_over,omitempty"`
-	// Search more: the names that this device put away are read too (FileFindArgs.More). The person's act, for one search.
-	More bool `json:"more,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -58,6 +58,8 @@ type FileCard struct {
 	Version        uint64 `json:"version,omitempty"`
 	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
 	Kind string `json:"kind,omitempty"`
+	// Only an app's editor shows the file: what a terminal says of it, empty for every other file (withoutDocument).
+	NoText string `json:"no_text,omitempty"`
 	// Share and Export stand on the card itself: the editor can't take the file, and HandOver opens it for them.
 	HandOver bool `json:"hand_over,omitempty"`
 	// The person's own editor that has the file open, by its name alone, and the device it runs on.
@@ -79,8 +81,8 @@ type FileCardResult struct {
 
 	More     int      `json:"more,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
-	// The line of Coverage about the repos that this device put away, which FileOpenArgs.More answers. Empty for none.
-	Away string `json:"away,omitempty"`
+	// As in FileFindResult: the repos that FileOpenArgs.More searches too.
+	Away *FileReposAway `json:"away,omitempty"`
 }
 
 // Re-read one candidate and re-check its target before displaying it.
@@ -106,6 +108,9 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 		card.HandOver = text.foreign && card.ReadOnly != ""
 		if card.Preview == "" {
 			card.Kind = text.kind
+			if text.foreign && card.ReadOnly == "" {
+				card.NoText = text.reason
+			}
 		}
 	}
 	if identity, ok := fileLinkIdentity(revision.link); ok {
@@ -190,7 +195,7 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 	if err != nil {
 		return nil, err
 	}
-	result.More, result.Coverage, result.Away = matches.Remaining, matches.Coverage, fileAwayLine(matches.Coverage)
+	result.More, result.Coverage, result.Away = matches.Remaining, matches.Coverage, matches.Away
 	// Words typed in a session show the one strong match's card alone. A shell asks which of the matches to open.
 	strong := args.AgentId != "" && args.Query != "" && !args.NamesOnly && settings.CardLeadTierCount <= matches.lead
 	for index, match := range matches.Files {

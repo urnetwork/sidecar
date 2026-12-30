@@ -662,6 +662,107 @@ func TestStorageCurrentSwitchKeepsHomeAtAStartInTheMiddleOfAMove(t *testing.T) {
 	}
 }
 
+// What a device learned of a move up is of that move: whichever way it goes over to the hosted store, and whatever late
+// answer of the store at home comes after, the storage that has come home again has its log and its repos at home.
+func TestStorageCurrentSwitchForgetsAMoveUpOnceTheStorageIsHomeAgain(t *testing.T) {
+	holderId, repoId := evsTestId("nas"), evsTestId("a repo that went up and came home")
+	sidecar, _ := newStorageCurrentTestSidecar(t)
+	sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
+	sidecar.RefreshCurrentStore()
+	storageCurrentTestDesignate(sidecar, holderId, "nas")
+	if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the network's store: %+v, %v", ref, err)
+	}
+	learn := func() {
+		sidecar.hostedRepos().add(repoId)
+		sidecar.hostedRepos().setLog(true)
+	}
+	forgot := func(when string) {
+		t.Helper()
+		if repos := sidecar.hostedRepos(); repos.has(repoId) || repos.hasLog() {
+			t.Fatalf("%s the hosted store is held to have the repo: %t, the log: %t", when, repos.has(repoId), repos.hasLog())
+		}
+	}
+	learn()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	// as a device does that finds the network's settings at the hosted store (followStoreUpgrade)
+	if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || !storageCurrentTestIs(ref, StorageModeHosted, nil) {
+		t.Fatalf("the hosted store: %+v, %v", ref, err)
+	}
+	forgot("with all of it in use there")
+	// a call that the store at home answers only now
+	learn()
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{HolderId: &holderId}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+		t.Fatalf("the network's store again: %+v, %v", ref, err)
+	}
+	forgot("with the storage home again")
+	sidecar.SetCurrentStoreGenesis(storageCurrentTestGenesis("the store that came home"))
+	client, err := sidecar.storeLogClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := client.(*storageHostedLogClient); ok {
+		t.Fatal("the statements of a network whose storage is home go to the hosted store")
+	}
+}
+
+// A storage that went up to our servers and comes home again: this device, which joined it, learned on the way up that the
+// log and a repo were there. At home neither is asked for there any more, now or after a start, also where an answer to a
+// call from before the way up came late.
+func TestStorageCurrentSwitchHomeForgetsWhatWentUp(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		holderId, repoId := evsTestId("indexer"), evsTestId("a repo that went up")
+		sidecar, _ := newStorageCurrentTestSidecar(t)
+		sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
+		storageCurrentTestDesignate(sidecar, holderId, "nas")
+		if ref := sidecar.RefreshCurrentStore(); !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+			t.Fatalf("the store at home: %+v", ref)
+		}
+		genesis := storageCurrentTestGenesis("the storage that went up and came home")
+		sidecar.SetCurrentStoreGenesis(genesis)
+		repos := sidecar.hostedRepos()
+		learn := func() {
+			repos.add(repoId)
+			repos.setLog(true)
+		}
+		learn()
+		log, err := sidecar.CurrentStore().LogClient()
+		if _, hosted := log.(*storageHostedLogClient); err != nil || !hosted {
+			t.Fatalf("on the way up the log is read with %T, %v", log, err)
+		}
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || !storageCurrentTestIs(ref, StorageModeHosted, nil) {
+			t.Fatalf("the store at our servers: %+v, %v", ref, err)
+		}
+		if late {
+			learn()
+		}
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if ref, err := sidecar.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeNetwork}); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) {
+			t.Fatalf("the store at home again: %+v, %v", ref, err)
+		}
+		sidecar.SetCurrentStoreGenesis(genesis)
+		home := sidecar.CurrentStore()
+		if log, err = home.LogClient(); err != nil {
+			t.Fatal(err)
+		}
+		if _, atHome := log.(*StorageLogClient); !atHome {
+			t.Errorf("at home again (a late answer: %t) the log is read with %T", late, log)
+		}
+		if home.evs.repoRoute.has(repoId) {
+			t.Errorf("at home again (a late answer: %t) the repo is asked for at our servers", late)
+		}
+		store, _, err := sidecar.storageStateStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept, err := readStorageHostedRepos(store); err != nil || kept.LogThere || len(kept.RepoIds) != 0 {
+			t.Errorf("at home again (a late answer: %t) a start finds %+v, %v", late, kept, err)
+		}
+	}
+}
+
 // A transport answering every request status with body.
 type storageCurrentTestAnswer struct {
 	status int

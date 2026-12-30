@@ -7,7 +7,6 @@ package sidecar_test
 import (
 	"bytes"
 	"net/http"
-	"syscall/js"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -16,11 +15,7 @@ import (
 // Fail even on a browser attempt that would have been refused.
 func requirePageServiceCarrier(t *testing.T) {
 	t.Helper()
-	calls := js.Global().Get("workerFetchCalls")
-	if calls.IsUndefined() {
-		t.Skip("needs the Worker harness")
-	}
-	calls.Set("length", 0)
+	calls := sidecar.WorkerFetchCallsForTest(t)
 	t.Cleanup(func() {
 		if calls.Length() != 0 {
 			t.Fatalf("browser saw %d service requests", calls.Length())

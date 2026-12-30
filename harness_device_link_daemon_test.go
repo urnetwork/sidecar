@@ -54,6 +54,7 @@ func newTestDaemonLinkWorld(t *testing.T) *testDaemonLinkWorld {
 	clock := newHarnessTestClock()
 	clock.now = time.UnixMilli(net.timeMs)
 	core.clock = clock
+	core.ctx, core.cancel = context.WithCancel(t.Context())
 	world := &testDaemonLinkWorld{core: core, net: net, devices: devices, clock: clock, person: &testLinkPerson{}, record: &testLinkRecord{},
 		name: name, dials: dials}
 	requireTestDaemonMemberScope(t, core, net.member)

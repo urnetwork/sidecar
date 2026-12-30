@@ -228,6 +228,7 @@ func defaultBuildLegs() []*buildLeg {
 		testLeg("tests cgo windows/amd64", ".", "windows", "amd64", true),
 		testLeg("tests cgo darwin/arm64", ".", "darwin", "arm64", true),
 		testLeg("tests cli linux/amd64", "cli", "linux", "amd64", false),
+		testLeg("tests cli windows/amd64", "cli", "windows", "amd64", false),
 		testLeg("tests smtpproof linux/amd64", "smtpproof", "linux", "amd64", false),
 		testLeg("tests mlsinterop linux/amd64", "mlsinterop", "linux", "amd64", false),
 	}

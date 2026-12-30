@@ -632,8 +632,8 @@ func (self *edgeSession) DiscloseShts(shts []byte) ([][]byte, error) {
 		return self.suite
 	}()
 	key, iv := tls13TrafficKeys(suite, shts)
+	// the key alone: an IV is too short for the privacy harness to look for
 	testHookSecret("edge_server_handshake_key", key)
-	testHookSecret("edge_server_handshake_iv", iv)
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

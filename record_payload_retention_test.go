@@ -178,9 +178,10 @@ func TestRecordPayloadRetentionAdmission(t *testing.T) {
 		t.Fatalf("changed a public reader: %v", err)
 	}
 	testRecordAssembly(t, enrolled, reader, true)
+	syncHookCount, tendHookCount := len(reader.syncHooks), len(enrolled.tendHooks)
 	legacy := enrolled.Retention()
 	if legacy.start != nil || legacy.record != enrolled || enrolled.Retention() != legacy ||
-		len(reader.syncHooks) != 3 || len(enrolled.tendHooks) != 4 {
+		len(reader.syncHooks) != syncHookCount+1 || len(enrolled.tendHooks) != tendHookCount+1 {
 		t.Fatal("legacy retention must add one archive observer and one expiry pass exactly once")
 	}
 }

@@ -12,8 +12,8 @@
 // Revoked(signed). Anything else is Unenrolled(refused) with the refused alarm, identity, keys and admission kept, so a
 // forged claim costs a client and never the identity. api's refusal of this device's credential is one more such claim
 // where it carries the signed entry that removed it (config_removed.go): a device refused before its follower read that
-// entry asks for the refusal once more, with the refused credential alone (checkRemoval). A revoked sidecar keeps its local keys (owner decision 64): only
-// its own ur logout wipes.
+// entry asks for the refusal again, with the refused credential alone (checkRemoval). A revoked sidecar keeps its local
+// keys (owner decision 64): only its own ur logout wipes.
 //
 // On every leg: root Id, no connect type.
 
@@ -244,6 +244,7 @@ func (self *Sidecar) checkRevokedAnswer(ctx context.Context, sidecarId Id) (bool
 	return revoked, err
 }
 
+// Keeps our servers' word that sidecarId was revoked, for the generation that asked them.
 func (self *Sidecar) noteRevokedAnswer(sidecarId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -278,10 +279,12 @@ var sidecarLogHeldLocally func(sidecar *Sidecar) bool
 // What follows api's confirmed refusal of generation's credential byJwt: whether this device was removed. Its follower
 // may have lost the race with the entry that removes it, and it holds no other credential to read the log by, so the
 // device asks for the log once more with the refused one, whose refusal carries that entry and nothing else. A removal
-// that verifies is Revoked(signed); a claim that does not is Unenrolled(refused) with the alarm; a refusal with no claim
-// leaves the state as the refusal made it. Off the caller's goroutine, until api answered or the check's time is up. api
-// holds no entry of a log a device's own store holds, so it is not asked for one, and the refusal says all it can. The
-// answer is closed once the check has ended, nil where api was not asked.
+// that verifies is Revoked(signed); a claim that does not is Unenrolled(refused) with the alarm. A refusal with no claim
+// leaves the state as the refusal made it, and the device asks again, each wait twice the last up to 16 times the first:
+// a member's removal ends their clients at api before the signature that removes them is in the log (§7.10). Off the
+// caller's goroutine, until a question settled it or the check's time is up. api holds no entry of a log a device's own
+// store holds, so it is not asked for one, and the refusal says all it can. The answer is closed once the check has
+// ended, nil where api was not asked.
 func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{} {
 	identity := self.currentIdentity()
 	if identity == nil || byJwt == "" {
@@ -300,45 +303,53 @@ func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{
 		defer close(ended)
 		ctx, cancel := context.WithTimeout(self.ctx, settings.RemovalCheckTimeout)
 		defer cancel()
+		wait := settings.RemovalCheckRetryInterval
 		for {
 			if current := self.currentIdentity(); current == nil || current.SidecarId != identity.SidecarId {
 				// signed out meanwhile: there is no device left to be removed
 				return
 			}
-			answered := self.askRemoval(ctx, generation, identity.SidecarId, api)
-			if answered || self.lifecycleGeneration() != generation {
+			settled, unnamed := self.askRemoval(ctx, generation, identity.SidecarId, api)
+			if settled || self.lifecycleGeneration() != generation {
 				return
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-self.clock.After(settings.RemovalCheckRetryInterval):
+			case <-self.clock.After(wait):
+			}
+			if unnamed {
+				wait = min(2*wait, 16*settings.RemovalCheckRetryInterval)
 			}
 		}
 	}()
 	return ended
 }
 
-// One question of checkRemoval's; false while api did not answer or no verified state stands to judge its answer by.
-func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId Id, api *SidecarApi) (answered bool) {
+// One question of checkRemoval's, settled once another can say nothing more: not while api did not answer or no verified
+// state stands to judge its answer by, nor after a refusal that named no removal (unnamed), which may be signed yet.
+func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId Id, api *SidecarApi) (settled bool, unnamed bool) {
 	authority := self.authority()
 	if authority == nil {
-		return false
+		return false, false
 	}
 	if authorityRemoved(authority, sidecarId) {
 		self.enterRevoked(generation, sidecarId)
-		return true
+		return true, false
 	}
 	remover, ok := authority.(SidecarRemovalAuthority)
 	if !ok {
-		return true
+		return true, false
 	}
 	_, err := api.GetConfigProjection(ctx, authority.Pin().GetVersion())
 	var removed *ConfigRemovedError
 	if !errors.As(err, &removed) {
 		var refusal *SidecarApiError
-		return err == nil || errors.As(err, &refusal) && refusal.Status < http.StatusInternalServerError &&
-			refusal.Status != http.StatusTooManyRequests
+		if errors.As(err, &refusal) && refusal.Status == http.StatusUnauthorized {
+			return false, true
+		}
+		return err == nil || refusal != nil && refusal.Status < http.StatusInternalServerError &&
+			refusal.Status != http.StatusTooManyRequests, false
 	}
 	takeErr := remover.TakeRemoval(ctx, sidecarId, removed.Entry)
 	switch {
@@ -346,16 +357,16 @@ func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId
 		// held, whatever its store answered: the log's next save keeps it
 		self.enterRevoked(generation, sidecarId)
 	case errors.Is(takeErr, ErrConfigRemovalNoState) || ctx.Err() != nil:
-		return false
+		return false, false
 	default:
 		if current := self.currentIdentity(); current == nil || current.SidecarId != sidecarId {
 			// a logout took the log away under the check
-			return true
+			return true, false
 		}
 		self.log.Infof("[identity]the removal a refusal carried did not verify: %v", takeErr)
 		self.revocationUnverified(sidecarId, generation)
 	}
-	return true
+	return true, false
 }
 
 // Revoked(signed), from a SidecarRevoke of sidecarId the verified state holds. The run loop then ends the generation; the

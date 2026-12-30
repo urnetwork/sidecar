@@ -8,38 +8,36 @@ import (
 	"testing"
 )
 
-// Only a full js/wasm page Worker can enter the page admission checks. The
-// forwarding legs have neither host: they build with the switch off, but for the iOS extension, which has none. A page tag
-// alone on a native app is inert.
+// Only a full js/wasm page Worker can enter the page admission checks. The browser extension's read-only leg
+// (sidecar_http) reads that it is none from a file of its own, whatever its page tag says, and every other build from
+// theirs; the iOS extension has none of the three. A page tag alone on a native app is inert.
 func TestPlanPagePlatformConstraints(t *testing.T) {
+	const worker, http, other = "sidecar_page_leg.go", "sidecar_other_leg_http.go", "sidecar_other_leg.go"
 	for _, target := range []struct {
 		goos   string
 		goarch string
 		tags   []string
-		worker bool
-		other  bool
+		file   string
 	}{
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page"}, worker: true},
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_testhooks"}, worker: true},
-		{goos: "js", goarch: "wasm", other: true},
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_http"}, other: true},
-		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_http"}, other: true},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page"}, file: worker},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_testhooks"}, file: worker},
+		{goos: "js", goarch: "wasm", file: other},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_http"}, file: http},
+		{goos: "js", goarch: "wasm", tags: []string{"sidecar_page", "sidecar_http"}, file: http},
 		{goos: "ios", goarch: "arm64", tags: []string{"ios_extension"}},
-		{goos: "darwin", goarch: "arm64", other: true},
-		{goos: "linux", goarch: "amd64", tags: []string{"sidecar_page"}, other: true},
+		{goos: "darwin", goarch: "arm64", file: other},
+		{goos: "linux", goarch: "amd64", tags: []string{"sidecar_page"}, file: other},
 	} {
 		leg := build.Default
 		leg.GOOS, leg.GOARCH, leg.BuildTags = target.goos, target.goarch, target.tags
-		worker, err := leg.MatchFile(".", "sidecar_page_leg.go")
-		if err != nil {
-			t.Fatal(err)
-		}
-		other, err := leg.MatchFile(".", "sidecar_other_leg.go")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if worker != target.worker || other != target.other {
-			t.Errorf("%s/%s tags %v selected worker %t and other %t", target.goos, target.goarch, target.tags, worker, other)
+		for _, file := range []string{worker, http, other} {
+			selected, err := leg.MatchFile(".", file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selected != (file == target.file) {
+				t.Errorf("%s/%s tags %v: %s selected %t", target.goos, target.goarch, target.tags, file, selected)
+			}
 		}
 	}
 	if sidecarEnrolledPageLeg {

@@ -131,6 +131,10 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		if err != nil {
 			return nil, err
 		}
+		if err := self.inbox.sessionYesStands(action, stored); errors.Is(err, ErrApprovalSessionYes) {
+			// its yes holds for the session, so the action is asked for as any other of a tainted run
+			return nil, err
+		}
 		filed, filedStored := approvalFiledAction(action, stored, template)
 		request, err := self.router.findOrFile(ctx, filed, filedStored, true, nil)
 		if err != nil {
@@ -266,6 +270,9 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	// 2: the retry path. A use reserved before a crash lost what the person typed with it, so it is asked for again here:
 	// asked for by the effect itself, the wait would end the use not_done
 	if existing != nil {
+		if action.mayRetry != nil && !action.mayRetry(approvalId) {
+			return nil, ErrApprovalRefused
+		}
 		if asking, ok := action.Effect.(SidecarAskingEffect); ok && !now.After(self.completeBy(plan)) {
 			plan.asks = asking.Asks(ctx, existing.EffectKey)
 		}

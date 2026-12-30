@@ -34,8 +34,10 @@ type fakeMcpRecord struct {
 	queried   []*sidecar.RecordQueryArgs
 	appended  []*sidecar.RecordAppendArgs
 	appendErr error
-	coverage  []*sidecar.RecordCoverageRow
-	approvals []*sidecar.RecordApprovalRow
+	// what Append answers in place of a new entry in the vault, nil for that entry
+	appendResult *sidecar.RecordAppendResult
+	coverage     []*sidecar.RecordCoverageRow
+	approvals    []*sidecar.RecordApprovalRow
 }
 
 func newFakeMcpRecord() *fakeMcpRecord {
@@ -112,6 +114,9 @@ func (self *fakeMcpRecord) Append(ctx context.Context, args *sidecar.RecordAppen
 	self.appended = append(self.appended, args)
 	if self.appendErr != nil {
 		return nil, self.appendErr
+	}
+	if self.appendResult != nil {
+		return self.appendResult, nil
 	}
 	return &sidecar.RecordAppendResult{EntryId: sidecar.NewId(), LogId: self.vault}, nil
 }
@@ -283,6 +288,41 @@ func TestRecordAppendRefusesAnotherKind(t *testing.T) {
 	}
 	if appended := env.record.appends(); len(appended) != 0 {
 		t.Fatalf("the record was asked to append %d entries", len(appended))
+	}
+}
+
+// A claim that stands on the run's announcement answers the directory and the announcement's version, and no entry and
+// no spool: only one the directory has not taken yet says that it waits there.
+func TestRecordAppendClaimOnAnAnnouncement(t *testing.T) {
+	env := newTestRecordToolEnv(t)
+	conn := env.conn("2025-06-18")
+	env.tools.allow(McpAccess{Action: protocol.AclAction_ACL_ACTION_WRITE, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: env.record.vault}})
+	announcementId := sidecar.NewId()
+	for _, c := range []struct {
+		result *sidecar.RecordAppendResult
+		want   mcpRecordAppendOut
+	}{
+		{
+			result: &sidecar.RecordAppendResult{LogId: env.record.team, AnnouncementId: &announcementId, Version: 3},
+			want: mcpRecordAppendOut{
+				Log: env.record.team.String(), AnnouncementId: announcementId.String(), Version: 3,
+			},
+		},
+		{
+			result: &sidecar.RecordAppendResult{Spooled: true, AnnouncementId: &announcementId, Version: 4},
+			want:   mcpRecordAppendOut{Spooled: true, AnnouncementId: announcementId.String(), Version: 4},
+		},
+	} {
+		func() {
+			env.record.stateLock.Lock()
+			defer env.record.stateLock.Unlock()
+			env.record.appendResult = c.result
+		}()
+		out := &mcpRecordAppendOut{}
+		testRecordToolData(t, env.callTool(conn, "2025-06-18", "record_append", map[string]any{"kind": "claim", "targets": []string{"src/"}, "text": "mine"}), out)
+		if *out != c.want {
+			t.Errorf("a claim answered %+v, want %+v", *out, c.want)
+		}
 	}
 }
 

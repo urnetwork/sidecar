@@ -3,9 +3,9 @@
 // The drop engine's lineages, lists and dry run (EVS2-M10-20; FS-89's and FS-93's lineage clauses as far as one path
 // epoch goes): a path's every version listed by entry hash at a written boundary, a removed path's at a removed one,
 // and a path created after another push, past version 1, walked to its creation; the reserved refs, the index's root
-// and a directory refused by name with nothing sent; the dry run's map_parts copied, list_match false and linked false
-// each stopping the command; under prefix rules (DESIGN-DETAILS 10.6's amended rows) a pending set stopping it before
-// the dry run, an ignored newest version repaired first by a mirroring device and listed, a head-mode signer and a
+// and a directory refused by name with nothing sent; the dry run asked with no map_parts, evs's copied, list_match false
+// and linked false each stopping the command; under prefix rules (DESIGN-DETAILS 10.6's amended rows) a pending set
+// stopping it before the dry run, an ignored newest version repaired first by a mirroring device and listed, a head-mode signer and a
 // device the set does not name stopping with EVS_PREFIX_RULE before the dry run, and a path a breach created dropped
 // at a removed boundary; and Drops listing the table's drops.
 
@@ -41,8 +41,10 @@ type evsTestDropServer struct {
 	// answered for every path in place of the comparison, when set
 	listMatch *bool
 	linked    *bool
-	requests  []*protocol.EvsDropPreviewRequest
-	drops     []*protocol.EvsDropStatus
+	// the map parts that link each lineage's older entries, all of them in the tail while nil
+	mapParts []uint32
+	requests []*protocol.EvsDropPreviewRequest
+	drops    []*protocol.EvsDropStatus
 	// the bytes of listed content held inline, as the dry run answers them
 	inlineByteCount uint64
 	// evs's clock as its drop list's Date gives it; none while zero
@@ -87,11 +89,16 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 			if self.listMatch != nil {
 				match = *self.listMatch
 			}
-			linked := true
+			mapParts := self.mapParts
+			if mapParts == nil {
+				mapParts = make([]uint32, len(asked.GetLineage())-1)
+			}
+			// as evs judges a link: it looks for each part itself, but in a request that names them, there alone
+			linked := len(asked.GetMapParts()) == 0 || slices.Equal(asked.GetMapParts(), mapParts)
 			if self.linked != nil {
 				linked = *self.linked
 			}
-			result := &protocol.EvsDropPreviewPath{ListMatch: match, Linked: linked, MapParts: make([]uint32, len(asked.GetLineage())-1)}
+			result := &protocol.EvsDropPreviewPath{ListMatch: match, Linked: linked, MapParts: mapParts}
 			if expected != nil {
 				result.Count = expected.GetCount()
 			}
@@ -191,6 +198,42 @@ func TestEvsDropLineageListsEveryVersion(t *testing.T) {
 	// this client's view holds no designations to read
 	if preview.FullCopies != EvsDropFullCopiesUnread {
 		t.Errorf("the preview says %q of full copies", preview.FullCopies)
+	}
+}
+
+// A path that has versions from before its names turned: its dry run names no map part, so that evs finds the one that
+// links the older name, and the DROP is built with the part that evs answers.
+func TestEvsDropPreviewLeavesEvsToFindTheMapPartOfAnOlderName(t *testing.T) {
+	writer, server := newEvsTestDropWriter(t)
+	ctx := context.Background()
+	if _, err := writer.write(t, "notes/plan.md", evsTestEdited("plan", 3000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	server.expectPath(t, "notes/plan.md")
+	refId, err := writer.repo.resolveRefId(ctx, EvsMainRefName, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lineage, err := writer.repo.DropLineage(ctx, nil, "notes/plan.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lineage.Close()
+	newest := lineage.DropPath.GetLineage()[0]
+	lineage.DropPath.Lineage = []*protocol.EvsSourcePath{
+		{Epoch: newest.GetEpoch() + 1, TokenPath: newest.GetTokenPath()},
+		{Epoch: newest.GetEpoch(), TokenPath: EvsTokenPath{evsTestToken("older notes"), evsTestToken("older plan")}.Components()},
+	}
+	lineage.DropPath.MapParts = make([]uint32, 1)
+	server.mapParts = []uint32{3}
+	if err := writer.repo.previewBatch(ctx, refId, &EvsDropPreviewBatch{Lineages: []*EvsDropLineage{lineage}}, nil, false); err != nil {
+		t.Fatalf("the dry run of a path with an older name: %v", err)
+	}
+	if asked := server.requests[len(server.requests)-1].GetPaths()[0]; len(asked.GetMapParts()) != 0 || len(asked.GetLineage()) != 2 {
+		t.Errorf("the dry run asks %v", asked)
+	}
+	if parts := lineage.DropPath.GetMapParts(); !slices.Equal(parts, []uint32{3}) {
+		t.Errorf("the DROP names the map parts %v, want the one that evs found", parts)
 	}
 }
 

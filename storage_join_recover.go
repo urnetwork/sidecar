@@ -127,7 +127,7 @@ func (self *storageJoinRecoveryStore) postRecovery(ctx context.Context, signed [
 	defer closeClient()
 	pin, err := client.PostConfigDelta(ctx, signed)
 	apiErr := &SidecarApiError{}
-	if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
+	if errors.As(err, &apiErr) && !sidecarLogIsElsewhere(err) &&
 		(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 	}

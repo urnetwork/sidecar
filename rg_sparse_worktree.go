@@ -11,6 +11,9 @@
 //	        worktree's index names: then the row is that blob's. A path changed since, moved, gone, unindexed or
 //	        unreadable is a candidate, read as any other. The ref asked is the one the blob's promise names, which the
 //	        clone read it from
+//	store   a worktree that borrows the device's store has its promises and its fetched blobs there (git_borrow.go). What a
+//	        search fetches, or finds there already, is copied into the worktree's own objects, so that a later search in
+//	        a process that opens no store reads it and asks nobody
 //	agent   an agent's search reaches the network through the git tool's own checks: the repo listed and readable for
 //	        this sidecar, an untrusted worktree or push tainting the run before a byte of it is read (§13.6)
 
@@ -74,70 +77,83 @@ func (self *GitRepository) unfetchedOids(paths []string) (map[string]EvsGitOid, 
 	return oids, nil
 }
 
-// Fetches the blobs of paths the checkout left out, as a command's first read of each would, and leaves them in the
-// worktree's own objects, where the search that asked reads them: it may reach no store of the device's, whose table
-// also holds the sizes. So the size of each path past maxByteCount, 0 for no limit, is answered and none of its bytes
-// is brought. What the worktree holds twice then goes with its next settling (git_borrow.go).
-func (self *GitRepository) fetchUnfetched(ctx context.Context, paths []string, maxByteCount int64) (map[string]uint64, error) {
+// Fetches the blobs of paths the checkout left out, as a command's first read of each would, and keeps each in the
+// worktree's own objects.
+func (self *GitRepository) fetchUnfetched(ctx context.Context, paths []string) error {
+	oids, err := self.unfetchedOids(paths)
+	if err != nil {
+		return err
+	}
+	wanted := make([]EvsGitOid, 0, len(oids))
+	for _, name := range paths {
+		if oid, ok := oids[name]; ok {
+			wanted = append(wanted, oid)
+		}
+	}
+	if err := self.objects.FetchPromised(ctx, wanted); err != nil {
+		return err
+	}
+	return self.keepBorrowed(ctx, wanted)
+}
+
+// Copies into the worktree's own objects those of oids that only the store it borrows holds. Each is read there as any
+// command reads it, admitted and held to its oid, and is written with nothing borrowed in sight: a store that borrows
+// writes no object that it can read already.
+func (self *GitRepository) keepBorrowed(ctx context.Context, oids []EvsGitOid) error {
+	own := newGitObjectStore(self.fileSystem, self.settings)
+	keep := func(oid EvsGitOid) error {
+		kind, size, content, err := self.objects.OpenGitObject(ctx, oid)
+		if err != nil {
+			return err
+		}
+		defer content.Close()
+		written, err := own.WriteGitObjectFrom(kind, content, size)
+		if err == nil && written != oid {
+			err = fmt.Errorf("%w: a borrowed object that is not its oid", ErrGitObjectCorrupt)
+		}
+		return err
+	}
+	for _, oid := range oids {
+		if own.Local(oid) || !self.objects.borrowed(oid) {
+			continue
+		}
+		if err := keep(oid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The size of each of paths the checkout left out, by path: as its promise states it, or as the store the worktree
+// borrows holds it. A path that neither knows is not answered.
+func (self *GitRepository) unfetchedSizes(ctx context.Context, paths []string) (map[string]uint64, error) {
 	oids, err := self.unfetchedOids(paths)
 	if err != nil {
 		return nil, err
 	}
-	large := map[string]uint64{}
-	wanted := make([]EvsGitOid, 0, len(oids))
-	for _, name := range paths {
-		oid, ok := oids[name]
-		if !ok || self.objects.Local(oid) {
+	sizes := map[string]uint64{}
+	for name, oid := range oids {
+		if self.objects.here(oid) {
+			_, size, content, err := self.objects.OpenGitObject(ctx, oid)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// one that does not open says why when it is read
+			if err == nil {
+				content.Close()
+				sizes[name] = uint64(size)
+			}
 			continue
 		}
-		byteCount, err := self.unfetchedByteCount(ctx, oid)
+		locator, err := self.promises.read(oid)
 		if err != nil {
 			return nil, err
 		}
-		if 0 < maxByteCount && uint64(maxByteCount) < byteCount {
-			large[name] = byteCount
-			continue
-		}
-		wanted = append(wanted, oid)
-	}
-	if err := self.objects.FetchPromised(ctx, wanted); err != nil {
-		return large, err
-	}
-	own := newGitObjectStore(self.fileSystem, self.settings)
-	for _, oid := range wanted {
-		if !self.objects.borrowed(oid) || own.Local(oid) {
-			continue
-		}
-		if err := func() error {
-			kind, size, content, err := self.objects.OpenGitObject(ctx, oid)
-			if err != nil {
-				return err
-			}
-			defer content.Close()
-			_, err = own.WriteGitObjectFrom(kind, content, size)
-			return err
-		}(); err != nil {
-			return large, err
+		if locator != nil {
+			sizes[name] = locator.Size
 		}
 	}
-	return large, nil
-}
-
-// The size of a blob the worktree's own objects lack: as the device's store holds it, else as its promise states it, 0
-// where nothing says.
-func (self *GitRepository) unfetchedByteCount(ctx context.Context, oid EvsGitOid) (uint64, error) {
-	if self.objects.borrowed(oid) {
-		_, size, content, err := self.objects.OpenGitObject(ctx, oid)
-		if err != nil {
-			return 0, err
-		}
-		return uint64(size), content.Close()
-	}
-	locator, err := self.promises.read(oid)
-	if err != nil || locator == nil {
-		return 0, err
-	}
-	return locator.Size, nil
+	return sizes, nil
 }
 
 // Those of paths, left out of the checkout and not fetched since, that the index of the ref each came from shows hold
@@ -258,7 +274,7 @@ func (self *rgSparseAgentHost) connect(ctx context.Context, worktree *rgSparseWo
 		if err != nil {
 			return err
 		}
-		// the store its clone put the history in, as the git tool finds it
+		// the worktree is where the git tool finds it, which keeps its history in the device's store
 		args.Directory, args.Temporary = worktree.dir, true
 		return worktree.repository.Connect(args)
 	}()
@@ -277,13 +293,20 @@ func (self *rgSparseAgentHost) ruleOut(ctx context.Context, worktree *rgSparseWo
 }
 
 // See rgSparseHost.
-func (self *rgSparseAgentHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string, maxByteCount int64) (map[string]uint64, error) {
+func (self *rgSparseAgentHost) sizes(ctx context.Context, worktree *rgSparseWorktree, paths []string) (map[string]uint64, error) {
 	if err := self.connect(ctx, worktree); err != nil {
 		return nil, err
 	}
-	large, err := worktree.repository.fetchUnfetched(ctx, paths, maxByteCount)
-	if err != nil {
-		return large, harnessEvsError(err)
+	return worktree.repository.unfetchedSizes(ctx, paths)
+}
+
+// See rgSparseHost.
+func (self *rgSparseAgentHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error {
+	if err := self.connect(ctx, worktree); err != nil {
+		return err
 	}
-	return large, nil
+	if err := worktree.repository.fetchUnfetched(ctx, paths); err != nil {
+		return harnessEvsError(err)
+	}
+	return nil
 }

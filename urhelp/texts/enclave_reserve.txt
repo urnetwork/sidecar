@@ -1,0 +1,17 @@
+ur enclave reserve: set a month's price aside for an enclave, or not
+
+Money set aside keeps the enclave running even if the rest of the balance is
+used up. ur asks you first.
+
+Options:
+  on   set the price of the next 30 days aside
+  off  give back what isn't used, and pay by the hour from the balance
+
+Examples:
+  ur enclave reserve build on
+      the next 30 days are paid for
+  ur enclave reserve build off
+      what is left goes back to the balance
+
+See also:
+  ur compute status

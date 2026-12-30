@@ -114,6 +114,9 @@ type TeamAccess struct {
 	Tests []*TeamAccessTest `json:"tests,omitempty"`
 	Kept  []string          `json:"kept,omitempty"`
 	Saved *TeamAccessSaved  `json:"saved,omitempty"`
+	// The rules this device took as it found them where it started again at a saved state, oldest first, for a person who
+	// may change the rules; empty for anybody else (config_rules_taken.go).
+	RulesTaken []*ConfigRulesTaken `json:"rules_taken,omitempty"`
 }
 
 // What one of the network's own roles lets its people manage.
@@ -795,6 +798,9 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 		return nil, err
 	}
 	access := view.Access()
+	if self.seesRulesTaken(view.source.State) {
+		access.RulesTaken = self.authority().(*ConfigAuthority).client.RulesTaken()
+	}
 	document, err := view.source.Head.ReadFile(ConfigHeadPolicyPath)
 	if err != nil {
 		return nil, err
@@ -806,6 +812,32 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 		access.AddressMoves = teamAddressMovesAt(view.source.State, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()).Answer()
 	}
 	return access, nil
+}
+
+// Whether this device's person may change the access rules, which is who hears that a start took them as it found them.
+func (self *Sidecar) seesRulesTaken(state *ConfigState) bool {
+	identity := self.Identity()
+	if identity == nil {
+		return false
+	}
+	memberId, untagged := configRowMember(state.SidecarRow(identity.SidecarId))
+	return untagged && state.Rights(memberId).Has(MemberRightPolicy)
+}
+
+// Forgets the rules taken up to that config version, which the person has looked at. ErrAclPolicyRole for a person who may
+// not change the rules, and ErrSidecarActMode for any origin but their own confirmation.
+func (self *Sidecar) SeeRulesTaken(ctx context.Context, version uint64, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrSidecarActMode
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority.client == nil || authority.client.State() == nil {
+		return ErrTeamAccessNotHeld
+	}
+	if !self.seesRulesTaken(authority.client.State()) {
+		return ErrAclPolicyRole
+	}
+	return authority.client.SeeRulesTaken(ctx, version)
 }
 
 // TeamAccess with the keys that each waiting removal or role change may take along and the paid seat it lacks

@@ -103,7 +103,7 @@ func (self *harnessAgent) childThreadKeys() map[string]bool {
 func (self *harnessChildThreads) thread(thread *Thread, settings *ThreadSettings) *Thread {
 	left := thread.Clone()
 	left.Source = harnessThreadSourceOf(self.runId, self.child.id, self.child)
-	left.Why = threadTextCut("Left by its agent "+self.child.name, settings.WhyMaxCharCount)
+	left.Why = threadTextCut("Left by its agent "+self.child.cardName(), settings.WhyMaxCharCount)
 	left.Found, left.State = true, ThreadStateOpen
 	if left.WaitsOn == 0 {
 		left.WaitsOn = ThreadWaitsOnPerson

@@ -247,8 +247,8 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 	if err != nil || card.Card == nil || card.Card.Parent != "planner" || card.Card.AgentId != got.Card || card.Card.SidecarId != target {
 		t.Fatal("child card has wrong root or owner")
 	}
-	if end := launch.end(t, &got); end.Text != "verified answer" {
-		t.Fatal("missing assistant answer")
+	if end := launch.end(t, &got); end.Text != "verified answer" || end.Tainted == nil || *end.Tainted {
+		t.Fatal("missing assistant answer, or its host doesn't say that its run is untainted")
 	}
 	remote.Close()
 	if err := <-launch.done; err != nil {
@@ -259,7 +259,7 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 	}
 }
 
-// DUE-20, DESIGN 7.10. A parent takes its children's ends one by one, and the first taints its run. The link to
+// DUE-20, DESIGN 7.10. A parent takes its children's ends one by one, and a tainted one's taints its run. The link to
 // another device was signed for the run before that. It still brings the child's end, and starts nothing more.
 func TestSshDeviceLaunchFollowsATaintedParent(t *testing.T) {
 	newTestSshLaunch(t).followTaintedParent(t)

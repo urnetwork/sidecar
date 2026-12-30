@@ -1,0 +1,21 @@
+ur setup: sign in, then give ur to the agents on this computer
+
+Runs ur login, then ur install, and does nothing that those two don't. Where
+this computer is signed in already, it goes straight to ur install, which lists
+the agents it found, such as Codex, Claude Code and Grok, and asks before it
+writes to their files.
+
+Options:
+  --invite=<link>  join a Team with the whole link that somebody sent you, in
+      quotes, also where this computer is in a network already
+
+Examples:
+  ur setup
+      signs in, then sets up the agents that you pick
+  ur setup --invite="$link"
+      joins a Team first, with the link that you were sent in $link
+
+See also:
+  ur login
+  ur install
+  ur doctor

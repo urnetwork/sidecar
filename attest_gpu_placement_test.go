@@ -22,11 +22,13 @@ func testAttestGpuPlacement(count int) (*ComputePolicyProfile, *attestBinding, *
 		GpuModel:         "h200",
 		GpuCount:         uint32(count),
 		GpuTopology:      "ppcie",
-		GpuDriverMin:     "570.86.15",
+		GpuDriverMin:     "595.112.13",
 		GpuVbiosReleases: []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.8.0"}},
 	}
 	if count == 1 {
 		profile.GpuTopology = "single"
+	} else {
+		profile.GpuSwitchBiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "96.10.55.00.01", Release: "1.8.0"}}
 	}
 	nonce := attestChutesGpuNonce([]byte("synthetic challenge"), []byte("instance key"))
 	binding := &attestBinding{gpuNonce: nonce[:]}
@@ -36,18 +38,35 @@ func testAttestGpuPlacement(count int) (*ComputePolicyProfile, *attestBinding, *
 		raw := []byte(fmt.Sprintf("report-%d", i))
 		evidence.Items = append(evidence.Items, &AttestGpuEvidenceItem{Evidence: base64.StdEncoding.EncodeToString(raw)})
 		binding.gpuReports = append(binding.gpuReports, sha256.Sum256(raw))
-		gpus = append(gpus, &AttestGpuClaims{Index: i, Serial: fmt.Sprintf("device-%d", i), Model: profile.GpuModel, DriverVersion: "570.86.16", VbiosVersion: "97.00.88.00.0f", topology: profile.GpuTopology})
+		gpus = append(gpus, &AttestGpuClaims{Index: i, Serial: fmt.Sprintf("device-%d", i), Model: profile.GpuModel, DriverVersion: "595.112.14", VbiosVersion: "97.00.88.00.0f", topology: profile.GpuTopology})
 	}
 	return profile, binding, evidence, gpus
 }
 
+// A seller that is not Chutes: its instances have whole machines, and its
+// lowest driver is a repaired one.
+var testAttestGpuSeller = &ComputePolicyProvider{Id: "teetest", Schemes: []string{ComputePolicySchemeEnclaveSession}}
+
+// What a GPU verifier says of testAttestGpuPlacement's machine, a whole
+// board with its switches where it has eight GPUs.
+func testAttestGpuVerdict(gpus []*AttestGpuClaims) *attestGpuVerdict {
+	verdict := &attestGpuVerdict{gpus: gpus, verifier: "synthetic"}
+	if 1 < len(gpus) {
+		for i := range attestGpuBoardSwitchCount {
+			verdict.switches = append(verdict.switches, &AttestGpuClaims{Index: i, Serial: fmt.Sprintf("switch-%d", i), VbiosVersion: "96.10.55.00.01"})
+		}
+	}
+	return verdict
+}
+
 // Every committed report, driver and VBIOS must agree, including the
-// final GPU of an eight-device machine.
+// final GPU and NVSwitch of an eight-device machine.
 func TestTeePlacementGpuBinding(t *testing.T) {
 	settings := DefaultAttestSettings()
 	for _, n := range []int{1, 8} {
 		p, b, e, g := testAttestGpuPlacement(n)
-		check := func() error { return b.verifyGpuPlacement(p, settings, e, g) }
+		v := testAttestGpuVerdict(g)
+		check := func() error { return b.verifyGpuPlacement(testAttestGpuSeller, p, settings, e, v) }
 		if err := check(); err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +80,7 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 		}{
 			{target: &last.topology, bad: ""},
 			{target: &last.Model, bad: "b100"},
-			{target: &last.DriverVersion, bad: "570.86.14"},
+			{target: &last.DriverVersion, bad: "595.112.12"},
 			{target: &last.VbiosVersion, bad: "1.8.0"},
 			{target: &p.GpuVbiosReleases[0].Release, bad: "1.7.1"},
 			{target: &p.GpuVbiosReleases[0].Release, bad: "1.08.0"},
@@ -74,10 +93,28 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 			}
 			*field.target = old
 		}
-		if b.verifyGpuPlacement(p, settings, e, g[:n-1]) == nil {
+		if b.verifyGpuPlacement(testAttestGpuSeller, p, settings, e, &attestGpuVerdict{gpus: g[:n-1], switches: v.switches}) == nil {
 			t.Fatal("accepted missing GPU")
 		}
+		switches := v.switches
+		for name, wrong := range map[string][]*AttestGpuClaims{
+			"a switch too few":           switches[:max(len(switches)-1, 0)],
+			"a switch too many":          append(slices.Clone(switches), &AttestGpuClaims{VbiosVersion: "96.10.55.00.01"}),
+			"a switch without claims":    append(slices.Clone(switches[:max(len(switches)-1, 0)]), nil),
+			"an unlisted switch BIOS":    append(slices.Clone(switches[:max(len(switches)-1, 0)]), &AttestGpuClaims{VbiosVersion: "96.10.55.00.02"}),
+			"a GPU's VBIOS for a switch": append(slices.Clone(switches[:max(len(switches)-1, 0)]), &AttestGpuClaims{VbiosVersion: "97.00.88.00.0f"}),
+		} {
+			if v.switches = wrong; check() == nil && !(n == 1 && len(wrong) == 0) {
+				t.Errorf("%d GPUs: accepted %s", n, name)
+			}
+		}
+		v.switches = switches
 		if n > 1 {
+			p.GpuSwitchBiosReleases[0].Release = "1.7.1"
+			if check() == nil {
+				t.Fatal("old switch BIOS")
+			}
+			p.GpuSwitchBiosReleases[0].Release = "1.8.0"
 			last.Serial = g[0].Serial
 			if check() == nil {
 				t.Fatal("repeated serial")
@@ -96,155 +133,272 @@ func TestTeePlacementGpuBinding(t *testing.T) {
 	}
 }
 
-// Chutes' CPU report commits to no GPU report, which alone is no refusal
-// (owner decision 1684). Each other check refuses as it does with one.
-func TestTeePlacementGpuWithoutCommitment(t *testing.T) {
+// Each part of what the CPU, the reports and the verifier say is needed,
+// whoever sells the machine, the CPU's commitment to the reports first
+// (owner decision 1704 ended the one exception).
+func TestTeePlacementGpuRefusals(t *testing.T) {
 	settings := DefaultAttestSettings()
 	type world struct {
+		provider *ComputePolicyProvider
 		profile  *ComputePolicyProfile
 		binding  *attestBinding
 		evidence *AttestGpuEvidence
 		gpus     []*AttestGpuClaims
 	}
-	open := func(n int) *world {
+	chutes := &ComputePolicyProvider{Id: "chutes", Schemes: []string{ComputePolicySchemeChutesE2e}}
+	open := func(n int, provider *ComputePolicyProvider) *world {
 		p, b, e, g := testAttestGpuPlacement(n)
-		b.gpuReports, b.gpuPlacementByProvider = nil, true
-		return &world{profile: p, binding: b, evidence: e, gpus: g}
-	}
-	check := func(w *world) error { return w.binding.verifyGpuPlacement(w.profile, settings, w.evidence, w.gpus) }
-	for _, n := range []int{1, 8} {
-		if w := open(n); check(w) != nil || !w.binding.gpuPlacementUnproven() {
-			t.Fatalf("%d GPUs of a scheme without a commitment: %v", n, check(w))
+		if n == 1 {
+			p.GpuModel, g[0].Model = "b200", "b200"
 		}
-		for name, edit := range map[string]func(w *world){
-			"no nonce":                func(w *world) { w.binding.gpuNonce = nil },
-			"a short nonce":           func(w *world) { w.binding.gpuNonce = w.binding.gpuNonce[:16] },
-			"no evidence":             func(w *world) { w.evidence = nil },
-			"a report too few":        func(w *world) { w.evidence.Items = w.evidence.Items[:n-1] },
-			"a report too many":       func(w *world) { w.evidence.Items = append(w.evidence.Items, &AttestGpuEvidenceItem{Evidence: "b25l"}) },
-			"a GPU too few":           func(w *world) { w.gpus = w.gpus[:n-1] },
-			"no claims":               func(w *world) { w.gpus[n-1] = nil },
-			"no report":               func(w *world) { w.evidence.Items[n-1] = nil },
-			"an empty report":         func(w *world) { w.evidence.Items[n-1].Evidence = "" },
-			"a report not in base64":  func(w *world) { w.evidence.Items[n-1].Evidence = "not base64" },
-			"another place":           func(w *world) { w.gpus[n-1].Index = n },
-			"another model":           func(w *world) { w.gpus[n-1].Model = "b100" },
-			"no serial":               func(w *world) { w.gpus[n-1].Serial = "" },
-			"no topology":             func(w *world) { w.gpus[n-1].topology = "" },
-			"another topology":        func(w *world) { w.gpus[n-1].topology = "mesh" },
-			"an old driver":           func(w *world) { w.gpus[n-1].DriverVersion = "570.86.14" },
-			"an unlisted VBIOS":       func(w *world) { w.gpus[n-1].VbiosVersion = "97.00.88.00.10" },
-			"an old VBIOS":            func(w *world) { w.profile.GpuVbiosReleases[0].Release = "1.7.1" },
-			"no floor":                func(w *world) { w.profile.GpuDriverMin = "" },
-			"more GPUs than measured": func(w *world) { w.profile.GpuCount += 1 },
-		} {
-			w := open(n)
-			edit(w)
-			if check(w) == nil {
-				t.Errorf("%d GPUs: accepted %s", n, name)
+		return &world{provider: provider, profile: p, binding: b, evidence: e, gpus: g}
+	}
+	check := func(w *world) error {
+		return w.binding.verifyGpuPlacement(w.provider, w.profile, settings, w.evidence, testAttestGpuVerdict(w.gpus))
+	}
+	for _, provider := range []*ComputePolicyProvider{testAttestGpuSeller, chutes} {
+		for _, n := range []int{1, 8} {
+			if err := check(open(n, provider)); err != nil {
+				t.Fatalf("%s, %d GPUs: %v", provider.Id, n, err)
+			}
+			for name, edit := range map[string]func(w *world){
+				"no commitment":           func(w *world) { w.binding.gpuReports = nil },
+				"an empty commitment":     func(w *world) { w.binding.gpuReports = [][sha256.Size]byte{} },
+				"a commitment to fewer":   func(w *world) { w.binding.gpuReports = w.binding.gpuReports[:n-1] },
+				"another's report":        func(w *world) { w.binding.gpuReports[n-1] = sha256.Sum256([]byte("elsewhere")) },
+				"no nonce":                func(w *world) { w.binding.gpuNonce = nil },
+				"a short nonce":           func(w *world) { w.binding.gpuNonce = w.binding.gpuNonce[:16] },
+				"no evidence":             func(w *world) { w.evidence = nil },
+				"a report too few":        func(w *world) { w.evidence.Items = w.evidence.Items[:n-1] },
+				"a report too many":       func(w *world) { w.evidence.Items = append(w.evidence.Items, &AttestGpuEvidenceItem{Evidence: "b25l"}) },
+				"a GPU too few":           func(w *world) { w.gpus = w.gpus[:n-1] },
+				"no claims":               func(w *world) { w.gpus[n-1] = nil },
+				"no report":               func(w *world) { w.evidence.Items[n-1] = nil },
+				"an empty report":         func(w *world) { w.evidence.Items[n-1].Evidence = "" },
+				"a report not in base64":  func(w *world) { w.evidence.Items[n-1].Evidence = "not base64" },
+				"another place":           func(w *world) { w.gpus[n-1].Index = n },
+				"another model":           func(w *world) { w.gpus[n-1].Model = "b100" },
+				"no serial":               func(w *world) { w.gpus[n-1].Serial = "" },
+				"no topology":             func(w *world) { w.gpus[n-1].topology = "" },
+				"another topology":        func(w *world) { w.gpus[n-1].topology = "mesh" },
+				"an old driver":           func(w *world) { w.gpus[n-1].DriverVersion = "595.112.12" },
+				"an unlisted VBIOS":       func(w *world) { w.gpus[n-1].VbiosVersion = "97.00.88.00.10" },
+				"an old VBIOS":            func(w *world) { w.profile.GpuVbiosReleases[0].Release = "1.2.0" },
+				"no floor":                func(w *world) { w.profile.GpuDriverMin = "" },
+				"more GPUs than measured": func(w *world) { w.profile.GpuCount += 1 },
+				"fewer than the model's":  func(w *world) { w.binding.gpuCount = n + 1 },
+				"more than the model's":   func(w *world) { w.binding.gpuCount = n - 1; w.profile.GpuCount = 8 },
+			} {
+				w := open(n, provider)
+				edit(w)
+				if (name == "more than the model's") == (n == 1) {
+					// one GPU fewer than one is no number, which stands for the whole machine
+					continue
+				}
+				if check(w) == nil {
+					t.Errorf("%s, %d GPUs: accepted %s", provider.Id, n, name)
+				}
 			}
 		}
 	}
-	w := open(8)
+	w := open(8, chutes)
 	w.gpus[7].Serial = w.gpus[0].Serial
 	if check(w) == nil {
 		t.Error("accepted one serial twice")
 	}
-	w = open(8)
-	w.evidence.Items[7] = w.evidence.Items[0]
+	w = open(8, chutes)
+	w.evidence.Items[7], w.binding.gpuReports[7] = w.evidence.Items[0], w.binding.gpuReports[0]
 	if check(w) == nil {
 		t.Error("accepted one report twice")
 	}
-
-	// a commitment that is there counts under this scheme as under any, and one that is wrong is no missing one
-	_, bound, _, _ := testAttestGpuPlacement(8)
-	for name, reports := range map[string][][sha256.Size]byte{
-		"none of the reports": {},
-		"seven of eight":      bound.gpuReports[:7],
-		"another's report":    append(slices.Clone(bound.gpuReports[:7]), sha256.Sum256([]byte("elsewhere"))),
-	} {
-		w = open(8)
-		w.binding.gpuReports = reports
-		if check(w) == nil || w.binding.gpuPlacementUnproven() {
-			t.Errorf("accepted a commitment to %s", name)
-		}
-	}
-	w = open(8)
-	w.binding.gpuReports = bound.gpuReports
-	if err := check(w); err != nil || w.binding.gpuPlacementUnproven() {
-		t.Errorf("the reports the CPU committed to: %v", err)
-	}
 }
 
-// Only Chutes' scheme leaves the placement to its provider, by this code
-// and nothing the policy or the evidence says.
-func TestTeePlacementGpuSchemeAloneIsLenient(t *testing.T) {
-	for _, scheme := range computePolicySchemes {
-		if AttestScheme(scheme).gpuPlacementByProvider() != (scheme == ComputePolicySchemeChutesE2e) {
-			t.Errorf("%s", scheme)
-		}
-	}
+// Chutes' quote commits to the text that holds each GPU's report, and an
+// enclave's to none, so its GPU is refused.
+func TestTeePlacementGpuCommitments(t *testing.T) {
 	nonce := bytes.Repeat([]byte{7}, 32)
-	binding, err := attestChutesBinding(&ComputePolicyProvider{Id: "chutes"}, &AttestExpected{E2ePublicKey: []byte("an instance's key")}, nonce, [sha256.Size]byte{1})
-	if err != nil || !binding.gpuPlacementUnproven() || binding.gpuReports != nil {
+	report := []byte("a GPU's report")
+	instance := &AttestChutesInstance{
+		Workload: &AttestChutesWorkload{ChuteId: "chute", ConfigId: "config", GpuEvidence: "[{}]", NvswitchEvidence: "[]"},
+		Gpus:     &AttestGpuEvidence{Items: []*AttestGpuEvidenceItem{{Evidence: base64.StdEncoding.EncodeToString(report)}}},
+	}
+	chutes := &ComputePolicyProvider{Id: "chutes", Models: []*ComputePolicyModel{{Model: "one-card", GpuCount: 1}}}
+	binding, err := attestChutesBinding(chutes, &AttestExpected{E2ePublicKey: []byte("an instance's key"), Model: "one-card"}, nonce, instance, [sha256.Size]byte{1})
+	if err != nil || !slices.Equal(binding.gpuReports, [][sha256.Size]byte{sha256.Sum256(report)}) || binding.gpuCountOf(&ComputePolicyProfile{GpuCount: 8}) != 1 {
 		t.Fatalf("Chutes' binding: %v", err)
 	}
 	binding, err = attestEnclaveBinding(AttestSchemeEnclaveSession, &AttestExpected{BootstrapSha256: bytes.Repeat([]byte{5}, sha256.Size), ExchangeHash: bytes.Repeat([]byte{3}, sha256.Size)}, nonce)
-	if err != nil || binding.gpuPlacementByProvider || binding.gpuPlacementUnproven() || binding.gpuNonce != nil {
+	if err != nil || binding.gpuReports != nil || binding.gpuNonce != nil || binding.gpuCountOf(&ComputePolicyProfile{GpuCount: 8}) != 8 {
 		t.Fatalf("an enclave's binding: %v", err)
 	}
 	p, _, e, g := testAttestGpuPlacement(1)
-	if binding.gpuNonce = nonce; binding.verifyGpuPlacement(p, DefaultAttestSettings(), e, g) == nil {
+	if binding.gpuNonce = nonce; binding.verifyGpuPlacement(testAttestGpuSeller, p, DefaultAttestSettings(), e, testAttestGpuVerdict(g)) == nil {
 		t.Fatal("an enclave's GPU passed without a commitment")
 	}
 }
 
+// A driver with the hole of CVE-2026-65152 counts for no seller but Chutes,
+// whose lines may go down to the one its machines have (owner decision
+// 1703), and a driver above a line's lowest one is still not taken where it
+// has the hole and the lowest has not.
+func TestTeePlacementGpuDrivers(t *testing.T) {
+	settings := DefaultAttestSettings()
+	for _, test := range []struct {
+		lowest   string
+		others   bool
+		chutes   bool
+		measured map[string]bool
+	}{
+		{lowest: "595.112.13", others: true, chutes: true,
+			measured: map[string]bool{"595.112.13": true, "595.120.01": true, "595.112.12": false, "595.91.07": false, "620.70.10": true, "620.70.09": false, "640.10.01": true, "610.40.02": false}},
+		{lowest: "580.196.11", others: true, chutes: true,
+			measured: map[string]bool{"580.196.11": true, "595.91.07": false, "595.112.13": true, "570.211.01": false, "580.95.05": false}},
+		{lowest: "595.91.07", chutes: true,
+			measured: map[string]bool{"595.91.07": true, "595.91.06": false, "595.104.02": true, "595.112.13": true, "580.196.11": false, "620.60.01": false, "620.70.10": true}},
+		{lowest: "595.91.06"}, {lowest: "580.95.05"}, {lowest: "620.60.01"}, {lowest: "570.211.01"}, {lowest: "610.40.02"},
+		{lowest: ""}, {lowest: "595.112"}, {lowest: "595.112.13.1"}, {lowest: "595.112.130"}, {lowest: "0595.112.13"}, {lowest: "595.112.1"}, {lowest: " 595.112.13"}, {lowest: "R595"},
+	} {
+		p, _, _, _ := testAttestGpuPlacement(1)
+		p.GpuModel, p.GpuDriverMin = "b200", test.lowest
+		if others, chutes := p.validGpuFloor(settings, false), p.validGpuFloor(settings, true); others != test.others || chutes != test.chutes {
+			t.Errorf("a line from %q: others %t, Chutes %t, want %t, %t", test.lowest, others, chutes, test.others, test.chutes)
+		}
+		for driver, want := range test.measured {
+			if got := p.permitsGpuVersion(&AttestGpuClaims{DriverVersion: driver, VbiosVersion: p.GpuVbiosReleases[0].Version}); got != want {
+				t.Errorf("a line from %s takes %s: %t, want %t", test.lowest, driver, got, want)
+			}
+		}
+	}
+}
+
+// The machines that a line may name, and the numbers of their GPUs that a
+// model on them may use (owner decision 1705).
+func TestTeePlacementGpuShapes(t *testing.T) {
+	settings := DefaultAttestSettings()
+	for _, test := range []struct {
+		model, topology string
+		count           uint32
+		others, chutes  bool
+		// the numbers a model may use, 1 to 8
+		permits []int
+	}{
+		{model: "h200", topology: "ppcie", count: 8, others: true, chutes: true, permits: []int{8}},
+		{model: "h200", topology: "ppcie", count: 7},
+		{model: "h200", topology: "single", count: 1, others: true, permits: []int{1}},
+		{model: "h200", topology: "single", count: 8},
+		{model: "h200", topology: "mpt", count: 8},
+		{model: "b200", topology: "mpt", count: 8, others: true, chutes: true, permits: []int{1, 2, 3, 4, 5, 6, 7, 8}},
+		{model: "b300", topology: "mpt", count: 4, others: true, chutes: true, permits: []int{1, 2, 3, 4}},
+		{model: "b300", topology: "mpt", count: 9},
+		{model: "b200", topology: "ppcie", count: 8},
+		{model: "b200", topology: "single", count: 8, chutes: true, permits: []int{1}},
+		{model: "b200", topology: "mesh", count: 8},
+		{model: "rtx-pro-6000", topology: "single", count: 8, others: true, chutes: true, permits: []int{1, 2, 3, 4, 5, 6, 7, 8}},
+		{model: "rtx-pro-6000", topology: "mpt", count: 8},
+		{model: "a100", topology: "single", count: 1},
+	} {
+		p, _, _, _ := testAttestGpuPlacement(8)
+		p.GpuModel, p.GpuTopology, p.GpuCount = test.model, test.topology, test.count
+		if test.topology != "ppcie" {
+			p.GpuSwitchBiosReleases = nil
+		}
+		if test.model == "rtx-pro-6000" {
+			p.GpuVbiosReleases[0].Release = ""
+		}
+		if others, chutes := p.validGpuFloor(settings, false), p.validGpuFloor(settings, true); others != test.others || chutes != test.chutes {
+			t.Errorf("%d %s in %s: others %t, Chutes %t, want %t, %t", test.count, test.model, test.topology, others, chutes, test.others, test.chutes)
+		}
+		permits := []int(nil)
+		for count := range 10 {
+			if p.permitsGpuCount(count) {
+				permits = append(permits, count)
+			}
+		}
+		if (test.others || test.chutes) && !slices.Equal(permits, test.permits) {
+			t.Errorf("%d %s in %s: a model may use %v, want %v", test.count, test.model, test.topology, permits, test.permits)
+		}
+	}
+}
+
+// A card without a published floor is taken with the VBIOS versions that
+// the policy names, and one that has a floor never by its version alone.
+func TestTeePlacementGpuNamedVbios(t *testing.T) {
+	settings := DefaultAttestSettings()
+	p, _, _, _ := testAttestGpuPlacement(1)
+	p.GpuModel = "rtx-pro-6000"
+	if p.validGpuFloor(settings, true) {
+		t.Error("a release for a card that has none")
+	}
+	p.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "98.02.8D.00.01"}, {Version: "98.02.8D.00.02"}}
+	if !p.validGpuFloor(settings, true) {
+		t.Error("two versions named one by one")
+	}
+	for version, want := range map[string]bool{"98.02.8D.00.01": true, "98.02.8D.00.02": true, "98.02.8D.00.03": false, "98.02.8d.00.01": false, "": false} {
+		if got := p.permitsGpuVersion(&AttestGpuClaims{DriverVersion: "595.112.13", VbiosVersion: version}); got != want {
+			t.Errorf("VBIOS %q: %t, want %t", version, got, want)
+		}
+	}
+	p.GpuVbiosReleases = nil
+	if p.validGpuFloor(settings, true) || p.permitsGpuVersion(&AttestGpuClaims{DriverVersion: "595.112.13", VbiosVersion: "98.02.8D.00.01"}) {
+		t.Error("nothing named, and the card was taken")
+	}
+	p.GpuModel, p.GpuVbiosReleases = "b200", []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f"}}
+	if p.validGpuFloor(settings, true) || p.permitsGpuVersion(&AttestGpuClaims{DriverVersion: "595.112.13", VbiosVersion: "97.00.88.00.0f"}) {
+		t.Error("a b200 by its VBIOS's version alone")
+	}
+}
+
 // What a model may meet is said before its run, by the signed policy
-// alone: nothing for machines without GPUs or for a scheme that has a
-// commitment, and no broker's word changes it.
+// alone: the driver's hole while its machines may have it, others' cards in
+// the machine where the model uses some of it, open links on a board of
+// Hopper's. Nothing for machines without GPUs, and no broker's word changes
+// it.
 func TestTeeGpuNotesBeforeARun(t *testing.T) {
-	entry := &InferCatalogEntry{Kind: InferCatalogKindTee, Provider: "chutes"}
-	keys := func(kind InferCatalogKind, schemes []string, profiles ...*ComputePolicyProfile) []string {
-		policy := &ComputePolicy{Providers: []*ComputePolicyProvider{{Id: "chutes", Schemes: schemes, Profiles: profiles}}}
+	entry := &InferCatalogEntry{Kind: InferCatalogKindTee, Provider: "chutes", Model: "named"}
+	line := func(count uint32, profiles ...*ComputePolicyProfile) *ComputePolicy {
+		return &ComputePolicy{Providers: []*ComputePolicyProvider{{
+			Id: "chutes", Schemes: []string{ComputePolicySchemeChutesE2e}, Models: []*ComputePolicyModel{{Model: "named", GpuCount: count}}, Profiles: profiles,
+		}}}
+	}
+	keys := func(kind InferCatalogKind, policy *ComputePolicy) []string {
 		entry.Kind = kind
 		found := []string{}
 		for _, note := range inferGpuNotes(policy, entry) {
-			if note.Text == "" || note.Key == AttestGpuNoteKeyPlacement && !strings.HasSuffix(note.Text, "we rely on Chutes.") {
+			if note.Text == "" || note.Key == AttestGpuNoteKeyDriver && !strings.Contains(note.Text, "Until Chutes updates it") {
 				t.Errorf("the note %+v", note)
 			}
 			found = append(found, note.Key)
 		}
 		return found
 	}
-	single, _, _, _ := testAttestGpuPlacement(1)
-	eight, _, _, _ := testAttestGpuPlacement(8)
-	eight.Id = "eight"
-	chutes, plain := []string{ComputePolicySchemeChutesE2e}, &ComputePolicyProfile{Id: "plain"}
+	board, _, _, _ := testAttestGpuPlacement(8)
+	board.Id = "board"
+	shared, _, _, _ := testAttestGpuPlacement(1)
+	shared.Id, shared.GpuModel, shared.GpuTopology, shared.GpuCount = "shared", "b200", "mpt", 8
+	old := *shared
+	old.Id, old.GpuDriverMin = "old", "595.91.07"
+	plain := &ComputePolicyProfile{Id: "plain"}
+	revoked := line(1, &old, shared, board)
+	revoked.Revoked.Profiles = []string{old.Id}
 	for _, test := range []struct {
-		name string
-		got  []string
-		want []string
+		name   string
+		kind   InferCatalogKind
+		policy *ComputePolicy
+		want   []string
 	}{
-		{name: "one GPU", got: keys(InferCatalogKindTee, chutes, plain, single), want: []string{AttestGpuNoteKeyPlacement}},
-		{name: "eight GPUs", got: keys(InferCatalogKindTee, chutes, single, eight), want: []string{AttestGpuNoteKeyPlacement, AttestGpuNoteKeyMayBeUnencrypted}},
-		{name: "no GPU", got: keys(InferCatalogKindTee, chutes, plain), want: []string{}},
-		{name: "a scheme with a commitment", got: keys(InferCatalogKindTee, []string{"another-e2e-v1"}, single), want: []string{}},
-		{name: "no TEE", got: keys(InferCatalogKindDirect, chutes, single), want: []string{}},
+		{name: "a whole board of Hopper's", kind: InferCatalogKindTee, policy: line(8, plain, board), want: []string{AttestGpuNoteKeyMayBeUnencrypted}},
+		{name: "a whole board of Blackwell's", kind: InferCatalogKindTee, policy: line(8, shared), want: []string{}},
+		{name: "one card, which no board of Hopper's gives", kind: InferCatalogKindTee, policy: line(1, shared, board), want: []string{AttestGpuNoteKeyShared}},
+		{name: "an old driver", kind: InferCatalogKindTee, policy: line(8, &old), want: []string{AttestGpuNoteKeyDriver}},
+		{name: "one card and an old driver", kind: InferCatalogKindTee, policy: line(1, shared, &old), want: []string{AttestGpuNoteKeyDriver, AttestGpuNoteKeyShared}},
+		{name: "the old driver's machines revoked", kind: InferCatalogKindTee, policy: revoked, want: []string{AttestGpuNoteKeyShared}},
+		{name: "no GPU", kind: InferCatalogKindTee, policy: line(0, plain), want: []string{}},
+		{name: "no TEE", kind: InferCatalogKindDirect, policy: line(1, &old, board), want: []string{}},
+		{name: "no policy", kind: InferCatalogKindTee, want: []string{}},
 	} {
-		if !slices.Equal(test.got, test.want) {
-			t.Errorf("%s: %q, want %q", test.name, test.got, test.want)
+		if got := keys(test.kind, test.policy); !slices.Equal(got, test.want) {
+			t.Errorf("%s: %q, want %q", test.name, got, test.want)
 		}
-	}
-	entry.Kind = InferCatalogKindTee
-	revoked := &ComputePolicy{
-		Providers: []*ComputePolicyProvider{{Id: "chutes", Schemes: chutes, Profiles: []*ComputePolicyProfile{single, eight}}},
-		Revoked:   ComputePolicyRevoked{Profiles: []string{eight.Id}},
-	}
-	if notes := inferGpuNotes(revoked, entry); len(notes) != 1 || notes[0].Key != AttestGpuNoteKeyPlacement {
-		t.Errorf("eight GPUs whose profile is revoked: %+v", notes)
-	}
-	if notes := inferGpuNotes(nil, entry); notes != nil {
-		t.Errorf("no policy: %+v", notes)
 	}
 }
 
@@ -258,6 +412,8 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 	profile.GpuCount, profile.GpuModel = 1, "b200"
 	profile.GpuDriverMin, profile.GpuTopology = p.GpuDriverMin, p.GpuTopology
 	profile.GpuVbiosReleases = p.GpuVbiosReleases
+	model := changes.Providers[0].Models[0]
+	model.GpuCount = 1
 	args := &ComputePolicyBuildArgs{Changes: changes}
 	changes.Roots.NvidiaNras = []string{testAttestMeasured("nras certificate", 32)}
 	builder.settings.SellerPolicySignable = false
@@ -275,7 +431,7 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := policy.Provider(changes.Providers[0].Id).Profile(profile.Id)
-	if !got.validGpuFloor(DefaultAttestSettings()) {
+	if !got.validGpuFloor(DefaultAttestSettings(), true) {
 		t.Fatal("lost signed GPU floor")
 	}
 	gpu := &AttestGpuClaims{DriverVersion: p.GpuDriverMin, VbiosVersion: p.GpuVbiosReleases[0].Version}
@@ -292,6 +448,24 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 		t.Fatal("reader gate lost on recheck")
 	}
 	builder.settings.SellerPolicySignable = true
+
+	// a change of the model keeps how many cards it uses on the same pin, and names it for another
+	change := func(providerModelId string, gpuCount uint32) (*ComputePolicyBuild, error) {
+		return builder.Build(&ComputePolicyBuildArgs{Previous: build.Policy, Changes: &ComputePolicyChangeSet{Models: []*ComputePolicyModelChange{
+			{Provider: "teetest", Model: model.Model, ProviderModelId: providerModelId, GpuCount: gpuCount}}}})
+	}
+	for _, test := range []struct {
+		providerModelId string
+		gpuCount        uint32
+	}{{providerModelId: model.ProviderModelId}, {providerModelId: "chute-test-0002", gpuCount: 1}} {
+		if changed, err := change(test.providerModelId, test.gpuCount); err != nil || changed.Policy.Provider("teetest").Models[0].GpuCount != 1 {
+			t.Fatalf("the model at %s: %v", test.providerModelId, err)
+		}
+	}
+	if _, err := change("chute-test-0002", 0); err == nil || !strings.Contains(err.Error(), "gpu_count must be there") {
+		t.Fatalf("another chute without its count: %v", err)
+	}
+
 	profile.GpuVbiosReleases = append(profile.GpuVbiosReleases, profile.GpuVbiosReleases[0])
 	if _, err := builder.Build(args); err == nil {
 		t.Fatal("duplicate BIOS version")

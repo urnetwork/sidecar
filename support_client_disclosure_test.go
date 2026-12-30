@@ -58,6 +58,13 @@ func TestSupportQueuedApprovalWaitsForItsDisclosure(t *testing.T) {
 	if err != nil || offline.State != supportOutboxPending || offline.Disclosure != 2 || offline.Attempts != 1 || len(offline.Canonical) == 0 {
 		t.Fatalf("the approved draft was not waiting for an offline retry: %+v, %v", offline, err)
 	}
+	// the list names another reader and the device shows no text for it: the draft waits for no answer that can be given
+	setProvider("Fixture model B", 0)
+	world.sources.acknowledged = 0
+	if _, err := world.client.postScope(offline); err == nil || err.Error() != string(SupportHoldNewDraft) {
+		t.Fatalf("a draft for other readers, with no text beside the list: %v", err)
+	}
+	world.sources.acknowledged = 2
 	setProvider("Fixture model B", 3)
 	world.clock.advance(time.Minute)
 	world.pass()
@@ -173,6 +180,37 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 				t.Fatalf("the terminal hold still occupied delivery capacity: %+v, %v", state, err)
 			}
 		}(t)
+	}
+}
+
+// A list that gained a company needs a new draft even while no notice can be shown for it, and the message stays when the
+// earlier list and its notice are back (DESIGN-COMPUTE §28.13).
+func TestSupportQueuedApprovalStaysAfterAListItsNoticeLeavesOut(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.host.approved = true
+	queued, err := world.send(world.harnessArgs("The synthetic rehearsal build stopped.", testSupportCleanRun("grown-list")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(readers []*SupportSubprocessor, current uint32) {
+		world.sources.stateLock.Lock()
+		defer world.sources.stateLock.Unlock()
+		world.sources.readers, world.sources.current = readers, current
+	}
+	version := world.sources.current
+	// the device takes no notice that leaves out a company, so none is current
+	set([]*SupportSubprocessor{{Name: "Fixture company", Purpose: "synthetic triage", Retention: "0 days", Hosts: []string{"model.example.com"}}}, 0)
+	world.pass()
+	held, err := world.client.outboxItem(queued.ClientRef)
+	if err != nil || held.Hold != SupportHoldNewDraft || held.Attempts != 0 {
+		t.Fatalf("the message under a list that grew: %+v, %v", held, err)
+	}
+	set(nil, version)
+	world.pass()
+	world.pass()
+	held, err = world.client.outboxItem(queued.ClientRef)
+	if err != nil || held.Hold != SupportHoldNewDraft || len(world.service.snapshot()) != 0 {
+		t.Fatalf("the message after the earlier list came back: %+v, %d posts, %v", held, len(world.service.snapshot()), err)
 	}
 }
 

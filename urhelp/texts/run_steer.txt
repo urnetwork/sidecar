@@ -1,0 +1,17 @@
+ur run steer: tell a session something while it works on your task
+
+Sends text to the session that has the task. ur asks you before it goes out.
+
+Options:
+  <text>  what to say, in quotes
+  --follow-up  for after its current turn, not in the middle of it; a session
+      that takes text only between turns needs this
+
+Examples:
+  ur run steer 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 "Leave the docs alone"
+      it reads this at its next step
+  ur run steer 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --follow-up "Then commit"
+      it reads this once it is done with the turn
+
+See also:
+  ur run show

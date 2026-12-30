@@ -1,0 +1,14 @@
+ur jj bookmark forget: take bookmarks away, and no longer follow origin's
+
+As ur jj bookmark delete does, and origin's branches of the same names are no
+longer followed. They stay there.
+
+Examples:
+  ur jj bookmark forget porch-lights
+      one bookmark
+  ur jj bookmark forget porch-lights draft
+      two of them
+
+See also:
+  ur jj bookmark delete
+  ur jj bookmark untrack

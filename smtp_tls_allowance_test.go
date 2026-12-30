@@ -43,17 +43,6 @@ func (self *testApprovalWorld) tlsPolicy() *SmtpTlsPolicy {
 	return policy
 }
 
-// The phone approves request, and the requester's inbox takes the decision.
-func (self *testApprovalWorld) phoneApproves(request *StoredApprovalRequest) []byte {
-	self.t.Helper()
-	decision := self.approve(request)
-	self.log.putDecision(request.ApprovalId(), decision)
-	if err := self.inbox.Poll(self.t.Context()); err != nil {
-		self.t.Fatal(err)
-	}
-	return decision
-}
-
 // A mail_send to recipient in no run, as an app's own send, approved by the phone and spent.
 func (self *testApprovalWorld) spentMail(recipient string) (*StoredApprovalRequest, []byte) {
 	self.t.Helper()

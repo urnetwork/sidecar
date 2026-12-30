@@ -53,6 +53,8 @@ type GoAppBuild struct {
 	ToolsError string `json:"tools_error,omitempty"`
 	// the source isn't what the last file was built from
 	SourceMoved bool `json:"source_moved,omitempty"`
+	// the file that a build which ended well wrote
+	Sha256 string `json:"sha256,omitempty"`
 }
 
 // A build here, under the manager's state lock.
@@ -63,6 +65,8 @@ type goAppBuilding struct {
 	shown GoAppBuild
 	// the agent's run that asked for it, zero for the person
 	runId Id
+	// that agent waited for it and went on before its end, so its next call gets the end and builds nothing
+	unread bool
 }
 
 // A Go app's source as it stood when it was read.
@@ -71,10 +75,12 @@ type goAppSource struct {
 	bytes goAppFiles
 	// a file of it came from outside the network's own people, or from a run that read such a file
 	untrusted bool
+	// a file of it holds a connected service's data, which only some models may read
+	limitedUse bool
 }
 
 // Whether what a build of it answers can hold somebody else's words: a fault quotes the source it is in, and one in a
-// module quotes that. Only a module that go.mod requires is fetched, as an agent adds none.
+// module quotes that. Only a module that go.mod requires is in a build, as an agent adds none.
 func (self *goAppSource) quotesOutside() bool {
 	if self.untrusted {
 		return true
@@ -144,6 +150,7 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 		byteCount += len(content)
 		source.bytes[name] = content
 		source.untrusted = source.untrusted || harnessEvsTrust(info, deviceId) == harnessDesignTrustUntrusted
+		source.limitedUse = source.limitedUse || info.Provenance.MarksLimitedUse()
 		source.files = append(source.files, &GoAppSourceFile{Path: name, Version: goAppEvsVersion(info), Sha256: goAppSha256(content), ByteCount: int64(len(content))})
 		embeds = append(embeds, goAppEmbeds(name, content)...)
 		return nil
@@ -200,38 +207,55 @@ func (self *GoApps) readSource(ctx context.Context, repoId Id, folder string) (*
 
 // Builds a Go app, in the background: Follow tells of it, and the page shows it. addModules first adds the modules of
 // packages that go.mod has none for, which is the person's to ask. agent is nil for the person; its run is tainted
-// first where the build's answer can hold words from outside. A build that is out already goes on, and an agent is
-// refused where that one isn't its own.
+// first where the build's answer can hold words from outside, and ends the build with it (go_apps_agent.go). A build that
+// is out already goes on, and an agent is refused where that one isn't its own.
 func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agent *GoAppAgentRun) error {
+	_, err := self.beginBuild(ctx, key, addModules, agent)
+	return err
+}
+
+// Build, with the build that is out then.
+func (self *GoApps) beginBuild(ctx context.Context, key string, addModules bool, agent *GoAppAgentRun) (*goAppBuilding, error) {
 	if err := goAppPersonCalls(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	if agent != nil && addModules {
-		return goAppRefusal(GoAppRefusedNotAllowed, "an agent doesn't add modules to a Go app", nil)
+	if agent != nil {
+		if err := agent.stands(); err != nil {
+			return nil, err
+		}
+		if addModules {
+			return nil, goAppRefusal(GoAppRefusedNotAllowed, "an agent doesn't add modules to a Go app", nil)
+		}
 	}
 	builder := self.theHost().Builder
 	if builder == nil {
-		return ErrGoAppNoEngine
+		return nil, ErrGoAppNoEngine
 	}
 	_, toolsByteCount := builder.GoAppToolchain()
 	if agent != nil && toolsByteCount != 0 {
-		return goAppRefusal(GoAppRefusedNotAllowed, "the first build here downloads Go's compiler, so the person has to make it", nil)
+		return nil, goAppRefusal(GoAppRefusedNotAllowed, "the first build here downloads Go's compiler, so the person has to make it", nil)
 	}
 	record, err := self.record(ctx, key)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if agent != nil {
+		if err := self.admitAgentFolder(ctx, record, agent, true); err != nil {
+			return nil, err
+		}
 	}
 	source, err := self.readSource(ctx, record.RepoId, record.Folder)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	runId := Id{}
 	if agent != nil {
 		runId = agent.Run.Id()
-		if source.quotesOutside() {
-			if err := agent.Run.Taint(ctx, RunTaintUntrustedData); err != nil {
-				return err
-			}
+		if err := self.admitAgentSource(ctx, record, source); err != nil {
+			return nil, err
+		}
+		if err := source.reach(ctx, agent); err != nil {
+			return nil, err
 		}
 	}
 	buildCtx, cancel := context.WithCancel(self.ctx)
@@ -239,21 +263,24 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 	if 0 < toolsByteCount {
 		building.shown.Phase = GoAppPhaseTools
 	}
-	began, own := func() (bool, bool) {
+	out := func() *goAppBuilding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if out := self.keyBuilds[key]; out != nil && out.shown.Phase != "" {
-			return false, out.runId == runId
+		if out := self.keyBuilds[key]; out != nil && (out.shown.Phase != "" || out.unread && out.runId == runId && out.shown.isOf(record, source)) {
+			return out
 		}
 		self.keyBuilds[key] = building
-		return true, true
-	}()
-	if !began {
-		cancel()
-		if agent != nil && !own {
-			return goAppRefusal(GoAppRefusedNotAllowed, "somebody else builds this Go app now", nil)
-		}
 		return nil
+	}()
+	if out != nil {
+		cancel()
+		if agent != nil && out.runId != runId {
+			return nil, goAppRefusal(GoAppRefusedNotAllowed, "somebody else builds this Go app now", nil)
+		}
+		return out, nil
+	}
+	if agent != nil {
+		go self.endWithAgent(agent, building.done, cancel)
 	}
 	self.notify(key, false)
 	go func() {
@@ -265,12 +292,17 @@ func (self *GoApps) Build(ctx context.Context, key string, addModules bool, agen
 		self.stateLock.Unlock()
 		self.notify(key, false)
 	}()
-	return nil
+	return building, nil
+}
+
+// Whether the build made the Go app's last file of this very source.
+func (self *GoAppBuild) isOf(record *goAppRecord, source *goAppSource) bool {
+	return self.Sha256 != "" && record.File != nil && record.File.Sha256 == self.Sha256 && !source.moved(record.File)
 }
 
 // Builds and writes what it came to, and answers how it ended.
 func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goAppRecord, source *goAppSource, addModules bool, agent *GoAppAgentRun, building *goAppBuilding) *GoAppBuild {
-	built, err := builder.BuildGoApp(ctx, &GoAppBuildRun{Source: source.bytes, AddModules: addModules, Progress: func(progress *GoAppBuildProgress) {
+	built, err := builder.BuildGoApp(ctx, &GoAppBuildRun{Source: source.bytes, AddModules: addModules, Offline: agent != nil, Progress: func(progress *GoAppBuildProgress) {
 		moved := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -296,10 +328,16 @@ func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goA
 	case err != nil:
 		return &GoAppBuild{ErrorText: err.Error(), ToolsError: goAppToolsErrorOf(err)}
 	}
+	if agent != nil {
+		// what it may do here is asked again right before the first write
+		if err := self.admitAgentFolder(ctx, record, agent, true); err != nil {
+			return &GoAppBuild{ErrorText: err.Error()}
+		}
+	}
 	if err := self.keepBuilt(ctx, record, source, built, agent); err != nil {
 		return &GoAppBuild{ErrorText: "the file was built and couldn't be kept: " + err.Error()}
 	}
-	return &GoAppBuild{}
+	return &GoAppBuild{Sha256: goAppSha256(built.File)}
 }
 
 // Writes the file and what the build changed beside the source, each on the version that was read, and then the Go
@@ -709,43 +747,4 @@ func (self *GoApps) acceptFile(ctx context.Context, key string, file *GoAppFile,
 		return nil
 	})
 	return err
-}
-
-// Runs the Go app's last file in an agent's own run: under its taint, with its tools and nothing more, and no question
-// to the person.
-func (self *GoApps) RunForAgent(ctx context.Context, key string, agent *GoAppAgentRun) error {
-	if err := goAppPersonCalls(ctx); err != nil {
-		return err
-	}
-	if agent == nil || agent.Run == nil {
-		return ErrHarnessRunInvalid
-	}
-	if live := self.live(key); live != nil && (live.run.agent == nil || live.run.harness.Id() != agent.Run.Id()) {
-		return goAppRefusal(GoAppRefusedNotAllowed, "the person runs this Go app, or another agent does", nil)
-	}
-	record, err := self.record(ctx, key)
-	if err != nil {
-		return err
-	}
-	if record.File == nil {
-		return goAppRefusal(GoAppRefusedGone, "there is no file yet: build it first", nil)
-	}
-	_, err = self.start(ctx, record, record.File, nil, agent)
-	return err
-}
-
-// Ends a run that the agent started, and no other.
-func (self *GoApps) StopForAgent(ctx context.Context, key string, agent *GoAppAgentRun) error {
-	if err := goAppPersonCalls(ctx); err != nil {
-		return err
-	}
-	live := self.live(key)
-	if live == nil || agent == nil || live.run.agent == nil || live.run.harness.Id() != agent.Run.Id() {
-		return goAppRefusal(GoAppRefusedGone, "this agent runs no such Go app", nil)
-	}
-	live.run.cancel(errGoAppStopped)
-	if !self.awaitEnd(live) {
-		return goAppRefusal(GoAppRefusedFailed, "it doesn't end", nil)
-	}
-	return nil
 }

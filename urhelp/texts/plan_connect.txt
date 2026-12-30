@@ -1,0 +1,21 @@
+ur plan connect: sign in with your ChatGPT or Grok plan
+
+Shows what the company can see and asks you to type "I understand", then opens
+its sign-in page. Over SSH, open the page on another computer. If it ends on a
+page that doesn't load, paste that page's address in the terminal.
+
+Options:
+  chatgpt    the ChatGPT plan, of OpenAI
+  grok       the Grok plan, of xAI, which may stop other apps from using it
+  --another  sign in with another account than the one that is connected. ur asks
+      before it takes the other's place
+
+Examples:
+  ur plan connect chatgpt
+      connects your ChatGPT plan to this device
+  ur plan connect grok --another
+      changes to another Grok account
+
+See also:
+  ur plan ls
+  ur provider-key add

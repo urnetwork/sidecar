@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,8 +290,21 @@ func TestEnclaveTagClaim(t *testing.T) {
 	net.withTagOwner(plain, net.member)
 	net.mustRefuse(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
 		net.admission(net.incarnation("plain under a claim"), []Id{plain, EnclaveIdTagAtom(enclaveId)}, false, net.timeMs+60*60*1000, 0), ErrConfigRule)
-	net.mustRefuse(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-		net.admission(net.incarnation("plain with tag:enclave"), []Id{plain, EnclaveTagAtom()}, false, net.timeMs+60*60*1000, 0), ErrConfigRule)
+	// nor does tag:enclave beside it make it an enclave's own, whose first admission would claim it with every grant to it
+	refusedByTagRule := func(admit *protocol.SidecarAdmit) {
+		t.Helper()
+		verdict := net.mustRefuse(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, ErrConfigRule)
+		if !strings.Contains(verdict.Refusal.Error(), "a tag a tagOwners row governs is no enclave's own tag") {
+			t.Errorf("an enclave under an ordinary tag is refused by another rule: %v", verdict.Refusal)
+		}
+	}
+	refusedByTagRule(net.admission(net.incarnation("plain with tag:enclave"), []Id{plain, EnclaveTagAtom()}, false, net.timeMs+60*60*1000, 0))
+	sponsored := net.enclaveAdmission(net.incarnation("sponsored under a plain tag"), net.member, testConfigId("unused enclave"))
+	sponsored.TagIds = [][]byte{EnclaveTagAtom().Bytes(), plain.Bytes()}
+	refusedByTagRule(sponsored)
+	if claim := net.log.State().EnclaveTagClaim(plain); claim != nil {
+		t.Errorf("an ordinary tag is claimed: %v", claim)
+	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
 		net.admission(net.incarnation("plain alone"), []Id{plain}, false, net.timeMs+60*60*1000, 0))
 

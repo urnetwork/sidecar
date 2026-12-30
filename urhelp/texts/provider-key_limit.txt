@@ -1,0 +1,19 @@
+ur provider-key limit: the most that a key may cost in a month
+
+ur stops using the key for the rest of the calendar month (UTC) once it cost
+that much. Set a limit with the provider too, which is exact. ur asks for your
+yes.
+
+Options:
+  <usd>       dollars for each month, above 0, such as 20 or 7.50
+  --no-limit  no limit. Another program can't use the key then
+
+Examples:
+  ur provider-key limit anthropickey 20
+      up to 20 dollars a month
+  ur provider-key limit anthropickey --no-limit
+      as much as it costs
+
+See also:
+  ur provider-key
+  ur provider-key usage

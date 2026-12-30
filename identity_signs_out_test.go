@@ -95,42 +95,39 @@ func TestAnotherListThanTheOneShownSignsNothing(t *testing.T) {
 			world.view.set(open, true)
 		}, after: 1},
 	} {
-		t.Log(each.name)
-		{
-			world := newTestStaleWorld(t, true)
-			closed, open := []Id{}, world.admitWorker()
-			world.view.set(open, false)
-			for range each.before {
-				id := world.admitWorker()
-				world.view.set(id, true)
-				closed = append(closed, id)
-			}
-			approvalId := world.openNewWorker(t)
-			shown := world.signsOut(t, approvalId)
-			if len(shown.Ids()) != each.before {
-				t.Fatalf("shown %+v", shown)
-			}
-			each.change(world, closed, open)
-			if err := world.approve(WithSignsOutShown(t.Context(), shown.Ids()), approvalId); !errors.Is(err, ErrSidecarSignsOutChanged) {
-				t.Fatalf("a list that changed: %v", err)
-			}
-			if posts := world.deltaApi.postsSoFar(); len(posts) != 0 {
-				t.Fatalf("%d posts", len(posts))
-			}
-			if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
-				t.Fatalf("%d statements signed: %v", len(pendings), err)
-			}
-			// shown again as it is now, with no wait for the next read
-			again := world.signsOut(t, approvalId)
-			if len(again.Ids()) != each.after {
-				t.Fatalf("shown again %+v", again)
-			}
-			if err := world.approve(WithSignsOutShown(t.Context(), again.Ids()), approvalId); err != nil {
-				t.Fatal(err)
-			}
-			if revoked, admitted := world.posted(t); !sidecarSameBrowsers(revoked, again.Ids()) || !admitted {
-				t.Errorf("signed out %v, let in: %v", revoked, admitted)
-			}
+		world := newTestStaleWorld(t, true)
+		closed, open := []Id{}, world.admitWorker()
+		world.view.set(open, false)
+		for range each.before {
+			id := world.admitWorker()
+			world.view.set(id, true)
+			closed = append(closed, id)
+		}
+		approvalId := world.openNewWorker(t)
+		shown := world.signsOut(t, approvalId)
+		if len(shown.Ids()) != each.before {
+			t.Fatalf("%s: shown %+v", each.name, shown)
+		}
+		each.change(world, closed, open)
+		if err := world.approve(WithSignsOutShown(t.Context(), shown.Ids()), approvalId); !errors.Is(err, ErrSidecarSignsOutChanged) {
+			t.Fatalf("%s: a list that changed: %v", each.name, err)
+		}
+		if posts := world.deltaApi.postsSoFar(); len(posts) != 0 {
+			t.Fatalf("%s: %d posts", each.name, len(posts))
+		}
+		if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+			t.Fatalf("%s: %d statements signed: %v", each.name, len(pendings), err)
+		}
+		// shown again as it is now, with no wait for the next read
+		again := world.signsOut(t, approvalId)
+		if len(again.Ids()) != each.after {
+			t.Fatalf("%s: shown again %+v", each.name, again)
+		}
+		if err := world.approve(WithSignsOutShown(t.Context(), again.Ids()), approvalId); err != nil {
+			t.Fatal(each.name+":", err)
+		}
+		if revoked, admitted := world.posted(t); !sidecarSameBrowsers(revoked, again.Ids()) || !admitted {
+			t.Errorf("%s: signed out %v, let in: %v", each.name, revoked, admitted)
 		}
 	}
 }

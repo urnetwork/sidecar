@@ -149,7 +149,8 @@ type PlanPresentation struct {
 type PlanPresenter func(*PlanPresentation) (string, error)
 
 // Start a sign-in. The presenter never owns a flow. In particular, returning
-// an error immediately closes it.
+// an error immediately closes it. ErrPlanNotRevoked comes with a login that is
+// kept: it took the place of another account's, which its company was not told of.
 func (self *Sidecar) PresentPlanSignin(ctx context.Context, args *PlanSigninArgs, present PlanPresenter) error {
 	if args == nil || args.Origin != SidecarActConfirmed || !planLoginIdKnown(args.PlanId) || present == nil {
 		return ErrPlanSigninRefused
@@ -214,7 +215,11 @@ func confirmPlanAccount(ctx context.Context, id string, err error, present PlanP
 	if err != nil || answer != "replace" {
 		return ErrConnectDeclined
 	}
-	_, err = confirm(ctx, SidecarActConfirmed)
+	result, err := confirm(ctx, SidecarActConfirmed)
+	if err == nil && result.Ended != nil && !result.Ended.Revoked {
+		// the new login is kept; the former one still stands at the company, where only the person can end it now
+		err = ErrPlanNotRevoked
+	}
 	return err
 }
 

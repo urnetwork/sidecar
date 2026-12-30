@@ -12,7 +12,8 @@
 //	2 file      the act posts them, and the log is followed to their entry; a repeat finds the Delegation's row by its
 //	            id or posts the same bytes again, which api answers with their entry where it holds them, and a
 //	            refusal at a moved tip (409) signs anew at the new pin
-//	3 key       the reader key's object at gkm (UploadDelegationKey), which gkm takes once its state holds the row
+//	3 key       the reader key's object at gkm (UploadDelegationKey), which gkm takes once its state holds the row, and
+//	            which the key upkeep puts there again after a store's move (gkm_upkeep.go)
 //	4 wrap      the late DelegationWrap of the config's current generation to that key (DeliverDelegationWraps)
 //	5 mint      F, forward_only, a child of S's client under S's own token and DPoP proof, with the component's
 //	            client public key, its answer confirming admin_refused, strict_exp and forward_only: api answers a
@@ -327,6 +328,40 @@ func (self *Sidecar) saveForwardingSetupRecord(setup *sidecarForwardingSetup, re
 		return err
 	}
 	return writer.Commit()
+}
+
+// Joins the forwarding reader key to what serves it, which builds without this file too.
+func init() {
+	sidecarForwardingReaderKey = (*Sidecar).forwardingReaderKey
+}
+
+// This sidecar's forwarding Delegation in force in networkId and its reader key, as the setup recorded them, which the key
+// upkeep keeps at gkm; nil where none is in force, or the one that is came of no record of this sidecar's.
+func (self *Sidecar) forwardingReaderKey(networkId Id) (delegationId []byte, readerKey []byte, err error) {
+	setup, identity, err := self.forwardingSetupFor(networkId)
+	if errors.Is(err, ErrForwardingSetupUnavailable) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	state := setup.sources.Config.State()
+	if state == nil {
+		return nil, nil, nil
+	}
+	live := state.ForwardingDelegation(identity.SidecarId)
+	if live == nil {
+		return nil, nil, nil
+	}
+	record, err := self.forwardingSetupRecordIn(setup, state)
+	if err != nil || record == nil || !bytes.Equal(record.DelegationId, live.GetDelegationId()) {
+		return nil, nil, err
+	}
+	keys := &bridge.ForwardingKeys{}
+	if err := proto.Unmarshal(record.Keys, keys); err != nil {
+		return nil, nil, fmt.Errorf("the forwarding setup record's keys do not read: %w", err)
+	}
+	return bytes.Clone(record.DelegationId), keys.GetReaderXwingPublicKey(), nil
 }
 
 // Holds the keys to the forms §7.9's forwarding row takes and a setup hands off: a 16-byte key_set_id, a forwarding

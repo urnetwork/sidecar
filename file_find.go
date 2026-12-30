@@ -138,7 +138,9 @@ type FileFindResult struct {
 	Ignored  int      `json:"ignored,omitempty"`
 	Withheld int      `json:"withheld,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
-	Private  bool     `json:"private,omitempty"`
+	// The repos among it whose names this device put away, nil for none.
+	Away    *FileReposAway `json:"away,omitempty"`
+	Private bool           `json:"private,omitempty"`
 	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
 	tier   uint32
 	linked bool

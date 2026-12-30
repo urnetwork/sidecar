@@ -507,7 +507,11 @@ func harnessRecordAppendCall(ctx context.Context, tool *harnessDesignTool, call 
 	result.SetSource("record:append")
 	out := &harnessRecordAppendOut{Spooled: appended.Spooled, Version: appended.Version, AnnouncementId: harnessRecordIdText(appended.AnnouncementId)}
 	if !appended.Spooled {
-		out.EntryId, out.Log = ToolIdText(appended.EntryId), ToolIdText(appended.LogId)
+		if appended.EntryId != (Id{}) {
+			// a claim or handoff on the run's announcement is no entry
+			out.EntryId = ToolIdText(appended.EntryId)
+		}
+		out.Log = ToolIdText(appended.LogId)
 	}
 	return result.toolResult(network, out, nil)
 }

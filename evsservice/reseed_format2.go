@@ -19,9 +19,11 @@
 //	          (push_purge.go); a re-seeded push in parts lists them at its seal over every part's changes, since no
 //	          re-seeded part's record carries a replaced list
 //	replaced  5a's answer for a one-part push evs already holds is refused 409 VERSIONING while seg/ holds kind-5
-//	          content of a version of it that the re-seeded history replaces and its path's newest version does not
-//	          name: a stale mirror's upload, which went in before the call. That content is handed to the purge, as
-//	          the replacing commit's list named it, so a stale mirror resurrects nothing (FS-70)
+//	          content of a version of it that a later push let go of: a stale mirror's upload, which went in before
+//	          the call. That content is handed to the purge, as that push's list named it, so a stale mirror
+//	          resurrects nothing (FS-70). The path's newest version alone doesn't tell: a version before it that
+//	          switched versioning on may have taken the content over, which keeps it for good (§11.7's on row), and a
+//	          push that removed the path may have carried it to another (reseedLater)
 //	fence     5h's DROPPED fence is not run: a re-seed replays, ref after ref, a history the fence already held, so a
 //	          version of one ref citing what another ref's DROP lists is kept by the re-run job's mark, never refused
 //
@@ -32,7 +34,8 @@
 // runs again from its signed state (EVSB-M10-03).
 //
 // Not built, each leaving the content where it is: the replaced rule at a seal's or a part call's 5a, which step 4
-// has not read the paths for, and for a path whose head moved to another path epoch since the push.
+// has not read the paths for, for a path whose head moved to another path epoch since the push, and for a version that
+// neither its path's entry nor the head's window shows any more, or a removal that the window doesn't.
 //
 // Not safe for concurrent use: it lives on its attempt.
 
@@ -249,20 +252,13 @@ func (self *pushAttempt) reseedSettled(outcome *pushOutcome) *pushOutcome {
 			// still its path's newest, or read in another epoch: nothing here judges it replaced
 			continue
 		}
-		newest, refusal := evsPathNewestEntry(view, change.TokenPath)
-		if refusal != nil {
-			return outcome
-		}
-		named := map[string]bool{}
-		if newest != nil {
-			for _, locator := range newest.GetChain() {
-				named[string(locator.GetId())] = true
-			}
-		}
+		// the path's versions after this one, read once some of its content stands
+		var later []*reseedLater
+		isRead := false
 		candidate := &protocol.EvsPurgeCandidate{TokenPath: change.TokenPath.Components(), ReplacedVersion: entry.GetVersion()}
 		for _, locator := range entry.GetChain() {
 			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT ||
-				len(locator.GetId()) != sha256.Size || named[string(locator.GetId())] {
+				len(locator.GetId()) != sha256.Size {
 				continue
 			}
 			if segmentCluster == nil {
@@ -281,6 +277,15 @@ func (self *pushAttempt) reseedSettled(outcome *pushOutcome) *pushOutcome {
 			case err != nil:
 				// unread: the answer stays 5a's, and the content where it is
 				return outcome
+			}
+			if !isRead {
+				if later, err = self.readLater(change.TokenPath, pathEpoch, outcome.committedVersion); err != nil {
+					return outcome
+				}
+				isRead = true
+			}
+			if !reseedLetGo(later, string(locator.GetId())) {
+				continue
 			}
 			if locator.GetStaged() {
 				candidate.StagedSegmentIds = append(candidate.StagedSegmentIds, locator.GetId())
@@ -311,6 +316,112 @@ func (self *pushAttempt) reseedSettled(outcome *pushOutcome) *pushOutcome {
 	}
 	refusal := newEvsCheckRefusal(EvsCheckReasonReseedReplaced, "kind-5 content for a version the re-seeded history replaces")
 	return refusedOutcome(refusal.Reply(self.pushId))
+}
+
+// What a later push that wrote or removed a path names, of the content that the path's version before it held.
+type reseedLater struct {
+	// The segments that it names by a kind-5 locator, and those by a kind-1 one: of the path's new version, or, where
+	// the push removed the path, of every version that it wrote.
+	kind5Named map[string]bool
+	kind1Named map[string]bool
+	isRemoval  bool
+}
+
+// Whether a push let go of a version's kind-5 segment, by the pushes that wrote or removed its path after it, oldest
+// first: the first that doesn't name it did. One that names it by a kind-1 locator took it over for good, and a removal
+// that names it carried it to another path. None after it, or none that lets go of it, leaves it standing.
+func reseedLetGo(later []*reseedLater, segmentId string) bool {
+	for _, push := range later {
+		if push.kind1Named[segmentId] {
+			return false
+		}
+		if !push.kind5Named[segmentId] {
+			return true
+		}
+		if push.isRemoval {
+			return false
+		}
+	}
+	return false
+}
+
+// Reads what the pushes after commitVersion that wrote or removed tokenPath name, oldest first. None where the path's
+// entry and the head's window don't show each of them, which nothing here judges.
+func (self *pushAttempt) readLater(tokenPath sidecar.EvsTokenPath, pathEpoch uint64, commitVersion uint64) ([]*reseedLater, error) {
+	ctx, cancel := context.WithTimeout(self.engine.ctx, self.settings.PushAttemptTimeout)
+	defer cancel()
+	head, err := self.engine.heads.ReadCluster(ctx, self.cluster, self.repoId, self.refId)
+	if err != nil {
+		return nil, err
+	}
+	if head.Absent() || EvsHeadCurrentEpoch(head.Head) != pathEpoch {
+		return nil, nil
+	}
+	read, err := ReadEntry(ctx, self.cluster, self.repoId, self.refId, pathEpoch, tokenPath, head.Head.GetFoldedThrough())
+	if err != nil {
+		return nil, err
+	}
+	pushes := NewRecordPushSource(self.engine.records, self.engine.locator, self.cluster, self.repoId, self.refId)
+	scan, err := newNewestScan(ctx, read, head.Head, pushes)
+	if err != nil {
+		return nil, err
+	}
+	later := []*reseedLater{}
+	for limit := head.Version() + 1; ; {
+		newest, err := scan.below(limit)
+		if err != nil {
+			return nil, err
+		}
+		if newest.CommitVersion < commitVersion {
+			// the version itself is shown no more, so one after it may be missing too
+			return nil, nil
+		}
+		if newest.CommitVersion == commitVersion {
+			slices.Reverse(later)
+			return later, nil
+		}
+		push := &reseedLater{kind5Named: map[string]bool{}, kind1Named: map[string]bool{}, isRemoval: !newest.Exists}
+		changes := []*EvsCommittedChange{}
+		switch {
+		case newest.IndexVersion != nil:
+			changes = append(changes, &EvsCommittedChange{TokenPath: tokenPath, EntryVersion: newest.IndexVersion.GetEntryVersion()})
+		case newest.Exists && newest.Change != nil:
+			changes = append(changes, newest.Change)
+		case newest.CommitVersion < scan.firstVersion:
+			return nil, nil
+		default:
+			if _, changes, err = pushes.allChangesAt(ctx, newest.CommitVersion, scan.window[newest.CommitVersion-scan.firstVersion]); err != nil {
+				return nil, err
+			}
+		}
+		for _, change := range changes {
+			if err := push.note(change); err != nil {
+				return nil, err
+			}
+		}
+		later = append(later, push)
+		limit = newest.CommitVersion
+	}
+}
+
+// Notes what the version that a change writes names, nothing for a removal.
+func (self *reseedLater) note(change *EvsCommittedChange) error {
+	if len(change.EntryVersion) == 0 {
+		return nil
+	}
+	entry, err := parseEvsEntryVersion(change.EntryVersion)
+	if err != nil {
+		return err
+	}
+	for _, locator := range entry.GetChain() {
+		switch protocol.EvsLocatorKind(locator.GetKind()) {
+		case protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT:
+			self.kind5Named[string(locator.GetId())] = true
+		case protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT:
+			self.kind1Named[string(locator.GetId())] = true
+		}
+	}
+	return nil
 }
 
 // evsCitationsOf's input with the given staged items and versionless uploads in place of the view's staged bytes and

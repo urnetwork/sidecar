@@ -151,6 +151,107 @@ func TestModelEnclaveConfigReadsAgainWhatWasOvertaken(t *testing.T) {
 	}
 }
 
+// The stand-in evs of a vault, which counts the reads it answers.
+type testCountingVault struct {
+	world *evsTestWorld
+
+	stateLock sync.Mutex
+	readCount int
+}
+
+// See http.Handler.
+func (self *testCountingVault) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if evsTestIsRead(request) {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.readCount += 1
+		}()
+	}
+	self.world.ServeHTTP(writer, request)
+}
+
+// How many it answered since the last call.
+func (self *testCountingVault) take() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := self.readCount
+	self.readCount = 0
+	return count
+}
+
+// Every step of an agent's run on an enclave asks for the sponsor's settings, so only the first look lists the vault and
+// reads both files' content. Each one after it still sees what the sponsor changed: their settings, an enclave that runs
+// as another incarnation now, and one whose file is gone.
+func TestModelEnclaveConfigListsTheVaultOnce(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnclaveSponsorWorld(t)
+	core, incarnationId := world.core, world.incarnation.sidecarId
+	components := newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchEnclaveComponentName, func(*Sidecar) (*fetchEnclaveComponent, error) {
+			return &fetchEnclaveComponent{installed: &testFetchEnclaveEgress{}}, nil
+		}, nil),
+	})
+	core.compute.Store(components)
+	t.Cleanup(components.close)
+	vault := &testCountingVault{world: world.vault}
+	world.evs.args.Transport.(*evsTestTransport).handler = vault
+
+	settingsPath := EnclaveSettingsPath(world.file.EnclaveId)
+	running := world.file.Incarnations[0]
+	running.Step = EnclaveStepRunning
+	runsAs := func(id Id) []byte {
+		t.Helper()
+		running.SidecarId = &id
+		data, err := MarshalEnclaveSettingsFile(world.file, core.settings.Enclave)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	reads := func(what string, want string) int {
+		t.Helper()
+		vault.take()
+		config, err := core.modelEnclaveConfig(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if model, _ := config.Key("models", "default"); string(model) != want {
+			t.Fatalf("%s: the sponsor's model reads as %s, not %s", what, model, want)
+		}
+		return vault.take()
+	}
+	refuses := func(what string) {
+		t.Helper()
+		if config, err := core.modelEnclaveConfig(ctx); config != nil || !errors.Is(err, ErrPlanEnclave) {
+			t.Fatalf("%s reads %+v: %v", what, config, err)
+		}
+	}
+	world.vault.push(
+		&evsTestChange{path: path.Dir(MemberHarnessConfigPath), children: []string{path.Base(MemberHarnessConfigPath)}},
+		&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"models":{"default":"first"}}`)},
+	)
+	world.vault.push(
+		&evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}},
+		&evsTestChange{path: settingsPath, content: runsAs(incarnationId), segment: true},
+	)
+
+	first := reads("the first look", `"first"`)
+	if next := reads("the next look", `"first"`); next == 0 || first < 2*next {
+		t.Errorf("the next look sent %d reads, the first one %d", next, first)
+	}
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"models":{"default":"second"}}`)})
+	reads("a look after the sponsor's change", `"second"`)
+
+	world.vault.push(&evsTestChange{path: settingsPath, content: runsAs(NewId()), segment: true})
+	refuses("an enclave that runs as another incarnation")
+	world.vault.push(&evsTestChange{path: settingsPath, content: runsAs(incarnationId), segment: true})
+	reads("an enclave that runs as this one again", `"second"`)
+
+	world.vault.push(&evsTestChange{path: settingsPath})
+	refuses("an enclave whose file is gone")
+}
+
 // The sponsor's settings as the agents' role reads them before each step of a run, its files, its instructions and its
 // models with them: a read that the vault's other writers overtook is made again there too, as often and no more, and one
 // overtaken every time ends with its own error, which is no word on the enclave's standing.

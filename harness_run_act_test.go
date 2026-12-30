@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -59,21 +58,14 @@ func TestHarnessRunActStopsOneJob(t *testing.T) {
 			t.Fatalf("stopped it is %+v, %v", reply, err)
 		}
 	}
-	for {
-		work, err := world.harness.JobsAndMessages(agent.Id())
-		if err != nil {
+	testAwaitDone(t, "the end of the job that was stopped", func() bool {
+		if work, err = world.harness.JobsAndMessages(agent.Id()); err != nil {
 			t.Fatal(err)
 		}
-		if len(work.Jobs) == 1 {
-			if work.Jobs[0].Job != jobs[1] || work.Jobs[0].Status != "running" {
-				t.Fatalf("what goes on is %+v", work.Jobs[0])
-			}
-			break
-		}
-		if err := ctx.Err(); err != nil {
-			t.Fatal(err)
-		}
-		runtime.Gosched()
+		return len(work.Jobs) == 1
+	})
+	if work.Jobs[0].Job != jobs[1] || work.Jobs[0].Status != "running" {
+		t.Fatalf("what goes on is %+v", work.Jobs[0])
 	}
 	close(finish)
 	agent.jobs.workers.Wait()

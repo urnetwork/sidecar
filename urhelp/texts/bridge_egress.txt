@@ -1,0 +1,24 @@
+ur bridge egress: choose the device through which traffic leaves
+
+Other traffic, to the internet, then goes out where that device is. ur asks you
+first. A device offers itself with ur bridge expose 0.0.0.0/0.
+
+Options:
+  <egress>  a device that offers itself, or several with commas between them;
+      tag:<name> for those with this tag; auto to let ur choose; none for no other
+      way out
+  --require-default-egress  only with devices: ur tun can't be told to leave other
+      traffic alone
+  --device=<name>  set it for another device of yours, and as an admin for any
+
+Examples:
+  ur bridge egress house-server
+      this device's traffic leaves from house-server
+  ur bridge egress auto --device=dana-laptop
+      lets ur choose for dana-laptop
+  ur bridge egress none
+      no other way out
+
+See also:
+  ur tun
+  ur bridge expose

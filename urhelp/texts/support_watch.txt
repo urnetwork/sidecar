@@ -1,0 +1,17 @@
+ur support watch: wait for news from support
+
+Prints a line for each change of a matter, until you end it with Ctrl-C.
+
+Options:
+  <id>  one matter alone; all of yours if left out
+  --notes  the text of each answer too
+
+Examples:
+  ur support watch
+      every change, as it comes
+  ur support watch 100171 --notes
+      one matter, with the answers
+
+See also:
+  ur support
+  ur support show

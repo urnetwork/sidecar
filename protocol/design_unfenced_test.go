@@ -1176,7 +1176,8 @@ message ApprovalNotice {
 }
 // DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
 // numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
-// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140),
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor, untrusted_target and first_in_session
+// (QD-2129, QD-2140),
 // and marked, for an act like one the person said should have been asked.
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
@@ -1189,7 +1190,7 @@ enum AutoRule {
   AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
   AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
   AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16; AUTO_RULE_HARNESS_RUN = 17;
-  AUTO_RULE_FLOOR = 18; AUTO_RULE_UNTRUSTED_TARGET = 19;
+  AUTO_RULE_FLOOR = 18; AUTO_RULE_UNTRUSTED_TARGET = 19; AUTO_RULE_FIRST_IN_SESSION = 20;
 }
 
 // sidecar/protocol/record.proto

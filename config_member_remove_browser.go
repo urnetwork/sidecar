@@ -103,13 +103,13 @@ func (self *MemberRemoval) Digest() string {
 	return hex.EncodeToString(removalHash.Sum(nil))
 }
 
-// What keeps signerMemberId's device signerId from removing memberId: the log's own rule for one signature
-// (configCheckMemberRevoke), and the server's, which has somebody who manages the Team removed by an Owner alone. nil
-// for nothing.
+// What keeps signerMemberId's device signerId from removing memberId: that its person agreed to it (approvalCapable), the
+// log's own rule for one signature (configCheckMemberRevoke), and the server's, which has somebody who manages the Team
+// removed by an Owner alone. nil for nothing.
 func (self *ConfigState) removalRefusal(signerId Id, signerMemberId Id, memberId Id, timeMs int64) error {
 	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
 	member, signer := self.members[memberId], self.members[signerMemberId]
-	if signer == nil || signerMemberId == memberId {
+	if signer == nil || signerMemberId == memberId || !self.approvalCapable(signerId) {
 		return ErrSidecarApprovalAuthority
 	}
 	if self.memberManages(memberId) {

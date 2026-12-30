@@ -166,6 +166,98 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 	}
 }
 
+// A storage that comes home from our servers while the log names devices whose storage was on its way there takes those names
+// off the log at its end, once: the storage may go to another device of the network then, and each of them may be removed. The
+// first of them only cleans up by then. It keeps its name where our servers never held one of the network's folders, which may
+// be on that device alone, and so does one that had given its store over, for what it brought is told by it.
+func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// The device named first: its store went to our servers whole, or it gave its own over.
+		first bool
+		gives bool
+		// A folder of the log that our servers never held.
+		unplaced bool
+		// How many designations end, and whether the first device's stands.
+		ends   int
+		stands bool
+	}{
+		{name: "two devices wait", ends: 2},
+		{name: "a device gave its store over", gives: true, ends: 2, stands: true},
+		{name: "the first device only cleans up", first: true, ends: 3},
+		{name: "a folder is on the first device alone", first: true, unplaced: true, ends: 2, stands: true},
+	} {
+		log := newStoreDesignationLogTest(t)
+		log.bringsFiles(t)
+		net, first, unplaced := log.net, testConfigDevice{}, []Id{}
+		if c.first || c.gives {
+			first = net.designated("the desktop that had the storage")
+		}
+		if c.gives {
+			net.mustPost(first, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(first, "the desktop's store"))
+		}
+		if c.unplaced {
+			unplaced = append(unplaced, net.createGeneralRepo("the photos"))
+		}
+		laptop, tablet := net.designated("the laptop that waits"), net.designated("the tablet that waits")
+		log.follow()
+		genesis := bytes.Clone(net.log.State().genesisChain[:])
+		home := StorageStoreRef{Mode: StorageModeIsland, HolderId: &log.signer.sidecarId, GenesisSha256: genesis}
+		kept := storageStateStoreRef(home.clone())
+		if err := errors.Join(log.sidecar.BeginStoreMoveDurably(), log.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreArriving = &kept
+		})); err != nil {
+			t.Fatal(err)
+		}
+		goesUp := func() bool {
+			return (&storageHomeStanding{state: net.log.State(), inUse: home}).goesUp()
+		}
+		held := laptop
+		if c.first || c.gives {
+			held = first
+		}
+		if !goesUp() || checkDeviceRevokeMoving(net.log.State(), held.sidecarId, DeviceRevokeLost) == nil {
+			t.Fatalf("CONTROL FAILED: %s: the devices that the log names hold nothing back", c.name)
+		}
+
+		access, err := openStorageWholeAccess(t.Context(), log.sidecar, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis}, home, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if access.Leaves == nil {
+			t.Fatal("the move home ends nothing that the log says of other devices")
+		}
+		for again := range 2 {
+			// the store in use stays api's, which hears the statements here: nothing serves the one at home
+			if err := access.Leaves(t.Context(), unplaced); err != nil {
+				t.Fatalf("%s: the end of the move: %v", c.name, err)
+			}
+			posts := len(log.deltaApi.postsSoFar())
+			if posts != c.ends {
+				t.Fatalf("%s: %d statements after end %d, not the ends of %d designations", c.name, posts, again+1, c.ends)
+			}
+			if again == 0 {
+				for index := range posts {
+					log.land(t, index)
+				}
+				log.follow()
+			}
+		}
+		state := net.log.State()
+		if stands := hostedStorageComesFrom(state, first.sidecarId); stands != c.stands || goesUp() != c.stands {
+			t.Errorf("%s: the first device's name stands %t, and the storage is on its way to our servers %t", c.name, stands, goesUp())
+		}
+		for _, device := range []testConfigDevice{laptop, tablet} {
+			if err := checkDeviceRevokeMoving(state, device.sidecarId, DeviceRevokeLost); err != nil {
+				t.Errorf("%s: one that brought nothing can't be removed: %v", c.name, err)
+			}
+		}
+		if err := checkDeviceRevokeMoving(state, first.sidecarId, DeviceRevokeLost); c.unplaced && err == nil {
+			t.Errorf("%s: that device may be removed with the folder", c.name)
+		}
+	}
+}
+
 // A log whose sequencer answers a release as the test says.
 type testLogReleaser struct {
 	ConfigProjectionReader

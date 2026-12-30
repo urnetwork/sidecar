@@ -12,11 +12,13 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -607,6 +609,59 @@ func TestDrainWaitsForConnectionsAndCloseEndsPreambles(t *testing.T) {
 	w.service.ServeTestStream(w.networkId, w.clientId, w.sidecarId, otherEdge)
 	if _, err := other.Read(make([]byte, 1)); err == nil {
 		t.Fatal("a drained engine took a stream")
+	}
+}
+
+// An api that is away holds a drain no longer than FlushTimeout: the drain says how much api has not answered for, and
+// the end says that it is lost.
+func TestDrainEndsWithApiAwayAndSaysWhatItCouldNotSend(t *testing.T) {
+	log := &captureLogger{}
+	w := newEdgeWorld(t, func(world *edgeWorld) { world.log = log })
+	w.verifier.SetScript(&sidecartest.FakeSmtpProofScript{HoldAfterClientRecords: 3, MailForwardedAtClientRecord: 5})
+	if splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), nil); splice.err != nil {
+		t.Fatal(splice.err)
+	}
+	sends := w.loggedSends()
+	if len(sends) != 1 || sends[0].ByteCount == 0 {
+		t.Fatalf("sends %+v", sends)
+	}
+	if _, err := w.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHost, KeyPrefix: "quota.ReportUsage", Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+		t.Fatal(err)
+	}
+	retryAt := w.clock.Now().Add(sidecar.DefaultQuotaUsageBatcherSettings().RetryTimeout)
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		w.service.Drain()
+	}()
+	// api refused the window, which waits for its next try
+	for {
+		pending, added := w.clock.WatchTimers()
+		if slices.ContainsFunc(pending, func(at time.Time) bool { return at.Equal(retryAt) }) {
+			break
+		}
+		select {
+		case <-added:
+		case <-w.ctx.Done():
+			t.Fatal("the drain never sent its last usage")
+		}
+	}
+	w.clock.Advance(w.settings.FlushTimeout)
+	select {
+	case <-drained:
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
+		t.Fatal("the drain still waits for api past its bound")
+	}
+	unsent := fmt.Sprintf("1 usage events, %d transfer bytes", sends[0].ByteCount)
+	said := func(start string) bool {
+		return slices.ContainsFunc(log.Lines(), func(line string) bool { return strings.HasPrefix(line, start) && strings.Contains(line, unsent) })
+	}
+	if !said("[smtpedge]the drain's last usage: not answered yet: ") {
+		t.Errorf("the drain said %q, not the %s", log.Lines(), unsent)
+	}
+	w.service.Close()
+	if !said("[usage]smtpedge ended before api answered for ") {
+		t.Errorf("the end said %q, not the %s", log.Lines(), unsent)
 	}
 }
 

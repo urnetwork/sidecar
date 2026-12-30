@@ -1,0 +1,14 @@
+ur tune forget: delete a tuning from this computer
+
+Deletes its result and its tries, after your yes. Settings that you use from it
+stay in use.
+
+Examples:
+  ur tune forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      deletes that tuning
+  ur tune forget 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur tune back
+  ur tune status

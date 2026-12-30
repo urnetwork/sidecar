@@ -768,6 +768,12 @@ func evsDeleteText(entry *sidecartest.BlobHistoryEntry) string {
 	return fmt.Sprintf("%s's DELETE of %s on %s at %s", actor, entry.Key, entry.ClusterId, entry.Invoked.UTC().Format(time.RFC3339Nano))
 }
 
+// Whether a committed version names the object: one that none names is an orphan's, whose going FI-6 judges.
+func (self *evsFormat2Check) named(repoId sidecar.Id, name string) bool {
+	repo := self.repoById[repoId]
+	return repo != nil && 0 < len(repo.namers[name])
+}
+
 // Whether every namer of an object is a versionless version that a later version of its ref replaced: a purge's
 // candidate, whose absence FI-1 excuses and FI-16 judges.
 func (self *evsFormat2Check) purgeCandidate(repoId sidecar.Id, name string) bool {

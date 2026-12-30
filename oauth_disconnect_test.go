@@ -713,7 +713,8 @@ func TestDisconnectServiceNoLongerListed(t *testing.T) {
 }
 
 // The listing goes again by itself while it fails. The person hears of a connection to replace once for each device they
-// lost, however many tries another list of the same device or the next lost device's takes.
+// lost, at the first try that reaches the device, however many tries another list of the same device or the next lost
+// device's takes. They hear once more of a removed device that is found compromised, whose offer says so from then on.
 func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
@@ -752,9 +753,29 @@ func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
 	if calendars := lifecycle.CalendarRevoked(); len(calendars) != 2 {
 		t.Errorf("the calendar links listed %d times for two devices", len(calendars))
 	}
-	// taken again by a compromise's cascade: the first offer for that device stands still
+	compromised := func() []sidecar.Id {
+		t.Helper()
+		offers, err := lifecycle.Replace().Offers(ctx)
+		if err != nil || len(offers) != 2 {
+			t.Fatalf("%d offers for two devices: %v", len(offers), err)
+		}
+		sidecarIds := []sidecar.Id{}
+		for _, offer := range offers {
+			if offer.Compromise {
+				sidecarIds = append(sidecarIds, offer.SidecarId)
+			}
+		}
+		return sidecarIds
+	}
+	if sidecarIds := compromised(); len(sidecarIds) != 0 {
+		t.Errorf("the offers of two lost devices name %v as compromised", sidecarIds)
+	}
+	// taken again by a compromise's cascade, at a new position
 	connect.world.Revoke(first, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true, Compromise: true})
-	tries("after the first device is found compromised", 2)
+	tries("after the first device is found compromised", 3)
+	if sidecarIds := compromised(); !slices.Equal(sidecarIds, []sidecar.Id{first.Id}) {
+		t.Errorf("the offers name %v as compromised, want %s", sidecarIds, first.Id)
+	}
 }
 
 // A device admitted after a revocation is asked nothing for it, and a listing whose offer could not be kept raises nothing

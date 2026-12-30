@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -377,36 +379,47 @@ func TestGoAppOpensAFileToWriteIt(t *testing.T) {
 	}
 }
 
-// WASM-14: a Go app of an agent without the tool learns nothing of what repositories there are, and one with it reads what
-// the agent reads. Opening a file to write it takes the agent's tool for writing.
+// WASM-14: a Go app of an agent that may read no more learns nothing of what repositories there are, and one of an agent that
+// reads gets what the agent gets. Opening a file to write it takes the agent's tool for writing.
 func TestGoAppOfAnAgentReadsByEvsPaths(t *testing.T) {
+	readTools := []string{HarnessToolEvsList, HarnessToolEvsRead}
 	for _, c := range []struct {
-		tools             []string
+		tools []string
+		// what the agent is refused once its Go app runs
+		refused           string
 		wantThere         GoAppCode
 		wantNone          GoAppCode
 		wantClosed        GoAppCode
 		wantOpenedToWrite GoAppCode
 	}{
-		{[]string{HarnessToolEvsList}, GoAppCodeRefused, GoAppCodeRefused, GoAppCodeRefused, GoAppCodeRefused},
-		{[]string{HarnessToolEvsRead}, 0, GoAppCodeNotFound, GoAppCodeNotFound, GoAppCodeRefused},
-		{[]string{HarnessToolEvsRead, HarnessToolEvsWrite}, 0, GoAppCodeNotFound, GoAppCodeNotFound, 0},
+		{tools: readTools, refused: HarnessToolEvsRead, wantThere: GoAppCodeRefused, wantNone: GoAppCodeRefused, wantClosed: GoAppCodeRefused, wantOpenedToWrite: GoAppCodeRefused},
+		{tools: readTools, wantNone: GoAppCodeNotFound, wantClosed: GoAppCodeNotFound, wantOpenedToWrite: GoAppCodeRefused},
+		{tools: append(slices.Clone(readTools), HarnessToolEvsWrite), wantNone: GoAppCodeNotFound, wantClosed: GoAppCodeNotFound},
 	} {
+		isRunning := atomic.Bool{}
 		world := newGoAppTestWorld(t)
 		device := world.addDevice("laptop", world.host())
 		_, family := device.addRepo(protocol.RepoKind_REPO_KIND_GENERAL, "family")
 		family.put("a/b", "one", device.id, &EvsPushProvenance{})
 		closedId, _ := device.addRepo(protocol.RepoKind_REPO_KIND_GENERAL, "closed")
 		device.network.parts.policy(true, protocol.AclAction_ACL_ACTION_READ, closedId, true)
-		device.build(goAppTestSource, func(program *goAppTestProgram) int {
-			what := " with " + strings.Join(c.tools, ", ")
+		sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+			isRunning.Store(true)
+			what := " with " + strings.Join(c.tools, ", ") + " without " + c.refused
 			program.call("evs.read", map[string]any{"path": "ur://family/a/b"}, "").want(t, "reading"+what, c.wantThere)
 			program.call("evs.read", map[string]any{"path": "ur://zebra/a/b"}, "").want(t, "a repository that isn't there"+what, c.wantNone)
 			program.call("evs.read", map[string]any{"path": "ur://closed/a/b"}, "").want(t, "one that the agent may not read"+what, c.wantClosed)
 			program.call("evs.read", map[string]any{"path": "/family/a/b", "toWrite": true}, "").want(t, "opening it to write"+what, c.wantOpenedToWrite)
 			return 0
 		})
-		agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher", Tools: c.tools}
-		if err := device.apps.RunForAgent(t.Context(), world.key, agent); err != nil {
+		agent := newGoAppTestAgent(t, device, c.tools...)
+		agent.Refusal = func(ctx context.Context, tool string) error {
+			if isRunning.Load() && tool == c.refused {
+				return ErrHarnessToolOff
+			}
+			return nil
+		}
+		if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); err != nil {
 			t.Fatal(err)
 		}
 		device.awaitState(GoAppStateFinished)

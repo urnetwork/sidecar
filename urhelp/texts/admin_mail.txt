@@ -1,0 +1,15 @@
+ur admin mail: turn mail off or on for the whole network
+
+This is for every device and address of the network. ur mail disable is for this
+computer alone. Only an Owner or Admin can do it. ur says what it means and asks
+for your yes, and then you agree in your browser.
+
+Examples:
+  ur admin mail disable
+      no address of the network takes mail
+  ur admin mail enable
+      they take mail again
+
+See also:
+  ur mail status
+  ur mail disable

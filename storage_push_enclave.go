@@ -126,23 +126,32 @@ func (self *SidecarMigration) EnclaveRestarts() bool {
 // Gives the enclave's page its hooks for a move into an enclave: whether it still waits, allowing the restart, and saying that the
 // computer is gone.
 func init() {
-	enclaveStoreMoveWaits = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
-		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
-		return migration != nil && migration.pushedInto().ProvenId == nil && !migration.Home.Committed, err
+	enclaveStoreMoveWaits = enclavePushWaits
+	enclaveStoreAllowRestart = allowEnclaveRestart
+	enclaveStoreGone = enclavePushGone
+}
+
+// Whether the move into the enclave still waits for the enclave to show that it can restart.
+func enclavePushWaits(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
+	migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
+	return migration != nil && migration.pushedInto().ProvenId == nil && !migration.Home.Committed, err
+}
+
+// Has the device that makes the move write down that a yes for the enclave's restart, opening, may be signed.
+func allowEnclaveRestart(ctx context.Context, sidecar *Sidecar, enclaveId Id, opening *StorageEnclaveOpening) error {
+	return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart, Opening: opening})
+}
+
+// Ends the move into an enclave whose computer is gone; the device that makes the move keeps the storage.
+func enclavePushGone(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	if err := sidecar.noteEnclaveGone(tagId); err != nil {
+		return err
 	}
-	enclaveStoreAllowRestart = func(ctx context.Context, sidecar *Sidecar, enclaveId Id, opening *StorageEnclaveOpening) error {
-		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart, Opening: opening})
+	if err := sidecar.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone}); err != nil {
+		return err
 	}
-	enclaveStoreGone = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		tagId := EnclaveIdTagAtom(enclaveId)
-		if err := sidecar.noteEnclaveGone(tagId); err != nil {
-			return err
-		}
-		if err := sidecar.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone}); err != nil {
-			return err
-		}
-		return sidecar.keepPushedHolder(ctx, tagId)
-	}
+	return sidecar.keepPushedHolder(ctx, tagId)
 }
 
 // The open move of the network's storage into the enclave of tagId, as the device that makes it has it, and that device's
@@ -223,7 +232,8 @@ func (self *Sidecar) actOnPush(ctx context.Context, tagId Id, call *StorageMigra
 // How long an act waits for the end of the runner's step at hand, which reads another device.
 const enclaveActWaitTime = time.Minute
 
-// updateRecord, once a step that is under way has ended.
+// updateRecord, once a step that is under way has ended. The step reads another device, so the wait is of real time, as
+// its context's bound is.
 func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migrationId Id, change func(migration *SidecarMigration)) (*SidecarMigration, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, enclaveActWaitTime)
 	defer cancel()

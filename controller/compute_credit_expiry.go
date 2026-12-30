@@ -15,7 +15,8 @@
 //	                      daily run owes each once and a date a new credit moved owes its own;
 //	                    - at or past it, in one transaction under the network's fence, with the date read again under
 //	                      the account's lock (a credit added meanwhile moved it): any overrun drawn from the network's
-//	                      non-promotional lots first, as the next lot credited would pay it (§9.4), then every lot's
+//	                      non-promotional lots first, as the next lot credited would pay it (§9.4), and what is
+//	                      left of one whose charges are past their retention paid by them too, then every lot's
 //	                      remainder beyond what the reserves hold lapses into lapsed_nano_usd, the reserves' credit
 //	                      kept in the lots their charges draw first, and settled falls by as much, never as a charge;
 //	                      then the projection through the drop script's version guard, and §9.9's states at once.
@@ -179,24 +180,27 @@ type computeCreditLapseResult struct {
 }
 
 // The amounts a lapse takes from lots, given in the order ComputeCreditExpiryLotsInTx lists them: the promotions
-// lapse whole, and the rest keep reserved between them, the first in the order first, lapsing what is left past it.
-// The changes to write, and what lapses in all.
-func computeCreditLapseChanges(lots []*model.ComputeLot, reserved int64) ([]*model.ComputeLotChange, int64) {
+// lapse whole, and the rest keep reserved between them, the first in the order first, and lapse what is left past it.
+// Of that, overrun is no credit but what the settled balance is already short of the lots by: it leaves the lots, first
+// in the order first, and lapses nothing. The changes to write, and what lapses in all.
+func computeCreditLapseChanges(lots []*model.ComputeLot, reserved int64, overrun int64) ([]*model.ComputeLotChange, int64) {
 	changes := []*model.ComputeLotChange{}
 	lapsed := int64(0)
-	keep := max(reserved, 0)
+	keep, spent := max(reserved, 0), max(overrun, 0)
 	for _, lot := range lots {
-		remaining := max(lot.RemainingNanoUsd, 0)
+		remaining, paid := max(lot.RemainingNanoUsd, 0), int64(0)
 		if lot.Kind != model.ComputeLotKindPromotion {
 			kept := min(keep, remaining)
 			keep -= kept
 			remaining -= kept
+			paid = min(spent, remaining)
+			spent -= paid
 		}
 		if remaining <= 0 {
 			continue
 		}
-		changes = append(changes, &model.ComputeLotChange{LotId: lot.LotId, RemainingDelta: -remaining, LapsedAddNanoUsd: remaining})
-		lapsed += remaining
+		changes = append(changes, &model.ComputeLotChange{LotId: lot.LotId, RemainingDelta: -remaining, LapsedAddNanoUsd: remaining - paid})
+		lapsed += remaining - paid
 	}
 	return changes, lapsed
 }
@@ -249,6 +253,13 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err != nil {
 			return err
 		}
+		// What is left of the overrun has no charge to be drawn for, since they are kept for ChargeRetention: settled is
+		// that much less than the lots hold, and lapsing it as well would leave it to the person's next purchase again.
+		remaining, err := model.ComputeLotsRemainingInTx(env, ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		overrun := remaining - account.SettledNanoUsd
 		owed, err := computeCreditOwedInTx(env, ctx, tx, settings, networkId)
 		if err != nil {
 			return err
@@ -257,16 +268,18 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err != nil {
 			return err
 		}
-		changes, lapsed := computeCreditLapseChanges(lots, owed)
-		if lapsed == 0 {
+		changes, lapsed := computeCreditLapseChanges(lots, owed, overrun)
+		if len(changes) == 0 {
 			result.drawn = drawn
 			return nil
 		}
 		if err := model.ComputeLotsChangeInTx(env, ctx, tx, changes); err != nil {
 			return err
 		}
-		if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
-			return err
+		if 0 < lapsed {
+			if _, err := model.ComputeAccountMoveInTx(env, ctx, tx, networkId, -lapsed, nil, now); err != nil {
+				return err
+			}
 		}
 		result.lapsed = lapsed
 		result.drawn = drawn

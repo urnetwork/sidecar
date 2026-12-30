@@ -179,6 +179,7 @@ func (self *sidecarInferLocal) inferPull() (*InferPull, error) {
 		Settings:       settings,
 		Clock:          self.sidecar.clock,
 		Log:            self.sidecar.log,
+		Installed:      self.sidecar.ReadSettingsAhead,
 	})
 	if err != nil {
 		return nil, err

@@ -3,13 +3,23 @@
 // Settings › Privacy › Saved secrets (T41) sees only metadata. The
 // platform owns the control surface and confirmation. A native application
 // cannot display, edit or fill a saved input through these methods. It can
-// save one that the person types there, for a service they connected.
+// save one that the person types there, for a service they connected. A
+// browser's saves wait for the person's presence key.
 package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"unicode/utf8"
+)
+
+// The word and the line of a private value's save, beside
+// harness_save_facts.go's.
+const (
+	HarnessSaveWordPrivateValue = "private_value"
+	// What the person's agents ask for it by.
+	HarnessSaveFactPrivateName = "private_name"
 )
 
 // One place that a value can be saved for. The person sees both the
@@ -115,5 +125,37 @@ func (self *humanSecretStore) saveChosen(ctx context.Context, name string, choic
 	if err != nil || !slices.Contains(choices, choice) {
 		return ErrHumanInputUnavailable
 	}
+	if err := self.confirmChosen(ctx, name, choice); err != nil {
+		return err
+	}
 	return self.Save(ctx, choice.Destination, HumanInputField{Label: name, Kind: "text"}, value)
+}
+
+// Has the person confirm in a browser which service may get what they typed,
+// at which address and under which name. The value is in no line and in
+// nothing that is signed: the key origin's own sheet took it. Nobody is asked
+// for a name that the store would refuse anyway.
+func (self *humanSecretStore) confirmChosen(ctx context.Context, name string, choice HumanSecretChoice) error {
+	if self.gate == nil {
+		return nil
+	}
+	content, err := json.Marshal(&struct {
+		Name   string            `json:"name"`
+		Choice HumanSecretChoice `json:"choice"`
+	}{Name: name, Choice: choice})
+	if err != nil {
+		return ErrHumanInputUnavailable
+	}
+	gate, err := self.gate(&harnessSaving{save: HarnessSavePrivateValue, content: content, facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.part(HarnessSaveWordPrivateValue, "a private value is saved for a service").name(ApprovalLineService, choice.Label)
+		facts.name(ApprovalFieldUrl, choice.Destination.Origin).name(HarnessSaveFactPrivateName, name)
+	})})
+	if err != nil || gate.confirmed {
+		return err
+	}
+	saved, err := self.listSaved(ctx)
+	if err != nil || !HumanSecretNameValid(name) || slices.ContainsFunc(saved, func(other HumanSecret) bool { return other.Name == name }) {
+		return ErrHumanInputUnavailable
+	}
+	return gate.confirm(ctx, choice.Destination.ConnectionId)
 }

@@ -29,8 +29,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A per-client gkm work hint's bytes as gkm writes them (gkmservice/hints.go's gkmHintBody): group, epoch,
-// kind and, for a late ask, the asker as its wrap path names it.
+// A per-client gkm work hint's bytes as gkm writes them (gkmservice/hints.go's gkmHintBody): group, kind
+// and, for a late ask, the asker as its wrap path names it.
 func testGkmHintBody(t testing.TB, kind protocol.GkmHintKind, groupId *sidecar.Id, recipient string) []byte {
 	t.Helper()
 	hint := &protocol.GkmHint{Kind: kind, Recipient: []byte(recipient)}

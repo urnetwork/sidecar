@@ -226,7 +226,7 @@ func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPi
 	for _, name := range written {
 		args := FileFindArgs{Path: name.name}
 		if err := FileFindInPlaces(places, &args, repos, false); err == nil {
-			sets, _, err := fileRepoSets(limit, args, repos)
+			sets, _, _, err := fileRepoSets(limit, args, repos)
 			if err != nil {
 				continue
 			}

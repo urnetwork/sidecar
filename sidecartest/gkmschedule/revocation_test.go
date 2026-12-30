@@ -151,8 +151,8 @@ func TestRevocationSuiteKeysMembersRefuseARotationThatKeepsADroppedReaderOrAddsA
 		if !recipients[hostile.SidecarId()] || recipients[target.SidecarId()] {
 			t.Errorf("generation 3's wraps (adds %v): to h %v, to %s %v", adds, recipients[hostile.SidecarId()], target.Label, recipients[target.SidecarId()])
 		}
-		if reached := world.RemovedReach(target); key.Generation() <= reached {
-			t.Errorf("%s reaches generation %d, and the member writes under %d (adds %v)", target.Label, reached, key.Generation(), adds)
+		if reached := world.RemovedReach(target); reached != 2 {
+			t.Errorf("%s reaches generation %d, not the hostile writer's 2 alone, and the member writes under %d (adds %v)", target.Label, reached, key.Generation(), adds)
 		}
 	}
 }

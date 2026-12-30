@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"testing"
 )
@@ -48,7 +49,9 @@ func TestAppServiceOverlayReachesADevicesPrivateName(t *testing.T) {
 	if err != nil || !held || address != world.address.Addr() {
 		t.Fatalf("the device's name: %v, %v, %v", address, held, err)
 	}
-	conn, err := overlay.Dial(ctx, target)
+	// a window's first check of its own is over before the rules change
+	var conn net.Conn
+	world.recheck(func() { conn, err = overlay.Dial(ctx, target) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +66,7 @@ func TestAppServiceOverlayReachesADevicesPrivateName(t *testing.T) {
 	if _, err := io.ReadFull(conn, answer); err != nil || string(answer) != "PROPFIND" {
 		t.Fatalf("it answered %q, %v", answer, err)
 	}
-	world.network.set(nil, nil, nil)
+	world.recheck(func() { world.network.set(nil, nil, nil) })
 	if _, _, err := overlay.Resolve(ctx, "nas."+testCalendarOwnZone); err == nil {
 		t.Error("a device the rules no longer link has an address")
 	}

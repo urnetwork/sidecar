@@ -1,0 +1,14 @@
+ur enclave stop: stop an enclave, and keep its settings
+
+Its agents stop and the hourly price ends. What was set aside for it and isn't
+used comes back to your balance. ur asks you first.
+
+Examples:
+  ur enclave stop build
+      stops the enclave build, after your yes
+  ur enclave stop build --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur enclave start
+  ur enclave rm

@@ -92,7 +92,8 @@ func TestWriteAtTipConfirmsItsCommitUnread(t *testing.T) {
 }
 
 // An app whose system has no temporary directory that it may write, as Android's is, writes at a tip all the same: the
-// scratch repository is made in the client's own directory and is gone after the write.
+// scratch repository is made in the client's own directory and is gone after the write. A page has no directory at all, and
+// its memory holds the scratch.
 func TestWriteAtTipMakesItsScratchInTheClientsDirectory(t *testing.T) {
 	own := t.TempDir()
 	missing := filepath.Join(t.TempDir(), "none")
@@ -106,6 +107,13 @@ func TestWriteAtTipMakesItsScratchInTheClientsDirectory(t *testing.T) {
 	write := func() error {
 		_, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "notes/a.md", Content: strings.NewReader("first\n"), AgentLabel: "agent one"})
 		return err
+	}
+	if gitScratchInMemory {
+		writer.repo.client.args.TemporaryDirectory = missing
+		if err := write(); err != nil {
+			t.Fatalf("a page's write, which has no directory: %v", err)
+		}
+		return
 	}
 	if err := write(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("CONTROL FAILED: a write with no temporary directory: %v", err)

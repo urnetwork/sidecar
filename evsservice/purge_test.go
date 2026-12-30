@@ -539,6 +539,41 @@ func TestPurgerDrainsDueItems(t *testing.T) {
 	}
 }
 
+// A stopping process waits for what falls due before its drain ends, and for nothing after it: that is left to the sweep
+// at once.
+func TestPurgerDrainLeavesWhatFallsDueAfterItsEnd(t *testing.T) {
+	fixture := newPurgeFixture(t, nil)
+	settings := DefaultPurgerSettings()
+	settings.DrainTimeout = settings.Allowance / 2
+	purger, err := NewPurger(fixture.ctx, fixture.host.ServiceHost(), &PurgerDeps{
+		Format2: fixture.gate, Newest: fixture.newest, Usage: fixture.usage, Settings: settings, wait: fixture.clock.Advance,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer purger.Close()
+	path := checkTestPath("x")
+	within, after := fixture.segment("within", 10), fixture.segment("after", 10)
+	purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{within}, nil, nil))
+	fixture.clock.Advance(settings.Allowance * 3 / 4)
+	purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{after}, nil, nil))
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		purger.Drain()
+	}()
+	// the first falls due, the second three quarters of the allowance later
+	fixture.clock.Advance(settings.Allowance / 4)
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the drain waits for what falls due after its end: %+v, %d ids queued", purger.Stats(), purger.QueuedIdCount())
+	}
+	if stats := purger.Stats(); fixture.segmentStored(within) || !fixture.segmentStored(after) || stats.DeletedCount != 1 || stats.SweepCount != 1 || purger.QueuedIdCount() != 0 {
+		t.Fatalf("a drain that ends before the allowance did %+v with %d ids queued", stats, purger.QueuedIdCount())
+	}
+}
+
 // Under observe a stopping process waits for no allowance: it counts what it holds and ends, on a clock nobody moves.
 // What it took early is never deleted, though the mode turns on before it is reached.
 func TestPurgerDrainUnderObserveWaitsForNothing(t *testing.T) {

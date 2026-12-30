@@ -789,7 +789,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 			result.Events = append(result.Events, answer)
 		}
 		env := &CalendarToolEnv{AgentId: agent.Id(), RunId: run.Id(), ToolCallId: callId, Authorize: authorize}
-		answer, err := core.writeOutward(ctx, env, call, live, actions, result)
+		answer, err := core.writeOutward(ctx, env, call, live, actions, result, false, nil)
 		if err != nil || answer == nil {
 			t.Fatalf("the Calendar result failed: %v", err)
 		}

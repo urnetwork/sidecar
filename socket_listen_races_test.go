@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,6 +194,41 @@ func TestSocketListenTakesItsTargetOnTheGenerationThatStands(t *testing.T) {
 	if err == nil {
 		remove()
 		t.Error("the listener is not on the dispatcher of the generation that stands")
+	}
+}
+
+// A closed listener holds nothing of its generation, which can last for days: on the code before, a goroutine of each
+// waited for the generation's end, and kept the listener with it (WASM-16).
+func TestSocketListenCloseLeavesNoGoroutineOnItsGeneration(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	fixture.generation.subprotocol = newTestSubprotocol(t, nil).subprotocol
+	waiting := func() string {
+		profile := &strings.Builder{}
+		if err := pprof.Lookup("goroutine").WriteTo(profile, 1); err != nil {
+			t.Fatal(err)
+		}
+		for stack := range strings.SplitSeq(profile.String(), "\n\n") {
+			if strings.Contains(stack, `"listens":"here"`) {
+				return stack
+			}
+		}
+		return ""
+	}
+	var listener *SocketListener
+	pprof.Do(t.Context(), pprof.Labels("listens", "here"), func(ctx context.Context) {
+		listener = fixture.listen(t, "db/primary", nil)
+	})
+	if waiting() == "" {
+		t.Fatal("no goroutine waits for the end of the listener's generation")
+	}
+	listener.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
+	defer cancel()
+	for stack := waiting(); stack != ""; stack = waiting() {
+		if ctx.Err() != nil {
+			t.Fatalf("the closed listener left\n%s", stack)
+		}
+		runtime.Gosched()
 	}
 }
 

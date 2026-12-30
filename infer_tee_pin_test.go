@@ -247,6 +247,7 @@ func TestTeePathMovesTheRunOnlyForCause(t *testing.T) {
 		response := *world.chutes
 		tdx := *world.chutes.tdx
 		response.tdx = &tdx
+		response.chuteId = provider.modelId
 		response.nonce = nonce
 		response.bodyNonce = hex.EncodeToString(nonce)
 		brokenLock.Lock()

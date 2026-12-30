@@ -768,3 +768,41 @@ func TestEnclaveBrokerTellsMembersOfTheIndexer(t *testing.T) {
 		}
 	}
 }
+
+// A keeper's start that its own device gives up while the room joins ends as failed, which its next start is judged by.
+// A person's start ended there is stopped, as before.
+func TestEnclaveBrokerKeeperStartGivenUpFails(t *testing.T) {
+	for _, test := range []struct {
+		keeper bool
+		state  protocol.EnclaveState
+	}{{keeper: true, state: enclaveFailed}, {state: enclaveStopped}} {
+		rooms, store, provider, _, _, launch := newTestEnclaveLifecycle(t)
+		authority := &testEnclaveBrokerAuthority{permitted: true, refused: true}
+		broker, err := NewEnclaveBroker(rooms, authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := testEnclaveBrokerFixture(t, broker)
+		authority.caller, authority.network = f.sidecarId, f.networkId
+		ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+		launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+		launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+		testPrepareEnclaveApproval(t, launch)
+		if _, err := rooms.Create(t.Context(), launch); err != nil {
+			t.Fatal(err)
+		}
+		store.record.KeeperStart = test.keeper
+		for _, state := range []protocol.EnclaveState{enclaveAttesting, enclaveProvisioned, enclaveJoining} {
+			if _, err := rooms.Transition(t.Context(), ref, state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// asked twice, as by a device whose first answer was lost
+		for range 2 {
+			response := f.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId)+"/stop?incarnation=1", f.token(), "", nil)
+			if response.Code != http.StatusOK || provider.deleteCount != 1 || !store.record.VmGone || store.record.State != test.state {
+				t.Fatalf("a keeper's start %t: %d, %+v", test.keeper, response.Code, store.record)
+			}
+		}
+	}
+}

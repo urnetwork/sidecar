@@ -45,10 +45,10 @@ func (self *gkmGroupWorld) readRecoveryWraps(token string, memberId sidecar.Id) 
 	return recorder.Code, reply.GetWraps()
 }
 
-// §10.8's recovery wraps: a rotator stages them while gen/<g> is absent, on the repo's cluster; a fetch, by the
-// member's device or its unadmitted client under recovery:<member_id>, serves the newest whose c8 is gen/<g>'s and
-// passes a lost claim's; recovery:<member_id> reaches no other member's; after a rebind the member's device re-wraps
-// to the new binding and deletes the old binding's.
+// §10.8's recovery wraps: a rotator stages them, to the member's current binding, while gen/<g> is absent, on the repo's
+// cluster; a fetch, by the member's device or its unadmitted client under recovery:<member_id>, serves the newest whose
+// c8 is gen/<g>'s and passes a lost claim's; recovery:<member_id> reaches no other member's; after a rebind the member's
+// device re-wraps to the new binding and deletes the old binding's.
 func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	world := newGkmActiveWorld(t)
 	fixture := world.fixture

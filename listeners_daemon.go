@@ -79,6 +79,10 @@ const (
 	DaemonMethodListenersWatch      = "listeners.watch"
 	DaemonMethodListenersPlanRule   = "listeners.plan_rule"
 	DaemonMethodListenersAddRule    = "listeners.add_rule"
+
+	DaemonMethodListenersPlanAccess   = "listeners.plan_access"
+	DaemonMethodListenersAskAccess    = "listeners.ask_access"
+	DaemonMethodListenersCancelAccess = "listeners.cancel_access"
 )
 
 var (
@@ -369,6 +373,9 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersMap, Network: true, Confirm: true, Long: true, Handler: self.mapIt},
 		{Name: DaemonMethodListenersPlanRule, Network: true, Handler: self.planRule},
 		{Name: DaemonMethodListenersAddRule, Network: true, Confirm: true, Handler: self.addRule},
+		{Name: DaemonMethodListenersPlanAccess, Network: true, Handler: self.planAccess},
+		{Name: DaemonMethodListenersAskAccess, Network: true, Confirm: true, Handler: self.askAccess},
+		{Name: DaemonMethodListenersCancelAccess, Network: true, Confirm: true, Handler: self.cancelAccess},
 	}
 }
 

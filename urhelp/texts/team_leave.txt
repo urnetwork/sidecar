@@ -1,0 +1,20 @@
+ur team leave: leave a Team
+
+ur says what ends and what stays and asks you, and then you agree once more in
+the browser. Your access ends at once, on all of your devices, and only an
+invite brings you back. The Team keeps its files, mail and agents, also those
+that you made. The last Owner can't leave.
+
+Options:
+  --device  agree on another computer or phone, with a code, where this one has no
+      browser
+
+Examples:
+  ur team leave plum-team
+      leaves it, after your yes here and in the browser
+  ur team leave plum-team --device
+      the same, with a code for another device
+
+See also:
+  ur team delete
+  ur logout

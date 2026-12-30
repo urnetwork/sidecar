@@ -8,12 +8,14 @@ package sidecar
 // the walk that keeps secrets out of replies.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -24,10 +26,13 @@ import (
 // A daemon hosting one network's Sidecar, the compute methods registered over a client on a scripted api.
 type testComputeDaemonWorld struct {
 	daemon    *Daemon
+	client    *ComputeClient
 	networkId Id
 	transport *scriptedApiTransport
 	checkouts *atomic.Int32
 	price     *atomic.Int64
+	// the period the plans are read with, as JSON, nil for none
+	period *atomic.Pointer[string]
 }
 
 // The world, its api answering redeem with a lot, or code_redeemed for the code the test names refused, and the
@@ -44,9 +49,14 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 	checkouts := &atomic.Int32{}
 	price := &atomic.Int64{}
 	price.Store(29_990_000_000)
+	period := &atomic.Pointer[string]{}
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
 		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}}`, price.Load())
+			current := ""
+			if held := period.Load(); held != nil {
+				current = `,"period":` + *held
+			}
+			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}%s}`, price.Load(), current)
 		},
 		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
 			checkouts.Add(1)
@@ -106,7 +116,7 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 			t.Fatal(err)
 		}
 	}
-	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price}
+	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price, period: period, client: client}
 }
 
 // A balance read never purchases credit. The human prompt stays off the
@@ -556,6 +566,94 @@ func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
 	changed := &ComputeCheckout{}
 	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
 		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
+	}
+	// a store's plan names the sidecar that reported it and its device, and what it renews as
+	reporter, store := NewId(), *original
+	store.Current = ComputePeriod{Tier: "mini", State: "active", Market: "app_store", StartMs: 1, EndMs: 2, StoreSidecarId: &reporter, StoreDevice: "an iPhone",
+		NextTier: "pro", NextStartMs: 2}
+	body, err = json.Marshal(&DaemonComputeCheckoutParams{Network: network, Review: &store, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}})
+	if err != nil || !daemonComputeCheckoutValid(body) {
+		t.Fatalf("the review of a store's plan does not read: %s, %v", body, err)
+	}
+}
+
+// An app paired with this daemon changes a plan that a store sold: the review it sends back names the device whose app
+// reported that plan, by its id and by its name in the network's config, and holds at the daemon's own read of it. A
+// review that names another device does not.
+func TestDaemonComputeTierReviewOfAStoresPlan(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	phoneId := NewId()
+	world.client.host = &testComputeStoreHost{computeClientHost: world.client.host, names: map[Id]string{phoneId: "Dana's iPhone"}}
+	period := fmt.Sprintf(`{"tier":"mini","state":"active","market":"app_store","start_ms":1,"end_ms":2,"store_sidecar_id":%q}`, phoneId)
+	world.period.Store(&period)
+	network := world.networkId.String()
+	list := world.call(t, DaemonModeControl, DaemonMethodComputeTiers, &DaemonComputeParams{Network: network}, false)
+	tiers := &ComputeTiers{}
+	if list.Error != nil || json.Unmarshal(list.Result, tiers) != nil || tiers.Period == nil || tiers.Period.StoreSidecarId == nil || *tiers.Period.StoreSidecarId != phoneId {
+		t.Fatalf("the plans %s, %v", list.Result, list.Error)
+	}
+	reviewed := tiers.Review(ComputeTierPro)
+	elsewhere, otherId := *reviewed, NewId()
+	elsewhere.Current.StoreSidecarId = &otherId
+	send := func(review *ComputeTierReview) *daemonRpcResponse {
+		return world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, &DaemonComputeCheckoutParams{Network: network, Review: review, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}}, true)
+	}
+	if send(&elsewhere).Error == nil || world.checkouts.Load() != 0 {
+		t.Fatal("a review of another device's plan reached checkout")
+	}
+	if reply := send(reviewed); reply.Error != nil || world.checkouts.Load() != 1 {
+		t.Fatalf("a change of a store's plan: %s, %v, %d checkouts", reply.Result, reply.Error, world.checkouts.Load())
+	}
+}
+
+// The same change on a device whose config names the phone, as every device's of a network with a config does: the plans
+// come with that name, so the review that goes back has it. It is a label, so a phone that is renamed before the person's
+// yes is no other plan.
+func TestDaemonComputeTierReviewNamesTheStoresDevice(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	phoneId := NewId()
+	names := &testComputeStoreHost{computeClientHost: world.client.host, names: map[Id]string{phoneId: "Dana's iPhone"}}
+	world.client.host = names
+	period := fmt.Sprintf(`{"tier":"mini","state":"active","market":"app_store","start_ms":1,"end_ms":2,"store_sidecar_id":%q}`, phoneId)
+	world.period.Store(&period)
+	network := world.networkId.String()
+	for count, name := range []string{"Dana's iPhone", "Dana's old iPhone", ""} {
+		list := world.call(t, DaemonModeControl, DaemonMethodComputeTiers, &DaemonComputeParams{Network: network}, false)
+		tiers := &ComputeTiers{}
+		if list.Error != nil || json.Unmarshal(list.Result, tiers) != nil || tiers.Period == nil || tiers.Period.StoreDevice != "Dana's iPhone" {
+			t.Fatalf("the plans %s, %v", list.Result, list.Error)
+		}
+		names.names[phoneId] = name
+		reply := world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, &DaemonComputeCheckoutParams{Network: network, Review: tiers.Review(ComputeTierPro),
+			ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}}, true)
+		if reply.Error != nil || int(world.checkouts.Load()) != count+1 {
+			t.Fatalf("a change where the phone is named %q by now: %s, %v, %d checkouts", name, reply.Result, reply.Error, world.checkouts.Load())
+		}
+		names.names[phoneId] = "Dana's iPhone"
+	}
+}
+
+// The daemon takes back each field of the review that its own plans can fill, and none that they don't have.
+func TestDaemonComputeCheckoutTakesTheWholeReview(t *testing.T) {
+	phoneId := NewId()
+	review := &ComputeTierReview{NetworkId: NewId(), NetworkPlan: "community", Tier: ComputeTierPro, MonthNanoUsd: 1, AtRenewal: true, Current: ComputePeriod{
+		Tier: "mini", State: "active", Market: "app_store", StartMs: 1, EndMs: 2, StoreSidecarId: &phoneId, StoreDevice: "Dana's iPhone", NextTier: "pro", NextStartMs: 2}}
+	for _, value := range []reflect.Value{reflect.ValueOf(*review), reflect.ValueOf(review.Current)} {
+		for index := range value.NumField() {
+			if value.Field(index).IsZero() {
+				t.Errorf("%s.%s is not in the fixture", value.Type(), value.Type().Field(index).Name)
+			}
+		}
+	}
+	body, err := json.Marshal(&DaemonComputeCheckoutParams{Network: "fixture", Review: review, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !daemonComputeCheckoutValid(body) {
+		t.Errorf("a review with every field is refused: %s", body)
+	}
+	if other := bytes.Replace(body, []byte(`"store_device"`), []byte(`"store_name"`), 1); daemonComputeCheckoutValid(other) {
+		t.Errorf("a review with another field is taken: %s", other)
 	}
 }
 

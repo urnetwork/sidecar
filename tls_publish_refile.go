@@ -8,7 +8,8 @@
 //  1. The name must be one this device publishes now, over http, under one requested grant: a name it does not
 //     publish is ErrTlsPublishAbsent (the sdk's not_publisher), and a standing grant, a raw publication or a grant
 //     that is not the publication's exact live grant (another effective grant or publisher, an expiry gone, a rule
-//     that also reaches something else; AclState.tlsPublishRefilePredecessor) is ErrTlsRefileRefused, filing nothing.
+//     that also reaches something else; AclState.tlsPublishRefilePredecessor) is ErrTlsRefileRefused, filing nothing,
+//     and so is a publication of a device that may publish nothing now, suspended with its person say.
 //     A re-file asking what the publication already has files nothing either.
 //  2. The action is a version-7 publish: the new audience, open routes and visitors-pay mode, the predecessor's grant
 //     id and the publication's 16 random bytes, made when it was published (publish_generation), its grant asking the
@@ -112,6 +113,11 @@ func tlsRefilePredecessorAt(state *AclState, sidecarId Id, name string, grantId 
 	predecessor, err := state.tlsPublishRefilePredecessor(sidecarId, name, grantId, now.UnixMilli())
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w: %w", ErrTlsRefileRefused, err)
+	}
+	// what the log would take from this device is not what it may have now: a suspended person's publishes nothing
+	subject := AclSidecarSubject(sidecarId)
+	if resolved := state.resolvePublisher(&subject, now.UnixMilli()); resolved.deny != 0 {
+		return 0, 0, fmt.Errorf("%w: %w: the publisher is %s", ErrTlsRefileRefused, ErrConfigAuthority, resolved.deny)
 	}
 	return predecessor.expiresMs, aclPublishVisitorPays(predecessor.row.GetVisitorPays()), nil
 }

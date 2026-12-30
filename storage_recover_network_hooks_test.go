@@ -157,6 +157,19 @@ func (self *ReseedNetworkTestDevice) serveEvs(writer http.ResponseWriter, reques
 		}
 	case route == "activate":
 		self.steps = append(self.steps, "activate")
+	case request.Method == http.MethodGet && (route == "refs" || route == "drops"):
+		// a repo just placed again holds neither a ref nor a DROP
+		self.steps = append(self.steps, route)
+		reply := proto.Message(&protocol.EvsDropsReply{})
+		if route == "refs" {
+			reply = &protocol.EvsRefsReply{Format: 1, All: true}
+		}
+		body, err := proto.Marshal(reply)
+		if err != nil {
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writer.Write(body)
 	case route == "reseed":
 		body, err := io.ReadAll(request.Body)
 		call := &protocol.EvsReseedRequest{}

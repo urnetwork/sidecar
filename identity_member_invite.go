@@ -876,6 +876,13 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 		return ErrMemberInviteMalformed
 	}
 	if identity == nil || secrets == nil {
+		// an enrollment answers once it is written down, and the run loop's next pass takes the identity from there
+		if err := self.WaitSettled(ctx); err != nil {
+			return err
+		}
+		identity, secrets = self.currentIdentity(), self.currentCoreSecrets()
+	}
+	if identity == nil || secrets == nil {
 		return ErrSidecarNoIdentity
 	}
 	mac, err := fragment.JoinMac(&MemberInviteJoin{
@@ -1102,6 +1109,12 @@ type SidecarJoinState struct {
 // This device's own state in its network's log. While it waits, a look sends its join again where that is due
 // (SidecarSettings.MemberJoinInterval), so asking often is free. ErrSidecarNoIdentity before enrollment.
 func (self *Sidecar) JoinState(ctx context.Context) (*SidecarJoinState, error) {
+	if self.currentIdentity() == nil && self.enrolledNetworkId() != nil {
+		// an enrollment has just landed, whose identity the run loop's next pass takes up
+		if err := self.WaitSettled(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ask, err := self.memberAsk()
 	if err != nil {
 		return nil, err

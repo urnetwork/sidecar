@@ -57,18 +57,16 @@ type fileEditorVersion struct {
 }
 
 // Who changed the version, as the person is told: what the config and their record say, else the agent that the version's
-// own provenance names. The record gets an agent's write a little after the repo has it, and until then it reads as if
-// the person had made it themselves, so there the provenance goes first. Of a version with neither only its writer is
-// known, and an id is never said.
+// own provenance names. Of a version with neither only its writer is known, and an id is never said.
+//
+// A version that no write of the record stands for is left to the person (fileChanges.repo), and an agent's last write may
+// not be in the record yet. So the provenance, which the version was pushed with, comes before that.
 func (self *fileEditorVersion) changedBy() fileChange {
-	if self.byAgent && self.writer != "" && self.change.by == FileChangedByYou {
+	if self.byAgent && self.writer != "" && (self.change.by == "" || self.change.by == FileChangedByYou) {
 		return fileChange{by: FileChangedByAgent, writer: self.writer, device: self.change.device}
 	}
 	if self.change.by != "" || self.writer == "" || self.writer == fileWriterPerson {
 		return self.change
-	}
-	if self.byAgent {
-		return fileChange{by: FileChangedByAgent, writer: self.writer}
 	}
 	if _, err := ParseId(self.writer); err == nil {
 		return self.change

@@ -39,6 +39,14 @@ func (self *PlanRouterForTest) Limit(run Id) {
 	self.world.policy.policy.Direct.LimitedUse = append(self.world.policy.policy.Direct.LimitedUse, "grok-plain")
 }
 
+// Limit, name in the signed line too the key of the company whose plan this is, and give the person's yes to that key in
+// run's session.
+func (self *PlanRouterForTest) LimitWithKeyYes(run Id) {
+	self.Limit(run)
+	self.world.policy.policy.Direct.LimitedUse = append(self.world.policy.policy.Direct.LimitedUse, providerKeyDisclosurePrefix+ProviderKeyXai)
+	self.world.acks.acknowledge(limitedUseYesId(ProviderKeyXai, run), 1)
+}
+
 // Breaks a source the checks read, or the yes to the plans' texts, until it is called with false.
 func (self *PlanRouterForTest) Broken(source string, broken bool) {
 	failure := error(nil)
@@ -111,6 +119,12 @@ func (self *planTokensForTest) PlanToken(ctx context.Context, planId string) (*P
 	access, err := self.PlanTokenSource.PlanToken(ctx, planId)
 	self.then()
 	return access, err
+}
+
+// ctx watching the bytes that a call under it sends, as the Harness's calls run, and those bytes' prefix.
+func PlanWatchForTest(ctx context.Context) (context.Context, func() *InferCachePrefix) {
+	ctx, watch := harnessWatchCacheBody(ctx)
+	return ctx, watch.prefix
 }
 
 // Runs then between each token's read and the call that uses it.

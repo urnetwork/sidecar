@@ -1,0 +1,24 @@
+ur keychain: ur's keys here: the pass, your 12 words, lost keys
+
+ur keeps its keys on this computer locked by the system's own key store, such as
+the macOS keychain or Windows, or by a pass that you set. Your recovery code, 12
+words, lets you back into a network when you have no device left. What you type
+here is read hidden from the terminal, and an agent can do none of it.
+
+Options:
+  --network=<name>  one of your networks, by its name; a network whose keys are
+      lost goes by its id alone, as ur status shows it. Needed only where this
+      computer is in more than one and no .ur file here names one
+
+Examples:
+  ur keychain recovery-rotate
+      makes your 12 words, or new ones in place of the old
+  ur keychain pass
+      sets or changes the pass
+  ur keychain recover
+      gets lost keys back with your 12 words
+
+See also:
+  ur unlock
+  ur lock
+  ur login

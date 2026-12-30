@@ -57,16 +57,6 @@ func testApprovalConstants(t *testing.T, fileName string, prefix string) map[str
 	return values
 }
 
-// The same of several files together.
-func testApprovalConstantsOf(t *testing.T, prefix string, fileNames ...string) map[string]string {
-	t.Helper()
-	values := map[string]string{}
-	for _, fileName := range fileNames {
-		maps.Copy(values, testApprovalConstants(t, fileName, prefix))
-	}
-	return values
-}
-
 // The constants of approval lines and words that the package's approval files use beside where they stand declared and
 // beside the lists of what is worded.
 func testApprovalConstantsUsed(t *testing.T) map[string]bool {
@@ -76,7 +66,7 @@ func testApprovalConstantsUsed(t *testing.T) map[string]bool {
 		t.Fatal(err)
 	}
 	used := map[string]bool{}
-	for _, name := range append(names, "assistant_use.go") {
+	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") || name == "approval_worded.go" {
 			continue
 		}
@@ -158,7 +148,7 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 // names a field that is there and an id this build declares, and every named value a word.
 func TestApprovalLinesFinishedKinds(t *testing.T) {
 	ids := []string{}
-	lineIds := testApprovalConstantsOf(t, "ApprovalLine", "approval_lines.go", "assistant_use.go")
+	lineIds := testApprovalConstants(t, "approval_lines.go", "ApprovalLine")
 	for _, id := range lineIds {
 		ids = append(ids, id)
 	}
@@ -172,7 +162,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 	// the sdk alone says these two, on a calendar write's cards
 	used, usedWords, declared := map[string]bool{}, map[string]bool{ApprovalWordNobody: true, ApprovalWordNotRead: true}, map[string]bool{}
 	named := testApprovalConstantsUsed(t)
-	for name, id := range testApprovalConstantsOf(t, "ApprovalWord", "approval_lines.go", "assistant_use.go") {
+	for name, id := range testApprovalConstants(t, "approval_lines.go", "ApprovalWord") {
 		words = append(words, id)
 		usedWords[id] = usedWords[id] || named["ApprovalWord"+name]
 	}
@@ -341,7 +331,8 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 			}
 			lines[line.Name] = line
 		}
-		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
+		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions,
+		// TestApprovalLinesOfGitHosts, and approval_lines_program_test.go)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
 			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
@@ -496,7 +487,7 @@ func TestApprovalPageSubject(t *testing.T) {
 		"restore": "scripts/deploy.sh", "tls_publish": "blog.example", "program_share": "Morning digest",
 		"program_schedule": "Morning digest", "threads_finish": "app",
 		"git_repository_use_first": "code.example/acme/app", "git_push_replaces": "git.own.example:2222/srv/team/app", "bridge_expose": "", "egress_change": "", "v5_26_service_write": "Notes",
-		"assistant_use": "Claude", "given_folder_replace": "2026/summary.txt",
+		"assistant_use": "Claude", "given_folder_change": "2026/summary.txt",
 	} {
 		render := renders[name]
 		if render == nil {
@@ -834,11 +825,19 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) {
 			action.Tool, action.Enclave = HarnessToolAgentLaunch, &protocol.EnclaveFields{Name: "builder"}
 		}), want: []string{ApprovalNoteDoesStartEnclave}},
+		// the yes to a prompt starts the agent there that it goes to, and to one on a device it starts nothing
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) {
+			action.Tool, action.Enclave = HarnessToolAgentPrompt, &protocol.EnclaveFields{Name: "builder"}
+		}), want: []string{ApprovalNoteDoesStartEnclave}},
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.Tool = HarnessToolAgentPrompt }), want: []string{ApprovalNoteDoesSendDevice}},
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.DeviceAction = &protocol.DeviceActionFields{} }), want: []string{ApprovalNoteDoesAttachedTask}},
 		{action: kind(SidecarActionServiceWrite, nil), want: []string{ApprovalNoteDoesCallService}},
 		{action: kind(SidecarActionDeliveryReview, nil), want: []string{ApprovalNoteDoesSendReviewed}},
 		{action: kind(SidecarActionComputeBudgetRaise, nil), want: []string{ApprovalNoteDoesRaiseBudget}},
 		{action: kind(SidecarActionCalendarWrite, nil), want: []string{ApprovalNoteDoesWriteEvents}},
+		{action: kind(SidecarActionCalendarWrite, func(action *protocol.CanonicalAction) {
+			action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisAlways, Rules: []uint32{uint32(SafetyRuleReachesPeople), uint32(SafetyRuleFirstInSession)}}
+		}), want: []string{ApprovalNoteDoesWriteEvents, ApprovalNoteDoesCalendarSession}},
 		{action: kind(SidecarActionEgressChange, func(action *protocol.CanonicalAction) {
 			action.EgressMode, action.TookTainted = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO), true
 		}), want: []string{ApprovalNoteDoesInternetOpen, ApprovalNoteDoesInternetAfter}},
@@ -849,10 +848,11 @@ func TestApprovalMeanings(t *testing.T) {
 			action.EgressMode = uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
 		}), want: []string{ApprovalNoteDoesInternetNone}},
 		{action: kind(SidecarActionEgressChange, nil), want: []string{ApprovalNoteDoesInternetChange}},
-		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"0.0.0.0/0", "192.0.2.0/24"} }),
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24"} }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24", "0.0.0.0/0"} }),
 			want: []string{ApprovalNoteDoesExposeInternet}},
-		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Cidrs = []string{"192.0.2.0/24"} }), want: []string{ApprovalNoteDoesExposeAddresses}},
-		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 443 }), want: []string{ApprovalNoteDoesExposePort}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.Host, action.TargetPort = "192.0.2.7/tcp", 22 }), want: []string{ApprovalNoteDoesExpose}},
+		{action: kind(SidecarActionExpose, func(action *protocol.CanonicalAction) { action.TargetPort = 22 }), want: []string{ApprovalNoteDoesExpose, ApprovalNoteDoesExposeUnnamed}},
 		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{approvalRenderMailSocket} }), want: []string{ApprovalNoteDoesReceiveMail}},
 		{action: kind(SidecarActionListen, func(action *protocol.CanonicalAction) { action.GrantDst = []string{testActionTargetDst} }), want: []string{}},
 		{action: kind(SidecarActionForward, nil), want: []string{}},
@@ -882,10 +882,10 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
 		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
+		{action: testApprovalAssistantUse(t, true, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}},
+		{action: testApprovalAssistantUse(t, false, AssistantAreaFiles).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
-		{action: testAssistantUseAction(t, false).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
-		{action: testAssistantUseAction(t, true).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}},
 		{action: kind(SidecarActionPublish, nil), want: []string{}},
 		{action: kind(SidecarActionPublish, func(action *protocol.CanonicalAction) { action.Host = AssistantLabel(Id{7}, Id{8}) }),
 			want: []string{ApprovalNoteDoesAssistantsOpen, ApprovalNoteDoesAssistantsWho}},
@@ -916,10 +916,11 @@ func TestApprovalMeanings(t *testing.T) {
 			}
 		}
 	}
+	// one that went ahead though it was stopped, on a device that refuses it
 	for _, note := range (&ApprovalRecovery{Kind: SidecarApprovalRecoveryUnseen, Refused: true}).Meanings() {
 		said[note.Id] = true
 	}
-	ids := testApprovalConstantsOf(t, "ApprovalNote", "approval_meaning.go", "assistant_use.go")
+	ids := testApprovalConstants(t, "approval_meaning.go", "ApprovalNote")
 	for _, id := range ids {
 		if !said[id] {
 			t.Errorf("nothing says %s", id)
@@ -1004,7 +1005,8 @@ func TestApprovalLineReasons(t *testing.T) {
 }
 
 // A device's own action by the values of the body this device read back, in the place of its English lines: a failed
-// review with the findings of several, and a task for an attached session. One that does not read keeps the lines.
+// review with the findings of several, an assistant from outside, a change in a given folder, and a task for an attached
+// session. One that does not read keeps the lines.
 func TestApprovalLinesOfDeviceActions(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	original := world.mailAction("recipient@example.com")
@@ -1037,6 +1039,36 @@ func TestApprovalLinesOfDeviceActions(t *testing.T) {
 		ends := slices.DeleteFunc(render.pageLines(), func(line *ApprovalLine) bool { return line.Id != ApprovalLineAnswerBy })
 		if len(ends) != 1 || ends[0].Values[0].Number != count {
 			t.Errorf("a request that ends %s after its review: %d ends", offset, len(ends))
+		}
+	}
+
+	// what the person holds the assistant's page against, before it is let in: who it says it is, where it returns to, the
+	// code, and what it may do for how long
+	address := "https://" + assistantHostPrefix + strings.Repeat("a", assistantHostHashCharCount) + ".net.example/mcp"
+	assistant := func(reads string, changes string) []string {
+		return []string{"assistant outside | content Claude", "assistant_site outside | content assistant.example", "assistant_code | content 123456",
+			"assistant_reads" + reads, "assistant_changes | word " + changes, "assistant_days | count 30", "assistant_address | content " + address}
+	}
+	for name, each := range map[string]struct {
+		stored *StoredCanonicalAction
+		want   []string
+	}{
+		"an assistant that changes things": {stored: testApprovalAssistantUse(t, true, AssistantAreas...),
+			want: assistant(" | word assistant_files | word assistant_mail | word assistant_sessions | word assistant_network", "assistant_also_changes")},
+		"an assistant that only reads": {stored: testApprovalAssistantUse(t, false, AssistantAreaMail),
+			want: assistant(" | word assistant_mail", "assistant_reads_only")},
+		"a file replaced in a given folder": {stored: testGivenFolderAction(t, false),
+			want: []string{"folder | content Taxes (iCloud Drive)", "file outside | content 2026/summary.txt", "file_size | size 4", "was | size 3",
+				"(file.new_sha256) support | code " + testGivenFolderHash("new!"), "(file.old_sha256) support | code " + testGivenFolderHash("old"),
+				"(folder.id) support | code " + Id{7}.String()}},
+		"a file deleted in a given folder": {stored: testGivenFolderAction(t, true),
+			want: []string{"folder | content Taxes (iCloud Drive)", "file outside | content 2026/summary.txt", "file_size | size 3",
+				"(file.old_sha256) support | code " + testGivenFolderHash("old"), "(folder.id) support | code " + Id{7}.String()}},
+	} {
+		device := each.stored.Action.GetDeviceAction()
+		each.want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, each.want...)
+		if got := testApprovalLinesOfCompute(t, each.stored); !slices.Equal(got, each.want) {
+			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
 		}
 	}
 
@@ -1200,6 +1232,65 @@ func TestApprovalLinesSupport(t *testing.T) {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
 			t.Errorf("no message says %q: %q", line, said)
 		}
+	}
+}
+
+// A card that doesn't say what its assistant may do takes no approval, and its page still says whom it names in the
+// reader's own words, not by the action's field (owner decision 1161).
+func TestApprovalLinesOfAnAssistantWhoseCardSaysOtherwise(t *testing.T) {
+	action := proto.Clone(testApprovalAssistantUse(t, false, AssistantAreaMail).Action).(*protocol.CanonicalAction)
+	action.DeviceAction.Target = "Another"
+	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, testComputeBuilt(t, action, nil))})
+	if render.Whole() {
+		t.Error("the card may be approved")
+	}
+	names := []string{}
+	for _, line := range render.Page().Lines {
+		if line.Name == "device_action.target" {
+			names = append(names, line.Id)
+			if len(line.Values) != 1 || line.Values[0].Text != action.DeviceAction.Target {
+				t.Errorf("it names %s", testApprovalLineText(line))
+			}
+		}
+	}
+	if !slices.Equal(names, []string{ApprovalLineAssistant}) {
+		t.Errorf("the assistant's name has the ids %q", names)
+	}
+}
+
+// What an agent says beside a message's text, which the person sends with it (DESIGN-MCP 51.24): how it rates, and
+// whether a fix works. And how long an import's setup may take (DESIGN-COMPUTE 43.13).
+func TestApprovalLinesRatingAndSetup(t *testing.T) {
+	forms := testApprovalPageForms(t)
+	support := func(change func(support *protocol.SupportFields)) *StoredCanonicalAction {
+		action := proto.Clone(forms["v5_27_support_send"].Action).(*protocol.CanonicalAction)
+		change(action.Support)
+		return testComputeBuilt(t, action, nil)
+	}
+	for name, each := range map[string]struct {
+		stored *StoredCanonicalAction
+		want   []string
+	}{
+		"a review": {stored: support(func(support *protocol.SupportFields) { support.Kind, support.Rating = supportKindReview, 4 }),
+			want: []string{"support_kind | word review", "rating | count 4"}},
+		"a fix that works": {stored: support(func(support *protocol.SupportFields) {
+			support.Kind, support.Worked = supportKindFixCheck, supportWorkedNumberYes
+		}), want: []string{"support_kind | word fix_check", "worked | word yes"}},
+		"a fix that doesn't": {stored: support(func(support *protocol.SupportFields) {
+			support.Kind, support.Worked = supportKindFixCheck, supportWorkedNumberNo
+		}), want: []string{"support_kind | word fix_check", "worked | word no"}},
+	} {
+		if got := testApprovalLinesOfCompute(t, each.stored); !slices.Contains(got, each.want[0]) || !slices.Contains(got, each.want[1]) {
+			t.Errorf("%s:\n%s", name, strings.Join(got, "\n"))
+		}
+	}
+	detail := testComputeImportDetail()
+	detail.Import.SetupMinutes = 45
+	stored := testComputeBuilt(t, testComputeActions(t)[SidecarActionEnclaveCreate], detail)
+	if lines := testComputeRender(t, stored, testComputeDisclosures()).Page().Lines; !slices.ContainsFunc(lines, func(line *ApprovalLine) bool {
+		return testApprovalLineText(line) == "setup_minutes | count 45"
+	}) {
+		t.Error("an import's page doesn't say how long its setup may take")
 	}
 }
 

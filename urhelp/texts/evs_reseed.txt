@@ -1,0 +1,25 @@
+ur evs reseed: send this device's copy back after the network's store was lost
+
+Only for a recovery, whose id its notice names. With a repository's id it sends
+back this device's copy of that one; without, the network's log and then every
+repository that this device administers. Run it again until it says that the
+network is back. ur asks you first. Status 1 says that something is missing
+still.
+
+Options:
+  <repo_id>  the repository; the whole network if left out
+  --place  first make the repository's place in the new store, which the first
+      admin's device does
+  --incident=<id>  the recovery's id
+  --sign  also sign, as the repository's admin, that what came back is all that
+      is left; needs --incident
+
+Examples:
+  ur evs reseed 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --place
+      one repository, after your yes
+  ur evs reseed --network=plum --incident=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      this device's part for the whole network plum
+
+See also:
+  ur storage restore
+  ur evs status

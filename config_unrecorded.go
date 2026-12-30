@@ -91,8 +91,7 @@ func (self *ConfigState) aclOf(signers []ConfigSigner) (*AclState, error) {
 
 // The access state that a repo statement's rule reads: this state's own, and in a replay one over the people of its
 // signer and of the device it names, and over the repo it names. A RepoCreate also reads the repos that a network has
-// one of, and an agents' enclave's its sponsor's vault, whose consents say that the enclave may create
-// (AclState.repoCreateSigner).
+// one of, and an agents' enclave's those its rule asks for (enclaveCreateReads).
 func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, error) {
 	named, ofRepo := statement.body.(interface{ GetRepoId() []byte })
 	if self.unrecorded == nil || !ofRepo {
@@ -103,15 +102,11 @@ func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, 
 		sidecarIds = append(sidecarIds, signer.SidecarId)
 	}
 	creates := false
-	sponsorIds := [][]byte{}
+	enclaveReads := func(repo *protocol.AclRepo) bool { return false }
 	switch body := statement.body.(type) {
 	case *protocol.RepoCreate:
 		creates = true
-		for _, sidecarId := range sidecarIds {
-			if row := self.sidecars[sidecarId]; configRowEnclave(row) {
-				sponsorIds = append(sponsorIds, row.GetMemberId())
-			}
-		}
+		enclaveReads = self.enclaveCreateReads(statement, body)
 	case *protocol.RepoAdmin:
 		sidecarIds = append(sidecarIds, configIdOrZero(body.GetSidecarId()))
 	case *protocol.RepoRevoke:
@@ -123,14 +118,28 @@ func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, 
 		single := kind == protocol.RepoKind_REPO_KIND_DIRECTORY || aclRepoKindListeners(kind) ||
 			repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE ||
 			kind == protocol.RepoKind_REPO_KIND_MAILCFG && len(repo.GetOwnerMemberId()) == 0
-		sponsors := kind == protocol.RepoKind_REPO_KIND_VAULT && slices.ContainsFunc(sponsorIds, func(sponsorId []byte) bool {
-			return len(sponsorId) != 0 && bytes.Equal(repo.GetOwnerMemberId(), sponsorId)
-		})
-		if creates && (single || sponsors) || bytes.Equal(repo.GetRepoId(), named.GetRepoId()) {
+		if creates && single || enclaveReads(repo) || bytes.Equal(repo.GetRepoId(), named.GetRepoId()) {
 			repos = append(repos, repo)
 		}
 	}
 	return self.aclView(sidecarIds, repos).Acl()
+}
+
+// The repos that the rule of an agents' enclave's RepoCreate reads beside the one it names: its sponsor's vaults, since
+// it creates a repo only while it holds the vault (repoCreateSigner), and the sponsor's agent repos of the same label,
+// since each agent has one (EnclaveAgentRepo). None for any other signer.
+func (self *ConfigState) enclaveCreateReads(statement *configStatement, create *protocol.RepoCreate) func(repo *protocol.AclRepo) bool {
+	sponsors := [][]byte{}
+	for _, signer := range statement.signers {
+		if row := self.sidecars[signer.SidecarId]; signer.Kind == ConfigSignerSidecar && configRowEnclave(row) && 0 < len(row.GetMemberId()) {
+			sponsors = append(sponsors, row.GetMemberId())
+		}
+	}
+	return func(repo *protocol.AclRepo) bool {
+		read := repo.GetKind() == protocol.RepoKind_REPO_KIND_VAULT ||
+			repo.GetKind() == protocol.RepoKind_REPO_KIND_AGENT && bytes.Equal(repo.GetLabelMac(), create.GetLabelMac())
+		return read && slices.ContainsFunc(sponsors, func(sponsor []byte) bool { return bytes.Equal(repo.GetOwnerMemberId(), sponsor) })
+	}
 }
 
 // This state with those repos alone, and with no devices but the named ones, every device of their people, and whoever

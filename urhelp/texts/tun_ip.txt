@@ -1,0 +1,27 @@
+ur tun ip: show or choose this computer's address in the network
+
+With no address it shows the network's block and the addresses this computer has
+in it. With one it takes that address, or gives it to another device, which only
+an admin can do. Choosing one is up to a person, never an agent. Web pages that
+you open on this computer may see its address, so auto asks you first.
+
+Options:
+  <ip>  the address to take, such as 100.64.12.7: in the lower half of the
+      block, not in its first 256 addresses, and not one that ends in .0 or .255
+  auto  a free address, which ur picks
+  --device=<device>
+      give the address to this device and not to this computer: its name, its
+      address now, or its id. ur asks you first, and connections to its old
+      address end
+
+Examples:
+  ur tun ip
+      the block and this computer's address
+  ur tun ip auto
+      takes a free one, after your yes
+  ur tun ip 100.64.12.7 --device=dana-laptop
+      gives dana-laptop this address, after your yes
+
+See also:
+  ur tun
+  ur devices

@@ -15,9 +15,9 @@ package gkmschedule
 //   - a rotation killed before its claim resumes from its keychain draft with the same bytes after a restart, which
 //     reaches another gkm instance over the same stores;
 //   - a delivery to a non-holder: a hostile writer claims a generation past a removal with the removed device still
-//     counted among its holders and wrapped to; gkm refuses the wrap and, judging no holder set, takes the claim;
-//     every member judging it poisons it, alarms naming the hostile writer, and rotates REMOVE past it, the removed
-//     device reaching nothing of either;
+//     counted among its holders and wrapped to; gkm, judging no holder set, takes the wrap and the claim; every
+//     member judging it poisons it, alarms naming the hostile writer, and rotates REMOVE past it, the removed device
+//     reaching the poisoned generation, as the hostile writer meant, and nothing past it;
 //   - kills before and after the wrap and gen/ writes of a REMOVE rotation, the writer and gkm killed there, each
 //     restart resuming from its keychain: one REMOVE generation, every holder converging and the removed device
 //     reaching nothing of it;
@@ -315,7 +315,7 @@ func (self *FsKeysDevice) RefusedBy(signer *FsKeysDevice) bool {
 // checks). a, judging generation 2, poisons it and alarms naming h, as FS-104's oracle, which counts the holders at the
 // claim's pin from the log alone, disagrees with it too. Though a holds a wrap of generation 2, nobody writes under it: a's
 // EnsureWritable rotates REMOVE past it, wrapped to h, a holder still, and not to x, and h takes that by its wrap. x opens
-// generation 2 at most, under which nothing was written, and no key of what is written from there.
+// generation 2, as h meant, under which nothing was written, and no key of what is written from there.
 func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -371,16 +371,16 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	}
 	// h writes under generation 3 too, whatever it claimed
 	world.convergesOn(h, 3)
-	if reached := world.RemovedReach(x); key.Generation() <= reached {
-		t.Errorf("the revoked device reaches generation %d, and a writes under %d", reached, key.Generation())
+	if reached := world.RemovedReach(x); reached != 2 {
+		t.Errorf("the revoked device reaches generation %d, not the hostile writer's 2 alone, and a writes under %d", reached, key.Generation())
 	}
 	// nothing but the hostile writer's own wrap is even addressed to x past generation 1
 	paths := []string{}
 	for path := range world.objects(gkmservice.GkmGroupPrefix(world.GroupId) + "wrap/") {
 		paths = append(paths, path)
 	}
-	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); 2 < addressed {
-		t.Errorf("gkm holds a delivery of generation %d to the revoked device", addressed)
+	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); addressed != 2 {
+		t.Errorf("gkm's newest delivery to the revoked device is of generation %d, not the hostile writer's 2", addressed)
 	}
 }
 

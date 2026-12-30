@@ -241,7 +241,8 @@ func (self *Sidecar) preApprovalSources() (*ForwardingSetupSources, *SidecarIden
 	return setup.sources, identity, state, nil
 }
 
-// Why a key minted by sidecarId for tagIds would admit nobody at now, by the log's own rules; nil where it admits.
+// Why sidecarId makes no key for tagIds at now, nil where it does: by the log's own rules the key would admit nobody, or
+// the device's person never agreed to it, which the log does not ask of a Delegation's signer (approvalCapable).
 func preApprovalRefusal(state *ConfigState, sidecarId Id, tagIds []Id, now time.Time) error {
 	if len(tagIds) == 0 {
 		return fmt.Errorf("%w: it admits tagged devices alone, so the key needs a tag", ErrPreApprovalRefused)
@@ -263,6 +264,10 @@ func preApprovalRefusal(state *ConfigState, sidecarId Id, tagIds []Id, now time.
 		return true
 	}); !ok {
 		return fmt.Errorf("%w: it takes somebody who may change the access policy and owns each of its tags", ErrPreApprovalRefused)
+	}
+	// the key admits what this device's own signature on an admission would (AdmissionSigning), so no more than that
+	if !state.approvalCapable(sidecarId) {
+		return fmt.Errorf("%w: another device of yours has to confirm this one first", ErrPreApprovalRefused)
 	}
 	return nil
 }

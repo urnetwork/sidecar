@@ -33,7 +33,8 @@ func init() {
 			"  ur skillhub show [--json] [--network=<net>] <name> [<file>]\n" +
 			"  ur skillhub (get|remove) [--network=<net>] <name>\n" +
 			"  ur skillhub (on|off) [--default] [--session=<run>] [--network=<net>]\n" +
-			"  ur skillhub (status|update|delete) [--json] [--session=<run>] [--network=<net>]",
+			"  ur skillhub (status|update) [--json] [--session=<run>] [--network=<net>]\n" +
+			"  ur skillhub delete [--json] [--network=<net>]",
 		summary: "find a guide for the work at hand, show it, and choose whether your sessions use the library",
 		run:     runUrSkillhub,
 	})

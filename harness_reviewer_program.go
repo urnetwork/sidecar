@@ -179,7 +179,8 @@ func (self *Sidecar) programReviewersAt(ctx context.Context, program *Program, e
 		room -= 2 * card.WorstCaseNanoUsd
 		cards[spec.Name] = card
 	}
-	if err := store.checkReviewProgram(ctx, program, entryId); err != nil {
+	// the models were chosen since the first look, so this one reads the store again, inside a check too
+	if err := store.checkReviewProgram(withoutRecordSyncOnce(ctx), program, entryId); err != nil {
 		return nil, err
 	}
 	after, err := store.readableVaultScope()

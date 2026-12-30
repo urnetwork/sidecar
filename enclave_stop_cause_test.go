@@ -136,6 +136,23 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 			entry.Flagged = true
 			stops.entries = append(stops.entries, entry)
 		}, want: none},
+		{name: "a balance stop whose writer's right was not judged", edit: func(stops *testEnclaveStops) {
+			stops.suspension = nil
+			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordBalance, nil)
+			entry.Right = RecordEntryRightUnchecked
+			stops.entries = append(stops.entries, entry)
+		}, want: none},
+		{name: "a loss whose writer's right was not judged", edit: func(stops *testEnclaveStops) {
+			stops.view.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+			entry := stops.entry(stops.device, enclaveRecordLost, enclaveRecordLoss, nil)
+			entry.Right = RecordEntryRightUnchecked
+			stops.entries = append(stops.entries, entry)
+		}, want: none},
+		{name: "a person's stop whose writer's right was not judged", edit: func(stops *testEnclaveStops) {
+			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)
+			entry.Right = RecordEntryRightUnchecked
+			stops.entries = append(stops.entries, entry)
+		}, want: EnclaveStopRecord{Cause: EnclaveStopPerson}, recorded: true},
 		{name: "a stop whose body is not valid", edit: func(stops *testEnclaveStops) {
 			stops.suspension = nil
 			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)

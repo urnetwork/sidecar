@@ -1,0 +1,18 @@
+ur evs log: the versions of one file, newest first
+
+Each line has the version's number, the device that wrote it, when, and whether
+its content is still there. It also says where a version removed the file, and
+which version the repository's rules made this device pass over.
+
+Options:
+  <path>  the file, such as docs/plan.md
+
+Examples:
+  ur evs log 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 docs/plan.md
+      the file's versions in main
+  ur evs log 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --ref=draft docs/plan.md
+      its versions in the branch draft
+
+See also:
+  ur evs history
+  ur evs erase

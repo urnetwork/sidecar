@@ -16,7 +16,8 @@
 //	          is another run's, says so. SameAsUnread says the same of the node a same_as names. Two nodes of one id are
 //	          found only within a page
 //	trust     Untrusted and Flagged are Open's. An erased or expired node keeps its place, with no text, whatever copy
-//	          held it, and one erased during the read answers none
+//	          held it, and one erased during the read answers none. One a redaction rewrote answers its replacement
+//	          (record_redacted.go), also where that came during the read
 //	parts     a large part stays out of the page, named by its pointer, size and digest, and Part reads a range of it:
 //	          the pieces the range touches and no others. WholeUnread says that a piece not on this device leaves the
 //	          part's own digest unchecked, while each piece read was held to its header's commitment
@@ -104,9 +105,14 @@ type SessionPage struct {
 	// Of TotalCount, the nodes whose writer's right this device could not judge (record_unchecked.go): shown, and named
 	// so once for the run.
 	UncheckedCount int `json:"unchecked,omitempty"`
+	// The device that wrote those, nil with none.
+	UncheckedFrom *Id `json:"unchecked_from,omitempty"`
 	// The device whose merge brought the run in and vouches for its writer, nil for any other run
 	// (record_merge_vouched.go).
 	VouchedBy *Id `json:"vouched_by,omitempty"`
+	// How often this device's list took a redaction since it started: a view that has seen another count draws the run again
+	// (DESIGN-COMPUTE §37.11).
+	RedactedCount int `json:"redacted_count,omitempty"`
 }
 
 // The other run a run continues, and the node it goes on from.
@@ -124,6 +130,10 @@ type SessionPageNode struct {
 	// that text from outside the member's hands is in it (SessionHarnessEntryWithTrust).
 	Flagged   bool `json:"flagged,omitempty"`
 	Untrusted bool `json:"untrusted,omitempty"`
+	// One of the page's UncheckedCount, or its item is another node's that is.
+	Unchecked bool `json:"unchecked,omitempty"`
+	// The device whose ERASE, which nobody here can vouch for, hides the text (record_hidden.go), nil for any other node.
+	HiddenBy *Id `json:"hidden_by,omitempty"`
 	// What the checks found against it, its text then left out.
 	Invalid string `json:"invalid,omitempty"`
 	// The checks that wanted a node this read did not take in (the file header's checks row).
@@ -176,6 +186,9 @@ type SessionPartRange struct {
 	Offset int64  `json:"offset"`
 	Data   []byte `json:"data"`
 	Size   int64  `json:"size"`
+	// How many bytes of the part Data stands for, 0 for its own length: a value redacted in it is its marker, and one that
+	// begins in the range stands whole in it, so the next range is read from Offset and Count.
+	Count int64 `json:"count,omitempty"`
 	// A piece not on this device leaves the part's own digest unchecked (the file header's parts row).
 	WholeUnread bool `json:"whole_unread,omitempty"`
 }
@@ -912,7 +925,7 @@ func (self *sessionPageRead) resolve(ctx context.Context, ref *sessionPageRef) e
 		// pushed since it was listed: the copy took it before the queue let it go
 		return self.fromCopy(ctx, ref)
 	}
-	if entry.State.TextGone() || entry.BodyInvalid {
+	if entry.State.TextGone() && entry.State != RecordEntryRedacted || entry.BodyInvalid {
 		return nil
 	}
 	if entry.BodySource() != nil {
@@ -952,7 +965,8 @@ func (self *sessionPageRead) fromCopy(ctx context.Context, ref *sessionPageRef) 
 	ref.entry.State, ref.entry.BodyInvalid = opened.State, opened.BodyInvalid
 	if opened.BodySource() != nil {
 		ref.entry.Body = opened.BodyBytes()
-		ref.fetched = true
+		// a replacement is not what the entry's header commits to, so no copy is kept of it
+		ref.fetched = opened.State != RecordEntryRedacted
 	}
 	sessionCloseEntry(opened)
 	return nil
@@ -1187,15 +1201,20 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		return err
 	}
 	reader := self.reader.record.reader
+	replacements := map[*sessionPageRef]*RecordReadEntry{}
 	func() {
-		// what was erased while the page was read shows none of its text
+		// what was erased while the page was read shows none of its text, and what a redaction rewrote its replacement's
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		for _, ref := range checks {
 			if ref.held != nil && ref.held.State.TextGone() {
-				ref.entry.State = ref.held.State
+				ref.entry.State, ref.entry.HiddenBy = ref.held.State, ref.held.HiddenBy
 				clear(ref.entry.Body)
 				ref.entry.Body = nil
+				if ref.held.State == RecordEntryRedacted {
+					ref.entry.BodyInvalid = ref.held.BodyInvalid
+					replacements[ref] = &RecordReadEntry{Body: bytes.Clone(ref.held.Body), BodyBlob: ref.held.BodyBlob}
+				}
 			}
 		}
 		if run := reader.logs[self.logId].sessionRunWithLock(self.runId); run != nil {
@@ -1205,6 +1224,7 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 					for _, entry := range nodes {
 						if entry.Right == RecordEntryRightUnchecked {
 							page.UncheckedCount += 1
+							page.UncheckedFrom = &self.writerId
 						}
 						if vouchedBy := entry.VouchedBy; vouchedBy != (Id{}) {
 							page.VouchedBy = &vouchedBy
@@ -1216,6 +1236,12 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 			}
 		}
 	}()
+	for ref, replacement := range replacements {
+		if ref.entry.Body = replacement.BodyBytes(); ref.entry.Body == nil {
+			// erased as well since
+			ref.entry.State = RecordEntryErased
+		}
+	}
 	page.TotalCount = max(page.TotalCount, len(refs))
 	page.FetchedCount = self.fetched
 	entries := make([]*RecordReadEntry, 0, len(checks))
@@ -1241,7 +1267,11 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		if ref.away {
 			page.AwayCount += 1
 		}
-		page.Nodes = append(page.Nodes, sessionPageNodeOf(view, nodes[ref.EntryId]))
+		node := sessionPageNodeOf(view, nodes[ref.EntryId])
+		if ref.entry.State == RecordEntryHidden {
+			node.HiddenBy = &ref.entry.HiddenBy
+		}
+		page.Nodes = append(page.Nodes, node)
 	}
 	if !page.HasOlder && 0 < len(page.Nodes) {
 		if first := page.Nodes[0]; first.ParentRunId != nil && first.ParentNodeId != nil {
@@ -1296,7 +1326,7 @@ func (self *sessionPageRead) withSameAs(ctx context.Context, refs []*sessionPage
 // A checked node as a page carries it.
 func sessionPageNodeOf(view *SessionRunView, node *SessionReadNode) *SessionPageNode {
 	pageNode := &SessionPageNode{SessionPagePosition: SessionPagePosition{Seq: node.Seq, EntryId: node.EntryId}, TimeMillis: node.TimeMillis,
-		State: node.State, Flagged: node.Flagged, Untrusted: node.Untrusted}
+		State: node.State, Flagged: node.Flagged, Untrusted: node.Untrusted, Unchecked: node.Right == RecordEntryRightUnchecked}
 	body := node.Body
 	if body != nil {
 		pageNode.NodeId, pageNode.Type = recordIdOf(body.GetNodeId()), body.GetType()
@@ -1327,6 +1357,7 @@ func sessionPageNodeOf(view *SessionRunView, node *SessionReadNode) *SessionPage
 		return pageNode
 	}
 	pageNode.Item = named.Body.GetItem()
+	pageNode.Unchecked = pageNode.Unchecked || named.Right == RecordEntryRightUnchecked
 	if untrusted, _ := sessionHarnessItemTrust(pageNode.Item); untrusted {
 		pageNode.Untrusted = true
 	}
@@ -1434,7 +1465,7 @@ func (self *SessionReader) Part(ctx context.Context, args *SessionPartArgs) (*Se
 	}
 	node := page.Nodes[0]
 	switch {
-	case node.State.TextGone():
+	case node.State.TextGone() && node.State != RecordEntryRedacted:
 		return nil, ErrSessionPartGone
 	case refs[0].away:
 		return nil, ErrSessionPartAway
@@ -1477,13 +1508,23 @@ func (self *sessionPageRead) partRange(ctx context.Context, part *protocol.Sessi
 		at, start = 0, 0
 	}
 	guessed := 0 < at
+	anyRewritten := false
 	for at < len(blobIds) && int64(len(answer.Data)) < want {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		blob, content, err := self.piece(ctx, recordIdOf(blobIds[at]), max(0, offset-start), int(want)-len(answer.Data))
+		blob, content, rewritten, err := self.piece(ctx, recordIdOf(blobIds[at]), max(0, offset-start), int(want)-len(answer.Data))
 		if err != nil {
 			return nil, err
+		}
+		anyRewritten = anyRewritten || rewritten
+		if rewritten && !bytes.Equal(blob.PartSha256[:], part.GetSha256()) {
+			if int(blob.Count) != len(blobIds) {
+				// rewritten by itself, since another piece never comes: the part is whole for nobody
+				return nil, ErrSessionPartGone
+			}
+			// a redaction rewrote the piece and not its node yet
+			return nil, ErrSessionPartAway
 		}
 		if !bytes.Equal(blob.PartSha256[:], part.GetSha256()) || int(blob.Index) != at || int(blob.Count) != len(blobIds) {
 			self.alarmPart()
@@ -1512,7 +1553,8 @@ func (self *sessionPageRead) partRange(ctx context.Context, part *protocol.Sessi
 	if int64(len(answer.Data)) != want {
 		return nil, fmt.Errorf("%w: pieces short of the part's size", ErrSessionPartInvalid)
 	}
-	if answer.WholeUnread {
+	// the copy holds none of a rewritten part's pieces, or still those of before
+	if answer.WholeUnread && !anyRewritten {
 		whole, err := self.checkWhole(ctx, part)
 		if err != nil {
 			return nil, err
@@ -1529,8 +1571,8 @@ func (self *sessionPageRead) alarmPart() {
 }
 
 // One piece and a range of its content, from this device's copy, the writer's queue, the reader or evs, kept in the
-// copy as it passes.
-func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset int64, count int) (*sessionCopyBlob, []byte, error) {
+// copy as it passes. rewritten says that a redaction rewrote it: it is then its replacement, which no copy is kept of.
+func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset int64, count int) (blob *sessionCopyBlob, content []byte, rewritten bool, err error) {
 	reader, localCopy := self.reader.record.reader, self.reader.localCopy()
 	held, state := func() (*RecordReadEntry, RecordEntryState) {
 		reader.stateLock.Lock()
@@ -1542,11 +1584,14 @@ func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset i
 		}
 		return nil, ""
 	}()
-	if state.TextGone() {
-		return nil, nil, ErrSessionPartGone
+	rewritten = state == RecordEntryRedacted
+	if state.TextGone() && !rewritten {
+		return nil, nil, false, ErrSessionPartGone
 	}
-	if blob, content, err := localCopy.blobRange(self.logId, self.runId, blobEntryId, offset, count); blob != nil || err != nil {
-		return blob, content, err
+	if !rewritten {
+		if blob, content, err := localCopy.blobRange(self.logId, self.runId, blobEntryId, offset, count); blob != nil || err != nil {
+			return blob, content, false, err
+		}
 	}
 	opened, err := func() (*RecordReadEntry, error) {
 		if held == nil {
@@ -1566,6 +1611,7 @@ func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset i
 			if held.BodyInvalid || held.BodySource() == nil {
 				return nil
 			}
+			rewritten = held.State == RecordEntryRedacted
 			if held.BodyBlob != nil {
 				// the reader's own handle, which this read does not close
 				return &RecordReadEntry{BodyBlob: held.BodyBlob}
@@ -1580,35 +1626,37 @@ func (self *sessionPageRead) piece(ctx context.Context, blobEntryId Id, offset i
 		return self.fetch(ctx, held)
 	}()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if opened == nil {
-		return nil, nil, ErrSessionPartAway
+		return nil, nil, false, ErrSessionPartAway
 	}
 	defer sessionCloseEntry(opened)
 	if opened.State.KeyGone() {
-		return nil, nil, ErrSessionPartGone
+		return nil, nil, false, ErrSessionPartGone
 	}
 	if opened.BodyInvalid {
-		return nil, nil, ErrSessionPartInvalid
+		return nil, nil, false, ErrSessionPartInvalid
 	}
 	piece, err := sessionPieceOf(opened.BodySource())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	if err := localCopy.putBlob(self.logId, self.runId, blobEntryId, piece); err != nil {
-		self.reader.record.writer.log.Warningf("[session]a part was not kept on this device: %s", err)
+	if !rewritten {
+		if err := localCopy.putBlob(self.logId, self.runId, blobEntryId, piece); err != nil {
+			self.reader.record.writer.log.Warningf("[session]a part was not kept on this device: %s", err)
+		}
 	}
-	content, err := piece.read(offset, count)
+	content, err = piece.read(offset, count)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	digest := sha256.New()
 	if _, err := io.Copy(digest, piece.content()); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	return &sessionCopyBlob{PartSha256: piece.PartSha256, Index: piece.Index, Count: piece.Count, Size: piece.Size,
-		ContentSha256: [sha256.Size]byte(digest.Sum(nil))}, content, nil
+		ContentSha256: [sha256.Size]byte(digest.Sum(nil))}, content, rewritten, nil
 }
 
 // Holds a part in several pieces to its own digest where this device holds them all, once for a part: false while one

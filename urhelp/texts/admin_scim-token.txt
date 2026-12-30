@@ -1,0 +1,15 @@
+ur admin scim-token: let your company's directory add and remove people
+
+With this token your sign-in provider keeps the Team's people up to date by
+SCIM: whom you add or turn off there is added or turned off here. A Team has one
+token at a time. You agree in your browser.
+
+Examples:
+  ur admin scim-token issue
+      the token and the address, for your provider
+  ur admin scim-token remove
+      ends it
+
+See also:
+  ur admin idp
+  ur admin scim-changes

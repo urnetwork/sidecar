@@ -23,6 +23,22 @@ func (self *fakeMcpToolNetwork) McpModelFloor(ctx context.Context, networkId sid
 	return self.floorRule, self.floorErr
 }
 
+func (self *fakeMcpToolNetwork) McpRestoreFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.floorHeld {
+		return self.floorRule, nil
+	}
+	return self.floorRule, self.floorErr
+}
+
+// Has the device hold the rule it last verified, or not.
+func (self *fakeMcpToolNetwork) holdReadFloor(isHeld bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.floorHeld = isHeld
+}
+
 // Only the process the test's grant names holds it.
 func (self *fakeMcpToolNetwork) McpReadGrant(process sidecar.ProcessIdentity, harness string) (sidecar.Id, error) {
 	self.stateLock.Lock()
@@ -60,6 +76,8 @@ func TestMcpReadFloorOnAGatewayHarness(t *testing.T) {
 	testEnvelopeOf(t, read())
 	harness := env.claude.Process().Identity
 	grant := sidecar.NewId()
+	// what this device last verified is for a restore alone
+	env.tools.holdReadFloor(true)
 	env.tools.setReadFloor("", harness, grant, errors.New("unreadable"))
 	wantMcpError(t, read(), McpCodeRefused, "cannot verify")
 	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)

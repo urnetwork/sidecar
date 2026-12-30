@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,7 +279,61 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		t.Fatalf("verifying the control note's committed push: %v", err)
 	}
 	awaitChange(writerRef, history.Versions[0].CommitVersion, history.Versions[0].PushId)
+	// The topic is the whole vault's, and the writer pushes the vault's search index in commits of its own beside the
+	// notes. Within the interval a hint of one waits for its end. All of them reach the reader here, so that from now
+	// on nothing but the erasure can move the topic.
+	if err := record.FlushIndex(ctx); err != nil {
+		t.Fatalf("pushing the notes' index files: %v", err)
+	}
+	if _, err := engines.SettledEvsPushSequence(ctx, vault); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(hintInterval)
+	awaitPassiveVault(t, ctx, "the hint of the vault's newest commit", func(ctx context.Context) (bool, error) {
+		sequence, err := engines.SettledEvsPushSequence(ctx, vault)
+		return err == nil && topicVersion() == sequence, err
+	})
 	controlHint := topicVersion()
+	// which refs of the vault a commit moved since, for a failure to say
+	heads := func() map[sidecar.Id]uint64 {
+		t.Helper()
+		listing, err := writerRepo.ListRefs(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions := map[sidecar.Id]uint64{}
+		for _, head := range listing.Refs {
+			refId, err := sidecar.IdFromBytes(head.GetRefId())
+			if err != nil {
+				t.Fatal(err)
+			}
+			versions[refId] = head.GetVersion()
+		}
+		return versions
+	}
+	controlHeads := heads()
+	moved := func() string {
+		t.Helper()
+		indexRef, err := writerRepo.RefIdOf(ctx, []byte("ur/index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[sidecar.Id]string{
+			writerRef: "the writer's log", sidecar.EvsErasureRefId(vault): "the erasures", indexRef: "the search index",
+		}
+		refs := []string{}
+		for refId, version := range heads() {
+			if version != controlHeads[refId] {
+				name := names[refId]
+				if name == "" {
+					name = refId.String()
+				}
+				refs = append(refs, fmt.Sprintf("%s from %d to %d", name, controlHeads[refId], version))
+			}
+		}
+		slices.Sort(refs)
+		return strings.Join(refs, ", ")
+	}
 	if controlHint <= initialHint {
 		t.Fatal("the ordinary control push did not advance the reader's actual hint topic")
 	}
@@ -298,6 +353,8 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		Query: "redshank", Scope: "repo", Repos: []string{vault.String()}, Ref: string(writerRefName), Verify: "local", WaitMs: &wait,
 	}
 	documents := map[string]*sidecar.RecordEntryCopy{targetText: targetCopy, controlText: controlCopy}
+	// a hit comes from the reader's own copy of the log until its background sync of the vault's index has ended, and
+	// from that index after it: either way it is the signed note that the copy above names
 	checkHit := func(hit *sidecar.SearchToolHit) string {
 		t.Helper()
 		if hit == nil {
@@ -308,7 +365,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		if copy == nil || hit.Network != networkId.String() || hit.RepoId != vault.String() || hit.Ref != writerRef.String() ||
 			hit.Version != copy.Version || hit.Doc.Type != "entry" || len(hit.Doc.Key) != 32 || hit.Kind != "note" ||
 			hit.Fields["writer"] != writerId.String() || hit.Match != "confirmed" || hit.Trust != "own" || hit.Stub ||
-			hit.Source != "content" || hit.Open == nil || hit.Open.Tool != "record_query" ||
+			(hit.Source != "content" && hit.Source != "index") || hit.Open == nil || hit.Open.Tool != "record_query" ||
 			hit.HitId == "" || hit.Open.Arguments["hit"] != hit.HitId {
 			t.Fatal("search did not return the expected authenticated record hit")
 		}
@@ -343,6 +400,10 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	probe, probeFirst := firstPage()
 	if open == probe || first != probeFirst {
 		t.Fatal("the two cursors do not hold equivalent independent searches")
+	}
+
+	if topicVersion() != controlHint {
+		t.Fatalf("the reader's topic advanced before the erasure began; moved: %s", moved())
 	}
 
 	eraseRef := sidecar.EvsErasureRefId(vault)
@@ -395,14 +456,18 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	erase := erasures[0]
 	// it destroys the note's key, and the erasure goes on into the vault's search index before an ERASE ends it
 	if erase.Version == 0 || erase.PushId == (sidecar.Id{}) || erase.ErasureId == (sidecar.Id{}) ||
-		erase.EraserSidecarId != writerId || erase.Complete || erase.Completion || len(erase.Keys) != 1 ||
+		erase.EraserSidecarId != writerId || erase.Completion || len(erase.Keys) != 1 ||
 		erase.Keys[0] == nil || erase.Keys[0].SlotId != targetCopy.SlotId || uint32(erase.Keys[0].KeyIndex) != targetCopy.KeyIndex {
 		t.Fatal("the sole signed erasure did not destroy only the requested note's key")
+	}
+	if erase.Complete {
+		// the search index's part of it is still to come (DESIGN-DETAILS 15.2.10)
+		t.Fatal("the erasure says complete before the index was cut")
 	}
 	live(target, targetText)
 	live(control, controlText)
 	if topicVersion() != controlHint {
-		t.Fatal("the reader's topic advanced before the erasure's hint was released")
+		t.Fatalf("the reader's topic advanced before the erasure's hint was released; moved: %s", moved())
 	}
 	// The cursor's one-hit internal page fills before it can report EOF. The
 	// normal wait lets this continuation collect the terminal empty page too.
@@ -461,10 +526,17 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	}
 	if eraseErr != nil || eraseResult == nil || eraseResult.LogId != vault || eraseResult.ErasureId != erase.ErasureId ||
 		!slices.Equal(eraseResult.Erased, []sidecar.Id{target.EntryId}) || len(eraseResult.Missing) != 0 {
-		t.Fatalf("the writer did not finish the same erasure: %v", eraseErr)
+		t.Fatalf("the writer did not finish the same erasure: %+v, %v", eraseResult, eraseErr)
 	}
-	if index := eraseResult.Index; index == nil || !index.Fenced || !index.Completed || index.Unproven || index.DocumentCount != 1 {
-		t.Fatalf("the erasure did not end in the vault's search index: %+v", index)
+	if index := eraseResult.Index; index == nil || index.DocumentCount != 1 || !index.Fenced || !index.Completed || index.Unproven || index.Waiting {
+		t.Fatalf("the erasure did not end in the search index: %+v", index)
+	}
+	erasures, err = writerRepo.ReadErasures(ctx, 0)
+	if err != nil || len(erasures) < 2 {
+		t.Fatalf("reading the finished erasure's %d parts: %v", len(erasures), err)
+	}
+	if last := erasures[len(erasures)-1]; last.ErasureId != erase.ErasureId || !last.Complete {
+		t.Fatalf("the erasure's last part does not say complete: %+v", last)
 	}
 	t.Log("verified the passive signed ERASE, old cursor expiry, and the surviving signed note")
 }

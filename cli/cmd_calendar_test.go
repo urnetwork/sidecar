@@ -162,6 +162,8 @@ func TestUrCalendarLinkSetRefusals(t *testing.T) {
 // password opens, and only the person's yes sends the Confirm method, with the calendar picked; a no saves nothing.
 func TestUrCalendarLinkSetConfirmed(t *testing.T) {
 	stand := newTestUrCalendarStand()
+	// the network's rules let the check go the way that --egress asks for
+	stand.replies[sidecar.DaemonMethodCalendarLinkCheck].(*sidecar.CalendarLinkCheck).Egress = sidecar.AclComputeEgressDirect
 	cli, output, tty := testUrCalendarCli(t, stand, []string{testUrCalendarPassword, "yes"})
 	if code := cli.main(context.Background(), []string{"ur", "calendar", "link", "set", "personal", "--caldav=caldav.fastmail.example",
 		"--user=bo", "--egress=direct", "--default"}); code != urExitOk {

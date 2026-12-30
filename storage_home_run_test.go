@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sync"
 	"testing"
@@ -195,6 +196,33 @@ func TestAStorageHomeOfferSaysWhatCouldNotBeAsked(t *testing.T) {
 	}
 }
 
+// A storage that went to our servers from here is done for its person, while the store here is cleaned up for days: neither
+// what is left of it nor the storage itself is offered to move, and the person hears that something is still to be finished.
+func TestAStorageThatIsOnlyCleanedUpIsNotOfferedToMoveOn(t *testing.T) {
+	moves, mover, up := newTestStorageHomes(t, nil)
+	mover.set(func() { mover.look = &StorageHomeLook{Places: []*StorageHomePlace{{ClientId: NewId(), Name: "desk"}}} })
+	for _, c := range []struct {
+		state   SidecarMigrationState
+		blocked string
+	}{
+		{state: SidecarMigrationRunning, blocked: StorageMoveBlockedBusy},
+		{state: SidecarMigrationDone},
+	} {
+		migration := testStorageMove(StorageMoveStageCleaning)
+		migration.State = c.state
+		if err := up.engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		for _, direction := range []StorageHomeDirection{StorageHomeFromServers, StorageHomeToDevice, StorageHomeToEnclave} {
+			look, err := moves.LookFor(t.Context(), direction)
+			if err != nil || look == nil || look.Blocked != c.blocked || (len(look.Places) == 0) != (c.blocked != "") {
+				t.Errorf("a clean-up that is %s, the way %s: %+v, %v", c.state, direction, look, err)
+			}
+		}
+		up.engine.forget(migration.MigrationId)
+	}
+}
+
 // A move is taken back until the change-over: the run ends first, and where it committed as it ended the move goes on.
 func TestAStorageHomeIsTakenBackUntilTheChangeOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -276,6 +304,13 @@ func TestAStorageHomeWaitsForWhatIsMissing(t *testing.T) {
 			{direction: StorageHomeFromServers, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitServer},
 			{direction: StorageHomeToDevice, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitDevice},
 			{direction: StorageHomeToDevice, err: errStorageHomeAgain, wait: StorageMoveWaitServer},
+			// the store here still deletes a copy that it gave away earlier
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, errStorageWholeStillFreeing), wait: StorageMoveWaitNone},
+			// the store of the other device as its client answers for it: known to be away, silent until the call's time was
+			// up, and there but refusing
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: ErrStorageHolderOffline}), wait: StorageMoveWaitDevice},
+			{direction: StorageHomeToDevice, committed: true, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: context.DeadlineExceeded}), wait: StorageMoveWaitDevice},
+			{direction: StorageHomeToDevice, err: errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: ErrSocketBusy}), wait: StorageMoveWaitServer},
 		} {
 			ctx, cancel := context.WithCancel(t.Context())
 			moves, mover, _ := newTestStorageHomes(t, ctx)
@@ -301,6 +336,75 @@ func TestAStorageHomeWaitsForWhatIsMissing(t *testing.T) {
 			if c.err != nil && tries <= before {
 				t.Errorf("%+v: not tried again", c)
 			}
+			cancel()
+			synctest.Wait()
+		}
+	})
+}
+
+// A device that restarts, or a connection that was lost for a moment, holds a move up for about as long as it was away. One
+// that stays away is asked every half minute, and as it answers the next look is made at once, and soon again where it isn't
+// ready yet.
+func TestAMoveGoesOnSoonAfterWhatItWaitedForIsBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		away := errors.Join(errStorageHomeAgain, &EvsHolderOfflineError{Err: ErrStorageHolderOffline})
+		connection := &url.Error{Op: "Get", URL: "https://api.example", Err: errors.New("no route")}
+		for _, c := range []struct {
+			name      string
+			direction StorageHomeDirection
+			err       error
+			wait      StorageMoveWait
+			// how long it is away, whether its answer is heard then, and for how long it takes nothing after that
+			away  time.Duration
+			heard bool
+			busy  time.Duration
+			most  time.Duration
+		}{
+			{name: "a device for a moment", direction: StorageHomeToDevice, err: away, wait: StorageMoveWaitDevice, away: 5 * time.Second, most: 5 * time.Second},
+			{name: "the connection for a moment", direction: StorageHomeFromServers, err: connection, wait: StorageMoveWaitConnection, away: 5 * time.Second, most: 5 * time.Second},
+			{name: "a device for an hour, heard", direction: StorageHomeToDevice, err: away, wait: StorageMoveWaitDevice, away: time.Hour + time.Second, heard: true},
+			{name: "a device for an hour that isn't ready", direction: StorageHomeToDevice, err: away, wait: StorageMoveWaitDevice, away: time.Hour + time.Second, heard: true, busy: 2 * time.Second, most: 3 * time.Second},
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			moves, mover, _ := newTestStorageHomes(t, ctx)
+			tries, wentOnAt, takesAt := 0, time.Time{}, time.Now().Add(c.away+c.busy)
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { tries += 1 })
+				if time.Now().Before(takesAt) {
+					return c.err
+				}
+				mover.set(func() { wentOnAt = time.Now() })
+				migration, err := mover.engine.Get(migrationId)
+				if err != nil {
+					return err
+				}
+				migration.State = SidecarMigrationDone
+				return mover.engine.save(migration)
+			}
+			migration := testStorageHome(c.direction)
+			if err := mover.engine.save(migration); err != nil {
+				t.Fatal(err)
+			}
+			moves.goOn()
+			synctest.Wait()
+			if view := moves.View(migration.MigrationId); view.WaitsFor != c.wait {
+				t.Fatalf("%s: %+v", c.name, view)
+			}
+			time.Sleep(c.away)
+			synctest.Wait()
+			if most := 10 + int(c.away/storageMoveRetryInterval); most < tries {
+				t.Errorf("%s: %d tries while it was away, more than %d", c.name, tries, most)
+			}
+			if c.heard {
+				moves.holderAnswers()
+			}
+			time.Sleep(c.busy + storageMoveRetryInterval)
+			synctest.Wait()
+			mover.set(func() {
+				if late := wentOnAt.Sub(takesAt); wentOnAt.IsZero() || c.most < late {
+					t.Errorf("%s: the move went on %s after it was back, not within %s", c.name, late, c.most)
+				}
+			})
 			cancel()
 			synctest.Wait()
 		}

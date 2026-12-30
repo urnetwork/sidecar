@@ -1,0 +1,29 @@
+ur enclave create: rent an enclave and start it
+
+Shows the machine, who holds it and its price, and asks you; then a device of
+yours approves the start. Starting takes some minutes. Without --provider it
+lists the machines of that size and stops.
+
+Options:
+  --machines  list every machine on offer with its price, and start nothing
+  <name>  a name for it, such as build
+  --shape=<s>  its size, such as cpu-2 for two processors; an indexer gets one
+      that fits if left out
+  --provider=<provider>  who runs the machine, as --machines lists it
+  --egress=<mode>
+      how it reaches the internet: auto through URnetwork, exits through your
+      network's exits, direct from the machine itself, none not at all; auto if
+      left out
+  --role=<role>  agents, or indexer, which keeps mail and search going while
+      your devices are off; agents if left out
+  --store  an indexer also keeps your network's files
+
+Examples:
+  ur enclave create --machines
+      what there is, and what it costs
+  ur enclave create build --shape=cpu-2 --provider=cathedral
+      the enclave build, after your yes
+
+See also:
+  ur enclave attach
+  ur enclave stop

@@ -40,7 +40,11 @@ func TestToolErrorsTellWhatPassesOrWhatThePersonDoes(t *testing.T) {
 		{name: "a first key", err: sidecar.ErrEvsFirstKeyWaits, code: McpCodeUnavailable, part: "no key of the repo yet", retryable: true},
 		{name: "a key not delivered", err: sidecar.ErrGkmKeyMissing, code: McpCodeUnavailable, part: "no key of the repo yet", retryable: true},
 		{name: "the log unread", err: fmt.Errorf("%w: %w", sidecar.ErrGkmWait, sidecar.ErrConfigStartUnread), code: McpCodeUnavailable, part: "has not read the network's log", retryable: true},
-		{name: "locked", err: sidecar.ErrSidecarStoreLocked, code: McpCodeFailedPrecondition, part: "ur unlock in their own terminal"},
+		{name: "the vault unfinished", err: sidecar.ErrRecordVaultNotReady, code: McpCodeUnavailable, part: "storage that keeps this device's work is not ready yet", retryable: true},
+		{name: "a run's first message unsealed", err: sidecar.ErrSessionJournalSpooled, code: McpCodeUnavailable, part: "storage that keeps this device's work is not ready yet", retryable: true},
+		{name: "the storage moving", err: &sidecar.StorageSwitchingError{}, code: McpCodeUnavailable, part: "storage that keeps this device's work is not ready yet", retryable: true},
+		{name: "a vault no device opens", err: fmt.Errorf("%w: %w", sidecar.ErrRecordVaultKeyNoDevice, sidecar.ErrSessionJournalSpooled), code: McpCodeFailed, part: "the tool failed"},
+		{name: "locked", err: sidecar.ErrSidecarStoreLocked, code: McpCodeFailedPrecondition, part: "only the person can open it, in the URnetwork app or with ur unlock in their own terminal"},
 		{name: "signed out", err: sidecar.ErrSidecarNoIdentity, code: McpCodeFailedPrecondition, part: "run ur login"},
 		{name: "canceled", err: context.Canceled, code: McpCodeFailed, part: "canceled", retryable: true},
 		{name: "no class", err: errors.New("something else"), code: McpCodeFailed, part: "the tool failed"},
@@ -68,7 +72,7 @@ func TestToolErrorAfterALockSaysTheKeychainIsLocked(t *testing.T) {
 		code int64
 		part string
 	}{
-		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarStoreLocked), code: McpCodeFailedPrecondition, part: "ur unlock in their own terminal"},
+		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarStoreLocked), code: McpCodeFailedPrecondition, part: "only the person can open it, in the URnetwork app or with ur unlock in their own terminal"},
 		{err: fmt.Errorf("secret matcher: %w", sidecar.ErrSidecarNoIdentity), code: McpCodeFailedPrecondition, part: "run ur login"},
 		{err: errors.New("secret matcher: a record that does not decode"), code: McpCodeFailed, part: "the tool failed"},
 	} {

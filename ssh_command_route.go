@@ -190,6 +190,9 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 		return ErrSshCommandRefused
 	}
 	client.matches = self.matches
+	if client.op.operation != "shell" {
+		client.shared = self.host.commands
+	}
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
 	if err != nil {

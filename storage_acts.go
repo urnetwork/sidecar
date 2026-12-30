@@ -302,13 +302,22 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	case errors.Is(err, ErrSidecarActPending):
 		return nil
 	case errors.Is(err, ErrSidecarActRefused):
-		message := storageRefusedNaming
-		if _, away := EvsHolderOfflineOf(err); away {
-			message = storageRemovalRefusedAway
-		}
-		return fmt.Errorf("%w: %w", &StorageRefusalError{Code: StorageRefusalRefused, Message: message}, err)
+		return fmt.Errorf("%w: %w", StoreNamingRefusal(err), err)
 	}
 	return err
+}
+
+// Why the store's log took no naming of its holder, in the person's words for every surface that names one: the device that
+// holds the log refused it, or did not answer, which leaves nothing waiting. nil for any other error.
+func StoreNamingRefusal(err error) *StorageRefusalError {
+	if !errors.Is(err, ErrSidecarActRefused) {
+		return nil
+	}
+	message := storageRefusedNaming
+	if _, away := EvsHolderOfflineOf(err); away {
+		message = storageRemovalRefusedAway
+	}
+	return &StorageRefusalError{Code: StorageRefusalRefused, Message: message}
 }
 
 // DesignateStoreHolder of designation's subject, a person's confirmed act; ErrSidecarActPending for one that waits.
@@ -378,8 +387,8 @@ func storageDesignateRefusal(err error) *StorageRefusalError {
 	return &StorageRefusalError{Code: StorageRefusalRefused, Message: message}
 }
 
-// A storage act's error as its refusal, nil for any other error, which is the caller's to surface as a fault: the
-// cap's and the backup's own refusals, a migration's, an export's and an import's, by section 3's codes.
+// A storage act's error as its refusal, nil for none and for any other error, which is the caller's to surface as a
+// fault: the cap's and the backup's own refusals, a migration's, an export's and an import's, by section 3's codes.
 func StorageActRefusal(err error) *StorageRefusalError {
 	if err == nil {
 		return nil

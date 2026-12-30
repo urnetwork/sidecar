@@ -46,6 +46,11 @@ func storeDidNotAnswer(err error) bool {
 	if errors.Is(err, ErrStorageHolderOffline) {
 		return true
 	}
+	// the dial of a holder begins with a Find, and without an answer to that one nobody was reached either
+	var unavailable *SocketCodeError
+	if errors.As(err, &unavailable) && errors.Is(unavailable.Err, ErrSocketUnavailable) && unavailable.Cause != nil {
+		return storeDidNotAnswer(storeTransportFailure{error: unavailable.Cause})
+	}
 	var dns *net.DNSError
 	var op *net.OpError
 	var timed net.Error
@@ -56,6 +61,11 @@ func storeDidNotAnswer(err error) bool {
 		// "ur" is a socket of the network's own (socket_errors.go), whose errors are a peer's or a service's answers
 		return op.Net != "ur" && (op.Op == "dial" || op.Op == "read" || op.Op == "write")
 	case errors.As(err, &timed) && timed.Timeout():
+		return true
+	}
+	// the same of the api, which the store's token comes from: a device that was just started has none yet
+	var unanswered sidecarApiUnanswered
+	if errors.As(err, &unanswered) && (errors.Is(unanswered, io.ErrUnexpectedEOF) || errors.Is(unanswered, io.EOF)) {
 		return true
 	}
 	// the connection ended before the answer did, or the client's own request limit ended it

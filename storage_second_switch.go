@@ -158,6 +158,9 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 		}
 		// what is new since goes over while the store still takes writes, so that it's closed for as short as it can be
 		if err := self.moveOf(repo).copyRounds(ctx, repo); err != nil {
+			if errors.Is(err, errEvsReplayOrderPassed) {
+				return false, self.copyAnew(repo, "refs", err)
+			}
 			if gone, goneErr := self.deletedHere(ctx, repo.RepoId); goneErr == nil && gone {
 				err = self.leaveDeleted(ctx, repo)
 			}
@@ -301,7 +304,7 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 
 // Whether the hidden copy is the closed repo, its content and its keys. It changes nothing on either side.
 func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := self.move.compare(ctx, repo.RepoId)
+	key, err := self.moveOf(repo).compare(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}

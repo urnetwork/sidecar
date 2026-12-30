@@ -180,7 +180,7 @@ func opensGoals(request *scriptedRequest) *scriptedTurn {
 	return &scriptedTurn{Text: "Done."}
 }
 
-// The 13 area skills with descriptions no request matches, but for the one under test.
+// The 14 area skills with descriptions no request matches, but for the one under test.
 func placedSkills(name string, description string) []*placedSkill {
 	var placed []*placedSkill
 	for i, area := range areaSkillNames() {
@@ -639,7 +639,7 @@ func TestDryRunCallsNoModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if check.calls.Load() != 0 || !strings.Contains(out, "234 runs") || !strings.Contains(out, "No model was called") {
+	if check.calls.Load() != 0 || !strings.Contains(out, "252 runs") || !strings.Contains(out, "No model was called") {
 		t.Errorf("%d calls:\n%s", check.calls.Load(), out)
 	}
 	settings := defaultOpeningSettings()
@@ -863,7 +863,7 @@ func TestJudgeRunTrustsNoLoneWitness(t *testing.T) {
 	}
 }
 
-// The install puts all 14 skills, whole, where each harness looks for them, and leaves no word of a request or of this
+// The install puts all 15 skills, whole, where each harness looks for them, and leaves no word of a request or of this
 // machine in the home. The stand-in answers with the release's own list of tools.
 func TestInstallPlacesEverySkill(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil {
@@ -874,7 +874,7 @@ func TestInstallPlacesEverySkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := releaseSkills()
-	if len(set) != 14 {
+	if len(set) != 15 {
 		t.Fatalf("the release has %d skills", len(set))
 	}
 	for harness, folder := range harnessSkillFolders {
@@ -1023,6 +1023,48 @@ func TestToolAnswersFitTheirForms(t *testing.T) {
 	whole["data"] = map[string]any{"rows": []any{}, "status": "ok"}
 	if nameForms["approval_status"].output.Validate(whole) == nil {
 		t.Error("the form takes a part that it doesn't name")
+	}
+}
+
+// A run on a laptop has each of the release's tools, and none of a phone's alone: the release itself offers those only
+// where the person gave the phone's agents a folder (owner decision 1593).
+func TestToolsAreALaptops(t *testing.T) {
+	settings := defaultOpeningSettings()
+	pair, _ := testPair(t)
+	runner, err := newHarnessRunner(settings, pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := runner.tools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness, err := sidecar.NewHarness(&sidecar.HarnessArgs{
+		Router:  &chatRouter{},
+		Journal: newMemoryJournal(),
+		Skill:   &fixedSkill{text: runner.core},
+		Runs:    newMemoryRuns(),
+		Support: func() (*sidecar.SupportClient, error) { return nil, errNoSupportHere },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer harness.Close()
+	names := harness.Tools().Names(sidecar.HarnessProfileLocal)
+	for _, name := range names {
+		if ofPhone := slices.Contains(phoneTools, name); (tools[name] == nil) != ofPhone {
+			t.Errorf("%s: in a run %t, a phone's alone %t", name, tools[name] != nil, ofPhone)
+		}
+	}
+	for _, name := range phoneTools {
+		tool, _, there := harness.Tools().Tool(name, sidecar.HarnessProfileLocal)
+		if !there {
+			t.Errorf("the release registers no %s", name)
+			continue
+		}
+		if offered, conditional := tool.(sidecar.HarnessToolAvailable); !conditional || offered.Available(t.Context()) {
+			t.Errorf("the release offers %s without a given folder", name)
+		}
 	}
 }
 

@@ -522,13 +522,9 @@ func (self *ComputeClient) Charges(ctx context.Context, cursor string) (*Compute
 
 // A month's statement (YYYY-MM, UTC), each id named on the device (§9.13).
 func (self *ComputeClient) Statement(ctx context.Context, month string) (*ComputeStatementView, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
-	statement, err := api.ComputeStatement(ctx, month)
+	statement, err := self.statement(ctx, month)
 	if err != nil {
 		return nil, err
 	}
@@ -540,6 +536,18 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 		charged = append(charged, &reserve.EnclaveId)
 	}
 	return self.labeler(ctx, charged...).StatementView(statement), nil
+}
+
+// The month's statement as the broker gives it, for a check that shows it to nobody: naming its ids reads every agent's
+// card and every enclave's settings from the store.
+func (self *ComputeClient) statement(ctx context.Context, month string) (*ComputeStatement, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	return api.ComputeStatement(ctx, month)
 }
 
 // The credits added up to the end of month (YYYY-MM, UTC), whole months back (§9.13): one page of them.
@@ -1011,9 +1019,9 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
 // approval_pending with the approval's id while the person decides, done once the broker stored the approved raise, and
-// uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it
-// spends it, after a restart too, one whose answer is missing goes on under its one use, and one while the raise holds is
-// done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
+// uncertain while its answer is missing and may still come; a retry presents the action its request was filed with, so
+// after the decision it spends it, after a restart too, one whose answer is missing goes on under its one use, and one
+// while the raise holds is done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
 // (budget_raises.go), unless they name the approval; so does the person's own next press after their no, which they hear
 // once (person_start.go). An approved raise the broker refused, or whose period ended before its answer came, is
 // ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
@@ -1039,8 +1047,8 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	if !again || args.ApprovalId != nil || !errors.Is(err, ErrApprovalExpired) {
 		return result, err
 	}
-	// the filed approval can no longer be spent, and the broker names no raise it was spent on: one whose answer never
-	// came would otherwise stand in the way of every later ask
+	// the filed approval can no longer be spent, and the broker did not say that it was, having taken no raise or being
+	// away: one whose answer never came would otherwise stand in the way of every later ask
 	stored, effect, err = self.BudgetRaiseAction(ctx, args)
 	if err != nil {
 		return nil, err
@@ -1069,7 +1077,10 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	outcome := action.Outcome
 	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
 		if outcome != nil && errors.Is(outcome.Err, ErrApprovalExpired) {
-			// past its time to be tried again, and the broker knows of no raise by it: only a new approval raises now
+			// past its time to be tried again, and the broker did not say that it took the raise: it took none, or can't be
+			// reached now, and a later ask that names the approval may still hear that it did. A use with no answer must not
+			// stand in the way of a new ask, so that one goes to the person, for the same amount and not for more where the
+			// raise stands already
 			return nil, outcome.Err
 		}
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil

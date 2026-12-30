@@ -11,7 +11,8 @@
 //	          (agents_deposit.go), never its ingester
 //	person    a person's input (a prompt, a steer, a follow-up, an Answer in the app) starts the agent's counts again,
 //	          and so does a turn that their own message to the agent starts (owner decision 1477); such a message is
-//	          counted nowhere, since one starts one turn at most and no agent writes it (AllowPerson)
+//	          counted nowhere, since one starts one turn at most and no agent writes it (AllowPerson). A prompt that a run
+//	          of theirs sent for them (CO-23) starts a turn too, counts as any agent's message, and starts no counts again
 //	window    sliding: a wake older than WakeWindow no longer counts
 //	outside   a message from outside the agent's member, another member's device or agent, a tagged sidecar the member
 //	          does not sponsor, or a sender no config names (SKILL-M13-01, D-SKILL-11): it wakes no agent unless it

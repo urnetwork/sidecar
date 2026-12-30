@@ -3,12 +3,13 @@
 // FakeInferenceProvider's TEE half (CTEST-M15-01; DESIGN-COMPUTE §5.3's wrapper, §5.5, §6.6's TEE path, §18): ServeTee
 // makes a provider serve models from instances that attest themselves, as Chutes' published API reads. One provider
 // may be Chutes (kind chutes) and another a second TEE provider (kind tee under a slug of its own, such as ptest), each
-// with its own hosts, prices, roots and key. provider_tee_invoke.go opens the envelopes and holds the usage records.
+// with its own hosts, prices and key. provider_tee_invoke.go opens the envelopes and holds the usage records.
 //
 //	GET  <api>/chutes/{model}/evidence?nonce=<64 hex>  every instance's evidence for the device's nonce, unauthenticated
 //	                                                   as a device asks: the TDX quote whose report data binds that
-//	                                                   instance's E2E key, its VM's certificate and signature, and its
-//	                                                   GPUs' evidence. 429 past the settings' rate
+//	                                                   instance's E2E key, its VM's certificate, its image, its chute,
+//	                                                   its configuration and its GPUs' and NVSwitches' evidence, and
+//	                                                   the VM's signature. 429 past the settings' rate
 //	GET  <api>/e2e/instances/{model}                   each instance's key and fresh one-use nonces, under the API key
 //	                                                   or btauth/1 of a trusted sender
 //	POST <api>/e2e/invoke                              one sealed call (provider_tee_invoke.go)
@@ -30,10 +31,10 @@
 //
 // Nonces expire on the clock (NonceLifetime) and each opens one call: a spent, late, foreign or unknown one is refused.
 //
-// Limits a user of this must know: an instance with one GPU passes the device once its profile has its floors
-// (FakeTeeEvidence.GpuFloor), and one with several never does (QD-2142). The product seals and opens the
-// buffered envelope alone, so a streamed call is refused here with ErrFakeTeeStream. Nothing here has met a live
-// provider.
+// Limits a user of this must know: an instance with GPUs passes the device once its profile has its floors
+// (FakeTeeEvidence.GpuFloor) and its model's count is that of its instances (FakeTeeModel.GpuCount). A service answers whole or, with Streams, chunk by
+// chunk, as its policy line pins, and refuses a call that asks for the other form with ErrFakeTeeStream. Nothing here has
+// met a live provider.
 //
 // Safe for concurrent use.
 
@@ -74,8 +75,8 @@ var (
 	ErrFakeTeeUnserved = errors.New("computetest: the TEE provider serves no such model or instance")
 	// A sealed request the instance cannot open.
 	ErrFakeTeeEnvelope = errors.New("computetest: the sealed request does not open")
-	// A streamed call: no build seals one, so the fake has none to answer.
-	ErrFakeTeeStream = errors.New("computetest: the TEE provider answers buffered calls alone")
+	// A call that asks for the other form of answer than the service's.
+	ErrFakeTeeStream = errors.New("computetest: the TEE provider answers in the other form than the call asks for")
 	// A signed call whose hotkey has nothing left to pay with.
 	ErrFakeTeeBalance = errors.New("computetest: the hotkey's balance at the TEE provider has run out")
 	// A request signed by a hotkey the provider stopped (FakeInferenceProvider.StopHotkey).
@@ -96,8 +97,6 @@ type FakeInstanceFault string
 const (
 	// The signature over the attested body broken.
 	FakeInstanceFaultSignature FakeInstanceFault = "body_signature"
-	// The VM's certificate under a root no policy pins.
-	FakeInstanceFaultRoot FakeInstanceFault = "vm_root"
 	// The signed body names another nonce, over a quote of the right one.
 	FakeInstanceFaultBodyNonce FakeInstanceFault = "body_nonce"
 	// The quote beside the body is not the body's.
@@ -122,7 +121,6 @@ const (
 // Every wrapper fault.
 var FakeInstanceFaults = []FakeInstanceFault{
 	FakeInstanceFaultSignature,
-	FakeInstanceFaultRoot,
 	FakeInstanceFaultBodyNonce,
 	FakeInstanceFaultAnswerQuote,
 	FakeInstanceFaultKey,
@@ -200,6 +198,9 @@ type FakeTeeInstanceArgs struct {
 	Platform string
 	// Its GPUs, by FakeTeeEvidence's names; none for a machine that names no GPU.
 	Gpus []string
+	// How many GPUs its machine has, where Gpus are some of them and other customers have the others; 0 for a machine that
+	// has these alone.
+	MachineGpuCount int
 	// The image it runs, whose measurements its quote carries; empty takes the service's.
 	Image string
 	// Where its host says it stands, which nothing signs.
@@ -220,7 +221,10 @@ type FakeTeeModel struct {
 	Weights    string
 	BenchTasks string
 	BenchScore *int32
-	Instances  []*FakeTeeInstanceArgs
+	// How many of a machine's GPUs each instance uses, as the policy fixes it; 0 takes the number of its first instance
+	// that has any.
+	GpuCount  uint32
+	Instances []*FakeTeeInstanceArgs
 }
 
 // What ServeTee builds on.
@@ -246,6 +250,8 @@ type FakeTeeServeArgs struct {
 	GpuModel string
 	// A prompt cache, each instance's its own: where set, a call's input and cache reads come from it.
 	Cache *FakePrefixCache
+	// Whether it answers in Chutes' streamed form (provider_tee_stream.go) rather than whole.
+	Streams bool
 }
 
 // One read of the evidence endpoint.
@@ -296,11 +302,10 @@ type FakeTeeService struct {
 	image     string
 	gpuModel  string
 	cache     *FakePrefixCache
+	streams   bool
 	seed      string
 	clock     sidecar.Clock
 	start     time.Time
-	vmRoot    *fakeTeeKeyed
-	otherRoot *fakeTeeKeyed
 
 	stateLock     sync.Mutex
 	models        []*FakeTeeModel
@@ -339,11 +344,11 @@ type FakeTeeInstance struct {
 	id          string
 	platform    string
 	gpus        []string
+	machine     int
 	region      string
 	loadHint    uint32
 	rsaKey      *rsa.PrivateKey
 	certificate *x509.Certificate
-	otherLeaf   *x509.Certificate
 
 	// guarded by the service's stateLock
 	modelId     string
@@ -412,6 +417,7 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 		image:       or(args.Image, slug+" vm"),
 		gpuModel:    or(args.GpuModel, "b200"),
 		cache:       args.Cache,
+		streams:     args.Streams,
 		seed:        seed,
 		clock:       self.clock,
 		start:       self.clock.Now(),
@@ -421,20 +427,6 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 		records:     NewFakeUsageRecords(),
 
 		gpuFaultCounts: map[FakeGpuFault]int{},
-	}
-	for _, root := range []struct {
-		target **fakeTeeKeyed
-		label  string
-	}{{&service.vmRoot, "vm root"}, {&service.otherRoot, "other vm root"}} {
-		key, err := fakeP384Key(seed, root.label)
-		if err != nil {
-			return nil, err
-		}
-		certificate, err := fakeTeeCertificate(service.certificateTemplate(root.label, slug+" test VM root CA", true), nil, &key.PublicKey, key)
-		if err != nil {
-			return nil, err
-		}
-		*root.target = &fakeTeeKeyed{certificate: certificate, key: key}
 	}
 	for _, model := range args.Models {
 		if err := service.AddModel(model); err != nil {
@@ -449,20 +441,15 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 	return service, nil
 }
 
-func (self *FakeTeeService) certificateTemplate(label string, name string, isCa bool) *x509.Certificate {
-	template := &x509.Certificate{
-		SerialNumber: fakeTeeSerial(self.seed, label),
-		Subject:      pkix.Name{CommonName: name, Organization: []string{"urnetwork sidecar test"}},
+// A VM's own certificate, which its machine makes at its start and no root vouches for.
+func (self *FakeTeeService) vmCertificate(instanceId string, key *rsa.PrivateKey) (*x509.Certificate, error) {
+	return fakeTeeCertificate(&x509.Certificate{
+		SerialNumber: fakeTeeSerial(self.seed, "vm "+instanceId),
+		Subject:      pkix.Name{CommonName: instanceId, Organization: []string{"urnetwork sidecar test"}},
 		NotBefore:    self.start.Add(-self.settings.CertificateBackdate),
 		NotAfter:     self.start.Add(self.settings.CertificateLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-	}
-	if isCa {
-		template.IsCA = true
-		template.BasicConstraintsValid = true
-		template.KeyUsage |= x509.KeyUsageCertSign
-	}
-	return template
+	}, nil, &key.PublicKey, key)
 }
 
 // Serves model from now on, with its instances.
@@ -502,7 +489,7 @@ func (self *FakeTeeService) AddInstance(modelId string, args *FakeTeeInstanceArg
 		return nil, fmt.Errorf("%w: model %q", ErrFakeTeeUnserved, modelId)
 	}
 	instance := &FakeTeeInstance{
-		service: self, id: args.Id, platform: args.Platform, gpus: slices.Clone(args.Gpus), region: args.Region,
+		service: self, id: args.Id, platform: args.Platform, gpus: slices.Clone(args.Gpus), machine: max(len(args.Gpus), args.MachineGpuCount), region: args.Region,
 		loadHint: args.LoadHintMilli, modelId: modelId, image: args.Image, capacity: args.Capacity, firstToken: args.FirstToken,
 		faults: &FakeTeeInstanceFaults{},
 	}
@@ -523,11 +510,7 @@ func (self *FakeTeeService) AddInstance(modelId string, args *FakeTeeInstanceArg
 	if instance.rsaKey, err = fakeVmKey(index); err != nil {
 		return nil, err
 	}
-	template := self.certificateTemplate("vm "+instance.id, instance.id, false)
-	if instance.certificate, err = fakeTeeCertificate(template, self.vmRoot.certificate, &instance.rsaKey.PublicKey, self.vmRoot.key); err != nil {
-		return nil, err
-	}
-	if instance.otherLeaf, err = fakeTeeCertificate(template, self.otherRoot.certificate, &instance.rsaKey.PublicKey, self.otherRoot.key); err != nil {
+	if instance.certificate, err = self.vmCertificate(instance.id, instance.rsaKey); err != nil {
 		return nil, err
 	}
 	self.stateLock.Lock()
@@ -701,45 +684,62 @@ func (self *FakeTeeService) Refusals() []*FakeInferenceRefusal {
 	return slices.Clone(self.refusals)
 }
 
-// The policy's line for the provider as it stands: its VM root, its models, one profile for each image and GPU count
-// its instances run, and its transport. FakeTeeEvidence.ApplyPolicy pins the CPU vendors' roots beside it.
+// The policy's line for the provider as it stands: its models, one profile for each image and GPU count
+// its machines run, and its transport. FakeTeeEvidence.ApplyPolicy pins the CPU vendors' roots beside it.
 func (self *FakeTeeService) PolicyProvider() *sidecar.ComputePolicyProvider {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	envelope := fakeTeeEnvelopeBuffered
+	if self.streams {
+		envelope = fakeTeeEnvelopeStreamed
+	}
 	line := &sidecar.ComputePolicyProvider{
 		Id:      self.slug,
 		Cpus:    []string{sidecar.ComputePolicyCpuTdx},
 		Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
 		Label:   sidecar.ComputeLabelAp,
-		Roots:   []*sidecar.ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: fakeTeeCertificateSha256(self.vmRoot.certificate)}},
+		Roots:   []*sidecar.ComputePolicyProviderRoot{},
 		Transport: &sidecar.ComputePolicyTeeTransport{
 			Evidence:      sidecar.ComputePolicyTeeEndpoint{Host: self.apiHost, Path: "/chutes/{model}/evidence"},
 			InstanceList:  sidecar.ComputePolicyTeeEndpoint{Host: self.apiHost, Path: "/e2e/instances/{model}"},
 			Invoke:        sidecar.ComputePolicyTeeEndpoint{Host: self.apiHost, Path: fakeTeeInvokePath},
 			BindingScheme: sidecar.ComputePolicySchemeChutesE2e,
-			Envelope:      "chutes-e2e-buffered-v1",
+			Envelope:      envelope,
 			InvokeHeaders: []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"},
 		},
 	}
 	for _, model := range self.models {
 		line.Models = append(line.Models, &sidecar.ComputePolicyModel{
 			Model: model.Model.canonical(), ProviderModelId: model.Model.ModelId,
-			Weights: model.Weights, BenchTasks: model.BenchTasks, BenchScore: model.BenchScore,
+			Weights: model.Weights, BenchTasks: model.BenchTasks, BenchScore: model.BenchScore, GpuCount: self.gpuCountWithLock(model),
 		})
 	}
 	for _, instance := range self.instances {
-		shape := fakeTeeShape(instance.image, len(instance.gpus))
+		shape := fakeTeeShape(instance.image, instance.machine)
 		id := strings.ReplaceAll(fmt.Sprintf("%s-tdx-%s", self.slug, shape), " ", "-")
 		if line.Profile(id) != nil {
 			continue
 		}
 		profile := self.tee.TdxProfile(id, self.tee.TdxImage(shape), false)
 		if 0 < len(instance.gpus) {
-			profile.GpuModel, profile.GpuCount = self.gpuModel, uint32(len(instance.gpus))
+			profile.GpuModel, profile.GpuCount = self.gpuModel, uint32(instance.machine)
 		}
 		line.Profiles = append(line.Profiles, profile)
 	}
 	return line
+}
+
+// How many GPUs the policy gives an instance of model (FakeTeeModel.GpuCount).
+func (self *FakeTeeService) gpuCountWithLock(model *FakeTeeModel) uint32 {
+	if model.GpuCount != 0 {
+		return model.GpuCount
+	}
+	for _, instance := range self.instances {
+		if instance.modelId == model.Model.ModelId && 0 < len(instance.gpus) {
+			return uint32(len(instance.gpus))
+		}
+	}
+	return 0
 }
 
 // The measured image of a machine: the image it runs and how many GPUs it was launched with, which a TD's registers
@@ -882,14 +882,38 @@ type fakeTeeBodyJson struct {
 }
 
 type fakeTeeBodyEvidenceJson struct {
-	TdxQuote        string             `json:"tdx_quote"`
-	NvtrustEvidence []*fakeTeeGpuEntry `json:"nvtrust_evidence"`
+	Quote string `json:"quote"`
+	// Each a JSON list as text, so that the quote covers its very bytes.
+	GpuEvidence      string              `json:"gpu_evidence"`
+	NvswitchEvidence string              `json:"nvswitch_evidence"`
+	Workload         fakeTeeWorkloadJson `json:"workload"`
+}
+
+type fakeTeeWorkloadJson struct {
+	ImageDigest string `json:"image_digest"`
+	ChuteId     string `json:"chute_id"`
+	ConfigId    string `json:"config_id"`
+}
+
+// The quote's report data for this evidence: the SHA-256 over n, the image, the chute, the configuration and the two
+// texts, and the certificate's key.
+func (self *fakeTeeBodyEvidenceJson) reportData(gpuNonce []byte, imageSha256 [sha256.Size]byte, spki [sha256.Size]byte) [abi.ReportDataSize]byte {
+	covered := append(slices.Clone(gpuNonce), imageSha256[:]...)
+	for _, text := range []string{self.Workload.ChuteId, self.Workload.ConfigId, self.GpuEvidence, self.NvswitchEvidence} {
+		sum := sha256.Sum256([]byte(text))
+		covered = append(covered, sum[:]...)
+	}
+	session := sha256.Sum256(covered)
+	reportData := [abi.ReportDataSize]byte{}
+	copy(reportData[:], session[:])
+	copy(reportData[sha256.Size:], spki[:])
+	return reportData
 }
 
 type fakeTeeGpuEntry struct {
 	Evidence    string `json:"evidence"`
 	Certificate string `json:"certificate"`
-	// The legacy evidence's mode flag, which no GPU signs.
+	// A mode flag that no GPU signs, which a device takes for nothing.
 	CcMode string `json:"cc_mode,omitempty"`
 }
 
@@ -897,8 +921,40 @@ type fakeTeeGpuEntry struct {
 type fakeTeeEntryArgs struct {
 	instance  *FakeTeeInstance
 	image     string
+	chuteId   string
 	publicKey []byte
 	faults    *FakeTeeInstanceFaults
+}
+
+// Its GPUs' and NVSwitches' evidence over gpuNonce, as the body's two texts.
+func (self *FakeTeeService) gpuTexts(args *fakeTeeEntryArgs, gpuNonce []byte) (string, string, error) {
+	instance := args.instance
+	cards, switches := []*fakeTeeGpuEntry{}, []*fakeTeeGpuEntry{}
+	if 0 < len(instance.gpus) && !slices.Contains(args.faults.Wrapper, FakeInstanceFaultGpuMissing) {
+		gpus, err := self.tee.GpuEvidence(&FakeGpuEvidenceArgs{Model: self.gpuModel, Gpus: instance.gpus, MachineGpuCount: instance.machine, Nonce: gpuNonce, Faults: args.faults.Gpu})
+		if err != nil {
+			return "", "", err
+		}
+		for index, item := range gpus.Items {
+			entry := &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate}
+			if slices.Contains(args.faults.Gpu[instance.gpus[index]], FakeGpuFaultModeFlag) {
+				entry.CcMode = "on"
+			}
+			cards = append(cards, entry)
+		}
+		if slices.Contains(args.faults.Wrapper, FakeInstanceFaultGpuShort) {
+			cards = cards[:len(cards)-1]
+		}
+		for _, item := range gpus.Switches {
+			switches = append(switches, &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate})
+		}
+	}
+	cardText, err := json.Marshal(cards)
+	if err != nil {
+		return "", "", err
+	}
+	switchText, err := json.Marshal(switches)
+	return string(cardText), string(switchText), err
 }
 
 // The entry of args for nonceHex, and its signed body's SHA-256.
@@ -917,23 +973,25 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		}
 		publicKey = other.EncapsulationKey().Bytes()
 	}
-	certificate, root := instance.certificate, self.vmRoot.certificate
-	if has(FakeInstanceFaultRoot) {
-		certificate, root = instance.otherLeaf, self.otherRoot.certificate
-	}
-	spki := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	spki := sha256.Sum256(instance.certificate.RawSubjectPublicKeyInfo)
 	if has(FakeInstanceFaultCertificate) {
-		spki = sha256.Sum256(root.RawSubjectPublicKeyInfo)
+		spki = sha256.Sum256([]byte("another machine's key"))
 	}
-	reportData := [abi.ReportDataSize]byte{}
 	gpuNonce := FakeChutesGpuNonce(nonceHex, publicKey)
-	copy(reportData[:], gpuNonce)
-	copy(reportData[sha256.Size:], spki[:])
-	quoteArgs := &FakeTdxQuoteArgs{Platform: instance.platform, Measurements: self.tee.TdxImage(fakeTeeShape(args.image, len(instance.gpus))), ReportData: reportData}
+	imageSha256 := sha256.Sum256([]byte(self.seed + " container of " + args.chuteId))
+	carried := &fakeTeeBodyEvidenceJson{Workload: fakeTeeWorkloadJson{
+		ImageDigest: "sha256:" + hex.EncodeToString(imageSha256[:]), ChuteId: args.chuteId, ConfigId: "configuration of " + args.chuteId,
+	}}
+	err := error(nil)
+	if carried.GpuEvidence, carried.NvswitchEvidence, err = self.gpuTexts(args, gpuNonce); err != nil {
+		return nil, none, err
+	}
+	quoteArgs := &FakeTdxQuoteArgs{Platform: instance.platform, Measurements: self.tee.TdxImage(fakeTeeShape(args.image, instance.machine)),
+		ReportData: carried.reportData(gpuNonce, imageSha256, spki)}
 	if slices.Contains(args.faults.Cpu, FakeTeeFaultReplayedNonce) {
 		// the quote the machine answers again, made for an earlier nonce
 		earlier := *quoteArgs
-		copy(earlier.ReportData[:], FakeChutesGpuNonce(hex.EncodeToString(fakeBytes(self.seed, "earlier than "+nonceHex, 32)), publicKey))
+		earlier.ReportData = carried.reportData(FakeChutesGpuNonce(hex.EncodeToString(fakeBytes(self.seed, "earlier than "+nonceHex, 32)), publicKey), imageSha256, spki)
 		if _, err := self.tee.TdxQuote(&earlier); err != nil {
 			return nil, none, err
 		}
@@ -943,28 +1001,10 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	if err != nil {
 		return nil, none, err
 	}
-	body := &fakeTeeBodyJson{
-		Nonce:    nonceHex,
-		Evidence: &fakeTeeBodyEvidenceJson{TdxQuote: base64.StdEncoding.EncodeToString(quote), NvtrustEvidence: []*fakeTeeGpuEntry{}},
-	}
+	carried.Quote = base64.StdEncoding.EncodeToString(quote)
+	body := &fakeTeeBodyJson{Nonce: nonceHex, Evidence: carried}
 	if has(FakeInstanceFaultBodyNonce) {
 		body.Nonce = hex.EncodeToString(fakeBytes(self.seed, "another body nonce", 32))
-	}
-	if 0 < len(instance.gpus) && !has(FakeInstanceFaultGpuMissing) {
-		gpus, err := self.tee.GpuEvidence(&FakeGpuEvidenceArgs{Gpus: instance.gpus, Nonce: gpuNonce, Faults: args.faults.Gpu})
-		if err != nil {
-			return nil, none, err
-		}
-		for index, item := range gpus.Items {
-			if has(FakeInstanceFaultGpuShort) && index == len(gpus.Items)-1 {
-				break
-			}
-			entry := &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate}
-			if slices.Contains(args.faults.Gpu[instance.gpus[index]], FakeGpuFaultModeFlag) {
-				entry.CcMode = "on"
-			}
-			body.Evidence.NvtrustEvidence = append(body.Evidence.NvtrustEvidence, entry)
-		}
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -986,7 +1026,7 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		InstanceId:   instance.id,
 		TeeType:      "tdx",
 		Quote:        base64.StdEncoding.EncodeToString(answerQuote),
-		Certificate:  string(fakeTeePem(certificate, root)),
+		Certificate:  base64.StdEncoding.EncodeToString(instance.certificate.Raw),
 		Signature:    base64.StdEncoding.EncodeToString(signature),
 		AttestedBody: base64.StdEncoding.EncodeToString(encoded),
 	}, digest, nil
@@ -1042,7 +1082,7 @@ func (self *FakeTeeService) evidence(read *FakeTeeEvidenceRead) ([]byte, error) 
 			}
 		}
 		entries = append(entries, &fakeTeeEntryArgs{
-			instance: instance, image: instance.image, publicKey: instance.key.EncapsulationKey().Bytes(), faults: instance.faults,
+			instance: instance, image: instance.image, chuteId: modelId, publicKey: instance.key.EncapsulationKey().Bytes(), faults: instance.faults,
 		})
 		answered = append(answered, instance.id)
 	}

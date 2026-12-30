@@ -322,11 +322,11 @@ func TestTunLinuxLeavesAHeldRouteToItsHolder(t *testing.T) {
 	}
 	defer second.Close()
 	held := netip.MustParsePrefix("100.71.5.0/24")
-	if conflictCount, err := first.SetRoutes([]netip.Prefix{held}); err != nil || conflictCount != 0 {
-		t.Fatalf("the first: %d %v", conflictCount, err)
+	if conflicts, err := first.SetRoutes([]netip.Prefix{held}); err != nil || len(conflicts) != 0 {
+		t.Fatalf("the first: %v %v", conflicts, err)
 	}
-	if conflictCount, err := second.SetRoutes([]netip.Prefix{held}); err != nil || conflictCount != 1 {
-		t.Fatalf("the second: %d %v", conflictCount, err)
+	if conflicts, err := second.SetRoutes([]netip.Prefix{held}); err != nil || !slices.Equal(conflicts, []netip.Prefix{held}) {
+		t.Fatalf("the second: %v %v", conflicts, err)
 	}
 	firstIndex := urTunLinuxIndex("ur-first")
 	routes, err := urTunLinuxRoutes(unix.AF_INET)
@@ -2482,8 +2482,8 @@ func TestTunLinuxExitsPassTheCarveBackInTheKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	physRoutes := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("192.0.2.0/24")}
-	if conflictCount, err := phys.SetRoutes(physRoutes); err != nil || conflictCount != 0 {
-		t.Fatalf("the physical path's routes: %d %v", conflictCount, err)
+	if conflicts, err := phys.SetRoutes(physRoutes); err != nil || len(conflicts) != 0 {
+		t.Fatalf("the physical path's routes: %v %v", conflicts, err)
 	}
 
 	system := &testTunCarvingSystem{urTunLinuxSystem: linux, extraAddrs: []netip.Addr{resolver, gateway}}
@@ -2752,8 +2752,8 @@ func TestTunLinuxExitsTakeIpv6InTheKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	physRoutes := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("192.0.2.0/24")}
-	if conflictCount, err := phys.SetRoutes(physRoutes); err != nil || conflictCount != 0 {
-		t.Fatalf("the physical path's routes: %d %v", conflictCount, err)
+	if conflicts, err := phys.SetRoutes(physRoutes); err != nil || len(conflicts) != 0 {
+		t.Fatalf("the physical path's routes: %v %v", conflicts, err)
 	}
 	// its IPv6 address, with no duplicate detection so it is a source at once, and the main table's IPv6 default route
 	addressBody := make([]byte, unix.SizeofIfAddrmsg)
@@ -2977,8 +2977,8 @@ func TestTunLinuxExitsPassTheIpv6CarveBackInTheKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	physRoutes := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("192.0.2.0/24")}
-	if conflictCount, err := phys.SetRoutes(physRoutes); err != nil || conflictCount != 0 {
-		t.Fatalf("the physical path's routes: %d %v", conflictCount, err)
+	if conflicts, err := phys.SetRoutes(physRoutes); err != nil || len(conflicts) != 0 {
+		t.Fatalf("the physical path's routes: %v %v", conflicts, err)
 	}
 	// its IPv6 address on its /64, with no duplicate detection so it is a source at once, which puts the prefix on link,
 	// and the main table's IPv6 default route

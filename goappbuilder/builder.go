@@ -129,7 +129,7 @@ func (self *GoAppBuilder) BuildGoApp(ctx context.Context, run *sidecar.GoAppBuil
 			}
 		},
 	}
-	if self.args.OpenModuleSession != nil {
+	if self.args.OpenModuleSession != nil && !run.Offline {
 		fetcher := goapp.NewSessionModuleFetcher(&goapp.SessionModuleFetcherArgs{
 			Settings: self.args.Settings,
 			Open:     func(ctx context.Context) (goapp.ModuleSession, error) { return self.args.OpenModuleSession(ctx) },

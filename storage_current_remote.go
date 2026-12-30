@@ -24,7 +24,7 @@
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
 //	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them
-//	          (storage_holder_status.go)
+//	          (storage_holder_status.go). A move of the storage that waits for the holder looks again as it answers
 //	hints     the transport is the store's StorageHintSource: the evs component keeps the link's one kind 2 stream
 //	          open into its generation's push feed (StorageHolderLink.KeepHints, storage_hints.go), where evs's and
 //	          gkm's subscribers hear the holder's hints, the stream waiting out the link's offline state. A holder that
@@ -545,14 +545,25 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
+				_, silentFor := sidecar.silentNetworkStore()
+				if silentFor != nil {
+					// a holder that goes off while it moves the storage to our servers falls silent, with a plan or without. They
+					// know of such a move, and may have said a moment ago that there is none
+					sidecar.StorageMoves().elsewhereOutdated()
+				} else {
+					sidecar.StorageMoves().holderAnswers()
+				}
 				if _, remote := sidecar.remoteStoreBeforeUpgrade(); remote != nil {
 					// the plan names the hosted store, so the one this device uses may have moved there, and a holder that
 					// is back from an older copy of it does not say so
 					sidecar.storageJoin().signal(false)
 					sidecar.startStorageJoin()
-				} else if _, silentFor := sidecar.silentNetworkStore(); silentFor != nil {
+				} else if silentFor != nil {
 					// its holder may have taken it back into its own island, which only its list shows
 					sidecar.storageJoin().signal(false)
+					// or it left the store as the last of it went to our servers, which no call may meet: a device that reads
+					// there by now what it uses asks nothing at home, and hears nothing from there any more
+					sidecar.hostedRepos().wakeFor(true)
 				}
 			}
 		}

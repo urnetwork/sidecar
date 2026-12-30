@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_page
+//go:build !ios_extension && !sidecar_http && !sidecar_page
 
 // A phone keeps no copy and runs no sync (§16.11's phones row, D-MCP-31), so from M8 it holds its leases from what it
 // keeps itself (RECORD-M8-01; D-SDK-28, D-MCP-34, §18.7, FS-85, FS-100), through DirectoryPhoneNotices:
@@ -30,8 +30,8 @@
 // ErrDirectoryRequestUnknown.
 //
 // No app binds this part: each one runs the directory's whole client, which keeps its own leases while the app is open,
-// and beside which this part would only take those leases away. ur.io's page builds without it
-// (directory_notice_phone_page.go).
+// and beside which this part would only take those leases away. ur.io's page and the extension's Worker
+// build without it (directory_notice_phone_page.go, directory_notice_phone_http.go).
 
 package sidecar
 

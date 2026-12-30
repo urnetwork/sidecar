@@ -31,8 +31,18 @@ type shell struct {
 	now      func() time.Time
 	zone     *time.Location
 	started  time.Time
+	// What ifconfig shows, nil for nothing.
+	interfaces func(ctx context.Context) ([]*Interface, error)
 	// The number of the first script's process.
 	pid int
+	// See Args.Builtins, Args.Columns and Args.Crashed.
+	builtins map[string]Command
+	columns  func() int
+	crashed  func()
+	// The terminal's streams as the caller gave them, where columns is set.
+	terminals []any
+	// How many commands run.
+	runningCount atomic.Int64
 	// PATH names no folder that has the commands here, as another system's doesn't, so that it says nothing about them.
 	pathIgnored bool
 
@@ -106,6 +116,8 @@ type scriptArgs struct {
 	stdin   io.Reader
 	stdout  io.Writer
 	stderr  io.Writer
+	// Ends what a typed script runs in the background.
+	background context.Context
 }
 
 func cleanDir(dir string) string {

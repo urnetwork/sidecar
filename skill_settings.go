@@ -222,10 +222,16 @@ type SkillSettings struct {
 	// The least time between two of a watch's reads of its inboxes, however often their leases fire: a second, so a
 	// burst of changes costs one read. Positive.
 	WatchPassMinInterval time.Duration
-	// How long a watch waits before reading again after a read failed: 30 seconds. Positive.
+	// The longest a watch waits before reading again after a read or a lease failed: 30 seconds. The wait begins at
+	// WatchPassMinInterval and doubles up to it (agentsWatchPause). Positive.
 	WatchRetryWait time.Duration
 	// How many messages one take of untaken threads hands over at once: 1,024, the rest at the next. Positive.
 	UntakenMaxCount int
+	// How long agent_prompt waits to see what an idle agent elsewhere does with it: 10 seconds, enough for a host that hears
+	// of the message at once, so the caller mostly reads that it started. 0 looks once.
+	PromptStartTimeout time.Duration
+	// The time between two of those looks at its status: 2 seconds. Positive.
+	PromptStartPollInterval time.Duration
 
 	// The agent_* tools (§20.8, §20.10; SKILL-M11-07).
 
@@ -311,6 +317,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-connections": 400,
 		SupportSkillName:      600,
 		"sidecar-enclaves":    500,
+		SkillGoName:           500,
 	}
 	tiers := make(map[string][]string, len(wordCounts))
 	for name := range wordCounts {
@@ -351,6 +358,7 @@ func DefaultSkillSettings() *SkillSettings {
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
 			SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
+			SkillGoName,
 		},
 		Tiers:                tiers,
 		WordCounts:           wordCounts,
@@ -400,6 +408,9 @@ func DefaultSkillSettings() *SkillSettings {
 		WatchPassMinInterval: time.Second,
 		WatchRetryWait:       30 * time.Second,
 		UntakenMaxCount:      1024,
+
+		PromptStartTimeout:      10 * time.Second,
+		PromptStartPollInterval: 2 * time.Second,
 
 		FindTermMaxCount:        16,
 		FindTermMinCharCount:    2,

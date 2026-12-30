@@ -369,6 +369,8 @@ func (self *harnessClaudeLink) finished(event *harnessClaudeEvent) {
 	if turn == nil {
 		return
 	}
+	// a failed turn's message stays in the conversation, too
+	turn.took()
 	if event.IsError || event.Subtype != "success" {
 		said := event.Result
 		if said == "" {

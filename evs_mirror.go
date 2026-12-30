@@ -512,6 +512,8 @@ type evsMirrorRun struct {
 	missing *evsMirrorMissingSet
 	// a move's copy: the DROPs of the log it copies (evs_reseed_dropped.go)
 	replayDrops *evsReplayDrops
+	// a move's copy: the staged segments of what it copied (evs_migration_staged.go)
+	replayStaged *evsMigrationStaged
 	// slot ids, hex, an ERASE emptied, and those it named that are to be read from evs
 	erasedSlotIds  map[string]bool
 	staleSlotIds   map[string]bool
@@ -539,11 +541,13 @@ type evsMirrorRun struct {
 	erasures *evsMirrorErasures
 	// a storage move's judge of the source's ERASEs (evs_migration_objects.go), nil before its first
 	erasureRule *evsErasureRule
-	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
-	// walk held the records of that changes each token path, and whether the ref's head was read again
+	// format 2, per ref: the segments and slots evs did not serve whose versions the walk's end judges, what the versions
+	// the walk held the records of changed, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
-	changes map[Id]map[string]uint64
-	reread  map[Id]bool
+	changes map[Id]*evsPathChanges
+	// the slots among pending, by id, to which later versions of the walk add themselves
+	pendingSlots map[Id]map[string]*evsMirrorPending
+	reread       map[Id]bool
 	// per ref, the changes whose entry versions evs withheld, which the walk's end judges too (evs_mirror_elided.go)
 	elided map[Id][]*evsMirrorElided
 }
@@ -989,7 +993,9 @@ func (self *evsMirrorRun) mirrorVersion(
 	if err != nil {
 		return false, records, err
 	}
-	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, self.slotNames(statement, checked))
+	slotNames := self.slotNames(statement, checked)
+	self.nameSlotsLater(head.RefId, slotNames)
+	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, slotNames)
 	if err != nil {
 		return false, records, err
 	}
@@ -997,6 +1003,9 @@ func (self *evsMirrorRun) mirrorVersion(
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 && 0 < len(push.GetPathMapSha256()) {
 		mapWhole, err = self.mirrorMap(ctx, head, statement)
 		if err != nil {
+			return false, records, err
+		}
+		if err := self.changes[head.RefId].noteMoves(mirror.store, head.RefId, statement, checked); err != nil {
 			return false, records, err
 		}
 	}
@@ -1334,7 +1343,10 @@ func (self *evsMirrorRecordCheck) checkOnePart(first *EvsBatchRecord, tail *EvsB
 	}
 	var checked *EvsCheckedPayload
 	if self.scanPathTail && statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-		checked, _, err = EvsCheckMappedRecordPayload(statement, payload, self.format2)
+		var pathTail *EvsCheckedPathTail
+		if checked, pathTail, err = EvsCheckMappedRecordPayload(statement, payload, self.format2); err == nil {
+			checked.tailSection = pathTail.section
+		}
 	} else if self.format2 {
 		checked, err = evsCheckPayloadOf(statement, payload, &evsPayloadCheck{format2: true, stored: true, elided: self.elided})
 	} else {
@@ -1460,7 +1472,7 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 
 // The slots a push introduced that the mirror lacks, read in rounds and put as evs holds them. A slot an applied
 // ERASE emptied that evs no longer holds is erased, not missing, and one evs does not serve that a version names is
-// judged at the walk's end, as a drop's job deletes its versions' slots.
+// judged at the walk's end, as a drop's job deletes its versions' slots and the purge a versionless path's.
 func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte, names map[string]*evsMirrorNamed) (bool, error) {
 	mirror := self.mirror
 	needed := [][]byte{}
@@ -2159,6 +2171,9 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				continue
 			}
 			lack.note(ref.RefId, statement, checked)
+			if err := lack.changes.noteMoves(self.store, ref.RefId, statement, checked); err != nil {
+				return nil, err
+			}
 			names := evsMirrorHeldNames(statement, checked)
 			for _, object := range checked.segmentsApart() {
 				if checkedSegments[hex.EncodeToString(object.Id)] {

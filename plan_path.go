@@ -318,6 +318,10 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	if definition.SignIn.Referrer != "" {
 		request.Header.Set(planReferrerHeader, definition.SignIn.Referrer)
 	}
+	if call != nil {
+		// the bytes sent, for the caller's cache miss label (infer_cache_miss.go)
+		inferObserveClearedCacheBody(ctx, body)
+	}
 	response, err := planHttpDoer(client).Do(request)
 	if err != nil {
 		if ctx.Err() != nil {

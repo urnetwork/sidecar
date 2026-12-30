@@ -50,23 +50,12 @@ const urGoUsage = "  ur go build [<folder>] [--output=<file>] [--add-modules] [-
 	"  ur go permissions [<app>] [--json] [--network=<net>]\n" +
 	urGoElsewhereUsage
 
-// ur go --help's examples, and how the source gets at files and the network.
-const urGoExamples = `  ur go build notes        notes/notes.wasm, from the folder's package main
-  ur go run notes          builds it and runs it; it asks before it uses a folder, a name or a host
-  ur go log notes          what it printed
-
-In the source, import "github.com/urnetwork/` + `sidecar/ur":
-  in, err := ur.Open("/evs/family/visits.csv", "r")       a file of the network, as ur bash names it
-  out, err := ur.Open("notes/today.txt", "w")             one in the app's own folder; out.Close() saves it
-  listener, err := ur.ListenTls("tls/443/notes")          a web address, for http.Serve`
-
 func init() {
 	registerUrCommand(&urCommand{
-		name:     "go",
-		usage:    urGoUsage,
-		examples: urGoExamples,
-		summary:  "build Go apps, with no Go installed, and run them in ur's sandbox",
-		run:      runUrGo,
+		name:    "go",
+		usage:   urGoUsage,
+		summary: "build Go apps, with no Go installed, and run them in ur's sandbox",
+		run:     runUrGo,
 	})
 }
 

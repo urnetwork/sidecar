@@ -33,12 +33,16 @@ type ProgramPackChange struct {
 }
 
 // Every price is obtained in the same enrolled scope as a subsequent Get. It is
-// 0 only while nobody provides an enclave (Sidecar.NoEnclaveProvider): then the
-// skills can be read, and there is neither an offer nor a Get.
+// 0 while nobody provides an enclave (Sidecar.NoEnclaveProvider): then the
+// skills can be read, and there is neither an offer nor a Get. It is 0 too where
+// no offer could be read now.
 type ProgramImportCard struct {
 	Skill ProgramFeaturedSkill `json:"skill"`
 	// Zero where this device has no enclave provider: the card shows, and nothing can be got from it.
 	PricePerHour uint64 `json:"price_per_hour"`
+	// No offer could be read, so the price isn't known. The release's own words show all the same (T54), and a Get's review
+	// asks again: it shows the price, or says why it can't.
+	PriceUnread bool `json:"price_unread,omitempty"`
 }
 
 // A host that knows it has no enclave provider. Another host has one.
@@ -76,14 +80,14 @@ func (self *ProgramSettings) featuredCards(ctx context.Context, skills []Program
 		return rows, nil
 	}
 	offer, err := self.ImportHost.EnclaveOffer(ctx, "cpu-2")
-	if errors.Is(err, ErrEnclaveNoProvider) {
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrProgramImportChanged) {
+			return nil, err
+		}
 		for _, skill := range skills {
-			rows = append(rows, ProgramImportCard{Skill: skill})
+			rows = append(rows, ProgramImportCard{Skill: skill, PriceUnread: !errors.Is(err, ErrEnclaveNoProvider)})
 		}
 		return rows, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	if offer == nil || offer.Kind != uint32(SidecarActionEnclaveCreate) || offer.Enclave.GetShape() != "cpu-2" ||
 		approvalComputeEnclaveCheck(SidecarActionEnclaveCreate, offer.Enclave) != nil || offer.Enclave.GetPricePerHour() == 0 {

@@ -380,6 +380,170 @@ stopped: true
 	}
 }
 
+// A file that serves visitors ("serve"), and its app's side.
+type testServer struct {
+	*testRun
+	// the person stops it
+	stop  context.CancelFunc
+	ended chan *sidecar.GoAppEnd
+	// closed once it listens at listener, on app
+	listens  chan struct{}
+	app      *wire.Pipe
+	listener *wire.Stream
+}
+
+func startTestServer(t *testing.T) *testServer {
+	t.Helper()
+	engine, err := testEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	server := &testServer{testRun: newTestRun(t, "serve"), stop: cancel, ended: make(chan *sidecar.GoAppEnd, 1), listens: make(chan struct{})}
+	server.pipe.serve = func(app *wire.Pipe, area string, stream *wire.Stream) {
+		if err := wire.ReadHead(stream, &wire.RequestHead{}); err != nil || area != wire.AreaTls {
+			t.Errorf("a request of %s: %v", area, err)
+			return
+		}
+		if err := wire.WriteMessage(stream, &wire.AnswerHead{Result: []byte(`{"url":"https://notes.net.example","audience":"members"}`)}, nil); err != nil {
+			t.Error(err)
+			return
+		}
+		server.app, server.listener = app, stream
+		close(server.listens)
+	}
+	go func() {
+		defer cancel()
+		end, err := engine.RunGoApp(ctx, server.GoAppEngineRun)
+		if err != nil {
+			t.Error(err)
+			end = &sidecar.GoAppEnd{}
+		}
+		server.ended <- end
+	}()
+	return server
+}
+
+// Comes to the server and asks for path. The answer's body is still open; an error where none came.
+func (self *testServer) visit(path string) (*http.Response, error) {
+	<-self.listens
+	visitor, err := self.app.OpenUnder(self.listener)
+	if err != nil {
+		return nil, err
+	}
+	if err := wire.WriteMessage(visitor, &wire.VisitorHead{}, []byte("GET "+path+" HTTP/1.1\r\nHost: notes.net.example\r\nConnection: close\r\n\r\n")); err != nil {
+		return nil, err
+	}
+	return http.ReadResponse(bufio.NewReader(visitor), nil)
+}
+
+// Holds the server to answer another visitor with its page.
+func (self *testServer) wantPage(t *testing.T, when string) {
+	t.Helper()
+	response, err := self.visit("/")
+	if err != nil {
+		t.Errorf("%s: %v", when, err)
+		return
+	}
+	content := make([]byte, 4)
+	if _, err := io.ReadFull(response.Body, content); err != nil || string(content) != "page" {
+		t.Errorf("%s, a visitor gets %q, %v", when, content, err)
+	}
+	response.Body.Close()
+}
+
+// How many goroutines work for files.
+func testEngineGoroutineCount() int {
+	stacks := make([]byte, 16*1024*1024)
+	count := 0
+	for _, stack := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+		if strings.Contains(stack, "goappengine.(*Engine).") || strings.Contains(stack, "goappengine.(*bridge).") || strings.Contains(stack, "tetratelabs/wazero") {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Fifty files run at once, each a server of its own, and end one after the other: main returns, the person stops one that
+// waits, or one that computes without an end, and one breaks a rule of the bridge. Each ends as itself while the others
+// answer, and no goroutine of any is left (WASM-16). That their names, their sidecars and what they follow are over is the
+// core's (TestGoAppsFiftyAtOnceLeaveNothing), where a permission that is taken back stops a file as the person does.
+func TestFiftyFilesEndAndLeaveNothing(t *testing.T) {
+	const fileCount = 50
+	// what compiles the file does so before
+	newTestRun(t, "return").run(t, t.Context())
+	goroutineCount := testEngineGoroutineCount()
+	servers := []*testServer{}
+	for range fileCount {
+		servers = append(servers, startTestServer(t))
+	}
+	for i, server := range servers {
+		select {
+		case <-server.listens:
+		case end := <-server.ended:
+			t.Fatalf("file %d: %+v\n%s", i, end, server.stderr.String())
+		}
+		server.wantPage(t, fmt.Sprintf("file %d of %d", i, fileCount))
+	}
+	ways := []*struct {
+		name string
+		// what a visitor asks for, "" for nothing
+		path   string
+		stops  bool
+		reason string
+	}{
+		{name: "main returns", path: "/return", reason: sidecar.GoAppEndExited},
+		{name: "it is stopped", stops: true, reason: sidecar.GoAppEndStopped},
+		{name: "it is stopped in a loop without an end", path: "/endless", stops: true, reason: sidecar.GoAppEndStopped},
+		{name: "it breaks a rule", path: "/broken", reason: sidecar.GoAppEndFailed},
+	}
+	for i, server := range servers {
+		way := ways[i%len(ways)]
+		when := fmt.Sprintf("file %d, %s", i, way.name)
+		if way.path != "" {
+			go server.visit(way.path)
+		}
+		if way.stops {
+			if way.path != "" {
+				// it says so as its loop begins
+				<-server.printed
+			}
+			server.stop()
+		}
+		if end := <-server.ended; end.Reason != way.reason || end.ExitCode != 0 {
+			t.Errorf("%s: %+v\n%s", when, end, server.stderr.String())
+		}
+		// as the core does once a run ended
+		server.app.Close(io.ErrClosedPipe)
+		left := servers[i+1:]
+		if i%len(ways) != len(ways)-1 {
+			// all of them after each round, else the next one alone
+			left = left[:min(1, len(left))]
+		}
+		for _, other := range left {
+			other.wantPage(t, "after "+when)
+		}
+	}
+	guard := time.After(time.Minute)
+	for goroutineCount < testEngineGoroutineCount() {
+		select {
+		case <-guard:
+			t.Fatalf("%d goroutines worked for files before and %d after", goroutineCount, testEngineGoroutineCount())
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
+// How many files one compiled program leaves in its folder: none where nothing may be compiled, as on a Mac (owner
+// decision 1252), and where each file is interpreted.
+func testCompiledCount() int {
+	if canCompile() {
+		return 1
+	}
+	return 0
+}
+
 // What was compiled is kept for the next start of the app, in a folder of its owner's alone, and goes after a while.
 func TestCompiledFilesAreKeptForAWhile(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "compiled")
@@ -413,7 +577,7 @@ func TestCompiledFilesAreKeptForAWhile(t *testing.T) {
 	if info, err := os.Stat(directory); err != nil || info.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the folder is %v, %v", info.Mode(), err)
 	}
-	if err := open(nil).Close(t.Context()); err != nil || keptCount() == 0 {
+	if err := open(nil).Close(t.Context()); err != nil || canCompile() != (0 < keptCount()) {
 		t.Errorf("%d compiled files are left for the next start, %v", keptCount(), err)
 	}
 	settings := DefaultSettings()
@@ -506,7 +670,7 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 		if end, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); err != nil || end.Reason == sidecar.GoAppEndRefused {
 			t.Fatalf("in network %s: %+v, %v", id, end, err)
 		}
-		if keptCount(id) != 1 {
+		if keptCount(id) != testCompiledCount() {
 			t.Errorf("network %s keeps %d compiled files", id, keptCount(id))
 		}
 	}
@@ -535,7 +699,7 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 		t.Error(err)
 	}
 	// wazero writes into the closed cache where the compile is still out, which ends the process
-	if keptCount(*networkId) != 1 {
+	if keptCount(*networkId) != testCompiledCount() {
 		t.Fatal("the engine closed while a file was being compiled")
 	}
 	if _, err := engine.RunGoApp(t.Context(), run.GoAppEngineRun); !errors.Is(err, sidecar.ErrGoAppUnavailable) {
@@ -544,7 +708,8 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 }
 
 // Where nothing may be compiled, as in ur on a Mac, a file is interpreted: it ends as it does compiled, a loop without an
-// end too, and the core hears once that it computes for long. Compiled, it never hears that.
+// end too, and the core hears once that it computes for long. Compiled, it never hears that. A computer that lets nothing
+// be compiled interprets whatever the settings say.
 func TestAFileIsInterpreted(t *testing.T) {
 	for _, interpret := range []bool{true, false} {
 		settings := DefaultSettings()
@@ -572,7 +737,7 @@ func TestAFileIsInterpreted(t *testing.T) {
 		if err != nil || end.Reason != sidecar.GoAppEndStopped {
 			t.Errorf("a loop without an end, interpreted %v: %+v, %v", interpret, end, err)
 		}
-		if got := slowCount.Load(); interpret && got != 1 || !interpret && got != 0 {
+		if got, interprets := slowCount.Load(), interpret || !canCompile(); interprets && got != 1 || !interprets && got != 0 {
 			t.Errorf("interpreted %v: %d times slow", interpret, got)
 		}
 		cancel()

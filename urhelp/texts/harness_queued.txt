@@ -1,0 +1,20 @@
+ur harness queued: messages that wait for a session, and take one back
+
+Lists what the agent hasn't read yet, in order, and whether it reads it at its
+next step or once it is done.
+
+Commands:
+  back <message>  take back a message that you wrote yourself, and print its text
+
+Options:
+  <message>  the number or the id that the list shows
+
+Examples:
+  ur harness queued garden
+      what still waits
+  ur harness queued garden back 2
+      takes the second one back
+
+See also:
+  ur harness jobs
+  ur harness

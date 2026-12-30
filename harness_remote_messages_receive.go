@@ -62,7 +62,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 	}
 	grant := native.grant
 	core := grant.local.core
-	if core == nil || grant.local.device != grant.target || grant.verify() != nil {
+	if core == nil || grant.local.device != grant.target || grant.verifyFollowed(ctx) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	row, open := self.manageListRow()
@@ -71,7 +71,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 	}
 	return self.recordedMessages(ctx, &harnessRecordedMessagesArgs{
 		Core: core, SidecarId: grant.target, Row: row, Command: command,
-		Current: func() bool { return grant.verify() == nil },
+		Current: func() bool { return grant.verifyFollowed(ctx) == nil },
 	})
 }
 
@@ -170,7 +170,7 @@ func harnessRemoteSummaries(ctx context.Context, link HarnessAttachLink, rows []
 	}
 	grant := native.grant
 	core := grant.local.core
-	if core == nil || grant.local.device != grant.target || grant.verify() != nil {
+	if core == nil || grant.local.device != grant.target || grant.verifyFollowed(ctx) != nil {
 		return
 	}
 	client, err := core.AgentsClient()
@@ -186,7 +186,7 @@ func harnessRemoteSummaries(ctx context.Context, link HarnessAttachLink, rows []
 		return
 	}
 	all, err := client.ReadAgents(ctx, nil)
-	if err != nil || all == nil || ctx.Err() != nil || grant.verify() != nil {
+	if err != nil || all == nil || ctx.Err() != nil || grant.verifyFollowed(ctx) != nil {
 		return
 	}
 	byId := map[Id]*HarnessManageAgent{}

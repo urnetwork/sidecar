@@ -1,0 +1,23 @@
+ur git tag: list the tags, or name a commit
+
+A tag that is there already is refused, and so is moving one. ur git push origin
+<name> sends it.
+
+Options:
+  -l  list them, as with nothing
+  <name>  the tag's name
+  -a <name>  a tag with a message, a date and who made it
+  -m <message>  its message
+  <commit>  the commit to name; the last one if left out
+
+Examples:
+  ur git tag
+      every tag
+  ur git tag -a v1.2 -m "The porch lights work"
+      names the last commit
+  ur git tag draft-1 HEAD~2
+      names an older one
+
+See also:
+  ur git push
+  ur git log

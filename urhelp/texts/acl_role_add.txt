@@ -1,0 +1,20 @@
+ur acl role add: make a role for a group of people or a tag of devices
+
+The group and the tag are made if they aren't there. With neither named, the
+role gets a group by its own name. ur asks for your yes.
+
+Options:
+  --group=<group>  the people: a group's name, such as design
+  --tag=<tag>      the devices: a tag's name, such as ci
+  --range=<range>  addresses for its devices: a size from 18 to 28, of which 22 is
+      1024 addresses, or a range such as 16.0/22; none if left out
+
+Examples:
+  ur acl role add Design
+      a role for the group design
+  ur acl role add "Build Machines" --tag=ci --range=22
+      one for the devices with the tag ci, with 1024 addresses
+
+See also:
+  ur acl role range
+  ur acl role rights

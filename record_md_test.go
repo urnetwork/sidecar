@@ -668,6 +668,7 @@ func TestRecordMdErasureTakesAPerson(t *testing.T) {
 	commands := []string{
 		"ur record retention set",
 		"ur record erase",
+		"ur record show-again",
 		"ur record ledger set",
 		"ur record log on",
 		"ur record log off",
@@ -699,7 +700,7 @@ func TestRecordMdErasureTakesAPerson(t *testing.T) {
 
 	// Section 18's list holds every ur record command the document names.
 	provides := recordMdFlat(doc.section(t, "18"))
-	for _, match := range regexp.MustCompile(`ur record ([a-z]+)`).FindAllStringSubmatch(flat, -1) {
+	for _, match := range regexp.MustCompile(`ur record ([a-z-]+)`).FindAllStringSubmatch(flat, -1) {
 		if !strings.Contains(provides, "`"+match[1]+"`") {
 			t.Errorf("section 18 does not list ur record %s", match[1])
 		}

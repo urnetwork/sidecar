@@ -6,28 +6,28 @@ The split runner paused track development at **91 of 110 tracks landed locally, 
 
 The accepted split tip was merged into `origin/sidecar` in merge commit `2a10f74de82c649962738851af5c10ec015a2e83`. Its parents are the upstream handoff commit `a72c3a86` and the accepted split tip `e0c2a5a8`. Use the latest `origin/sidecar` to continue the 19 pending tracks. The earlier integration instructions and conflict list below record how the completed merge was prepared. The shared-host integration worktree now contains the merged line.
 
-Post-merge checks passed for the focused root suites in plain and `sidecar_testhooks` builds, the CLI smoke tests over an isolated Unix socket, the protocol and WebAssembly signature tests, and the separated synthetic enclave fixtures. The tagged CLI end-to-end tests compiled. Full end-to-end execution and quiet performance qualification remain open. Local receipts are under `/mnt/data/urnetwork/split1/merge-handoff/`.
+Post-merge checks passed for the focused root suites in plain and `sidecar_testhooks` builds, the CLI smoke tests over an isolated Unix socket, the protocol and WebAssembly signature tests, and the separated synthetic enclave fixtures. The tagged CLI end-to-end tests compiled. Full end-to-end execution and quiet performance qualification remain open. Local receipts are under the `merge-handoff` folder.
 
 ## Integration target and source
 
 - GitHub target is `urnetwork/sidecar:sidecar`. Upstream was `b25637b8bbb55ef2a5a09d7cb3324f6e3f7e3895` when the merge was previewed.
 - The split's accepted Sidecar tip is `e0c2a5a89abce2538696b188818c0e32f49ebde7`, checkpoint branch `split1/sidecar-20261213`. This tip contains the locally landed Sidecar work. Pending track branches and detached candidates need individual review and integration.
 - The merge base was `4cc90f09b0dd7bcfa5a480fe3aafcca6e58f8be0`. The preview identified 70 conflicted paths, including ACL, EVS, config, session and harness code. The split tip is preserved separately so the unresolved merge cannot replace the current upstream code.
-- Companion split pins on this host are SDK `284230a7`, Server `0636d27b`, Connect `e94f6a0f`, Warp `6116601`, Build `a6e3b9a`, XOps `1eac202`, Config `00420d2`, and Operator Core `aa40c0e`. Coordinate compatible companion pins when merging. The source checkouts are under `/mnt/data/urnetwork/split1/ws/`.
-- The shared-host export is `/mnt/data/urnetwork/split1/merge-handoff/`. It contains all-branch Sidecar, SDK, Server and Connect bundles, a T47 draft and evidence packet archive, and `SHA256SUMS`. Use `git bundle verify` before importing any bundle. The original split workspace keeps the rest of the test receipts and track worktrees.
+- Companion split pins on this host are SDK `284230a7`, Server `0636d27b`, Connect `e94f6a0f`, Warp `6116601`, Build `a6e3b9a`, XOps `1eac202`, Config `00420d2`, and Operator Core `aa40c0e`. Coordinate compatible companion pins when merging. The source checkouts are under the `ws` folder.
+- The shared-host export is the `merge-handoff` folder. It contains all-branch Sidecar, SDK, Server and Connect bundles, a T47 draft and evidence packet archive, and `SHA256SUMS`. Use `git bundle verify` before importing any bundle. The original split workspace keeps the rest of the test receipts and track worktrees.
 
 ## Merge and resume
 
-1. Fetch the latest upstream and the split checkpoint. The shared-host worktree at `/mnt/data/urnetwork/sidecar-split-integration` holds the started merge. Inspect it with `git status` before continuing. If working on another host or starting over from a newer upstream tip, create a fresh integration worktree with the commands below. Leave the pinned split checkouts and their reference hooks intact.
+1. Fetch the latest upstream and the split checkpoint. The shared-host worktree at the `sidecar-split-integration` folder holds the started merge. Inspect it with `git status` before continuing. If working on another host or starting over from a newer upstream tip, create a fresh integration worktree with the commands below. Leave the pinned split checkouts and their reference hooks intact.
 
    ```sh
    git fetch origin sidecar split1/sidecar-20261213
-   git worktree add -b integrate/split1 /mnt/data/urnetwork/sidecar-split-integration origin/sidecar
-   git -C /mnt/data/urnetwork/sidecar-split-integration merge --no-ff --no-commit origin/split1/sidecar-20261213
+   git worktree add -b integrate/split1 <sidecar-split-integration folder> origin/sidecar
+   git -C <sidecar-split-integration folder> merge --no-ff --no-commit origin/split1/sidecar-20261213
    ```
 
 2. Resolve conflicts against the latest upstream and the landed track ledger. Review both sides for every conflicted behavior. Start with interface and proof contracts, then their EVS, ACL, session and CLI callers. Check `git diff --name-only --diff-filter=U` and `git diff --check`. Run offline correctness tests on the merged source and compatible pins with `GOWORK=off`, `-p 4` and `-timeout 60m`. Verify that the merge commit contains both upstream and the split tip before pushing to `sidecar`.
-3. Use `/mnt/data/urnetwork/split1/land/landed.txt`, `land/landed-tracks.txt`, `land/pending-tracks.txt`, and `land/deps.json` as the landing ledger and graph. `HANDBACK-NOTES.md` under that split root has the detailed evidence and held prerequisites. Continue the remaining tracks in order rather than merging every `sc/*` branch into the target. Record the final consolidated evidence in `SPLIT1-HANDOFF.md`.
+3. Use `landed.txt`, `land/landed-tracks.txt`, `land/pending-tracks.txt`, and `land/deps.json` as the landing ledger and graph. `HANDBACK-NOTES.md` under that split root has the detailed evidence and held prerequisites. Continue the remaining tracks in order rather than merging every `sc/*` branch into the target. Record the final consolidated evidence in `SPLIT1-HANDOFF.md`.
 4. Keep one owner per exact compiler action and reuse the verified compiler cache. The final quiet phase still includes working-set and heap probes, benchmarks, landcheck and hygiene as recorded in HANDOFF11.
 
 ## Frontier at pause

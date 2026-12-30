@@ -1,4 +1,4 @@
-//go:build sidecar_alone_days && linux && amd64
+//go:build sidecar_alone_days && linux && (amd64 || arm64)
 
 // Package passeddays lets days pass for the programs of the sdk's one-app journeys (sdk's cgo/alone/). A recovery code counts
 // after 72 hours, on our server for a paid plan and on the person's own device for the free one. The machine's clock can't be
@@ -21,7 +21,7 @@ import (
 // How many seconds have passed as a program starts.
 const passedEnv = "URNETWORK_ALONE_PASSED_SECONDS"
 
-// read by passed_days_amd64.s
+// read by passed_days_amd64.s and passed_days_arm64.s
 var (
 	passed    int64
 	kernelNow uintptr

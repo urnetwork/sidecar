@@ -61,6 +61,8 @@ const (
 type HarnessToolResult struct {
 	// The local file actually changed by a native write, edit or patch.
 	writtenPath string
+	// What of the call the tool itself read another way than it was written, each in a few fixed words (harness_tool_read_call.go).
+	readSo []string
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun

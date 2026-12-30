@@ -25,7 +25,7 @@ const (
 	testUrHarnessConsoleLocalDraft      = "first\né"
 )
 
-// Drives both ordinary command forms through the admitted PTY, raw input, redraw and detach.
+// Drives the command alone and with its options through the admitted PTY, raw input, redraw and detach.
 func TestUrHarnessConsoleLocalTerminal(t *testing.T) {
 	if path := os.Getenv(testUrHarnessConsoleUnixPty); path != "" {
 		testUrHarnessConsoleLocalChild(t, path)
@@ -41,7 +41,7 @@ func TestUrHarnessConsoleLocalTerminal(t *testing.T) {
 	want := urConsoleEnterScreen + urConsoleEnablePaste +
 		frame.layout(initialSize, "").screen() + drafted.layout(initialSize, "").screen() + drafted.layout(resized, "").screen() +
 		urConsoleDisablePaste + urConsoleResetStyle + urConsoleShowCursor + urConsoleLeaveScreen
-	for _, form := range []string{"bare", "harness"} {
+	for _, form := range []string{"alone", "options"} {
 		master, slave := testUrHarnessConsoleUnixOpenPty(t)
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: uint16(initialSize.columns), Rows: uint16(initialSize.rows)}); err != nil {
 			t.Fatal(err)
@@ -113,10 +113,10 @@ func testUrHarnessConsoleLocalChild(t *testing.T, path string) {
 		t.Fatal("the synthetic console tried to start a daemon")
 		return nil
 	}
-	args := []string{"ur", "--instance=console-fixture"}
+	args := []string{"ur", "--instance=console-fixture", "harness"}
 	want := urHarnessConsoleArgs{instance: "console-fixture"}
-	if os.Getenv(testUrHarnessConsoleUnixCase) == "harness" {
-		args = append(args, "harness", "--network=fixture-net", "--agent=fixture-agent", "--model=fixture-model")
+	if os.Getenv(testUrHarnessConsoleUnixCase) == "options" {
+		args = append(args, "--network=fixture-net", "--agent=fixture-agent", "--model=fixture-model")
 		want.network = "fixture-net"
 		want.agentName = "fixture-agent"
 		want.modelName = "fixture-model"

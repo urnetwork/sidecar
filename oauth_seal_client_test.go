@@ -55,6 +55,39 @@ func TestDeviceSealHostNamesTheMembersDevices(t *testing.T) {
 	}
 }
 
+// A device that was refused some entries before its removal holds the removal beside its log, whose state still counts it
+// in. It holds the member's connections and logins no more all the same, and the member's other device goes on.
+func TestDeviceSealHostHoldsNothingPastItsRemovalBesideTheLog(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("a member of two devices")
+	phone := net.device("the member's phone", member)
+	net.admitDevice(laptop, phone, 0)
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: func() {}}
+	config.configLog.Store(net.log)
+	store := newTestDeviceSealRepoStore(newTestEnvelopeClock(), config, laptop.sidecarId)
+	host := &deviceSealSidecarHost{sidecar: store.sidecar}
+	require := func(when string, device Id, want bool) {
+		t.Helper()
+		if holds, err := host.consented(device, member); err != nil || holds != want {
+			t.Errorf("%s the device holds the member's connections %t, want %t: %v", when, holds, want, err)
+		}
+	}
+	requireOwn := func(when string, want bool) {
+		t.Helper()
+		require(when, laptop.sidecarId, want)
+		if capable, err := store.sidecar.connectApprovalCapable(); err != nil || capable != want {
+			t.Errorf("%s the device may use the member's logins %t, want %t: %v", when, capable, want, err)
+		}
+	}
+	requireOwn("before its removal", true)
+	config.removed.Store(&laptop.sidecarId)
+	if config.State().SidecarRow(laptop.sidecarId).GetRevokedAt() != 0 {
+		t.Fatal("the log's state holds the removal")
+	}
+	requireOwn("after its removal", false)
+	require("after the other's removal", phone.sidecarId, true)
+}
+
 // Another device of the member deleted a connection's repo, which this one has not heard: evs refuses its read, and the
 // store follows the log to learn why. The repo then holds no file and lists none, so the passes over the member's other
 // connections go on, while a refusal that the log does not explain stays an error.

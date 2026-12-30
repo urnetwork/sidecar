@@ -724,10 +724,11 @@ func TestEvsGitReceiverQueueTakesNothingAfterItsContextEnds(t *testing.T) {
 // The mail component passes no more once its generation has ended: an unbound client passes at once and after each
 // UnboundCheckInterval, and an end landing as the second wait fires ends the generation after the two passes before
 // it, in each of 64 rounds. Each pass ends in a wait, so a pass the end did not stop shows as a third wait asked: a
-// loop that took the timer's case passed on the dead generation, which binds, starts and publishes what mail runs.
+// loop that took the timer's case passed on the dead generation, which binds, starts and publishes what mail runs. The
+// one other wait a generation may ask for is the gap after the first look for spam, which runs beside its passes.
 func TestMailClientGenerationPassesNoMoreAfterItEnds(t *testing.T) {
 	for round := range 64 {
-		clock := newClockSelectEndingClock(t, clockSelectTestStart(), false)
+		clock := newClockSelectEndingClock(t, clockSelectTestStart(), false, DefaultMailSettings().UnboundCheckInterval)
 		client, err := NewMailClient(&MailClientArgs{NetworkId: NewId(), SidecarId: NewId(), Store: newTestMemoryStore(), Clock: clock})
 		if err != nil {
 			t.Fatal(err)
@@ -740,8 +741,8 @@ func TestMailClientGenerationPassesNoMoreAfterItEnds(t *testing.T) {
 			client.runGeneration(run)
 		})
 		cancel()
-		if clock.asks() != 2 {
-			t.Fatalf("round %d: %d waits, want the 2 of 2 passes", round, clock.asks())
+		if waits, others := clock.waits(), clock.asks()-clock.waits(); waits != 2 || 1 < others {
+			t.Fatalf("round %d: %d waits, want the 2 of 2 passes, and %d others, want 1 at most", round, waits, others)
 		}
 	}
 }
@@ -811,6 +812,7 @@ func newClockSelectHeadCheckTransport(t *testing.T, clock Clock, rounds *atomic.
 		roundCount:           NewMonitorValue[uint64](0),
 		wakeCount:            NewMonitorValue[uint64](0),
 		peerRotations:        map[Id]*headCheckRotation{},
+		peerAnswers:          map[Id]headCheckAnswer{},
 		peerExchangeTimes:    map[Id]time.Time{},
 		peerExchangesRunning: map[Id]bool{},
 	}

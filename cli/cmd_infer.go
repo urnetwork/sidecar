@@ -15,8 +15,8 @@
 // CTRUST's acknowledgment (urHarnessDisclosureEntry, which ur harness's dialog uses too), and the prompt asked again;
 // without a terminal, or in a build CTRUST's texts are not in yet, the command answers disclosure_required with its fix.
 // Every delta passes HarnessSanitize before it reaches the terminal, and a refusal prints its code and the router's own
-// words, never a provider's. A call that fails after part of its answer leaves that part on stdout and exits 1. What no
-// check shows of the machine that answered (AttestGpuNotes) follows on stderr, in the words that the model lists have
+// words, never a provider's. A call that fails after part of its answer leaves that part on stdout and exits 1. What is
+// true of the GPUs of the machine that answered (AttestGpuNotes) follows on stderr, in the words that the model lists have
 // beside the model.
 
 package cli
@@ -36,11 +36,6 @@ import (
 // ur infer's form.
 const urInferUsage = "  ur infer --model=<name> [--reasoning=<effort>] [--file=<path>] [--network=<net>] <prompt>"
 
-// ur infer --help's examples.
-const urInferExamples = "  ur infer --model=<name> \"Say hello\"                       one prompt\n" +
-	"  ur infer --model=<name> --file=notes.txt \"Sum this up\"  the prompt, then the file's text, as one message\n" +
-	"  ur infer --model=<name> --file=- \"Sum this up\"          the same with what standard input holds"
-
 // The bytes of a daemon request that are not the call's params: its method, its id and its other fields, with room.
 const urInferEnvelopeByteCount = 1024
 
@@ -54,11 +49,10 @@ const urInferAcknowledgeAnswer = "i understand"
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:     "infer",
-		usage:    urInferUsage,
-		examples: urInferExamples,
-		summary:  "one prompt to a model, its answer as terminal text, recorded as a model_call",
-		run:      runUrInfer,
+		name:    "infer",
+		usage:   urInferUsage,
+		summary: "one prompt to a model, its answer as terminal text, recorded as a model_call",
+		run:     runUrInfer,
 	})
 }
 

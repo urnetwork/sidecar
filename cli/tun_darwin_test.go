@@ -393,12 +393,12 @@ func TestTunDarwinSetsWhatTheBridgeHolds(t *testing.T) {
 	held := netip.MustParsePrefix("192.168.7.0/24")
 	world.kernel.addErrs[held] = unix.EEXIST
 	peer := netip.MustParsePrefix("100.70.1.2/32")
-	conflictCount, err := iface.SetRoutes([]netip.Prefix{peer, held})
-	if err != nil || conflictCount != 1 {
-		t.Fatalf("routes: %d %v", conflictCount, err)
+	conflicts, err := iface.SetRoutes([]netip.Prefix{peer, held})
+	if err != nil || !slices.Equal(conflicts, []netip.Prefix{held}) {
+		t.Fatalf("routes: %v %v", conflicts, err)
 	}
-	if conflictCount, err := iface.SetRoutes(nil); err != nil || conflictCount != 0 {
-		t.Fatalf("no routes: %d %v", conflictCount, err)
+	if conflicts, err := iface.SetRoutes(nil); err != nil || len(conflicts) != 0 {
+		t.Fatalf("no routes: %v %v", conflicts, err)
 	}
 	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add route 100.70.1.2/32", "delete route 100.70.1.2/32"}) {
 		t.Fatalf("routes: %v", calls)

@@ -1,0 +1,24 @@
+ur storage migrate: go through a move of your storage, step by step
+
+Shows what moves and to where, asks about each name that both places have, and
+moves after your yes. It goes on by itself when you end the command, and running
+it again shows how far it is. Where nothing waits to move, it offers the move to
+URnetwork that a team needs.
+
+Options:
+  --resolve=<clash>  answer one question by itself, by the id it is shown with;
+      the answer is the next word
+  <choice>  with --resolve: keep-both, merge or skip for two of one name, and
+      retry, skip or take for a repository that stopped. Alone: pause or resume
+
+Examples:
+  ur storage migrate
+      goes through what waits
+  ur storage migrate pause
+      stops for now what is moving
+  ur storage migrate --resolve=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 keep-both
+      both of one name stay
+
+See also:
+  ur storage status
+  ur storage move

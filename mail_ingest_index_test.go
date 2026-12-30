@@ -747,6 +747,39 @@ func TestMailIndexBuildOnceBuildsForOldMailAndNotAgain(t *testing.T) {
 	}
 }
 
+// Two devices that find a mailbox's first build owed at once: the one that comes second to the lock finds the other's
+// build and leaves it as it is, and a person's own rebuild still writes the index again.
+func TestMailIndexBuildOnceLeavesAnotherDevicesBuild(t *testing.T) {
+	world := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+	ctx := t.Context()
+	repo := world.writer.repo
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	world.deposit(testMailIngestMessage("Old ledger", "turnips counted in the spring"))
+	if pass := world.ingest(); pass.Ingested != 1 {
+		t.Fatalf("pass %+v", pass)
+	}
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat2
+	// the second device has read that a build is owed
+	content, err := newMailIndexContent(ctx, repo, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer content.close()
+	if built, err := MailIndexBuildOnce(ctx, &MailIndexBuildArgs{Repo: repo}); err != nil || built == nil || built.EntryCount != 1 {
+		t.Fatalf("the first device built %+v, %v", built, err)
+	}
+	version := world.view().head.version
+	if built, err := content.build(ctx, false, true); err != nil || built != nil {
+		t.Fatalf("the second device built %+v, %v", built, err)
+	}
+	if got := world.view().head.version; got != version {
+		t.Fatalf("the second device moved the index from %d to %d", version, got)
+	}
+	if built, err := MailIndexFirstBuild(ctx, &MailIndexBuildArgs{Repo: repo}); err != nil || built == nil || built.EntryCount != 1 || built.Version <= version {
+		t.Fatalf("the person's rebuild: %+v, %v", built, err)
+	}
+}
+
 // QD-1702 and QD-2016 on the actual ingest push. Mailboxes and group inboxes both commit only masked postings
 // under the new root, while ordinary text and the message's independently sealed source remain available.
 func TestMailIngestIndexMasksSignInBeforeCommit(t *testing.T) {

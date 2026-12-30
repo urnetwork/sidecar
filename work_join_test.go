@@ -586,6 +586,88 @@ func TestWorkJoinWithinSharesSlowWork(t *testing.T) {
 	}
 }
 
+// A bubble's time whose at'th reading, counted from when it is armed, first runs step.
+type testWorkJoinStepClock struct {
+	evsTestBubbleClock
+	armed     atomic.Bool
+	readCount atomic.Int64
+	at        int64
+	step      func()
+}
+
+func (self *testWorkJoinStepClock) Now() time.Time {
+	if self.armed.Load() && self.readCount.Add(1) == self.at {
+		self.step()
+	}
+	return self.evsTestBubbleClock.Now()
+}
+
+// The older work's answer comes as a caller leaves it for being silent, at each moment of that the clock can tell: the
+// caller has that answer, and does the work itself for none. It had left the one work and was not in a newer yet, so it
+// missed the answer and waited for its own as long again.
+func TestWorkJoinWithinMissesNoAnswerAsItLeaves(t *testing.T) {
+	stepped := true
+	for at := int64(1); stepped; at += 1 {
+		synctest.Test(t, func(t *testing.T) {
+			clock := &testWorkJoinStepClock{evsTestBubbleClock: newEvsTestBubbleClock(), at: at}
+			join := newTestWorkJoinWithin(clock, func(err error) bool { return false })
+			held := make(chan string)
+			first := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) { return <-held, nil })
+			synctest.Wait()
+			stepped = false
+			clock.step = func() {
+				stepped = true
+				held <- "older"
+				if answer := <-first; answer.value != "older" || answer.err != nil {
+					t.Errorf("reading %d: the first caller got %+v", at, answer)
+				}
+			}
+			second := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) { return "own", nil })
+			synctest.Wait()
+			clock.armed.Store(true)
+			answer := <-second
+			clock.armed.Store(false)
+			if stepped && (answer.value != "older" || answer.first || answer.err != nil) {
+				t.Errorf("reading %d: the caller that was leaving got %+v", at, answer)
+			}
+			if !stepped {
+				// no such reading: the caller left before any answer
+				if at < 3 || answer.value != "own" || !answer.first {
+					t.Errorf("reading %d: with no answer yet the caller got %+v", at, answer)
+				}
+				held <- "older"
+				<-first
+			}
+			synctest.Wait()
+			if len(join.keyWorks) != 0 {
+				t.Errorf("reading %d: %d works still named", at, len(join.keyWorks["a"]))
+			}
+		})
+	}
+}
+
+// Many callers of work whose answer comes at the very moment that they leave its newest repeat, over and over: each has
+// that answer, and nobody begins the work again for having missed it.
+func TestWorkJoinWithinAnswersThoseThatLeaveAtThatMoment(t *testing.T) {
+	const callerCount = 100
+	for range 50 {
+		for seconds := 1; seconds <= 3; seconds += 1 {
+			synctest.Test(t, func(t *testing.T) {
+				join := newTestWorkJoinSlow(time.Minute, true)
+				work := &testSlowWork{timeout: time.Duration(seconds) * time.Second}
+				end := fmt.Sprintf("1<nil> at %ds", seconds)
+				if ends := testWorkJoinAtOnce(t, join, callerCount, work.do); ends != strings.Repeat(end+", ", callerCount-1)+end {
+					t.Errorf("work of %d s: %s", seconds, ends)
+				}
+				synctest.Wait()
+				if begun, ended := work.beginCount.Load(), work.endCount.Load(); begun < int64(seconds) || int64(seconds)+1 < begun || begun != ended || len(join.keyWorks) != 0 {
+					t.Errorf("work of %d s: %d works, %d ended, %d keys named", seconds, begun, ended, len(join.keyWorks))
+				}
+			})
+		}
+	}
+}
+
 // Work that never answers: every caller has waited for others' for WaitTimeout at the most when it does the work itself,
 // once and with all the work's own time. Work that is heard of is waited for past that, and once it is silent the
 // caller does it itself.

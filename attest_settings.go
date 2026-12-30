@@ -21,6 +21,7 @@
 package sidecar
 
 import (
+	"testing"
 	"time"
 )
 
@@ -97,13 +98,15 @@ type AttestSettings struct {
 	// <base>/tickets/<day>.bin (QD-1379): https://apt.ur.io/compute/policy/v1 (§5.4's Distribution), the bucket that
 	// factury/release's compute-policy publishes to beside the package repository, or staging's path there in a staging
 	// build, and any mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The
-	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
+	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing, and is the default in a program
+	// that go test built, which reaches no real host.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
 	// NewSidecar refuses a non-positive one, with which a source leaves a fetch to its caller's context alone.
 	FetchTimeout time.Duration
 	// The least time between two fetches a lapse asks for: a minute, a reading, so a burst of refused calls costs one
-	// fetch (connect/CODESTYLE.md's retry budget). NewSidecar refuses a non-positive one, with which a
+	// fetch (connect/CODESTYLE.md's retry budget). It is also the schedule's first pause while a request to approve lacks
+	// a disclosure, doubled up to FetchUndisclosedMaxPause. NewSidecar refuses a non-positive one, with which a
 	// ComputePolicyGate lets each lapse ask one.
 	FetchMinInterval time.Duration
 	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
@@ -111,6 +114,22 @@ type AttestSettings struct {
 	// hours §5.4 bounds. Zero runs no schedule, leaving fetches to the gate's refreshes. NewSidecar refuses a negative
 	// interval, which reads as zero wherever no Sidecar's settings hold it.
 	FetchInterval time.Duration `settings:"zero"`
+	// The longest the schedule pauses between two passes while a request to approve lacks a disclosure, which a newer
+	// policy may have: 15 minutes, so a line published while a card waits is on it soon, and one that no policy has costs a
+	// device about 100 passes in FetchUndisclosedWindow. NewSidecar refuses a non-positive one, with which the schedule
+	// keeps to FetchInterval.
+	FetchUndisclosedMaxPause time.Duration
+	// How long after such a request was last shown the schedule goes on so: a day, a reading, so a card left open is served
+	// and one that was given up isn't. NewSidecar refuses a non-positive one, with which the schedule keeps to
+	// FetchInterval.
+	FetchUndisclosedWindow time.Duration
+	// How long after a pass of the schedule that failed began a person's look at Connected services, Calendars or
+	// `ur connect` has another one made at once: a minute, so a person who opens the page again once they are online gets
+	// the newer list, and one who opens it over and over costs a fetch a minute. NewSidecar refuses a non-positive one.
+	FetchLookMinInterval time.Duration
+	// The same after a pass that succeeded: an hour, so a list signed yesterday reaches somebody who opens the page, and
+	// not only at the end of FetchInterval. NewSidecar refuses a non-positive one.
+	FetchLookMaxAge time.Duration
 	// The most policy versions one fetch takes, one after another: 16, a reading, about four months of weekly
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. NewSidecar refuses a non-positive one, with which a ComputePolicyFetcher fetches no policy.
@@ -295,6 +314,17 @@ type AttestSettings struct {
 	BeaconFutureSkew time.Duration
 }
 
+// FetchBaseUrls' default: where this build's policies are published. None in a program that go test built (isTest), whose
+// Sidecars fetch from the places alone that the test names: one that renders a request to approve, runs a plan or asks for
+// support would ask the real host otherwise. A released build has nothing that could turn this on: the linker marks a test's
+// program (testing.Testing).
+func computePolicyDefaultBaseUrls(isTest bool) []string {
+	if isTest {
+		return nil
+	}
+	return []string{computePolicyBuildServingUrl}
+}
+
 // The component's defaults, the only place one is set.
 func DefaultAttestSettings() *AttestSettings {
 	return &AttestSettings{
@@ -314,10 +344,14 @@ func DefaultAttestSettings() *AttestSettings {
 		TicketBatchMaxLifetime:   35 * 24 * time.Hour,
 		TicketEarlyAlarm:         time.Hour,
 		StagingPolicyLifetime:    7 * 24 * time.Hour,
-		FetchBaseUrls:            []string{computePolicyBuildServingUrl},
+		FetchBaseUrls:            computePolicyDefaultBaseUrls(testing.Testing()),
 		FetchTimeout:             30 * time.Second,
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
+		FetchUndisclosedMaxPause: 15 * time.Minute,
+		FetchUndisclosedWindow:   24 * time.Hour,
+		FetchLookMinInterval:     time.Minute,
+		FetchLookMaxAge:          time.Hour,
 		FetchMaxPolicySteps:      16,
 
 		BuilderTicketBatchMaxLifetime: 72 * time.Hour,

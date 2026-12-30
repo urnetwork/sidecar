@@ -310,6 +310,71 @@ func TestEvsWriteCreationLeavesTheHooksFilesToTheHook(t *testing.T) {
 	}
 }
 
+// A full store refuses the index files that ride a push, whatever they ride. A removal goes again once without them, so a
+// person whose storage is full can still delete; a push that adds something goes back refused, sent once.
+func TestARemovalInAFullStoreGoesWithoutItsIndexFiles(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.seed(t)
+	for _, name := range []string{"photos/removed.bin", "photos/kept.bin"} {
+		if _, err := writer.write(t, name, []byte("a photo")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a head's path, one of §11.14's, which a reader takes at versioning 2
+	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
+	writer.server.know(indexPath)
+	writer.test.client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		plan.addIndexWrites(&EvsPathWrite{
+			Path: indexPath, Content: strings.NewReader("the index's own"), Options: &EvsWriteOptions{Reserved: EvsReservedIndex},
+		})
+		return nil
+	})
+	t.Cleanup(func() { writer.test.client.SetWritePlanHook(nil) })
+	full := func(count int) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.pushRefusals = nil
+		for range count {
+			writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{status: http.StatusForbidden, reply: &protocol.EvsRefusalReply{
+				Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, Quota: &protocol.EvsQuotaRefusal{LimitKey: QuotaLimitKeyStoreCap, Limit: 1, Used: 2},
+			}})
+		}
+	}
+	full(1)
+	posted := writer.server.postCount()
+	if _, err := writer.write(t, "photos/removed.bin", nil); err != nil {
+		t.Fatalf("a removal in a full store: %v", err)
+	}
+	if got := writer.server.postCount() - posted; got != 2 {
+		t.Errorf("the removal took %d posts", got)
+	}
+	if _, _, err := writer.read(t, "photos/removed.bin"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("the removed file still reads: %v", err)
+	}
+	indexed := func() bool {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		return writer.world.paths[indexPath] != nil
+	}
+	if indexed() {
+		t.Error("the index's file went with the removal")
+	}
+
+	// refused without them too, it goes back as it is
+	full(2)
+	if _, err := writer.write(t, "photos/kept.bin", nil); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+		t.Fatalf("a removal refused twice: %v", err)
+	}
+	full(1)
+	posted = writer.server.postCount()
+	if _, err := writer.write(t, "photos/kept.bin", []byte("one more")); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+		t.Fatalf("a write in a full store: %v", err)
+	}
+	if got := writer.server.postCount() - posted; got != 1 {
+		t.Errorf("the refused write took %d posts", got)
+	}
+}
+
 // A write held to the version its caller read meets, as its push goes out, another push of the index writer's over the
 // slot both write to. The hook reads the slot's version anew at each plan and names it, so the write planned again puts
 // its entries on the slot that stands, and lands. While the slot was held to the push the first plan found it by, every

@@ -1,0 +1,17 @@
+ur provider-key usage: what your keys were used for, by model
+
+For each model: the calls, the tokens in and out and what that cost, this month
+and in all. The costs are what ur counted; your provider's bill is exact.
+
+Options:
+  <key>  only this key, as ur provider-key names it; all if left out
+
+Examples:
+  ur provider-key usage
+      every key
+  ur provider-key usage anthropickey
+      one key
+
+See also:
+  ur provider-key
+  ur compute spend

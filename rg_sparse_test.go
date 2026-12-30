@@ -46,6 +46,8 @@ type testRgSparseHost struct {
 	// The paths the index rules out, and what each question asked.
 	ruledOut []string
 	asked    [][]string
+	// What each question for sizes asked.
+	sized [][]string
 	// The paths each fetch asked for, and what refuses one.
 	fetched [][]string
 	refuse  func(paths []string) error
@@ -63,30 +65,38 @@ func (self *testRgSparseHost) ruleOut(ctx context.Context, worktree *rgSparseWor
 	return out, nil
 }
 
-// Fetches the blobs of paths, or refuses, the ask noted.
-func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string, maxByteCount int64) (map[string]uint64, error) {
-	self.fetched = append(self.fetched, slices.Clone(paths))
-	if self.refuse != nil {
-		if err := self.refuse(paths); err != nil {
-			return nil, err
-		}
-	}
+// The sizes of paths' blobs, the ask noted.
+func (self *testRgSparseHost) sizes(ctx context.Context, worktree *rgSparseWorktree, paths []string) (map[string]uint64, error) {
+	self.sized = append(self.sized, slices.Clone(paths))
 	oids, err := worktree.repository.unfetchedOids(paths)
 	if err != nil {
 		return nil, err
 	}
-	large := map[string]uint64{}
+	sizes := map[string]uint64{}
 	for _, name := range paths {
-		content := self.blobs[oids[name]]
-		if maxByteCount < int64(len(content)) {
-			large[name] = uint64(len(content))
-			continue
-		}
-		if _, err := worktree.repository.objects.WriteGitObject(evsGitBlobKind, content); err != nil {
-			return nil, err
+		sizes[name] = uint64(len(self.blobs[oids[name]]))
+	}
+	return sizes, nil
+}
+
+// Fetches the blobs of paths, or refuses, the ask noted.
+func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error {
+	self.fetched = append(self.fetched, slices.Clone(paths))
+	if self.refuse != nil {
+		if err := self.refuse(paths); err != nil {
+			return err
 		}
 	}
-	return large, nil
+	oids, err := worktree.repository.unfetchedOids(paths)
+	if err != nil {
+		return err
+	}
+	for _, name := range paths {
+		if _, err := worktree.repository.objects.WriteGitObject(evsGitBlobKind, self.blobs[oids[name]]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Every path fetched, sorted.
@@ -124,7 +134,8 @@ func newTestRgSparseWorktree(t *testing.T, dir string, files map[string]string) 
 		}
 		index.Entries = append(index.Entries, entry)
 	}
-	if err := repository.promises.finish(repository.objects.here); err != nil {
+	// as a fetch keeps what it promised (git_promised.go)
+	if err := errors.Join(repository.promises.finish(repository.objects.here), repository.Close()); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := repository.worktree.LockIndex()
@@ -299,30 +310,42 @@ func TestRgSparseSaysWhatItCouldNotRead(t *testing.T) {
 	}
 }
 
-// A file past the read's limit by the size its promise states is refused before a byte of it is fetched.
+// A file past the read's limit by the size its promise states is refused before a byte of it is fetched: a promise the
+// worktree keeps itself, and one in the device's store, whose size the host is asked for with those of the files after it.
 func TestRgSparseRefusesALargeFileUnfetched(t *testing.T) {
-	dir := t.TempDir()
-	host := newTestRgSparseWorktree(t, dir, map[string]string{"docs/a.md": "x\n", "src/big.txt": strings.Repeat("needle\n", 1000), "src/small.txt": "needle\n"})
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	settings := DefaultHarnessSettings()
-	settings.GrepFileByteCount = 1000
-	tool := &harnessRgTool{
-		local: &harnessWorkspace{root: root, capByteCount: settings.WorkspaceDesktopByteCount}, host: host,
-		settings: settings, search: defaultHarnessRgSettings(),
-	}
-	result, err := tool.searchArgs(t.Context(), &RgArgs{Args: []string{"needle"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(result.Text, "src/small.txt:needle\n") || !strings.Contains(result.Text, "src/big.txt: ") || result.ExitCode != 2 {
-		t.Fatalf("the search: %q (exit %d)", result.Text, result.ExitCode)
-	}
-	if !slices.Equal(host.brought(), []string{"src/small.txt"}) {
-		t.Fatalf("fetched %q", host.fetched)
+	for name, want := range map[string][][]string{"its own promises": nil, "the store's promises": {{"src/big.txt", "src/small.txt"}}} {
+		dir := t.TempDir()
+		host := newTestRgSparseWorktree(t, dir, map[string]string{"docs/a.md": "x\n", "src/big.txt": strings.Repeat("needle\n", 1000), "src/small.txt": "needle\n"})
+		if want != nil {
+			// what a worktree that borrows its store lacks
+			if err := os.RemoveAll(filepath.Join(dir, filepath.FromSlash(gitPromisedDirectory))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		settings := DefaultHarnessSettings()
+		settings.GrepFileByteCount = 1000
+		tool := &harnessRgTool{
+			local: &harnessWorkspace{root: root, capByteCount: settings.WorkspaceDesktopByteCount}, host: host,
+			settings: settings, search: defaultHarnessRgSettings(),
+		}
+		result, err := tool.searchArgs(t.Context(), &RgArgs{Args: []string{"needle"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(result.Text, "src/small.txt:needle\n") || !strings.Contains(result.Text, "src/big.txt: ") || result.ExitCode != 2 {
+			t.Fatalf("%s: the search: %q (exit %d)", name, result.Text, result.ExitCode)
+		}
+		if !slices.Equal(host.brought(), []string{"src/small.txt"}) {
+			t.Fatalf("%s: fetched %q", name, host.fetched)
+		}
+		if !slices.EqualFunc(host.sized, want, slices.Equal) {
+			t.Fatalf("%s: the sizes asked for: %q, want %q", name, host.sized, want)
+		}
 	}
 }
 

@@ -1,0 +1,14 @@
+ur admin idp optional: let people sign in their own way again
+
+The provider stays connected, and its sign-in is no longer required. It is the
+same as ur admin idp require off. ur asks for your yes, and you agree in your
+browser.
+
+Examples:
+  ur admin idp optional
+      the provider's sign-in is one way among others
+  ur admin idp optional --device
+      the same, from a server
+
+See also:
+  ur admin idp require

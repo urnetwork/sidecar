@@ -1,0 +1,17 @@
+ur models show: one model's price, privacy and scores
+
+Shows the model as the list for its kind of work has it, how it scored, how much
+structure ur gives it, and settings of your own from ur tune.
+
+Options:
+  --task=<type>  the kind of work to show the scores for; chat if left out
+
+Examples:
+  ur models show chutes-qwen3.8-27b-tee-high --task=hard_bug
+      how it does on hard bugs
+  ur models show local-gemma-4-e4b-off --json
+      the same for a program
+
+See also:
+  ur models set
+  ur models pull

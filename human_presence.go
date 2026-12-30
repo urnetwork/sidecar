@@ -30,6 +30,9 @@ const (
 
 // The secure app returns the selected uses and the entered buffers. The
 // core obtains device identity and verified user presence independently.
+// An app that can't ask any more returns ErrHumanInputUnavailable, or
+// ErrHumanInputNotHere where another device may: any other error is the
+// person's Cancel.
 type HumanInputDialog func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error)
 
 // One live issuance, indexed by the signed bytes. Cancellation or the
@@ -282,6 +285,10 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	// would count against the field on a device that can (HumanInputSettings.DeclineCount)
 	if !usable {
 		return nil, ErrHumanInputNotHere
+	}
+	if err != nil && ctx.Err() == nil && errors.Is(err, ErrHumanInputUnavailable) {
+		// the app or its key went with the dialog open: the person declined nothing (§37.17)
+		return nil, err
 	}
 	if err != nil || ctx.Err() != nil {
 		return nil, ErrHumanInputDeclined

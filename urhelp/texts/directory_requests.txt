@@ -1,0 +1,21 @@
+ur directory requests: who asks for access, and how it stands
+
+Shows your own requests and those that you can decide, each with its id, state
+and what it is for. On a terminal also the reason, which is the other person's
+words.
+
+Options:
+  --mine | --incoming  your own requests, or those that others make of you; both if
+      left out
+  --state=<state>  pending, approved, denied, cancelled or expired, or decided for
+      the middle three; every one if left out
+
+Examples:
+  ur directory requests
+      all of them
+  ur directory requests --incoming --state=pending
+      what waits for you
+
+See also:
+  ur directory approve
+  ur directory deny

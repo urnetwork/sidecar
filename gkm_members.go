@@ -1,5 +1,5 @@
 // The work a repo's keys wait for at a state, and which device does it: KF4's rotation after a reader left, the
-// scheduled one, and the forming of a repo that a sidecar which signs no GroupForm of its own created.
+// scheduled one, and the forming of the group of a repo that a tagged sidecar or an agents' enclave created.
 //
 //	due(S)   the newest generation does not cover the repo's holders_shrunk_at or an expiry at S (REMOVE), or it is
 //	         older than ScheduleInterval (SCHEDULE)
@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Whether a repo's newest generation, as this device holds it, has to be followed by another at view and now, and for
@@ -121,25 +123,26 @@ func (self *GkmGroupClient) removeDue(ctx context.Context, repoId Id) (bool, err
 	return due && cause == GkmCauseRemove, err
 }
 
-// What a member device's state says of an agent repo that an agents' enclave of its member created (DESIGN-COMPUTE
-// §16.6, §20.5): Form when this device forms its group, KF1's steps 2 to 4 as the group's creator, since an enclave
-// signs no GroupForm; a Verdict that refuses when the repo's RepoCreate cannot stand at this state, which leaves it
-// keying with an alarm; neither when the repo is another device's to form, or no enclave's.
+// What a member device's state says of a repo that a tagged or ephemeral sidecar, or an agents' enclave of its member,
+// created (QD-638; owner decision 365; DESIGN-COMPUTE §16.6, §20.5): Form when this device forms its group, KF1's steps 2
+// to 4 as the group's creator; a Verdict that refuses when the repo's RepoCreate cannot stand at this state, which leaves
+// it keying with an alarm; neither when the repo is another device's to form, or a member device's own.
 type GkmAgentRepo struct {
 	// The RepoCreate's signer: the repo's first admin, whose row signs itself in (owner decision 8).
 	CreatorId Id
-	// The creator is an agents' enclave and the repo its sponsor's agent repo.
+	// The creator is an agents' enclave, which signs no GroupForm, and the repo its sponsor's agent repo.
 	Enclave bool
 	Form    bool
 	Verdict GkmVerdict
 }
 
-// QD-638's member side as a pure function of a state: whether sidecarId forms the group of repoId at view and now. A
-// standing device of the sponsor forms it, one that administers the repo, since gkm takes a GroupForm from an admin
-// alone (GkmFormSignerAllowed), that isn't read_only and holds the repo's key. An incarnation that ended before its
-// repo was formed leaves it keying and alarms nobody, as its successor makes a repo of its own; a repo bound to another
-// member than its creator's sponsor is refused. A repo deleted, and one no enclave created, is not this device's to
-// form here.
+// QD-638's member side as a pure function of a state: whether sidecarId forms the group of repoId, which a tagged or
+// ephemeral sidecar created, at view and now. The device judges the RepoCreate first: its signer, the repo's first admin,
+// stands at this state, and the kind is one §8.8 lets it create, a general or record repo. Then whether this device may
+// form the group: a member device, standing and not read_only, §10.6's GroupForm signer (GkmFormSignerAllowed), and a
+// holder of the repo's key at view and now. A repo a member device created, one deleted, and one with no first admin are
+// not this device's to form here. An agent repo an agents' enclave created is formed by its sponsor's devices that
+// administer it (gkmFormsEnclaveAgentRepo).
 func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time) (*GkmAgentRepo, error) {
 	if view == nil {
 		return nil, fmt.Errorf("%w: no verified state", ErrGkmUnavailable)
@@ -148,13 +151,79 @@ func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time)
 	if repo == nil {
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, repoId)
 	}
+	agentRepo := &GkmAgentRepo{}
 	if repo.GetDeletion() != nil {
-		return &GkmAgentRepo{}, nil
+		return agentRepo, nil
 	}
-	enclaveId, ok := aclAgentRepoEnclave(repo, view.SidecarRow)
-	if !ok {
-		return &GkmAgentRepo{}, nil
+	if enclaveId, ok := aclAgentRepoEnclave(repo, view.SidecarRow); ok {
+		return gkmFormsEnclaveAgentRepo(view, repo, repoId, enclaveId, sidecarId, now)
 	}
+	// the RepoCreate's admin row: the earliest standing one its own sidecar signed; a removed creator's row, which the
+	// rows keep a while (QD-743), forms nothing, as when a removal took it out
+	var creatorRow *protocol.AclRepoAdminRow
+	for _, admin := range repo.GetAdmins() {
+		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), admin.GetSigner()) && (creatorRow == nil || admin.GetAt() < creatorRow.GetAt()) {
+			creatorRow = admin
+		}
+	}
+	if creatorRow == nil {
+		return agentRepo, nil
+	}
+	creatorId, err := IdFromBytes(creatorRow.GetSidecarId())
+	if err != nil {
+		return nil, fmt.Errorf("%w: a repo's admin", ErrGkmMalformed)
+	}
+	agentRepo.CreatorId = creatorId
+	creator := view.SidecarRow(creatorId)
+	switch {
+	case creator == nil:
+		agentRepo.Verdict = gkmRefuse(GkmRefusalSigner, "the RepoCreate's signer has no admission at this state")
+		return agentRepo, nil
+	case gkmRowMemberDevice(creator):
+		// a member device forms its own repo's group (KF1)
+		return agentRepo, nil
+	case !gkmRowStanding(creator):
+		agentRepo.Verdict = gkmRefuse(GkmRefusalSigner, "the RepoCreate's signer is revoked or parked")
+		return agentRepo, nil
+	}
+	switch repo.GetKind() {
+	case protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_RECORD:
+	default:
+		agentRepo.Verdict = gkmRefuse(GkmRefusalSigner, "a tagged or ephemeral sidecar created a repo of kind %s", repo.GetKind())
+		return agentRepo, nil
+	}
+	self := view.SidecarRow(sidecarId)
+	if !gkmRowStanding(self) || !gkmRowMemberDevice(self) || gkmRowReadOnly(self) {
+		return agentRepo, nil
+	}
+	agentRepo.Form, err = gkmFormsGroup(view, repoId, sidecarId, now)
+	if err != nil {
+		return nil, err
+	}
+	return agentRepo, nil
+}
+
+// Whether sidecarId may sign repoId's GroupForm at view (GkmFormSignerAllowed) and holds the repo's key at now.
+func gkmFormsGroup(view GkmAuthView, repoId Id, sidecarId Id, now time.Time) (bool, error) {
+	if err := GkmFormSignerAllowed(view, repoId, sidecarId); err != nil {
+		if errors.Is(err, ErrGkmNotWriter) {
+			return false, nil
+		}
+		return false, err
+	}
+	holders, err := KeyHolders(view, repoId, now)
+	if err != nil {
+		return false, err
+	}
+	return holders.Contains(GkmHolderLeaf, sidecarId.Bytes()), nil
+}
+
+// GkmFormsAgentRepo for an agent repo an agents' enclave created for its sponsor (DESIGN-COMPUTE §16.6, §20.5): a
+// standing device of the sponsor forms the group, one that administers the repo, since gkm takes a GroupForm from an
+// admin alone, that isn't read_only and holds the repo's key. An incarnation that ended before its repo was formed leaves
+// it keying and alarms nobody, as its successor makes a repo of its own; a repo bound to another member than its
+// creator's sponsor is refused.
+func gkmFormsEnclaveAgentRepo(view GkmAuthView, repo *protocol.AclRepo, repoId Id, enclaveId Id, sidecarId Id, now time.Time) (*GkmAgentRepo, error) {
 	agentRepo := &GkmAgentRepo{CreatorId: enclaveId, Enclave: true}
 	creator := view.SidecarRow(enclaveId)
 	if len(repo.GetOwnerMemberId()) == 0 || !bytes.Equal(creator.GetMemberId(), repo.GetOwnerMemberId()) {
@@ -169,23 +238,17 @@ func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time)
 	if !slices.Contains(aclRepoStandingAdmins(repo), sidecarId) {
 		return agentRepo, nil
 	}
-	if err := GkmFormSignerAllowed(view, repoId, sidecarId); err != nil {
-		if errors.Is(err, ErrGkmNotWriter) {
-			return agentRepo, nil
-		}
-		return nil, err
-	}
-	holders, err := KeyHolders(view, repoId, now)
+	forms, err := gkmFormsGroup(view, repoId, sidecarId, now)
 	if err != nil {
 		return nil, err
 	}
-	agentRepo.Form = holders.Contains(GkmHolderLeaf, sidecarId.Bytes())
+	agentRepo.Form = forms
 	return agentRepo, nil
 }
 
 // An agent repo an agents' enclave created, as gkm's reconciler reads one that has no group yet (DESIGN-COMPUTE §16.6).
 type GkmEnclaveAgentRepo struct {
-	// The devices that may form the group now, the repo's standing admins (see GkmFormsAgentRepo): whom gkm's
+	// The devices that may form the group now, the repo's standing admins (see gkmFormsEnclaveAgentRepo): whom gkm's
 	// pending hint about it reaches. Empty while the incarnation is parked, when none of them forms it.
 	FormerIds []Id
 	// The incarnation was revoked or its admission ran out, so nobody forms the group any more.

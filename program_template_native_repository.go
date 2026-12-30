@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -220,13 +219,9 @@ func (self *programTemplateRepositories) open(ctx context.Context, place program
 
 // Makes the empty scratch repository, every blob deferred. The caller holds the lock.
 func (self *programTemplateRepository) init(ctx context.Context, client *EvsClient) error {
-	dir, err := os.MkdirTemp("", "ur-template-")
+	fileSystem, dir, closeFs, err := gitScratchFiles("", "ur-template-")
 	if err != nil {
 		return err
-	}
-	fileSystem, closeFs, err := NewGitOsFileSystem(dir, nil)
-	if err != nil {
-		return errors.Join(err, os.RemoveAll(dir))
 	}
 	self.dir, self.closeFs, self.client = dir, closeFs, client
 	if self.place.host != nil {
@@ -262,9 +257,6 @@ func (self *programTemplateRepository) drop() error {
 	var err error
 	if self.closeFs != nil {
 		err = self.closeFs()
-	}
-	if self.dir != "" {
-		err = errors.Join(err, os.RemoveAll(self.dir))
 	}
 	self.git, self.client, self.kept, self.closeFs, self.dir, self.trees = nil, nil, nil, nil, "", nil
 	return err
@@ -348,14 +340,14 @@ func (self *programTemplateRepository) read(ctx context.Context, commit EvsGitOi
 	tree := &programTemplateTree{base: base, root: view.TreeOid, entries: map[string]EvsGitRawEntry{}}
 	settings := DefaultEvsGitTreeSettings()
 	settings.FolderCount = self.settings.TemplateTreeFileMaxCount
-	tally := &evsGitTreeTally{settings: settings}
-	readTree := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.git.objects.ReadTree(ctx, oid) }
+	tally := &evsGitTreeTally{
+		settings: settings,
+		refusal:  templateRepositoryRefusal(nil, ProgramTemplateRefusedLarge, nil, "The repository has more folders than a template reads."),
+	}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.git.objects.ReadTree(ctx, oid) }
 	var walk func(oid EvsGitOid, prefix string) error
 	walk = func(oid EvsGitOid, prefix string) error {
-		sides, err := tally.openTrees(len(prefix), readTree, &oid)
-		if errors.Is(err, ErrEvsGitTreeTooLarge) {
-			return templateRepositoryRefusal(err, ProgramTemplateRefusedLarge, nil, "The repository has more folders, or folders deeper inside one another, than a template reads.")
-		}
+		sides, err := tally.openTrees(len(prefix), read, &oid)
 		if err != nil {
 			return err
 		}

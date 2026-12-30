@@ -1128,6 +1128,7 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 // The device's own Harness makes that vault: without it the first session of a member with none could take no claim.
 func TestSessionClaimOfADeviceMakesItsVault(t *testing.T) {
 	device, _, _ := newIdentityTestSidecar(t)
+	device.ctx = t.Context()
 	component, err := newSidecarHarness(device)
 	if err != nil {
 		t.Fatal(err)
@@ -1177,16 +1178,40 @@ func awaitSessionExpiryTimer(t *testing.T, ctx context.Context, clock *harnessTe
 	}
 }
 
+// The runs as a schedule started them, whose sessions end with their claim's proof (harnessSessionLease.goesOn).
+type testScheduledRuns struct{ HarnessRunStore }
+
+func (self testScheduledRuns) Get(runId Id) (*RunFile, error) {
+	file, err := self.HarnessRunStore.Get(runId)
+	if err != nil || file == nil {
+		return file, err
+	}
+	scheduled := *file
+	scheduled.Scheduled = true
+	return &scheduled, nil
+}
+
 // The reopened agent and its peer use distinct signing clients. Only the
 // first writer depends on this Sidecar's exact enrollment, as in sessionClaimVault.
 func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+	t.Helper()
+	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return runs })
+}
+
+// testSessionClaimSidecar with the session of a scheduled run in place of the person's own.
+func testSessionClaimScheduledSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+	t.Helper()
+	return testSessionClaimSidecarOver(t, func(runs HarnessRunStore) HarnessRunStore { return testScheduledRuns{HarnessRunStore: runs} })
+}
+
+func testSessionClaimSidecarOver(t *testing.T, runsOver func(runs HarnessRunStore) HarnessRunStore) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
 	t.Helper()
 	registry := newHarnessTestOpenRuns()
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
 	runId := world.agent(t, &HarnessAgentSpec{Name: "registered"}).Run().Id()
 	_, first, second := testSessionClaimPair(t, runId)
 	harness, err := NewHarness(&HarnessArgs{
-		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: runsOver(world.runs),
 		Clock: first.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
 	})
@@ -1218,7 +1243,12 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	if err != nil || len(opened) != 1 {
 		t.Fatal("could not reopen the registered run", err)
 	}
-	return owner, opened[0].(*harnessAgent), second
+	agent := opened[0].(*harnessAgent)
+	_, scheduled := runsOver(world.runs).(testScheduledRuns)
+	if agent.lease.goesOn == scheduled {
+		t.Fatalf("a run whose schedule is %t goes on without its claim: %t", scheduled, agent.lease.goesOn)
+	}
+	return owner, agent, second
 }
 
 // A daemon that crashed finds its own claim standing, on which nobody relies any more, and takes its run up without a wait

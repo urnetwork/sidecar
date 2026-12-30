@@ -85,10 +85,10 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	// the release's default carries every built skill (QD-1869), support's behind its switch
 	beforeSupport := []string{SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName,
 		SkillPublishName, SkillMailName, SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName}
-	switchedOff := append(slices.Clone(beforeSupport), SkillEnclavesName)
+	switchedOff := append(slices.Clone(beforeSupport), SkillEnclavesName, SkillGoName)
 	expect(t, nil, switchedOff...)
 	settings := DefaultSidecarSettings()
-	expect(t, settings, append(slices.Clone(beforeSupport), SupportSkillName, SkillEnclavesName)...)
+	expect(t, settings, append(slices.Clone(beforeSupport), SupportSkillName, SkillEnclavesName, SkillGoName)...)
 	settings.Support.ServiceEnabled = false
 	expect(t, settings, switchedOff...)
 	settings.Support.ServiceEnabled = true
@@ -161,7 +161,8 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			"- Read `sidecar-programs` for what agents did or do, and scheduled agent work.\n" +
 			"- Read `sidecar-connections` to use or link the person's other online accounts.\n" +
 			"- Read `sidecar-support` to tell URnetwork about a problem or read its answer.\n" +
-			"- Read `sidecar-enclaves` to run something away from this computer.\n"
+			"- Read `sidecar-enclaves` to run something away from this computer.\n" +
+			"- Read `sidecar-go` to write the person a small app in Go.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}
@@ -171,7 +172,8 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-mail`") ||
 			strings.Contains(withoutAreas, "`sidecar-models`") || strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
 			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-connections`") ||
-			strings.Contains(withoutAreas, "`sidecar-support`") || strings.Contains(withoutAreas, "`sidecar-enclaves`") {
+			strings.Contains(withoutAreas, "`sidecar-support`") || strings.Contains(withoutAreas, "`sidecar-enclaves`") ||
+			strings.Contains(withoutAreas, "`sidecar-go`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}
 	}

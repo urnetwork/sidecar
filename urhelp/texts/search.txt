@@ -1,0 +1,62 @@
+ur search: find files, mail, sessions and records by what they say
+
+Searches the encrypted index that this device holds, so nobody sees what you
+look for. It finds files, mail, runs and what agents noted. All words have to be
+there; "a phrase", a OR b, -word and from:dana work too. ur rg also reads the
+files that the index lacks. Status 0 is a hit, 1 is none, 2 a mistake, and 3
+that a part couldn't be searched.
+
+Options:
+  <query>  what to look for; '' with a filter below lists everything it fits
+  --scope=<scope>  network for all of this network, repo for the --repo named,
+      or all for every network of this device; network if left out
+  --repo=<repo>  only this repository, by its id; can be given more than once
+  --ref=<ref>  only this branch of the --repo
+  --agent=<agent>  only what this agent wrote, by its label
+  --sidecar=<sidecar>  only what this device wrote, by its id
+  --member=<member>  only what this member's devices wrote, by its id
+  --run=<run>  only this run, by its id
+  --session=<session>  only this session, by its id
+  --kind=<kinds>  only these kinds of entries, with commas between them, such as
+      note,claim,handoff,ask,run
+  --since=<time>  only from then on: 2026-12-29T15:12:00Z, or a while back such
+      as 30m, 24h or 7d
+  --until=<time>  only up to then, in the same forms
+  --path=<prefix>  only paths that begin with this
+  --field=<field>  only where this is: subject=<text>, from=<text>, to=<text> or
+      title=<text>; can be given more than once
+  --latest | --more  only the newest part of the index, or also what this device
+      still has to fetch of the older part
+  --group=<group>  one line for each agent, run or repo
+  --sort=<sort>  time or path; best first if left out
+  --limit=<n>  how many at most, up to 100; 20 if left out
+  --cursor=<cursor>  not on a command line: use --limit, or --format=jsonl, which
+      goes on page by page
+  --untrusted=<untrusted>  include also shows text from outside, withhold only
+      says that it is there; include in a terminal, else withhold
+  --verify=<verify>  local checks a hit against what this device holds, none
+      doesn't check, fetch also gets the text of the others and checks it; local
+      if left out
+  --fuzzy | --regex  also words spelled nearly so, or read the query as a regular
+      expression
+  --wait=<duration>  how long to wait for more hits, at most 25s; 10s in a
+      terminal, else 2s
+  --include=<include>  also mail in spam, trash or both, as spam,trash
+  --explain  also how it read the query, and what it searched and left out
+  --format=<format>  text, json, jsonl for one line each, or ids; text if left
+      out
+
+Examples:
+  ur search "porch lights"
+      what mentions them, best first
+  ur search invoice --field=from=plumber --since=30d --sort=time
+      mail from the plumber in the last 30 days, newest first
+  ur search "from:dana garden" --limit=50
+      mail from Dana about the garden
+  ur search '' --run=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --format=jsonl
+      everything of one run, for a program
+
+See also:
+  ur rg
+  ur find
+  ur mail search

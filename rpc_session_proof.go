@@ -24,7 +24,9 @@
 // send. So a Hello is preceded by a Ping marked NO_REPLY, which the peer drops unanswered: once connect has taken it
 // the client-role session is established, and its exporter is the one the Hello then rides under (sessionReady). A
 // rekey that lands between the proof and its check, which connect starts at each new send sequence, fails the check;
-// the initiator then runs its Hello once more when its own session's epoch moved (rpc_hello.go).
+// the initiator then runs its Hello once more when its own session's epoch moved, or once it has (rpc_hello.go). The first
+// send to a peer once its Hello verified is such a sequence, the stream lane's (peerLaneOpts), be it a call or a Hello's
+// own Ping.
 //
 // The proof is §6.9's Signed{body, signature, type}: no signer_id, key_id, public_key or evidence, since the binding
 // beside it carries the whole identity key, and anything more is refused. The receiver checks, in order: a proof is
@@ -41,6 +43,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -132,6 +135,16 @@ func (self *Subprotocol) connectSessionExporter(clientId connect.Id, epoch conne
 // then connect's word that the session's peer identity is verified, which its exporter needs. A session that cannot
 // form is UNAVAILABLE with reason encryption, as any send's is.
 type subprotocolSessionReadyFunction func(ctx context.Context, clientId connect.Id, deadline time.Time) error
+
+// Whether connect is renewing a session with a peer: a handshake is under way, or the identity proof that ends it.
+type subprotocolSessionRenewingFunction func(clientId connect.Id) bool
+
+// See subprotocolSessionRenewingFunction.
+func (self *Subprotocol) connectSessionRenewing(clientId connect.Id) bool {
+	return slices.ContainsFunc(self.client.EncryptionSessionManager().PeerEncryptionStates(), func(state *connect.PeerEncryptionState) bool {
+		return state.PeerId == clientId && state.Establishing
+	})
+}
 
 // See subprotocolSessionReadyFunction.
 func (self *Subprotocol) connectSessionReady(ctx context.Context, clientId connect.Id, deadline time.Time) error {

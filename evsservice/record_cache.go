@@ -56,7 +56,7 @@ func recordCacheKeyOf(clusterId string, place *protocol.EvsPlace) recordCacheKey
 type recordCacheItem struct {
 	key         recordCacheKey
 	recordBytes []byte
-	// a one-part push's record once checked, which no one changes afterwards; nil until a push source keeps it
+	// a one-part push's record once checked, or a part's, which no one changes afterwards; nil until a push source keeps it
 	push *recordPush
 	// what the item counts for in the cache: its record's bytes, and with its push that push's own (byteCount)
 	byteCount int64
@@ -125,7 +125,7 @@ func (self *RecordCache) evictWithLock() {
 	}
 }
 
-// The checked push of the record at place, nil where this process keeps none.
+// The checked push of the record at place, or the checked part of one, nil where this process keeps none.
 func (self *RecordCache) checkedPush(clusterId string, place *protocol.EvsPlace) *recordPush {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -138,7 +138,17 @@ func (self *RecordCache) checkedPush(clusterId string, place *protocol.EvsPlace)
 	return element.Value.(*recordCacheItem).push
 }
 
-// Keeps a one-part push as checked beside its record, where the cache still holds that: a path's newest is looked for
+// The part of statement's push that sealPart names, as checked, nil where this process keeps none: a kept part was held
+// to its statement's bytes and to its root as it was checked.
+func (self *RecordCache) checkedPart(clusterId string, sealPart *sidecar.EvsSealPart, statement *sidecar.EvsStatement) *recordPush {
+	kept := self.checkedPush(clusterId, sealPart.Place)
+	if kept == nil || kept.part == nil || kept.statement.Sha256 != statement.Sha256 || kept.part.Root != sealPart.ChangesRoot {
+		return nil
+	}
+	return kept
+}
+
+// Keeps a one-part push, or one part of a push, as checked beside its record, where the cache still holds that: a path's newest is looked for
 // in each push of the window its digest does not rule out, and checking them all again at every read made a read of one
 // file cost as much as the window's pushes hold.
 func (self *RecordCache) keepCheckedPush(clusterId string, place *protocol.EvsPlace, push *recordPush) {

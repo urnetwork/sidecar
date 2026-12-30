@@ -335,25 +335,25 @@ Three things recur across the module:
 
 ## 5. How the work was built and recorded
 
-- **Lanes and tracks.** The plan lives in the build workspace's `.stack/plan/`, one file per area (ABUSE, ACL, BRIDGE
+- **Lanes and tracks.** The plan lives in the build workspace's plan folder, one file per area (ABUSE, ACL, BRIDGE
   and so on). Work ran in five lanes. Each lane ran tracks in order, and a validator kept two lanes from holding the
   same file at once. A track is one brief's work over one or more repos. Its worktrees are under `.tracks/<track>/`.
   The review-fix session's worktrees are there too, as `.tracks/review-fix-*`.
 - **Questions.** An agent that met a choice the design left open stopped and wrote a question, with options and a
-  recommendation (`.stack/questions/`). Each answer has a QD number in `.stack/decisions/` (`LEDGER.json`,
+  recommendation (the questions folder). Each answer has a QD number in the decisions folder (`LEDGER.json`,
   `RESOLUTIONS.md`), and is written back into its question file. Answers that needed code became fix tracks. Design
   text goes into DESIGN.md through design-records tracks.
 - **The trail behind a line of code.**
   - Commit messages are long. They name the task (for example `EVS2-M10-31`) and the decisions (QD-n, owner decision
     n) they implement, so `git log -S` and `git blame` usually find the reason.
-  - `.stack/state/drafted.txt` holds 998 entries, one per drafted task, each saying what landed and what was put
+  - `drafted.txt` holds 998 entries, one per drafted task, each saying what landed and what was put
     off. 749 of them name review-phase work.
-  - `.stack/state/review-phase-work.md` holds the owner decisions that place work in the review phase, and the open
+  - `review-phase-work.md` holds the owner decisions that place work in the review phase, and the open
     items from each recent track's report.
-  - `.stack/state/final-design-sweep.md` holds what the final sweep folded and left, the owner's steps before deploy,
+  - `final-design-sweep.md` holds what the final sweep folded and left, the owner's steps before deploy,
     and the handoff's test notes.
 
-  `.stack` is the build's local workspace, not a repo, so it is not on origin. Ask for a copy if you review from
+  the build's workspace folder is the build's local workspace, not a repo, so it is not on origin. Ask for a copy if you review from
   origin.
 - **Commit rules.** Merge, never rebase. No AI attribution in any commit. Pushes go only to `sidecar` branches, at
   checkpoints. The build's orchestrator made them, and since 2026-11-21 the review-fix session has made them too.
@@ -374,7 +374,7 @@ Three things recur across the module:
 - sidecar: `make check` runs every module's tests plain and under `sidecar_testhooks`, then the leak leg, then
   `check/` under `sidecar_check`. The build runs it with `TEST_TIMEOUT=120m`, since the fault package once outgrew 60
   minutes on this loaded host. `fault-package-run-time` has since cut its hooks leg from 975 s to 561 s.
-- server: run tests through the build's `.stack/server-test.sh <server checkout> <go test args>`. It keeps
+- server: run tests through the build's `server-test.sh <server checkout> <go test args>`. It keeps
   `server/test-env.sh`'s guards on.
 - Gates: `sidecar-gate <gate> -list` lists a gate's rows. A full run needs the private stores and T3's layouts. M9's,
   M10's and the held gate's full runs have not been taken; only `-list` and direct package runs have.
@@ -399,7 +399,7 @@ Three things recur across the module:
 - **Never read or copy vault values.**
 - **Do not push, merge to `main`, or change anything on a real host.**
 - **Leave alone what belongs to others.** The `urnetwork-local-pg` and `urnetwork-local-redis` containers and anything
-  started from `~/urnetwork` belong to someone else.
+  started from the other checkouts on that machine belong to someone else.
 
 **Failures that come from this host, not the code:**
 
@@ -511,7 +511,7 @@ To find more, search `drafted.txt` for "Nothing constructs", "no Sidecar builds"
 - `bringyour.yml` still words its 402 answers "with terms" (the segments PUT and the push POST).
 - DESIGN-DEFER.md's C20 line (item 4).
 - RECORD.md 5.7's open BASE row stays open, because `record_md_test.go` holds its sentence.
-- The rest of what the final sweep left is in `.stack/state/final-design-sweep.md`.
+- The rest of what the final sweep left is in `final-design-sweep.md`.
 
 **Fixed since the first version.** These no longer need a look:
 - held drop jobs that lost their hold on a failed resume (c834387b, 5114b0fa);
@@ -522,7 +522,7 @@ To find more, search `drafted.txt` for "Nothing constructs", "no Sidecar builds"
 - QD-1084's clause registry, which has landed (its leftovers are in `review-phase-work.md`);
 - most of item 1.
 
-The review phase list in `.stack/state/review-phase-work.md` has each item with its source; `drafted.txt` has the
+The review phase list in `review-phase-work.md` has each item with its source; `drafted.txt` has the
 rest per task.
 
 ## 8. A suggested review order
@@ -589,7 +589,7 @@ The owner's first instruction for the next phase (2026-11-21) is end-to-end inte
 services. They spin up all the server services and their clients and test concurrency, in the manner of
 `server/connect`'s and `server/proxy`'s tests.
 
-Progress at this update (2026-11-23), in `server/sidecare2e` and `server/sidecart3` (plan: `.stack/state/e2e-plan.md`):
+Progress at this update (2026-11-23), in `server/sidecare2e` and `server/sidecart3` (plan: `e2e-plan.md`):
 
 - **The scenarios.** Eight cases run every block's host in one process, with real sidecar clients on real keys, chaos
   restarts of hosts and devices, and ledgers that reconcile exactly:
@@ -620,7 +620,7 @@ Progress at this update (2026-11-23), in `server/sidecare2e` and `server/sidecar
   - group mail answered delivered was lost at ingest (QD-1196);
   - a key rotation racing a re-form stranded a device on the old group (QD-1186 to QD-1188).
 - **Decisions.** QD-1170 to QD-1232 and QD-1384 to QD-1387 were recorded under the owner's standing acceptance of
-  recommended options, each in `.stack/decisions/RESOLUTIONS.md`, and design-records tracks have folded them all
+  recommended options, each in `RESOLUTIONS.md`, and design-records tracks have folded them all
   into DESIGN.md: `dr14-late-fold` QD-1170 to QD-1175 as owner decisions 685 to 690, `dr15-late-fold` QD-1176 to
   QD-1209 as 691 to 715 (QD-1195, a one-time landing allowance, as an unnumbered owner instruction),
   `dr16-late-fold` QD-1210 to QD-1225 as 716 to 725, and `dr17-late-fold` QD-1226 to QD-1232, QD-1384 and QD-1385
@@ -654,11 +654,11 @@ Progress at this update (2026-11-23), in `server/sidecare2e` and `server/sidecar
 - **The compute design.** The owner wrote DESIGN-COMPUTE.md on 2026-11-23 and 2026-11-24 (inference, the Harness,
   the compute balance, the gateway, enclaves, web search and fetch, mail and calendar for agents, context history,
   connected services, listeners and automatic approvals) and asked that it be drafted, which the compute tracks do on
-  the `sidecar` branches (`.stack/plan/COMPUTE-PLAN.md`). `dr17-late-fold` entered its owner statements CO-1 to CO-44
+  the `sidecar` branches (`COMPUTE-PLAN.md`). `dr17-late-fold` entered its owner statements CO-1 to CO-44
   as owner decisions 733 to 776 and folded its Appendix D's amendments into DESIGN.md and RECORD.md; its wire
   additions join DESIGN.md's fences with their code. The answers to the compute planner's questions, QD-1233 to
   QD-1383, and QD-1386 are in DESIGN-COMPUTE-AMENDMENTS.md until the owner revises DESIGN-COMPUTE.md.
-- **Still to do in this phase:** the queued fix tracks (`.stack/scratch/lanes/pending-fix-tracks.json`), among them
+- **Still to do in this phase:** the queued fix tracks (`pending-fix-tracks.json`), among them
   `connect-restart-first-stream`, which builds 730 (`net-close-joins-clients` and `abuse-notice-names-network` have
   built 724 and 725), and the plan's step 5, a nightly leg that runs a bounded e2e subset and the sidecar-related
   server packages' own tests.

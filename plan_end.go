@@ -42,7 +42,8 @@ const (
 )
 
 var (
-	// The login was not ended at its company: nothing uses it any more.
+	// The login was not ended at its company: nothing uses it any more. A sign-in answers it where the login that another
+	// account's took the place of was not, and keeps the new one (PresentPlanSignin).
 	ErrPlanNotRevoked = errors.New("plans: the company could not be told that the login ended: remove the app in your account there")
 )
 

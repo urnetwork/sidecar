@@ -1,0 +1,21 @@
+ur storage: where your network's files are kept, and moving them
+
+A network keeps its files, mail and records in one storage, encrypted for its
+devices: on one of your own devices or with URnetwork, as your plan has it.
+These commands show where that is, move it, keep further copies and export it.
+
+Options:
+  <device>  a device's name or id
+
+Examples:
+  ur storage status
+      where it is, how full, and whether everything is there
+  ur storage copies
+      which devices keep a full copy
+  ur storage export ~/backup/plum
+      an export that you can restore from
+
+See also:
+  ur status
+  ur devices
+  ur takeout

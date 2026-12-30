@@ -403,7 +403,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 		// a refusal's code leads its text, so the agent reads why and picks another model or tells the person
 		return nil, err
 	}
-	return harnessAgentResult(&harnessAgentOut{Agent: child.id.String(), Name: child.name, Run: child.run.Id().String(),
+	return harnessAgentResult(&harnessAgentOut{Agent: child.id.String(), Name: child.cardName(), Run: child.run.Id().String(),
 		Model: child.currentModel(), Where: HarnessLaunchWhereLocal, Status: "launched"}, HarnessToolTrusted)
 }
 
@@ -469,7 +469,7 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err != nil {
 		return nil, err
 	}
-	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "sent", Mode: mode}, HarnessToolTrusted)
+	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.cardName(), Status: "sent", Mode: mode}, HarnessToolTrusted)
 }
 
 // agent_wait's arguments.
@@ -513,7 +513,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 		return nil, err
 	}
 	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: call.Run().Id(), AgentId: call.AgentId(),
-		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
+		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.cardName(), CallId: call.ToolCallId()}
 	settled := false
 	waited := harnessAgentWaitTarget{agent: target}
 	waitForAgent := func(owner *Harness) {
@@ -532,7 +532,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	out := &harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "working"}
+	out := &harnessAgentOut{Agent: target.id.String(), Name: target.cardName(), Status: "working"}
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
@@ -577,12 +577,12 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if call.Run().Tainted() && (caller == nil || !target.launchedBy(caller)) {
 		// another's agent from a tainted run: only the person's confirmation stops it
 		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop an agent?",
-			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.name, target.id)})
+			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.cardName(), target.id)})
 		if err != nil || response == nil || response.Confirmed == nil || !*response.Confirmed {
 			return nil, errHarnessAgentStopNo
 		}
 	}
 	target.stopFor(caller)
 	target.Close()
-	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "stopped"}, HarnessToolTrusted)
+	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.cardName(), Status: "stopped"}, HarnessToolTrusted)
 }

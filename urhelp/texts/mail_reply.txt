@@ -1,0 +1,26 @@
+ur mail reply: answer a message, with its text quoted
+
+Writes to the sender, or to the address that they ask answers at, from the
+address the message came to, and joins its conversation. You write the text as
+for ur mail send, and ur names who gets it and asks you before it goes. An
+answer to a burner's mail always comes from that burner, so that nobody learns
+your own address.
+
+Options:
+  <message>  the id that ur mail ls shows first on each line
+  --from=<address>  another address of yours to answer from
+  --subject=<text>  another subject; Re: and the message's own if left out
+  --file=<path>  the file with the text, or - for standard input; if left out what
+      is piped in, or what you type until Ctrl-D
+  --attach=<path>  a file to send along; again for each
+
+Examples:
+  ur mail reply 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      write the answer here, end it with Ctrl-D and say yes
+  ur mail reply 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --file=answer.txt
+      answers with the text of a file
+
+See also:
+  ur mail read
+  ur mail send
+  ur mail forward

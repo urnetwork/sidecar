@@ -1,0 +1,16 @@
+ur burner moved: say that a site has your burner's new address
+
+After ur burner rotate, you change your address at each site yourself. Then say
+so here: the login gets the burner's new address, and the same user name with it
+where that was the old address. ur doesn't write to the site, so change it there
+first.
+
+Examples:
+  ur burner moved shop.example
+      that shop has the new address now
+  ur burner moved dana@meadow-4821.plum-home.example
+      the same, by the login's old address
+
+See also:
+  ur burner rotate
+  ur burner logins

@@ -842,6 +842,13 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	changed := initialized && !inUse.Equal(previous)
 	moved := changed && !storageSameStore(previous, inUse)
 	followed, movedUp := storageStoreLeftFor(sidecar, previous, inUse, reason)
+	if moved && !wasProvisional && sidecar != nil &&
+		(storageRefHosted(previous) || storageRefHosted(inUse) || self.hostedReposWithLock().goesOnward()) {
+		// what this device knew of a move up says nothing of the store it uses from now on: a storage that came home, from
+		// our servers or while this device still used the one it had gone from, would read its log and its repos there
+		// still. Before the record, so no start has the one without the other
+		self.hostedReposWithLock().clear()
+	}
 	kept := storageStateStoreRef(inUse)
 	keepSelection := !provisional && (changed || !initialized || wasProvisional) && kept.valid()
 	if sidecar != nil && (keepSelection || wasMoving != moving || taken) {
@@ -1012,4 +1019,47 @@ func (self *Sidecar) storeTracker() *storageStoreTracker {
 // The log's client of the store this device's clients use: SidecarApi on hosted, as today.
 func (self *Sidecar) storeLogClient() (ConfigLogClient, error) {
 	return self.CurrentStore().LogClient()
+}
+
+// The store that has the network's log by what this device knows: the hosted one also while the store at home is still in
+// use and its log went up first (storage_upgrade_route.go).
+func (self *StorageStoreHandle) logStore() StorageStoreRef {
+	if client, err := self.LogClient(); err == nil {
+		if _, up := client.(*storageHostedLogClient); up {
+			return StorageStoreRef{Mode: StorageModeHosted}
+		}
+	}
+	return self.ref
+}
+
+// Posts a statement's Signed bytes to the network's log. A store that handed its log on answers 409 local_store_moved
+// (§11.13.1's log row), and our servers answer 409 local_store until the whole of a log that comes to them is there. By
+// either this device finds out where the log is: where that is another store than the one that answered, the same bytes go
+// there at once, so nobody is told that what they did waits. A statement that no log took or refused comes back with the
+// first store's answer, which leaves it pending.
+func (self *Sidecar) postConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	handle := self.CurrentStore()
+	from := handle.logStore()
+	client, err := handle.LogClient()
+	if err != nil {
+		return nil, err
+	}
+	pin, err := client.PostConfigDelta(ctx, signed)
+	if _, moved := StorageMoveClaimOf(err); !moved && !sidecarLogIsElsewhere(err) || ctx.Err() != nil {
+		return pin, err
+	}
+	next := self.CurrentStore()
+	if storageSameStore(from, next.logStore()) {
+		return nil, err
+	}
+	client, nextErr := next.LogClient()
+	if nextErr != nil {
+		return nil, err
+	}
+	pin, nextErr = client.PostConfigDelta(ctx, signed)
+	if sidecarLogIsElsewhere(nextErr) {
+		// the log is in neither place yet, as between its stop at the one and its start at the other
+		return nil, err
+	}
+	return pin, nextErr
 }

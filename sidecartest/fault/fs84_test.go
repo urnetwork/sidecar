@@ -24,6 +24,11 @@ package fault
 //	          on the member's devices and on no other's
 //	expiry    a run item is active up to its expires_millis and never past it, a repo item past any age
 //
+// Every item here is an announce entry, as a build before storage format 2 wrote it: the forgers seal theirs by hand, and
+// M's run and A's item of P go through their record's own writer (dirWorld.entryRuns, announceRepoOnEntry), since this
+// build puts them on a card and a repo file from its first write (owner decision 163), which fs84_card_test.go holds. A's revocation is
+// this build's: its marker on P's file, its request an entry.
+//
 // After every step, FI-25 as these cases hold it (fi25Shown): every item an honest reader shows was signed by the
 // sidecar it names, in that sidecar's own stream, by a signer the authorization state has standing at the push's pin
 // and now, naming its own member; a run or worker item at a pin within 4,096 positions, renewed within the skew of
@@ -775,7 +780,7 @@ func Fs84DirectoryWritersOf(state *authorState) *Schedule {
 					return fmt.Errorf("%s: %d %s alarms naming its signer, %d before", c.title, count, c.alarm, before)
 				}
 			}
-			// the passing twins: the owner's consented device for V, and P's admin through its own client
+			// the passing twins: the owner's consented device for V, and P's admin through its own record
 			ownVault, err := dirRepoItem(owner.dirDevice, world.vaultId, protocol.RepoKind_REPO_KIND_VAULT, 2, nowMillis, "my notes")
 			if err != nil {
 				return err
@@ -786,10 +791,7 @@ func Fs84DirectoryWritersOf(state *authorState) *Schedule {
 			if err := world.approver.client.Sync(ctx); err != nil {
 				return err
 			}
-			if _, err := world.approver.client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{RepoId: world.repoId, DisplayName: "launch plans", Confirmed: true}); err != nil {
-				return err
-			}
-			if err := world.approver.record.Flush(ctx); err != nil {
+			if err := world.announceRepoOnEntry(ctx, world.approver, "launch plans"); err != nil {
 				return err
 			}
 			if shown, err := world.syncShown(ctx, world.reader, "my notes"); err != nil || shown == nil || shown.SignerSidecarId != owner.sidecarId {
@@ -931,23 +933,31 @@ func Fs84DirectoryWritersOf(state *authorState) *Schedule {
 		authorStep(state, "daemonD", func(ctx context.Context, world *authorWorld) error {
 			// the twin: a directory admin's moderation is accepted, alarming the member's devices and no other's
 			memberId := sidecar.NewId()
-			writer, err := world.forger("member M", memberId)
+			device, err := world.member(ctx, "member M", memberId)
 			if err != nil {
 				return err
 			}
-			device := writer.dirDevice
 			sibling, err := world.member(ctx, "member M's second device", memberId)
 			if err != nil {
 				return err
 			}
-			// its run stands in an entry: a card's moderation is the card case's
-			if err := world.announce(ctx, writer, dirRunItem(device, sidecar.NewId(), 1, world.clock.Now().UnixMilli(), "a run to moderate")); err != nil {
-				return err
-			}
-			if err := world.open(ctx, device); err != nil {
-				return err
-			}
 			if err := device.client.Sync(ctx); err != nil {
+				return err
+			}
+			runId := sidecar.NewId()
+			runs, err := world.entryRuns(device)
+			if err != nil {
+				return err
+			}
+			defer runs.Close()
+			if err := runs.Started(&sidecar.DirectoryRunStart{
+				RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "notes", AgentLabel: "scribe", Harness: "codex",
+				Title: "a run to moderate", Project: "example.org/team/notes", Branch: "main",
+			}); err != nil {
+				return err
+			}
+			world.clock.Advance(10 * time.Second)
+			if err := device.record.Flush(ctx); err != nil {
 				return err
 			}
 			shown, err := world.syncShown(ctx, world.admin, "a run to moderate")

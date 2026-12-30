@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// A person's own computer as the server of their private tools for assistants outside URnetwork (DESIGN-MCP.md §51.9; owner
+// A person's own computer as the server of their private tools for assistants outside URnetwork (DESIGN-MCP.md §51.30; owner
 // decisions 1593, 1596 and 1597):
 //
 //	off        until the person turns it on at this computer, by a confirmed act that no agent and no tool can make

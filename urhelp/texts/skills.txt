@@ -1,0 +1,14 @@
+ur skills: how agents work with ur, in ur's own words
+
+ur's own skills are part of this ur and hold what an agent needs to know to use
+it well. An agent reads the one that its task needs. ur skillhub has guides for
+other kinds of work.
+
+Examples:
+  ur skills read sidecar
+      how agents work together here
+  ur skills read sidecar --json
+      the same, for a program
+
+See also:
+  ur skillhub

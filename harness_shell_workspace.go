@@ -3,8 +3,8 @@
 // The agent's workspace as the folder that its scripts call /tmp (DESIGN-COMPUTE §31.5, §61.7): what a script writes there
 // is what read, edit and git find, and a clone that git made is there for the next script.
 //
-//	.git     git's own, whatever command asks: a script may read it. Else one could point a clone's push at another
-//	         repository, or take away the mark on what came from outside (gitMarkUntrusted)
+//	.git     git's own, whatever command asks and whatever link leads there: a script may read it. Else one could point
+//	         a clone's push at another repository, or take away the mark on what came from outside (gitMarkUntrusted)
 //	size     what a script writes counts against the workspace's limit
 //	page     ur.io's page keeps a workspace in memory. Scripts have a /tmp of their own there, and the tools say so
 //	taint    the run's: what a script reads marks the run before the script sees it, so what it keeps here is a tainted
@@ -19,6 +19,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -31,6 +32,8 @@ type HarnessScriptWorkspace struct {
 	ctx       context.Context
 	// Whether the script changed any file.
 	wrote atomic.Bool
+
+	linksLock sync.Mutex
 }
 
 // The call's workspace for its script, nil where it has none on this device's disk.
@@ -48,12 +51,22 @@ func harnessShellHolds(workspace *harnessWorkspace) bool {
 
 // Whether a name in the folder is git's own, in any spelling that a disk opens as .git.
 func (*HarnessScriptWorkspace) IsGit(name string) bool {
-	for component := range strings.SplitSeq(name, "/") {
-		if harnessGitPathComponent(component) {
-			return true
-		}
+	return harnessInGit(name)
+}
+
+// Runs act while nothing else of ours makes or moves a link in the folder.
+func (self *HarnessScriptWorkspace) HoldLinks(act func() error) error {
+	self.linksLock.Lock()
+	defer self.linksLock.Unlock()
+	if self.workspace == nil {
+		return act()
 	}
-	return false
+	return self.workspace.holdLinks(act)
+}
+
+// Where a name in the folder lands with its links followed (harnessLinkedName).
+func (*HarnessScriptWorkspace) Landed(name string, readlink func(name string) (string, error)) string {
+	return harnessLinkedName(name, readlink)
 }
 
 // Whether a name in the folder is the mark of a clone that brought what others wrote, or a folder of git's that holds it.

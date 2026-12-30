@@ -327,7 +327,7 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 		"CancelBuild":  func() error { return apps.CancelBuild(ctx, world.key) },
 		"Review":       func() error { _, err := apps.Review(ctx, world.key); return err },
 		"Run":          func() error { return apps.Run(ctx, world.key, "", nil) },
-		"RunForAgent":  func() error { return apps.RunForAgent(ctx, world.key, &GoAppAgentRun{}) },
+		"RunForAgent":  func() error { return apps.RunForAgent(ctx, world.key, "", &GoAppAgentRun{}) },
 		"StopForAgent": func() error { return apps.StopForAgent(ctx, world.key, &GoAppAgentRun{}) },
 		"Answer":       func() error { return apps.Answer(ctx, world.key, "", "", &GoAppAnswer{}) },
 		"Withdraw":     func() error { return apps.Withdraw(ctx, world.key, "") },
@@ -467,8 +467,10 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 	}
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	answered := make(chan struct{})
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("tls.listen", map[string]any{"address": "tls/443/api", "audience": "public"}, "").want(t, "publishing", 0)
+		close(answered)
 		<-program.ctx.Done()
 		return 0
 	})
@@ -501,6 +503,15 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 	if len(view.Names) != 1 || view.Names[0].Host != "api.net.example" || view.Names[0].Audience != TlsPublishAudiencePublic {
 		t.Errorf("it publishes %+v", view.Names)
 	}
+	// the person sees the name before the program hears of it, and the test's end closes whatever it still waits for
+	world.await("the program's answer", func() bool {
+		select {
+		case <-answered:
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // WASM-9: a refused publish, a page that can't listen, a storage that is away and a changed file each reach the Go app
@@ -581,8 +592,8 @@ func TestGoAppOfAnAgentHasTheAgentsToolsAlone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher", Tools: []string{HarnessToolEvsRead, HarnessToolEvsList}}
-	if err := device.apps.RunForAgent(t.Context(), world.key, agent); err != nil {
+	agent := newGoAppTestAgent(t, device, HarnessToolEvsRead, HarnessToolEvsList)
+	if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); err != nil {
 		t.Fatal(err)
 	}
 	view := device.awaitState(GoAppStateFinished)
@@ -611,7 +622,7 @@ func TestGoAppBuildTaintsTheAgentThatReadsIt(t *testing.T) {
 	device.run()
 	device.awaitState(GoAppStateFinished)
 	build := func(want bool, what string) *GoAppAgentRun {
-		agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
+		agent := newGoAppTestAgent(t, device)
 		if err := device.apps.Build(t.Context(), world.key, false, agent); err != nil {
 			t.Fatal(err)
 		}
@@ -625,7 +636,7 @@ func TestGoAppBuildTaintsTheAgentThatReadsIt(t *testing.T) {
 		return agent
 	}
 	agent := build(false, "its own source")
-	other := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "other"}
+	other := newGoAppTestAgent(t, device)
 	if _, err := device.apps.BuildForAgent(t.Context(), world.key, other); !isGoAppRefusal(err, GoAppRefusedGone) {
 		t.Errorf("another agent's build: %v", err)
 	}
@@ -652,7 +663,7 @@ func TestGoAppAgentStartsNoDownloadOfTheTools(t *testing.T) {
 	device := world.addDevice("browser", host)
 	world.storage.put("notes-api/go.mod", "module notes.example\n", device.id, &EvsPushProvenance{})
 	world.storage.put("notes-api/main.go", goAppTestSource, device.id, &EvsPushProvenance{})
-	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
+	agent := newGoAppTestAgent(t, device)
 	for _, toolsByteCount := range []int64{-1, 60_000_000} {
 		builder.toolsByteCount = toolsByteCount
 		if err := device.apps.Build(t.Context(), world.key, false, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) || device.apps.isBuilding(world.key) {
@@ -695,10 +706,10 @@ func TestGoAppSaysWhereItIsSlow(t *testing.T) {
 func TestGoAppAgentLeavesThePersonsRunAlone(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
-	device.build(goAppTestSource, func(program *goAppTestProgram) int { <-program.ctx.Done(); return 0 })
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int { <-program.ctx.Done(); return 0 })
 	device.run()
-	agent := &GoAppAgentRun{Run: newHarnessTestRun(t, device.runs, nil), Name: "researcher"}
-	if err := device.apps.RunForAgent(t.Context(), world.key, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) {
+	agent := newGoAppTestAgent(t, device)
+	if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); !isGoAppRefusal(err, GoAppRefusedNotAllowed) {
 		t.Errorf("running over the person's run: %v", err)
 	}
 	if err := device.apps.StopForAgent(t.Context(), world.key, agent); !isGoAppRefusal(err, GoAppRefusedGone) {
@@ -713,7 +724,7 @@ func TestGoAppAgentLeavesThePersonsRunAlone(t *testing.T) {
 	if err := device.apps.Stop(t.Context(), world.key, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := device.apps.RunForAgent(t.Context(), world.key, agent); err != nil {
+	if err := device.apps.RunForAgent(t.Context(), world.key, sha256, agent); err != nil {
 		t.Fatal(err)
 	}
 	if err := device.apps.StopForAgent(t.Context(), world.key, agent); err != nil {
@@ -1058,6 +1069,39 @@ func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
 	world.await("the write", func() bool { return len(wrote) == 1 && slices.Contains(device.network.recorded(t), "evs.write done") })
 	if view := device.view(); view.State != GoAppStateRunning {
 		t.Errorf("a Go app that the person allowed something is %s", view.State)
+	}
+}
+
+// The storage may have the word of how a run is wait a while, as one that hasn't read the network's log to its end does.
+// Time goes on for everything else meanwhile, and the word is written after the wait.
+func TestGoAppStatusWaitsWhileTimeGoesOn(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		<-program.ctx.Done()
+		return 0
+	})
+	path := goAppStatusPath(device.id, world.key)
+	waited := atomic.Bool{}
+	world.store.setReplacing(func(replaced string) {
+		if replaced != path {
+			return
+		}
+		select {
+		case <-world.clock.After(time.Second):
+			waited.Store(true)
+		case <-t.Context().Done():
+		case <-time.After(testScaled(20 * time.Second)):
+			t.Error("time stood still while the word of a run waited")
+		}
+	})
+	device.run()
+	world.await("the word of how it runs", func() bool {
+		_, version, err := world.store.load(t.Context(), path)
+		return err == nil && version != ""
+	})
+	if !waited.Load() {
+		t.Error("it was written without the wait")
 	}
 }
 

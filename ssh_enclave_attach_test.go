@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"net"
 	"strings"
@@ -51,10 +52,16 @@ func testSshIncarnationIn(t *testing.T, cloud string) (*testSshDevices, *testEnc
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
+	cpu := ComputePolicyCpuTdx
+	if cloud == EnclaveProviderAws {
+		// AWS attests its SEV-SNP machines alone
+		cpu = ComputePolicyCpuSnp
+	}
+	world := newTestEnclaveVerifyWorldOf(t, cpu, bootstrap)
 	world.keys.SshHostPublicKey = public
 	world.provider.Schemes = append(world.provider.Schemes, ComputePolicySchemeEnclaveSession)
-	verified, err := world.verifier.Verify(t.Context(), world.args(world.evidence(world.nonce, bootstrap, world.keys, nil)))
+	args := testSshIncarnationEvidence(t, world, cloud)
+	verified, err := world.verifier.Verify(t.Context(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,10 +81,42 @@ func testSshIncarnationIn(t *testing.T, cloud string) (*testSshDevices, *testEnc
 		if err != nil {
 			return nil, err
 		}
+		if world.tdx == nil {
+			return nil, ErrEnclaveGuestQuote
+		}
 		world.tdx.body.reportData = report
 		return &protocol.EnclaveEvidenceAnswer{Evidence: world.tdx.quote(4)}, nil
 	}
 	return caller, world, host
+}
+
+// What the device verifies the world's incarnation under. A machine in the
+// person's own cloud passes only beside the signed release of its image
+// (DESIGN-COMPUTE §4.3.1, D-ENC-20): Google's endorsement of the firmware
+// goes with its release, and AWS's report is signed by AWS's own key.
+func testSshIncarnationEvidence(t *testing.T, world *testEnclaveVerifyWorld, cloud string) *EnclaveVerifyArgs {
+	t.Helper()
+	switch cloud {
+	case EnclaveProviderGcp:
+		world.provider.Id = cloud
+		release := newTestCloudEnclaveRelease(t, world)
+		args := world.args(world.evidence(world.nonce, world.bootstrap, world.keys, nil))
+		args.cloud = release.beside(t, args, testCloudEnclaveMachineType)
+		return args
+	case EnclaveProviderAws:
+		world.provider.Id, world.provider.Label = cloud, ComputeLabelAp
+		world.snp.signWithVlek()
+		args := world.args(world.evidence(world.nonce, world.bootstrap, world.keys, nil))
+		args.Answer.CertificateTable = world.snp.table()
+		version := world.parsed.GetImageVersion()
+		release := newTestCloudReleaseOf(t, version, testCloudReleaseManifestOf(version, hex.EncodeToString(world.snp.report.Measurement)))
+		args.cloud = testCloudReleaseBeside(t, args, "m6a.large", &CloudEnclaveProviderArgs{
+			Release: testCloudReleaseFiles{files: release.files}, ReleaseKeys: release.keys,
+			Collateral: testCloudEgressCollateral{AttestCollateralClient: world.snp.client},
+		})
+		return args
+	}
+	return world.args(world.evidence(world.nonce, world.bootstrap, world.keys, nil))
 }
 
 // Verify the full session and refuse missing or misbound evidence
@@ -301,10 +340,10 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 	}
 }
 
-// A device that holds no compute policy, as one that does no remote work of its own, fetches it before it dials an
-// enclave: the handshake that follows is timed and judges the enclave's evidence by that policy.
-func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
-	devices, world, host := testSshIncarnation(t)
+// A device of the sponsor's that holds host's settings under the name build, as openSshEnclaveHarness reads them, and its
+// target. It has no compute policy, and refresh is how it asks for one.
+func newTestSshEnclaveCore(t *testing.T, devices *testSshDevices, world *testEnclaveVerifyWorld, host *sshEnclaveInstance, refresh func(context.Context) error) (*Sidecar, RemoteHarnessTarget) {
+	t.Helper()
 	core, _, _ := testPageHarnessClient(t, devices)
 	device, member := core.Identity().SidecarId, devices.net.member
 	saved := newTestEnclaveStoreWorld()
@@ -338,12 +377,8 @@ func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
 		Name: []byte(strings.TrimPrefix(EnclaveSettingsPath(host.id), enclaveSettingsDirectory)), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE,
 	})
 	policies := newTestAttestStoreWorld(t)
-	fetches := 0
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: policies.open(t, 0), Verifier: policies.verifier, Settings: DefaultAttestSettings(),
-		Refresh: func(context.Context) error {
-			fetches += 1
-			return errors.New("no route to the service")
-		}})
+		Refresh: refresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,13 +394,24 @@ func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := RemoteHarnessTarget{
+	return core, RemoteHarnessTarget{
 		Name: "enclave:build", NetworkId: devices.net.networkId, MemberId: member, CallerId: device,
 		EnclaveId: host.id, Incarnation: host.incarnation, writer: host.device, scope: scope,
 	}
+}
+
+// A device that holds no compute policy, as one that does no remote work of its own, fetches it before it dials an
+// enclave: the handshake that follows is timed and judges the enclave's evidence by that policy.
+func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
+	devices, world, host := testSshIncarnation(t)
+	fetches := 0
+	core, target := newTestSshEnclaveCore(t, devices, world, host, func(context.Context) error {
+		fetches += 1
+		return errors.New("no route to the service")
+	})
 	dialed := errors.New("dialed")
 	atDial := -1
-	_, err = core.openSshEnclaveHarness(t.Context(), target, Id{}, HarnessPersonOrigin(), false, func(context.Context, Id, Id) (net.Conn, error) {
+	_, err := core.openSshEnclaveHarness(t.Context(), target, Id{}, HarnessPersonOrigin(), false, func(context.Context, Id, Id) (net.Conn, error) {
 		atDial = fetches
 		return nil, dialed
 	})

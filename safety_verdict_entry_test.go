@@ -167,7 +167,7 @@ func TestSafetyVerdictEntryUntrustedTarget(t *testing.T) {
 		if len(rules) != 2 || rules[0] != uint32(first) || rules[1] != 19 || protocol.AutoRule(rules[1]).String() != "AUTO_RULE_UNTRUSTED_TARGET" {
 			t.Fatalf("stored rules %v for %s", rules, first)
 		}
-		for _, altered := range [][]uint32{{17}, {17, 19}, {18}, {18, 19}, {19, 19}, {19, uint32(first)}, {20}} {
+		for _, altered := range [][]uint32{{17}, {17, 19}, {18}, {18, 19}, {19, 19}, {19, uint32(first)}, {20}, {19, 20}, {21}} {
 			stored.Body.Rules = altered
 			data, err := proto.MarshalOptions{Deterministic: true}.Marshal(stored.Body)
 			if err != nil {

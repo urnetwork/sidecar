@@ -1,0 +1,24 @@
+ur calendar: your events, and the calendars you linked
+
+Shows the events of the calendars that you linked, with when and where each is
+and which calendar it is from. ur keeps no calendar itself: it reads the ones
+that you have at Google, Microsoft, iCloud and others, which ur calendar link
+sets up. An agent can propose an event, and you decide whether it goes in.
+
+Options:
+  --from=<date>  the first day, such as 2027-01-04, from midnight here, or a time
+      such as 2027-01-04T09:00:00Z; today if left out
+  --to=<date>  the end, in the same forms; a week after the start if left out
+  --calendar=<label>  one linked calendar alone, by its label; all if left out
+
+Examples:
+  ur calendar
+      the next seven days
+  ur calendar --from=2027-01-04 --to=2027-01-18 --calendar=family
+      two weeks of one calendar
+  ur calendar link set family --google
+      links a calendar of your Google account
+
+See also:
+  ur connect
+  ur approvals

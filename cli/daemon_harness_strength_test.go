@@ -182,6 +182,16 @@ func (self testHarnessStrengthSources) BindingMarks(ctx context.Context, binding
 	return nil, nil
 }
 
+// See sidecar.InferMarkSource. No run here has a mark that would ask for its session.
+func (self testHarnessStrengthSources) RunSession(ctx context.Context, runId sidecar.Id) (sidecar.Id, error) {
+	return sidecar.Id{}, nil
+}
+
+// See sidecar.InferMarkSource.
+func (self testHarnessStrengthSources) BindingLimitedSessions(ctx context.Context, binding *sidecar.InferBinding) ([]sidecar.Id, error) {
+	return nil, nil
+}
+
 // One call the direct path took: its canonical name, and the pin and strength of the selection it was admitted under.
 type testHarnessStrengthDispatch struct {
 	name     string

@@ -41,8 +41,17 @@ const gkmBarrierHintedGroupsEnd = "gkm.hinted_groups.end"
 // where it may be (QD-1143). A device that holds nothing of the repo yet takes its first wrap if one stands. Then it
 // answers late asks. See the file header
 // for what waits. A flow of the repo under way is waited for until ctx ends, as a sign-out's look at an inbox's key does
-// (HandOnRepoKey): gkm may keep that flow for as long as it likes.
+// (HandOnRepoKey): gkm may keep that flow for as long as it likes. One that ends at an entry this device has yet to read
+// runs again once it was read (followAheadPin).
 func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
+	began := self.statePosition.Value()
+	err := self.syncRepoAtState(ctx, repoId)
+	self.followAheadPin(repoId, began, err)
+	return err
+}
+
+// SyncRepo at the state this client holds now.
+func (self *GkmGroupClient) syncRepoAtState(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
 	if err := manager.flowLock.LockWithin(ctx); err != nil {
 		return err

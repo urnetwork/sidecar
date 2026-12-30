@@ -1,0 +1,19 @@
+ur admin oauth-clients create: make a client for a program
+
+Shows the client's id and its secret, the secret once: give it to the program
+and keep it nowhere else. It can never do more than you can. You agree in your
+browser.
+
+Options:
+  --scopes=<scopes>  what it may do, with commas between: devices:core, auth_keys,
+      policy:read, logs:read or all
+
+Examples:
+  ur admin oauth-clients create --scopes=auth_keys
+      for CI that brings in its own machines
+  ur admin oauth-clients create --scopes=logs:read,policy:read
+      for a tool that watches the Team
+
+See also:
+  ur admin oauth-clients
+  ur admin events

@@ -5,6 +5,8 @@ package mcp
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,5 +84,26 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	env.tools.stateLock.Unlock()
 	if response := call(); response.Error == nil || response.Error.Message != errMcpNotAllowed.Message {
 		t.Fatalf("a revoked read answers %+v, %s", response.Error, response.Result)
+	}
+}
+
+// The tool's answer has every part that a find of names has, so that one which is added there isn't lost here.
+func TestEvsFindAnswersEveryPart(t *testing.T) {
+	names := func(answer any) []string {
+		held := []string{}
+		for field := range reflect.TypeOf(answer).Fields() {
+			if field.IsExported() {
+				name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+				held = append(held, name)
+			}
+		}
+		return held
+	}
+	if found, told := names(sidecar.FileFindResult{}), names(mcpFindOut{}); !slices.Equal(found, told) {
+		t.Errorf("a find has %v, and the tool answers %v", found, told)
+	}
+	found := &sidecar.FileFindResult{Coverage: []string{"plum: searched"}, Away: &sidecar.FileReposAway{Count: 2, Line: "2 repos not searched"}}
+	if told := mcpFindOutOf(nil, found, func(text string) string { return text }); told.Away != found.Away || !slices.Equal(told.Coverage, found.Coverage) {
+		t.Errorf("the tool answers %+v", told)
 	}
 }

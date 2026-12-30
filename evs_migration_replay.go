@@ -25,22 +25,45 @@ func newEvsMigrationMirror(client *EvsClient, repoId Id, migrationId Id, setting
 	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
 }
 
-// The mirror's own files in store, the evs client's.
+// The mirror's own files in store, the evs client's. One that Forget left a part of is taken away whole first.
 func evsMigrationMirrorStore(store SidecarStore, repoId Id, migrationId Id) (*EvsMirrorStore, error) {
 	directory, err := store.Directory("migration-replay/"+evsUrlId(migrationId)+"/"+evsUrlId(repoId), "")
 	if err != nil {
 		return nil, err
 	}
-	return &EvsMirrorStore{repoId: repoId, store: directory, migrationReplay: true}, nil
+	mirror := &EvsMirrorStore{repoId: repoId, store: directory, migrationReplay: true}
+	var mark [1]byte
+	isLeaving, err := evsMigrationReadRow(directory, evsMirrorLeavingName, mark[:])
+	if err != nil {
+		return nil, err
+	}
+	if isLeaving {
+		if err := mirror.Forget(); err != nil {
+			return nil, err
+		}
+	}
+	return mirror, nil
 }
 
 // Authenticates the source to each listed head before making any of that ref's objects eligible
 // for replay. The list orders the erasure ref first. A durable mirror ref advances only after its objects are held.
 func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult, error) {
+	return self.syncMigrationRound(ctx, false)
+}
+
+// syncMigration for a replay that comes while the source still takes pushes. Its list isn't of one moment then: a push
+// can be missing whose ref was read before it, while what was pushed after it is there. So the heads are read once
+// more before the list, and the replay goes no further than those: all that was pushed before them is in the list.
+func (self *EvsMirror) syncOpenMigration(ctx context.Context) (*EvsMirrorSyncResult, error) {
+	return self.syncMigrationRound(ctx, true)
+}
+
+// One round's sync, isOpen for a source that still takes pushes.
+func (self *EvsMirror) syncMigrationRound(ctx context.Context, isOpen bool) (*EvsMirrorSyncResult, error) {
 	self.runLock.Lock()
 	defer self.runLock.Unlock()
 	for staleCount := 0; ; staleCount++ {
-		result, err := self.syncMigrationAttempt(ctx)
+		result, err := self.syncMigrationAttempt(ctx, isOpen)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
@@ -48,7 +71,12 @@ func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult,
 }
 
 // Runs one pass over the listed heads and copies only their checked histories.
-func (self *EvsMirror) syncMigrationAttempt(ctx context.Context) (*EvsMirrorSyncResult, error) {
+func (self *EvsMirror) syncMigrationAttempt(ctx context.Context, isOpen bool) (*EvsMirrorSyncResult, error) {
+	if isOpen {
+		if err := self.captureMigrationRefsAs(ctx, evsMigrationSettledRefs); err != nil {
+			return nil, err
+		}
+	}
 	if err := self.captureMigrationRefs(ctx); err != nil {
 		return nil, err
 	}

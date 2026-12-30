@@ -1,0 +1,16 @@
+ur jj bookmark untrack: no longer follow bookmarks of origin
+
+The bookmark here stays as it is, and so does origin's.
+
+Options:
+  <name>  the bookmark, with @origin after it or without
+
+Examples:
+  ur jj bookmark untrack draft
+      draft here goes its own way
+  ur jj bookmark untrack draft@origin
+      the same
+
+See also:
+  ur jj bookmark track
+  ur jj bookmark forget

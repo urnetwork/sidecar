@@ -43,6 +43,54 @@ type HarnessAgentState struct {
 	SessionElsewhere bool `json:"session_elsewhere,omitempty"`
 }
 
+// A session of this device that was open as its last process ended and that goes on here by itself, once its claim can be asked for and its
+// entries read.
+type HarnessWaitingRun struct {
+	Agent string `json:"agent"`
+	Name  string `json:"name"`
+	Run   string `json:"run"`
+	// for a helper, as HarnessAgentState's Session
+	Session string `json:"session,omitempty"`
+}
+
+// The sessions that wait to go on here, oldest first.
+func (self *Harness) WaitingRuns() []*HarnessWaitingRun {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	waiting := make([]*HarnessWaitingRun, 0, len(self.waitingRuns))
+	for _, run := range self.waitingRuns {
+		copied := *run
+		waiting = append(waiting, &copied)
+	}
+	slices.SortFunc(waiting, func(a, b *HarnessWaitingRun) int { return cmp.Compare(a.Run, b.Run) })
+	return waiting
+}
+
+// Notes runs, which this process is about to reopen.
+func (self *Harness) runsWait(runs []*harnessOpenRun) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.waitingRuns == nil {
+		self.waitingRuns = map[Id]*HarnessWaitingRun{}
+	}
+	for _, run := range runs {
+		waiting := &HarnessWaitingRun{Agent: run.AgentId.String(), Name: run.Name, Run: run.RunId.String()}
+		if run.Root != nil {
+			waiting.Session = run.Root.String()
+		} else if run.Parent != nil {
+			waiting.Session = run.Parent.String()
+		}
+		self.waitingRuns[run.RunId] = waiting
+	}
+}
+
+// The run is open, or won't go on here.
+func (self *Harness) runWaitsNoMore(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.waitingRuns, runId)
+}
+
 // Every open agent's state, oldest first.
 func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 	agents := self.Agents()
@@ -233,6 +281,8 @@ type HarnessAgentsParams struct {
 // harness.agents' reply.
 type HarnessAgentsReply struct {
 	Agents []*HarnessAgentState `json:"agents"`
+	// the sessions that wait to go on here
+	Waiting []*HarnessWaitingRun `json:"waiting,omitempty"`
 }
 
 // harness.compact's params: Instructions start one, and Compaction names one that a reply said still runs.

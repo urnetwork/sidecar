@@ -131,7 +131,7 @@ type SidecarApiError struct {
 	// remove-client's refusal storage_taken: the device that went on with the network's storage before. Nil for any other.
 	SuccessorId *Id
 	// When the answer was read, on the api's clock: a refusal's words say its times from then.
-	toldAt time.Time
+	ToldAt time.Time
 }
 
 // The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
@@ -143,6 +143,13 @@ func (self *SidecarApiError) localStoreMoved() bool {
 // api's answer that a local store holds the network's log and api does not (§7.9; D-TEAM-36).
 func (self *SidecarApiError) localStore() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store"
+}
+
+// Whether err is a store's answer that the network's log takes no entry there: it went to another store, or, by api, is with
+// a local one or still on its way here. It refuses no statement, which waits with its signer (§7.9's downgrade row).
+func sidecarLogIsElsewhere(err error) bool {
+	refused := &SidecarApiError{}
+	return errors.As(err, &refused) && (refused.localStoreMoved() || refused.localStore())
 }
 
 // The route, status and code: nothing the server wrote but its code. A limit's refusal is the
@@ -528,6 +535,16 @@ func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([
 	return self.sendOnce(ctx, request)
 }
 
+// A request to the api that ended before any answer began, with the text of its cause (storeDidNotAnswer).
+type sidecarApiUnanswered struct {
+	error
+}
+
+// See sidecarApiUnanswered.
+func (self sidecarApiUnanswered) Unwrap() error {
+	return self.error
+}
+
 // Sends request, once: send's one request, or its second.
 func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest) ([]byte, error) {
 	var byJwt string
@@ -610,7 +627,7 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return nil, fmt.Errorf("sidecar api %s: %w", request.route, err)
+		return nil, fmt.Errorf("sidecar api %s: %w", request.route, sidecarApiUnanswered{error: err})
 	}
 	defer response.Body.Close()
 	if self.isApiOrigin(request.url) {
@@ -748,7 +765,7 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: response.StatusCode,
-		toldAt: now(),
+		ToldAt: now(),
 	}
 	errorBody := &sidecarApiErrorBody{}
 	if json.Unmarshal(body, errorBody) == nil {

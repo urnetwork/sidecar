@@ -1,0 +1,20 @@
+ur memory note: how an agent proposes to remember a preference of yours
+
+An agent of ur's own Harness runs this during a task. The text has to be your
+own words from this run, word for word, and it is kept only once the task's
+check passes or you approve it.
+
+Options:
+  <text>  your words, in quotes
+  --why=<reason>  why it matters
+  --how=<application>  how to apply it next time
+  --source=<id_or_latest>  the id of your message with these words, or latest
+
+Examples:
+  ur memory note "use tabs" --why "you said so" --how "all Go" --source latest
+      proposes to remember what you said
+  ur memory note "in EUR" --why "your books" --how "all sums" --source=latest
+      the same for amounts
+
+See also:
+  ur memory ls

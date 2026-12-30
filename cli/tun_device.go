@@ -293,9 +293,9 @@ type urTunInterface interface {
 	urTunDevice
 	// Sets the device's addresses to exactly these, IPv4 /32s: adds what is missing, removes what it added before.
 	SetAddresses(addresses []netip.Addr) error
-	// Sets the routes through the device to exactly these, as SetAddresses does, and answers how many another route
+	// Sets the routes through the device to exactly these, as SetAddresses does, and answers those that another route
 	// holds at the same prefix and metric, which are left to it.
-	SetRoutes(routes []netip.Prefix) (int, error)
+	SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error)
 	// Points the zones' names at resolver for this device's link: "" when the host's resolver took it, else the step a
 	// person takes. No zones reverts what it set.
 	SetResolver(resolver netip.Addr, zones []string) (string, error)
@@ -395,6 +395,8 @@ type urTunArgs struct {
 	Links     urTunLinks
 	Settings  *urTunSettings
 	Log       sidecar.Logger
+	// Nil is real time.
+	Clock sidecar.Clock
 	// The network's blocks this device routes to another network, one it joined first that holds the same block
 	// (bridge_shared_block.go), read at each sync: the tun carries nothing inside them. Nil for none.
 	Withheld func() []urSharedBlock
@@ -414,6 +416,8 @@ type urTunArgs struct {
 type urTunStatus struct {
 	Device    string     `json:"device"`
 	NetworkId sidecar.Id `json:"network_id"`
+	// When it came up, in ms.
+	UpSinceMs int64 `json:"up_since_ms"`
 	// The bridge's state in force, as device.PostureState names it.
 	State         string `json:"state"`
 	Block         string `json:"block,omitempty"`
@@ -422,6 +426,7 @@ type urTunStatus struct {
 	Addresses []string `json:"addresses,omitempty"`
 	// The routes through the device, and those another route held.
 	Routes             []string `json:"routes,omitempty"`
+	ConflictRoutes     []string `json:"conflict_routes,omitempty"`
 	RouteConflictCount int      `json:"route_conflict_count,omitempty"`
 	// Where the zones' names resolve, and the step a person takes where the host's resolver did not take it.
 	Resolver     string   `json:"resolver,omitempty"`
@@ -463,6 +468,15 @@ type urTunStatus struct {
 	RefusedCount      uint64 `json:"refused_count"`
 	WrittenCount      uint64 `json:"written_count"`
 	WriteErrorCount   uint64 `json:"write_error_count,omitempty"`
+	// Those of the ones taken that the bridge refused, answered or not, as nothing answers where they went, IPv6's among
+	// them. And the names that the resolver was asked for: answered, passed to the host's own, and dropped.
+	RejectedCount         uint64 `json:"rejected_count,omitempty"`
+	ResolverAnsweredCount uint64 `json:"resolver_answered_count,omitempty"`
+	ResolverPassedCount   uint64 `json:"resolver_passed_count,omitempty"`
+	ResolverDroppedCount  uint64 `json:"resolver_dropped_count,omitempty"`
+	// The bytes of the packets read and of those written back.
+	ReadByteCount    uint64 `json:"read_byte_count"`
+	WrittenByteCount uint64 `json:"written_byte_count"`
 	// Why the last sync failed, when it did; it is tried again.
 	SyncError string `json:"sync_error,omitempty"`
 	// §17.5's translator while it runs (tun_translator.go): the instances' /96 and the tun's own IPv6 address on the
@@ -538,22 +552,26 @@ type urTun struct {
 	writtenCount    atomic.Uint64
 	writeErrorCount atomic.Uint64
 	withheldCount   atomic.Uint64
-	// the IPv6 the bridge had rejected under exits when the tun came up, which the status counts from
-	ipv6RejectedBase uint64
+	// the bytes of readCount's packets and of writtenCount's
+	readByteCount    atomic.Uint64
+	writtenByteCount atomic.Uint64
+	// when the tun came up, and the bridge's status then, which the status counts from
+	upSince     time.Time
+	bridgeFirst device.BridgeStatus
 
 	stateLock sync.Mutex
 	// what the last sync applied
-	withheld           []urSharedBlock
-	addresses          []netip.Addr
-	routes             []netip.Prefix
-	routeConflictCount int
-	resolver           netip.Addr
-	zones              []string
-	resolverStep       string
-	defaultRoute       bool
-	exitsHeld          bool
-	exitsHeldReason    string
-	syncErr            error
+	withheld        []urSharedBlock
+	addresses       []netip.Addr
+	routes          []netip.Prefix
+	routeConflicts  []netip.Prefix
+	resolver        netip.Addr
+	zones           []string
+	resolverStep    string
+	defaultRoute    bool
+	exitsHeld       bool
+	exitsHeldReason string
+	syncErr         error
 	// the network's choices, and the plan the last sync applied
 	choices urTunChoices
 	plan    urTunDefaultPlan
@@ -600,6 +618,10 @@ func startUrTun(ctx context.Context, args *urTunArgs) (*urTun, error) {
 	if named, ok := iface.(urTunNamedInterface); ok {
 		name = named.Name()
 	}
+	clock := args.Clock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &urTun{
 		name:       name,
@@ -622,9 +644,10 @@ func startUrTun(ctx context.Context, args *urTunArgs) (*urTun, error) {
 		localWake:  make(chan struct{}, 1),
 		writeBufs:  make([][]byte, 1),
 		// before the read loop hands the bridge a packet
-		ipv6RejectedBase: args.Bridge.Status().Ipv6RejectedCount,
-		destination:      args.Destination,
-		choices:          urTunDefaultChoices(settings),
+		bridgeFirst: args.Bridge.Status(),
+		upSince:     clock.Now(),
+		destination: args.Destination,
+		choices:     urTunDefaultChoices(settings),
 	}
 	if args.Choices != nil {
 		self.choices = *args.Choices
@@ -742,10 +765,13 @@ func (self *urTun) runRead() {
 		n, err := self.iface.Read(bufs, sizes, headroom)
 		if 0 < n {
 			packets = packets[:0]
+			byteCount := 0
 			for i := range n {
 				packets = append(packets, connect.MessagePoolCopy(bufs[i][headroom:headroom+sizes[i]]))
+				byteCount += sizes[i]
 			}
 			self.readCount.Add(uint64(n))
+			self.readByteCount.Add(uint64(byteCount))
 			if withheld := self.withheldPrefixes.Load(); withheld != nil {
 				packets = self.dropWithheld(packets, *withheld)
 			}
@@ -965,6 +991,7 @@ func (self *urTun) writeDevice(packet []byte) error {
 		return err
 	}
 	self.writtenCount.Add(1)
+	self.writtenByteCount.Add(uint64(packetByteCount))
 	return nil
 }
 
@@ -1080,7 +1107,7 @@ func (self *urTun) sync() error {
 		}
 	}
 	keep(self.iface.SetAddresses(addresses))
-	conflictCount, err := self.iface.SetRoutes(routes)
+	conflicts, err := self.iface.SetRoutes(routes)
 	keep(err)
 	// the plan for default traffic, from the network's choices and the destination as they are now
 	choices := func() urTunChoices {
@@ -1145,7 +1172,7 @@ func (self *urTun) sync() error {
 		self.withheld = withheld
 		self.addresses = addresses
 		self.routes = routes
-		self.routeConflictCount = conflictCount
+		self.routeConflicts = conflicts
 		if !resolverChanged || err == nil {
 			self.resolver, self.zones, self.resolverStep = resolver, zones, step
 		}
@@ -1156,8 +1183,8 @@ func (self *urTun) sync() error {
 		self.ownResolvers = ownResolvers
 		self.syncErr = syncErr
 	}()
-	if 0 < conflictCount && self.log.V(1).Enabled() {
-		self.log.Infof("[tun]%s %d routes left to another interface's", self.networkId, conflictCount)
+	if 0 < len(conflicts) && self.log.V(1).Enabled() {
+		self.log.Infof("[tun]%s %d routes left to another interface's", self.networkId, len(conflicts))
 	}
 	// a change of the bridge's own resolvers changes what the local addresses leave out
 	self.wantLocal()
@@ -1255,6 +1282,7 @@ func (self *urTun) status() *urTunStatus {
 	status := &urTunStatus{
 		Device:          self.name,
 		NetworkId:       self.networkId,
+		UpSinceMs:       self.upSince.UnixMilli(),
 		State:           bridgeStatus.State.String(),
 		EgressMode:      urTunEgressModeName(bridgeStatus.EgressMode),
 		ReadCount:       self.readCount.Load(),
@@ -1264,10 +1292,17 @@ func (self *urTun) status() *urTunStatus {
 		WrittenCount:    self.writtenCount.Load(),
 		WriteErrorCount: self.writeErrorCount.Load(),
 		WithheldCount:   self.withheldCount.Load(),
+
+		ReadByteCount:    self.readByteCount.Load(),
+		WrittenByteCount: self.writtenByteCount.Load(),
 	}
-	if self.ipv6RejectedBase < bridgeStatus.Ipv6RejectedCount {
-		status.Ipv6RejectedCount = bridgeStatus.Ipv6RejectedCount - self.ipv6RejectedBase
-	}
+	// since the tun came up, and none where the bridge's counts began anew
+	since := func(now uint64, first uint64) uint64 { return now - min(now, first) }
+	status.Ipv6RejectedCount = since(bridgeStatus.Ipv6RejectedCount, self.bridgeFirst.Ipv6RejectedCount)
+	status.RejectedCount = since(bridgeStatus.RejectSentCount+bridgeStatus.RejectUnsentCount, self.bridgeFirst.RejectSentCount+self.bridgeFirst.RejectUnsentCount)
+	status.ResolverAnsweredCount = since(bridgeStatus.ResolverAnsweredCount, self.bridgeFirst.ResolverAnsweredCount)
+	status.ResolverPassedCount = since(bridgeStatus.ResolverPassedCount, self.bridgeFirst.ResolverPassedCount)
+	status.ResolverDroppedCount = since(bridgeStatus.ResolverDroppedCount, self.bridgeFirst.ResolverDroppedCount)
 	if bridgeStatus.Block.IsValid() {
 		status.Block = bridgeStatus.Block.String()
 	}
@@ -1288,7 +1323,10 @@ func (self *urTun) status() *urTunStatus {
 	for _, route := range self.routes {
 		status.Routes = append(status.Routes, route.String())
 	}
-	status.RouteConflictCount = self.routeConflictCount
+	for _, route := range self.routeConflicts {
+		status.ConflictRoutes = append(status.ConflictRoutes, route.String())
+	}
+	status.RouteConflictCount = len(self.routeConflicts)
 	if self.resolver.IsValid() && 0 < len(self.zones) {
 		status.Resolver = self.resolver.String()
 		status.Zones = slices.Clone(self.zones)

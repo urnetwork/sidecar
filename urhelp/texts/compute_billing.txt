@@ -1,0 +1,14 @@
+ur compute billing: your invoices, your card, and how to end a plan
+
+Opens the card company's page in your browser, after you sign in. An invoice
+that wasn't paid is paid there, and a monthly plan is ended there.
+
+Examples:
+  ur compute billing
+      opens the page
+  ur compute billing --network=plum-home
+      the same for one of your networks
+
+See also:
+  ur compute statement
+  ur compute plan

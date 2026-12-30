@@ -211,6 +211,35 @@ func TestMoveIsCompleteOnlyOnceItsMoverHasProvenEveryRow(t *testing.T) {
 	}
 }
 
+// The purge goes on in a stopped repo (§11.13), so a slot or segment that no version names any more goes at a time that the
+// mover can't know. It names such keys beside the run, and the proof is the same whether this store still has them or not.
+func TestAProofPassesOverWhatThePurgeTakesMeanwhile(t *testing.T) {
+	for _, purged := range []bool{false, true} {
+		fixture := newMigrateFixture(t)
+		fixture.commitWithSlot("a", 1, "a")
+		slotId := fixture.commitWithSlot("b", 1, "b")
+		repoId, migrationId := fixture.check.repoId, fixture.migrationId
+		if recorder := fixture.move(migrationId, protocol.EvsRepoState_EVS_REPO_MOVING, 0); recorder.Code != http.StatusOK {
+			t.Fatalf("the cut-over: %d", recorder.Code)
+		}
+		rows, key := fixture.proofRows(), "slot/"+sidecar.EvsKeyId(slotId)
+		without := slices.DeleteFunc(slices.Clone(rows), func(row moveProofRow) bool { return row.key == key })
+		if len(without) != len(rows)-1 {
+			t.Fatalf("the repo has the rows %v", rows)
+		}
+		if purged {
+			if err := fixture.cluster.Delete(fixture.ctx, SlotKey(repoId, slotId)); err != nil {
+				t.Fatal(err)
+			}
+		} else if reply := moveProofReply(t, fixture.prove(moveProofRequest(repoId, migrationId, "", "", without))); !reply.GetDiffers() {
+			t.Fatalf("a slot that the mover says nothing of: %v", reply)
+		}
+		if reply := moveProofReply(t, fixture.prove(moveProofRequest(repoId, migrationId, "", "", without, key))); !reply.GetWhole() || reply.GetDiffers() {
+			t.Fatalf("purged %t: %v", purged, reply)
+		}
+	}
+}
+
 // A move that is taken back leaves no proof behind: what is written afterwards has to be proven too, also under the same
 // move's id.
 func TestMoveTakenBackHasProvenNothing(t *testing.T) {

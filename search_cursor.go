@@ -230,7 +230,8 @@ func (self *searchCursorTable) hitId(session Id, hit *SearchHit) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:searchCursorTagByteCount])
 }
 
-// What the hit's id opens, as a cursor keeps it and a proof of the hit asks for it again.
+// What the hit's id opens, as a cursor keeps it and a proof of the hit asks for it again. Whoever names a hit's ref makes
+// it here: the proof compares the two whole (searchMcpDelivery), so a field only one had would leave every answer unproven.
 func (self *SearchHit) opened() SearchHitRef {
 	return SearchHitRef{
 		RepoId: self.Repo, RefId: self.Ref, RefName: self.refName, Path: self.Path, Version: self.Version, DocKey: self.DocKey, DocKind: self.DocKind,

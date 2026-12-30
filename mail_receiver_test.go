@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -57,6 +58,8 @@ type mailReceiverTestClock struct {
 type mailReceiverTestWait struct {
 	at   time.Time
 	fire chan time.Time
+	// the function that armed it
+	by string
 }
 
 func newMailReceiverTestClock() *mailReceiverTestClock {
@@ -80,7 +83,11 @@ func (self *mailReceiverTestClock) After(timeout time.Duration) <-chan time.Time
 		fire <- self.now
 		return fire
 	}
-	self.waits = append(self.waits, &mailReceiverTestWait{at: self.now.Add(timeout), fire: fire})
+	armedBy := ""
+	if caller, _, _, ok := runtime.Caller(1); ok {
+		armedBy = runtime.FuncForPC(caller).Name()
+	}
+	self.waits = append(self.waits, &mailReceiverTestWait{at: self.now.Add(timeout), fire: fire, by: armedBy})
 	self.waitCount.Update(func(count int) int { return count + 1 })
 	return fire
 }
@@ -156,6 +163,23 @@ func (self *mailReceiverTestClock) awaitWaitAt(at time.Time) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			return slices.ContainsFunc(self.waits, func(wait *mailReceiverTestWait) bool { return wait.at.Equal(at) })
+		}()
+		if found {
+			return
+		}
+		<-notify
+	}
+}
+
+// Blocks until a wait that loop armed stands: the loop, named as its method, then waits, and a move of the clock that
+// reaches the wait wakes it. A wait due at a time another loop could name says nothing of that.
+func (self *mailReceiverTestClock) awaitWaitOf(loop string) {
+	for {
+		_, notify := self.waitCount.Get()
+		found := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return slices.ContainsFunc(self.waits, func(wait *mailReceiverTestWait) bool { return strings.HasSuffix(wait.by, "."+loop) })
 		}()
 		if found {
 			return

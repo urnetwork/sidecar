@@ -409,9 +409,9 @@ func TestTunWindowsSetsWhatTheBridgeHolds(t *testing.T) {
 	}
 	held := netip.MustParsePrefix("192.168.7.0/24")
 	world.ipHelper.table = append(world.ipHelper.table, urTunWindowsRoute{dst: held, luid: 0x10, index: 10})
-	conflictCount, err := iface.SetRoutes([]netip.Prefix{netip.MustParsePrefix("100.70.1.2/32"), held})
-	if err != nil || conflictCount != 1 {
-		t.Fatalf("routes: %d %v", conflictCount, err)
+	conflicts, err := iface.SetRoutes([]netip.Prefix{netip.MustParsePrefix("100.70.1.2/32"), held})
+	if err != nil || !slices.Equal(conflicts, []netip.Prefix{held}) {
+		t.Fatalf("routes: %v %v", conflicts, err)
 	}
 	iface.SetRoutes(nil)
 	if calls := world.ipHelper.take(); !slices.Equal(calls, []string{"add route 100.70.1.2/32", "delete route 100.70.1.2/32"}) {

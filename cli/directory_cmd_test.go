@@ -419,7 +419,8 @@ func TestUrDirectoryApproveAnswerLost(t *testing.T) {
 	}
 }
 
-// revoke prints the marker's entry and the erasure pending with its age; the same command later shows it done.
+// revoke prints where the marker stands, an earlier build's entry or the repo's file, and the erasure pending with its
+// age; the same command later shows it done.
 func TestUrDirectoryRevokePendingThenDone(t *testing.T) {
 	markerId, requestId, eraserId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	stand := &testUrDirectoryStand{revocation: &sidecar.DirectoryRevocation{
@@ -440,11 +441,13 @@ func TestUrDirectoryRevokePendingThenDone(t *testing.T) {
 	stand.revocation.State = sidecar.DirectoryRevocationDone
 	stand.revocation.EraserSidecarId = &eraserId
 	stand.revocation.ErasedMillis = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC).UnixMilli()
+	stand.revocation.MarkerEntryId = nil
 	stand.stateLock.Unlock()
 	if code := cli.main(context.Background(), args); code != urExitOk {
 		t.Fatalf("revoke again exited %d", code)
 	}
-	if text := stdout.String(); !strings.Contains(text, "done at 2026-11-15T12:00:00Z by directory admin "+eraserId.String()) {
+	if text := stdout.String(); !strings.Contains(text, "private marker version 3, on the repo's file") ||
+		!strings.Contains(text, "done at 2026-11-15T12:00:00Z by directory admin "+eraserId.String()) {
 		t.Fatalf("revoke again printed:\n%s", text)
 	}
 }

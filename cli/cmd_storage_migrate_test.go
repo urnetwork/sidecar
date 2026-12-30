@@ -38,6 +38,8 @@ type testUrMigrations struct {
 	home map[string]*sidecar.DaemonStorageLookHomeReply
 	// the network's plan; with none the daemon can't say
 	plan string
+	// the page of the device's join; with none the daemon is from before that page
+	join *sidecar.StorageJoinPage
 	// runs after each act is answered, under the lock
 	afterAct func(call *testUrStorageCall)
 }
@@ -81,6 +83,9 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 	}
 	if self.plan != "" {
 		team = append(team, method(sidecar.DaemonMethodComputeTiers, false, func(*testUrStorageCall) any { return &sidecar.ComputeTiers{NetworkPlan: self.plan} }))
+	}
+	if self.join != nil {
+		team = append(team, method(sidecar.DaemonMethodStorageJoinPage, false, func(*testUrStorageCall) any { return self.join }))
 	}
 	return append(team,
 		method(sidecar.DaemonMethodStorageLookHome, false, func(call *testUrStorageCall) any {

@@ -328,26 +328,24 @@ func TestTakeoutGoesOnAfterAStop(t *testing.T) {
 // What is erased while the copy is made isn't in it, in a folder and in ZIP files, where the whole file is made again.
 func TestTakeoutHasNothingErasedMeanwhile(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Log(fmt.Sprint(archiveByteCount))
-		{
-			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "first", "b": "the erased secret", "c": "third", "d": "fourth"})
-			world := newTestTakeoutWorld(t, files)
-			takeout := world.takeout()
-			files.onWrite = func(key string) {
-				if key == "d" {
-					delete(files.things, "b")
-				}
+		size := fmt.Sprint(archiveByteCount)
+		files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "first", "b": "the erased secret", "c": "third", "d": "fourth"})
+		world := newTestTakeoutWorld(t, files)
+		takeout := world.takeout()
+		files.onWrite = func(key string) {
+			if key == "d" {
+				delete(files.things, "b")
 			}
-			place := testTakeoutPlace(t, takeout, t.TempDir())
-			place.ArchiveByteCount = archiveByteCount
-			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, testTakeoutWhole(t, takeout, place).Path))
-			if _, ok := copied["Files/b"]; ok || copied["Files/a"] != "first" || copied["Files/d"] != "fourth" {
-				t.Errorf("the copy has %v", slices.Sorted(maps.Keys(copied)))
-			}
-			for name, content := range copied {
-				if strings.Contains(content, "the erased secret") {
-					t.Errorf("%s has what was erased", name)
-				}
+		}
+		place := testTakeoutPlace(t, takeout, t.TempDir())
+		place.ArchiveByteCount = archiveByteCount
+		copied := testTakeoutUnzipped(t, testTakeoutFiles(t, testTakeoutWhole(t, takeout, place).Path))
+		if _, ok := copied["Files/b"]; ok || copied["Files/a"] != "first" || copied["Files/d"] != "fourth" {
+			t.Errorf("%s: the copy has %v", size, slices.Sorted(maps.Keys(copied)))
+		}
+		for name, content := range copied {
+			if strings.Contains(content, "the erased secret") {
+				t.Errorf("%s: %s has what was erased", size, name)
 			}
 		}
 	}
@@ -467,41 +465,39 @@ func TestTakeoutSaysWhatItCouldNotRead(t *testing.T) {
 // it isn't there.
 func TestTakeoutKeepsWhatItCannotTell(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 8} {
-		t.Log(fmt.Sprint(archiveByteCount))
-		{
-			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b"})
-			mail := newTestTakeoutSection(TakeoutPartMail, map[string]string{"1.eml": "the first", "2.eml": "the second", "3.eml": "the third"})
-			world := newTestTakeoutWorld(t, files, mail)
-			takeout := world.takeout()
-			place := testTakeoutPlace(t, takeout, t.TempDir())
-			place.ArchiveByteCount = archiveByteCount
-			mail.onWrite = func(key string) {
-				if key == "3.eml" {
-					takeout.Cancel()
-				}
+		size := fmt.Sprint(archiveByteCount)
+		files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b"})
+		mail := newTestTakeoutSection(TakeoutPartMail, map[string]string{"1.eml": "the first", "2.eml": "the second", "3.eml": "the third"})
+		world := newTestTakeoutWorld(t, files, mail)
+		takeout := world.takeout()
+		place := testTakeoutPlace(t, takeout, t.TempDir())
+		place.ArchiveByteCount = archiveByteCount
+		mail.onWrite = func(key string) {
+			if key == "3.eml" {
+				takeout.Cancel()
 			}
-			if err := takeout.Begin(context.Background(), &TakeoutArgs{Place: place, Consent: TakeoutConsentUnlock}); err != nil {
-				t.Fatal(err)
-			}
-			if err := takeout.Wait(context.Background()); !errors.Is(err, context.Canceled) {
-				t.Fatalf("it ended with %v", err)
-			}
-			delete(files.things, "b")
-			mail.fails = func() error { return errors.New("a mailbox that doesn't open") }
-			if err := takeout.GoOn(context.Background(), &TakeoutArgs{Place: place, Consent: TakeoutConsentUnlock}); err != nil {
-				t.Fatal(err)
-			}
-			if err := takeout.Wait(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			finished := testTakeoutStanding(t, takeout).Finished
-			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
-			if _, ok := copied["Files/b"]; ok || copied["Files/a"] != "a" || copied["Mail/1.eml"] != "the first" || copied["Mail/2.eml"] != "the second" {
-				t.Errorf("the copy has %v", slices.Sorted(maps.Keys(copied)))
-			}
-			if len(finished.Missing) != 1 || finished.Missing[0].PartKind != TakeoutPartMail || finished.Missing[0].Name != "" || finished.Missing[0].Count != 1 {
-				t.Errorf("missing are %+v", finished.Missing)
-			}
+		}
+		if err := takeout.Begin(context.Background(), &TakeoutArgs{Place: place, Consent: TakeoutConsentUnlock}); err != nil {
+			t.Fatal(size+":", err)
+		}
+		if err := takeout.Wait(context.Background()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: it ended with %v", size, err)
+		}
+		delete(files.things, "b")
+		mail.fails = func() error { return errors.New("a mailbox that doesn't open") }
+		if err := takeout.GoOn(context.Background(), &TakeoutArgs{Place: place, Consent: TakeoutConsentUnlock}); err != nil {
+			t.Fatal(size+":", err)
+		}
+		if err := takeout.Wait(context.Background()); err != nil {
+			t.Fatal(size+":", err)
+		}
+		finished := testTakeoutStanding(t, takeout).Finished
+		copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
+		if _, ok := copied["Files/b"]; ok || copied["Files/a"] != "a" || copied["Mail/1.eml"] != "the first" || copied["Mail/2.eml"] != "the second" {
+			t.Errorf("%s: the copy has %v", size, slices.Sorted(maps.Keys(copied)))
+		}
+		if len(finished.Missing) != 1 || finished.Missing[0].PartKind != TakeoutPartMail || finished.Missing[0].Name != "" || finished.Missing[0].Count != 1 {
+			t.Errorf("%s: missing are %+v", size, finished.Missing)
 		}
 	}
 }
@@ -554,8 +550,8 @@ func TestTakeoutIsNotDoneWithoutAPartThatCloses(t *testing.T) {
 // erased in the last pass isn't in it.
 func TestTakeoutSettles(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Log(fmt.Sprint(archiveByteCount))
-		{
+		size := fmt.Sprint(archiveByteCount)
+		func() {
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a secret": "the erased secret", "busy": "busy", "still": "still"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
@@ -572,12 +568,12 @@ func TestTakeoutSettles(t *testing.T) {
 			place.ArchiveByteCount = archiveByteCount
 			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, testTakeoutWhole(t, takeout, place).Path))
 			if _, ok := copied["Files/a secret"]; ok || copied["Files/busy"] != "busy" || copied["Files/still"] != "still" {
-				t.Errorf("the copy has %v", slices.Sorted(maps.Keys(copied)))
+				t.Errorf("%s: the copy has %v", size, slices.Sorted(maps.Keys(copied)))
 			}
 			if count := files.written["busy"]; takeoutMostRoundCount < count {
-				t.Errorf("what changes all the time was copied %d times", count)
+				t.Errorf("%s: what changes all the time was copied %d times", size, count)
 			}
-		}
+		}()
 	}
 }
 
@@ -585,51 +581,49 @@ func TestTakeoutSettles(t *testing.T) {
 // last round still copies something else is not in it. Nor is what goes just before the last pass.
 func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
-		t.Log(fmt.Sprint(archiveByteCount))
-		{
-			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"busy": "busy", "letter": "letter", "zz": "zz"})
-			files.things["list"] = &testTakeoutThing{content: "kept\na secret\n", table: true}
-			files.things["roll"] = &testTakeoutThing{content: "kept\nanother secret\n", table: true}
-			world := newTestTakeoutWorld(t, files)
-			takeout := world.takeout()
-			files.onWrite = func(key string) {
-				switch key {
-				case "busy":
-					files.things["busy"].version += 1
-					files.things["list"].version += 1
-				case "zz":
-					// the round wrote the list already
-					files.things["zz"].version += 1
-					if files.written["zz"] == takeoutRoundCount-1 {
-						files.things["list"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
-						files.things["new"] = &testTakeoutThing{content: "new"}
-					}
+		size := fmt.Sprint(archiveByteCount)
+		files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"busy": "busy", "letter": "letter", "zz": "zz"})
+		files.things["list"] = &testTakeoutThing{content: "kept\na secret\n", table: true}
+		files.things["roll"] = &testTakeoutThing{content: "kept\nanother secret\n", table: true}
+		world := newTestTakeoutWorld(t, files)
+		takeout := world.takeout()
+		files.onWrite = func(key string) {
+			switch key {
+			case "busy":
+				files.things["busy"].version += 1
+				files.things["list"].version += 1
+			case "zz":
+				// the round wrote the list already
+				files.things["zz"].version += 1
+				if files.written["zz"] == takeoutRoundCount-1 {
+					files.things["list"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
+					files.things["new"] = &testTakeoutThing{content: "new"}
 				}
 			}
-			walkCount := 0
-			files.fails = func() error {
-				if files.written["zz"] == takeoutRoundCount {
-					// the sweep that settles, and then the last pass
-					if walkCount += 1; walkCount == 2 {
-						files.things["roll"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
-						delete(files.things, "letter")
-					}
+		}
+		walkCount := 0
+		files.fails = func() error {
+			if files.written["zz"] == takeoutRoundCount {
+				// the sweep that settles, and then the last pass
+				if walkCount += 1; walkCount == 2 {
+					files.things["roll"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
+					delete(files.things, "letter")
 				}
-				return nil
 			}
-			place := testTakeoutPlace(t, takeout, t.TempDir())
-			place.ArchiveByteCount = archiveByteCount
-			finished := testTakeoutWhole(t, takeout, place)
-			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
-			if copied["Files/list"] != "kept\n" || copied["Files/roll"] != "kept\n" || copied["Files/busy"] != "busy" || copied["Files/zz"] != "zz" {
-				t.Errorf("the list is %q, the roll %q, and the copy has %v", copied["Files/list"], copied["Files/roll"], slices.Sorted(maps.Keys(copied)))
-			}
-			if _, ok := copied["Files/letter"]; ok || walkCount < 2 {
-				t.Errorf("the letter is in the copy: %t, after %d more walks", ok, walkCount)
-			}
-			if files.written["zz"] != takeoutRoundCount {
-				t.Errorf("zz was copied %d times", files.written["zz"])
-			}
+			return nil
+		}
+		place := testTakeoutPlace(t, takeout, t.TempDir())
+		place.ArchiveByteCount = archiveByteCount
+		finished := testTakeoutWhole(t, takeout, place)
+		copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
+		if copied["Files/list"] != "kept\n" || copied["Files/roll"] != "kept\n" || copied["Files/busy"] != "busy" || copied["Files/zz"] != "zz" {
+			t.Errorf("%s: the list is %q, the roll %q, and the copy has %v", size, copied["Files/list"], copied["Files/roll"], slices.Sorted(maps.Keys(copied)))
+		}
+		if _, ok := copied["Files/letter"]; ok || walkCount < 2 {
+			t.Errorf("%s: the letter is in the copy: %t, after %d more walks", size, ok, walkCount)
+		}
+		if files.written["zz"] != takeoutRoundCount {
+			t.Errorf("%s: zz was copied %d times", size, files.written["zz"])
 		}
 	}
 }
@@ -881,15 +875,15 @@ func TestTakeoutNoRoom(t *testing.T) {
 // A disk that is taken out leaves the folder it was mounted at, on the computer's own disk: nothing is written there.
 func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 	for _, mountPointStays := range []bool{false, true} {
-		t.Log(fmt.Sprint(mountPointStays))
-		{
+		stays := fmt.Sprintf("the mount point stays: %t", mountPointStays)
+		func() {
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b", "c": "c"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
 			base := t.TempDir()
 			dir := filepath.Join(base, "disk")
 			if err := os.Mkdir(dir, 0o700); err != nil {
-				t.Fatal(err)
+				t.Fatal(stays+":", err)
 			}
 			files.onWrite = func(key string) {
 				if key != "a" {
@@ -897,28 +891,28 @@ func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 				}
 				files.onWrite = nil
 				if err := os.Rename(dir, filepath.Join(base, "taken out")); err != nil {
-					t.Error(err)
+					t.Error(stays+":", err)
 				}
 				if mountPointStays {
 					if err := os.Mkdir(dir, 0o700); err != nil {
-						t.Error(err)
+						t.Error(stays+":", err)
 					}
 				}
 			}
 			if err := takeout.Begin(context.Background(), &TakeoutArgs{Place: testTakeoutPlace(t, takeout, dir), Consent: TakeoutConsentUnlock}); err != nil {
-				t.Fatal(err)
+				t.Fatal(stays+":", err)
 			}
 			if err := takeout.Wait(context.Background()); TakeoutProblemOf(err) != TakeoutProblemFolderGone {
-				t.Errorf("it ended with %v", err)
+				t.Errorf("%s: it ended with %v", stays, err)
 			}
 			if mountPointStays {
 				if left := testTakeoutFiles(t, dir); len(left) != 0 {
-					t.Errorf("the empty mount point has %v", slices.Sorted(maps.Keys(left)))
+					t.Errorf("%s: the empty mount point has %v", stays, slices.Sorted(maps.Keys(left)))
 				}
 			} else if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the place was made again: %v", err)
+				t.Errorf("%s: the place was made again: %v", stays, err)
 			}
-		}
+		}()
 	}
 }
 

@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // When a member's browsers last ran, as a device's own group client reads it from gkm: a browser that signed a key of
 // late is live, one that signed none for stale_leaf_days is stale, and nothing that gkm can't prove makes one stale.

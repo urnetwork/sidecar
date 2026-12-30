@@ -215,10 +215,16 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 			go urPlanPastedReturn(pasteCtx, tty, typed, page.RedirectUri)
 		}
 	}
-	if err := urCallDaemonFollowing(ctx, cli, sidecar.DaemonMethodPlanConnect, args, true, &struct{}{}, notified); err != nil {
+	err = urCallDaemonFollowing(ctx, cli, sidecar.DaemonMethodPlanConnect, args, true, &struct{}{}, notified)
+	rpcErr := (*sidecar.DaemonRpcError)(nil)
+	notEnded := errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrPlanNotRevoked.Error()
+	if err != nil && !notEnded {
 		return err
 	}
 	cli.printf("Connected %s.\n", args.Id)
+	if notEnded {
+		cli.printf("The company could not be told that the login of the account before it ended. Remove URnetwork in that account's settings.\n")
+	}
 	return nil
 }
 

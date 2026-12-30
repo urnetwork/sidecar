@@ -1,0 +1,14 @@
+ur burner trash: the logins in the trash
+
+Shows each login that you ended, with the day on which it is deleted for good
+and whether its address was burned.
+
+Examples:
+  ur burner trash
+      what is in the trash
+  ur burner trash --json
+      the same, for a program
+
+See also:
+  ur burner put-back
+  ur burner done

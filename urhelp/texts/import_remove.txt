@@ -1,0 +1,14 @@
+ur import remove: remove a skill pack, with its enclave
+
+ur says what goes with it, and asks you first. One of your devices may have to
+approve it too.
+
+Examples:
+  ur import remove garden-skills
+      after your yes
+  ur import remove garden-skills --network=plum-home
+      the one of the network plum-home
+
+See also:
+  ur import list
+  ur import stop

@@ -72,6 +72,8 @@ func newTestEnclaveCosignWorld(t *testing.T) *testEnclaveCosignWorld {
 		Row:      &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), MemberId: net.admin.memberId.Bytes()},
 		MemberId: net.admin.memberId,
 	}
+	// its person agreed to it
+	actAuthority.consents[[2]Id{identity.SidecarId, net.admin.memberId}] = true
 	authority := &testEnclaveCosignAuthority{testActAuthority: actAuthority, net: net.testConfigNet, rows: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
 	world := &testEnclaveCosignWorld{
@@ -132,7 +134,8 @@ func TestEnclaveAdmitProposalCard(t *testing.T) {
 }
 
 // An Admin's device signs the cosign on its person's confirmation, the AuthorityCosign the log takes to admit the
-// incarnation; a call no person confirmed, a device that may not cosign and a closed proposal sign nothing.
+// incarnation; a call no person confirmed, a device that may not cosign, as one that its person never agreed to
+// (DESIGN-COMPUTE §16.6), and a closed proposal sign nothing.
 func TestEnclaveAdmitCosignSignsOnConfirmation(t *testing.T) {
 	world := newTestEnclaveCosignWorld(t)
 	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActMcp, nil); !errors.Is(err, ErrSidecarActMode) {
@@ -146,25 +149,43 @@ func TestEnclaveAdmitCosignSignsOnConfirmation(t *testing.T) {
 	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), signedAlreadyId[:], SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveAdmitCosigner) {
 		t.Errorf("a signer already: %v", err)
 	}
+	consent := [2]Id{identity.SidecarId, world.net.admin.memberId}
+	world.authority.consents[consent] = false
+	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveAdmitCosigner) {
+		t.Errorf("a device that its person never agreed to: %v", err)
+	}
+	world.authority.consents[consent] = true
 	if len(world.delta.postsSoFar()) != 0 {
 		t.Fatal("a refused cosign was posted")
 	}
 
-	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActConfirmed, nil); err != nil {
+	_, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), world.proposalId, SidecarActConfirmed, nil)
+	signedCount := 1
+	if harnessSavesInBrowser {
+		// a browser has the person's key confirm a sheet that says whose machine it is, from the network's policy. This
+		// world holds none, so nobody can be asked and nothing is signed
+		// (TestAnAdminLetsAMembersEnclaveInWhereMembersMayNot has the sheet)
+		signedCount = 0
+		if !errors.Is(err, ErrHarnessConfigRefused) {
+			t.Fatalf("a browser signs what no sheet says: %v", err)
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	posts := world.delta.postsSoFar()
-	if len(posts) != 1 {
+	if len(posts) != signedCount {
 		t.Fatalf("%d posts", len(posts))
 	}
-	signed := &bridge.Signed{}
-	cosign := &protocol.AuthorityCosign{}
-	if err := proto.Unmarshal(posts[0], signed); err != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_COSIGN ||
-		proto.Unmarshal(signed.GetBody(), cosign) != nil || !bytes.Equal(cosign.GetProposalId(), world.proposalId) {
-		t.Fatalf("posted a %s naming %x", bridge.SignedType(signed.GetType()), cosign.GetProposalId())
+	for _, post := range posts {
+		signed := &bridge.Signed{}
+		cosign := &protocol.AuthorityCosign{}
+		if err := proto.Unmarshal(post, signed); err != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_COSIGN ||
+			proto.Unmarshal(signed.GetBody(), cosign) != nil || !bytes.Equal(cosign.GetProposalId(), world.proposalId) {
+			t.Fatalf("posted a %s naming %x", bridge.SignedType(signed.GetType()), cosign.GetProposalId())
+		}
 	}
 	// the same cosign, as the log takes it from the Admin's device in the test's network
-	if verdict := world.net.cosign(world.net.admin, cosign.GetProposalId()); !verdict.Accepted() || !bytes.Equal(verdict.CompletedProposalId, world.proposalId) {
+	if verdict := world.net.cosign(world.net.admin, world.proposalId); !verdict.Accepted() || !bytes.Equal(verdict.CompletedProposalId, world.proposalId) {
 		t.Fatalf("the cosign in the log: %v", verdict.Refusal)
 	}
 	if world.net.log.State().SidecarRow(world.incarnation.sidecarId) == nil {
@@ -184,7 +205,7 @@ func TestEnclaveAdmitCosignSignsOnConfirmation(t *testing.T) {
 	if _, err := world.sidecar.CosignEnclaveAdmitProposal(context.Background(), nextId, SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveAdmitCosigner) {
 		t.Errorf("a tagged device: %v", err)
 	}
-	if len(world.delta.postsSoFar()) != 1 {
+	if len(world.delta.postsSoFar()) != signedCount {
 		t.Error("a refused cosign was posted")
 	}
 }

@@ -172,7 +172,7 @@ func TestUrMcpEvsReposNameUrlAndRefMode(t *testing.T) {
 			t.Fatalf("read by %s: %s %s", path, file, failure)
 		}
 	}
-	if file, failure := tool("evs_read", map[string]any{"path": "ur://" + sidecar.NewId().String() + "/id:" + repoId.String() + "/README"}); !strings.Contains(failure, "another network's") {
+	if file, failure := tool("evs_read", map[string]any{"path": "ur://" + sidecar.NewId().String() + "/id:" + repoId.String() + "/README"}); !strings.Contains(failure, "isn't of this session's network") {
 		t.Fatalf("read by another network's address: %s %s", file, failure)
 	}
 	after, raw := listing()

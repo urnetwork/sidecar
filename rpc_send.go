@@ -77,7 +77,25 @@ type subprotocolReply struct {
 
 // The StreamReject of code answering a StreamOpen on streamId, a stream frame.
 func streamRejectReply(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64, code protocol.StreamRejectCode) subprotocolReply {
-	body, err := proto.Marshal(&protocol.StreamReject{Code: uint32(code)})
+	return streamRejectReplyOf(destinationId, transferKey, streamId, &protocol.StreamReject{Code: uint32(code)})
+}
+
+// The wait beside INVALID by which a peer's gate says that it refused an open since the session moved to another epoch than the Hello
+// proved, so that a fresh Hello and the open again may go at once. No listener's INVALID carries a wait (streamState.reject).
+const streamMovedRetryAfterMs = 1
+
+// The gate's StreamReject of an open on a session that moved to another epoch since its Hello: INVALID as its other refusals are, with
+// the wait that tells the opener so (streamMovedRetryAfterMs).
+func streamMovedRejectReply(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64) subprotocolReply {
+	return streamRejectReplyOf(destinationId, transferKey, streamId, &protocol.StreamReject{
+		Code:         uint32(protocol.StreamRejectCode_SR_INVALID),
+		RetryAfterMs: streamMovedRetryAfterMs,
+	})
+}
+
+// The reply of reject to a StreamOpen on streamId, a stream frame.
+func streamRejectReplyOf(destinationId connect.Id, transferKey connect.TransferKey, streamId uint64, reject *protocol.StreamReject) subprotocolReply {
+	body, err := proto.Marshal(reject)
 	if err != nil {
 		// two integers always encode
 		panic(err)
@@ -177,15 +195,15 @@ func (self *Subprotocol) sendReplyWithin(reply subprotocolReply, timeout time.Du
 		}
 	}
 	var err error
-	start := self.clock.Now()
+	start, lane := self.clock.Now(), self.replyLane(reply.destinationId, reply.transferKey)
 	for _, envelope := range envelopes {
 		if 0 < timeout {
 			// each chunk waits what is left of the reply's one wait
 			remaining := max(timeout-self.clock.Now().Sub(start), 0)
-			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, remaining, self.replyLane(reply.transferKey), connect.Ctx(self.ctx))
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, remaining, lane, connect.Ctx(self.ctx))
 		} else {
 			// never connect's negative timeout, which waits for good
-			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey))
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, lane)
 		}
 		if err != nil {
 			break
@@ -248,7 +266,7 @@ func (self *Subprotocol) SendEdge(ctx context.Context, clientId Id, messageType 
 		} else {
 			testHookBarrier("rpc.send_edge.after", barrierKey)
 		}
-	})
+	}, nil)
 }
 
 // The one place this layer hands connect an envelope: to destinationId, waiting at most timeout for

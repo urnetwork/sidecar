@@ -403,7 +403,7 @@ func TestAdminMemberActsWithoutASignatureDoNothing(t *testing.T) {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 		code := cli.main(t.Context(), []string{"ur", "admin", "members", verb, sidecar.NewId().String()})
-		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "nothing changed: daemon rpc -32002: the person said no") {
+		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "nothing changed: the person said no") {
 			t.Errorf("%s: exit %d, %d runs, signs %v: %s", verb, code, len(*runs), target.signs, stderr)
 		}
 	}

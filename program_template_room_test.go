@@ -39,8 +39,20 @@ func TestProgramTemplateTools(t *testing.T) {
 	if _, err := tools.stack("deadcode", "2"); !errors.Is(err, ErrProgramTemplateUnavailable) {
 		t.Fatal("an unpinned version", err)
 	}
+	// a command of a tool that a check names as a tool of its own
+	tools, err = readTemplateTools(inventory(row("Go", `,"names":["go fix"]`), row("deadcode", `,"needs":["Go@1"]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack, err = tools.stack("go fix", "1")
+	if err != nil || len(stack) != 1 || stack[0].file() != "go@1.tar" || tools.pins()["go fix@1"] != stack[0].Sha256 {
+		t.Fatal("wrong stack of a tool's command", stack, err)
+	}
 	for name, raw := range map[string][]byte{
 		"a needed tool that is missing": inventory(row("deadcode", `,"needs":["Go@1"]`)),
+		"a command without a name":      inventory(row("Go", `,"names":[""]`)),
+		"a command that is a tool":      inventory(row("Go", `,"names":["deadcode"]`), row("deadcode", "")),
+		"a command twice":               inventory(row("Go", `,"names":["go fix","go fix"]`)),
 		"the same file twice":           inventory(row("Go", ""), row("go", "")),
 		"a report outside the checkout": inventory(row("Go", `,"report":"../out"`)),
 		"a tool in another folder":      inventory(row("a/b", "")),
@@ -50,8 +62,16 @@ func TestProgramTemplateTools(t *testing.T) {
 			t.Error("accepted", name)
 		}
 	}
-	if _, err := readTemplateTools(templateToolFile); err != nil {
+	release, err := readTemplateTools(templateToolFile)
+	if err != nil {
 		t.Fatal("the release's own inventory", err)
+	}
+	// Go's own commands have the pinned Go's bytes, on both ways to a checkout
+	shipped := releaseTemplateTools(templateImagePlatform)
+	for _, name := range []string{"go fix@1.27.5", "go mod tidy@1.27.5", "go fuzz@1.27.5"} {
+		if tool := shipped[name]; release.tools[name] != release.tools["Go@1.27.5"] || tool == nil || tool.image == nil || tool.image.file() != "go@1.27.5.tar" {
+			t.Errorf("%s has not the pin of its Go", name)
+		}
 	}
 }
 

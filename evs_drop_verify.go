@@ -369,7 +369,7 @@ func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId 
 	}
 	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())
 	if err == nil {
-		err = evsDropMaySign(newest, newest.Repo(repoId), signerId, false)
+		err = evsDropMaySign(newest, newest.Repo(repoId), repoId, signerId, false)
 	}
 	if err != nil {
 		// not wrapped: the signer may have been one who might, so this refuses nothing
@@ -378,11 +378,11 @@ func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId 
 	return nil
 }
 
-// Whether the verified DROP's signer may sign it at the statement's own auth pin. It must be a repo admin outside an
-// enclave and, in an owner-bound repo, a consented device of its owner. A drop also needs no standing lock
-// (AclState.MayDrop and RepoLockAllowsDrop). A pin before what the reader retains is not judged (QD-1178), nor is a
-// merged ref's DROP at or below its EvsMoved: the statement, taken on its signature, still may not drop in a config or
-// mailcfg repo, the kind its creation fixed, and nothing else of its signer is judged.
+// Whether the verified DROP's signer may sign it at the statement's own auth pin. It must hold admin on the repo
+// (evsRefAdmin) outside an enclave and, in an owner-bound repo, be a consented device of its owner. A drop also needs no
+// standing lock (AclState.MayDrop and RepoLockAllowsDrop). A pin before what the reader retains is not judged (QD-1178),
+// nor is a merged ref's DROP at or below its EvsMoved: the statement, taken on its signature, still may not drop in a
+// config or mailcfg repo, the kind its creation fixed, and nothing else of its signer is judged.
 func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, cancel bool) error {
 	newest, err := verifier.config()
 	if err != nil {
@@ -403,13 +403,13 @@ func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, 
 	case unjudged:
 		return nil
 	}
-	return evsDropMaySign(state, repo, signerId, cancel)
+	return evsDropMaySign(state, repo, repoId, signerId, cancel)
 }
 
 // Whether signerId may drop repo's history, or cancel a drop of it, in state.
-func evsDropMaySign(state GkmAuthView, repo *protocol.AclRepo, signerId Id, cancel bool) error {
+func evsDropMaySign(state GkmAuthView, repo *protocol.AclRepo, repoId Id, signerId Id, cancel bool) error {
 	switch {
-	case !evsRepoAdmin(state, repo, signerId):
+	case !evsRefAdmin(state, repo, repoId, signerId):
 		return fmt.Errorf("%w: a DROP by a non-admin", ErrEvsStatementRefused)
 	case configRowEnclave(state.SidecarRow(signerId)):
 		return fmt.Errorf("%w: a DROP by an enclave", ErrEvsStatementRefused)

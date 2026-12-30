@@ -100,7 +100,7 @@ func TestUrHarnessMailSummaryStdinMarksNothing(t *testing.T) {
 	fake.queue(1, false, raw)
 	fake.queue(1, true)
 	cli.stdin = strings.NewReader("/read\n")
-	if code := cli.main(context.Background(), []string{"ur", "harness"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "harness", "--plain"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	if strings.Contains(stdout.String(), "/read marks") || len(fake.callsOf(urMethodMailFlags)) != 0 {

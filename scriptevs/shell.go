@@ -74,6 +74,16 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			}
 		}
 	}
+	var interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	if script.Tunnel != nil {
+		interfaces = func(ctx context.Context) ([]*bash.Interface, error) {
+			view, err := script.Tunnel(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return Interfaces(view, nil), nil
+		}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Evs: &Evs{
 			Call: script.Files,
@@ -82,7 +92,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, Interfaces: interfaces, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	end.Status = status

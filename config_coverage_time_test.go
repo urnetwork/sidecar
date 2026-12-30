@@ -589,3 +589,60 @@ func TestStateAtRebuildsTheShrinkTimes(t *testing.T) {
 		testConfigStateAtEqual(t, net, k)
 	}
 }
+
+// A rebuild takes what the shrink step found when the log judged the entry, and the state is the one that comparing the
+// holders again gives: a grant taken back, a device listed for its owner's vault, and one that is revoked.
+func TestStateAtTakesWhatTheShrinkStepFound(t *testing.T) {
+	net := newTestConfigNetEvery(t, 64)
+	repoId, reader := net.repoWithReader("a", 0)
+	steadyId, _ := net.repoWithReader("b", 0)
+	vaultId := testConsentRowsRepo(net, net.owner, "vault", protocol.RepoKind_REPO_KIND_VAULT)
+	second := net.device("second", net.ownerMemberId)
+	net.admitDevice(net.owner, second, 0)
+	if !testConsentRowsListed(net.log.State(), vaultId, second.sidecarId) {
+		t.Fatal("the owner's second device isn't listed for the vault")
+	}
+	taken := net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: repoId.Bytes(), Subject: reader.sidecarId.Bytes()})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: net.header(), SidecarId: second.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED})
+	net.admitMemberDevice("d")
+
+	view, shrunkCount, consentCount := net.log.State().history.view.Load(), 0, 0
+	rebuild := func(k uint64) *ConfigState {
+		t.Helper()
+		state, err := net.log.State().history.rebuild(view, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	for k := view.from + 1; k <= net.n; k += 1 {
+		kept := view.entries[k-view.from]
+		if !kept.verdict.Accepted() || kept.entry.GetKind() == bridge.AuthEntryKindBase {
+			continue
+		}
+		if kept.shrinks == nil {
+			t.Fatalf("the log judged entry %d and kept nothing that the step found", k)
+		}
+		if 0 < len(kept.shrinks.repoIds) {
+			shrunkCount += 1
+		}
+		if kept.shrinks.consents {
+			consentCount += 1
+		}
+		state, shrinks := rebuild(k), kept.shrinks
+		testConfigStatesEqual(t, state, net.statesAt[k])
+		kept.shrinks = nil
+		testConfigStatesEqual(t, state, rebuild(k))
+		kept.shrinks = shrinks
+	}
+	if shrunkCount < 2 || consentCount < 2 {
+		t.Errorf("%d entries shrank a repo and %d changed a list, want two of each", shrunkCount, consentCount)
+	}
+
+	// it isn't worked out again: an entry that says another repo has that one shrunk
+	n := taken.Pin.GetVersion()
+	view.entries[n-view.from].shrinks = &configShrinks{repoIds: map[Id]bool{steadyId: true}}
+	if state := rebuild(n); state.ShrunkAt(steadyId) != n || state.ShrunkAt(repoId) == n {
+		t.Errorf("the rebuild shrank at %d and %d", state.ShrunkAt(repoId), state.ShrunkAt(steadyId))
+	}
+}

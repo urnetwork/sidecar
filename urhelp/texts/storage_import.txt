@@ -1,0 +1,23 @@
+ur storage import: bring files back from an export or a takeout
+
+Compares it with what your storage has and lists what is missing or differs, and
+you choose what comes back. Nothing there is overwritten: of two that differ,
+both stay. An export asks for the 12 recovery words of its time. It goes on by
+itself when you end the command.
+
+Options:
+  <dir>  the export's folder, or a takeout as a folder, .zip or .tar
+  --copy  from the full copy on this device, where it has what the storage
+      doesn't
+  --go-on  go on with the files you picked before
+  --give-up  let go of what you picked, and leave what came back already
+
+Examples:
+  ur storage import ~/backup/plum
+      what is in it, to choose from
+  ur storage import --go-on
+      goes on with it
+
+See also:
+  ur storage restore
+  ur takeout

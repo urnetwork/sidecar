@@ -77,10 +77,11 @@ func (self *TreeFiles) on(ctx context.Context, operation string, name string, fo
 		return err
 	}
 	if resolved := self.resolve(ctx, name, follow); resolved != name {
-		if pathErr := (*fs.PathError)(nil); errors.As(self.direct(operation, resolved, act), &pathErr) {
+		err := self.direct(operation, resolved, act)
+		if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
 			return pathError(operation, name, pathErr.Err)
 		}
-		return nil
+		return err
 	}
 	return err
 }

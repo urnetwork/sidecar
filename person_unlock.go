@@ -14,7 +14,8 @@
 //	an end        a prompt ends with its caller, by PromptTimeout, and where the system takes prompts back it goes from
 //	              the screen. One the system cannot take back is answered to nobody, and no other opens over it
 //	a limit       PromptMaxCount prompts within PromptWindow, and none for DeclinePause once DeclineMaxCount in a row
-//	              were turned down, so no program wears a person out by asking
+//	              were turned down, so no program wears a person out by asking. A computer that can't ask shows no
+//	              prompt, and none counts there
 //
 // A system that would say yes without asking the person, one with nobody at its screen and one whose account has
 // nothing to unlock with are refusals with a reason. There is no weaker way in their place.
@@ -25,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -524,6 +526,8 @@ type personUnlockAsking struct {
 	otherAsked bool
 	// closed once its prompt is off the screen
 	gone chan struct{}
+	// when it opened, as it stands in the desk's promptTimes
+	time time.Time
 }
 
 // The prompts of one process: the file header's limits, over the unlock current answers at each asking. An app that opens
@@ -647,6 +651,7 @@ func (self *PersonUnlockDesk) open(asking *personUnlockAsking) PersonUnlockReaso
 	if self.settings.PromptMaxCount <= len(self.promptTimes) || now.Before(self.pausedUntil) {
 		return PersonUnlockTooMany
 	}
+	asking.time = now
 	self.promptTimes = append(self.promptTimes, now)
 	self.asking = asking
 	return ""
@@ -682,6 +687,10 @@ func (self *PersonUnlockDesk) outcome(ctx context.Context, promptCtx context.Con
 		return nil
 	default:
 		errors.As(err, &refusal)
+	}
+	if at := slices.Index(self.promptTimes, asking.time); personUnlockNone[refusal.Reason] && 0 <= at {
+		// this computer can't ask, so nobody saw a prompt
+		self.promptTimes = slices.Delete(self.promptTimes, at, at+1)
 	}
 	switch refusal.Reason {
 	case PersonUnlockDeclined, PersonUnlockTimedOut:

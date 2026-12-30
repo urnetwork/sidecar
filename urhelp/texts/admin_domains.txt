@@ -1,0 +1,19 @@
+ur admin domains: the domains that are your network's own
+
+With a domain of your own you can have mail, sites and sign-in under its name.
+This lists yours, whether each is verified, and the DNS record that one still
+needs. You agree in your browser.
+
+Options:
+  <domain>  the domain, such as plum.example
+
+Examples:
+  ur admin domains
+      your domains
+  ur admin domains add plum.example
+      begins with one, and says which record to publish
+
+See also:
+  ur admin domain-mail
+  ur mail records
+  ur share

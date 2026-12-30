@@ -486,6 +486,7 @@ type mcpRecordAppendIn struct {
 
 // record_append's data.
 type mcpRecordAppendOut struct {
+	// absent for an entry that waits in the spool, and for a claim or handoff on the run's announcement, which is none
 	EntryId string `json:"entry_id,omitempty"`
 	Log     string `json:"log,omitempty"`
 	// no log takes the entry now, so it waits in the spool and has no id yet
@@ -804,7 +805,10 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		result.SetSource("record:append")
 		out := &mcpRecordAppendOut{Spooled: appended.Spooled, Version: appended.Version, AnnouncementId: mcpRecordIdText(appended.AnnouncementId)}
 		if !appended.Spooled {
-			out.EntryId, out.Log = sidecar.ToolIdText(appended.EntryId), sidecar.ToolIdText(appended.LogId)
+			if appended.EntryId != (sidecar.Id{}) {
+				out.EntryId = sidecar.ToolIdText(appended.EntryId)
+			}
+			out.Log = sidecar.ToolIdText(appended.LogId)
 		}
 		return out, nil
 	})

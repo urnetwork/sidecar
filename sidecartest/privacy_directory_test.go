@@ -1,39 +1,49 @@
-package sidecartest
+//go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !js && !ios_extension
 
-// §22.7's directory row at M6 (TEST-M6-01; I-20, owner decisions 170 and 181), on S13's world (s13_test.go): a team's
-// directory over this package's fakes, every entry sealed and signed for real.
+package sidecartest_test
+
+// §22.7's directory row (TEST-M6-01; I-20, owner decisions 170 and 181), on the directory's world on real engines at
+// format 2 (sidecartest/fault's fs_directory_evs.go), as every store writes from its first write (§11.6's format row):
+// a repo's announcement is its r/ file, a run rides its writer's card, and the cards ref's index holds a document of
+// each.
 //
 //	"the directory's plaintext, decrypted with a member's keys, holds no canary from a prompt past the first line, a
 //	tool input or output, a touched path or a diff (I-20); title canaries reach it only in its sealed cards, entries
 //	and index files, and never evs metadata, logs or another network's repos; a private repo's display-name canary
 //	never reaches it, and after a revoke no stored card, entry or index file holding a revoked name has a readable key"
 //
-// Two captures hold the two views. stored is evs's: every object that evs holds of the directory's files, written there by
-// a client of evs as the directory's binding writes them, every stream entry with its path, and every line the devices'
-// directory clients log, which on these steps is none; no canary of any kind may be there, a title's included, since a
-// title is sealed. opened is a member's: every entry body and notice a member's device opens with its keys. A run's title is
-// meant to be there, which every admitted sidecar reads (§2.8's evs-27, the directory's row), so that kind is
+// Two captures hold the two views. stored is evs's: every object of its store by its key, its Redis, and every line
+// the devices' directory clients log; no canary of any kind may be there, a title's included, since a title is sealed.
+// opened is a member's: every entry, card, repo file and index file a member's device opens with its keys. A run's
+// title is meant to be there, which every admitted sidecar reads (§2.8's evs-27, the directory's row), so that kind is
 // declared for that view rather than asserted absent, and the test asserts it did arrive, so the view is no empty
 // one; every other kind is a finding there.
 //
-// The canaries are planted where M6 has a path for them. A run reaches the directory through its start alone, whose
+// The last clause is held twice. No reader's copy holds the revoked name once the marker stands; and evs keeps the
+// versions the marker and the card's rewrite replaced, which whoever has the directory's key and those bytes opens as
+// long as their slot keys stand, so the test follows those keys: the erasure must have destroyed each.
+//
+// The canaries are planted where a run and a repo reach the directory. A run reaches it through its start alone, whose
 // title is SessionStart's text: the prompt's later lines carry the prompt canary and, as a prompt quotes them, a tool
 // input, a tool output, a touched path and a diff. A private repo's display name is given to its marker's write and
 // as the project label of a run inside it. The mutant for the first clause is a daemon that joins the prompt's lines
-// before it hands the title over; for the last, a revocation whose replaced file is not purged yet.
+// before it hands the title over; for the last, a revocation whose erasure never runs.
 //
 // Not here: canaries a hook or an MCP tool hands a daemon (no daemon is composed into this world), another network's
-// repos, and format 2's index files, which join at the later of M6-out and M10-out (TEST-M10-06).
+// repos, and the keys of the index files an erasure rewrote, which FS-87's index case follows (sidecartest/fault's
+// fs87_index_evs.go).
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/fault"
 )
 
 const (
@@ -43,44 +53,58 @@ const (
 	privacyDirectoryPromptKind  = "a prompt past its first line"
 )
 
+// The world's devices: a directory admin, a member that owns the two repos and runs in both, a member that reads, and
+// one whose first sync comes after the revocation, as a member's admitted then does.
+const (
+	privacyDirectoryAdmin = "daemonD"
+	privacyDirectoryOwner = "daemonA"
+	privacyDirectoryB     = "daemonB"
+	privacyDirectoryFresh = "daemonE"
+)
+
+// The world's repos, by the names its fixtures hold them under: one marked private, one announced under its name.
+const (
+	privacyDirectoryPrivateRepo   = "X"
+	privacyDirectoryAnnouncedRepo = "Y"
+)
+
 // The kinds that reach no view of the directory, with the prompt's first.
 var privacyDirectoryKinds = []string{
 	privacyDirectoryPromptKind, "a tool input", "a tool output", "a touched path", "a diff", privacyDirectoryPrivateKind,
 }
 
-// S13's world with the two views captured: see the file header.
+// The directory's world with the two views captured: see the file header.
 type privacyDirectoryWorld struct {
-	*s13World
-	stored *PrivacyCapture
-	opened *PrivacyCapture
-	// a real evs that holds each version of the directory's files, through filedVersion of their ref
-	evs          *epochWorld
-	writer       *epochDevice
-	filedVersion uint64
+	net       *sidecartest.Net
+	directory *fault.DirEvsWorld
+	stored    *sidecartest.PrivacyCapture
+	opened    *sidecartest.PrivacyCapture
 	// each kind's canary text
 	canaries map[string]string
 	title    string
-	revoked  string
 	// the devices whose opened view is captured
-	readers []*s13Device
+	readers []string
+	// the slot keys of the files that held the announced repo's name, as they stood before its revocation
+	noted *fault.DirEvsNoted
 }
 
 func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 	t.Helper()
+	net := sidecartest.NewNet(t.Context(), nil)
+	t.Cleanup(net.Close)
 	world := &privacyDirectoryWorld{
-		s13World: newS13World(t), stored: NewPrivacyCapture(), opened: NewPrivacyCapture(), canaries: map[string]string{},
-		evs: newEpochWorld(t),
+		net: net, stored: sidecartest.NewPrivacyCapture(), opened: sidecartest.NewPrivacyCapture(), canaries: map[string]string{},
+		readers: []string{privacyDirectoryB},
 	}
-	world.writer = world.evs.device("w", nil)
-	// as every repo is from its first push: a file's replaced version is purged a while after it
-	world.cards.RaiseFormat(world.directoryId)
-	// the devices again, their clients logging into evs's view: nothing has been written yet
-	world.logs = func(device *s13Device) sidecar.Logger {
-		return world.stored.Logger("directory client " + device.sidecarId.String())
-	}
-	for _, device := range []*s13Device{world.a, world.b, world.d} {
-		world.open(device)
-	}
+	world.directory = fault.NewDirEvsWorld(net, &fault.DirEvsWorldSettings{
+		Devices: []*fault.DirEvsDeviceSettings{
+			{Name: privacyDirectoryAdmin, Admin: true}, {Name: privacyDirectoryOwner}, {Name: privacyDirectoryB}, {Name: privacyDirectoryFresh},
+		},
+		RepoAdmins: map[string][]string{
+			privacyDirectoryPrivateRepo: {privacyDirectoryOwner}, privacyDirectoryAnnouncedRepo: {privacyDirectoryOwner},
+		},
+		Log: func(device string) sidecar.Logger { return world.stored.Logger("directory client " + device) },
+	})
 	canary := func(kind string) string {
 		text := world.stored.CanaryText(kind)
 		world.opened.Forbid(kind, []byte(text))
@@ -90,326 +114,347 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 		world.canaries[kind] = canary(kind)
 	}
 	world.title = canary(privacyDirectoryTitleKind)
-	if err := world.opened.Declare("evs-27", privacyDirectoryTitleKind, PrivacyClassObject); err != nil {
+	if err := world.opened.Declare("evs-27", privacyDirectoryTitleKind, sidecartest.PrivacyClassObject); err != nil {
 		t.Fatal(err)
 	}
-	// evs's view, read at each scan: the files' objects, and each stream's entries as stored, and their paths
-	world.stored.AddSource(func() []*PrivacyItem {
-		items := world.evsObjects()
-		streams := world.streams.For(world.d.sidecarId)
-		heads, err := streams.Streams(t.Context(), world.directoryId)
-		if err != nil {
-			t.Errorf("evs's streams: %v", err)
-			return nil
+	// evs's view, read at each scan: every object with its key, and Redis
+	world.stored.AddSource(func() []*sidecartest.PrivacyItem {
+		items := []*sidecartest.PrivacyItem{}
+		for name, body := range net.Fakes().Blobs.Dump() {
+			items = append(items,
+				&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassObject, Name: "evs object " + name, Body: body},
+				&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassObject, Name: "evs object key", Body: []byte(name)},
+			)
 		}
-		for _, head := range heads {
-			versions, err := streams.ReadStream(t.Context(), world.directoryId, head.SidecarId, 0)
-			if err != nil {
-				t.Errorf("evs's stream of %s: %v", head.SidecarId, err)
-				continue
-			}
-			for _, version := range versions {
-				for _, entry := range version.Entries {
-					name := fmt.Sprintf("evs stream %s version %d", head.SidecarId, version.Version)
-					entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
-					if err != nil {
-						t.Errorf("%s: %v", name, err)
-						continue
-					}
-					items = append(items,
-						&PrivacyItem{Class: PrivacyClassObject, Name: name + " entry", Body: entryBytes},
-						&PrivacyItem{Class: PrivacyClassObject, Name: name + " path", Body: []byte(entry.Path)},
-					)
-				}
-			}
-			sidecar.CloseRecordStreamVersions(versions)
+		for key, value := range net.Fakes().Redis.Dump() {
+			items = append(items, &sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassRedis, Name: "evs redis " + key, Body: append([]byte(key+"\x00"), value...)})
 		}
 		return items
 	})
-	// a member's view, read at each scan
-	world.opened.AddSource(func() []*PrivacyItem {
-		items := []*PrivacyItem{}
-		for _, device := range world.readers {
-			items = append(items, world.openedBy(device)...)
-		}
-		return items
-	})
-	world.readers = []*s13Device{world.b}
 	return world
 }
 
-// Every object that evs holds once each version of the directory's files stands there.
-func (self *privacyDirectoryWorld) evsObjects() []*PrivacyItem {
-	ctx := self.t.Context()
-	for _, file := range self.storedFiles(self.d, self.filedVersion) {
-		self.filedVersion = max(self.filedVersion, file.PushVersion)
-		if file.Removed || file.Content == nil {
-			continue
-		}
-		if _, err := self.writer.write(file.Path, file.Content); err != nil {
-			self.t.Errorf("evs's own copy of %s: %v", file.Path, err)
-			return nil
-		}
+// Everything device opens of the directory with its keys: each entry's body, each notice, card and repo file, and each
+// file of the cards ref's index.
+func (self *privacyDirectoryWorld) openedBy(ctx context.Context, name string) ([]*sidecartest.PrivacyItem, error) {
+	device := self.directory.Device(name)
+	if err := device.Client.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("%s's sync: %w", name, err)
 	}
-	items := []*PrivacyItem{}
-	after := ""
-	for {
-		infos, more, err := self.evs.cluster.List(ctx, "", after, 1000)
-		if err != nil {
-			self.t.Errorf("evs's objects: %v", err)
-			return nil
-		}
-		for _, info := range infos {
-			after = info.Key
-			object, err := self.evs.cluster.Get(ctx, info.Key)
-			if err != nil {
-				self.t.Errorf("evs's object %s: %v", info.Key, err)
-				continue
-			}
-			body, err := readAllAndClose(object)
-			if err != nil {
-				self.t.Errorf("evs's object %s: %v", info.Key, err)
-				continue
-			}
-			items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: "evs object " + info.Key, Body: body})
-		}
-		if !more {
-			return items
-		}
+	reader := device.Record.Reader()
+	if err := reader.Sync(ctx, self.directory.DirectoryId); err != nil {
+		return nil, fmt.Errorf("%s's read: %w", name, err)
 	}
-}
-
-// Every version after afterVersion of the directory's files that device can read, the replaced ones among them until
-// they are purged, whose content is nil from then on.
-func (self *privacyDirectoryWorld) storedFiles(device *s13Device, afterVersion uint64) []*sidecar.DirectoryCardFile {
-	files := []*sidecar.DirectoryCardFile{}
-	for {
-		changes, err := self.cards.For(device.sidecarId).ReadCards(self.t.Context(), self.directoryId, afterVersion)
-		if err != nil {
-			self.t.Errorf("a reader's files: %v", err)
-			return files
-		}
-		files = append(files, changes.Files...)
-		if !changes.More {
-			return files
-		}
-		afterVersion = changes.ThroughVersion
+	items := []*sidecartest.PrivacyItem{}
+	add := func(what string, body []byte) {
+		items = append(items, &sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassObject, Name: "opened by " + name + ": " + what, Body: bytes.Clone(body)})
 	}
-}
-
-// Everything device opens of the directory with its keys: each entry's body, each card, repo file and notice.
-func (self *privacyDirectoryWorld) openedBy(device *s13Device) []*PrivacyItem {
-	t := self.t
-	ctx := t.Context()
-	if err := device.client.Sync(ctx); err != nil {
-		t.Errorf("a reader's sync: %v", err)
-		return nil
+	for _, entry := range reader.Entries(self.directory.DirectoryId) {
+		add("entry "+entry.EntryId.String(), entry.Body)
+		add("entry "+entry.EntryId.String()+" sealed plaintext", entry.Sealed)
 	}
-	reader := device.record.Reader()
-	if err := reader.Sync(ctx, self.directoryId); err != nil {
-		t.Errorf("a reader's read: %v", err)
-		return nil
+	for _, file := range device.Client.Cards() {
+		add(file.Path, file.Content)
 	}
-	items := []*PrivacyItem{}
-	for _, entry := range reader.Entries(self.directoryId) {
-		name := fmt.Sprintf("opened by %s: entry %s", device.sidecarId, entry.EntryId)
-		items = append(items,
-			&PrivacyItem{Class: PrivacyClassObject, Name: name, Body: bytes.Clone(entry.Body)},
-			&PrivacyItem{Class: PrivacyClassObject, Name: name + " sealed plaintext", Body: bytes.Clone(entry.Sealed)},
-		)
-	}
-	for _, file := range device.client.Cards() {
-		items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("opened by %s: %s", device.sidecarId, file.Path), Body: bytes.Clone(file.Content)})
-	}
-	return items
-}
-
-func (self *privacyDirectoryWorld) must(err error) {
-	self.t.Helper()
+	indexFiles, err := self.directory.CardsIndexFiles(ctx, name)
 	if err != nil {
-		self.t.Fatal(err)
+		return nil, fmt.Errorf("%s's read of the index: %w", name, err)
+	}
+	for path, plaintext := range indexFiles {
+		add(path, plaintext)
+	}
+	return items, nil
+}
+
+// The steps that make the world: A's repos and runs, X private, its marker's write given a display name, Y announced
+// under name; a run in Y, whose project is the repo's name and whose prompt carries the title canary on its first line
+// and every other canary after it, joined into one line by a daemon that joinsLines; and a run in X whose project
+// label is X's display name.
+func (self *privacyDirectoryWorld) announce(name string, joinsLines bool) []*fault.Step {
+	directory := self.directory
+	return []*fault.Step{
+		{Actor: privacyDirectoryAdmin, Action: directory.Setup},
+		{Actor: privacyDirectoryAdmin, Action: directory.InstallIndexWriters(privacyDirectoryAdmin, privacyDirectoryOwner, privacyDirectoryB, privacyDirectoryFresh)},
+		{Actor: privacyDirectoryOwner, Action: func(ctx context.Context, net *sidecartest.Net) error {
+			a := directory.Device(privacyDirectoryOwner)
+			if err := a.Client.Sync(ctx); err != nil {
+				return err
+			}
+			if _, err := a.Client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{
+				RepoId: directory.Repo(privacyDirectoryPrivateRepo), DisplayName: self.canaries[privacyDirectoryPrivateKind], Private: true, Confirmed: true,
+			}); err != nil {
+				return fmt.Errorf("X marked private: %w", err)
+			}
+			if _, err := a.Client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{
+				RepoId: directory.Repo(privacyDirectoryAnnouncedRepo), DisplayName: name, Confirmed: true,
+			}); err != nil {
+				return fmt.Errorf("Y announced: %w", err)
+			}
+			return a.Client.Sync(ctx)
+		}},
+		{Actor: privacyDirectoryOwner, Action: func(ctx context.Context, net *sidecartest.Net) error {
+			// short lines, so a title of the first two joined is still under the 120 B a title is cut to
+			prompt := []string{
+				"fix " + self.title,
+				self.canaries[privacyDirectoryPromptKind],
+				"it ran with " + self.canaries["a tool input"] + " and printed " + self.canaries["a tool output"],
+				"after it touched " + self.canaries["a touched path"],
+				"+ " + self.canaries["a diff"],
+			}
+			separator := "\n"
+			if joinsLines {
+				separator = " "
+			}
+			privateId, announcedId := directory.Repo(privacyDirectoryPrivateRepo), directory.Repo(privacyDirectoryAnnouncedRepo)
+			for _, start := range []*sidecar.DirectoryRunStart{
+				{
+					RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "y", AgentLabel: "builder", Harness: "codex",
+					Title: strings.Join(prompt, separator), RepoId: &announcedId, Project: name, Branch: "main",
+				},
+				{
+					RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "x", AgentLabel: "builder", Harness: "codex",
+					Title: "rework the private module", RepoId: &privateId, Project: self.canaries[privacyDirectoryPrivateKind], Branch: "main",
+				},
+			} {
+				if err := directory.Device(privacyDirectoryOwner).Client.Runs().Started(start); err != nil {
+					return err
+				}
+			}
+			net.Clock().Advance(sidecar.DefaultDirectoryRunsSettings().StartDelay)
+			return nil
+		}},
 	}
 }
 
-// A's repos and runs: X private, its marker's write given a display name, Y announced under name; a run in Y whose
-// prompt carries the title canary on its first line and every other canary after it, joined into one line by a daemon
-// that joinsLines; and a run in X whose project label is X's display name.
-func (self *privacyDirectoryWorld) announce(ctx context.Context, name string, joinsLines bool) {
-	a := self.a
-	self.must(a.client.Sync(ctx))
-	_, err := a.client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{
-		RepoId: self.privateId, DisplayName: self.canaries[privacyDirectoryPrivateKind], Private: true, Confirmed: true,
-	})
-	self.must(err)
-	_, err = a.client.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{RepoId: self.announcedId, DisplayName: name, Confirmed: true})
-	self.must(err)
-	self.must(a.record.Flush(ctx))
-	self.must(a.client.Sync(ctx))
-	// short lines, so a title of the first two joined is still under the 120 B a title is cut to
-	prompt := []string{
-		"fix " + self.title,
-		self.canaries[privacyDirectoryPromptKind],
-		"it ran with " + self.canaries["a tool input"] + " and printed " + self.canaries["a tool output"],
-		"after it touched " + self.canaries["a touched path"],
-		"+ " + self.canaries["a diff"],
+// The steps of A's revocation of Y, no erasure yet: the keys of the files that hold the name are noted, the marker goes
+// over the repo's file, and A's daemon, past a card's write interval, writes its run private.
+func (self *privacyDirectoryWorld) revoke() []*fault.Step {
+	directory := self.directory
+	return []*fault.Step{
+		{Actor: privacyDirectoryAdmin, Action: func(ctx context.Context, net *sidecartest.Net) error {
+			if err := directory.Device(privacyDirectoryAdmin).Client.Sync(ctx); err != nil {
+				return err
+			}
+			var err error
+			self.noted, err = directory.Note(ctx, net, privacyDirectoryAdmin, []string{
+				sidecar.DirectoryRepoPath(directory.Repo(privacyDirectoryAnnouncedRepo)),
+				sidecar.DirectoryCardPath(directory.Device(privacyDirectoryOwner).SidecarId),
+			})
+			return err
+		}},
+		{Actor: privacyDirectoryOwner, Action: func(ctx context.Context, net *sidecartest.Net) error {
+			a := directory.Device(privacyDirectoryOwner)
+			if err := a.Client.Sync(ctx); err != nil {
+				return err
+			}
+			if _, err := a.Client.RevokeRepo(ctx, &sidecar.DirectoryRevokeArgs{RepoId: directory.Repo(privacyDirectoryAnnouncedRepo), Confirmed: true}); err != nil {
+				return fmt.Errorf("Y's revocation: %w", err)
+			}
+			return a.Record.Flush(ctx)
+		}},
+		{Advance: fault.DefaultFs99CardsSettings().WriteSpacing},
+		{Actor: privacyDirectoryOwner, Action: func(ctx context.Context, net *sidecartest.Net) error {
+			a := directory.Device(privacyDirectoryOwner)
+			if err := a.Client.Sync(ctx); err != nil {
+				return err
+			}
+			return a.Client.Runs().Reconcile()
+		}},
 	}
-	separator := "\n"
-	if joinsLines {
-		separator = " "
-	}
-	for _, start := range []*sidecar.DirectoryRunStart{
-		{
-			RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "y", AgentLabel: "builder", Harness: "codex",
-			Title: strings.Join(prompt, separator), RepoId: &self.announcedId, Branch: "main",
-		},
-		{
-			RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "x", AgentLabel: "builder", Harness: "codex",
-			Title: "rework the private module", RepoId: &self.privateId, Project: self.canaries[privacyDirectoryPrivateKind], Branch: "main",
-		},
-	} {
-		self.must(a.client.Runs().Started(start))
-	}
-	self.clock.Advance(10 * time.Second)
-	self.must(a.record.Flush(ctx))
+}
+
+// The step of the directory admin's erasure runner.
+func (self *privacyDirectoryWorld) erase() *fault.Step {
+	return &fault.Step{Actor: privacyDirectoryAdmin, Action: func(ctx context.Context, net *sidecartest.Net) error {
+		if _, err := self.directory.Pass(ctx, privacyDirectoryAdmin); err != nil {
+			return fmt.Errorf("the erasure runner's pass: %w", err)
+		}
+		return nil
+	}}
 }
 
 // What of §22.7's row the two views break, nil when evs's view holds no canary, a member's holds none but the title,
-// and, where titled asks, the title arrived there: a run's entry is gone once its repo's revocation is erased.
-func (self *privacyDirectoryWorld) errors(titled bool) []error {
+// and, where titled asks, the title arrived there.
+func (self *privacyDirectoryWorld) errors(ctx context.Context, titled bool) ([]error, error) {
 	errs := []error{}
 	for _, finding := range self.stored.Scan() {
 		errs = append(errs, fmt.Errorf("evs's view: %s", finding))
 	}
-	for _, finding := range self.opened.Scan() {
-		errs = append(errs, fmt.Errorf("a member's view: %s", finding))
-	}
-	if self.stored.ItemCount(PrivacyClassObject) == 0 {
-		errs = append(errs, fmt.Errorf("evs's view read no stored entry, which shows nothing"))
-	}
-	if !titled {
-		return errs
+	if self.stored.ItemCount(sidecartest.PrivacyClassObject) == 0 {
+		errs = append(errs, errors.New("evs's view read no stored object, which shows nothing"))
 	}
 	arrived := false
-	for _, device := range self.readers {
-		for _, item := range self.openedBy(device) {
+	for _, name := range self.readers {
+		items, err := self.openedBy(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, finding := range self.opened.ScanItems(items).Findings {
+			errs = append(errs, fmt.Errorf("a member's view: %s", finding))
+		}
+		for _, item := range items {
 			arrived = arrived || bytes.Contains(item.Body, []byte(self.title))
 		}
 	}
-	if !arrived {
-		errs = append(errs, fmt.Errorf("no member opened the title canary, so a member's view shows nothing"))
+	if titled && !arrived {
+		errs = append(errs, errors.New("no member opened the title canary, so a member's view shows nothing"))
 	}
-	return errs
+	return errs, nil
 }
 
-// What device opens that holds name, by a capture of its own: every form of the name is looked for, in the files' earlier
-// versions too, as long as evs has them.
-func (self *privacyDirectoryWorld) readableName(device *s13Device, name string) []*PrivacyFinding {
-	capture := NewPrivacyCapture()
+// What device opens that holds name, by a capture of its own: every form of the name is looked for.
+func (self *privacyDirectoryWorld) readableName(ctx context.Context, device string, name string) ([]*sidecartest.PrivacyFinding, error) {
+	items, err := self.openedBy(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	capture := sidecartest.NewPrivacyCapture()
 	capture.Forbid(privacyDirectoryRevokedKind, []byte(name))
-	for _, item := range self.openedBy(device) {
-		capture.AddItem(item)
-	}
-	for _, file := range self.storedFiles(device, 0) {
-		capture.AddItem(&PrivacyItem{
-			Class: PrivacyClassObject, Name: fmt.Sprintf("read by %s: %s version %d", device.sidecarId, file.Path, file.Version), Body: bytes.Clone(file.Content),
-		})
-	}
-	return capture.Scan()
+	return capture.ScanItems(items).Findings, nil
 }
 
-// A member device admitted now, which reads the directory from nothing.
-func (self *privacyDirectoryWorld) freshReader() *s13Device {
-	device := self.device(false)
-	self.publish()
-	self.open(device)
-	return device
+// The files whose versions that held the revoked name still have a readable key: a stored slot object holds it.
+func (self *privacyDirectoryWorld) readableKeys(ctx context.Context) ([]string, error) {
+	paths := []string{}
+	for path := range self.noted.Keys {
+		held, err := self.directory.KeysHeld(ctx, self.net, self.noted, path)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < held {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
 }
 
-// One pass of the directory admin's erasure runner, twice over, as S13 runs it, once evs purged the files' replaced
-// versions.
-func (self *privacyDirectoryWorld) erase(ctx context.Context) {
-	self.clock.Advance(DefaultFakeDirectoryCardsSettings().PurgeDelay)
-	d := self.d
-	d.client.BindEraser(d.record.Eraser().Erase)
-	runner, err := sidecar.NewDirectoryErasureRunner(&sidecar.DirectoryErasureRunnerArgs{Client: d.client, Erase: d.record.Eraser().Erase, Random: bytes.NewReader(make([]byte, 64))})
-	self.must(err)
-	for range 2 {
-		self.must(d.client.Sync(ctx))
-		_, err := runner.Pass(ctx)
-		self.must(err)
-		self.must(d.record.Flush(ctx))
+// Runs steps on the world's net.
+func (self *privacyDirectoryWorld) run(t *testing.T, steps []*fault.Step) {
+	t.Helper()
+	if result := fault.Run(t.Context(), &fault.Schedule{Id: "the directory's privacy row", Steps: steps, Tiers: []fault.Tier{fault.TierT2}}, self.net); result.Err != nil {
+		t.Fatal(result.Err)
 	}
 }
 
 // The row, whole: evs's view holds no canary, a title's included; a member's view holds the title and no canary from
 // past the prompt's first line, of a tool input or output, a touched path, a diff or a private repo's display name;
-// and once a revoked announcement's erasure has run, neither a member that read the name before nor one admitted
-// after opens an entry that holds it.
+// and once a revoked announcement's erasure has run, neither a member that read the name before nor one that reads the
+// directory from nothing after opens a file or an entry that holds it, and no version that held it has a readable key.
 func TestDirectoryPlaintextHoldsNoCanary(t *testing.T) {
-	ctx := t.Context()
 	world := newPrivacyDirectoryWorld(t)
 	name := world.stored.CanaryText(privacyDirectoryRevokedKind)
-	world.announce(ctx, name, false)
-	for _, err := range world.errors(true) {
-		t.Error(err)
-	}
-	// a repo's name is no title: announced, evs's view holds it sealed alone, and a member opens it
-	if len(world.readableName(world.b, name)) == 0 {
-		t.Fatal("no member opened the announced repo's name before its revocation, so the erasure shows nothing")
-	}
-	world.must(world.a.client.Sync(ctx))
-	_, err := world.a.client.RevokeRepo(ctx, &sidecar.DirectoryRevokeArgs{RepoId: world.announcedId, Confirmed: true})
-	world.must(err)
-	world.must(world.a.record.Flush(ctx))
-	world.erase(ctx)
-	for _, device := range []*s13Device{world.b, world.d, world.freshReader()} {
-		for _, finding := range world.readableName(device, name) {
-			t.Errorf("after the erasure a member opens the revoked name: %s", finding)
+	steps := world.announce(name, false)
+	steps = append(steps, &fault.Step{Actor: "check", Action: func(ctx context.Context, net *sidecartest.Net) error {
+		errs, err := world.errors(ctx, true)
+		if err != nil {
+			return err
 		}
-	}
-	// the rest of the row stands after the revocation's and the erasure's writes
-	world.readers = append(world.readers, world.d)
-	for _, err := range world.errors(false) {
-		t.Error(err)
-	}
+		for _, err := range errs {
+			t.Error(err)
+		}
+		// a repo's name is no title: announced, evs's view holds it sealed alone, and a member opens it
+		readable, err := world.readableName(ctx, privacyDirectoryB, name)
+		if err != nil {
+			return err
+		}
+		if len(readable) == 0 {
+			return errors.New("no member opened the announced repo's name before its revocation, so the erasure shows nothing")
+		}
+		return nil
+	}})
+	steps = append(steps, world.revoke()...)
+	steps = append(steps, world.erase())
+	steps = append(steps, &fault.Step{Actor: "check", Action: func(ctx context.Context, net *sidecartest.Net) error {
+		for _, device := range []string{privacyDirectoryB, privacyDirectoryAdmin, privacyDirectoryFresh} {
+			readable, err := world.readableName(ctx, device, name)
+			if err != nil {
+				return err
+			}
+			for _, finding := range readable {
+				t.Errorf("after the erasure a member opens the revoked name: %s", finding)
+			}
+		}
+		paths, err := world.readableKeys(ctx)
+		if err != nil {
+			return err
+		}
+		for _, path := range paths {
+			t.Errorf("after the erasure a version of %s that held the revoked name has a readable key", path)
+		}
+		// the rest of the row stands after the revocation's and the erasure's writes
+		world.readers = append(world.readers, privacyDirectoryAdmin)
+		errs, err := world.errors(ctx, false)
+		if err != nil {
+			return err
+		}
+		for _, err := range errs {
+			t.Error(err)
+		}
+		return nil
+	}})
+	world.run(t, steps)
 }
 
-// A canary from past a prompt's first line in an entry fails: a daemon that joins the prompt's lines hands over a
-// title that holds them, and the row names each kind in a member's view, while evs's view, which holds entries
+// A canary from past a prompt's first line on a card fails: a daemon that joins the prompt's lines hands over a
+// title that holds them, and the row names each kind in a member's view, while evs's view, which holds cards
 // sealed, stays clean.
 func TestDirectoryACanaryPastAPromptsFirstLineInAnEntryFails(t *testing.T) {
-	ctx := t.Context()
 	world := newPrivacyDirectoryWorld(t)
-	world.announce(ctx, "launch site", true)
-	errs := world.errors(true)
-	text := fmt.Sprint(errs)
-	if len(errs) == 0 || !strings.Contains(text, "a member's view") || !strings.Contains(text, privacyDirectoryPromptKind) {
-		t.Fatalf("a prompt's later lines in an entry passed the row: %v", errs)
-	}
-	if strings.Contains(text, "evs's view") {
-		t.Errorf("the sealed entry showed at evs: %v", errs)
-	}
-	if strings.Contains(text, privacyDirectoryTitleKind) {
-		t.Errorf("the title, which is declared for a member's view, is a finding: %v", errs)
-	}
+	steps := world.announce("launch site", true)
+	steps = append(steps, &fault.Step{Actor: "check", Action: func(ctx context.Context, net *sidecartest.Net) error {
+		errs, err := world.errors(ctx, true)
+		if err != nil {
+			return err
+		}
+		text := fmt.Sprint(errs)
+		if len(errs) == 0 || !strings.Contains(text, "a member's view") || !strings.Contains(text, privacyDirectoryPromptKind) {
+			return fmt.Errorf("a prompt's later lines on a card passed the row: %v", errs)
+		}
+		if strings.Contains(text, "evs's view") {
+			t.Errorf("the sealed card showed at evs: %v", errs)
+		}
+		if strings.Contains(text, privacyDirectoryTitleKind) {
+			t.Errorf("the title, which is declared for a member's view, is a finding: %v", errs)
+		}
+		return nil
+	}})
+	world.run(t, steps)
 }
 
-// A revoked name still readable fails: with the revocation filed and nothing purged yet, the replaced version of the
-// repo's file still opens with the name in it for a member admitted afterwards, and the purge and the erasure end that.
+// A revoked name still readable fails: with the revocation filed, the marker and the run's private card written and
+// the erasure not yet run, the replaced versions of both files that hold the name still have their keys, and the
+// erasure's run ends that.
 func TestDirectoryARevokedNameStillReadableFails(t *testing.T) {
-	ctx := t.Context()
 	world := newPrivacyDirectoryWorld(t)
 	name := world.stored.CanaryText(privacyDirectoryRevokedKind)
-	world.announce(ctx, name, false)
-	world.must(world.a.client.Sync(ctx))
-	_, err := world.a.client.RevokeRepo(ctx, &sidecar.DirectoryRevokeArgs{RepoId: world.announcedId, Confirmed: true})
-	world.must(err)
-	world.must(world.a.record.Flush(ctx))
-	if len(world.readableName(world.freshReader(), name)) == 0 {
-		t.Fatal("a revocation whose erasure never ran left no readable copy of the name: the row's last clause would pass a store that purges nothing")
-	}
-	world.erase(ctx)
-	for _, finding := range world.readableName(world.freshReader(), name) {
-		t.Errorf("after the erasure: %s", finding)
-	}
+	steps := append(world.announce(name, false), world.revoke()...)
+	steps = append(steps, &fault.Step{Actor: "check", Action: func(ctx context.Context, net *sidecartest.Net) error {
+		paths, err := world.readableKeys(ctx)
+		if err != nil {
+			return err
+		}
+		if len(paths) != len(world.noted.Keys) {
+			return fmt.Errorf("a revocation whose erasure never ran left a readable key in %d of %d files that held the name: the row's last clause would pass a runner that does nothing", len(paths), len(world.noted.Keys))
+		}
+		return nil
+	}})
+	steps = append(steps, world.erase())
+	steps = append(steps, &fault.Step{Actor: "check", Action: func(ctx context.Context, net *sidecartest.Net) error {
+		paths, err := world.readableKeys(ctx)
+		if err != nil {
+			return err
+		}
+		for _, path := range paths {
+			t.Errorf("after the erasure a version of %s that held the revoked name has a readable key", path)
+		}
+		readable, err := world.readableName(ctx, privacyDirectoryFresh, name)
+		if err != nil {
+			return err
+		}
+		for _, finding := range readable {
+			t.Errorf("after the erasure: %s", finding)
+		}
+		return nil
+	}})
+	world.run(t, steps)
 }

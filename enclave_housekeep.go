@@ -4,7 +4,10 @@
 // A tool, catalog lookup, listing or page never carries this witness.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // An extra liveness check, never a replacement for provider, keeper,
 // current vault, image, effect or admission proof.
@@ -65,7 +68,9 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var ids, admitted []Id
+	var ids, standing []Id
+	// those whose newest start was never let in
+	unfinished := map[Id]bool{}
 	kept := []*EnclaveKept{}
 	seen := map[Id]bool{}
 	if err := self.Store.walk(ctx, func(file *EnclaveSettingsFile) error {
@@ -77,8 +82,9 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		if file.Keeper != nil && *file.Keeper == device {
 			kept = append(kept, &EnclaveKept{EnclaveId: file.EnclaveId, Name: file.Name})
 		}
-		if _, _, err := enclaveAdmittedTarget(file, self.Store.settings); err == nil {
-			admitted = append(admitted, file.EnclaveId)
+		if _, _, err := enclaveStandingTarget(file, self.Store.settings); err == nil {
+			standing = append(standing, file.EnclaveId)
+			unfinished[file.EnclaveId] = enclaveUnfinished(file)
 		}
 		return nil
 	}); err != nil {
@@ -99,8 +105,12 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	}{
 		// what a cut off launch left, for every enclave (enclave_provision_recover.go)
 		{ids: ids, run: self.finish},
-		{ids: admitted, run: func(ctx context.Context, id Id) error {
+		{ids: standing, run: func(ctx context.Context, id Id) error {
 			_, err := self.Keeper.Housekeep(ctx, id)
+			if unfinished[id] && errors.Is(err, ErrEnclaveSettingsConflict) {
+				// that start is under way still, on this device or another
+				return nil
+			}
 			return err
 		}},
 		// and what an ended room did, once the keeper has recorded and handled a loss it can prove

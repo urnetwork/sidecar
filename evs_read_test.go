@@ -329,9 +329,9 @@ func TestEvsHistoryWalksVersions(t *testing.T) {
 	}
 }
 
-// Each format-2 read state (collected, drop_pending and dropped; EVS2-M2-01) answers FORMAT_UNSUPPORTED, which every
-// reply carries as needs_format 2, for that path, never a fork or tampering, as does each of a drop's fields beside a
-// state this reader knows.
+// Each format-2 read state (collected, drop_pending and dropped; EVS2-M2-01) answers a reader of format 1 alone
+// FORMAT_UNSUPPORTED, which every reply carries as needs_format 2, for that path, never a fork or tampering, as does each
+// of a drop's fields beside a state this reader knows.
 func TestEvsFormatTwoReadStateUnsupported(t *testing.T) {
 	mutations := map[string]func(reply *protocol.EvsReadPathReply){
 		"collected": func(reply *protocol.EvsReadPathReply) {
@@ -351,17 +351,17 @@ func TestEvsFormatTwoReadStateUnsupported(t *testing.T) {
 		world := newEvsTestWorld(t)
 		world.push(&evsTestChange{path: "a.txt", content: []byte("one")})
 		world.mutatePath = mutate
-		reader := world.reader(t, evsTestId("reader"))
-		reader.client.settings.MaxFormat = 1
-		_, _, err := evsTestRead(t, reader, world, "a.txt")
-		if !errors.Is(err, ErrEvsFormatUnsupported) {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if EvsRefusalCodeOf(err) != protocol.EvsRefusalCode_EVS_REFUSAL_FORMAT_UNSUPPORTED {
-			t.Errorf("%s: answered %s", name, EvsRefusalCodeOf(err))
-		}
-		if 0 < len(reader.eventsOf(SidecarEventEvsAlarm))+len(reader.eventsOf(SidecarEventHeadAlarm)) {
-			t.Errorf("%s: a format-2 state alarmed", name)
+		for readerName, reader := range evsTestFormat1Readers(t, world) {
+			_, _, err := evsTestRead(t, reader, world, "a.txt")
+			if !errors.Is(err, ErrEvsFormatUnsupported) {
+				t.Fatalf("%s, %s: %v", name, readerName, err)
+			}
+			if EvsRefusalCodeOf(err) != protocol.EvsRefusalCode_EVS_REFUSAL_FORMAT_UNSUPPORTED {
+				t.Errorf("%s, %s: answered %s", name, readerName, EvsRefusalCodeOf(err))
+			}
+			if 0 < len(reader.eventsOf(SidecarEventEvsAlarm))+len(reader.eventsOf(SidecarEventHeadAlarm)) {
+				t.Errorf("%s, %s: a format-2 state alarmed", name, readerName)
+			}
 		}
 	}
 }

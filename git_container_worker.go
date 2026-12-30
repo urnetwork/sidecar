@@ -281,11 +281,6 @@ func gitContainerStores(root string) func(name string, create bool) (gitStoreHos
 // Serves one worktree of the container whose root is root, "/" in the container itself, to the daemon's Git porcelain. A
 // clone's folder is made first.
 func serveGitContainerFolder(root string, dir string, create string, in io.Reader, out io.Writer) error {
-	return serveGitContainerFolderWith(root, filepath.Join(root, gitContainerStoreRoot), dir, create, in, out)
-}
-
-// serveGitContainerFolder with the stores that the container keeps in the folder stores.
-func serveGitContainerFolderWith(root string, stores string, dir string, create string, in io.Reader, out io.Writer) error {
 	dir, err := gitContainerDir(dir, &GitParsedArgs{})
 	if err != nil {
 		return errGitPipe
@@ -305,5 +300,5 @@ func serveGitContainerFolderWith(root string, stores string, dir string, create 
 		return errGitPipe
 	}
 	defer closeFiles()
-	return serveGitPipe(files, gitContainerStores(stores), in, out)
+	return serveGitPipe(files, gitContainerStores(filepath.Join(root, gitContainerStoreRoot)), in, out)
 }

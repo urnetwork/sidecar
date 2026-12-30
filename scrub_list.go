@@ -515,6 +515,8 @@ type RedactionList struct {
 	// told of each value the person redacts, by registration; called with no lock held
 	redactedCallbacks map[int]func()
 	redactedNext      int
+	// how often tellRedacted was called
+	redactedCount int
 	// called with the runs that met a value whose decision changed (record_run_private.go)
 	answeredCallbacks map[int]func(runIds []Id)
 	answeredNext      int
@@ -1433,6 +1435,7 @@ func (self *RedactionList) tellRedacted() {
 	callbacks := func() []func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.redactedCount += 1
 		callbacks := []func(){}
 		for _, redacted := range self.redactedCallbacks {
 			callbacks = append(callbacks, redacted)
@@ -1442,6 +1445,13 @@ func (self *RedactionList) tellRedacted() {
 	for _, redacted := range callbacks {
 		redacted()
 	}
+}
+
+// How often every onRedacted callback was told since the list was made.
+func (self *RedactionList) redactedTold() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.redactedCount
 }
 
 // Redact, before anyone is told.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack's IAM against FakeGcp (STORAGE-814 T66; DESIGN-COMPUTE.md §11.3's kept credential and its scope; FS-144):
 // what the kept credential may do and everything it may not, and the providers role's condition and its fallback

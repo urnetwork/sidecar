@@ -1,0 +1,22 @@
+ur directory approve: say yes to a request for access
+
+Shows who asks, for what, why and until when, and asks you. It needs a
+terminal. A yes takes the place of the access that they have now.
+
+Options:
+  --for=<duration>  for how long, such as 12h or 30d, and never longer than they
+      asked for; what they asked for if left out
+  --role=<role>  reader, writer or deposit; what they asked for if left out
+  --subject=<subject>  member for all of their devices, or sidecar for the one that
+      asked, for 30 days where nobody said how long
+
+Examples:
+  ur directory approve 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      gives what is asked for, after your yes
+  ur directory approve 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --for=7d
+      for a week alone
+
+See also:
+  ur directory requests
+  ur directory deny
+  ur directory access

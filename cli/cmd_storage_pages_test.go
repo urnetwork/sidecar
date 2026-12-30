@@ -221,6 +221,38 @@ func TestUrStorageJoinBringsTheDevicesFilesAlong(t *testing.T) {
 	}
 }
 
+// What was named before the join and was not recorded by it never comes: ur says so and ends, and waits for nothing. It waited a
+// minute at each device whose vault was named and turned out to be empty (STORE-5).
+func TestUrStorageJoinWaitsForNothingThatDoesNotCome(t *testing.T) {
+	holder, number := sidecar.NewId(), strings.Repeat("123456", 10)
+	pages := &testUrStoragePages{pages: []any{
+		&sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageCompare, HolderId: &holder, Number: number, Parts: []*sidecar.StorageBroughtPart{
+			{Kind: sidecar.StorageBroughtVault, Count: 1}}},
+		&sidecar.StorageJoinPage{Stage: sidecar.StorageJoinPageNone},
+	}}
+	candidates := []*urStorageJoinCandidate{{Holder: holder, SafetyNumber: number}}
+	started := pages.start(t, sidecar.DaemonMethodStorageJoinPage, sidecar.DaemonMethodStorageJoinAct,
+		&sidecar.DaemonMethod{Name: urMethodStorageJoinStatus, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			pages.stateLock.Lock()
+			defer pages.stateLock.Unlock()
+			reply := &urStorageJoinReply{SidecarId: sidecar.NewId(), Candidates: candidates}
+			if 0 < len(pages.acts) {
+				reply.Joined = &holder
+			}
+			return reply, nil
+		}})
+	cli, stdout, tty, stderr := newTestMigrateUrCli(started.socketPath, "y")
+	if code := cli.main(t.Context(), []string{"ur", "storage", "join"}); code != urExitOk {
+		t.Fatalf("exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(tty.written.String(), "Comes along: logins, secrets and sessions") {
+		t.Errorf("the terminal: %q", tty.written.String())
+	}
+	if !strings.Contains(stdout.String(), "This device had nothing of its own to bring in.") {
+		t.Errorf("ur joined and said %q", stdout.String())
+	}
+}
+
 // A copy takes a lost holder's place only by a yes to what the person was shown: the names of what it doesn't have, the time it is
 // from and what the lost device loses. That mark goes with the yes. The lost device's removal is asked apart.
 func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {

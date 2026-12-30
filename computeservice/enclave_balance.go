@@ -184,8 +184,44 @@ func (self *EnclaveStore) withdrawBalanceRestart(ctx context.Context, ref Enclav
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone, operator.DbLockTimeout(providerTimeout))
 }
 
-// Read the exact predecessor under the admission or lifecycle fence. Another
-// successful acceptance does not carry authority across a subsequent stop.
+// The newest incarnation of ref's enclave up to ref whose end can be a keeper's cause: past ref itself where that is a
+// keeper's start which failed before it ran, since a start that came to nothing is made again on what it was made for
+// (§11.10). Only a seller's loss ends a room that ran as failed. Nil for none. A person's own start is never passed over.
+func enclaveKeeperCause(ctx context.Context, db operator.DbQuerier, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	return enclaveRecordQuery(ctx, db, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+		WHERE enclave_id = $1 AND incarnation <= $2 AND network_id = $3
+			AND NOT (keeper_start AND state = $4 AND state_cause <> $5 AND vm_gone AND removed_time IS NULL)
+		ORDER BY incarnation DESC LIMIT 1`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId,
+		int16(enclaveFailed), int16(EnclaveCauseProviderLost))
+}
+
+// Whether a keeper's start after ref rests on a loss its seller confirmed, or on a balance's stop that may resume
+// (enclaveKeeperCause). Neither for any other end.
+func (self *EnclaveStore) keeperCause(ctx context.Context, ref EnclaveIncarnation) (lost bool, balance bool, err error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return false, false, err
+	}
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		lost, balance = false, false
+		cause, err := enclaveKeeperCause(ctx, conn, ref)
+		if err != nil || cause == nil {
+			return err
+		}
+		switch cause.State {
+		case enclaveFailed:
+			lost = cause.StateCause == EnclaveCauseProviderLost
+		case enclaveStopped:
+			_, balance, err = readEnclaveBalanceStop(ctx, conn, cause.Ref)
+		}
+		return err
+	}, operator.DbRetryNone)
+	return lost, balance, err
+}
+
+// Read the exact predecessor under the admission or lifecycle fence, and past a keeper's start that failed the end it was
+// made for, which its anchor's lock holds still. Another successful acceptance does not carry authority across a
+// subsequent stop.
 func (self *EnclaveStore) checkKeeperPredecessor(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation) error {
 	if !ref.valid() || ref.Incarnation < 2 {
 		return ErrEnclaveConflict
@@ -196,7 +232,20 @@ func (self *EnclaveStore) checkKeeperPredecessor(ctx context.Context, tx operato
 	if err != nil {
 		return err
 	}
-	return self.checkKeeperCause(ctx, tx, previous)
+	if previous == nil {
+		return ErrEnclaveConflict
+	}
+	_, err = self.checkKeeperEnd(ctx, tx, previous.Ref)
+	return err
+}
+
+// The incarnation whose end lets a keeper start the one after ref, with that end's own check.
+func (self *EnclaveStore) checkKeeperEnd(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	cause, err := enclaveKeeperCause(ctx, tx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return cause, self.checkKeeperCause(ctx, tx, cause)
 }
 
 // Both new starts and pending replays must still have the same terminal

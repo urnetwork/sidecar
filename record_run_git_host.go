@@ -21,6 +21,9 @@ import (
 	"slices"
 )
 
+// More runs above one another than any session has, as files that name each other would make.
+var errRunSessionDepth = errors.New("the runs above this one don't end")
+
 // One outside git repository of a run.
 type RunGitHostRepository struct {
 	// Its host and path, as GitHostAddress.Name answers them.
@@ -109,6 +112,43 @@ func (self *RunStore) TopRun(runId Id) (*RunFile, error) {
 		return run, nil
 	}
 	return top, err
+}
+
+// How many runs above one another a session is followed through, far more than agents nest.
+const runSessionMaxDepth = 64
+
+// The session a run is of, by the run at its top, which every run below it answers too: those that launched it, and for a
+// connected harness's subagent the session that asked for it. A run with none above it is its own. One whose asker's file
+// this store doesn't hold is too, so nothing that holds for a session reaches it from there.
+func (self *RunStore) Session(runId Id) (Id, error) {
+	run, err := self.Get(runId)
+	if err != nil {
+		return Id{}, err
+	}
+	for range runSessionMaxDepth {
+		launched := 0 < len(run.GitHostRunIds)
+		above := run.RunId
+		if launched {
+			above = run.GitHostRunIds[len(run.GitHostRunIds)-1]
+		} else if run.Asker != nil && run.Asker.RunId != nil {
+			above = *run.Asker.RunId
+		}
+		if above == run.RunId {
+			return run.RunId, nil
+		}
+		next, err := self.Get(above)
+		switch {
+		case errors.Is(err, ErrSidecarStoreAbsent) && launched:
+			// the run at the top is long over: its id still names the session
+			return above, nil
+		case errors.Is(err, ErrSidecarStoreAbsent):
+			return run.RunId, nil
+		case err != nil:
+			return Id{}, err
+		}
+		run = next
+	}
+	return Id{}, errRunSessionDepth
 }
 
 // Notes that a run opens the repository called name, in its file and in those of the runs above it, durable when this

@@ -1,0 +1,17 @@
+ur listeners hide: take a port of this device out of the list
+
+Nobody sees it from then on, and the rule that lets others reach listed
+services no longer covers it. ur doesn't ask, since it opens nothing.
+
+Options:
+  <port>  a port such as 3000 or 5353/udp, or device for all of this device
+
+Examples:
+  ur listeners hide 3000
+      hides one port
+  ur listeners hide device
+      hides all of this device
+
+See also:
+  ur listeners unhide
+  ur listeners

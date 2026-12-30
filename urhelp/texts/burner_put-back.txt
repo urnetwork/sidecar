@@ -1,0 +1,17 @@
+ur burner put-back: take a login out of the trash
+
+The login is back with its password, codes and notes. An address that was
+burned stays burned.
+
+Options:
+  <login>  a login in the trash, by its name, its address or the id that ur burner
+      trash shows
+
+Examples:
+  ur burner put-back shop.example
+      that login is back
+  ur burner put-back 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      the same, by its id
+
+See also:
+  ur burner trash

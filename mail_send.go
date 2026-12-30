@@ -221,6 +221,11 @@ type MailSendArgs struct {
 	// one from From to a subset of them spend its uses. A send that goes at once, W, asks for nothing. 0 or 1 is this
 	// mail alone. A template binds its agent's run, so one asked with no run in Action is refused.
 	Uses uint32
+	// The person's second act for a mail that wasn't sent because it was sent
+	// before: that send's time (MailSendResult.SentBefore), ms since the epoch,
+	// 0 otherwise. A use done by then no longer answers for the mail, which the
+	// gate asks for anew. No agent's tool sets it.
+	AgainMillis int64
 }
 
 // One recipient's outcome.
@@ -1421,4 +1426,12 @@ func (self *mailSendContent) notAfter(ctx context.Context) time.Time {
 		return self.replyDeadline
 	}
 	return deadline
+}
+
+// When result's mail was sent before this call, as the daemon's replies carry it; 0 for one sent now.
+func mailSentBeforeMillis(result *MailSendResult) int64 {
+	if result.SentBefore.IsZero() {
+		return 0
+	}
+	return result.SentBefore.UnixMilli()
 }

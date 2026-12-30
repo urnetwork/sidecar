@@ -1,0 +1,16 @@
+ur skillhub search: find guides for the work at hand
+
+Lists those that fit best, each with what it is for and who wrote it. Say what
+the work needs, in your words.
+
+Options:
+  <words>  what you want to do; quotes aren't needed
+
+Examples:
+  ur skillhub search reconcile a bank statement
+      the guides that fit
+  ur skillhub search --json flaky tests in go
+      the same, for a program
+
+See also:
+  ur skillhub show

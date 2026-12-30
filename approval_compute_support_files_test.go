@@ -195,7 +195,7 @@ func TestSupportFilesOnAnotherDevice(t *testing.T) {
 	world.authority.sidecars[world.requesterId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: world.requesterId.Bytes(), MemberId: world.memberId.Bytes()}, MemberId: world.memberId}
 	world.authority.stateLock.Unlock()
 	check("from the laptop", "its files are on Sam's laptop, the device that asks, where alone the support conversation's card can show them whole: approve it there")
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil); err != nil {
 		t.Fatalf("a denial: %v", err)
 	}
 }

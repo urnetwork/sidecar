@@ -35,7 +35,7 @@ var testHarnessAnsweringTests = []func(t *testing.T){
 	TestHarnessSupportReadTaintsFirstAndListTaintsNothing, TestThreadEndCheckFollowUpNeedsNoPlan, TestThreadsListShowsDroppedAndFlagsUntrustedTitles,
 	TestHarnessProblemReportsReachProgramAndEnd,
 	// services, the web, models and money
-	TestListenersHarnessTool, TestModelsListReportsHarnessStrength,
+	TestListenersHarnessTool, TestModelsListReportsHarnessStrength, TestHarnessGoAppBuildsAndRuns,
 	TestComputeBalanceToolHidesTheNetworksBalance, TestComputeSpendToolMarksUnsignedLabels, TestComputeBudgetRaiseToolFilesKind21,
 	TestSkillFindAnswersInWords, TestSkillReadHarnessEnclaveProfiles, TestWebSearchToolDisclosureAttached,
 	TestWebFetchUntaintedComposedIsRead,

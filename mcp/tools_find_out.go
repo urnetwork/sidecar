@@ -42,7 +42,9 @@ type mcpFindOut struct {
 	Ignored      int               `json:"ignored,omitempty"`
 	Withheld     int               `json:"withheld,omitempty"`
 	Coverage     []string          `json:"coverage,omitempty"`
-	Private      bool              `json:"private,omitempty"`
+	// The repos among it whose names this device put away.
+	Away    *sidecar.FileReposAway `json:"away,omitempty"`
+	Private bool                   `json:"private,omitempty"`
 }
 
 // fence puts what others wrote between the markers.
@@ -67,6 +69,6 @@ func mcpFindOutOf(places *sidecar.EvsPlaces, found *sidecar.FileFindResult, fenc
 	}
 	return &mcpFindOut{
 		Files: files(found.Files), Deleted: files(found.Deleted), DeletedCount: found.DeletedCount, Remaining: found.Remaining, Hidden: found.Hidden,
-		Ignored: found.Ignored, Withheld: found.Withheld, Coverage: found.Coverage, Private: found.Private,
+		Ignored: found.Ignored, Withheld: found.Withheld, Coverage: found.Coverage, Away: found.Away, Private: found.Private,
 	}
 }

@@ -1411,6 +1411,8 @@ type RecordAppendArgs struct {
 
 // What record_append filed.
 type RecordAppendResult struct {
+	// The entry filed: zero while Spooled, and for a claim or handoff in team mode, whose announcement rides the
+	// sidecar's card in LogId and is no entry (§16.11's carrier row).
 	EntryId Id
 	LogId   Id
 	// The entry waits unsealed in the spool, so it has no id yet: no log takes it now.

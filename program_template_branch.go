@@ -539,16 +539,18 @@ func (self *templateObjects) addCommit(ctx context.Context, pack *templatePack, 
 		}
 		known = append(known, parentTree)
 	}
-	if err := self.addTree(ctx, pack, &evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, 0, tree, known); err != nil {
+	tally := &evsGitTreeTally{settings: DefaultEvsGitTreeSettings(), refusal: ErrProgramInvalid}
+	if err := self.addTree(ctx, pack, tally, "", tree, known); err != nil {
 		return err
 	}
 	_, err = pack.add(kind, content)
 	return err
 }
 
-// Adds a tree, whose path takes pathByteCount bytes, and all below it but what one of the known trees holds under the
-// same name.
-func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tally *evsGitTreeTally, pathByteCount int, tree EvsGitOid, known []EvsGitOid) error {
+// Adds the tree whose folder is at prefix and all below it but what one of the known trees holds under the same name. A
+// tree goes into the pack after what is below it, so the pack's own bound doesn't end a walk down the guest's folders: the
+// tally does.
+func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, tally *evsGitTreeTally, prefix string, tree EvsGitOid, known []EvsGitOid) error {
 	if pack.seen[tree] || slices.Contains(known, tree) {
 		return nil
 	}
@@ -556,20 +558,20 @@ func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, ta
 	for _, each := range known {
 		trees = append(trees, &each)
 	}
-	var content []byte
-	sides, err := tally.openTrees(pathByteCount, func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
+	content := []byte{}
+	sides, err := tally.openTrees(len(prefix), func(oid EvsGitOid) ([]EvsGitRawEntry, error) {
 		if oid != tree {
 			return evsGitSortedEntries(ctx, self, &oid)
 		}
-		kind, encoded, err := self.ReadGitObject(ctx, oid)
+		kind, held, err := self.ReadGitObject(ctx, oid)
 		if err != nil {
 			return nil, err
 		}
 		if kind != evsGitTreeKind {
 			return nil, ErrEvsGitObjectInvalid
 		}
-		content = encoded
-		return EvsGitTreeRead(encoded)
+		content = held
+		return EvsGitTreeRead(held)
 	}, trees...)
 	if err != nil {
 		return err
@@ -605,7 +607,7 @@ func (self *templateObjects) addTree(ctx context.Context, pack *templatePack, ta
 				below = append(below, entry.Oid)
 			}
 		}
-		if err := self.addTree(ctx, pack, tally, pathByteCount+len(row.Name)+1, row.Oid, below); err != nil {
+		if err := self.addTree(ctx, pack, tally, prefix+string(row.Name)+"/", row.Oid, below); err != nil {
 			return err
 		}
 	}

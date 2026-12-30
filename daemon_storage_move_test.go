@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
@@ -199,4 +200,61 @@ func TestDaemonNamesTheComputersToTurnOnFirst(t *testing.T) {
 		*reply.TurnOn[0] != (DaemonStorageTurnOn{SidecarId: nasId, Name: "nas", HeardAtMs: 7}) || *reply.TurnOn[1] != (DaemonStorageTurnOn{SidecarId: phoneId, Name: "phone", Phone: true}) {
 		t.Fatalf("%+v, %+v", reply.Refusal, reply.TurnOn)
 	}
+}
+
+// A move has ended for its person once every repo is with our servers. What this device kept of them goes minutes or days
+// later, and the run stands until then: a move that still showed one would have `ur storage migrate` wait for all of it.
+func TestDaemonShowsAMoveThatOnlyCleansAsEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, _ := newTestStorageMoves(t, ctx)
+		arrives := make(chan struct{})
+		mover.goOn = func(ctx context.Context, migrationId Id) error {
+			if migration, err := mover.engine.Get(migrationId); err != nil || migration.Stage == StorageMoveStageCleaning {
+				// something is still here
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-arrives:
+			}
+			return mover.step(migrationId, StorageMoveStageCleaning)
+		}
+		move := testStorageMove(StorageMoveStageFiles)
+		if err := mover.engine.save(move); err != nil {
+			t.Fatal(err)
+		}
+		methods := daemonStorageMigrateMethodsByName(newDispatchTestDaemon(t))
+		shows := func(state SidecarMigrationState, running bool) {
+			t.Helper()
+			synctest.Wait()
+			if !moves.View(move.MigrationId).Active {
+				t.Fatalf("no run stands at %s", state)
+			}
+			listed, err := callDaemonStorageMigrate(t, methods[DaemonMethodStorageMigrations], moves.sidecar, &DaemonStorageMigrationsParams{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			migrations := listed.(*DaemonStorageMigrationsReply).Migrations
+			if len(migrations) != 1 || migrations[0].State != string(state) || migrations[0].Running != running {
+				t.Fatalf("listed as %+v, not %s with running %t", migrations, state, running)
+			}
+			answer := callDaemonStorageMigrateReply(t, methods[DaemonMethodStorageResume], moves.sidecar, &DaemonStorageMigrationParams{Migration: move.MigrationId.String()})
+			if answer.Refusal != nil || answer.Migration == nil || answer.Migration.State != string(state) || answer.Migration.Running != running {
+				t.Fatalf("answered as %+v, not %s with running %t", answer, state, running)
+			}
+		}
+		moves.goOn()
+		shows(SidecarMigrationRunning, true)
+		close(arrives)
+		shows(SidecarMigrationDone, false)
+		requireStorageMoveStage(t, moves, move.MigrationId, SidecarMigrationRunning, StorageMoveStageCleaning)
+		status := &SidecarStorageState{}
+		moves.sidecar.StorageMigrations().FillStorageStatus(status)
+		if status.Migration != string(SidecarMigrationDone) || status.Migrations != 0 || status.MigrationBytes != 0 {
+			t.Fatalf("ur storage status shows %d migrations of %d bytes, the newest %q", status.Migrations, status.MigrationBytes, status.Migration)
+		}
+	})
 }

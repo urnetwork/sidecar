@@ -145,11 +145,17 @@ type Subprotocol struct {
 	// connect's outside internal tests (rpc_session_proof.go)
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
+	// whether connect is renewing a session with a peer: connect's outside internal tests (rpc_session_proof.go)
+	sessionRenewing subprotocolSessionRenewingFunction
 	send            subprotocolSendFunction
-	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
+	// asks for a new contract with a silent peer (stream_keepalive.go, rpc_contract_ack.go): the client's RenewContract
+	// outside internal tests
 	renewContract func(peerId connect.Id) bool
-	// ends the subscription to connect's word that an established session may have moved to a new epoch
-	// (stream_session.go)
+	// when rpc_contract_ack.go last asked for one with each peer
+	contractAsks contractAsks
+	// subscribes to connect's word that an established session may have moved to a new epoch, and ends this dispatcher's
+	// own subscription (stream_session.go)
+	subscribeMoved      func(moved func()) (remove func())
 	removeSessionsMoved func()
 
 	// the reply queue, which runSender drains
@@ -164,6 +170,8 @@ type Subprotocol struct {
 	// sources with a queue, which is to say a worker
 	sourceIdPeers      map[connect.Id]*subprotocolPeer
 	sourceIdIdentities map[connect.Id]subprotocolPeerIdentity
+	// the session of each peer that moved to another epoch than its Hello proved, until the peer's next Hello (sessionMovedUnproved)
+	sourceIdMovedSessions map[connect.Id]subprotocolSessionSlot
 	// the last verified Hello's serial, one up per Hello this dispatcher verified (rpc_peer.go)
 	helloSerial uint64
 	// request types and their functions, as setMessageTypeDispatch registered them
@@ -390,14 +398,15 @@ func (self *Subprotocol) peerLaneOpts(destinationId connect.Id) []any {
 	return []any{connect.ForceStream()}
 }
 
-// The send option a reply rides: the request's own lane and encryption session, as connect's reply rule has it
+// The send option a reply to peerId rides: the request's own lane and encryption session, as connect's reply rule has it
 // (connect/CODESTYLE.md, routing keys), on a contract that is no companion, since a same-network reply rides the
-// reach rules like any other send (plan-ACL-network-reply-contracts). The stream lane stays only while
-// EnablePeerP2p and the network's direct_links are on: off, a sidecar asks for no stream (D-PROTO-10), so a forcing peer
-// moves only its own sends.
-func (self *Subprotocol) replyLane(transferKey connect.TransferKey) connect.TransferKey {
+// reach rules like any other send (plan-ACL-network-reply-contracts). The stream lane stays only where a send of this
+// side's own to the peer takes it (peerLaneOpts): whoever this side has not verified, or reaches over the relay alone, may
+// ask on that lane, and an answer there would show it this device's address (D-PROTO-10). So a forcing peer moves only its
+// own sends. An answer of several envelopes takes its lane once, since its chunks are put together in order.
+func (self *Subprotocol) replyLane(peerId connect.Id, transferKey connect.TransferKey) connect.TransferKey {
 	transferKey.CompanionContract = false
-	if !self.settings.EnablePeerP2p || !self.directLinksOn() {
+	if transferKey.ForceStream && len(self.peerLaneOpts(peerId)) == 0 {
 		transferKey.ForceStream = false
 	}
 	return transferKey
@@ -410,6 +419,7 @@ type subprotocolSeams struct {
 	sessionOf         func(peer connect.Peer) subprotocolSession
 	sessionExporter   subprotocolSessionExporterFunction
 	sessionReady      subprotocolSessionReadyFunction
+	sessionRenewing   subprotocolSessionRenewingFunction
 	send              subprotocolSendFunction
 	renewContract     func(peerId connect.Id) bool
 	pins              identityPinSource
@@ -476,12 +486,15 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sessionOf:             seams.sessionOf,
 		sessionExporter:       seams.sessionExporter,
 		sessionReady:          seams.sessionReady,
+		sessionRenewing:       seams.sessionRenewing,
+		subscribeMoved:        seams.sessionsMoved,
 		send:                  seams.send,
 		renewContract:         seams.renewContract,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
 		senderDone:            make(chan struct{}),
 		sourceIdPeers:         map[connect.Id]*subprotocolPeer{},
 		sourceIdIdentities:    map[connect.Id]subprotocolPeerIdentity{},
+		sourceIdMovedSessions: map[connect.Id]subprotocolSessionSlot{},
 		messageTypeDispatches: map[uint32]*subprotocolDispatch{},
 		helloFlights:          map[connect.Id]*helloFlight{},
 		helloResultWaitCounts: map[connect.Id]int{},
@@ -526,6 +539,12 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.sessionReady == nil {
 		self.sessionReady = self.connectSessionReady
+	}
+	if self.sessionRenewing == nil {
+		self.sessionRenewing = self.connectSessionRenewing
+	}
+	if self.subscribeMoved == nil {
+		self.subscribeMoved = connectSessionsMoved(env.Client)
 	}
 	if 0 < len(env.Binding) {
 		// a binding that does not verify leaves no proof to show, and every peer refuses it anyway
@@ -580,11 +599,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 			subscribe = connectPeerSessionLost(env.Client)
 		}
 		self.removePeerSessionLost = subscribe(self.peerSessionLost)
-		subscribeMoved := seams.sessionsMoved
-		if subscribeMoved == nil {
-			subscribeMoved = connectSessionsMoved(env.Client)
-		}
-		self.removeSessionsMoved = subscribeMoved(self.sessionsMoved)
+		self.removeSessionsMoved = self.subscribeMoved(self.sessionsMoved)
 	}
 
 	// last, so connect calls the handler only on a dispatcher that is whole
@@ -696,6 +711,10 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			self.stats.identityRefusedCount.Add(1)
 			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
 				// no stream before a verified Hello: an open is rejected INVALID (§6.4)
+				if self.sessionMovedUnproved(sourceId, session) {
+					self.offerReply(streamMovedRejectReply(sourceId, peer.TransferKey, envelope.StreamId))
+					return
+				}
 				self.offerReply(streamRejectReply(sourceId, peer.TransferKey, envelope.StreamId, protocol.StreamRejectCode_SR_INVALID))
 				return
 			}

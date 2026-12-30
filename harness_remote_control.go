@@ -147,6 +147,8 @@ type harnessLinkPermit struct {
 	current func() bool
 	// writes a link that was opened into this device's record, or refuses it
 	opened func(session *HarnessRemoteSession) error
+	// whether the device is another member's, whose owner granted its management (requestedSshDevice)
+	requested bool
 	// for the member's own agents' enclaves alone, and else for one device alone (harness_enclave_link.go)
 	ownEnclaves bool
 }

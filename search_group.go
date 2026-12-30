@@ -6,7 +6,7 @@
 //	agent   key (network, sidecar_id, agent label, else agent_id), from a record entry's or run card's registered
 //	        fields (the writer as the hit's signer, 8 agent_id, 9 the label) or a directory announcement's (the
 //	        sidecar_id as its signer, 8, 9); a hit with no signer, label or agent_id is in no agent's group
-//	run     key run_id (field 10)
+//	run     key run:<run_id> (field 10)
 //	repo    key repo_id
 //	shows   the label, the sidecar, its member or sponsor, last_activity (its newest hit), active, runs (run_id,
 //	        title, started, last activity, ended), claims (the claim's name, text, expires, state), hit_count and its
@@ -129,6 +129,14 @@ type SearchGroup struct {
 	Top []SearchHit
 }
 
+// What begins the key of a group by run, and of one that no hit names. An answer to an agent is read for secrets, and the
+// hex digits of a run's id or of a hash, alone in a field named "key", read as one (record_redact_entropy.go), so each says
+// what it is. A repo's key is its id as a UUID, which never reads as one.
+const (
+	searchGroupRunPrefix    = "run:"
+	searchGroupHiddenPrefix = "hidden:"
+)
+
 // The key a hit groups under by, and whether it groups at all.
 func searchGroupKey(hit *SearchHit, by SearchGroupBy, networkId Id) (string, bool) {
 	switch by {
@@ -136,7 +144,7 @@ func searchGroupKey(hit *SearchHit, by SearchGroupBy, networkId Id) (string, boo
 		return hit.Repo.String(), true
 	case SearchGroupByRun:
 		runId := searchHitField(hit, searchFieldRunId)
-		return runId, runId != ""
+		return searchGroupRunPrefix + runId, runId != ""
 	case SearchGroupByAgent:
 		agent := searchHitField(hit, searchFieldAgentLabel)
 		if agent == "" {
@@ -271,7 +279,7 @@ func searchGroup(hits []SearchHit, shown []SearchHit, by SearchGroupBy, networkI
 		if !named[group] {
 			// no hit shows who the group is: its key is opaque, and it names no agent, run or sidecar
 			sum := sha256.Sum256([]byte(group.Key))
-			group.Key = hex.EncodeToString(sum[:16])
+			group.Key = searchGroupHiddenPrefix + hex.EncodeToString(sum[:16])
 			group.AgentLabel, group.AgentId, group.SidecarId, group.MemberId = "", "", nil, nil
 		}
 		slices.SortStableFunc(group.Top, func(a SearchHit, b SearchHit) int {

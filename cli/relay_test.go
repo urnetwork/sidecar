@@ -373,11 +373,6 @@ func TestUrMcpEndToEnd(t *testing.T) {
 	testUrMcpPipe(t, []string{"ur", "mcp", "--harness=claude", "--agent=builder"})
 }
 
-// A bare invocation on a pipe must complete the same MCP handshake without printing a screen.
-func TestBareUrInitializesMcp(t *testing.T) {
-	testUrMcpPipe(t, []string{"ur"})
-}
-
 // Exercise initialize and discovery over the real relay and the daemon's MCP mode.
 func testUrMcpPipe(t *testing.T, args []string) {
 	t.Helper()

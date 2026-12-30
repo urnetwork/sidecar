@@ -11,6 +11,9 @@
 //	          through the core's statement poster, then runs §11.12's creation from the route on (EvsClient.CreateRepo
 //	          with ResumeRepoId: placement, KF1's group, activation). With no poster, as on a daemon nobody confirmed
 //	          anything to, it journals nothing and answers ErrEvsNoStatementPoster until another device's vault stands
+//	newest    before it journals one it has the log read to its end, and goes by what that shows (§7.9's restart row): a
+//	          device that starts again stands on the log it kept, which may lack the vault another device made since.
+//	          Where the log isn't read, as while the device is offline, no vault is begun
 //	race      then it waits for a state whose vault rule sees its RepoCreate, StateWait at a time, at most
 //	          StateWaitCount times: its own repo is the vault, or an earlier one is, which takes everything, and then
 //	          it files RepoDelete{now} for its own repo before anything is written there, so one vault is left. A
@@ -115,6 +118,9 @@ type RecordVaultArgs struct {
 	FileStatement EvsFileStatementFunction
 	// The newest verified state.
 	Auth func() RecordAuthView
+	// Answers once Auth rests on what this device read of the network's log to its end since it started; an error begins
+	// no vault. Asked before one is begun, nil where Auth needs no such wait.
+	Newest func(ctx context.Context) error
 	// Nil: no vault is ever filed here.
 	Authority RecordVaultAuthority
 	// The record component's sealed directory.
@@ -129,6 +135,7 @@ type RecordVault struct {
 	client        *EvsClient
 	fileStatement EvsFileStatementFunction
 	auth          func() RecordAuthView
+	newest        func(ctx context.Context) error
 	authority     RecordVaultAuthority
 	store         SidecarStore
 	clock         Clock
@@ -151,6 +158,7 @@ func NewRecordVault(args *RecordVaultArgs) (*RecordVault, error) {
 		client:        args.Client,
 		fileStatement: args.FileStatement,
 		auth:          args.Auth,
+		newest:        args.Newest,
 		authority:     args.Authority,
 		store:         args.Store,
 		clock:         clockOrReal(args.Clock),
@@ -225,22 +233,20 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 		journal = nil
 	}
 	if journal == nil {
-		auth := self.auth()
-		memberId, ok := auth.Member(self.sidecarId)
-		if !ok {
-			return Id{}, fmt.Errorf("%w: no member", ErrRecordVaultNotCreator)
+		vaultId, memberId, err := self.standing()
+		if err != nil || vaultId != (Id{}) {
+			return vaultId, err
 		}
-		if vaultId, ok := auth.Vault(memberId); ok {
-			return vaultId, nil
-		}
-		if self.authority == nil || !self.authority.VaultCreator(self.sidecarId, memberId) {
-			return Id{}, ErrRecordVaultNotCreator
+		if self.newest != nil {
+			// the state may be the one a start kept, from before another device made the vault
+			if err := self.newest(ctx); err != nil {
+				return Id{}, fmt.Errorf("record vault: whether the log's end holds a vault: %w", err)
+			}
+			if vaultId, memberId, err = self.standing(); err != nil || vaultId != (Id{}) {
+				return vaultId, err
+			}
 		}
 		journal = &recordVaultJournal{RepoId: NewEvsRepoId(), MemberId: memberId, Step: recordVaultStepFiling}
-		if self.client.Repo(journal.RepoId).FiledBy(self.fileStatement).statements() == nil {
-			// a device that files nothing by itself begins nothing: the vault another device makes is its answer later
-			return Id{}, ErrEvsNoStatementPoster
-		}
 		if err := self.writeJournal(journal); err != nil {
 			return Id{}, err
 		}
@@ -295,6 +301,27 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 			return Id{}, err
 		}
 	}
+}
+
+// The vault of this sidecar's member that stands at the newest verified state, or a zero id and the member this sidecar
+// may begin one for.
+func (self *RecordVault) standing() (vaultId Id, memberId Id, err error) {
+	auth := self.auth()
+	memberId, ok := auth.Member(self.sidecarId)
+	if !ok {
+		return Id{}, Id{}, fmt.Errorf("%w: no member", ErrRecordVaultNotCreator)
+	}
+	if vaultId, ok := auth.Vault(memberId); ok {
+		return vaultId, memberId, nil
+	}
+	if self.authority == nil || !self.authority.VaultCreator(self.sidecarId, memberId) {
+		return Id{}, Id{}, ErrRecordVaultNotCreator
+	}
+	if self.fileStatement == nil && self.client.args.FileStatement == nil {
+		// a device that files nothing by itself begins nothing: the vault another device makes is its answer later
+		return Id{}, Id{}, ErrEvsNoStatementPoster
+	}
+	return Id{}, memberId, nil
 }
 
 // Whether the client's verified state holds repoId's RepoCreate.

@@ -5,6 +5,8 @@ package sidecar
 import (
 	"fmt"
 	"net/http"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,6 +46,30 @@ func newTestDeviceRoomPlatform(connectedCount int64) *testDeviceRoomPlatform {
 	}}
 	platform.connectedCount.Store(connectedCount)
 	return platform
+}
+
+// Waits until every watch of a hold stands in its own select again: it has then taken each change that was made before, and
+// looks no more until another comes. What must not happen has no event of its own to wait for.
+func testAwaitDeviceLimitWatch(t *testing.T) {
+	t.Helper()
+	const watch = "(*sidecarConnectGeneration).watchDeviceLimit("
+	testAwaitDone(t, "the watch of the hold to rest", func() bool {
+		stacks := make([]byte, 16*1024*1024)
+		watches := 0
+		for _, stack := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			// goroutine 7 [select, 2 minutes]:, then the function that it stands in
+			header, frames, _ := strings.Cut(stack, "\n")
+			if !strings.Contains(frames, watch) {
+				continue
+			}
+			function, _, _ := strings.Cut(frames, "\n")
+			if !strings.Contains(header, "[select") || !strings.Contains(function, watch) {
+				return false
+			}
+			watches += 1
+		}
+		return 0 < watches
+	})
 }
 
 // A device held off at the network's number of devices says how many of how many are connected, tells its host, and is
@@ -118,8 +144,7 @@ func TestADeviceRefusedTwiceWaitsForItsNextLook(t *testing.T) {
 	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.DeviceLimit != nil })
 	retryTime := time.Now().Add(20 * time.Minute)
 	platform.retryTime.Set(retryTime)
-	// what must not happen has no event to wait for
-	time.Sleep(200 * time.Millisecond)
+	testAwaitDeviceLimitWatch(t)
 	if status := sidecar.Status(); status.DeviceLimit == nil || !status.DeviceLimitRetryAt.Equal(retryTime) {
 		t.Fatalf("held off until %s by %+v, want until %s", status.DeviceLimitRetryAt, status.DeviceLimit, retryTime)
 	}
@@ -165,14 +190,13 @@ func TestTheStoragesDeviceHeldOffTriesOnceItServesTheStorage(t *testing.T) {
 	// refused while it is registered already: it waits for its next look, as any device
 	platform.retryTime.Set(time.Now().Add(15 * time.Minute))
 	awaitSidecarStatus(t, sidecar, held)
-	// what must not happen has no event to wait for
-	time.Sleep(200 * time.Millisecond)
+	testAwaitDeviceLimitWatch(t)
 	if status := sidecar.Status(); !held(status) {
 		t.Fatalf("a refused device tried again at once: %+v", status)
 	}
 	// the storage moved away, and came back
 	sidecar.storageJoin().serves.Set(false)
-	time.Sleep(200 * time.Millisecond)
+	testAwaitDeviceLimitWatch(t)
 	if status := sidecar.Status(); !held(status) {
 		t.Fatalf("a device that no longer holds the storage tried again: %+v", status)
 	}
@@ -210,11 +234,7 @@ func TestADeviceHeldOffWaitsWhereApiKnowsNoDeviceLimit(t *testing.T) {
 	retryTime := time.Now().Add(15 * time.Minute)
 	platform.retryTime.Set(retryTime)
 	before := platform.askCount.Load()
-	for end := time.Now().Add(30 * time.Second); platform.askCount.Load() < before+5; time.Sleep(time.Millisecond) {
-		if !time.Now().Before(end) {
-			t.Fatal("the device doesn't look for room")
-		}
-	}
+	testAwaitDone(t, "the device's looks for room", func() bool { return before+5 <= platform.askCount.Load() })
 	if status := sidecar.Status(); status.DeviceLimit != nil || !status.DeviceLimitRetryAt.Equal(retryTime) {
 		t.Fatalf("held off until %s by %+v, want until %s", status.DeviceLimitRetryAt, status.DeviceLimit, retryTime)
 	}

@@ -79,7 +79,7 @@ func TestInboxesLosingDevicesTellsWhoGoesOnReading(t *testing.T) {
 func TestSignMemberRevokeIsHeldForAnInboxsKeys(t *testing.T) {
 	net, member, first, _ := newTestConfigMemberRemoveNet(t)
 	groupId := net.inbox(first, "the leaving member's group", protocol.RepoInbox_REPO_INBOX_GROUP)
-	sidecar, _, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	sidecar, _, deltaApi, _ := newTestMemberRemover(t, net)
 	ctx := context.Background()
 	held := &InboxKeysError{}
 	if _, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil); !errors.Is(err, ErrInboxKeysLost) || !errors.As(err, &held) ||

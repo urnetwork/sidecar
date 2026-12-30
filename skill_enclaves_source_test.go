@@ -154,11 +154,15 @@ func TestEnclaveSkillSource(t *testing.T) {
 			absent = append(absent, tool)
 		}
 	}
-	// a Harness in a browser has no enclave of its own to ask for and no SSH: there the skill's reader goes by its rule on
-	// a missing control
+	// a Harness in a browser has no SSH, and of the browsers' builds the page's alone has the tools for enclaves, all of
+	// them (TestPageHasTheToolsForEnclavesAndSpending) or none: there the skill's reader goes by its rule on a missing
+	// control
 	want := []string{}
 	if runtime.GOOS == "js" {
-		want = []string{"enclave_list", "enclave_create", "enclave_start", "ssh_exec"}
+		want = []string{"ssh_exec"}
+		if !HarnessToolRegistered("enclave_stop") {
+			want = []string{"enclave_list", "enclave_create", "enclave_start", "ssh_exec"}
+		}
 	}
 	if !slices.Equal(absent, want) {
 		t.Errorf("the Harness does not register %v, which the enclave skill names, want %v", absent, want)

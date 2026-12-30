@@ -43,8 +43,10 @@ type fakeMcpToolNetwork struct {
 	// what the person's mcp_mail switch answers (tools_mail_switch.go): nil, on, by default
 	mcpMail error
 	// The current network or member read rule and the standing grant of the one harness process, if any.
-	floorRule    sidecar.ComputeModelRule
-	floorErr     error
+	floorRule sidecar.ComputeModelRule
+	floorErr  error
+	// the rule this device last verified, which a restore goes on by while the read of the current one fails
+	floorHeld    bool
 	floorProcess sidecar.ProcessIdentity
 	floorGrant   sidecar.Id
 }

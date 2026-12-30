@@ -236,9 +236,23 @@ func (self *Sidecar) StorageRestoreGiveUp(ctx context.Context, origin SidecarAct
 	return nil
 }
 
-// Deletes every file of the store in directory under its lock, the format file last: a kill part way leaves a store
-// that opens as one, damaged and named by storage.state for the next call.
+// Deletes the store in directory: every file of it under its lock, the format file last, so that a kill part way leaves a
+// store that opens as one, damaged and named by storage.state for the next call. Then the directory itself where the host
+// can (StorageFsStores): one that stays counts as a store that can't be read, which a sign-out takes for a move's second
+// one and refuses (storage_logout.go). Nothing of the store left is done.
 func removeStorageStore(ctx context.Context, storageFs StorageFs, directory string) error {
+	if err := removeStorageStoreFiles(ctx, storageFs, directory); err != nil {
+		return err
+	}
+	stores, ok := storageFs.(StorageFsStores)
+	if !ok {
+		return nil
+	}
+	return stores.RemoveStorageRoot(directory)
+}
+
+// Deletes all that the store in directory holds, under its lock, which is given back at the end. The lock's own file stays.
+func removeStorageStoreFiles(ctx context.Context, storageFs StorageFs, directory string) error {
 	root, err := storageFs.OpenStorageRoot(directory)
 	if err != nil {
 		return err

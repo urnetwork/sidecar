@@ -128,3 +128,83 @@ func TestStorageMigrateMovesStagedContentOfAStoreThatTookIt(t *testing.T) {
 		world.checkMoved(migration, paths)
 	}
 }
+
+// The copy loses a small file's content after the version had come. The source holds that content in its push's record
+// alone, or in a part's, and lists nothing of it, so only what the mover noted tells. The move stops there, and the source
+// keeps everything.
+func TestStorageMigrateStopsAtAStagedSegmentThatTheCopyLost(t *testing.T) {
+	for _, inParts := range []bool{false, true} {
+		store := newEpochWorld(t)
+		mirrorWorldAdmin(store, "w")
+		w := store.device("w", nil)
+		writeStagedFiles(t, store, w)
+		if _, err := w.write("large", versionlessContent("a large file", 40*1024)); err != nil {
+			t.Fatal(err)
+		}
+		world := newMigrateWorldOf(t, store, w)
+		world.openReseed(world.destination.host)
+		lost := ""
+		engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+			if barrier != sidecar.StorageMigrateBarrierFinal || lost != "" {
+				return nil
+			}
+			var err error
+			lost, err = world.loseStagedSegment(inParts)
+			return err
+		})
+		world.propose(engine)
+		migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+		if err != nil {
+			t.Fatalf("in parts %t: %v", inParts, err)
+		}
+		if migration.State != sidecar.SidecarMigrationClashed || lost == "" || migration.Repos[0].MismatchKey != lost {
+			t.Fatalf("in parts %t: without %s the move is %s, naming %q", inParts, lost, migration.State, migration.Repos[0].MismatchKey)
+		}
+		if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			t.Fatalf("in parts %t: the source is %s", inParts, state)
+		}
+	}
+}
+
+// Deletes one segment of the destination's copy that the source lists nothing of: of the push that has several, which came
+// in parts, or of one that has a single one. The answer is its key in a list.
+func (self *migrateWorld) loseStagedSegment(inParts bool) (string, error) {
+	listed := self.sourceSegments()
+	cluster, err := self.destination.host.Blobs.SegmentCluster()
+	if err != nil {
+		return "", err
+	}
+	prefix := "seg/" + sidecar.EvsKeyId(self.repoId) + "/"
+	pushKeys := map[sidecar.Id][]string{}
+	for startAfter, more := "", true; more; {
+		var infos []*sidecar.BlobInfo
+		if infos, more, err = cluster.List(self.ctx, prefix, startAfter, 1000); err != nil {
+			return "", err
+		}
+		for _, info := range infos {
+			startAfter = info.Key
+			if _, ok := listed[info.Key]; ok {
+				continue
+			}
+			object, err := cluster.Get(self.ctx, info.Key)
+			if err != nil {
+				return "", err
+			}
+			body, err := readAllAndClose(object)
+			if err != nil {
+				return "", err
+			}
+			header, err := sidecar.ParseEvsKind5SegmentHeader(body)
+			if err != nil {
+				return "", err
+			}
+			pushKeys[header.PushId] = append(pushKeys[header.PushId], info.Key)
+		}
+	}
+	for _, keys := range pushKeys {
+		if inParts == (1 < len(keys)) {
+			return "seg/" + strings.TrimPrefix(keys[0], prefix), cluster.Delete(self.ctx, keys[0])
+		}
+	}
+	return "", fmt.Errorf("no staged segment among those of %d pushes", len(pushKeys))
+}

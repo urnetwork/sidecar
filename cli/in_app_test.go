@@ -43,9 +43,9 @@ func TestNothingTakesTheAppForUr(t *testing.T) {
 	}
 }
 
-// What the daemon in an app leaves out against `ur daemon`, whole: its service's sockets, the start at sign-in and the
-// update, which are the app's own, the drain a signal begins, since an app ends all of it in one bound, and ur as the
-// browsers' helper, which is the app's program there. Mail, the Bot, the programs' schedules
+// What the daemon in an app leaves out against `ur daemon`, whole: its service's sockets, the start at sign-in, the update
+// and the crash file, which are the app's own. An ending app's gateway doesn't drain, since the app gives all of it one
+// bound, and the browser's native host is the app's own program in place of ur's. Mail, the Bot, the programs' schedules
 // (Daemon.HostLocalProgramSchedules), the bridges and the Go apps are ur daemon's, so nothing else may stand behind the
 // question whether an app runs it.
 func TestInAppDaemonLeavesOutOnlyThese(t *testing.T) {
@@ -90,7 +90,7 @@ func TestInAppDaemonLeavesOutOnlyThese(t *testing.T) {
 	}
 	want := []string{
 		"cmd_daemon.go daemon.Close", "cmd_daemon.go daemon.RegisterMethod", "cmd_daemon.go newUrDaemonSignIn",
-		"cmd_daemon.go signIn.methods", "cmd_daemon.go startUrDaemonUpdate", "cmd_daemon.go stopServing",
+		"cmd_daemon.go signIn.methods", "cmd_daemon.go startUrDaemonCrashFile", "cmd_daemon.go startUrDaemonUpdate", "cmd_daemon.go stopServing",
 		"cmd_daemon.go urDaemonServingContext", "cmd_daemon.go urGatewayInheritedListeners",
 		"native_host_keep.go self.nativeHostPlan", "native_host_keep.go urHarnessExecutable",
 	}
@@ -168,6 +168,26 @@ func TestInAppDaemonWaitsForASidecarThatClosesLate(t *testing.T) {
 	if wait < 0 || release < wait || strings.Count(string(source), "daemon.ReleaseLock()") != 1 ||
 		strings.Count(string(source), "cli.inApp.closedLate(running.CloseAndWait)") != 1 {
 		t.Fatalf("the wait at %d, the lock back at %d", wait, release)
+	}
+}
+
+// Where the programs of the app's process leave outside the VPN, both of the daemon's gits read this computer alone.
+func TestInAppDaemonsGitReachesNoNetworkOutsideTheVpn(t *testing.T) {
+	for _, leaves := range []bool{true, false} {
+		if daemon := (&urInAppDaemon{args: &sidecar.InAppDaemonArgs{ProgramsLeaveVpn: leaves}}); daemon.programsLeaveVpn() != leaves {
+			t.Errorf("an app whose programs leave outside the VPN is %t, and the daemon says otherwise", leaves)
+		}
+	}
+	if (*urInAppDaemon)(nil).programsLeaveVpn() {
+		t.Error("ur's git reaches no network")
+	}
+	source, err := os.ReadFile("cmd_daemon.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the restore points' git reaches no network in any daemon (mcp's TestRestorePointReachesNoRemote)
+	if line := "settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()"; strings.Count(string(source), line) != 1 {
+		t.Errorf("the daemon is without %q", line)
 	}
 }
 

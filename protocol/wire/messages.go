@@ -178,10 +178,15 @@ type MailRequest struct {
 	Cc      []string `json:"cc,omitempty"`
 	Subject string   `json:"subject"`
 	Text    string   `json:"text"`
+	// send it though it was sent before: that send's time (MailResult)
+	AgainMillis int64 `json:"again_ms,omitempty"`
 }
 
 type MailResult struct {
 	Recipients []*MailRecipient `json:"recipients"`
+	// nothing was sent now: this same mail was sent at this time, ms since the
+	// epoch
+	SentBeforeMillis int64 `json:"sent_before_ms,omitempty"`
 }
 
 type MailRecipient struct {

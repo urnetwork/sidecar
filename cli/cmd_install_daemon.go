@@ -39,6 +39,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 func init() {
@@ -657,13 +658,22 @@ func heldStoreOf(ctx context.Context, cli *urCli, network string) (string, int64
 	return "", 0, nil
 }
 
-// Whether this device still holds a store of its own beside the one it uses now, as an island after ur storage join until
-// ur storage migrate has moved every repo of it (§11.13.1), and the bytes on this disk that would go with the state.
-func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bool, int64, error) {
+// A store of its own that a device still holds beside the one it uses now, with something in it that did not move.
+type urUnmovedStore struct {
+	// the bytes on this disk that would go with the state
+	byteCount int64
+	// what moves the rest, for the person to run; "" where no command does
+	keep string
+}
+
+// The store of its own that this device still holds beside the one it uses now, as an island after ur storage join until
+// every repo of it has moved (§11.13.1): nil where nothing of it is left that somebody would miss. The list of what each
+// device listens on and the settings, which each store keeps of its own, stay behind every join and are no such thing.
+func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (*urUnmovedStore, error) {
 	wizard := &urStorageWizard{cli: cli, network: network.NetworkId.String()}
 	migrations, err := wizard.list(ctx)
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	freed := map[sidecar.Id]bool{}
 	for _, migration := range migrations {
@@ -671,22 +681,34 @@ func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bo
 			freed[repo.RepoId] = freed[repo.RepoId] || repo.Step == string(sidecar.SidecarMigrationStepFreed)
 		}
 	}
-	unmoved := slices.ContainsFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool {
+	store := &urUnmovedStore{}
+	unmoved := false
+	for _, migration := range migrations {
 		if migration.Holder != nil || migration.Source.HolderId == nil || network.SidecarId == nil || *migration.Source.HolderId != *network.SidecarId {
-			return false
+			continue
 		}
-		return !urStorageMigrationEnded(migration) ||
-			slices.ContainsFunc(migration.Repos, func(repo *sidecar.DaemonStorageMigrationRepo) bool { return !freed[repo.RepoId] })
-	})
+		if urStorageMigrationOpen(migration) {
+			unmoved, store.keep = true, "ur storage migrate"
+			break
+		}
+		unmoved = unmoved || slices.ContainsFunc(migration.Repos, func(repo *sidecar.DaemonStorageMigrationRepo) bool {
+			return !freed[repo.RepoId] && sidecar.SidecarMigrationKindKeepsBar(protocol.RepoKind(protocol.RepoKind_value[repo.Kind]))
+		})
+	}
 	if !unmoved {
-		return false, 0, nil
+		return nil, nil
+	}
+	if store.keep == "" {
+		if store.keep, err = unmovedStoreJoin(ctx, cli, network); err != nil {
+			return nil, err
+		}
 	}
 	stateDirectory, err := cli.stateDirectory(cli.instance)
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	// store/<network_id>/, and store/<network_id>-<g8>/ beside it while a store moves (sidecar.StorageStoreDirectoryName)
-	byteCount, stores, current := int64(0), filepath.Join(stateDirectory, "store"), sidecar.StorageStoreDirectoryName(network.NetworkId, nil)
+	stores, current := filepath.Join(stateDirectory, "store"), sidecar.StorageStoreDirectoryName(network.NetworkId, nil)
 	err = filepath.WalkDir(stores, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			// the daemon runs, and removes a file of its own as it goes
@@ -702,13 +724,30 @@ func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bo
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {
-			byteCount += info.Size()
+			store.byteCount += info.Size()
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	})
-	return true, byteCount, err
+	return store, err
+}
+
+// The command that brings again what an ended move left on this device: ur storage join, where this device's join is what
+// left it there, and "" for a move that nobody can take further. ur storage migrate goes on only with one that hasn't ended.
+func unmovedStoreJoin(ctx context.Context, cli *urCli, network *urNetworkStatus) (string, error) {
+	page, err := newUrStorageBring(cli, network.NetworkId.String()).page(ctx)
+	if rpcErr := (*sidecar.DaemonRpcError)(nil); errors.As(err, &rpcErr) && rpcErr.Code == urDaemonRpcMethodNotFound {
+		// an older daemon has no such page
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if page.Stage == sidecar.StorageJoinPageDone && page.SomeStays {
+		return "ur storage join", nil
+	}
+	return "", nil
 }
 
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
@@ -748,6 +787,9 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			}
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageShared)
 		case sidecar.SidecarLogoutStorageUnknown:
+			if signOut.Moving {
+				return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, errUrLogoutMoving)
+			}
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
 		}
 		if signOut.Removed {
@@ -757,18 +799,22 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 		}
 		if what == "" {
 			// a store it held before it joined the one it uses now stays here until its move
-			unmoved, byteCount, err := unmovedStore(ctx, cli, &network)
+			unmoved, err := unmovedStore(ctx, cli, &network)
 			if isNothingEnrolled(err) {
 				continue
 			}
 			if err != nil {
 				return false, fmt.Errorf("uninstall stopped: network %s's migrations could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
 			}
-			if unmoved {
-				cli.printf("network %s: this device still holds the store it used before, %s, which has not moved whole; --purge deletes it. To keep it, first run: ur storage migrate --network=%s\n",
-					network.NetworkId, urStorageSizeText(byteCount), network.NetworkId)
+			if unmoved != nil {
+				way := ""
+				if unmoved.keep != "" {
+					way = fmt.Sprintf(". To keep it, first run: %s --network=%s", unmoved.keep, network.NetworkId)
+				}
+				cli.printf("network %s: this device still holds the store it used before, %s, which has not moved whole; --purge deletes it%s\n",
+					network.NetworkId, urStorageSizeText(unmoved.byteCount), way)
 				held = append(held, network.NetworkId.String())
-				total += byteCount
+				total += unmoved.byteCount
 				continue
 			}
 		}

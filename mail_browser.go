@@ -166,7 +166,7 @@ type MailBrowserDeskArgs struct {
 	Networks func() []*MailBrowserNetwork
 	// Asks for this computer's unlock (PersonUnlockDesk).
 	Ask func(ctx context.Context, prompt *PersonUnlockPrompt) error
-	// Counts as a use of this computer's networks, for ServeApp alone: ur daemon does so for every call. Nil for nothing.
+	// Counts as a use of this computer's networks, for ServeJson alone: ur daemon does so for every call. Nil for nothing.
 	Use func(ctx context.Context)
 	// Nil is the default, real time and no logging.
 	Settings *MailBrowserSettings
@@ -799,6 +799,11 @@ func (self *MailBrowserDesk) Address(ctx context.Context, request *MailBrowserRe
 	if err != nil {
 		return nil, err
 	}
+	// read first, as a fill reads its login, so that a computer which can give nothing, as one that was taken out, asks
+	// nobody
+	if text := self.notReady(ctx, page.network); text != "" {
+		return nil, refuseMailBrowser(MailBrowserRefusedNotReady, text)
+	}
 	answer := &MailBrowserFill{}
 	err = self.unlocked(ctx, page, request, caller, &PersonUnlockPrompt{Purpose: PersonUnlockFillAddress}, func(ctx context.Context) error {
 		password, err := page.client.GenerateBookPassword(ctx, self.settings.PasswordLength, self.settings.PasswordClasses)
@@ -1001,6 +1006,24 @@ func (self *MailBrowserDesk) Serve(ctx context.Context, method string, request *
 		return answer, nil
 	}
 	return nil, ErrMailClientInvalid
+}
+
+// Serve for an app that has the browsers' requests itself (nativehost's ServeApp), as the reply's JSON, which the caller
+// clears once it is written: a fill holds a secret.
+func (self *MailBrowserDesk) ServeJson(ctx context.Context, method string, request *MailBrowserRequest, caller *MailBrowserCaller) ([]byte, error) {
+	if self.args.Use != nil {
+		// the person asks: a keychain that the idle time closed opens, as for a call of ur daemon's
+		self.args.Use(ctx)
+	}
+	reply, err := self.Serve(ctx, method, request, caller)
+	if err != nil {
+		return nil, err
+	}
+	if fill, ok := reply.(*MailBrowserFill); ok {
+		defer fill.clearUnlocked()
+		return fill.appendUnlocked(make([]byte, 0, fill.unlockedByteCount())), nil
+	}
+	return json.Marshal(reply)
 }
 
 // The browsers of the network networkId, for its person's app and ur: the paired ones and those that ask. One that asks is

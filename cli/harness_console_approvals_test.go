@@ -103,7 +103,18 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	}
 	show(resolved)
 
-	item.Uncounted, item.Decisions = false, nil
+	// a request of this device's own whose approval takes a presence key, and the person has none here (owner decision 1151)
+	item.Uncounted, item.KeyMissing, item.Decisions = false, true, []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}
+	pending()
+	press(open)
+	// the line is as wide as the screen, so its last word goes on in the next row
+	if text := show(nil); strings.Contains(text, "your presence key signs the answer") || !strings.Contains(text, "you have none here") ||
+		!strings.Contains(strings.ReplaceAll(text, "\n  ", ""), "Approve it on sam-phone.") || !strings.Contains(text, "› Deny") || strings.Contains(text, "  Approve\n") {
+		t.Errorf("an approval that takes a missing presence key shows\n%s", text)
+	}
+	show(resolved)
+
+	item.KeyMissing, item.Decisions = false, nil
 	pending()
 	press(open)
 	if text := show(nil); !strings.Contains(text, "another of your devices") || strings.Contains(text, "Approve") {
@@ -116,6 +127,24 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	if screen.approvalWaits() {
 		t.Fatal("a request that was read is asked for again")
 	}
+	show(resolved)
+
+	// a request that a disclosure opens takes a no alone until the disclosure's line is here: the takeover asks for the
+	// request again, and then shows it as this device does, which the run's event can't
+	item.Text, item.AwaitsDisclosure, item.Decisions = "Make a cloud computer. No disclosure yet.", true, []string{sidecar.SidecarDecisionDeny}
+	pending()
+	press(open)
+	if text := show(nil); !strings.Contains(text, "No disclosure yet.") || strings.Contains(text, "  Approve\n") || !screen.approvalWaits() {
+		t.Fatalf("a request without its disclosure shows\n%s", text)
+	}
+	item.Text, item.AwaitsDisclosure = "Make a cloud computer. What it lets others see.", false
+	item.Decisions = []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}
+	// as the live view does each approvalRetry while approvalWaits
+	screen.open(t.Context(), screen.input.activePill)
+	if text := show(nil); !strings.Contains(text, "What it lets others see.") || !strings.Contains(text, "  Approve") || screen.approvalWaits() {
+		t.Fatalf("a request with its disclosure shows\n%s", text)
+	}
+	item.Text, item.Decisions = "", nil
 	show(resolved)
 
 	// a daemon that can't read its requests says why, and the takeover asks it again

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -20,7 +21,7 @@ import (
 // A Git repository's files are changed in a clone, and the caller has none.
 var ErrGitRepository = errors.New("this repository is written with Git: change it in your workspace, then commit and push")
 
-// The network's files. Not safe for concurrent use, as a script isn't.
+// The network's files.
 type Evs struct {
 	// The network by its name, "" for the only one.
 	Network string
@@ -33,7 +34,8 @@ type Evs struct {
 	// Asks whether a script may replace or remove as many files as this. An error is a no.
 	Ask func(ctx context.Context, count int) error
 
-	repos []*sidecar.ScriptRepo
+	stateLock sync.Mutex
+	repos     []*sidecar.ScriptRepo
 }
 
 var _ urbash.Evs = (*Evs)(nil)
@@ -48,7 +50,7 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 		return nil
 	}
 	var found *sidecar.ScriptRepo
-	for _, repo := range self.repos {
+	for _, repo := range self.known() {
 		// a name with a / is shown with a - for it
 		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
 		repoId, err := sidecar.ParseToolId(name)
@@ -63,16 +65,33 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 	return found
 }
 
+func (self *Evs) known() []*sidecar.ScriptRepo {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.repos
+}
+
+func (self *Evs) keep(repos []*sidecar.ScriptRepo) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.repos = repos
+}
+
+// Asks for the repositories again when they are next looked for, as a shell that stays open does for each command.
+func (self *Evs) Forget() { self.keep(nil) }
+
 func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
-	if self.repos == nil {
+	known := self.known()
+	if known == nil {
 		reply := &sidecar.ScriptReposReply{}
 		if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
 			return nil, err
 		}
-		self.repos = reply.Repos
+		known = reply.Repos
+		self.keep(known)
 	}
 	repos := []*urbash.Repo{}
-	for _, repo := range self.repos {
+	for _, repo := range known {
 		repos = append(repos, &urbash.Repo{Id: repo.RepoId.String(), Name: repo.Name, Locked: repo.Locked, ReadOnly: repo.ReadOnly, Git: repo.Git})
 	}
 	return repos, nil

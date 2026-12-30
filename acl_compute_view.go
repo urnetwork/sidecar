@@ -75,16 +75,24 @@ func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
 
 // Whether the policy installed here is of an older head than the one this device has applied, whose own is on its way.
 func (self *Sidecar) computePolicyInstalling() bool {
+	_, installing := self.computePolicyInstalls()
+	return installing
+}
+
+// computePolicyInstalling, and the channel that closes once another policy is installed, nil where none ever was.
+func (self *Sidecar) computePolicyInstalls() (changed <-chan struct{}, installing bool) {
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return false
+		return nil, false
 	}
 	engine, client := follower.StandingPolicy()
-	if engine == nil || client == nil || client.Fork() != nil {
-		return false
+	if engine == nil || client == nil || client.Fork() != nil || engine.installed.Load() == nil {
+		return nil, false
 	}
+	// armed before the look, so an install that lands between them closes it
+	_, changed = engine.installWake.Get()
 	installed, state := engine.installed.Load(), client.State()
-	return installed != nil && installed.local != nil && state != nil && installed.state.Pin().GetVersion() < state.Pin().GetVersion()
+	return changed, installed.local != nil && state != nil && installed.state.Pin().GetVersion() < state.Pin().GetVersion()
 }
 
 // Reads effective signed config and its installed local ACL policy at one exact pin.

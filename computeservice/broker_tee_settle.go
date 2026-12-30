@@ -89,12 +89,13 @@ func computeTeeRefusedStatus(status int) bool {
 	return 400 <= status && status < 500 || status == http.StatusServiceUnavailable || status == computeTeeStatusOverloaded
 }
 
-// The status the device is told: the provider's, but a 503 for one about URnetwork's own account there, which the
-// person can do nothing about.
+// The status the device is told: the provider's, but a 502 for one about URnetwork's own account there, which the
+// person can do nothing about. The device moves a call on from a 503, an instance at capacity, and there is one account
+// for every instance, so the next ones would refuse it as well.
 func (self *computeTeeRefusal) deviceStatus() int {
 	switch self.status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
-		return http.StatusServiceUnavailable
+		return http.StatusBadGateway
 	}
 	return self.status
 }

@@ -262,8 +262,9 @@ func newTestAppliedPush(t *testing.T, topics ...string) *testSubprotocol {
 	return fixture
 }
 
-// A generation's push may apply the page that says the conversation moved before the client's part attaches. The
-// client is told as it attaches, and reads what moved while the device was away.
+// A generation's push may apply the page that says the conversation moved before the client's part attaches. A client
+// that asks for events (support_agreement_test.go) is told as its part attaches, and reads what moved while the device
+// was away.
 func TestSupportHintComponentHearsWhatMovedBeforeIt(t *testing.T) {
 	for _, moved := range []bool{true, false} {
 		world := newTestSupportWorld(t)
@@ -272,11 +273,10 @@ func TestSupportHintComponentHearsWhatMovedBeforeIt(t *testing.T) {
 			topics = append(topics, PushTopicSupport)
 		}
 		fixture := newTestAppliedPush(t, topics...)
+		world.pass()
 		if testSupportWoke(world.client) {
 			t.Fatal("the client was woken before its part attached")
 		}
-		// its person agreed to the notice before, so the client asks for events
-		world.client.askingOnce.Do(func() { close(world.client.asking) })
 		if err := (&supportHintComponent{client: world.client}).Attach(&SidecarEnv{Ctx: t.Context(), Subprotocol: fixture.subprotocol}); err != nil {
 			t.Fatal(err)
 		}

@@ -854,8 +854,12 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 		}
 		return value
 	}
+	key := id(group.Key)
+	if runId, ok := strings.CutPrefix(group.Key, searchGroupRunPrefix); ok {
+		key = searchGroupRunPrefix + id(runId)
+	}
 	out := &SearchToolGroup{
-		Key: id(group.Key), AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,
+		Key: key, AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,
 		Active: group.Active, LastActivity: searchToolTime(group.LastActivity), HitCount: group.HitCount,
 	}
 	if group.SidecarId != nil {

@@ -7,6 +7,9 @@
 //	off          k+1 versionless over a versioned k: with its content unchanged and k's chain holding no diff or inline
 //	             record, it cites k's records as kind 1, uploading nothing; else it writes one checkpoint, or chunks,
 //	             as kind 5, keeping k's unchanged kind-1 chunks as kind 1
+//	slots        in a slot-keyed repo the version that keeps none of k's kind-1 chunks any more writes every chunk anew: a
+//	             kind-5 chunk that k had beside them is under a slot of k's, none of which a version without kind-1
+//	             content may name (evs_citation.go)
 //	setting      k+1 versionless over a versionless k with its content unchanged rewrites nothing stored: k's
 //	             unstaged locators stay as they are, and staged content stages again
 //	on           k+1 versioned over a versionless k starts history: with its content unchanged it adopts k's unstaged
@@ -21,6 +24,7 @@ package sidecar
 import (
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -99,6 +103,9 @@ func EvsPlanFormat2Links(args *EvsPlanFormat2Args) ([]*EvsPlannedLink, EvsCheckp
 			previousSource, previousChain = args.PreviousContent, args.PreviousChain
 		}
 		chunks, err := EvsPlanChunks(args.Content, previousSource, previousChain, args.RewriteAll)
+		if err == nil && args.SlotKeyed && versionless && evsLastVersionedChunkGoes(previousChain, chunks) {
+			chunks, err = EvsPlanChunks(args.Content, nil, nil, true)
+		}
 		if err != nil {
 			return nil, EvsCheckpointNone, err
 		}
@@ -132,4 +139,19 @@ func EvsPlanFormat2Links(args *EvsPlanFormat2Args) ([]*EvsPlannedLink, EvsCheckp
 		reason = EvsCheckpointVersionless
 	}
 	return []*EvsPlannedLink{link}, reason, nil
+}
+
+// Whether a versionless version's chunks keep some of the chain before it and none of its kind-1 ones, where it had any.
+func evsLastVersionedChunkGoes(previousChain []*protocol.EvsLocator, chunks []*EvsChunkPlan) bool {
+	isVersioned := func(locator *protocol.EvsLocator) bool {
+		return protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT
+	}
+	keepsOwn, keepsVersioned := false, false
+	for _, chunk := range chunks {
+		if chunk.Kept != nil {
+			keepsOwn = keepsOwn || !isVersioned(chunk.Kept)
+			keepsVersioned = keepsVersioned || isVersioned(chunk.Kept)
+		}
+	}
+	return keepsOwn && !keepsVersioned && slices.ContainsFunc(previousChain, isVersioned)
 }

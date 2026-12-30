@@ -1061,8 +1061,9 @@ func (self *cloudCreateRun) admit(ctx context.Context, record *CloudStackRecord)
 	}
 	approvalId, err := network.OpenCloudIndexerAdmission(ctx, *record.SidecarId, record.SafetyNumber)
 	switch {
-	case errors.Is(err, ErrSidecarApprovalAuthority) && network.cloudAdmitted(*record.SidecarId):
-		// the person's approval landed since the look above, while api was asked for the VM's identity
+	case err != nil && network.cloudAdmitted(*record.SidecarId):
+		// the person's approval landed since the look above, while api was asked for the VM's identity: whatever the asking
+		// ended with, there is nothing left to ask
 		return "", nil
 	case record.ApprovalId != nil && errors.Is(err, errCloudIdentityUnread) && !errors.Is(ctx.Err(), context.Canceled):
 		// the approval is open already, and a phone that changes networks misses an answer: the next look asks again
@@ -1405,7 +1406,9 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 	}
 	indexerStands, err := self.endIndexer(ctx, record, false)
 	if isOnItsWay && store.holds && CloudErrorCode(err) == CloudCodeRevokeFirst {
-		// the log that would take the revocation is on the disk that goes, by the person's word, with everything it let in
+		// the log that would take the revocation is on the disk that goes, by the person's word, with everything it let in. Or
+		// it is the old holder's, held for a move into this enclave, and takes nothing before the enclave is gone. One that
+		// took it goes on, and has the designation to end as well
 		indexerStands, err = true, nil
 	}
 	if store.loses && errors.Is(err, ErrSidecarActPending) {
@@ -2047,7 +2050,7 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 		return nil, err
 	}
 	if settings != nil && settings.enclaveCollateral != nil {
-		collateral = settings.enclaveCollateral()
+		collateral = settings.enclaveCollateral().(*AttestCollateralClient)
 	}
 	offers := settings
 	if offers == nil {

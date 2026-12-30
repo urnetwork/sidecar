@@ -91,6 +91,8 @@ type GoAppSettings struct {
 	FollowInterval time.Duration
 	// how often a device that waits for another one looks
 	PlaceInterval time.Duration
+	// how often a Go app in an agent's run asks whether that run goes on
+	AgentInterval time.Duration
 }
 
 // The limits that every host has unless it sets others.
@@ -114,21 +116,8 @@ func DefaultGoAppSettings() *GoAppSettings {
 		StatusInterval:     2 * time.Second,
 		FollowInterval:     time.Minute,
 		PlaceInterval:      2 * time.Second,
+		AgentInterval:      2 * time.Second,
 	}
-}
-
-// The agent whose run a Go app runs in, and what that agent may use.
-type goAppAgent struct {
-	name  string
-	tools []string
-}
-
-// The agent's own tool for each call that needs something. An agent without it has no such act, and neither does its Go
-// app. An agent publishes by ur in its shell, so without a shell it can't.
-var goAppAgentTools = map[string]string{
-	"evs.read": HarnessToolEvsRead, "evs.list": HarnessToolEvsList, "evs.write": HarnessToolEvsWrite, "evs.remove": HarnessToolEvsDelete,
-	"evs.watch": HarnessToolEvsList,
-	"mail.send": "mail_send", "tls.listen": harnessToolBash,
 }
 
 // What a run waits for the person with.
@@ -161,7 +150,7 @@ type goAppRun struct {
 
 	harness *HarnessRun
 	// nil for the person's own run
-	agent *goAppAgent
+	agent *GoAppAgentRun
 	acts  *goAppActs
 	log   *goAppLog
 	// tells whoever watches that the run isn't as it was
@@ -203,10 +192,9 @@ type goAppRun struct {
 }
 
 var (
-	errGoAppRefused   = newGoAppError(GoAppCodeRefused, "the person didn't allow this", nil)
-	errGoAppReadOnly  = newGoAppError(GoAppCodeRefused, "the person allowed reading this and nothing more", nil)
-	errGoAppEnded     = newGoAppError(GoAppCodeClosed, "the Go app ended", nil)
-	errGoAppAgentTool = newGoAppError(GoAppCodeRefused, "the agent that started this Go app can't do this itself", nil)
+	errGoAppRefused  = newGoAppError(GoAppCodeRefused, "the person didn't allow this", nil)
+	errGoAppReadOnly = newGoAppError(GoAppCodeRefused, "the person allowed reading this and nothing more", nil)
+	errGoAppEnded    = newGoAppError(GoAppCodeClosed, "the Go app ended", nil)
 )
 
 // ur.device info: what the program may know of itself without asking.
@@ -217,21 +205,21 @@ func goAppInfoCall(ctx context.Context, run *goAppRun, request *goAppRequest) (a
 	return &wire.InfoResult{Name: run.name, Sha256: run.sha256, Device: run.deviceName, CanListen: run.network.canListen()}, nil, nil
 }
 
-// In an agent's run, whether that agent has the tool of a call itself, as "evs.read".
-func (self *goAppRun) agentMay(call string) error {
+// In an agent's run, whether that agent may make a call itself now, as "evs.read". Nil in a person's.
+func (self *goAppRun) agentMay(ctx context.Context, call string) error {
 	if self.agent == nil {
 		return nil
 	}
-	if tool := goAppAgentTools[call]; tool == "" || !slices.Contains(self.agent.tools, tool) {
-		return errGoAppAgentTool
+	if err := self.network.agentRefusal(); err != nil {
+		return err
 	}
-	return nil
+	return self.agent.admit(ctx, call)
 }
 
 // Whether the call may run, waiting for the person where nobody has said yet. A publish's permission comes with it.
 func (self *goAppRun) need(ctx context.Context, request *goAppRequest, need *goAppNeed) (*GoAppPermission, error) {
 	if self.agent != nil {
-		return nil, self.agentMay(request.name())
+		return nil, self.agentMay(ctx, request.name())
 	}
 	key := need.key()
 	for {
@@ -308,6 +296,12 @@ func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func(ap
 	defer self.showApproval(need, nil)
 	var decidedId *Id
 	for {
+		if self.agent != nil {
+			// the person may have decided long after the agent's run was over
+			if err := self.agent.goesOn(); err != nil {
+				return err
+			}
+		}
 		err := act(decidedId)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {

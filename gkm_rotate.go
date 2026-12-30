@@ -180,7 +180,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
 		// the new generation's link opens the one below it to every holder at this state
-		if err := self.checkRecordsLog(state); err != nil {
+		if err := self.checkRecordsLog(ctx, state); err != nil {
 			return nil, err
 		}
 		parent := top.generation.Rotate
@@ -844,7 +844,7 @@ func (self *gkmGroupManager) askLate(ctx context.Context, state GkmAuthView, gro
 		if client.args.ReaderKeySha256 == nil {
 			return
 		}
-		keySha256 = client.args.ReaderKeySha256()
+		keySha256 = client.args.ReaderKeySha256(self.repoId)
 		if len(keySha256) != gkmDigestByteCount {
 			client.askReaderKey(now)
 			return
