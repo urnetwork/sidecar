@@ -138,6 +138,16 @@ func (self *run) run(ctx context.Context) error {
 	if text == "" {
 		return self.withoutExpression()
 	}
+	if by := strings.Join(options.by, ", "); strings.Contains(by, "(") && !strings.Contains(text, ";") {
+		// --by month(day): what stands after by in an expression can be reckoned
+		text, options.by = text+" by "+by, nil
+	}
+	if options.where != "" {
+		if strings.Contains(text, ";") {
+			return refuse("--where is for one expression. Put a where at the end of each")
+		}
+		text += " where " + options.where
+	}
 	statements, err := parse(text, self.sheet, self.settings)
 	wants := (*wantsTable)(nil)
 	needs := errors.As(err, &wants) || err == nil && len(options.by) != 0

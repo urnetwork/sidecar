@@ -2,6 +2,7 @@ package calc
 
 import (
 	"math/big"
+	"time"
 
 	"github.com/urnetwork/sidecar/decimal"
 )
@@ -301,4 +302,54 @@ func eachNot(self *evaluator, one *node, values []value) value {
 		return fail(failureValue, "%s: %q is neither true nor false", self.source(one), shorten(values[0].text, self.settings))
 	}
 	return truthValue(number.number.Sign() == 0)
+}
+
+func eachYear(self *evaluator, one *node, values []value) value {
+	return self.dayPart(one, values[0], func(day time.Time) int { return day.Year() })
+}
+
+func eachMonth(self *evaluator, one *node, values []value) value {
+	return self.dayPart(one, values[0], func(day time.Time) int { return int(day.Month()) })
+}
+
+func eachDay(self *evaluator, one *node, values []value) value {
+	return self.dayPart(one, values[0], func(day time.Time) int { return day.Day() })
+}
+
+// How many days there are from the second to the first, as in Excel.
+func eachDays(self *evaluator, one *node, values []value) value {
+	end, failed := self.dayOf(one, values[0])
+	if failed != nil {
+		return *failed
+	}
+	start, failed := self.dayOf(one, values[1])
+	if failed != nil {
+		return *failed
+	}
+	return wholeValue(int64(end.Sub(start) / (24 * time.Hour)))
+}
+
+func (self *evaluator) dayPart(one *node, day value, part func(day time.Time) int) value {
+	if day.kind == valueBlank {
+		// Excel has the empty cell for a day of 1900
+		return value{}
+	}
+	found, failed := self.dayOf(one, day)
+	if failed != nil {
+		return *failed
+	}
+	return wholeValue(int64(part(found)))
+}
+
+func (self *evaluator) dayOf(one *node, day value) (time.Time, *value) {
+	if day.kind == valueFailure {
+		return time.Time{}, &day
+	}
+	if day.kind == valueText && isDay(day.text) {
+		if found, err := time.Parse(time.DateOnly, day.text[:10]); err == nil {
+			return found, nil
+		}
+	}
+	failed := fail(failureValue, "%s: %q isn't written as a day is, 2025-03-14", self.source(one), shorten(day.show(self.settings), self.settings))
+	return time.Time{}, &failed
 }

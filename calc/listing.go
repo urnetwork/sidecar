@@ -7,7 +7,7 @@ import (
 )
 
 // The operators that there are, as a list shows them.
-const operatorsText = "operators: + - * / ^ ( )  15%  15% of 80  7 % 3 (mod)  compare: = <> < <= > >="
+const operatorsText = `operators: + - * / ^ ( )  15%  15% of 80  7 % 3 (mod)  "a" & "b"  compare: = <> < <= > >=  after it: where, by, as`
 
 // All that ur calc has, by Excel's kinds, from the table that it reckons with.
 func listing() string {

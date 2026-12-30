@@ -26,6 +26,8 @@ type function struct {
 	each func(self *evaluator, one *node, values []value) value
 	// Reckons one value from all the values of its arguments.
 	all func(self *call) value
+	// Its arguments are a range and what its cells have to be, as SUMIF's.
+	hasCriteria bool
 	// It takes texts and what went wrong, and not only numbers.
 	takesAll bool
 	// An example of it with its answer.
@@ -40,11 +42,12 @@ const (
 	kindStatistical = "statistical"
 	kindLookup      = "lookup"
 	kindLogical     = "logical"
+	kindDate        = "date"
 	kindOurs        = "beyond Excel"
 )
 
 // The kinds in the order that a list has them.
-var functionKinds = []string{kindMath, kindStatistical, kindLookup, kindLogical, kindOurs}
+var functionKinds = []string{kindMath, kindStatistical, kindLookup, kindLogical, kindDate, kindOurs}
 
 var functions = sync.OnceValue(func() []*function {
 	return []*function{
@@ -72,6 +75,8 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "sign", kind: kindMath, usage: "sign(x)", least: 1, most: 1, each: eachSign, example: "sign(-0.00001)", answer: "-1"},
 		{name: "sqrt", kind: kindMath, usage: "sqrt(x)", least: 1, most: 1, each: eachSqrt, example: "sqrt(16)", answer: "4"},
 		{name: "sum", kind: kindMath, usage: "sum(range)", least: 1, most: anyCount, all: allSum, example: "sum(40.00, 112.50, 61.90)", answer: "214.40"},
+		{name: "sumif", kind: kindMath, usage: "sumif(range, \">100\", sum_range)", least: 2, most: 3, all: allSumIf, hasCriteria: true, takesAll: true, example: "sumif(7, \">5\")", answer: "7"},
+		{name: "sumifs", kind: kindMath, usage: "sumifs(sum_range, range, \">100\", ...)", least: 3, most: anyCount, all: allSumIfs, hasCriteria: true, takesAll: true, example: "sumifs(7, 3, \"3\")", answer: "7"},
 		{name: "sumproduct", kind: kindMath, usage: "sumproduct(range, range, ...)", least: 1, most: anyCount, all: allSumProduct, takesAll: true, example: "sumproduct(3, 4)", answer: "12"},
 		{name: "sumsq", kind: kindMath, usage: "sumsq(range)", least: 1, most: anyCount, all: allSumSquares, example: "sumsq(3, 4)", answer: "25"},
 		{name: "trunc", kind: kindMath, usage: "trunc(x, places)", least: 1, most: 2, each: eachRoundDown, example: "trunc(-8.9)", answer: "-8"},
@@ -86,13 +91,19 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "radians", kind: kindMath, usage: "radians(x)", least: 1, most: 1, each: eachRadians, example: "radians(270)", answer: "4.71238898038469"},
 
 		{name: "average", aliases: []string{"mean", "avg"}, kind: kindStatistical, usage: "average(range)", least: 1, most: anyCount, all: allAverage, example: "average(10, 7, 9, 27, 2)", answer: "11"},
+		{name: "averageif", kind: kindStatistical, usage: "averageif(range, \">100\", average_range)", least: 2, most: 3, all: allAverageIf, hasCriteria: true, takesAll: true, example: "averageif(7, \">5\")", answer: "7"},
+		{name: "averageifs", kind: kindStatistical, usage: "averageifs(average_range, range, \">100\", ...)", least: 3, most: anyCount, all: allAverageIfs, hasCriteria: true, takesAll: true, example: "averageifs(7, 3, \"3\")", answer: "7"},
 		{name: "count", kind: kindStatistical, usage: "count(range)", least: 1, most: anyCount, all: allCount, example: "count(4, 5, 6)", answer: "3"},
 		{name: "counta", kind: kindStatistical, usage: "counta(range)", least: 1, most: anyCount, all: allCountAll, takesAll: true, example: "counta(4, \"a\")", answer: "2"},
 		{name: "countblank", kind: kindStatistical, usage: "countblank(range)", least: 1, most: 1, all: allCountBlank, takesAll: true, example: "countblank(4)", answer: "0"},
+		{name: "countif", kind: kindStatistical, usage: "countif(range, \">100\")", least: 2, most: 2, all: allCountIfs, hasCriteria: true, takesAll: true, example: "countif(7, \">5\")", answer: "1"},
+		{name: "countifs", kind: kindStatistical, usage: "countifs(range, \">100\", ...)", least: 2, most: anyCount, all: allCountIfs, hasCriteria: true, takesAll: true, example: "countifs(7, \">5\", 3, \"3\")", answer: "1"},
 		{name: "large", kind: kindStatistical, usage: "large(range, k)", least: 2, most: 2, all: allLarge, example: "large(7, 1)", answer: "7"},
 		{name: "max", aliases: []string{"maximum"}, kind: kindStatistical, usage: "max(range)", least: 1, most: anyCount, all: allMax, example: "max(10, 7, 9, 27, 2)", answer: "27"},
+		{name: "maxifs", kind: kindStatistical, usage: "maxifs(max_range, range, \">100\", ...)", least: 3, most: anyCount, all: allMaxIfs, hasCriteria: true, takesAll: true, example: "maxifs(7, 3, \"3\")", answer: "7"},
 		{name: "median", kind: kindStatistical, usage: "median(range)", least: 1, most: anyCount, all: allMedian, example: "median(1, 2, 3, 4, 5, 6)", answer: "3.5"},
 		{name: "min", aliases: []string{"minimum"}, kind: kindStatistical, usage: "min(range)", least: 1, most: anyCount, all: allMin, example: "min(10, 7, 9, 27, 2)", answer: "2"},
+		{name: "minifs", kind: kindStatistical, usage: "minifs(min_range, range, \">100\", ...)", least: 3, most: anyCount, all: allMinIfs, hasCriteria: true, takesAll: true, example: "minifs(7, 3, \"3\")", answer: "7"},
 		{name: "mode", aliases: []string{"mode.sngl"}, kind: kindStatistical, usage: "mode(range)", least: 1, most: anyCount, all: allMode, example: "mode(5.6, 4, 4, 3, 2, 4)", answer: "4"},
 		{name: "percentile", aliases: []string{"percentile.inc"}, kind: kindStatistical, usage: "percentile(range, k)", least: 2, most: 2, all: allPercentile, example: "percentile(7, 0.3)", answer: "7"},
 		{name: "quartile", aliases: []string{"quartile.inc"}, kind: kindStatistical, usage: "quartile(range, k)", least: 2, most: 2, all: allQuartile, example: "quartile(7, 1)", answer: "7"},
@@ -111,6 +122,11 @@ var functions = sync.OnceValue(func() []*function {
 		{name: "not", kind: kindLogical, usage: "not(a)", least: 1, most: 1, each: eachNot, takesAll: true, example: "not(1 > 2)", answer: "TRUE"},
 		{name: "or", kind: kindLogical, usage: "or(a, b, ...)", least: 1, most: anyCount, all: allOr, takesAll: true, example: "or(1 > 2, 3 > 2)", answer: "TRUE"},
 		{name: "true", kind: kindLogical, usage: "true()", least: 0, most: 0, each: eachTrue, example: "true()", answer: "TRUE"},
+
+		{name: "year", kind: kindDate, usage: "year(day)", least: 1, most: 1, each: eachYear, takesAll: true, example: "year(\"2025-03-14\")", answer: "2025"},
+		{name: "month", kind: kindDate, usage: "month(day)", least: 1, most: 1, each: eachMonth, takesAll: true, example: "month(\"2025-03-14\")", answer: "3"},
+		{name: "day", kind: kindDate, usage: "day(day)", least: 1, most: 1, each: eachDay, takesAll: true, example: "day(\"2025-03-14\")", answer: "14"},
+		{name: "days", kind: kindDate, usage: "days(end, start)", least: 2, most: 2, each: eachDays, takesAll: true, example: "days(\"2021-03-15\", \"2021-02-01\")", answer: "42"},
 
 		{name: "log2", kind: kindOurs, isOurs: true, usage: "log2(x)", least: 1, most: 1, each: eachLog2, example: "log2(1024)", answer: "10"},
 		{name: "range", kind: kindOurs, isOurs: true, usage: "range(range), the largest less the smallest", least: 1, most: anyCount, all: allRange, example: "range(10, 7, 9, 27, 2)", answer: "25"},
@@ -140,6 +156,8 @@ type call struct {
 	*evaluator
 	node      *node
 	arguments []operand
+	// Which of a range's cells count, nil for all.
+	only []bool
 }
 
 func (self *evaluator) call(one *node) operand {
@@ -199,6 +217,9 @@ func (self *call) numbers(from int) ([]value, *value) {
 			if i%4096 == 0 && self.stopped() {
 				failed := fail(failureNumber, "it takes longer than %s", self.settings.Timeout)
 				return nil, &failed
+			}
+			if self.only != nil && !self.only[i] {
+				continue
 			}
 			switch one.kind {
 			case valueNumber:
@@ -458,6 +479,9 @@ func allMax(self *call) value { return self.outermost(1) }
 
 // The smallest or the largest number, and 0 for none, as Excel has it.
 func (self *call) outermost(sign int) value {
+	if day := self.outermostDay(sign); day != "" {
+		return textValue(day)
+	}
 	numbers, failed := self.numbers(0)
 	if failed != nil {
 		return *failed
@@ -469,6 +493,27 @@ func (self *call) outermost(sign int) value {
 	for _, one := range numbers[1:] {
 		if 0 < one.number.Compare(made.number)*sign {
 			made = one
+		}
+	}
+	return made
+}
+
+// The first or the last of a column of days, "" for a column of anything else. In Excel a day is a number.
+func (self *call) outermostDay(sign int) string {
+	cells := self.arguments[0].cells
+	if len(self.arguments) != 1 || cells == nil || cells.columns == nil {
+		return ""
+	}
+	made := ""
+	for i, one := range cells.values {
+		if one.kind == valueBlank || self.only != nil && !self.only[i] {
+			continue
+		}
+		if one.kind != valueText || !isDay(one.text) {
+			return ""
+		}
+		if made == "" || 0 < strings.Compare(one.text, made)*sign {
+			made = one.text
 		}
 	}
 	return made

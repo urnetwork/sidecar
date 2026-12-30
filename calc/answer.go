@@ -25,14 +25,31 @@ type rowGroup struct {
 }
 
 // Parts the sheet's rows by the texts of some columns, in the order of the groups.
-func (self *run) groups(by []group) []*rowGroup {
+func (self *run) groups(evaluator *evaluator, by []group) ([]*rowGroup, error) {
 	keyGroups, made := map[string]*rowGroup{}, []*rowGroup{}
-	for at, row := range self.sheet.rows {
-		keys := []string{}
-		for _, one := range by {
-			if one.column < 0 {
+	reckoned := make([]operand, len(by))
+	for i, one := range by {
+		if one.node == nil {
+			continue
+		}
+		reckoned[i] = evaluator.evaluate(one.node)
+		if cells := reckoned[i].cells; cells == nil || cells.isCell || cells.width != 1 || len(cells.values) != len(evaluator.rows) {
+			return nil, refuse("%s isn't one value for each row, which groups are made by", one.title)
+		}
+	}
+	for i, at := range evaluator.rows {
+		row, keys := self.sheet.rows[at], []string{}
+		for j, one := range by {
+			switch {
+			case one.node != nil:
+				value := reckoned[j].cells.values[i]
+				if value.kind == valueFailure {
+					return nil, value.failure
+				}
+				keys = append(keys, value.show(self.settings))
+			case one.column < 0:
 				keys = append(keys, row.table.name)
-			} else {
+			default:
 				keys = append(keys, self.sheet.cell(self.sheet.columns[one.column], row))
 			}
 		}
@@ -51,7 +68,7 @@ func (self *run) groups(by []group) []*rowGroup {
 		}
 		return 0
 	})
-	return made
+	return made, nil
 }
 
 func compareKeys(x string, y string) int {
@@ -111,6 +128,7 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 			evaluator.rows = append(evaluator.rows, at)
 		}
 	}
+	all := evaluator.rows
 	made := &answerJson{Expression: text}
 	lines, last := []string{}, (*statement)(nil)
 	show := func(one value) string {
@@ -154,26 +172,37 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 				continue
 			}
 		}
-		titles := []string{}
+		if err := evaluator.keep(one, all); err != nil {
+			return err
+		}
+		titles, isNamed := []string{}, true
 		for i, result := range one.results {
 			title := evaluator.source(result)
 			if i < len(one.as) && one.as[i] != "" {
 				title = one.as[i]
 			} else if self.options.as != "" && len(one.results) == 1 {
 				title = self.options.as
+			} else {
+				isNamed = false
 			}
 			titles = append(titles, title)
 		}
 		if len(by) != 0 {
 			for at := len(by) - 1; 0 <= at; at-- {
 				title := "file"
-				if 0 <= by[at].column {
+				if by[at].node != nil {
+					title = by[at].title
+				} else if 0 <= by[at].column {
 					title = self.sheet.title(by[at].column)
 				}
 				titles = slices.Insert(titles, 0, title)
 			}
 			made.Columns, made.Rows = titles, [][]string{}
-			for _, group := range self.groups(by) {
+			groups, err := self.groups(evaluator, by)
+			if err != nil {
+				return err
+			}
+			for _, group := range groups {
 				evaluator.rows = group.rows
 				row := slices.Clone(group.keys)
 				for _, result := range one.results {
@@ -198,13 +227,23 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 			made.Notes = append(made.Notes, self.alikeGroups(made.Rows, len(by))...)
 			continue
 		}
+		if rows, ok, err := self.eachRow(evaluator, one, made, isNamed, show); err != nil {
+			return err
+		} else if ok {
+			if isNamed {
+				titles = append(self.titles(), titles...)
+			}
+			made.Columns, made.Rows = titles, rows
+			lines = append(lines, tableText(titles, rows))
+			continue
+		}
 		results := []string{}
 		for _, result := range one.results {
 			cell := evaluator.evaluate(result)
 			switch {
 			case cell.cells != nil && !cell.cells.isCell:
 				if len(one.results) != 1 {
-					return refuse("%s has a value for each row, and stands alone", evaluator.source(result))
+					return refuse("%s has a value for each row, and another result has one alone. Ask for them apart", evaluator.source(result))
 				}
 				texts := []string{}
 				for i, one := range cell.cells.values {
@@ -266,6 +305,54 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 		fmt.Fprintf(self.args.Stderr, "%s: %s\n", name, note)
 	}
 	return nil
+}
+
+// The table's columns, by header or letter.
+func (self *run) titles() []string {
+	made := []string{}
+	for at := range self.sheet.columns {
+		made = append(made, self.sheet.title(at))
+	}
+	return made
+}
+
+// Results that have a value for each row make a table: of these alone, or with a name for each, of the table's own columns with
+// these after them. ok is false for any other results, and for a single one without a name, whose values are the answer.
+func (self *run) eachRow(evaluator *evaluator, one *statement, made *answerJson, isNamed bool, show func(one value) string) (rows [][]string, ok bool, err error) {
+	if self.sheet == nil || len(one.results) == 1 && !isNamed {
+		return nil, false, nil
+	}
+	columns := [][]value{}
+	for _, result := range one.results {
+		cells := evaluator.evaluate(result).cells
+		if cells == nil || cells.isCell || cells.width != 1 || len(cells.values) != len(evaluator.rows) {
+			return nil, false, nil
+		}
+		columns = append(columns, cells.values)
+	}
+	rows = make([][]string, len(evaluator.rows))
+	for i, at := range evaluator.rows {
+		if isNamed {
+			for _, column := range self.sheet.columns {
+				rows[i] = append(rows[i], self.sheet.cell(column, self.sheet.rows[at]))
+			}
+		}
+		for j, values := range columns {
+			value := values[i]
+			text := show(value)
+			if value.kind == valueFailure {
+				if value.failure.code == failureUnclear {
+					return nil, false, value.failure
+				}
+				addOnce(&made.Notes, value.failure.text)
+			} else if region := one.results[j].region; region != nil && value.kind == valueNumber {
+				// a column that is only copied keeps how it is written
+				text = self.sheet.cell(self.sheet.columns[region.columns[0]], self.sheet.rows[at])
+			}
+			rows[i] = append(rows[i], text)
+		}
+	}
+	return rows, true, nil
 }
 
 // Groups that a person would take for one: the same but for letter case.
@@ -362,6 +449,10 @@ func (self *run) tell(made *answerJson, facts *facts) []string {
 	}
 	notes = append(notes, self.totals(facts)...)
 	notes = append(notes, made.Notes...)
+	if facts.unlike != 0 {
+		notes = append(notes, fmt.Sprintf("%s in the where is no number, and is neither more nor less than one", counted(facts.unlike, "cell")))
+	}
+	notes = append(append(slices.Clone(facts.wheres), facts.unmet...), notes...)
 	made.Notes = append(slices.Clone(notes), facts.cut...)
 	return notes
 }

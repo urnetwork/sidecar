@@ -61,6 +61,25 @@ func readTable(name string, data []byte, form tableForm, settings *Settings) (*t
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	made := &table{name: name}
+	if form.separator == "" {
+		rows, isMarkdown, err := readMarkdown(where, text, settings)
+		if err == nil && !isMarkdown && isJson(text) {
+			rows, made.format, err = readJson(where, text, settings)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if isMarkdown || made.format != "" {
+			if isMarkdown {
+				made.format = "Markdown table"
+			}
+			if made.rows, made.lastRow = rows, len(rows); form.header == nil || *form.header {
+				made.takeHeader()
+			}
+			made.leaveOut(settings)
+			return made, nil
+		}
+	}
 	separator := form.separator
 	if separator == "" {
 		var err error

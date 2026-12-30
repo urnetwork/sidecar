@@ -30,6 +30,8 @@ type value struct {
 	about bool
 	truth bool
 	text  string
+	// It is a day that the expression names, which only another day compares with.
+	isDay bool
 	// What went wrong, whose code is Excel's name for it.
 	failure *failure
 }

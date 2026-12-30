@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type nodeKind uint8
@@ -53,12 +54,19 @@ type statement struct {
 	// Columns that part the rows into groups.
 	by []group
 	as []string
+	// Which of the rows count, nil for all of them, and the words in it that are taken for texts since nothing has their name.
+	where *node
+	words []string
 	// As parser.saysE, of this statement or one before it.
 	saysE bool
 }
 
-// A column that groups are made by, -1 for the file.
-type group struct{ column int }
+// What groups are made by: a column, -1 for the file, or what is reckoned for each row.
+type group struct {
+	column int
+	node   *node
+	title  string
+}
 
 type parser struct {
 	text     string
@@ -72,6 +80,9 @@ type parser struct {
 	names map[string]bool
 	// An e stands by itself, which is a number here and would be a column of a table.
 	saysE bool
+	// Inside of a where, and the words found there that name nothing.
+	inWhere bool
+	words   []string
 }
 
 // The expression names something that only a table has, and none is given.
@@ -179,7 +190,9 @@ func (self *parser) unexpected() error {
 	case one.kind == tokenEnd:
 		return refuse("something is missing after %s", before)
 	case one.kind == tokenName && slices.Contains([]string{"where", "if", "having", "when"}, strings.ToLower(one.text)):
-		return refuse("ur calc has no %s. For the rows that meet a condition: sumproduct((amount > 100) * amount)", one.text)
+		return refuse("a condition stands at the end, as in: sum(amount) where name = \"Ilse\"")
+	case one.kind == tokenName && slices.Contains([]string{"and", "or"}, strings.ToLower(one.text)):
+		return refuse("outside of a where it is %s(..., ...), as in Excel", strings.ToUpper(one.text))
 	case one.kind == tokenSign && one.text == ")":
 		return refuse("a ) has no ( before it")
 	case one.kind == tokenSign && 0 < self.at:
@@ -233,30 +246,149 @@ func (self *parser) statement(several bool) (*statement, error) {
 			break
 		}
 	}
-	if self.isWord("group") && self.tokens[self.at+1].kind == tokenName && strings.EqualFold(self.tokens[self.at+1].text, "by") {
-		self.at += 1
-	}
-	if self.isWord("by") {
-		self.at += 1
-		for {
-			one := self.peek()
-			if one.kind != tokenName && one.kind != tokenQuoted && one.kind != tokenBracketed {
-				return nil, refuse("a column is missing after by")
-			}
+	for {
+		switch {
+		case self.isWord("where") && made.where == nil:
+			self.at += 1
 			if self.sheet == nil {
-				return nil, &wantsTable{name: one.text}
+				return nil, &wantsTable{name: "where"}
 			}
+			self.inWhere, self.words = true, nil
+			where, err := self.condition()
+			if self.inWhere = false; err != nil {
+				return nil, err
+			}
+			made.where, made.words = where, self.words
+		case self.isWord("where"):
+			return nil, refuse("one where is all there is. Put its conditions together with and")
+		case self.isWord("group") && self.tokens[self.at+1].kind == tokenName && strings.EqualFold(self.tokens[self.at+1].text, "by"):
+			self.at += 1
+		case self.isWord("by") && made.by == nil:
+			self.at += 1
+			var err error
+			if made.by, err = self.groupedBy(); err != nil {
+				return nil, err
+			}
+		default:
+			return made, nil
+		}
+	}
+}
+
+// The columns, or what is reckoned from one, that stand after by.
+func (self *parser) groupedBy() ([]group, error) {
+	made := []group{}
+	for {
+		one := self.peek()
+		if one.kind != tokenName && one.kind != tokenQuoted && one.kind != tokenBracketed {
+			return nil, refuse("a column is missing after by")
+		}
+		if self.sheet == nil {
+			return nil, &wantsTable{name: one.text}
+		}
+		if next := self.tokens[self.at+1]; one.kind == tokenName && next.kind == tokenSign && next.text == "(" {
+			node, err := self.expression()
+			if err != nil {
+				return nil, err
+			}
+			made = append(made, group{node: node, title: self.source(node.from, node.to)})
+		} else {
 			column, err := self.sheet.group(one.text)
 			if err != nil {
 				return nil, err
 			}
 			self.at += 1
-			if made.by = append(made.by, column); !self.takes(",") {
-				break
-			}
+			made = append(made, column)
+		}
+		if !self.takes(",") {
+			return made, nil
 		}
 	}
-	return made, nil
+}
+
+// A where's condition: comparisons with and, or and not between them, of which and binds closer.
+func (self *parser) condition() (*node, error) {
+	left, err := self.conditions()
+	for err == nil && self.isWord("or") {
+		self.at += 1
+		var right *node
+		if right, err = self.conditions(); err == nil {
+			left = self.binary("or", left, right)
+		}
+	}
+	return left, err
+}
+
+func (self *parser) conditions() (*node, error) {
+	left, err := self.oneCondition()
+	for err == nil && self.isWord("and") {
+		self.at += 1
+		var right *node
+		if right, err = self.oneCondition(); err == nil {
+			left = self.binary("and", left, right)
+		}
+	}
+	return left, err
+}
+
+func (self *parser) oneCondition() (*node, error) {
+	if self.depth += 1; self.settings.Depth < self.depth {
+		return nil, refuse("more than %d brackets inside each other", self.settings.Depth)
+	}
+	defer func() { self.depth -= 1 }()
+	one, next := self.peek(), self.tokens[min(self.at+1, len(self.tokens)-1)]
+	if self.isWord("not") && !(next.kind == tokenSign && next.text == "(") {
+		self.at += 1
+		inner, err := self.oneCondition()
+		if err != nil {
+			return nil, err
+		}
+		return &node{kind: nodeBinary, operator: "not", parts: []*node{inner}, from: one.from, to: inner.to}, nil
+	}
+	if self.isSign("(") {
+		// brackets around conditions, or around a part of a sum
+		at, words := self.at, self.words
+		self.at += 1
+		if inner, err := self.condition(); err == nil && self.takes(")") {
+			if next := self.peek(); next.kind == tokenEnd || next.kind == tokenName || next.kind == tokenSign && (next.text == ")" || next.text == ";") {
+				return inner, nil
+			}
+		}
+		self.at, self.words = at, words
+	}
+	left, err := self.expression()
+	if err != nil {
+		return nil, err
+	}
+	isNot := self.isWord("not")
+	if isNot {
+		self.at += 1
+	}
+	what := self.source(left.from, left.to)
+	switch {
+	case self.isWord("like"):
+		self.at += 1
+		pattern := self.peek()
+		if pattern.kind != tokenQuoted {
+			return nil, refuse("like wants a text in quotes: %s like \"Il*\"", what)
+		}
+		self.at += 1
+		made := self.binary("like", left, &node{value: textValue(pattern.text), from: pattern.from, to: pattern.to})
+		if isNot {
+			made = &node{kind: nodeBinary, operator: "not", parts: []*node{made}, from: made.from, to: made.to}
+		}
+		return made, nil
+	case self.isWord("in"):
+		return nil, refuse("write in as: %s = \"...\" or %s = \"...\"", what, what)
+	case self.isWord("between"):
+		return nil, refuse("write between as: %s >= ... and %s <= ...", what, what)
+	case self.isWord("is"):
+		return nil, refuse("write is as: %s = \"\" for an empty cell, %s <> \"\" for any other", what, what)
+	}
+	if isNot {
+		return nil, self.unexpected()
+	}
+	return left, nil
 }
 
 func (self *parser) isColumn(one token) bool {
@@ -277,20 +409,40 @@ func (self *parser) expression() (*node, error) {
 		return nil, refuse("more than %d brackets inside each other", self.settings.Depth)
 	}
 	defer func() { self.depth -= 1 }()
-	left, err := self.sum()
+	left, err := self.joined()
 	if err != nil || !self.isSign("=", "<>", "<", "<=", ">", ">=") {
 		return left, err
 	}
 	operator := self.peek().text
 	self.at += 1
-	right, err := self.sum()
+	right, err := self.joined()
 	if err != nil {
 		return nil, err
 	}
 	if self.isSign("=", "<>", "<", "<=", ">", ">=") {
 		return nil, refuse("two comparisons in a row, which Excel reads in a way that nobody means. Write AND(%s, ...)", self.source(left.from, right.to))
 	}
+	if self.inWhere {
+		if err := self.isEither(left, right); err != nil {
+			return nil, err
+		}
+	}
 	return self.binary(operator, left, right), nil
+}
+
+// Texts put together with &, which binds less than a sum.
+func (self *parser) joined() (*node, error) {
+	left, err := self.sum()
+	for err == nil && self.isSign("&") {
+		if self.at += 1; self.isSign("&") {
+			return nil, refuse("&& is AND(..., ...), as in Excel, or and in a where")
+		}
+		var right *node
+		if right, err = self.sum(); err == nil {
+			left = self.binary("&", left, right)
+		}
+	}
+	return left, err
 }
 
 func (self *parser) sum() (*node, error) {
@@ -402,7 +554,7 @@ func (self *parser) isPercent(left *node) (bool, error) {
 	case tokenEnd:
 		return true, nil
 	case tokenName:
-		for _, word := range []string{"of", "by", "group", "as", "x", "mod"} {
+		for _, word := range []string{"of", "by", "group", "as", "x", "mod", "where", "and", "or"} {
 			if strings.EqualFold(next.text, word) {
 				return true, nil
 			}
@@ -450,6 +602,14 @@ func (self *parser) primary() (*node, error) {
 		made.value = numberValue(one.number.number, one.number.places)
 		return made, nil
 	case tokenDay:
+		if self.isCompared() {
+			if !isDay(one.text) {
+				return nil, refuse("%s can be two days. Write the year first, as in 2025-03-14", one.text)
+			}
+			self.at += 1
+			made.value = value{kind: valueText, text: one.text, isDay: true}
+			return made, nil
+		}
 		return nil, refuse("%s reads as a date, and ur calc has no dates yet. For a number, put spaces around its signs", one.text)
 	case tokenSign:
 		if one.text != "(" {
@@ -478,6 +638,43 @@ func (self *parser) primary() (*node, error) {
 		return self.region(one)
 	}
 	return nil, self.unexpected()
+}
+
+// Whether the word at hand goes on with a text without quotes.
+func (self *parser) isMoreText() bool {
+	one := self.peek()
+	return one.kind == tokenNumber || one.kind == tokenName && !slices.Contains([]string{"and", "or", "not", "by", "group", "as", "where", "like", "in", "is", "between"}, strings.ToLower(one.text))
+}
+
+// A word that is a column and that the column it is compared with holds as a text.
+func (self *parser) isEither(left *node, right *node) error {
+	word := self.source(right.from, right.to)
+	if left.kind != nodeRegion || right.kind != nodeRegion || right.region.isCell || len(left.region.columns) != 1 || len(right.region.columns) != 1 ||
+		strings.ContainsFunc(word, func(c rune) bool { return c != '_' && !unicode.IsLetter(c) && !unicode.IsDigit(c) }) {
+		return nil
+	}
+	column, isLetter := self.sheet.columns[left.region.columns[0]], func(name string) bool {
+		at, err := self.sheet.named(name)
+		return err == nil && at < 0 && placeOf(name) != -1
+	}
+	if isLetter(word) && !isLetter(self.source(left.from, left.to)) {
+		return refuse("%s is column %s here. Write \"%s\" for the text, %s:%s for the column", word, word, word, word, word)
+	}
+	for _, row := range self.sheet.rows {
+		if alike(self.sheet.cell(column, row), word) {
+			at := letterOf(right.region.columns[0])
+			return refuse("%s is a text in %s, and column %s as well. Write \"%s\" for the text, %s:%s for the column", word, self.sheet.title(left.region.columns[0]), at, word, at, at)
+		}
+	}
+	return nil
+}
+
+// Whether the word at hand is a side of a comparison by itself.
+func (self *parser) isCompared() bool {
+	isComparison := func(at int) bool {
+		return 0 <= at && at < len(self.tokens) && self.tokens[at].kind == tokenSign && slices.Contains([]string{"=", "<>", "<", "<=", ">", ">="}, self.tokens[at].text)
+	}
+	return isComparison(self.at-1) || isComparison(self.at+1)
 }
 
 // Whether the word at hand is a whole argument of a function of ranges.
@@ -525,7 +722,7 @@ func (self *parser) call(one token) (*node, error) {
 			// an argument that is left out is an empty cell, as in Excel
 			made.parts = append(made.parts, &node{from: self.peek().from, to: self.peek().from})
 		} else {
-			part, err := self.expression()
+			part, err := self.argument(function)
 			if err != nil {
 				return nil, err
 			}
@@ -546,6 +743,18 @@ func (self *parser) call(one token) (*node, error) {
 	}
 	made.to = self.tokens[self.at-1].to
 	return made, self.complete(made)
+}
+
+// One argument. SUMIF's condition is a text in Excel, ">100", and can mean nothing else without its quotes.
+func (self *parser) argument(function *function) (*node, error) {
+	if one := self.peek(); function.hasCriteria && self.isSign("=", "<>", "<", "<=", ">", ">=") {
+		next := self.tokens[self.at+1]
+		if next.kind == tokenNumber || next.kind == tokenName || next.kind == tokenQuoted || next.kind == tokenDay {
+			self.at += 2
+			return &node{value: textValue(one.text + next.text), from: one.from, to: next.to}, nil
+		}
+	}
+	return self.expression()
 }
 
 // The first column of the table, which has a cell for every row.
@@ -572,7 +781,7 @@ func (self *parser) complete(made *node) error {
 		}
 		made.parts = []*node{{kind: nodeRegion, region: &region{columns: []int{column}}, from: made.from, to: made.to}}
 	}
-	if len(made.parts) < function.least || function.most < len(made.parts) {
+	if len(made.parts) < function.least || function.most < len(made.parts) || function.hasCriteria && function.most == anyCount && (len(made.parts)-function.least)%2 != 0 {
 		return refuse("%s takes %s, and here it has %d of them", function.name, function.usage, len(made.parts))
 	}
 	return nil
@@ -666,6 +875,15 @@ func (self *parser) name(one token) (*node, error) {
 			return nil, refuse("%s is a file, which stands after the expression, as in: ur calc 'sum(price)' %s", one.text, one.text)
 		}
 		return nil, &wantsTable{name: one.text}
+	}
+	if self.inWhere && self.isCompared() && 1 < len(name) {
+		// where city = Port Ellery: nothing here is called so, which leaves a text
+		for self.at += 1; self.isMoreText(); self.at++ {
+			made.to = self.peek().to
+		}
+		made.value = textValue(self.source(made.from, made.to))
+		self.words = append(self.words, made.value.text)
+		return made, nil
 	}
 	if name == "e" {
 		return nil, &problem{text: "there is no column E. The number e is EXP(1)", listsColumns: true}

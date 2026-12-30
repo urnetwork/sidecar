@@ -16,6 +16,7 @@ type options struct {
 	files     []string
 	by        []string
 	as        string
+	where     string
 	isJson    bool
 	form      tableForm
 }
@@ -23,7 +24,7 @@ type options struct {
 // The endings of files that hold tables, by which a word is a file's name even where there is no such file.
 var tableEndings = []string{".csv", ".tsv", ".tab", ".txt", ".md", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".ods"}
 
-const optionsText = "options: --by <columns> --as <name> --header --no-header --separator <, ; tab none> --decimal <. or ,> --json"
+const optionsText = "options: --by <columns> --where <condition> --as <name> --header --no-header --separator <, ; tab none> --decimal <. or ,> --json"
 
 func (self *run) read(ctx context.Context) (*options, error) {
 	made := &options{form: tableForm{hasHeader: self.args.HasHeader}}
@@ -55,6 +56,8 @@ func (self *run) read(ctx context.Context) (*options, error) {
 			if value, err = next(); err == nil {
 				made.by = append(made.by, partNames(value)...)
 			}
+		case "--where", "--filter":
+			made.where, err = next()
 		case "--as":
 			made.as, err = next()
 		case "--json":
@@ -213,7 +216,7 @@ func isArgument(word string) bool {
 	if _, ok := readCell(word); ok {
 		return true
 	}
-	return !slices.Contains([]string{"x", "of", "by", "as"}, strings.ToLower(word)) && functionNamed(word) == nil &&
+	return !slices.Contains([]string{"x", "of", "by", "as", "where"}, strings.ToLower(word)) && functionNamed(word) == nil &&
 		!strings.ContainsFunc(word, func(c rune) bool {
 			return c != '_' && c != ':' && c != '$' && !unicode.IsLetter(c) && !unicode.IsDigit(c)
 		})

@@ -66,6 +66,31 @@ var documentedExamples = []struct {
 		"=STDEV(A2:A11)", "27.46392", "=STDEV.S(A2:A11)", "27.46391572", "=STDEVP(A2:A11)", "26.05456", "=VAR(A2:A11)", "754.2667", "=VARP(A2:A11)", "678.84",
 	}},
 	{"", []string{"=SUMSQ(3, 4)", "25"}},
+	{"Property Value,Commission,Data\n\"$100,000\",\"$7,000\",\"$250,000\"\n\"$200,000\",\"$14,000\",\n\"$300,000\",\"$21,000\",\n\"$400,000\",\"$28,000\",\n", []string{
+		`=SUMIF(A2:A5,">160000",B2:B5)`, "63000", `=SUMIF(A2:A5,">160000")`, "900000", `=SUMIF(A2:A5,300000,B2:B5)`, "21000", `=SUMIF(A2:A5,">" & C2,B2:B5)`, "49000",
+		`=AVERAGEIF(B2:B5,"<23000")`, "14000", `=AVERAGEIF(A2:A5,"<250000")`, "150000", `=AVERAGEIF(A2:A5,"<95000")`, "#DIV/0!", `=AVERAGEIF(A2:A5,">250000",B2:B5)`, "24500",
+	}},
+	{"Category,Food,Sales\nVegetables,Tomatoes,2300\nVegetables,Celery,5500\nFruits,Oranges,800\n,Butter,400\nVegetables,Carrots,4200\nFruits,Apples,1200\n", []string{
+		`=SUMIF(A2:A7,"Fruits",C2:C7)`, "2000", `=SUMIF(A2:A7,"Vegetables",C2:C7)`, "12000", `=SUMIF(B2:B7,"*es",C2:C7)`, "4300", `=SUMIF(A2:A7,"",C2:C7)`, "400",
+	}},
+	{"Quantity Sold,Product,Salesperson\n5,Apples,Tom\n4,Apples,Sarah\n15,Artichokes,Tom\n3,Artichokes,Sarah\n22,Bananas,Tom\n12,Bananas,Sarah\n10,Carrots,Tom\n33,Carrots,Sarah\n", []string{
+		`=SUMIFS(A2:A9, B2:B9, "=A*", C2:C9, "Tom")`, "20", `=SUMIFS(A2:A9, B2:B9, "<>Bananas", C2:C9, "Tom")`, "30",
+	}},
+	{"Salesperson,Q1,Q2,Q3\nDavidoski,Yes,No,No\nBurke,Yes,Yes,No\nSundaram,Yes,Yes,Yes\nLevitan,No,Yes,Yes\n", []string{
+		`=COUNTIFS(B2:D2,"=Yes")`, "1", `=COUNTIFS(B2:B5,"=Yes",C2:C5,"=Yes")`, "2", `=COUNTIFS(B5:D5,"=Yes",B3:D3,"=Yes")`, "1",
+	}},
+	{"Data\n1\n2\n3\n4\n5\n6\n", []string{`=COUNTIFS(A2:A7,"<6",A2:A7,">1")`, "4", `=COUNTIFS(A2:A7, "<" & A6)`, "4"}},
+	{"Region,Profits\nEast,45678\nWest,23789\nNorth,-4789\nSouth (New Office),0\nMidWest,9678\n", []string{
+		`=AVERAGEIF(A2:A6,"=*West",B2:B6)`, "16733.5", `=AVERAGEIF(A2:A6,"<>*(New Office)",B2:B6)`, "18589",
+	}},
+	{"Student,First,Second,Final\nEmilio,75,85,87\nJulie,94,80,88\nHans,86,93,Incomplete\nFrederique,Incomplete,75,75\n", []string{
+		`=AVERAGEIFS(B2:B5, B2:B5, ">70", B2:B5, "<90")`, "80.5", `=AVERAGEIFS(C2:C5, C2:C5, ">95")`, "#DIV/0!", `=AVERAGEIFS(D2:D5, D2:D5, "<>Incomplete", D2:D5, ">80")`, "87.5",
+	}},
+	{"Grade,Weight\n89,1\n93,2\n96,2\n85,3\n91,1\n88,1\n", []string{"=MAXIFS(A2:A7,B2:B7,1)", "91", "=MINIFS(A2:A7,B2:B7,1)", "88"}},
+	{"Weight,Grade\n10,b\n1,a\n100,a\n1,b\n1,a\n1,a\n", []string{`=MAXIFS(A2:A5,B3:B6,"a")`, "10"}},
+	{"Weight,Grade,Class,Level\n10,b,Business,8\n1,a,Technical,8\n100,a,Business,8\n11,b,Technical,0\n1,a,Technical,8\n12,b,Business,0\n", []string{
+		`=MAXIFS(A2:A5,B2:C6,"a")`, "#VALUE!", `=MINIFS(A2:A5,B2:C6,"a")`, "#VALUE!", `=MAXIFS(A2:A6,B2:B6,"a",D2:D6,">200")`, "0",
+	}},
 	{"", []string{"=TAN(0.785)", "0.99920", "=TAN(45*PI()/180)", "1", "=TAN(RADIANS(45))", "1"}},
 	{"", []string{"=TRUNC(8.9)", "8", "=TRUNC(-8.9)", "-8", "=TRUNC(0.45)", "0"}},
 }

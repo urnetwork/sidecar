@@ -1,7 +1,9 @@
 package calc
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"math/big"
 	"slices"
@@ -47,6 +49,8 @@ type evaluator struct {
 	scale     int
 	variables map[string]operand
 	facts     *facts
+	// It asks which rows count.
+	inWhere bool
 }
 
 // What the caller should know of what was reckoned, once however often it came up.
@@ -60,6 +64,11 @@ type facts struct {
 	empties []string
 	// The columns that were read, by their place.
 	columns map[int]bool
+	// What the where says and what came of it, the cells that it asked to be more or less than a number and that hold a text,
+	// and the conditions of SUMIF and its kin that no cell meets.
+	wheres []string
+	unlike int
+	unmet  []string
 }
 
 func newFacts() *facts {
@@ -150,7 +159,9 @@ func (self *evaluator) region(one *node) operand {
 		}
 	}
 	if len(made.values) == 0 {
-		addOnce(&self.facts.empties, self.source(one))
+		if len(self.rows) != 0 {
+			addOnce(&self.facts.empties, self.source(one))
+		}
 	}
 	for _, at := range region.columns {
 		if signs := self.sheet.columns[at].moneySigns; signs != nil {
@@ -279,8 +290,34 @@ func (self *evaluator) meant(one value) value {
 }
 
 func (self *evaluator) binary(one *node) operand {
+	if one.operator == "not" {
+		return scalar(fail(failureUnclear, "not stands only in a where"))
+	}
 	left, right := self.evaluate(one.parts[0]), self.evaluate(one.parts[1])
 	switch one.operator {
+	case "and", "or":
+		return scalar(fail(failureUnclear, "%s stands only in a where", one.operator))
+	case "&":
+		return self.eachOf(one, false, func(values []value) value {
+			text := ""
+			for _, one := range values {
+				if one.kind == valueFailure {
+					return one
+				}
+				// a number is joined without the zeros that a column shows it with
+				one.places = 0
+				text += one.show(self.settings)
+			}
+			return textValue(text)
+		}, left, right)
+	case "like":
+		return self.eachOf(one, false, func(values []value) value {
+			if values[0].kind == valueFailure {
+				return values[0]
+			}
+			// % is * in a database
+			return truthValue(matches(strings.ReplaceAll(values[1].text, "%", "*"), values[0].show(self.settings)))
+		}, left, right)
 	case "=", "<>", "<", "<=", ">", ">=":
 		return self.eachOf(one, false, func(values []value) value { return self.compare(one, values[0], values[1]) }, left, right)
 	}
@@ -651,9 +688,19 @@ func (self *evaluator) compare(one *node, left value, right value) value {
 			return value
 		}
 	}
+	if left.isDay || right.isDay {
+		return self.compareDays(one, left, right)
+	}
 	order := 0
 	x, isNumber := left.asNumber()
 	y, isOther := right.asNumber()
+	if self.inWhere && one.operator != "=" && one.operator != "<>" && (left.kind == valueNumber) != (right.kind == valueNumber) {
+		// as for COUNTIF, only a number is more or less than a number
+		if left.kind != valueBlank && right.kind != valueBlank {
+			self.facts.unlike += 1
+		}
+		return truthValue(false)
+	}
 	switch {
 	case left.kind == valueBlank && right.kind == valueText:
 		order = compareTexts("", right.text)
@@ -674,5 +721,152 @@ func (self *evaluator) compare(one *node, left value, right value) value {
 	default:
 		order = compareTexts(left.text, right.text)
 	}
-	return truthValue(map[string]bool{"=": order == 0, "<>": order != 0, "<": order < 0, "<=": order <= 0, ">": 0 < order, ">=": 0 <= order}[one.operator])
+	return truthValue(compared(one.operator, order))
+}
+
+func compared(operator string, order int) bool {
+	return map[string]bool{"=": order == 0, "<>": order != 0, "<": order < 0, "<=": order <= 0, ">": 0 < order, ">=": 0 <= order}[operator]
+}
+
+// Compares a cell with a day of the expression, by the day alone where one of the two has no time. An empty cell is no day,
+// so it is before none.
+func (self *evaluator) compareDays(one *node, left value, right value) value {
+	for _, value := range []value{left, right} {
+		if value.kind == valueBlank || value.kind == valueText && nothings[strings.ToLower(value.text)] {
+			return truthValue(one.operator == "<>")
+		}
+		if value.kind != valueText || !isDay(value.text) {
+			return fail(failureUnclear, "%s: %q isn't written as a day is, 2025-03-14", self.source(one), shorten(value.show(self.settings), self.settings))
+		}
+	}
+	x, y := strings.Replace(left.text, " ", "T", 1), strings.Replace(right.text, " ", "T", 1)
+	if length := min(len(x), len(y)); length == 10 {
+		x, y = x[:10], y[:10]
+	}
+	return truthValue(compared(one.operator, strings.Compare(x, y)))
+}
+
+// What a cell without a value holds, where it isn't empty.
+var nothings = map[string]bool{"": true, "-": true, "–": true, "—": true, "?": true, "n/a": true, "na": true, "null": true, "none": true}
+
+// Leaves the rows that a statement's where holds for, and notes how many there are.
+func (self *evaluator) keep(one *statement, all []int) error {
+	self.rows = all
+	if one.where == nil {
+		return nil
+	}
+	self.inWhere = true
+	made, failed := self.holds(one.where)
+	if self.inWhere = false; failed != nil {
+		return failed
+	}
+	kept := []int{}
+	for i, row := range all {
+		if made[i] {
+			kept = append(kept, row)
+		}
+	}
+	self.rows = kept
+	for _, word := range one.words {
+		if !self.isText(word) {
+			return &problem{text: fmt.Sprintf("there is no column %q, and no row with that text%s", word, self.held(one.where)), listsColumns: true}
+		}
+	}
+	text := fmt.Sprintf("%d of %s: %s", len(kept), counted(len(all), "row"), self.source(one.where))
+	if len(kept) == 0 {
+		text += self.held(one.where)
+	}
+	addOnce(&self.facts.wheres, text)
+	return nil
+}
+
+// Whether some cell of the table is a text.
+func (self *evaluator) isText(text string) bool {
+	for _, row := range self.sheet.rows {
+		if slices.ContainsFunc(row.cells, func(cell string) bool { return alike(cell, text) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// What the columns hold that a where without any row compares with a text, the nearest to it first.
+func (self *evaluator) held(one *node) string {
+	made := ""
+	for _, part := range one.parts {
+		made += self.held(part)
+	}
+	if one.kind != nodeBinary || one.operator != "=" || one.parts[0].kind != nodeRegion || len(one.parts[0].region.columns) != 1 ||
+		one.parts[1].kind != nodeValue || one.parts[1].operator != "" || one.parts[1].value.kind != valueText {
+		return made
+	}
+	at, wanted, texts := one.parts[0].region.columns[0], strings.ToLower(one.parts[1].value.text), []string{}
+	for _, row := range self.sheet.rows {
+		if cell := self.sheet.cell(self.sheet.columns[at], row); cell != "" && !slices.Contains(texts, cell) {
+			if texts = append(texts, cell); 1000 < len(texts) {
+				break
+			}
+		}
+	}
+	slices.SortStableFunc(texts, func(x string, y string) int {
+		return editDistance(wanted, strings.ToLower(x)) - editDistance(wanted, strings.ToLower(y))
+	})
+	for i, text := range texts {
+		texts[i] = shorten(text, self.settings)
+	}
+	return made + ". " + self.sheet.title(at) + " holds " + named(texts, self.settings)
+}
+
+// Which of the evaluator's rows a condition holds for.
+func (self *evaluator) holds(one *node) ([]bool, *failure) {
+	inner := func(parts []*node, combine func(made bool, next bool) bool) ([]bool, *failure) {
+		made, failed := self.holds(parts[0])
+		for _, part := range parts[1:] {
+			next, wrong := self.holds(part)
+			if failed = cmp.Or(failed, wrong); failed != nil {
+				return nil, failed
+			}
+			for i := range made {
+				made[i] = combine(made[i], next[i])
+			}
+		}
+		return made, failed
+	}
+	operator := one.operator
+	if one.kind == nodeCall && len(one.parts) != 0 && slices.Contains([]string{"and", "or", "not"}, one.function.name) {
+		// here they are asked of each row, and not of all together
+		operator = one.function.name
+	}
+	switch operator {
+	case "and":
+		return inner(one.parts, func(made bool, next bool) bool { return made && next })
+	case "or":
+		return inner(one.parts, func(made bool, next bool) bool { return made || next })
+	case "not":
+		made, failed := self.holds(one.parts[0])
+		for i := range made {
+			made[i] = !made[i]
+		}
+		return made, failed
+	}
+	found := self.evaluate(one)
+	made := make([]bool, len(self.rows))
+	if found.cells != nil && !found.cells.isCell && len(found.cells.values) != len(made) {
+		return nil, &failure{code: failureUnclear, text: self.source(one) + " isn't one condition for each row"}
+	}
+	for i := range made {
+		value := found.value
+		if found.cells != nil && !found.cells.isCell {
+			value = found.cells.values[i]
+		}
+		if value.kind == valueFailure {
+			return nil, value.failure
+		}
+		truth, ok := value.asNumber()
+		if !ok && !strings.EqualFold(value.text, "true") && !strings.EqualFold(value.text, "false") {
+			return nil, &failure{code: failureUnclear, text: fmt.Sprintf("%s is neither true nor false: %q", self.source(one), shorten(value.text, self.settings))}
+		}
+		made[i] = ok && truth.number.Sign() != 0 || !ok && strings.EqualFold(value.text, "true")
+	}
+	return made, nil
 }

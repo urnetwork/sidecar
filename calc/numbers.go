@@ -80,6 +80,9 @@ func powered(reading numberReading, exponent int) numberReading {
 // The signs and codes that stand beside an amount of money.
 var moneySigns = []string{"$", "€", "£", "¥", "₹", "₽", "₩", "₺", "₪", "฿"}
 
+// Those of countries that write 1,250.00.
+var pointMoney = []string{"$", "£", "¥", "₹", "₩", "USD", "GBP", "JPY", "AUD", "NZD", "INR", "CNY", "SGD", "HKD", "KRW", "MXN"}
+
 var moneyCodes = []string{"USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "INR", "CNY", "BRL", "MXN", "ZAR", "SGD",
 	"HKD", "KRW", "TRY", "ILS"}
 

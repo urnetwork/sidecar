@@ -292,8 +292,8 @@ func (self *sheet) load(at int) *column {
 		case reading.point.same(reading.comma) || !reading.comma.ok:
 		case !reading.point.ok || isComma:
 			taken = reading.comma
-		case isPoint || !strings.Contains(text, ","):
-			// 1.234 is a number with three places where nothing says otherwise, as everywhere here
+		case isPoint || !strings.Contains(text, ",") || slices.Contains(pointMoney, reading.money):
+			// $100,000 has thousands, where nothing in its column says otherwise. 1.234 is a number with three places where nothing says otherwise, as everywhere here
 		default:
 			column.values[i] = fail(failureUnclear, "%s %q can be %s or %s. Say which mark its decimals have: --decimal . or --decimal ,", self.cellName(at, i), text,
 				plainNumber(reading.point), plainNumber(reading.comma))
