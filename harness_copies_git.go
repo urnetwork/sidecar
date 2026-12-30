@@ -7,7 +7,8 @@
 //	         read makes none, whatever a .git/config names. A clone that was cut off is made anew
 //	marked   a clone that brought what others wrote is marked and taints no run by itself: the names that git status
 //	         prints are what ls prints. Opening a file of it taints, and so does any other command of git's
-//	opened   only where the clone ended, and where its .git/config names this very repository
+//	opened   only where the clone ended, and where its .git names this very repository. Git goes by its own state there
+//	         (git_repository.go), and writes .git/config anew from it, so a changed config names nothing
 
 package sidecar
 
@@ -27,7 +28,7 @@ import (
 const harnessCopyWholeName = ".git/ur/copy"
 
 // A folder in the place of a repository's working copy that is one of another.
-var errHarnessCopyOther = errors.New("its .git/config names another repository, so nothing in it is opened")
+var errHarnessCopyOther = errors.New("its .git names another repository, so nothing in it is opened")
 
 func init() {
 	harnessOpenCopy, harnessMakeCopy = openHarnessCopy, makeHarnessCopy
@@ -54,11 +55,11 @@ func openHarnessCopy(workspace *harnessWorkspace, network harnessDesignNetwork, 
 		}
 		return nil, err
 	}
-	config, err := gitReadConfig(opened.GitFileSystem, DefaultGitSettings())
+	state, err := gitReadState(opened.GitFileSystem, DefaultGitSettings())
 	if err != nil {
 		return nil, err
 	}
-	if config.remoteUrls[GitRemoteName] != EvsRepoIdUrl(network.Identity(), repoId) {
+	if state.Remote != EvsRepoIdUrl(network.Identity(), repoId) {
 		return nil, errHarnessCopyOther
 	}
 	return &harnessCopy{scriptCopy: &gitCopy{opened}, folder: folder, untrusted: gitWorktreeUntrusted(opened.GitFileSystem),
