@@ -17,8 +17,22 @@ import (
 type testTimeZoneWorld struct {
 	*configFollowWorld
 	network *sidecartest.AdmissionNet
-	// runs before each push of a head
-	push func(ctx context.Context) error
+	// Runs each commit of a head, nil for at once.
+	commit func(ctx context.Context, commit func() error) error
+}
+
+// The config ref of one device, whose commits wait for their turn.
+type testTimeZoneRef struct {
+	sidecar.ConfigHeadRef
+	world *testTimeZoneWorld
+}
+
+func (self *testTimeZoneRef) CommitConfigHead(ctx context.Context, push *sidecar.ConfigHeadPush) error {
+	commit := func() error { return self.ConfigHeadRef.CommitConfigHead(ctx, push) }
+	if self.world.commit == nil {
+		return commit()
+	}
+	return self.world.commit(ctx, commit)
 }
 
 func newTestTimeZoneWorld(t *testing.T) *testTimeZoneWorld {
@@ -31,9 +45,8 @@ func newTestTimeZoneWorld(t *testing.T) *testTimeZoneWorld {
 	})}
 	world.network = world.networks[0]
 	world.wrapHeads = func(running *sidecar.Sidecar, heads sidecar.ConfigHeadReader) sidecar.ConfigHeadReader {
-		ref := &testOwedRef{ConfigHeadRef: &testBlockFollowHeads{ConfigHeadReader: heads, world: world.configFollowWorld, running: running}}
-		ref.meets(nil, world.push)
-		return &testCarryConfirmedHeads{ConfigHeadReader: heads, ref: ref}
+		ref := &testBlockFollowHeads{ConfigHeadReader: heads, world: world.configFollowWorld, running: running}
+		return &testCarryConfirmedHeads{ConfigHeadReader: heads, ref: &testTimeZoneRef{ConfigHeadRef: ref, world: world}}
 	}
 	return world
 }
@@ -99,23 +112,47 @@ func (self *testTimeZoneWorld) given(clients ...*sidecar.ConfigClient) {
 	}
 }
 
-// Two devices of the Owner's, set to different zones, meet a network without one at the same time: both push a head
-// before either has landed. One zone stands, and both devices have it.
+// Two devices of the Owner's, set to different zones, meet a network without one at the same time: both have a head to
+// commit before either has. One zone stands, and both devices have it, whichever of them comes first.
 func TestTwoDevicesGiveANetworkOneTimeZone(t *testing.T) {
+	for _, firstWins := range []bool{true, false} {
+		testTwoDevicesGiveOneTimeZone(t, firstWins)
+	}
+}
+
+// firstWins is for the device that has its head first, which has planned it before the other one joined.
+func testTwoDevicesGiveOneTimeZone(t *testing.T, firstWins bool) {
+	t.Helper()
 	world := newTestTimeZoneWorld(t)
-	together, count, lock := make(chan struct{}), 0, sync.Mutex{}
-	world.push = func(ctx context.Context) error {
-		lock.Lock()
-		if count += 1; count == 2 {
-			close(together)
-		}
-		lock.Unlock()
+	together, won, count, lock := make(chan struct{}), make(chan struct{}), 0, sync.Mutex{}
+	waits := func(ctx context.Context, until chan struct{}) error {
 		select {
-		case <-together:
+		case <-until:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+	world.commit = func(ctx context.Context, commit func() error) error {
+		lock.Lock()
+		count += 1
+		at := count
+		lock.Unlock()
+		if 2 < at {
+			return commit()
+		}
+		if at == 2 {
+			close(together)
+		}
+		if err := waits(ctx, together); err != nil {
+			return err
+		}
+		if (at == 1) == firstWins {
+			defer close(won)
+		} else if err := waits(ctx, won); err != nil {
+			return err
+		}
+		return commit()
 	}
 	owner := world.network.Owner().MemberId
 	laptop, laptopClient := world.device("laptop", "America/Chicago", owner)
