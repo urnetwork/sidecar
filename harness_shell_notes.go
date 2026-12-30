@@ -159,6 +159,8 @@ type harnessShellSeen struct {
 	empty   []harnessShellPlace
 	// Those that it removed.
 	goneFolders map[harnessShellPlace]bool
+	// What the last save of each of these was to change, and was refused.
+	refused map[harnessShellPlace]bool
 	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
 	unchanged []*harnessShellUnchanged
 	// How many commands ran and how many the script lists, where some didn't run.
@@ -294,14 +296,24 @@ func (self *harnessShellSeen) readWithLock(place harnessShellPlace, version uint
 }
 
 func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveReply) {
-	if self == nil || reply == nil || reply.Refusal != nil {
+	if self == nil || reply == nil {
 		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if reply.Refusal != nil {
+		if self.refused == nil {
+			self.refused = map[harnessShellPlace]bool{}
+		}
+		for _, change := range in.Changes {
+			self.refused[harnessShellPlace{repoId: in.RepoId, path: change.Path}] = true
+		}
+		return
+	}
 	self.saveCount += 1
 	for i, change := range in.Changes {
 		place := harnessShellPlace{repoId: in.RepoId, path: change.Path}
+		delete(self.refused, place)
 		if change.Folder {
 			if self.goneFolders == nil {
 				self.goneFolders = map[harnessShellPlace]bool{}
@@ -523,6 +535,19 @@ func (self *harnessShellNoter) changedText(ctx context.Context) string {
 	changed, own := self.changed(ctx), self.changedInWorkspace()
 	files := append(changed.changes, own.changes...)
 	effects := asks.effects(files, func(name string) bool { return isEvsPlaceText(name) || self.workspace != nil })
+	// a script goes on where a save is refused, and what it did to a folder by then wasn't kept
+	refused, saved := []string{}, map[string]bool{}
+	for place := range self.seen.refused {
+		refused = append(refused, self.shown(place))
+	}
+	for place := range self.seen.goneFolders {
+		saved[self.shown(place)] = !self.seen.refused[place]
+	}
+	effects = slices.DeleteFunc(effects, func(effect *harnessChange) bool {
+		return isEvsPlaceText(effect.path) && !saved[effect.path] && slices.ContainsFunc(refused, func(name string) bool {
+			return harnessIsWithin(name, effect.path) || effect.movedTo != "" && harnessIsWithin(name, effect.movedTo)
+		})
+	})
 	files = slices.DeleteFunc(files, func(file *harnessChange) bool {
 		// a new link isn't the file that it leads to
 		return slices.ContainsFunc(effects, func(effect *harnessChange) bool { return effect.kind == harnessAskedLink && effect.path == file.path })
