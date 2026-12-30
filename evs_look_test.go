@@ -22,8 +22,10 @@ import (
 func TestEvsLookAsksOnlyForWhatMoved(t *testing.T) {
 	world := newEvsTestWorld(t)
 	test := newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
-	// the hourly resync half an hour on, out of this test's way
+	// the hourly resync half an hour on, out of this test's way: the rounds' wait for it stands, and a hint wakes them. A
+	// wait that ended at once would have the rounds run on and on, and where one thread runs all of it, nothing else
 	test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	test.client.clock = &evsSubscribeLoopClock{evsTestClock: test.clock, armed: make(chan time.Duration, 64), fire: make(chan time.Time)}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if err := test.client.StartSubscriptions(); err != nil {
@@ -143,6 +145,7 @@ func TestEvsLookAtAgentsAsksOnlyForWhatMoved(t *testing.T) {
 	world := newEvsTestWorld(t)
 	test := newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
 	test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	test.client.clock = &evsSubscribeLoopClock{evsTestClock: test.clock, armed: make(chan time.Duration, 64), fire: make(chan time.Time)}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if err := test.client.StartSubscriptions(); err != nil {
