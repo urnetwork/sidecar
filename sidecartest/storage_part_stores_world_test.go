@@ -154,6 +154,61 @@ func TestAPartWhoseRepoAnotherDeviceOpenedFreesItsSource(t *testing.T) {
 	}
 }
 
+// The other store has the repo open without this move having brought it there, and lacks a version that the source has. The
+// part that finds that ends, as the storage stays there and as it goes on to a third store, and the source keeps its copy.
+func TestAPartNeverFreesWhatTheOpenStoreLacks(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		for _, wentOn := range []bool{false, true} {
+			func() {
+				defer nameTestCase(t, fmt.Sprintf("down %t, the storage went on %t", down, wentOn))()
+				world := newPartWorld(t, down)
+				// an earlier move opened it there, and it is in use at its source again
+				engine := world.stoppedPart(sidecar.StorageMigrateBarrierActivate)
+				if err := engine.SettlePart(world.ctx, NewFakeStore().Root(), world.migrationId, world.partStores(world.destination),
+					func(sidecar.Id) bool { return false }); err != nil {
+					t.Fatal(err)
+				}
+				only := []byte("a version that the source alone has")
+				if _, err := world.writer.write("ledger/after", only); err != nil {
+					t.Fatal(err)
+				}
+				world.migrationId, world.records, world.held = sidecar.NewId(), NewFakeStore().Root(), nil
+				world.verified = map[sidecar.Id]bool{}
+				engine = world.wholeEngine(nil)
+				world.beginPart(engine)
+				if _, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); err == nil {
+					t.Fatal("the part went over to a repo that lacks a version")
+				}
+				if source, other := world.repoState(world.source), world.repoState(world.destination); source != protocol.EvsRepoState_EVS_REPO_MOVING ||
+					other != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+					t.Fatalf("before the part ends the source is %s and the other store %s", source, other)
+				}
+				inUse := world.destination
+				if wentOn {
+					inUse = world.destinationStore()
+				}
+				ended := world.settle(engine, inUse)
+				if state := world.repoState(world.source); ended != nil || state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+					t.Fatalf("after the part the only whole copy is %s: %v", state, ended)
+				}
+				if got, _, err := world.device("r", nil).read("ledger/after"); err != nil || string(got) != string(only) {
+					t.Fatalf("the version that the source alone has: %q, %v", got, err)
+				}
+				if _, err := engine.Get(world.migrationId); !errors.Is(err, sidecar.ErrStorageMigrationUnknown) {
+					t.Fatalf("the part's record: %v", err)
+				}
+				// nobody brings it again while the other store has it open
+				mine := []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}}
+				takenId, repos, remains, err := sidecar.LookAtStoragePart(world.ctx, world.partStores(world.destination), mine, world.clock.Now().Add(48*time.Hour),
+					func(sidecar.Id) bool { return false })
+				if err != nil || takenId != nil || len(repos) != 0 || remains {
+					t.Fatalf("a later look: %v, %d, %t, %v", takenId, len(repos), remains, err)
+				}
+			}()
+		}
+	}
+}
+
 // The repo opened at the part's store and has gone on from there, and the answer that it opened was lost. The source keeps
 // its copy until the store in use has it open.
 func TestAPartAsksTheStoreInUseBeforeItsCopyGoes(t *testing.T) {
