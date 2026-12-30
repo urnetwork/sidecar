@@ -89,11 +89,19 @@ func harnessInGit(name string) bool {
 // The most links on the way to one file: no system that opens it follows more.
 const harnessLinkCount = 255
 
-// Where name, from a folder and with / between its parts, lands once each link on its way is followed, the last too.
-// readlink fails for what is no link. A name that leads out of the folder, or through too many links, stays as it is given:
-// the folder opens none of those.
+// As harnessFollowLinks, but that a name which leads out of the folder stays as it is given: the folder opens none.
 func harnessLinkedName(name string, readlink func(name string) (string, error)) string {
-	landed, rest, links := "", strings.Split(name, "/"), 0
+	if landed, ok := harnessFollowLinks(name, readlink); ok {
+		return landed
+	}
+	return name
+}
+
+// Where name, from a folder and with / between its parts, lands once each link on its way is followed, the last too: ""
+// for the folder itself. readlink fails for what is no link. ok is false for a name that leads out of the folder or
+// through too many links.
+func harnessFollowLinks(name string, readlink func(name string) (string, error)) (landed string, ok bool) {
+	rest, links := strings.Split(name, "/"), 0
 	for len(rest) != 0 {
 		part := rest[0]
 		rest = rest[1:]
@@ -102,7 +110,7 @@ func harnessLinkedName(name string, readlink func(name string) (string, error)) 
 			continue
 		case "..":
 			if landed == "" {
-				return name
+				return "", false
 			}
 			if landed = path.Dir(landed); landed == "." {
 				landed = ""
@@ -118,9 +126,9 @@ func harnessLinkedName(name string, readlink func(name string) (string, error)) 
 		links += 1
 		target = filepath.ToSlash(target)
 		if harnessLinkCount < links || strings.HasPrefix(target, "/") {
-			return name
+			return "", false
 		}
 		rest = append(strings.Split(target, "/"), rest...)
 	}
-	return landed
+	return landed, true
 }

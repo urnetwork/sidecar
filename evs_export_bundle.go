@@ -110,7 +110,7 @@ func (self *EvsRepo) exportScratch(ctx context.Context, refNames [][]byte) (*evs
 	if err != nil {
 		return nil, nil, err
 	}
-	exported, _, err := self.exportRefs(ctx, &evsGitObjectWriter{files: files}, refNames)
+	exported, _, err := self.exportRefs(ctx, &evsGitObjectWriter{files: files}, refNames, nil)
 	if err != nil {
 		files.close()
 		return nil, nil, err

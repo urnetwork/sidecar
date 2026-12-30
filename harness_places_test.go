@@ -286,7 +286,7 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 	}
 	for _, repository := range []string{"family", address} {
 		encoded, _ := json.Marshal(map[string][]string{"args": {"clone", repository}})
-		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family/<path>") {
+		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family is a repository of files") {
 			t.Errorf("git clone %s of a repository of files runs %q, %v", repository, argv, err)
 		}
 	}

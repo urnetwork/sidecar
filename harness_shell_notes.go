@@ -106,8 +106,18 @@ type harnessShellSave struct {
 	base    uint64
 	content []byte
 	removed bool
+	// It went into a working copy, of whose files no version is kept.
+	isCopied bool
 	// How many files the script had read before the last of them.
 	readCount int
+}
+
+// The version that the network keeps of what stood there, 0 for none.
+func (self *harnessShellSave) keptVersion() uint64 {
+	if self.isCopied {
+		return 0
+	}
+	return self.base
 }
 
 // What a script's calls for files gave and what its commands said they do. Safe for concurrent use; a nil one notes nothing.
@@ -269,7 +279,7 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 			self.saves = append(self.saves, &harnessShellSave{place: place, base: change.BaseVersion})
 		}
 		save := self.saves[at]
-		save.content, save.removed, save.readCount = change.Content, change.Remove, len(self.reads)
+		save.content, save.removed, save.isCopied, save.readCount = change.Content, change.Remove, reply.Copied, len(self.reads)
 	}
 }
 
@@ -669,7 +679,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		if !save.removed || save.base == 0 {
 			continue
 		}
-		change := &harnessChange{path: self.shown(save.place), stood: true, version: save.base, removed: true}
+		change := &harnessChange{path: self.shown(save.place), stood: true, version: save.keptVersion(), removed: true}
 		folder := save.place
 		if folder.path = path.Dir(save.place.path); folder.path != "." {
 			change.isFolderGone = self.seen.goneFolders[folder]
@@ -718,7 +728,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			// a file that the script itself made and took away is nobody's news
 			continue
 		}
-		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.base, after: settings.text(save.content), columns: columns,
+		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.keptVersion(), after: settings.text(save.content), columns: columns,
 			isGiven: func(line string) bool { return strings.Contains(self.script, strings.TrimSpace(line)) }}
 		if change.stood {
 			change.before = self.text(self.read(ctx, save.place, save.base))
@@ -1155,7 +1165,7 @@ func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 			continue
 		}
 		at := slices.IndexFunc(self.seen.reads, func(read *harnessShellRead) bool { return read.place == *place })
-		if at < 0 || self.seen.reads[at].content == nil || len(search.search.Patterns) != 1 {
+		if at < 0 || self.seen.reads[at].content == nil || self.seen.reads[at].version.Copied || len(search.search.Patterns) != 1 {
 			continue
 		}
 		newest, phrase := self.seen.reads[at], harnessPhrase(harnessPatternText(search.search.Patterns[0], search.search))
@@ -1215,7 +1225,7 @@ func harnessSharedRows(a *ToolTable, b *ToolTable) string {
 // What there is to say of the older versions of a file that a script read, once a run (harness_versions.go).
 func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead) string {
 	name := self.shown(read.place)
-	if read.version.Version < 2 || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
+	if read.version.Version < 2 || read.version.Copied || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
 		return ""
 	}
 	versions := []*harnessFileVersion{{version: read.version.Version, time: ToolMillisText(read.version.TimeMillis)}}

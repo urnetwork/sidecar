@@ -24,7 +24,7 @@ type gitMemoryWorkspace struct {
 
 // Bind a browser worktree without opening a directory on the host.
 func newGitMemoryWorkspace(workspace *harnessMemoryWorkspace, name string) (*gitMemoryWorkspace, error) {
-	root, err := harnessWorkspacePath(name)
+	root, err := harnessWorktreePath(name)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (self *gitMemoryWriter) Sync() error {
 func (self *gitMemoryWriter) Close() error {
 	self.workspace.stateLock.Lock()
 	defer self.workspace.stateLock.Unlock()
-	if !self.workspace.removed && self.entry != nil && self.workspace.entries[self.held] == self.entry && indexNameAllowed(self.held) {
+	if !self.workspace.removed && self.entry != nil && self.workspace.entries[self.held] == self.entry && workspaceNameIndexed(self.held) {
 		self.workspace.names.put(self.held, self.entry.data, self.workspace.clock.Now())
 	}
 	self.entry = nil

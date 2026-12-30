@@ -43,6 +43,7 @@ type harnessCallResult struct {
 	readback    harnessReadback
 	writtenPath string
 	readSo      []string
+	note        string
 	// The file a refused write or edit would have left unparseable, empty for any other result, and the digest of the one
 	// that stands there instead, empty for none.
 	unparsedPath string
@@ -90,7 +91,11 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	if self.isReceipt {
 		message.object.set(harnessReceiptMember, true)
 	}
-	if note := self.toolCall.reading.with(self.readSo).Note(); note != "" && self.refused == "" {
+	note := self.toolCall.reading.with(self.readSo).Note()
+	if note != "" && self.note != "" {
+		note += "\n[sidecar] "
+	}
+	if note += self.note; note != "" && self.refused == "" {
 		message.object.set(harnessCallReadMember, note)
 	}
 	harnessStampResultOf(message, self.resultOf)
@@ -276,6 +281,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
 	result.readSo = append(placed.read(), ran.result.readSo...)
+	result.note = ran.result.note
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall

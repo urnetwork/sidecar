@@ -41,9 +41,9 @@ type workspaceNames struct {
 }
 
 // Whether a workspace's index holds name. A repository's own files are never in it (§39.5): git's, which no index
-// anywhere holds, and jj's, whose directory may be the whole repository.
+// anywhere holds, and jj's, whose directory may be the whole repository. A working copy's files are found at /evs.
 func workspaceNameIndexed(name string) bool {
-	return indexNameAllowed(name) && !strings.Contains("/"+name+"/", "/"+threadJjName+"/")
+	return indexNameAllowed(name) && !strings.Contains("/"+name+"/", "/"+threadJjName+"/") && !harnessInCopies(name)
 }
 
 // A write through the workspace boundary or one observed by its watcher.

@@ -5,8 +5,8 @@
 // package can't import: a build that links it has the tool, by RegisterHarnessShell.
 //
 //	files     /evs/<name>, each repository that the agent's own file tools may read or write, under the same guard and
-//	          grants, and /tmp, which is the agent's workspace and in no EVS (harness_shell_workspace.go). A Git repository is
-//	          read here and changed in a clone there, with git
+//	          grants, and /tmp, which is the agent's workspace and in no EVS (harness_shell_workspace.go). A Git repository's
+//	          files are changed there too, and stay with the run until its git commit and git push (harness_copies.go)
 //	commands  bash's and Unix's own, and those of the ur tool by their names, each a call of its typed tool with that tool's
 //	          tier, checks, gate and record of taint
 //	waits     a command that the person has to allow parks as any call does (§34.6), and the script ends there: what came
@@ -42,7 +42,7 @@ const harnessShellDescription = "Runs a bash script inside sidecar, over the net
 	"For any arithmetic use ur calc, which takes Excel formulas and tables: ur calc 'sum(price)' /evs/<name>/orders.csv --by customer. " +
 	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more) and ur's commands by name, and starts no " +
 	"program. A change under /evs is saved when its command ends; between buffer and sync, all of them are saved together. " +
-	"A Git repository is read there and changed in a clone, with git. The script stops at the first command that your person has to allow."
+	"git works in the folder of a Git repository as it stands, and what you change there is yours alone until you commit and push it. The script stops at the first command that your person has to allow."
 
 var harnessShellSchema = []byte(`{"type":"object","properties":{` +
 	`"command":{"type":"string","minLength":1,"description":"The script, as after bash -c."}},` +
@@ -68,6 +68,8 @@ type HarnessScript struct {
 	OutputByteCount int
 	// Hears what its commands look for and move.
 	Watch HarnessScriptWatch
+	// Hears what we say of its changes, which is no part of its output.
+	Say func(text string)
 }
 
 type HarnessScriptAnswer struct {
@@ -82,6 +84,8 @@ type HarnessScriptEnd struct {
 	HarnessScriptAnswer
 	Temporary any
 	TimedOut  bool
+	// What failed where the shell itself did, for the log: nothing of the script is in it. "" for a script that ran.
+	Crash string
 }
 
 // Runs scripts. Safe for concurrent use.
@@ -169,6 +173,19 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	agentId := call.AgentId()
 	files := &scriptFiles{network: self.harness.network, clock: self.harness.clock, settings: DefaultScriptSettings(), agent: true, agentId: &agentId, seen: seen,
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
+	if !harnessCopyAway(call) {
+		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
+			copied, err := harnessCopyOf(harnessCallContext(ctx, call), self.harness.network, repoId)
+			if err != nil || copied == nil {
+				return nil, err
+			}
+			return copied, nil
+		}
+		files.makeCopy = func(ctx context.Context, repoId Id) error {
+			return harnessMakeCopy(harnessCallContext(ctx, call), call, repoId)
+		}
+		files.firstUnpushed = call.run.copiesTold.first
+	}
 	if named, ok := self.harness.network.(harnessNamedNetwork); ok {
 		names, err := named.repoNames(ctx)
 		if err != nil {
@@ -182,7 +199,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace,
 		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {
@@ -206,6 +223,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	})
 	if end != nil {
 		call.agent.shellTemporary(end.Temporary)
+		if end.Crash != "" {
+			self.harness.log.Errorf("[harness]a script ended by a fault in ur bash itself: %s", end.Crash)
+		}
 	}
 	parked := stopped.Load()
 	if err != nil && parked == nil {
@@ -315,6 +335,9 @@ func (self *scriptFiles) serve(ctx context.Context, method string, params any, r
 			self.seen.noteSave(in, reply)
 			return reply, err
 		})
+	case DaemonMethodScriptCopy:
+		in := &ScriptCopyParams{}
+		reply, err = serve(in, func() (any, error) { return self.copyMade(ctx, in.RepoId) })
 	default:
 		return errScriptParams
 	}
@@ -545,7 +568,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		answer := &HarnessScriptAnswer{Stdout: text, Stderr: ran.result.diagnostics, said: ran.result.said}
+		answer := &HarnessScriptAnswer{Stdout: text, Stderr: ran.result.diagnostics, said: strings.TrimSpace(ran.result.said + "\n" + ran.result.note)}
 		if command.tool == HarnessToolEvsRead {
 			// the file itself, so that a script can keep it
 			if content, guidance, ok := harnessScriptFile(ran.result); ok {

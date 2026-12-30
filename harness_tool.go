@@ -63,6 +63,8 @@ type HarnessToolResult struct {
 	writtenPath string
 	// What of the call the tool itself read another way than it was written, each in a few fixed words (harness_tool_read_call.go).
 	readSo []string
+	// The Harness's own words beside the result, "" for none.
+	note string
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun

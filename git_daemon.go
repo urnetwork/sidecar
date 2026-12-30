@@ -371,7 +371,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			return nil, err
 		}
 		dir := filepath.Join(params.Dir, filepath.FromSlash(parsed.Dir))
-		worktree := dir
+		worktree, prefix := dir, ""
 		switch parsed.Command {
 		case "clone":
 			worktree = gitDaemonCloneDirectory(dir, gitCloneDirectory(parsed.Args))
@@ -384,9 +384,17 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			if worktree = gitFindWorktree(dir); worktree == "" {
 				return &DaemonGitRunResult{Stderr: "fatal: not a git repository (or any of the parent directories): .git\n", ExitCode: 128}, nil
 			}
-			if worktree != filepath.Clean(dir) {
-				// git reads a path argument from where it runs, and the porcelain from the worktree's top: run there
-				return &DaemonGitRunResult{Stderr: "fatal: ur " + gitFrontName(params.Jj) + " runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
+			if below, err := filepath.Rel(worktree, dir); err != nil || below != "." {
+				prefix = filepath.ToSlash(below)
+				if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+					return &DaemonGitRunResult{Stderr: "fatal: cannot change to '" + dir + "': No such file or directory\n", ExitCode: 128}, nil
+				}
+				if err != nil || harnessInGit(prefix) {
+					return &DaemonGitRunResult{Stderr: "fatal: this operation must be run in a work tree\n", ExitCode: 128}, nil
+				}
+				if params.Jj {
+					return &DaemonGitRunResult{Stderr: "fatal: ur jj runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
+				}
 			}
 		}
 		opened, err := openGitWorktree(worktree, backends.openDirectory)
@@ -421,7 +429,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			return gitDaemonConnection(ctx, call, held, remote, opened.mainDirectory, fileSystem)
 		}
 		runArgs := &GitRunArgs{
-			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect,
+			FileSystem: fileSystem, Dir: worktree, Prefix: prefix, Root: filepath.ToSlash(worktree), Settings: settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj, Connect: connect,
 			Worktrees: gitDaemonWorktrees(opened, worktree, backends.openDirectory),
 		}
 		if network != nil {

@@ -39,6 +39,7 @@ type harnessTestEvsRepo struct {
 	reads  []*EvsReadArgs
 	// how often a file's versions were asked for
 	histories int
+	lists     int
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
 	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
@@ -63,6 +64,7 @@ func (self *harnessTestEvsRepo) put(path string, content string, signer Id, prov
 func (self *harnessTestEvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.lists += 1
 	listing := &EvsListing{Path: args.Path, HeadVersion: 9}
 	names := map[string]protocol.EvsEntryKind{}
 	prefix := ""

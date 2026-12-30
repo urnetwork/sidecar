@@ -12,7 +12,9 @@
 //
 // The porcelain's state, not .git/config, is what its commands read for the remote and the branches: config is read
 // for user.* alone (§13.7), and rendered from the state on every open and change, so whatever else it held is gone
-// before a command runs. A repository whose config states a format this git does not read (a version but 0, any
+// before a command runs. Only where there is no state yet, in a worktree that stock git made, does the state begin with
+// the config's ur:// origin and its upstreams (CO-273). They name a repository, which each command opens by its caller's
+// own rights. A repository whose config states a format this git does not read (a version but 0, any
 // extension, a sha256 repository's objectformat among them) is refused before anything is written.
 //
 // On every leg but the forwarding role's and the page Worker's (GIT-M13-08 brings the page leg). A GitRepository is one
@@ -163,6 +165,36 @@ type GitOpenArgs struct {
 	Settings   *GitSettings
 }
 
+// The porcelain's state of a worktree, an empty one where it has none.
+func gitReadState(fileSystem GitFileSystem, settings *GitSettings) (*gitRepositoryState, error) {
+	state := &gitRepositoryState{Version: gitRepositoryStateVersion}
+	content, err := gitReadFile(fileSystem, gitStateName, settings.StateFileByteCount)
+	if errors.Is(err, fs.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(content, state); err != nil || state.Version != gitRepositoryStateVersion {
+		return nil, fmt.Errorf("%w: .git/ur/state does not read", ErrGitNoRepository)
+	}
+	return state, nil
+}
+
+// Takes the network's origin that a config names, with the upstreams on it. An origin of any other kind is none.
+func (self *gitRepositoryState) adopt(config *gitConfigRead) {
+	if _, err := ParseGitRemoteUrl(config.remoteUrls[GitRemoteName]); err != nil {
+		return
+	}
+	self.Remote = config.remoteUrls[GitRemoteName]
+	for name, upstream := range config.upstreams {
+		if upstream.remote == GitRemoteName && GitCheckRefName(GitBranchPrefix+name) == nil && GitCheckRefName(upstream.merge) == nil {
+			self.Branches = append(self.Branches, GitConfigBranch{Name: name, Merge: upstream.merge})
+		}
+	}
+	slices.SortFunc(self.Branches, func(a GitConfigBranch, b GitConfigBranch) int { return strings.Compare(a.Name, b.Name) })
+}
+
 // Opens the repository of a worktree: its layout checked, its format read and refused where this git does not read
 // it, its habits read (probed and kept where a repository stock git made has none), its config rendered clean.
 func OpenGitRepository(ctx context.Context, args *GitOpenArgs) (*GitRepository, error) {
@@ -200,16 +232,12 @@ func OpenGitRepository(ctx context.Context, args *GitOpenArgs) (*GitRepository, 
 			return nil, err
 		}
 	}
-	state := &gitRepositoryState{Version: gitRepositoryStateVersion}
-	content, err := gitReadFile(fileSystem, gitStateName, settings.StateFileByteCount)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	state, err := gitReadState(fileSystem, settings)
+	if err != nil {
 		return nil, err
-	default:
-		if err := json.Unmarshal(content, state); err != nil || state.Version != gitRepositoryStateVersion {
-			return nil, fmt.Errorf("%w: .git/ur/state does not read", ErrGitNoRepository)
-		}
+	}
+	if _, err := fileSystem.Lstat(gitStateName); errors.Is(err, fs.ErrNotExist) {
+		state.adopt(read)
 	}
 	repository := &GitRepository{
 		fileSystem: fileSystem, settings: settings, state: state, userName: read.userName, userEmail: read.userEmail,

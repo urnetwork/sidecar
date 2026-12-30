@@ -66,6 +66,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		}
 		return
 	}
+	self.written.noteRan(result)
 	self.amplifier.readback.add(result.readback)
 	self.summaryFacts.completed(result.writtenPath, result.executed)
 	if result.writtenPath != "" {
@@ -316,7 +317,7 @@ func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessW
 		}
 	}
 	for _, claim := range harnessCommandClaim.FindAllStringSubmatch(report, -1) {
-		if !guard.commands[sha256.Sum256([]byte(claim[1]))] && (self.profile != HarnessProfileEnclave || claim[1] != test) {
+		if !guard.commands[sha256.Sum256([]byte(claim[1]))] && !self.written.isRun(claim[1]) && (self.profile != HarnessProfileEnclave || claim[1] != test) {
 			finding.failures = append(finding.failures, "no recorded execution of "+claim[1])
 		} else {
 			finding.checked = append(finding.checked, "command confirmed")
@@ -389,7 +390,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
 		return false, nil
 	}
-	guard.checks = self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text())))
+	guard.checks = self.withUnpushed(ctx, self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text()))))
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
 		// The edited copy of a test that done names passed. The run ends on

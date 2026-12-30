@@ -730,8 +730,10 @@ func (self *tarCall) open(ctx context.Context) (*tarSource, int) {
 		pipeReader, pipeWriter := io.Pipe()
 		ended := make(chan error, 1)
 		go func() {
-			_, err := call.gunzip(ctx, buffered, pipeWriter, false)
-			ended <- err
+			ended <- Guard(ctx, func() error {
+				_, err := call.gunzip(ctx, buffered, pipeWriter, false)
+				return err
+			})
 			pipeWriter.Close()
 		}()
 		source.reader = &tarReader{reader: pipeReader}
@@ -1208,7 +1210,10 @@ func (self *tarCall) create(ctx context.Context, kept []byte) int {
 		reader, plain = io.Pipe()
 		packed = make(chan error, 1)
 		go func() {
-			_, err := gzipTo(ctx, reader, out, defaultPackLevel, "", time.Time{})
+			err := Guard(ctx, func() error {
+				_, err := gzipTo(ctx, reader, out, defaultPackLevel, "", time.Time{})
+				return err
+			})
 			reader.CloseWithError(cmp.Or(err, io.EOF))
 			packed <- err
 		}()

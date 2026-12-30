@@ -32,7 +32,7 @@ func newTestHarnessNamedNetwork(names ...string) *testHarnessNamedNetwork {
 		remotes := map[Id]EvsRepoRemote{}
 		for repoId := range kinds {
 			mode := "file"
-			if network.names[repoId] == "lantern" {
+			if network.names[repoId] == "lantern" || network.names[repoId] == "boat" {
 				mode = scriptRefModeGit
 			}
 			remotes[repoId] = EvsRepoRemote{Url: EvsRepoIdUrl(network.identity, repoId), RefMode: mode}
@@ -153,7 +153,7 @@ func TestReadableReposAreWrittenAsToolsTakeThem(t *testing.T) {
 	if ids != 4 || !slices.Equal(names, []string{"lantern", shown}) || !slices.Contains(places.readableFolders(), "/evs/id:"+vaultId.String()) {
 		t.Errorf("the repositories: %q and %d by their ids", names, ids)
 	}
-	if clonable := harnessClonableRepoNames(context.Background(), network, testHarnessTime); !slices.Equal(clonable, []string{"lantern"}) {
+	if clonable := harnessGitFolders(context.Background(), network, testHarnessTime); !slices.Equal(clonable, []string{"/evs/lantern"}) {
 		t.Errorf("git can clone %q", clonable)
 	}
 }

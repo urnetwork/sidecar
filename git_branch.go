@@ -47,6 +47,11 @@ var (
 	ErrGitSwitchMerging = errors.New("git: cannot switch branch while merging")
 )
 
+// The refusal of a branch that stands already, in git's words.
+func gitBranchTaken(name string) error {
+	return refusalSaying(ErrGitBranchExists, "a branch named '"+name+"' already exists")
+}
+
 // One branch as branch lists it.
 type GitBranchEntry struct {
 	Name    string
@@ -104,7 +109,7 @@ func (self *GitRepository) BranchCreate(ctx context.Context, name string, start 
 	if held, err := self.refs.Read(GitBranchPrefix + name); err != nil {
 		return err
 	} else if held != nil {
-		return fmt.Errorf("%w: '%s'", ErrGitBranchExists, name)
+		return gitBranchTaken(name)
 	}
 	if start == "" {
 		start = GitHeadRef
@@ -232,7 +237,7 @@ func (self *GitRepository) Switch(ctx context.Context, branch string, create boo
 	switch {
 	case create:
 		if held != nil {
-			return nil, fmt.Errorf("%w: '%s'", ErrGitBranchExists, branch)
+			return nil, gitBranchTaken(branch)
 		}
 		if start == "" {
 			start = GitHeadRef

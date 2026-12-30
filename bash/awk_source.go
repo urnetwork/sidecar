@@ -538,7 +538,7 @@ func (self *awkSource) rewrite() error {
 	}
 	if self.ignoreCase {
 		for i, token := range self.tokens {
-			if (token.text == "==" || token.text == "!=") && token.kind == awkSign && (self.tokens[i-1].kind == awkString || self.tokens[i+1].kind == awkString) {
+			if (token.text == "==" || token.text == "!=") && token.kind == awkSign && 0 < i && (self.tokens[i-1].kind == awkString || self.tokens[i+1].kind == awkString) {
 				where, _, _ := self.place(token.from)
 				self.warnings = append(self.warnings, fmt.Sprintf("%s: warning: IGNORECASE holds for patterns here, and not for `%s'", where, token.text))
 				break
@@ -674,7 +674,7 @@ func (self *awkSource) rewriteToken(at int) error {
 		if token.text == "$" {
 			return self.rewriteField(at)
 		}
-		if (token.text == "/" || token.text == "%") && self.tokens[at-1].kind == awkNumber && self.tokens[at+1].kind == awkNumber && strings.Trim(self.tokens[at+1].text, "0.") == "" {
+		if (token.text == "/" || token.text == "%") && 0 < at && self.tokens[at-1].kind == awkNumber && self.tokens[at+1].kind == awkNumber && strings.Trim(self.tokens[at+1].text, "0.") == "" {
 			how := map[string]string{"/": "", "%": " in `%'"}[token.text]
 			return self.mistake(token.from, 1, "error: division by zero attempted%s", how)
 		}

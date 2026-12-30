@@ -135,6 +135,49 @@ func TestConfigHoldsNoCommand(t *testing.T) {
 	}
 }
 
+// SHL-14. A worktree that stock git made keeps its origin of the network and the upstreams on it, and git goes by them
+// (CO-273). Any other origin, and whatever git could run, is gone as before.
+func TestStockWorktreeKeepsItsOrigin(t *testing.T) {
+	gitPath, err := lookGit()
+	if err != nil {
+		t.Skip("no git on this host")
+	}
+	address := "ur://example/id:" + NewId().String()
+	for origin, kept := range map[string]string{address: address, "https://git.example/boat.git": "", "ur://example/boat": ""} {
+		dir := t.TempDir()
+		for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "remote.origin.url", origin}, {"config", "branch.main.remote", "origin"},
+			{"config", "branch.main.merge", "refs/heads/main"}, {"config", "branch.side.remote", "elsewhere"}, {"config", "branch.side.merge", "refs/heads/side"},
+			{"config", "core.fsmonitor", "/bin/planted"}} {
+			if out, err := gitTestRunGit(t, gitPath, dir, nil, args...); err != nil {
+				t.Fatalf("git %q: %v: %s", args, err, out)
+			}
+		}
+		fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeFileSystem()
+		// the second open finds the config that the first one wrote
+		for range 2 {
+			repository, err := OpenGitRepository(t.Context(), &GitOpenArgs{FileSystem: fileSystem})
+			if err != nil {
+				t.Fatal(err)
+			}
+			upstreams := []GitConfigBranch{}
+			if kept != "" {
+				upstreams = append(upstreams, GitConfigBranch{Name: "main", Merge: "refs/heads/main"})
+			}
+			if repository.Remote() != kept || !slices.Equal(repository.Branches(), upstreams) {
+				t.Errorf("origin %s: git goes by %q with %v", origin, repository.Remote(), repository.Branches())
+			}
+			if err := repository.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gitCheckConfigClean(t, gitPath, dir, "open of stock git's worktree")
+	}
+}
+
 // A repository whose format this git does not read, sha256's among them, is refused before anything is written.
 func TestSha256RepositoryRefused(t *testing.T) {
 	ctx := context.Background()

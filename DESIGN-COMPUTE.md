@@ -267,6 +267,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-251 | "the user time is much more valuable" (2026-12-29, next to the cost of `ur` commands) | §33.5, §60.7a; SKL-18 |
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
+| CO-273 | "i mean if our git sees a .git/config with a ur:// repo, it can reolve that repo internally. that is the basic change to the git command" (2026-12-30), of "each `/evs/<name>` should have a `/evs/<name>/.git/...` so that the `git` command works in the `/evs/<name>` dir" | §61.2, §61.7; SHL-14 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -6019,7 +6020,7 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `commit` | `-m` (repeatable), `-a`, `--amend` (unpushed commits only), keeping the commit's extra headers, such as jj's change id, except signatures and a legacy encoding (D-JJ-6), `--allow-empty` |
 | `log` | `-n`, `--oneline`, `--stat`, `--format` with `%H %h %s %an %ad %cr`, `<rev>`, `-- <path>` |
 | `show` | a commit, `<rev>:<path>` |
-| `branch`, `switch`, `checkout`, `restore` | create, list, delete; `switch -c`; `checkout <branch>`, `checkout -- <path>`; `restore [--staged] <path>` |
+| `branch`, `switch`, `checkout`, `restore` | create, list, delete; `switch -c`, and `checkout -b`, which is the same; `checkout <branch>`, `checkout -- <path>`; `restore [--staged] <path>` |
 | `reset` | `--soft`, `--mixed`, `--hard` (the worktree is a temp workspace, so `--hard` loses only unpushed work, and says so first) |
 | `merge` | fast-forward and three-way, with diff3 conflict markers in text files; a binary conflict keeps both versions as `<path>.ours` and `<path>.theirs` for the agent to choose; `--abort` |
 | `stash` | `push`, `pop`, `list`, `drop` |
@@ -6028,6 +6029,8 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `worktree` | `add [-b <branch>] [--detach] <path> [<commit-ish>]`, `list [--porcelain]`, `remove [--force]`, in stock git's own layout; a linked worktree shares its repository's store and its untrusted mark (Q-JJ-7) |
 | `grep` | fixed strings and RE2 regular expressions, `-n`, `-i`, `-l`, paths |
 | Not supported | `rebase`, `cherry-pick`, `revert`, `bisect`, `blame`, `submodule`, `lfs`, hooks, filters, `config` beyond `user.*` reads; each answers "not supported by ur git; supported: …" so the agent changes approach instead of retrying |
+
+With `-q`, where stock git takes it, a command that ends well prints nothing.
 
 ### 13.6 The agent's tool
 
@@ -12859,9 +12862,10 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   - These keep another form, since it is what they mean: a calendar event's own zone, an invitation's too, and the uid that the calendar gave it; what `git`, `jj` and a command print; a message's id, `<yyyymm>/<id>`; hashes and the 32-byte ids of grants and rules, 64 digits; a resource of MCP, read by its own address; and `source` in an answer's envelope, which the proof of a release reads.
   - What the record signs, what devices and servers send each other, cards, file and branch names, and what the apps read from the daemon stay as they are: this is what a model or a person reads.
 - **The tool does what it can** (CO-249). A refusal costs the model a turn, and a small model may not find its way back. So a tool puts the form of a call right itself where only one meaning is possible, and goes on: a title too long for its card, a plan's step too long for its line, a plan without a deadline, which then has the run's. Where it can't do the work itself, its answer names the call that does.
-  - *A path of `/evs` in a tool of the workspace.* `read` and `ls` go the way of `evs_read` and `evs_list`, and `find` and `grep` that of the network's own search, for an agent that is given those tools, with their guard, grant, marks and taint. `write` and `edit` become a call of `evs_write` before anything is judged: the file's newest version is looked up, for an edit read as `evs_read` reads it, and saved on that version, so that its guard, grant, tier, approval and taint are the call's, and a version that came meanwhile refuses it. A file in a Git repository is answered with the clone to change it in. A path that begins with `evs/` and names a repository of the person's is one of `/evs`, unless the workspace holds that folder: written in the workspace, the file would be none of theirs. One that names no repository is refused with those that there are, unless the workspace has a folder `evs`, and `./evs/` begins one. A write that begins a folder of the workspace called as a repository is says that it isn't the repository. A path in `/tmp` is the workspace's, as it is to `ur_bash` (§61.7); on ur.io's page, where a script's `/tmp` is its own, it is refused with the places that the tool has.
+  - *A path of `/evs` in a tool of the workspace.* `read` and `ls` go the way of `evs_read` and `evs_list`, and `find` and `grep` that of the network's own search, for an agent that is given those tools, with their guard, grant, marks and taint. `write` and `edit` become a call of `evs_write` before anything is judged: the file's newest version is looked up, for an edit read as `evs_read` reads it, and saved on that version, so that its guard, grant, tier, approval and taint are the call's, and a version that came meanwhile refuses it. A file in a Git repository is changed in the run's own working copy (§61.7), and the answer's status is `unpushed`. A path that begins with `evs/` and names a repository of the person's is one of `/evs`, unless the workspace holds that folder: written in the workspace, the file would be none of theirs. One that names no repository is refused with those that there are, unless the workspace has a folder `evs`, and `./evs/` begins one. A write that begins a folder of the workspace called as a repository is says that it isn't the repository. A path in `/tmp` is the workspace's, as it is to `ur_bash` (§61.7); on ur.io's page, where a script's `/tmp` is its own, it is refused with the places that the tool has.
   - *Flags of `git clone` and `git fetch`* that only have less of the history come, such as `--depth`, are gone on without, and the answer says that the whole of it comes. Any other flag that isn't there is refused with those that are, and the clone of a repository of files is answered with its folder. In a script of `ur_bash`, git ends with git's own exit code, and a form that it doesn't take is an error. An `init` says that it is no repository of the person's, and a script's clone where it is. What would begin a new repository on the network, an `init` or a write under a name that isn't there, is answered with who makes one: the person, who is asked for it.
-  - *The folder that git runs in.* An agent's git works in the clones of its workspace. `/tmp` is the workspace to it too. A `-C` that names a repository of `/evs`, and a script that went into its folder, mean the workspace's one clone of it. With none or two, for a repository of files, and in any other folder that isn't the workspace's, git is refused with the call that works: run all the same, it would commit, or begin a history, in another place than the one named.
+  - *The folder that git runs in.* An agent's git works in the folder that is named: a repository's, `/evs/<name>`, or a folder below it (§61.7), and a clone in its workspace, which is `/tmp` to it too. A call that names none means the one clone that there is, and never the folder of a repository. In any other folder git is refused with the folders that have a repository: run all the same, it would commit, or begin a history, in another place than the one named. In a repository of files, `log`, `show`, `diff` and `grep` read its saves as commits, up to 64 MiB of them, and `add`, `commit` and `push` end well with nothing left to do.
+  - *What git leaves unsaid* comes after git's own words, as a line of ours: an `add` that staged nothing, a commit that no push takes anywhere, a push that left changes behind, a `status` beside another copy of the same repository that holds changes.
   - *A read sent to the background* stays with its turn for 5 seconds first: most are done by then, and a job's result costs the model a turn of its own (§34.6).
   - *A question's label* that is longer than its card has room for is shown by its first words, and stands whole in the line below, so that the person reads all of what they choose. A last option `Other` is the one that every card ends with, and the call goes on without it. An answer that nobody gave says so: it is the model's own recommendation, and not the person's word.
   - It never guesses a target, a yes from the person or contents, and never cuts what the person decides by without saying so. Such a limit isn't in the tool's schema, where it would refuse the call first. The call stays in the record as the model made it.
@@ -26722,7 +26726,9 @@ All before the first release.
 | Repository | Its folder | git there |
 |---|---|---|
 | Git writes it, such as `plum` | its main branch as it is now, until a script changes a file there or runs git. From then on a working copy on this device: one for the person, and one for each agent's run | everything our git does. `git commit` and `git push` publish. Until then nobody else has the change, and `ur bash` says so once |
-| any other, such as `notes` | as it is now, always | what reads: `log`, `diff`, `show`, `status`, `blame`. Each save is a commit (§11.12's export), so there is nothing to commit, and git says that |
+| any other, such as `notes` | as it is now, always | what reads: `log`, `diff`, `show`, `status` and `grep`. Each save is a commit (§11.12's export), so nothing is left to add, commit or push. Such a command ends well and says so, and `git commit && git push && ...` goes on |
+
+- **The folder's `.git/config` only names the repository** (CO-273). Our git takes a `ur://` origin from EVS itself, by the caller's own rights each time. A config that an agent wrote, or that came with a clone or an archive, opens nothing that the caller may not read, and in the folder of one repository it can't name another. A clone that stock git made keeps its `ur://` origin and the upstreams on it, where the origin has the repository's id. Git works from a folder below as well, `/evs/plum/src`, and its paths begin there, as stock git has it.
 
 - **Names stay here.** A path is turned into the repository's id on the device, so no server sees a name (I-13).
 - **One network at a time,** the session's own, or the one `--network` names.
@@ -26818,6 +26824,7 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
 - **What any command reads marks the whole run,** as one tool call would (§7.6).
 - **No secret here.** A stand-in is filled only in an enclave (§37.16), so a script that holds one is refused and names `--enclave`.
 - **Limits, all settings:** 60 seconds, 1 MB of output of which the model sees the ends, 64 MB of memory on a phone, and nothing left running after it ends.
+- **A fault of ours ends that script alone** (found while building). It ends with status 70 and one line, whether it came in a command, in a pipe or in a background job, and our Harness, the daemon and the terminal go on. The log has the place of the fault, and nothing of the script.
 
 ### 61.6 `--enclave`
 
@@ -26836,7 +26843,17 @@ Without it, a script runs here: `ur bash <script>`, `ur bash -c <script> [<name>
 | our Harness in an enclave | real bash, as now, with EVS at `/evs` |
 | Claude Code, Codex and others | their own bash, from which `ur bash` can be called |
 
-**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; the agent's workspace as `/tmp`; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is read at `/evs/<name>` and changed in the agent's workspace, where it has its files already.
+**What it reaches there** (found while building). `/evs`, with the guard and the grants of the agent's own file tools; the agent's workspace as `/tmp`; and every command of the `ur` tool, each run as a call of its typed tool, so that a script can do nothing that the tools can't. A Git repository is changed in its folder too:
+
+**A Git repository in an agent's run** (CO-273). Its first change or first git there makes `/evs/plum` a working copy of that run's own. `ur_bash`, `read`, `edit`, `write`, `evs_write`, `evs_delete`, `ls`, `find`, `grep` and git all see the same files there from then on, and nobody else has any of it before `git push`.
+
+- **Where it lies:** in the agent's workspace, `.evs/<repository id>`, which no tool lists and no path names. So it counts against the workspace's limit, lives as long as it, and is saved and shown at the session's end by the same way as a clone. On ur.io's page it is in memory.
+- **What it says:** the run's first change there is answered with where it is now, once. A run that ends with changes or commits nobody else has fails its check once, with the command that is missing. Left there all the same, they are among what the run left open (§36.10).
+- **Marks:** a copy that brought what others wrote taints the run when a file of it is opened, or by any git but `git status`, whose names `ls` shows too. A tainted run's first change marks the copy, for the run after it.
+- **What a person approves stays with them:** a file that tells agents what to do goes to `evs_write`'s card, and is in no copy before. A push is held to the grants, the guard and the taint of the run, as from a clone.
+- **`git clone plum`** makes a second copy that is one's own, in the workspace. `git status` in one names what the other holds.
+- **An agent without git** can't publish a copy, so it gets none, and `evs_write` saves one file as a commit of its own.
+- **In an enclave** nothing of this is built. What `/evs/plum` is there is open.
 
 **One folder** (CO-252). What one tool of the agent's makes, the next one finds: `/tmp/<path>` in a script is the file that `read`, `write`, `edit`, `ls`, `find` and `grep` call `<path>`, and they and git take `/tmp/<path>` as well. A clone is there for a script, and a script's file for git. What holds for the file tools holds for a script there: the workspace's limit, the marks of what a file was made from and the reviewer's record. Only git changes a `.git`, and a link that leaves the workspace isn't followed. On ur.io's page the two stay apart, since its workspace takes no such file system yet, and the tools say so in one line. `/evs/mail` isn't there: the agent reads mail with its mail tools.
 
@@ -26899,7 +26916,8 @@ All decided by the owner on 2026-12-28 (CO-231, CO-232).
 | Many small writes make many pushes | `buffer`, which the tool's own description names for work on several files |
 | `rm -rf` in the wrong place | 61.3's limit, and history |
 | Our small tools differ from GNU's | each is tested against the real one over the same inputs |
-| The interpreter is one person's project | BSD-licensed, about 24,000 lines, pinned and copied in as our other third-party code is |
+| The interpreter is one person's project | BSD-licensed, and taken from upstream at the version that go.mod pins (mvdan.cc/sh/v3 v3.15.0). A copy of ours can take its place, as with our other third-party code |
+| **Open:** a fault of the interpreter's own code in a pipe, a background job or `<( )` ends the whole process, not the script alone. The library starts those by itself, where no guard of ours reaches (61.5) | no script is known that does it. Our guard in those three places needs a copy of the library: about 24,000 lines in seven packages to keep beside upstream, and its tests, 25,000 more |
 
 ### 61.11 Alternatives considered
 
@@ -27695,7 +27713,7 @@ Every D- item, 786 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-SHL-2 | §61 | Every repository is a folder under `/evs`, by its name; the mailbox is `/evs/mail`, a folder for each thread; `/tmp` is on the device (61.2). *(decided; CO-238, CO-240, CO-243; built)* |
 | D-SHL-3 | §61 | A file is saved as it is written. Between `buffer` and `sync` the changes are held, and saved together (61.3). *(decided; CO-231; built)* |
 | D-SHL-4 | §61 | It starts no program. Every command is ours, in Go, and a command of `ur` passes the checks its tool passes (61.4, 61.5). *(decided; CO-228, CO-234, CO-236; built)* |
-| D-SHL-5 | §61 | Git works in the folder of every repository, by a `.git` made for it (61.2). *(decided; CO-244; built)* |
+| D-SHL-5 | §61 | Git works in the folder of every repository, by a `.git` made for it, whose config names the repository and gives no right. A person has one working copy on a device, and each agent's run one of its own (61.2, 61.7). *(decided; CO-244, CO-273; built)* |
 | D-SHL-6 | §61 | Repositories of passwords, keys and settings are shown by name, and locked (61.2). *(decided; CO-232; built)* |
 | D-SHL-7 | §61 | The report of missing commands is off until the person turns it on, and holds only names on a public list, and a count (61.4). *(decided; CO-235; built)* |
 
@@ -29461,6 +29479,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-251 | an agent spends commands rather than the person's time; e.g. it reads ten of Dana's files before it asks Dana one question | §33.5, §60.7a; SKL-18 | supported |
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | supported |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | supported |
+| CO-273 | git finds a repository by its folder's own `.git/config`; e.g. Dana's agent runs `cd /evs/plum/src && sed -i s/off/on/ lamp.txt && git commit -am "Lamp on" && git push`, and none of it is anywhere else before the push | §61.2, §61.7; SHL-14 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |

@@ -107,6 +107,8 @@ func TestRefusesWhatItCannotRunBeforeItBegins(t *testing.T) {
 	}{
 		{script: "touch begun\necho {1..99999999}", says: "bash: line 2: a range of more than"},
 		{script: "touch begun; if", says: "bash: -c: line 2: syntax error: unexpected end of file"},
+		{script: "touch begun; ()touch begun", says: "bash: -c: line 1: syntax error near unexpected token `)'\nbash: -c: line 1: `touch begun; ()touch begun'"},
+		{script: "touch begun; tidy()()touch begun", says: "bash: -c: line 1: syntax error near unexpected token `)'"},
 	} {
 		files := corpusFiles(t)
 		_, stderr, status := corpusRun(t, files, one.script)

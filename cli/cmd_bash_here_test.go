@@ -225,9 +225,13 @@ func TestUrBashGitInAFolder(t *testing.T) {
 		{script: "cd /evs/plum; echo x > a; echo y > b; git add a b; git commit -m 'Two files'", saves: 2, stdout: "in /evs/plum\nin /evs/plum\n",
 			says: "bash: /evs/plum is a Git repository, so its changes stay on this device until git commit and git push\n", gits: "clone URL copy|add a b|commit -m Two files"},
 		{script: "git -C /evs/plum log /evs/plum/src", stdout: "in /evs/plum\n", gits: "clone URL copy|log src"},
-		{script: "cd /evs/notes; git commit -am x", says: "git: each change here is saved as it is made, so there is nothing to commit or push; git log shows them\n"},
+		{script: "cd /evs/notes; git commit -am x", says: "bash: /evs/notes saves each file as it is written, so nothing is left to commit: git log shows each save\n"},
+		{script: "cd /evs/notes; git add -A && git commit -qm x && git push && echo went on", stdout: "went on\n", says: "bash: /evs/notes saves each file as it is written, so nothing is left to add: git log shows each save\n" +
+			"bash: /evs/notes saves each file as it is written, so nothing is left to commit: git log shows each save\n" +
+			"bash: /evs/notes saves each file as it is written, so nothing is left to push: git log shows each save\n"},
+		{script: "cd /evs/notes; git merge x", says: "git: each change here is saved as it is made, so there is nothing to commit or push; git log shows them\n"},
 		{script: "cd /evs/notes; git log", stdout: "in /evs/notes\n", gits: "clone URL copy|log"},
-		{script: "cd /evs/notes/2026; git log", says: "git: run it in /evs/notes, the repository's top folder\n"},
+		{script: "cd /evs/notes/2026; git log", says: "fatal: cannot change to '/evs/notes/2026': No such file or directory\n", gits: "clone URL copy"},
 	} {
 		daemon, socketPath := startTestScriptDaemon(t)
 		cli, stdout, stderr := newTestUrCli(socketPath)
@@ -253,6 +257,26 @@ func TestUrBashNotesWhatIsMissing(t *testing.T) {
 	slices.Sort(daemon.missing)
 	if got := strings.Join(daemon.missing, " "); got != "./mine.sh ffmpeg nosuch" {
 		t.Errorf("told %q", got)
+	}
+}
+
+type testCrashingInput struct{}
+
+func (testCrashingInput) Read([]byte) (int, error) { panic("kiln") }
+
+// A fault in ur bash itself ends its script and not ur: one line says so and names the file that has the place, with
+// nothing of the script in it.
+func TestUrBashOutlivesAPanic(t *testing.T) {
+	_, socketPath := startTestScriptDaemon(t)
+	cli, stdout, stderr := newTestUrCli(socketPath)
+	cli.settings.ScriptTemporary, cli.stdin = t.TempDir(), testCrashingInput{}
+	code := cli.main(t.Context(), []string{"ur", "bash", "echo before; cat; echo after"})
+	name := filepath.Join(filepath.Dir(socketPath), urDaemonLogDirectoryName, urScriptCrashFileName)
+	if code != bash.StatusCrashed || stdout.String() != "before\n" || stderr.String() != "ur bash: "+(&bash.CrashError{}).Error()+". What failed is in "+name+"\n" {
+		t.Errorf("exit %d, %q, said %q", code, stdout, stderr)
+	}
+	if report, err := os.ReadFile(name); err != nil || !strings.Contains(string(report), "testCrashingInput") || strings.Contains(string(report), "kiln") {
+		t.Errorf("the report is %q, %v", report, err)
 	}
 }
 

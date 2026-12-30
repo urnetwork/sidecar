@@ -120,11 +120,36 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
 		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
-	if err != nil && ctx.Err() == nil {
+	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
+		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))
+	} else if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(self.stderr, "ur bash: %s\n", err)
 	}
 	session.noteMissing(ctx)
 	return status
+}
+
+// Under <state>/log, the last fault of ur bash itself at this computer's terminals.
+const urScriptCrashFileName = "ur-bash-crash.txt"
+
+// Writes what failed beside the daemon's log, since a terminal has none of its own, and answers the words that name the
+// file, "" where it couldn't be written.
+func (self *urCli) keepScriptCrash(crash *bash.CrashError) string {
+	if self.stateDirectory == nil {
+		return ""
+	}
+	state, err := self.stateDirectory(self.instance)
+	if err != nil {
+		return ""
+	}
+	name := filepath.Join(state, urDaemonLogDirectoryName, urScriptCrashFileName)
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return ""
+	}
+	if err := os.WriteFile(name, []byte(crash.Report+"\n"), 0o600); err != nil {
+		return ""
+	}
+	return ". What failed is in " + name
 }
 
 // The script's text and the name its messages begin with: the word itself, the file it

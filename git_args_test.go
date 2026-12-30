@@ -40,6 +40,7 @@ func TestArgsWhitelist(t *testing.T) {
 		{argv: []string{"branch", "-D", "old"}, args: []string{"branch", "-D", "old"}},
 		{argv: []string{"switch", "-c", "topic"}, args: []string{"switch", "-c", "topic"}},
 		{argv: []string{"checkout", "--", "a.txt"}, args: []string{"checkout", "--", "a.txt"}},
+		{argv: []string{"checkout", "-b", "topic", "origin/main"}, args: []string{"checkout", "-b", "topic", "origin/main"}},
 		{argv: []string{"restore", "--staged", "a.txt"}, args: []string{"restore", "--staged", "a.txt"}},
 		{argv: []string{"reset", "--hard", "HEAD~1"}, args: []string{"reset", "--hard", "HEAD~1"}},
 		{argv: []string{"merge", "--abort"}, args: []string{"merge", "--abort"}},
@@ -63,6 +64,18 @@ func TestArgsWhitelist(t *testing.T) {
 		}
 		if !slices.Equal(parsed.Args, accepted.args) || parsed.Dir != accepted.dir || parsed.Reads != accepted.reads {
 			t.Errorf("%q: read as %q in %q, reads %v; want %q in %q, reads %v", accepted.argv, parsed.Args, parsed.Dir, parsed.Reads, accepted.args, accepted.dir, accepted.reads)
+		}
+	}
+
+	// -q goes where git takes it, alone, beside others and bundled, and to no command as one of its flags
+	for _, argv := range [][]string{{"commit", "-qam", "x"}, {"commit", "-q", "-m", "x"}, {"push", "--quiet"}, {"checkout", "-qb", "topic"}, {"clone", "-q", "boat"}, {"init", "-q"}} {
+		if parsed, err := gitParseArgs(argv); err != nil || !parsed.Quiet || slices.Contains(parsed.Args, "-q") || slices.Contains(parsed.Args, "--quiet") {
+			t.Errorf("%q: %+v, %v", argv, parsed, err)
+		}
+	}
+	for _, argv := range [][]string{{"commit", "-m", "-q"}, {"checkout", "--", "-q"}, {"log"}} {
+		if parsed, err := gitParseArgs(argv); err != nil || parsed.Quiet {
+			t.Errorf("%q: %+v, %v", argv, parsed, err)
 		}
 	}
 
@@ -93,7 +106,7 @@ func TestArgsWhitelist(t *testing.T) {
 		{"merge", "--no-ff", "topic"}, {"merge", "-m", "x", "topic"}, {"commit", "-S", "-m", "x"}, {"commit", "--no-verify", "-m", "x"},
 		{"log", "--graph"}, {"log", "-p"}, {"diff", "--color"}, {"diff", "--word-diff"}, {"push", "--mirror"}, {"push", "--tags"},
 		{"status", "-uno"}, {"status", "--ignored"}, {"add", "-p"}, {"add", "--force", "x"}, {"pull", "--rebase"},
-		{"reset", "--keep"}, {"checkout", "-b", "x"}, {"branch", "-m", "a", "b"}, {"stash", "-u"}, {"grep", "-P", "x"},
+		{"reset", "--keep"}, {"checkout", "-B", "x"}, {"branch", "-m", "a", "b"}, {"grep", "-q", "x"}, {"stash", "-u"}, {"grep", "-P", "x"},
 		{"clone", "--mirror", "ur://lab/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"}, {"clone", "--depth"},
 		{"clone", "--single-branch=x", "ur://lab/id:00000000-0000-0000-0000-000000000001"},
 		{"commit", "-m"}, {"log", "-nx"},

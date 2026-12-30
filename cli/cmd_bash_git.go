@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,9 @@ import (
 var urScriptHistoryCommands = []string{"", "blame", "branch", "cat-file", "describe", "diff", "grep", "help", "log", "ls-files", "ls-tree", "reflog", "rev-list", "rev-parse", "shortlog", "show", "status", "tag"}
 
 var errUrScriptSaved = errors.New("each change here is saved as it is made, so there is nothing to commit or push; git log shows them")
+
+// What there is nothing left to do for in such a repo, so that a script goes on after it.
+var urScriptSavedCommands = []string{"add", "commit", "push", "pull", "fetch"}
 
 // Runs git in a folder of /evs. ran is false where the call isn't in one, and for a clone, which goes to /tmp.
 func (self *urScript) runGit(ctx context.Context, call *bash.Call, words []string) (status int, ran bool) {
@@ -33,15 +38,16 @@ func (self *urScript) runGit(ctx context.Context, call *bash.Call, words []strin
 		return call.Fail("not a repository: /evs/%s", first), true
 	}
 	top := "/evs/" + first
-	if below != "" {
-		return call.Fail("run it in %s, the repository's top folder", top), true
-	}
 	if words[0] == "jj" && !repo.Git {
 		return call.Fail("%s", errUrScriptSaved), true
 	}
 	command := ""
 	if at := slices.IndexFunc(args, func(word string) bool { return !strings.HasPrefix(word, "-") }); 0 <= at {
 		command = args[at]
+	}
+	if !repo.Git && slices.Contains(urScriptSavedCommands, command) {
+		self.evs.Say(fmt.Sprintf("%s saves each file as it is written, so nothing is left to %s: git log shows each save", top, command))
+		return 0, true
 	}
 	if !repo.Git && !slices.Contains(urScriptHistoryCommands, command) {
 		return call.Fail("%s", errUrScriptSaved), true
@@ -50,14 +56,22 @@ func (self *urScript) runGit(ctx context.Context, call *bash.Call, words []strin
 	if err != nil {
 		return call.Fail("%s", err), true
 	}
+	up := ""
+	if below != "" {
+		up = strings.Repeat("../", strings.Count(below, "/")+1)
+		if info, err := os.Stat(filepath.Join(directory, filepath.FromSlash(below))); err != nil || !info.IsDir() {
+			fmt.Fprintf(call.Stderr, "fatal: cannot change to '%s': No such file or directory\n", top+"/"+below)
+			return 128, true
+		}
+	}
 	for i, word := range args {
-		// a whole name in the folder is one from its top
+		// a whole name in the repository, as one from the folder that git runs in
 		if rest, ok := strings.CutPrefix(word, top+"/"); ok {
-			args[i] = rest
+			args[i] = up + rest
 		}
 	}
 	reply := &sidecar.DaemonGitRunResult{}
-	params := &sidecar.DaemonGitRunParams{Args: args, Jj: words[0] == "jj", Dir: directory, Network: self.network}
+	params := &sidecar.DaemonGitRunParams{Args: args, Jj: words[0] == "jj", Dir: filepath.Join(directory, filepath.FromSlash(below)), Network: self.network}
 	if err := self.cli.awaitDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
 		return call.Fail("%s", err), true
 	}

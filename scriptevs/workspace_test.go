@@ -106,6 +106,25 @@ func TestShellChangesNothingOfGits(t *testing.T) {
 	}
 }
 
+// The working copies of /evs lie in the workspace under a name that no script has, whatever link leads there.
+func TestShellDoesntFindTheWorkingCopies(t *testing.T) {
+	run, directory := testWorkspace(t)
+	copied := filepath.Join(directory, ".evs", "one")
+	if err := os.MkdirAll(copied, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied, "a.txt"), []byte("theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	end, err := run.run(`cd /tmp; ls -A; ln -s .evs e; ln -s ../.evs/one lantern/e; cat .evs/one/a.txt e/one/a.txt lantern/e/a.txt; ls e/; echo x > e/one/a.txt; echo x > lantern/e/b.txt; rm -rf e/one; mkdir .evs/two; mv lantern .evs/three; ls`)
+	if err != nil || end.Stdout != "lantern\ne\nlantern\n" {
+		t.Errorf("%+v, %v", end, err)
+	}
+	if tree := testTree(t, filepath.Join(directory, ".evs")); tree != "one/a.txt=theirs\n;" {
+		t.Errorf("the working copies hold %s", tree)
+	}
+}
+
 // A link of a script's own is followed as ever where it leads to no file of git's, and a link to git's files can be read.
 func TestShellFollowsLinksInTheWorkspace(t *testing.T) {
 	run, directory := testWorkspace(t)

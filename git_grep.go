@@ -226,6 +226,12 @@ func gitRunGrep(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	if err != nil {
 		return err
 	}
+	if len(grepArgs.Paths) == 0 && args.Prefix != "" {
+		grepArgs.Paths = []string{"."}
+	}
+	if grepArgs.Paths, err = args.allFromTop(grepArgs.Paths, nil); err != nil {
+		return err
+	}
 	matches, err := repository.Grep(ctx, grepArgs)
 	if errors.Is(err, ErrGitGrepPattern) {
 		out.fail(128, errors.New(strings.TrimPrefix(err.Error(), ErrGitGrepPattern.Error()+": ")))
@@ -240,7 +246,7 @@ func gitRunGrep(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	}
 	shown := map[string]bool{}
 	for _, match := range matches {
-		path := gitQuotePath(match.Path)
+		path := gitQuotePath(args.fromFolder(match.Path))
 		switch {
 		case grepArgs.FilesOnly:
 			if !shown[match.Path] {

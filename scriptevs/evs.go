@@ -6,7 +6,6 @@ package scriptevs
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -17,16 +16,13 @@ import (
 	"github.com/urnetwork/sidecar/urbash"
 )
 
-// A Git repository's files are changed in a clone, and the caller has none.
-var ErrGitRepository = errors.New("this repository is written with Git: change it in your workspace, then commit and push")
-
 // The network's files. Not safe for concurrent use, as a script isn't.
 type Evs struct {
 	// The network by its name, "" for the only one.
 	Network string
 	// Makes one call by its method's name.
 	Call func(ctx context.Context, method string, params any, result any) error
-	// Makes a Git repository's folder a working copy, nil where there are none.
+	// Makes a Git repository's folder a working copy.
 	Copy func(ctx context.Context, repoId sidecar.Id) error
 	// Tells the script's caller something, beside its output.
 	Say func(text string)
@@ -197,10 +193,8 @@ func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.
 	if err := self.Call(ctx, sidecar.DaemonMethodScriptSave, params, reply); err != nil {
 		return nil, err
 	}
-	if reply.Refusal != nil && reply.Refusal.Kind == sidecar.ScriptUncopied {
-		if self.Copy == nil {
-			return nil, ErrGitRepository
-		}
+	copied := reply.Refusal != nil && reply.Refusal.Kind == sidecar.ScriptUncopied
+	if copied {
 		// the first change in a git repo's folder makes it a working copy, and what the script read is what it holds
 		if err := self.Copy(ctx, repoId); err != nil {
 			return nil, err
@@ -217,12 +211,12 @@ func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.
 		if err := self.Call(ctx, sidecar.DaemonMethodScriptSave, params, reply); err != nil {
 			return nil, err
 		}
-		if reply.Refusal == nil {
-			self.Say(fmt.Sprintf("/evs/%s is a Git repository, so its changes stay on this device until git commit and git push", repo.Name))
-		}
 	}
 	if reply.Refusal != nil {
 		return nil, ErrorOf(reply.Refusal)
+	}
+	if copied || reply.Untold {
+		self.Say(sidecar.ScriptUnpushedText("/evs/" + repo.Name))
 	}
 	versions := []*urbash.Version{}
 	for _, version := range reply.Versions {

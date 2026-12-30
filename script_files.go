@@ -113,6 +113,8 @@ type ScriptVersion struct {
 	PushId     Id     `json:"push_id"`
 	ByteCount  int64  `json:"byte_count,omitempty"`
 	TimeMillis int64  `json:"time_ms,omitempty"`
+	// A working copy's file: Version only tells its contents apart, and is none that the network keeps.
+	Copied bool `json:"copied,omitempty"`
 }
 
 type ScriptStatParams struct {
@@ -162,6 +164,8 @@ type ScriptSaveReply struct {
 	Versions []*ScriptVersion `json:"versions,omitempty"`
 	// The changes are in a working copy, and nobody else has them.
 	Copied bool `json:"copied,omitempty"`
+	// Copied, and the caller wasn't told yet that such changes wait for a push.
+	Untold bool `json:"untold,omitempty"`
 }
 
 // The bounds of one call.
@@ -193,6 +197,12 @@ type scriptFiles struct {
 	copies string
 	// Notes what an agent's script read and changed, nil for a caller that asks for no such notes.
 	seen *harnessShellSeen
+	// In place of copies for an agent of the Harness, whose working copies are in its workspace (harness_copies.go): opens a
+	// repository's, nil for none, and makes it.
+	agentCopy func(ctx context.Context, repoId Id) (scriptCopy, error)
+	makeCopy  func(ctx context.Context, repoId Id) error
+	// Whether a change is the first of the agent's run in a repository's working copy.
+	firstUnpushed func(repoId Id) bool
 }
 
 const scriptReads = protocol.AclAction_ACL_ACTION_READ
@@ -470,7 +480,20 @@ func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*S
 			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptUncopied}}, nil
 		}
 		defer copied.Close()
-		return scriptCopySave(copied, params.Changes)
+		if self.agentCopy == nil {
+			return scriptCopySave(copied, params.Changes)
+		}
+		for _, change := range params.Changes {
+			// others read it as soon as it is pushed
+			if err := self.sharedRefusal(params.RepoId, change); err != nil {
+				return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: err.Error()}}, nil
+			}
+		}
+		reply, err := scriptCopySave(copied, params.Changes)
+		if err == nil && reply.Refusal == nil {
+			reply.Untold = self.firstUnpushed(params.RepoId)
+		}
+		return reply, err
 	}
 	writes := []*EvsPathWrite{}
 	for _, change := range params.Changes {
