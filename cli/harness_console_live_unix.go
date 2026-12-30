@@ -80,8 +80,10 @@ func urHarnessTakeRedactions(reply *sidecar.HarnessEventsReply) uint64 {
 }
 
 // Drops all this console drew of the run, its own scrollback and what it read of earlier prompts with it, before the
-// masked events draw it again. The terminal's scrollback is the person's: nothing here clears it.
-func (self *urHarnessLiveScreen) redrawRun() {
+// masked events draw it again. A list of those prompts that is open is read again and stays open: the person's next key
+// is meant for it, and on the prompt an Enter would send what is written there. The terminal's scrollback is the
+// person's: nothing here clears it.
+func (self *urHarnessLiveScreen) redrawRun(ctx context.Context) {
 	clear(self.transcript.data[:cap(self.transcript.data)])
 	self.transcript.data, self.transcript.discarded = self.transcript.data[:0], 0
 	self.scrollback = urHarnessConsoleScrollback{}
@@ -97,8 +99,17 @@ func (self *urHarnessLiveScreen) redrawRun() {
 	input.history = nil
 	input.search = urHarnessConsoleSearchResults{}
 	input.query = ""
-	if input.focus == urHarnessFocusHistory || input.focus == urHarnessFocusSearch {
+	if input.focus != urHarnessFocusHistory && input.focus != urHarnessFocusSearch {
+		return
+	}
+	self.readHistory(ctx)
+	if len(input.history) == 0 {
 		input.prompt()
+		return
+	}
+	input.search.rows = slices.Clone(input.history)
+	if urHarnessConsoleChoiceIndex(input.history, input.selection) < 0 {
+		input.selection = input.history[0].id
 	}
 }
 
@@ -286,7 +297,7 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return poll.err
 			}
 			if poll.redraw {
-				self.redrawRun()
+				self.redrawRun(ctx)
 			}
 			discarded := self.transcript.discarded
 			self.view.presentEvents(ctx, poll.reply, poll.after)
