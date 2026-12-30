@@ -41,8 +41,10 @@ func TestRunSession(t *testing.T) {
 	}
 	remote := create(&RunAsker{RunId: &elsewhere, Depth: 1})
 	for name, test := range map[string]struct{ run, want Id }{
-		"the top": {top, top}, "a child": {child, top}, "a grandchild": {grandchild, top}, "a subagent": {asked, top},
-		"a subagent's child": {below, top}, "a session that goes on": {continued, continued}, "another device's": {remote, remote},
+		"the top": {run: top, want: top}, "a child": {run: child, want: top},
+		"a grandchild": {run: grandchild, want: top}, "a subagent": {run: asked, want: top},
+		"a subagent's child": {run: below, want: top}, "a session that goes on": {run: continued, want: continued},
+		"another device's": {run: remote, want: remote},
 	} {
 		if got, err := runs.Session(test.run); err != nil || got != test.want {
 			t.Errorf("%s: %s, %v, want %s", name, got, err, test.want)

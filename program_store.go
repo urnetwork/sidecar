@@ -126,6 +126,9 @@ type ProgramPutArgs struct {
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
+	// Refuses the write unless Replaces names the program's newest version, where it would otherwise begin a branch: for
+	// a save that nobody made over the version they saw.
+	overNewest bool
 	// The person saves a version again that Replaces names and that may be an unchecked one (ProgramList.Keep).
 	keepsUnchecked bool
 }
@@ -193,9 +196,10 @@ func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPu
 	return self.put(ctx, args, nil)
 }
 
-// What the person confirms of a version, and the vault it goes to.
+// What the person confirms of a version, the vault it goes to, and the program's newest version by then, zero for none.
 type programSaveTerms struct {
 	vaultId Id
+	newest  Id
 	content []byte
 	facts   []*ApprovalLine
 }
@@ -214,7 +218,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 
 // put up to the person's answer: the version's entry where nothing of it is theirs to confirm, which is written by then,
 // and otherwise the write of what they confirmed. That one is refused where the version comes out as another by the time
-// it runs.
+// it runs, or where the program got a newer version meanwhile, which it would cover with what stood before.
 func (self *ProgramStore) ask(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, func(context.Context) (*RecordEntryRef, error), error) {
 	var saving *harnessSaving
 	if args != nil && args.save != "" {
@@ -315,6 +319,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
 	var content []*RecordContentRef
+	newest := Id{}
 	if args.Replaces == nil {
 		for _, entry := range history.entries {
 			if entry != nil && entry.version != nil && entry.version.Program.Id == program.Id {
@@ -350,6 +355,12 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		if predecessor.version.Program.Kind != program.Kind {
 			return nil, nil, fmt.Errorf("%w: a version changes the program's kind", ErrProgramVersionConflict)
 		}
+		if version := history.latestProgramVersions(lineage, &program.Id)[program.Id]; version != nil {
+			newest = version.EntryId
+		}
+		if args.overNewest && newest != *args.Replaces {
+			return nil, nil, errors.Join(fmt.Errorf("%w: the program has a newer version", ErrProgramVersionConflict), syncErr)
+		}
 		if program.Kind == ProgramKindTemplate && history.hasHealth(program.Id) {
 			if syncErr != nil || !complete || !history.currentHealthVersion(predecessor) {
 				return nil, nil, ErrProgramVersionConflict
@@ -384,7 +395,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		if err != nil {
 			return nil, nil, err
 		}
-		terms = &programSaveTerms{vaultId: vaultId, content: content, facts: programSaveFacts(&program, body)}
+		terms = &programSaveTerms{vaultId: vaultId, newest: newest, content: content, facts: programSaveFacts(&program, body)}
 	}
 	if priorHealth != nil {
 		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, false, self.settings.TemplateMaxByteCount)
@@ -406,6 +417,9 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 	}
 	if confirmed != nil && (confirmed.vaultId != terms.vaultId || !bytes.Equal(confirmed.content, terms.content)) {
 		return nil, nil, fmt.Errorf("%w: the version changed after the person confirmed it", ErrProgramVersionConflict)
+	}
+	if confirmed != nil && confirmed.newest != terms.newest {
+		return nil, nil, fmt.Errorf("%w: the program got a newer version after the person confirmed this one", ErrProgramVersionConflict)
 	}
 	if review != nil {
 		if err := review(vaultId); err != nil {

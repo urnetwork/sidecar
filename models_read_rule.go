@@ -39,6 +39,7 @@ func (self *Sidecar) McpRestoreFloor(ctx context.Context, networkId Id) (Compute
 	})
 }
 
+// The rule that the person's own settings make for network's models, read with modelsKey: what both floors above share.
 func (self *Sidecar) mcpModelFloor(ctx context.Context, networkId Id, modelsKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (ComputeModelRule, error) {
 	identity := self.Identity()
 	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {

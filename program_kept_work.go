@@ -69,7 +69,10 @@ func (self *ProgramSession) KeepProgramWork(ctx context.Context, programId Id, p
 		if err != nil || args == nil {
 			return err
 		}
-		_, err = store.Put(ctx, args)
+		if _, err = store.Put(ctx, args); errors.Is(err, ErrProgramVersionConflict) {
+			// a version that has yet to leave is one that the next try doesn't read otherwise
+			return errors.Join(err, store.record.Flush(ctx))
+		}
 		return err
 	})
 }
@@ -80,23 +83,27 @@ func (self *ProgramSession) asksProgramWork() bool {
 	return err == nil && store != nil && store.saver.asksInBrowser()
 }
 
-// See harnessProgramWork. The run that shows the plan can be the program's first, whose version may not have left yet.
+// See harnessProgramWork. The program's first version, or a newer one, may not have left yet: it is sent and read then.
 func (self *ProgramSession) confirmProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) (func(ctx context.Context) error, error) {
 	work, encoded, store, err := self.keptWork(plan)
 	if err != nil || work == nil {
 		return nil, err
 	}
-	args, err := self.workVersion(ctx, store, programId, work, encoded)
-	if errors.Is(err, ErrProgramNotFound) {
+	ask := func() (func(context.Context) (*RecordEntryRef, error), error) {
+		args, err := self.workVersion(ctx, store, programId, work, encoded)
+		if err != nil || args == nil {
+			return nil, err
+		}
+		_, write, err := store.ask(ctx, args, nil)
+		return write, err
+	}
+	write, err := ask()
+	if errors.Is(err, ErrProgramNotFound) || errors.Is(err, ErrProgramVersionConflict) {
 		if err := store.record.Flush(ctx); err != nil {
 			return nil, err
 		}
-		args, err = self.workVersion(ctx, store, programId, work, encoded)
+		write, err = ask()
 	}
-	if err != nil || args == nil {
-		return nil, err
-	}
-	_, write, err := store.ask(ctx, args, nil)
 	if err != nil || write == nil {
 		return nil, err
 	}
@@ -150,7 +157,8 @@ func (self *ProgramSession) landWork(ctx context.Context, write func(ctx context
 	return err
 }
 
-// The version that keeps work with the program, over its newest. Nil where that one keeps it, or declares its own plan.
+// The version that keeps work with the program, over its newest alone: one that is saved before the write lands stands,
+// since this holds nothing of it. Nil where that one keeps it, or declares its own plan.
 func (self *ProgramSession) workVersion(ctx context.Context, store *ProgramStore, programId Id, work *AgentWorkPlan, encoded []byte) (*ProgramPutArgs, error) {
 	version, err := store.Get(ctx, programId)
 	if err != nil {
@@ -170,7 +178,7 @@ func (self *ProgramSession) workVersion(ctx context.Context, store *ProgramStore
 	program := *version.Program
 	program.DeclaredWork = work
 	replaces := version.EntryId
-	return &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, save: HarnessSaveProgram}, nil
+	return &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, overNewest: true, save: HarnessSaveProgram}, nil
 }
 
 // Whether the version is previous with nothing changed but its plan, one a Go can have kept. An edit of the graph that
@@ -208,6 +216,7 @@ func (self *harnessApprovedWork) ask(harness *Harness, keeper harnessProgramWork
 	})
 }
 
+// Withdraws a question that is still open, for a plan that is replaced or not kept.
 func (self *harnessApprovedWork) end() {
 	if self != nil && self.leave != nil {
 		self.leave()
