@@ -107,19 +107,6 @@ func (self *testKeeperWorld) file(t *testing.T) *EnclaveSettingsFile {
 	return read.File
 }
 
-// Another device of the person's changes them.
-func (self *testKeeperWorld) changeFile(t *testing.T, change func(file *EnclaveSettingsFile)) {
-	t.Helper()
-	read, err := self.keeper.Store.Read(t.Context(), self.enclaveId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	change(read.File)
-	if _, err := self.keeper.Store.Write(t.Context(), read, read.File); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The page approves what it filed itself with no approval page before it, so the lines beside the key say what it is and
 // what it costs. An app has its own page for that, and gets none.
 func TestABrowsersOwnRequestSaysWhatItDoes(t *testing.T) {

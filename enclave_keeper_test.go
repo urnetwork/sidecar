@@ -541,6 +541,19 @@ func TestEnclaveLifecycleNoRunMayStopTheIndexer(t *testing.T) {
 	}
 }
 
+// Another device of the person's changes the settings of world's enclave.
+func (self *testKeeperWorld) changeFile(t *testing.T, change func(file *EnclaveSettingsFile)) {
+	t.Helper()
+	read, err := self.keeper.Store.Read(t.Context(), self.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(read.File)
+	if _, err := self.keeper.Store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Saves a start by mode after the enclave's newest, as one that failed before anything of it was let in leaves it.
 func (self *testKeeperWorld) startFailed(t *testing.T, mode uint32) {
 	t.Helper()
