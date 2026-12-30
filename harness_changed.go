@@ -222,7 +222,12 @@ func harnessChangedTextWith(notes []string, changes []*harnessChange, readCount 
 	case len(same) == 1:
 		add(append([]string{start + same[0] + " was saved again as it was"}, sameLines...), 1)
 	}
-	return harnessNoteText(blocks, fileCounts, settings)
+	// what else is to be known takes no file's place
+	bounds := *settings
+	for _, note := range notes {
+		bounds.ByteCount += len(note) + 1
+	}
+	return harnessNoteText(blocks, fileCounts, &bounds)
 }
 
 // Of files that were changed in place, those whose lines have no room: the names say more than the lines of the first few.

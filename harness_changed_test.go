@@ -183,6 +183,12 @@ func TestChangedTextIsBounded(t *testing.T) {
 	if settings.ByteCount+40 < len(text) || !strings.Contains(text, " more files") || !strings.Contains(text, "…") {
 		t.Errorf("%d bytes:\n%s", len(text), text)
 	}
+	// what else is to be known stands behind the counting line and takes no file's place
+	note := strings.Repeat("a note ", 60)
+	head, lines, _ := strings.Cut(text, "\n")
+	if noted := harnessChangedTextWith([]string{note}, changes, 0, settings, testUnchecked); noted != head+"\n"+note+"\n"+lines {
+		t.Errorf("with a note:\n%s", noted)
+	}
 	moved, content := []*harnessChange{}, "x\n"
 	for i := range 40 {
 		moved = append(moved, &harnessChange{path: fmt.Sprintf("/evs/shed/%d.md", i), stood: true, removed: true, movedTo: fmt.Sprintf("/evs/attic/%d.md", i), beside: []string{}})
