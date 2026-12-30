@@ -106,10 +106,17 @@ var changingCommands = map[string]func(args []string) bool{
 	},
 	"sort": func(args []string) bool { return givesOption(args, "o", "kStT", "output") },
 	"shuf": func(args []string) bool { return givesOption(args, "o", "in", "output") },
-	"awk":  awkChanges, "gawk": awkChanges, "mawk": awkChanges, "nawk": awkChanges,
+	// the network's own, which urbash has
+	"evs": evsChanges,
+	"ur":  func(args []string) bool { return len(args) != 0 && args[0] == "evs" && evsChanges(args[1:]) },
+	"awk": awkChanges, "gawk": awkChanges, "mawk": awkChanges, "nawk": awkChanges,
 	"find": func(args []string) bool {
 		return slices.ContainsFunc(args, func(arg string) bool { return arg == "-delete" || strings.HasPrefix(arg, "-fprint") || arg == "-fls" })
 	},
+}
+
+func evsChanges(args []string) bool {
+	return len(args) != 0 && (args[0] == "write" || args[0] == "delete" || args[0] == "undo")
 }
 
 func isDeviceName(name string) bool { return strings.HasPrefix(name, deviceFolder+"/") }
