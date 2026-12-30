@@ -1,0 +1,144 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// What a search over these files says where none of them has the pattern.
+func testNearText(search *HarnessScriptSearch, files [][2]string) string {
+	text := ""
+	near := newHarnessNearSearch(search, DefaultHarnessNearSettings(), func(search *harnessNearSearch) {
+		text = search.text(DefaultHarnessNoteSettings(), func(name string, line int) string {
+			for _, file := range files {
+				if file[0] == name {
+					return ToolTableHeaderOf(name, []byte(file[1]), line)
+				}
+			}
+			return ""
+		})
+	})
+	for _, file := range files {
+		near.File(file[0])
+		if !search.Names {
+			for i, line := range strings.Split(file[1], "\n") {
+				near.Line(i+1, []byte(line))
+			}
+		}
+	}
+	near.End(false)
+	return text
+}
+
+var testNearFiles = [][2]string{
+	{"/evs/shed/list.md", "# Lamps\n- one lamp, blue, for the porch\n- ladder from Orin\n"},
+	{"/evs/shed/paint.md", "blue paint\nbrushes from Orin\n"},
+	{"/evs/shed/loans.csv", "who,what,days\nOrin,Lampe bleue,12\n"},
+	{"/evs/shed/rest.md", "nothing here\n"},
+}
+
+// A phrase is answered with the files that hold most of its words, the line that holds most of them, and how many files hold
+// each, with the nearest word for one that no file has.
+func TestNearAnswersAPhrase(t *testing.T) {
+	want := `Nothing holds "blue lamps, twelve days, from Oren". The nearest of 4 files searched:
+  /evs/shed/loans.csv:1  1 of 6 words: days   "who,what,days"
+  /evs/shed/list.md:2  3 of 6 words: blue, lamps, from   "- one lamp, blue, for the porch"
+  /evs/shed/paint.md:1  2 of 6 words: blue, from   "blue paint"
+Files that hold each word: blue 2, lamps 1, twelve 0, days 1, from 2, oren 0 (nearest: orin 3)`
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"blue lamps, twelve days, from Oren"}, Fixed: true}, testNearFiles); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	// a row of a table comes with the names of its columns
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"orin bleue"}, Fixed: true}, testNearFiles); !strings.Contains(got, `"Orin,Lampe bleue,12" (columns who,what,days)`) {
+		t.Error(got)
+	}
+}
+
+func TestNearAnswersAWord(t *testing.T) {
+	got := testNearText(&HarnessScriptSearch{Patterns: []string{"Oren"}}, testNearFiles)
+	want := `Nothing holds "Oren". The nearest of 4 files searched:
+  orin  in 3 files, as /evs/shed/list.md:3   "- ladder from Orin"`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"zeppelin"}}, testNearFiles); got != `Nothing holds "zeppelin". Nor is there a word like it in 4 files searched.` {
+		t.Error(got)
+	}
+	// a number that is near another is another number
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"2025"}}, [][2]string{{"/evs/shed/a.md", "of 2026\n"}}); strings.Contains(got, "2026") {
+		t.Error(got)
+	}
+	if got := testNearText(&HarnessScriptSearch{Patterns: []string{"lamp|paint"}, PlainBars: true}, testNearFiles); !strings.Contains(got, `Without -E, grep looks for the | itself`) || !strings.Contains(got, "paint.md:1") {
+		t.Error(got)
+	}
+}
+
+func TestNearAnswersAName(t *testing.T) {
+	got := testNearText(&HarnessScriptSearch{Patterns: []string{"*Lamp loan*"}, Names: true, Places: []string{"/evs/shed"}}, testNearFiles)
+	want := `No name fits "*Lamp loan*". The nearest of 4 names:
+  /evs/shed/loans.csv  1 of 2 words: loan
+Files that hold each word: lamp 0, loan 1
+Only names were looked at. To look inside the files: grep -ril lamp /evs/shed`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A pattern's words are those that a text has to have, whatever its operators are.
+func TestNearWordsOfAPattern(t *testing.T) {
+	settings := DefaultHarnessNearSettings()
+	for _, one := range []struct {
+		search *HarnessScriptSearch
+		words  []string
+	}{
+		{&HarnessScriptSearch{Patterns: []string{`\bblue\s+lamps?\b`}}, []string{"blue", "lamp"}},
+		{&HarnessScriptSearch{Patterns: []string{`[Bb]lue.*(lamp|torch)[0-9]{2,3}`}}, []string{"blue", "lamp", "torch"}},
+		{&HarnessScriptSearch{Patterns: []string{`(?i)Café\p{L}+`, "the café"}}, []string{"cafe"}},
+		{&HarnessScriptSearch{Patterns: []string{`a?`}}, []string{}},
+		{&HarnessScriptSearch{Patterns: []string{`[`, `\`, `{`, `[]`, `(?`, `x{`}}, []string{"x"}},
+		{&HarnessScriptSearch{Patterns: []string{"*.csv"}, Names: true}, []string{"csv"}},
+		{&HarnessScriptSearch{Patterns: []string{"blue? [Ll]amp*"}, Names: true}, []string{"blue", "lamp"}},
+		{&HarnessScriptSearch{Patterns: []string{"a [b"}, Fixed: true}, []string{"a", "b"}},
+	} {
+		if words := harnessNearWords(one.search, settings); !slices.Equal(words, one.words) {
+			t.Errorf("%q: %q", one.search.Patterns, words)
+		}
+	}
+}
+
+// The count ends at its bounds, and the answer says of how many files it is.
+func TestNearIsBounded(t *testing.T) {
+	files := [][2]string{}
+	for i := range 300 {
+		files = append(files, [2]string{fmt.Sprintf("/evs/shed/%03d.md", i), strings.Repeat("a blue thing and more of it ", 40) + "\x1b[2J\n"})
+	}
+	settings := DefaultHarnessNearSettings()
+	settings.ByteCount = 100 * 1024
+	near, text := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{"blue lamp"}}, settings, nil), ""
+	near.done = func(search *harnessNearSearch) { text = search.text(DefaultHarnessNoteSettings(), nil) }
+	for _, file := range files {
+		near.File(file[0])
+		near.Line(1, []byte(file[1]))
+	}
+	near.End(false)
+	if !strings.Contains(text, "of the first 92 of 300 files searched:") || DefaultHarnessNoteSettings().ByteCount+200 < len(text) || strings.Contains(text, "\x1b") {
+		t.Error(text)
+	}
+	near.done = func(*harnessNearSearch) { t.Error("a search that found something is answered") }
+	near.End(true)
+}
+
+func BenchmarkNear(b *testing.B) {
+	line := []byte("a line of some words, as they stand in most of the notes that a person keeps")
+	near := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{"blue lamps from Oren"}}, DefaultHarnessNearSettings(), nil)
+	near.settings.ByteCount = 1 << 60
+	near.File("/evs/shed/a.md")
+	b.SetBytes(int64(len(line)))
+	for b.Loop() {
+		near.Line(1, line)
+	}
+}
