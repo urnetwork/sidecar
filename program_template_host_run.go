@@ -31,6 +31,8 @@ func (self *ProgramScheduler) currentTemplateReview(ctx context.Context, start *
 	if observed == (Id{}) {
 		return self.currentTemplate(ctx, start)
 	}
+	ctx, end := withinRecordSyncOnce(ctx)
+	defer end()
 	record, store, err := self.openRunner()
 	if err != nil {
 		return err

@@ -501,6 +501,10 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	return statement, nil
 }
 
+// The context key that tells EvsClientArgs.ConfigWait a read waits, which somebody looks at, and not the subscriber, whose
+// retries would follow the log again and again if its wait ended sooner.
+type evsReadWaitKey struct{}
+
 // The newest state once the reader's log has reached position n, a statement's pin above newest (QD-1202): asked of
 // EvsClientArgs.ConfigWait within EvsSettings.AuthPinWaitTimeout on the client's clock, and within ctx, then read
 // again, for the caller to judge the statement in. Where this verifier withholds ahead, no wait is wired or the bound is
@@ -523,7 +527,7 @@ func (self *EvsVerifier) awaitPin(ctx context.Context, newest GkmAuthView, n uin
 		}
 		return newest
 	}
-	waitCtx, cancel := context.WithCancel(ctx)
+	waitCtx, cancel := context.WithCancel(context.WithValue(ctx, evsReadWaitKey{}, true))
 	defer cancel()
 	stop := self.client.clock.AfterFunc(timeout, cancel)
 	defer stop()

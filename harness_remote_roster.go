@@ -756,9 +756,15 @@ func (self RemoteHarnessTarget) currentScope() bool {
 // member's with its incarnation admitted. The link's transport checks its own
 // grant under it as well.
 func (self RemoteHarnessTarget) standing() bool {
-	if self.currentScope() {
-		return true
-	}
+	return self.currentScope() || self.own()
+}
+
+// Whether the signed configuration, as this device has it now, holds the
+// target for the calling member's own: one of their devices with a live key,
+// or an admitted incarnation of their own agents' enclave. Only there is an
+// untainted run trusted as one here is (Q-HARN-8 (b)). Another member's
+// computer is none, nor is one the configuration doesn't tell of.
+func (self RemoteHarnessTarget) own() bool {
 	if (self.DeviceId == (Id{})) == (self.EnclaveId == (Id{})) {
 		return false
 	}

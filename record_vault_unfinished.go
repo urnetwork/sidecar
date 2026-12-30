@@ -18,8 +18,9 @@
 //	             a repo it still keys, which is the proof that it held nothing, and takes no push of it from then on
 //	             (QD-880). It is asked twice, §8.9's 5 s apart, by which every host of evs holds the deletion. Where evs
 //	             takes it the vault was finished in between, and is restored at once, also by a device that stopped before
-//	             it knew (its store names the vault meanwhile). The next look finds no vault and makes one, and of the
-//	             vaults several devices make at once one stays, as ever (record_vault.go)
+//	             it knew (its store names the vault until the log's end shows no RepoDelete of it). The next look finds
+//	             no vault and makes one, and of the vaults several devices make at once one stays, as ever
+//	             (record_vault.go)
 //	replaced     by another device: this one leaves it UnfinishedWait to restore the vault, before it makes one
 //
 // The device that began it finds its vault deleted when it comes back, and takes the one that stands. What it wrote
@@ -103,7 +104,16 @@ func (self *recordVaultMember) settleUnfinished(ctx context.Context, vaultId Id)
 	}
 	if active {
 		if !self.replacingAsked {
-			// an earlier run was about to put it away, and didn't
+			// an earlier run was about to put it away. Where its RepoDelete is in the log after all, the vault is that
+			// run's to restore (endReplacing), and neither the state a start kept nor a host of evs that trails the log
+			// says so: forgotten here, the vault would go for good after 7 days, with what it holds
+			state, err := self.config.newestState(ctx)
+			if err != nil {
+				return err
+			}
+			if !aclRepoRowStands(state.Repo(vaultId)) {
+				return errRecordVaultUnfinished
+			}
 			if err := self.replacing.store.Remove(self.replacing.name); err != nil {
 				return err
 			}
@@ -267,7 +277,7 @@ func (self *recordVaultMember) fileAdmin(ctx context.Context, vaultId Id) error 
 		return ErrEvsNoStatementPoster
 	}
 	statement := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
-	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
+	if err := self.filesAdmin(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
 		return fmt.Errorf("record vault: RepoAdmin: %w", err)
 	}
 	return nil

@@ -842,8 +842,8 @@ func TestEvsImportOfAHeadReadAtTheStoreLeftIsNotAsked(t *testing.T) {
 	}
 }
 
-// Two reads of a repo at once can each be served a head below the pin, which a third call of the device raised while they
-// were under way: one asks for an import and the other waits for that answer. The word that evs keeps none lowers
+// Two reads of a repo at once can each be served a head below the pin they asked at: one asks for an import and the other
+// waits for that answer. The word that evs keeps none lowers
 // nothing, so the one that waited goes on with its head; it was refused as stale, which a read of a file's content told
 // the person. Where the answer is an import that lowered the ref, it is read again.
 func TestEvsImportAskWaitedForLeavesAReadStaleOnlyWhereItsPinFell(t *testing.T) {

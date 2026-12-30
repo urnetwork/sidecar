@@ -28,12 +28,24 @@ func mcpModelReadRule(network *ComputeNetworkModels, key *HarnessModelsKeyRead) 
 
 // Read the installed network head and this member's current settings, checking enrollment through the read.
 func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeModelRule, error) {
+	return self.mcpModelFloor(ctx, networkId, self.ModelsKey)
+}
+
+// McpModelFloor for run_restore, which needs no network (DESIGN §16.7) and names files that stand on this device: while the
+// store is away, the person's settings as this device last verified them decide. A device that never read them refuses.
+func (self *Sidecar) McpRestoreFloor(ctx context.Context, networkId Id) (ComputeModelRule, error) {
+	return self.mcpModelFloor(ctx, networkId, func(ctx context.Context) (*HarnessModelsKeyRead, error) {
+		return self.modelsKeyHeld(ctx, (*MemberHarnessConfig).ReadStoreAway)
+	})
+}
+
+func (self *Sidecar) mcpModelFloor(ctx context.Context, networkId Id, modelsKey func(ctx context.Context) (*HarnessModelsKeyRead, error)) (ComputeModelRule, error) {
 	identity := self.Identity()
 	if identity == nil || identity.NetworkId != networkId || networkId == (Id{}) {
 		return "", ErrHarnessConfigUnavailable
 	}
 	// The agent is told only that the rule is unknown, and this device's log why.
-	read, err := self.ModelsKey(ctx)
+	read, err := modelsKey(ctx)
 	if err != nil {
 		self.log.Infof("[models]an agent's read is refused, the member's models are unknown: %v", err)
 		return "", err
@@ -58,7 +70,8 @@ func (self *Sidecar) settledMcpReadRule(ctx context.Context, identity *SidecarId
 }
 
 // What judge answers once the policy of this device's head is installed, waited for within ReadRuleMovedTimeout. judge
-// decides alone: a refusal with nothing on its way stands after one more read. Nil settings are the defaults.
+// decides alone: a refusal with nothing on its way stands after one more read. It looks again at each install, and each
+// ReadRuleMovedInterval for what no install tells. Nil settings are the defaults.
 func (self *Sidecar) settledPolicy(ctx context.Context, settings *ModelsKeySettings, judge func() error) error {
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
@@ -70,12 +83,14 @@ func (self *Sidecar) settledPolicy(ctx context.Context, settings *ModelsKeySetti
 		if err == nil || settled || !clock.Now().Before(end) {
 			return err
 		}
-		if !self.computePolicyInstalling() {
+		installed, installing := self.computePolicyInstalls()
+		if !installing {
 			// installed since the read, or refused for another reason: one more read tells
 			settled = true
 			continue
 		}
 		select {
+		case <-installed:
 		case <-clock.After(settings.ReadRuleMovedInterval):
 		case <-ctx.Done():
 			return err

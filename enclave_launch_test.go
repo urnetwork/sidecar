@@ -169,6 +169,35 @@ func (self *testEnclaveLaunch) Authorize(ctx context.Context, action *SidecarAct
 	return err
 }
 
+// A launch that ended before its seller was asked leaves no card of an enclave that never was, though the person had
+// approved it (SCOPE-4), and neither does one that the seller refused (ATTACH-16). One whose answer nobody has stays.
+func TestEnclaveLaunchLeavesNoCardWhereNobodyWasAsked(t *testing.T) {
+	lapsed := &ComputeRemoteLapsedError{Operation: ComputeRemoteEnclaveCreate, Reason: ComputeRemoteLapseTicketUnavailable}
+	for _, c := range []struct {
+		name   string
+		runErr error
+		shown  bool
+	}{
+		{name: "no ticket", runErr: errors.Join(ErrSidecarEffectNotDone, lapsed)},
+		{name: "no room at the seller", runErr: &EnclaveCapacityError{}},
+		{name: "no answer", runErr: context.DeadlineExceeded, shown: true},
+	} {
+		test := newTestEnclaveLaunch(t, true)
+		test.outcomes, test.runErr = true, c.runErr
+		spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+		review, err := test.launch.Plan(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err == nil {
+			t.Fatalf("%s: the launch ended well", c.name)
+		}
+		if cards := test.launch.startCards(nil, ""); (len(cards) == 1 && cards[0].State == EnclaveStartFailed) != c.shown || !c.shown && len(cards) != 0 {
+			t.Errorf("%s: the list shows %+v", c.name, cards)
+		}
+	}
+}
+
 // A start the balance can't cover raises the plan sheet and says why, once for each refusal. A budget's refusal, money
 // held by open work and an unanswered broker raise nothing, and only the last leaves the start pending (TIER-1).
 func TestEnclaveLaunchBalanceRefusalNeedsCompute(t *testing.T) {

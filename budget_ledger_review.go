@@ -63,10 +63,10 @@ func (self *Sidecar) reviewBudgetLimits(billing Id) ([]*ComputeBudget, error) {
 // of client, or replacement of the ledger cannot move a reservation.
 func (self *sidecarRunBudgets) prepareReviewBudget(reserve *harnessReviewBudget, run *HarnessRun, selection *InferCatalogResolution) error {
 	identity := self.sidecar.currentIdentity()
-	if identity == nil || run.billingAgentId == nil || *run.billingAgentId == (Id{}) || run.Id() == (Id{}) || run.AgentId() == (Id{}) || !selection.Entry.matchesPolicyModel() {
+	if identity == nil || run.billedAgentId() == nil || *run.billedAgentId() == (Id{}) || run.Id() == (Id{}) || run.AgentId() == (Id{}) || !selection.Entry.matchesPolicyModel() {
 		return ErrHarnessReviewUnavailable
 	}
-	billing := *run.billingAgentId
+	billing := *run.billedAgentId()
 	limits, err := self.sidecar.reviewBudgetLimits(billing)
 	if err != nil {
 		return ErrHarnessReviewUnavailable

@@ -583,6 +583,11 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 	}
 	render.Meaning = fmt.Sprintf("Write %d events to calendar %s at %s through link %s, each event on its own card with its switch, every switch on: an approval writes the events left on and answers declined for the rest",
 		len(self.Events), self.Name, self.Host, self.Label)
+	for _, note := range render.Meanings {
+		if note.Id == ApprovalNoteDoesCalendarSession {
+			render.Meaning += ". " + note.Text
+		}
+	}
 	render.Unshown = 0 < len(render.Compute.Withheld)
 }
 

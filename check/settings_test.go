@@ -407,14 +407,6 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-28",
 				why:   "moves the fake clock on beside two devices at work, neither of which says when it next waits on that clock, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
 			},
-			"cli/agents_inbox_daemon_test.go time.After": {
-				since: "2026-12-28",
-				why:   "moves the fake clock on beside a daemon at work on a real socket and disk, none of which says when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
-			},
-			"cli/agents_inbox_daemon_test.go time.Sleep": {
-				since: "2026-12-28",
-				why:   "what must not happen, another call to the model, has no event to wait for over the daemon's real socket",
-			},
 			"cli/agents_upkeep_hooks_test.go time.After": {
 				since: "2026-12-28",
 				why:   "moves the fake clock on beside a daemon at work on a real disk, which doesn't say when it next waits on that clock; a step's end proves nothing, and the test's own deadline fails it",
@@ -457,7 +449,7 @@ func defaultCheckSettings() *checkSettings {
 			},
 			"cli/cmd_harness_test.go time.After": {
 				since: "2026-12-27",
-				why:   "the fake daemon's events poll without news ends after the WaitMs it was asked for, as the daemon's does, or the terminal's own CallTimeout would end the view first; its firing proves nothing",
+				why:   "the fake daemon's poll without news, of events or of a compaction, ends after the WaitMs it was asked for, as the daemon's does, or the terminal's own CallTimeout would end the view first; its firing proves nothing",
 			},
 			"cli/cmd_import_change_test.go time.After": {
 				since: "2026-12-23",

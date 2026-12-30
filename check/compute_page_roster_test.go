@@ -109,6 +109,8 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 		fields["opened"] = "func(RemoteHarnessTarget)"
 		// asks whether a device can be reached, by a connection that says nothing: it opens no session and reads nothing
 		fields["answers"] = "func(context.Context, RemoteHarnessTarget) error"
+		// the connections that commands to one enclave share, each dialed through enclaveDial: it opens nothing itself
+		fields["commands"] = "*sshCommandConnections"
 		fields["launch"] = "func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)"
 		fields["ListAgents"] = "func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)"
 		fields["Manage"] = "func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)"

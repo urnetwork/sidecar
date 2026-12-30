@@ -107,6 +107,79 @@ func TestApproveSaysAnAnswerHasNotGoneOut(t *testing.T) {
 	}
 }
 
+// A target whose device lacks the line of a request's disclosure until it was asked for its requests lineAfter times.
+type testUrUndisclosedTarget struct {
+	testUrRequestsTarget
+	waiting   *sidecar.SidecarRequestItem
+	whole     *sidecar.SidecarRequestItem
+	lineAfter int
+	askCount  int
+}
+
+func (self *testUrUndisclosedTarget) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
+	self.askCount++
+	if self.askCount <= self.lineAfter {
+		return []*sidecar.SidecarRequestItem{self.waiting}, nil
+	}
+	return []*sidecar.SidecarRequestItem{self.whole}, nil
+}
+
+// item as a device lists it that lacks the line of its disclosure alone: it takes a no.
+func testUrUndisclosedItem(item *sidecar.SidecarRequestItem) *sidecar.SidecarRequestItem {
+	waiting, render := *item, *item.Render
+	render.Compute = &sidecar.ApprovalComputeRender{Withheld: []*sidecar.ApprovalNote{{Id: sidecar.ApprovalNoteDisclosureMissing, Text: "This device has no text of the disclosure."}}}
+	waiting.Render, waiting.Decisions = &render, []string{sidecar.SidecarDecisionDeny}
+	return &waiting
+}
+
+// A request that a disclosure opens waits for the disclosure's line, which the device asks for as it reads the request:
+// ur approve asks once the line is here, signs nothing where it did not come in time, and a no waits for nothing.
+func TestApproveWaitsForTheDisclosureThatOpensARequest(t *testing.T) {
+	const never = 1 << 30
+	for _, test := range []struct {
+		name      string
+		lineAfter int
+		wait      time.Duration
+		deny      bool
+		decided   string
+	}{
+		{name: "the line comes", lineAfter: 3, wait: time.Minute, decided: sidecar.SidecarDecisionApprove},
+		{name: "the line never comes", lineAfter: never, wait: 100 * time.Millisecond},
+		{name: "a no", lineAfter: never, wait: time.Minute, deny: true, decided: sidecar.SidecarDecisionDeny},
+	} {
+		func() {
+			t.Log(test.name)
+			whole := testUrDnsRequestItem(t, "set app.example")
+			target := &testUrUndisclosedTarget{waiting: testUrUndisclosedItem(whole), whole: whole, lineAfter: test.lineAfter}
+			daemon := startTestControlDaemon(t, target, nil)
+			cli, _, stderr := newTestUrCli(daemon.socketPath)
+			cli.settings.ApprovalSeenWait = test.wait
+			asked := false
+			cli.openTty = func() (urTty, error) {
+				asked = true
+				return &testTty{lines: []string{"yes"}}, nil
+			}
+			args := []string{"ur", "approve", whole.ApprovalId.String()}
+			if test.deny {
+				args = append(args, "--deny")
+			}
+			code := cli.main(t.Context(), args)
+			if test.decided == "" {
+				if code != urExitFailed || asked || len(target.requestDecisions) != 0 || !strings.Contains(stderr.String(), errUrRequestUndisclosed.Error()) {
+					t.Fatalf("a request without its line: exit %d, asked %t, %v: %s", code, asked, target.requestDecisions, stderr)
+				}
+				return
+			}
+			if code != urExitOk || !asked || !slices.Equal(target.requestDecisions, []string{whole.ApprovalId.String() + " " + test.decided + " "}) {
+				t.Fatalf("exit %d, asked %t, %v: %s", code, asked, target.requestDecisions, stderr)
+			}
+			if test.deny && target.askCount != 1 {
+				t.Fatalf("a no looked for the request %d times", target.askCount)
+			}
+		}()
+	}
+}
+
 // §22.7's actions row on the printed text: ur approve <id> shows the action's own dns_value as the action and the
 // agent's claim only as untrusted text, every control character dropped, and decides only on a yes.
 func TestPreviewClaimingOtherRdataShowsDnsValue(t *testing.T) {

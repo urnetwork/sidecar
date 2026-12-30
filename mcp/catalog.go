@@ -264,6 +264,10 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "harness_run_wait", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
 	{name: "harness_run_steer", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
 	{name: "harness_run_stop", tier: McpTierWrite, owner: "HARN-M11-19", compute: true},
+	// D-WASM-9: an agent's own Go apps, on a person's own device (tools_go_app.go). go_run's program asks the same gates
+	// as the agent's own calls would, so it may act
+	{name: "go_build", tier: McpTierWrite, owner: "GOAPP-M14-01", compute: true},
+	{name: "go_run", tier: McpTierWrite, mayAct: true, owner: "GOAPP-M14-01", compute: true},
 	{name: "agent_register", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_summary", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "threads_list", tier: McpTierRead, owner: "AU-62", compute: true},

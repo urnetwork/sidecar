@@ -353,6 +353,13 @@ func (self *harnessShellGuard) contentTainted() bool {
 	return self.tainted
 }
 
+// The run takes the mark before the script has the bytes, as with evs_read (DESIGN-COMPUTE §25.10).
+func (self *harnessShellGuard) limitContent(ctx context.Context) error {
+	return self.call.mark(ctx, HarnessMarkLimitedUse)
+}
+
+func (self *harnessShellGuard) contentLimited() bool { return self.call.run.LimitedUse() }
+
 func (self *harnessShellGuard) runsProvenance(context.Context) (tainted bool, limitedUse bool) {
 	return self.call.run.Tainted(), self.call.run.LimitedUse()
 }

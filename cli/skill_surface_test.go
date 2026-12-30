@@ -86,6 +86,7 @@ func TestSkillSurface(t *testing.T) {
 		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
 		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillModelsName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
 		sidecar.SkillConnectionsName, sidecar.SupportSkillName, sidecar.SkillEnclavesName,
+		sidecar.SkillGoName,
 	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
@@ -112,7 +113,7 @@ func TestSkillSurface(t *testing.T) {
 	}
 }
 
-// The approvals, network, sharing, publishing and enclaves skills name these daemon MCP tools for an attached harness's session:
+// The approvals, network, sharing, publishing, enclaves and Go apps' skills name these daemon MCP tools for an attached harness's session:
 // the catalog must have each, and each skill must still name the tools it is checked for here.
 func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
@@ -123,6 +124,7 @@ func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
 		sidecar.SkillSharingName:   {"socket_list", "socket_status", "socket_listen", "socket_unlisten"},
 		sidecar.SkillPublishName:   {"tls_publish", "tls_unpublish"},
 		sidecar.SkillEnclavesName:  {"enclave_list", "enclave_create", "enclave_start", "enclave_exec"},
+		sidecar.SkillGoName:        {sidecar.HarnessToolGoBuild, sidecar.HarnessToolGoRun},
 	} {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Skill.Installed = append(settings.Skill.Installed, skill)

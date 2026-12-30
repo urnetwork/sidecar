@@ -107,6 +107,7 @@ func TestCloudEnclaveRefusedTakesTheDiskItMade(t *testing.T) {
 		t.Errorf("the status without access: %+v", status)
 	}
 	world.currentWizard().network = &testCloudNoStoreHolder{cloudWizardNetwork: world.currentWizard().network}
+	world.usesStore(StorageStoreRef{Mode: StorageModeHosted})
 	if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudDelete, &DaemonCloudDeleteParams{StackId: stackId}, true, nil); rpcErr != nil {
 		t.Fatalf("the delete: %+v", rpcErr)
 	}

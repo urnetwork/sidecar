@@ -241,7 +241,7 @@ func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyF
 	folder.stateLock.Lock()
 	defer folder.stateLock.Unlock()
 	folder.leftOut = map[string]bool{}
-	for _, key := range exported.leftOutKeys {
+	for _, key := range exported.LeftOutKeys {
 		folder.leftOut[key] = true
 	}
 	return folder, letGo, nil

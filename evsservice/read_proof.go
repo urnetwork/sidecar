@@ -213,12 +213,17 @@ func (self *readPushes) statementOf(entry *sidecar.EvsWindowEntry, statementByte
 	return statement, nil
 }
 
-// One part of a sealed push, read once and matched to the seal's root for it.
+// One part of a sealed push, read once and matched to the seal's root for it. One that this process holds checked, as the
+// look for the path's newest left it, is not checked again.
 func (self *readPushes) checkedPart(push *readPush, part int) (*sidecar.EvsCheckedPart, error) {
 	if checked, ok := push.checkedParts[part]; ok {
 		return checked, nil
 	}
 	sealPart := push.sealParts[part]
+	if kept := self.engine.records.checkedPart(self.cluster.ClusterId(), sealPart, push.statement); kept != nil {
+		push.checkedParts[part] = kept.part
+		return kept.part, nil
+	}
 	record, err := self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, sealPart.Place)
 	if err != nil {
 		return nil, err

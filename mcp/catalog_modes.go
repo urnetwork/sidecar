@@ -313,7 +313,7 @@ func mcpCatalogGroupOf(name string) string {
 		return "directory"
 	case name == "search", strings.HasPrefix(name, "search_"), name == "web_search":
 		return "search"
-	case strings.HasPrefix(name, "compute_"):
+	case strings.HasPrefix(name, "compute_"), strings.HasPrefix(name, "go_"):
 		return "compute"
 	case strings.HasPrefix(name, "enclave_"):
 		return "enclave"

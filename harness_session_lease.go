@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,11 @@ type harnessSessionLease struct {
 	asked chan struct{}
 	// The run was open on this device before the app was started again, or before another device took it (harness_session_moved.go).
 	resumes bool
+	// The store may have a claim of this lease, since one was asked for.
+	mayStand atomic.Bool
+	// The card of the session's agent, where it began before the card was written (harness_late_card.go). Set before the agent is
+	// published, nil for every other agent.
+	agentCard atomic.Pointer[harnessLateCard]
 
 	stateLock sync.Mutex
 	// Whether the vault has all of the run: nil answers yes. Set before the agent is published, nil where there is no run in the vault.
@@ -56,8 +62,10 @@ type harnessSessionLease struct {
 	proof    context.Context
 	endProof context.CancelFunc
 	// what the last look said and when, and whether it was only late; changed is closed at each change of it
-	standing      sessionStanding
-	askedAt       time.Time
+	standing sessionStanding
+	askedAt  time.Time
+	// when a look or a claim last said that this device has the session, zero for never
+	heldAt        time.Time
 	isLate        bool
 	changed       chan struct{}
 	takingAnswers *storeAnswers
@@ -136,6 +144,8 @@ type sessionClaimStart struct {
 	// see harnessSessionLease
 	goesOn  bool
 	resumes bool
+	// the run is a new one, of which nothing went anywhere
+	begins bool
 }
 
 // Takes the claim on a run's session and returns the lease on it, once the claim settings are sound.
@@ -172,6 +182,9 @@ func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, va
 	if lease.goesOn {
 		if err := lease.first(attempt, claim); err != nil {
 			return nil, err
+		}
+		if how.begins {
+			lease.noteUntold()
 		}
 		acquired = true
 		go lease.keep()
@@ -607,6 +620,8 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 		return ErrSessionClaimUnavailable
 	}
 	self.agents[agent.id] = agent
+	// at once, so that nobody who finds the session open is told that it still waits
+	delete(self.waitingRuns, agent.run.Id())
 	agent.lease.restWhen(agent.sessionAtRest)
 	return nil
 }
@@ -617,9 +632,9 @@ func (self *harnessAgent) ownSession() bool {
 }
 
 // Reads the clock again after this device slept or its clock was set forward: ends the proof of each claim whose term is
-// over by it, and with it each run but the person's own, which asks for its claim again. The lease's timers stop while the
-// device sleeps, so the calls and commands under way would go on after it wakes for what was left of them, while another
-// device may have taken the session (QD-2094). It never blocks.
+// over by it, and with it each run but the person's own, which asks for its claim again at once and ends where another device
+// has it. The lease's timers stop while the device sleeps, so the calls and commands under way would go on after it wakes for
+// what was left of them, while another device may have taken the session (QD-2094). It never blocks.
 func (self *Harness) checkClock() {
 	leases := []*harnessSessionLease{}
 	func() {
@@ -636,13 +651,24 @@ func (self *Harness) checkClock() {
 	}
 }
 
-// Ends the claim's proof where its term is over. A clock that was set back shows none: the next use and the next renewal
-// judge that.
+// Ends the claim's proof where its term is over, and has the person's own session ask for the claim at once (keep). A clock that was set
+// back shows none: the next use and the next renewal judge that.
 func (self *harnessSessionLease) checkTerm() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if !self.away && !clockBeforeEnd(self.claims.clock.Now(), self.until) {
+	isOver := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.away || clockBeforeEnd(self.claims.clock.Now(), self.until) {
+			return false
+		}
 		self.endProof()
+		return true
+	}()
+	if !isOver || !self.goesOn {
+		return
+	}
+	select {
+	case self.asked <- struct{}{}:
+	default:
 	}
 }
 

@@ -7,7 +7,10 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,7 +122,7 @@ func TestSessionContinueJudgesItsPath(t *testing.T) {
 	} {
 		path := []*sessionContinueNode{}
 		for _, right := range c.rights {
-			read := &SessionReadNode{Right: right, WriterSidecarId: writerId, Body: &protocol.SessionEntryBody{NodeId: NewId().Bytes()}}
+			read := &SessionReadNode{Right: right, WriterSidecarId: writerId, TimeMillis: int64(1 + len(path)), Body: &protocol.SessionEntryBody{NodeId: NewId().Bytes()}}
 			path = append(path, &sessionContinueNode{runId: runId, read: read, itemNode: read})
 		}
 		if c.item != judged {
@@ -141,6 +144,29 @@ func TestSessionContinueJudgesItsPath(t *testing.T) {
 		if !errors.Is(err, ErrSessionRunUnchecked) || !strings.Contains(err.Error(), "node "+refusedId.String()+" is from "+writerId.String()) ||
 			!strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", c.name, err)
+		}
+		// the same as data, here and over the daemon's answer, for an app's own words and its offer
+		wantUnchecked := &SessionUncheckedError{
+			RunId: runId, NodeId: refusedId, WriterSidecarId: writerId, TimeMillis: int64(1 + c.refused),
+			Vouched: c.rights[c.refused] != unchecked && c.item != unchecked,
+		}
+		if 0 <= c.last {
+			lastId, _ := path[c.last].read.NodeId()
+			wantUnchecked.Last = &SessionCheckedNode{RunId: runId, NodeId: lastId, TimeMillis: int64(1 + c.last)}
+		}
+		sent, marshalErr := json.Marshal(daemonRpcReasonOf(fmt.Errorf("synthetic: %w", err)))
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		data := &DaemonRpcErrorData{}
+		if json.Unmarshal(sent, data) != nil || data.Reason != DaemonReasonSessionNotChecked {
+			t.Fatalf("%s: the daemon answers %s", c.name, sent)
+		}
+		for where, held := range map[string]error{"here": err, "over the daemon": &DaemonRpcError{Code: DaemonRpcFailed, Message: err.Error(), Data: data}} {
+			got := (*SessionUncheckedError)(nil)
+			if !errors.As(held, &got) || !reflect.DeepEqual(got, wantUnchecked) || !errors.Is(held, ErrSessionContinueRefused) || !errors.Is(held, ErrSessionRunUnchecked) {
+				t.Errorf("%s, %s: %+v, want %+v", c.name, where, got, wantUnchecked)
+			}
 		}
 	}
 }

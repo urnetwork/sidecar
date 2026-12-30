@@ -131,6 +131,9 @@ func harnessReviewCandidate(row *InferPickerRow, task PickerTask) bool {
 
 // Read the live single-worker rows. A pair's success includes its
 // mentor, which this model will not have while grading the delivery.
+//
+// An open run picks one at each prompt, and goes on while the store is silent, as its reviewer's switch does
+// (deliveryReviewSettings). A schedule's approval, and a choice without an open run, need the vault's answer.
 func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAgentSpec, names []string, run *HarnessRun, choice *harnessReviewChoice,
 	appointment *harnessReviewAppointment, personal bool) (*harnessReviewPick, error) {
 	member, ok := self.network.(*harnessSidecarNetwork)
@@ -141,7 +144,7 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 	if task == "" {
 		task = string(PickerChat)
 	}
-	listing, err := member.sidecar.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+	listing, err := member.sidecar.inferModels(ctx, &InferModelsFilter{Task: task, All: true, reviewer: true, onDevice: run != nil && appointment == nil}, nil)
 	if err != nil {
 		// with its cause: a read of the person's picks that got no answer refuses no reviewer (ProgramStanding.checkStart)
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReviewUnavailable, err)

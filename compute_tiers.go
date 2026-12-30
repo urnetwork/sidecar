@@ -328,6 +328,21 @@ type ComputeTierReview struct {
 	AtRenewal bool `json:"at_renewal,omitempty"`
 }
 
+// Whether other is the same change of the same plan. Each review is read from an answer of its own, so the sidecar that
+// reported a store's purchase is compared by its id.
+func (self *ComputeTierReview) Same(other *ComputeTierReview) bool {
+	if self == nil || other == nil {
+		return false
+	}
+	left, right := self.Current.StoreSidecarId, other.Current.StoreSidecarId
+	if (left == nil) != (right == nil) || left != nil && *left != *right {
+		return false
+	}
+	own, theirs := *self, *other
+	own.Current.StoreSidecarId, theirs.Current.StoreSidecarId = nil, nil
+	return own == theirs
+}
+
 // What the review of a smaller plan, or of the plan the running month was paid at, tells the person before they confirm:
 // the plan they paid for runs to its end, and only the next renewal is the smaller one's, at its price, or theirs again
 // where they had moved down before, so nothing is charged or given back today (D-BAL-8). A plan its payer cancelled

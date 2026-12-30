@@ -436,6 +436,7 @@ func (self *searchOpenedRef) phaseTwoShards() []uint32 {
 
 // One of them as phase 2's input at step, which it counts; nil where the snapshot has no such shard.
 func (self *searchOpenedRef) phaseTwoInput(ctx context.Context, query *SearchQuery, shardNumber uint32, step *int) (*searchRankInput, error) {
+	testHookBarrier("search.shard.read.before", self.repoId.String())
 	source, err := self.allSource(ctx, shardNumber)
 	if err != nil || source == nil {
 		return nil, err
@@ -445,6 +446,7 @@ func (self *searchOpenedRef) phaseTwoInput(ctx context.Context, query *SearchQue
 		return nil, err
 	}
 	*step += 1
+	testHookBarrier("search.shard.read.after", self.repoId.String())
 	return input, nil
 }
 

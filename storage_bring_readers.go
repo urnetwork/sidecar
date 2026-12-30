@@ -112,6 +112,11 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 		// its owner's devices alone read it, in either log, and the merge files it for this device's own person only
 		return nil, nil
 	}
+	if aclRepoKindListeners(row.GetKind()) && to.Repo(repoId) == nil && aclListenersRepoStands(to.aclRows.GetRepos()) {
+		// any device that uses the network makes its one listeners repo, also after the move looked for one: its log refuses
+		// a second, and the move meets the one that stands (meetSingleton)
+		return nil, fmt.Errorf("%w: the network has a listeners repo of its own by now", errStorageMergeRepoDiffers)
+	}
 	toAcl, err := storageBringAclWith(from, to, sidecarId, repoId, now)
 	if err != nil {
 		return nil, err

@@ -1444,17 +1444,24 @@ func (self *Sidecar) InstallConnectAuthorizer(authorizer ConnectAuthorizer) (fun
 }
 
 // Whether this sidecar is approval-capable in its newest verified state (AclState.ApprovalCapable), the device a
-// person connects on; an error before it holds an identity and a verified state.
+// person connects on; an error before it holds an identity and a verified state. One whose signed removal stands beside
+// its log, which ends where it was refused (ConfigClient.TakeRemoval), is none, though that state still counts it in.
 func (self *Sidecar) connectApprovalCapable() (bool, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return false, ErrSidecarNoIdentity
 	}
-	follower := self.ConfigFollower()
-	if follower == nil || follower.Client() == nil || follower.Client().State() == nil {
+	var client *ConfigClient
+	if follower := self.ConfigFollower(); follower != nil {
+		client = follower.Client()
+	}
+	if client == nil || client.State() == nil {
 		return false, errors.New("connect: no verified authorization state")
 	}
-	acl, err := follower.Client().State().Acl()
+	if client.Removed(identity.SidecarId) {
+		return false, nil
+	}
+	acl, err := client.State().Acl()
 	if err != nil {
 		return false, err
 	}

@@ -377,7 +377,7 @@ func spendDecisionAt(decision *StoredApprovalDecision, input *SpendInput, state 
 
 	// A standing decision or a signature made on a harness's behalf
 	// can never release an action that did not pass review.
-	if approvalPersonAlone(SidecarActionKind(input.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+	if approvalPersonAloneOn(input.Action.Action) && !approvalPersonDecision(decision) {
 		return spendRefuse(SpendRefusalSigner, errors.New("this action needs the person's own decision"))
 	}
 	if SidecarActionKind(input.Action.Action.GetKind()) == SidecarActionDeliveryReview {

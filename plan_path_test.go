@@ -340,6 +340,25 @@ func TestPlanLimitedUseRefused(t *testing.T) {
 	}
 }
 
+// The person's yes to their xAI key in a session that read a Google calendar opens the key alone: the Grok plan, which may
+// train, stays refused, asks nothing and is never called.
+func TestPlanLimitedUseRefusedAfterTheKeysYes(t *testing.T) {
+	path := newTestPlanPath(t)
+	path.router.LimitWithKeyYes(*path.request.RunId)
+	before := len(path.api.Requests())
+	err := path.router.Check(t.Context(), path.request)
+	failed := &sidecar.InferError{}
+	if !errors.As(err, &failed) || failed.Code != sidecar.InferErrorServiceModel || failed.DisclosureId != "" {
+		t.Fatalf("the plan after the key's yes: %v", err)
+	}
+	if _, err := path.router.Infer(t.Context(), path.request); sidecar.InferErrorCodeOf(err) != sidecar.InferErrorServiceModel {
+		t.Fatalf("the plan's call after the key's yes: %v", err)
+	}
+	if made := len(path.api.Requests()); made != before {
+		t.Fatalf("%d calls reached the plan", made-before)
+	}
+}
+
 // A refused old token receives just one strictly renewed retry.
 func TestPlan401RenewsOnce(t *testing.T) {
 	path := newTestPlanPath(t)
@@ -507,7 +526,7 @@ func TestPlanBrokenAnswerNamesItsExit(t *testing.T) {
 			failure = event.Error
 		}
 	}
-	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by device") || strings.Contains(failure.Error(), "private address") {
+	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by "+string(testPlanExit())) || strings.Contains(failure.Error(), "private address") {
 		t.Fatalf("a broken answer reads %v", failure)
 	}
 }
@@ -596,6 +615,10 @@ func TestPlanModelsInPicker(t *testing.T) {
 	for id, row := range rows {
 		if row.Disabled != offer || row.Connect != sidecar.PlanIdGrok || row.Group != "Your plans" || row.Worker.RefusedBy != "" || row.Rank != 0 {
 			t.Errorf("%s is offered as %+v", id, row)
+		}
+		// under the privacy tier that it has once the person signed in
+		if row.Tier != sidecar.ModelTierNotPrivate {
+			t.Errorf("%s is offered under the privacy tier %q", id, row.Tier)
 		}
 		// and says how strong a harness the model would run in
 		want := sidecar.HarnessStrengthStrong

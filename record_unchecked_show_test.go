@@ -80,6 +80,15 @@ func TestRecordReadersThatShowTheLogFindTheEntriesApart(t *testing.T) {
 	if view, err := session.view(log.logId, run, 0); view != nil || !errors.Is(err, ErrSessionRunUnchecked) {
 		t.Errorf("a run with entries apart goes on: %v, %v", view, err)
 	}
+	// what goes on from an entry before it finds the run without it, and never takes it for one that was erased
+	if view, err := session.checkedView(log.logId, run, 0); err != nil || len(view.Nodes) != 2 || view.Nodes[0].EntryId != (Id{2}) || view.Nodes[1].EntryId != (Id{4}) {
+		t.Errorf("the run as far as it was checked: %+v, %v", view, err)
+	} else if _, ok := view.Node(Id{3}); ok || !view.leftOut || sessionRebuildMissing(view, Id{3}).State == RecordEntryErased {
+		t.Errorf("it holds the unchecked entry, or says nothing of it: %+v", view)
+	}
+	if view, err := session.checkedView(log.logId, clean, 0); err != nil || len(view.Nodes) != 1 || view.leftOut {
+		t.Errorf("a run judged whole leaves something out: %+v, %v", view, err)
+	}
 	view, err := session.viewWithParts(log.logId, run, 0, nil, true)
 	if err != nil || len(view.Nodes) != 3 {
 		t.Fatalf("the run is shown as %v, %v", view, err)
@@ -151,6 +160,9 @@ var recordApartReaders = map[string]string{
 	"record_erase_run.go SessionImpact":                "erases",
 	"support_erase.go supportEraseEntriesOf":           "erases",
 	"record_hidden.go HiddenCounts":                    "shows who hides what",
+	"record_hidden_answer.go applyShownAgainEntry":     "shows what a person's answer names, whose own right was judged",
+	"record_hidden_answer.go hiddenSessionBlobs":       "names a hidden message's parts, to be shown or erased with it",
+	"record_show_again.go hiddenDevices":               "shows who hides what",
 	"record_retention.go due":                          "expires",
 	"record_retention.go retentionBasePaths":           "removes what is erased",
 	"session_cap.go sessionReadVault":                  "expires",
@@ -159,7 +171,7 @@ var recordApartReaders = map[string]string{
 	"session_storage.go sessionHoldInputs":             "holds back an expiry",
 	"session_storage.go tree":                          "shows",
 	"session_page.go sessionRunWithLock":               "shows",
-	"session_reader.go sessionViewEntries":             "shows, and Open refuses the run",
+	"session_reader.go sessionViewEntries":             "shows, and Open refuses the run, OpenChecked leaves them out",
 	"session_continue.go plan":                         "refuses to start from one",
 	"session_search.go sessionSearchCandidates":        "shows",
 	"session_search.go readRun":                        "shows",
@@ -188,6 +200,10 @@ var recordApartReaders = map[string]string{
 
 // Functions that have an `apart` of their own, which is no record's: each by the one expression that is skipped in it.
 var recordOtherAparts = map[string]string{
+	"evs_reseed.go Reseed":                      "run.apart",
+	"evs_reseed_dropped.go askStored":           "self.apart",
+	"evs_reseed_dropped.go holdToStored":        "self.apart",
+	"evs_reseed_dropped.go readWithheld":        "self.apart",
 	"harness_attached_dispatch.go checkTask":    "session.apart",
 	"harness_attached_new_session.go admission": "self.apart",
 	"harness_busy.go Offer":                     "folder.apart",

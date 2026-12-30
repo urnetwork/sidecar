@@ -552,7 +552,7 @@ func TestRefreshRewritesOnUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settings := sidecar.DefaultSidecarSettings()
+	settings := testRefreshSupportOff()
 	refresh := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, settings))
 	if refresh.Harness != args.Harness || !slices.Equal(refresh.Written, []string{sidecar.SkillName}) || len(refresh.Removed)+len(refresh.Left) != 0 {
 		t.Fatalf("the update's refresh: %+v", refresh)

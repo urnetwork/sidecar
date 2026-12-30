@@ -300,6 +300,15 @@ func (self *urMailStatusReply) noProver() bool {
 	return self.Sender != nil && self.Sender.NoProver
 }
 
+// Why a mail to an address outside the network that was just written here waits for another device, "" where this one
+// sends it.
+func (self *urMailStatusReply) waitingWords() string {
+	if self.Sender != nil && self.Sender.Problem == sidecar.MailSenderNotEnabledHere {
+		return "this computer doesn't send it, since mail was turned on from another device: it waits for a device that does, and ur mail enable makes this computer one"
+	}
+	return ""
+}
+
 // Why mail to addresses outside the network doesn't go out, in one sentence, "" where it does.
 func (self *urMailStatusReply) outsideWords() string {
 	if self.noProver() {

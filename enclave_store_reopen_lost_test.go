@@ -75,6 +75,8 @@ func TestTheWordThatAComputerIsGoneEndsItsMove(t *testing.T) {
 			if !one.answers {
 				world.adapter.failOnce["status"] = cloudRefusal(CloudCodeAccessRemoved, "synthetic")
 			}
+			// the old holder's log is held for as long as the move waits, so it takes no removal of the enclave's device
+			world.admit.delta.answersNext("away", "away", "away")
 			err := wizard.DeleteRemoved(t.Context(), stackId, false)
 			if CloudErrorCode(err) != one.code || (err == nil) != one.isDropped || err != nil && !strings.Contains(err.Error(), one.says) {
 				t.Fatalf("the word: %v", err)

@@ -434,7 +434,8 @@ func TestDryRunWaitsForTheCaptureBeforeIt(t *testing.T) {
 		select {
 		case <-awaited:
 		case <-time.After(30 * time.Second):
-			scanned <- errors.New("run_restore never waited for the run's captures")
+			t.Error("run_restore never waited for the run's captures")
+			scanned <- nil
 			return
 		}
 		_, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude", shell), shell)
@@ -612,6 +613,36 @@ func TestMcpFloorHoldsARestore(t *testing.T) {
 		t.Fatal("the apply that ran did not restore, or is not recorded once")
 	}
 	env.network.setReadFloor("", harness, none, nil)
+	if again := env.data(apply()); !slices.Equal(again.Restored, []string{"committed.txt"}) || len(env.writer.restores()) != 1 {
+		t.Fatalf("the same preview answers %+v with %d entries", again, len(env.writer.restores()))
+	}
+}
+
+// With the store away nobody reads the person's current settings, and a restore needs no network: what this device last
+// verified decides, for the preview, the apply and its answer. Where that is a floor, the session without the gateway's
+// handle is refused as it would be online.
+func TestARestoreGoesOnByTheSettingsLastVerified(t *testing.T) {
+	const version = "2025-06-18"
+	env := newTestRestoreToolEnv(t)
+	env.writer.evsDown = true
+	env.work.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	conn := env.conn(version)
+	harness, none, away := env.claude.Process().Identity, sidecar.Id{}, errors.New("the store is away")
+	env.network.holdReadFloor(true)
+	env.network.setReadFloor("", harness, none, away)
+	preview := env.data(env.call(conn, version, map[string]any{"run_id": env.runId.String(), "dry_run": true}))
+	apply := func() *testMcpResponse {
+		return env.call(conn, version, map[string]any{"run_id": env.runId.String(), "dry_run": false, "preview_id": preview.PreviewId})
+	}
+	env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, none, away)
+	wantMcpError(t, apply(), McpCodeRefused, "model_refused")
+	if string(env.work.read("committed.txt")) != "edited\n" {
+		t.Fatal("a refused apply moved something")
+	}
+	env.network.setReadFloor("", harness, none, away)
+	if applied := env.data(apply()); !slices.Equal(applied.Restored, []string{"committed.txt"}) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
+		t.Fatalf("with the store away the apply answers %+v", applied)
+	}
 	if again := env.data(apply()); !slices.Equal(again.Restored, []string{"committed.txt"}) || len(env.writer.restores()) != 1 {
 		t.Fatalf("the same preview answers %+v with %d entries", again, len(env.writer.restores()))
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"slices"
 )
 
 const (
@@ -81,6 +82,15 @@ func testCatalogSignedTeePolicy(t *testing.T, at time.Time, staging bool, change
 	policy.Direct.LimitedUse = []string{"directtest-test-model-35b"}
 	if change != nil {
 		change(&policy, provider)
+	}
+	// each model uses every GPU of its line's machine, as the format has Chutes' scheme say
+	for _, line := range policy.Providers {
+		if len(line.Profiles) == 0 || !slices.Contains(line.Schemes, sidecar.ComputePolicySchemeChutesE2e) {
+			continue
+		}
+		for _, model := range line.Models {
+			model.GpuCount = line.Profiles[0].GpuCount
+		}
 	}
 	for _, custody := range policy.Custody {
 		if custody.Provider == fixtureProvider {

@@ -118,6 +118,9 @@ type RecordPendingApproval struct {
 	// The approvals the log holds on it, each its Signed as stored, in the log's order: whether one verifies and counts
 	// is the caller's to check (record_approval_quorum.go).
 	Approvals [][]byte
+
+	// This device's own, listed from its ledger while the store gave no answer (record_approval_away.go).
+	isAway bool
 }
 
 // See approvalPollNoter.
@@ -172,6 +175,24 @@ func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*Recor
 // Files what this device says of its own request, the request itself, its withdrawal or that nobody waits for it, by the
 // request's route.
 func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind RecordKind, stored []byte) (*RecordEntryRef, error) {
+	draft := &RecordDraft{Kind: kind, Source: RecordSourceObserved, StoredBody: stored}
+	if runId := request.Request.GetRunId(); len(runId) != 0 {
+		id := recordIdOf(runId)
+		draft.RunId = &id
+	} else {
+		// no run: an app's or a person's command; a request the ledger marked tainted seals tainted
+		draft.NoSession = !request.Request.GetTainted()
+	}
+	if agentId := request.Request.GetAgentId(); len(agentId) != 0 && kind != RecordKindApprovalUse {
+		// a use names no agent, as FileUse's
+		id := recordIdOf(agentId)
+		draft.AgentId = &id
+	}
+	return self.appendOwn(request, draft)
+}
+
+// Files draft, which is about request, this device's own, by the request's route. Nothing is read, and nothing waits for the store.
+func (self *RecordApprovals) appendOwn(request *StoredApprovalRequest, draft *RecordDraft) (*RecordEntryRef, error) {
 	auth := self.writer.auth()
 	teamRecordId, _ := recordTeamLogs(auth)
 	authorId, ok := recordApprovalAuthor(auth, self.writer.sidecarId)
@@ -187,25 +208,8 @@ func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind Record
 		// the author reads the vault and not always the team record, so a request that asks them too goes by both
 		teamOnly = others && !named
 	}
-	draft := &RecordDraft{
-		Kind:       kind,
-		Source:     RecordSourceObserved,
-		ActionId:   bytes.Clone(request.Request.GetActionId()),
-		StoredBody: stored,
-		TeamOnly:   teamOnly,
-	}
-	if runId := request.Request.GetRunId(); len(runId) != 0 {
-		id := recordIdOf(runId)
-		draft.RunId = &id
-	} else {
-		// no run: an app's or a person's command; a request the ledger marked tainted seals tainted
-		draft.NoSession = !request.Request.GetTainted()
-	}
-	if agentId := request.Request.GetAgentId(); len(agentId) != 0 && kind != RecordKindApprovalUse {
-		// a use names no agent, as FileUse's
-		id := recordIdOf(agentId)
-		draft.AgentId = &id
-	}
+	kind := draft.Kind
+	draft.ActionId, draft.TeamOnly = bytes.Clone(request.Request.GetActionId()), teamOnly
 	ref, err := self.appendOne(draft)
 	if err != nil {
 		return nil, err
@@ -584,22 +588,27 @@ func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingAppro
 	if err != nil {
 		return nil, err
 	}
-	pending := []*RecordPendingApproval{}
 	// read before the logs, so an answer that lands between is in one of the two
 	unsent := self.writer.unsentAnswers()
-	// the bytes of every request the logs before hold, waiting or not
-	held := map[string]bool{}
 	for _, logId := range logIds {
 		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
 		}
 	}
+	return self.pendingIn(logIds, unsent), nil
+}
+
+// Pending, of what this device's reader holds of logIds. unsent is undecidedIn's.
+func (self *RecordApprovals) pendingIn(logIds []Id, unsent map[Id]bool) []*RecordPendingApproval {
+	pending := []*RecordPendingApproval{}
+	// the bytes of every request the logs before hold, waiting or not
+	held := map[string]bool{}
 	// an admin answers in the team record what the vault asks too
 	answers := self.answersIn(logIds...)
 	for _, logId := range logIds {
 		pending = append(pending, self.undecidedIn(logId, held, unsent, answers)...)
 	}
-	return slices.DeleteFunc(pending, func(waiting *RecordPendingApproval) bool { return waiting.Approved }), nil
+	return slices.DeleteFunc(pending, func(waiting *RecordPendingApproval) bool { return waiting.Approved })
 }
 
 // What logs hold of the answers to requests, by approval.

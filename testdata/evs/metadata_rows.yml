@@ -108,6 +108,8 @@ EvsListedObject.key: {number: 1, type: string, row: evs-10, sees: "object key wi
 EvsListedObject.byte_count: {number: 2, type: uint64, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.sha256: {number: 3, type: bytes, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.entry_state: {number: 4, type: string, row: evs-10, sees: "no object metadata but an idx/ entry's state while its head lists sources"}
+# The store's word that its own disk gives no size or checksum for the key, or no bytes. It is in a store snapshot's answers alone.
+EvsListedObject.damaged: {number: 5, type: bool, row: evs-10, sees: "object key with its size, checksum"}
 EvsMoveRequest.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
 EvsMoveRequest.to: {number: 2, type: EvsRepoState, row: evs-1, sees: "arriving, moving and moved"}
 EvsMoveRequest.moved_to: {number: 3, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}

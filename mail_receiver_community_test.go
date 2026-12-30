@@ -395,6 +395,8 @@ func TestMailReceiverCommunityServingNeverYieldsAndAlarms(t *testing.T) {
 	rogue := testMailCommunityId(0x05)
 	list.add(rogue, true)
 	settings := DefaultMailCommunitySettings()
+	// the settle loop may still be on its way to its next wait, which it would then set from after the move
+	receiver.world.clock.awaitWaitOf("runCommunity")
 	receiver.world.clock.Advance(settings.RelistInterval + settings.SettleInterval)
 	for {
 		count, notify := receiver.alarms.Get()

@@ -100,6 +100,7 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "GraceMaxAge", got: settings.GraceMaxAge, want: time.Hour},
 		{name: "BurnWindow", got: settings.BurnWindow, want: 24 * time.Hour},
 		{name: "LowBurnTime", got: settings.LowBurnTime, want: 24 * time.Hour},
+		{name: "LowNanoUsd", got: settings.LowNanoUsd, want: usd(1)},
 		{name: "IndexerGraceTime", got: settings.IndexerGraceTime, want: 72 * time.Hour},
 		// §9.11's searches and enclaves
 		{name: "SearchCapNew", got: settings.SearchCapNew, want: int64(200)},
@@ -143,6 +144,12 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 	}
 	if !slices.Equal(settings.ThresholdRetryIntervals, []time.Duration{time.Hour, 6 * time.Hour}) {
 		t.Errorf("the threshold's retries default to %v", settings.ThresholdRetryIntervals)
+	}
+	// an account isn't low after the first cent of the smallest purchase, and pay as you go adds its block while the
+	// account is still active (§9.8, §9.9, owner decision 1715)
+	if settings.CreditMinNanoUsd <= settings.LowNanoUsd || settings.PaygoThresholdNanoUsd <= settings.LowNanoUsd {
+		t.Errorf("low under %d, with %d the smallest purchase and pay as you go under %d", settings.LowNanoUsd,
+			settings.CreditMinNanoUsd, settings.PaygoThresholdNanoUsd)
 	}
 	// no pack of 5, on which Stripe's fees take 9% (§9.5)
 	if slices.Contains(settings.StripePackCredits, 5) {

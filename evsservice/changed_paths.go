@@ -7,6 +7,10 @@
 // names of the directories above it, which changes no other file below them, so of the paths above the one looked for
 // only a removed one counts: every message of a mailbox's month is written with its month's directory. It is only a
 // filter, as the digest is: what it lets through the record's changes decide.
+//
+// A push of many files comes in parts, each a record of its own, and its paths are kept part by part under the part's
+// place: thousands of files saved in one push after another asked about each new path in every earlier push's parts,
+// which were checked whole for it each time.
 
 package evsservice
 
@@ -22,7 +26,7 @@ import (
 // What a set of changed paths counts for beside its hashes.
 const changedPathsBaseByteCount = 256
 
-// The paths a one-part push's changes name, and those of them it removes, each as ascending hashes under their cache's
+// The paths the changes of a one-part push, or of one part of a push, name, and those of them it removes, each as ascending hashes under their cache's
 // seed, and the push they are of. No one changes it once made.
 type changedPaths struct {
 	key             recordCacheKey
@@ -68,18 +72,21 @@ func newChangedPathsCache() *changedPathsCache {
 	return &changedPathsCache{seed: maphash.MakeSeed(), keyItems: map[recordCacheKey]*list.Element{}, recency: list.New()}
 }
 
+// The paths kept of the record at place, whichever push's it is; nil for none.
+func (self *RecordCache) changedPathsAt(clusterId string, place *protocol.EvsPlace) *changedPaths {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, ok := self.paths.keyItems[recordCacheKeyOf(clusterId, place)]
+	if !ok {
+		return nil
+	}
+	self.paths.recency.MoveToFront(element)
+	return element.Value.(*changedPaths)
+}
+
 // The paths the push entry names in repo's ref is known to change; nil when the cache doesn't know them.
 func (self *RecordCache) changedPathsOf(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id) *changedPaths {
-	paths := func() *changedPaths {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		element, ok := self.paths.keyItems[recordCacheKeyOf(clusterId, entry.Place)]
-		if !ok {
-			return nil
-		}
-		self.paths.recency.MoveToFront(element)
-		return element.Value.(*changedPaths)
-	}()
+	paths := self.changedPathsAt(clusterId, entry.Place)
 	if paths == nil || paths.repoId != repoId || paths.refId != refId || !entry.Names(paths.pushId, paths.statementSha256) {
 		return nil
 	}
@@ -92,6 +99,14 @@ func (self *RecordCache) rulesOut(clusterId string, entry *sidecar.EvsWindowEntr
 	return paths != nil && !paths.mayTouch(self.paths.seed, tokenPath)
 }
 
+// Whether the part at place of push, whose statement was checked, is known neither to change tokenPath nor to remove a
+// prefix holding it.
+func (self *RecordCache) partRulesOut(clusterId string, push *recordPush, place *protocol.EvsPlace, tokenPath sidecar.EvsTokenPath) bool {
+	paths := self.changedPathsAt(clusterId, place)
+	return paths != nil && paths.repoId == push.repoId && paths.refId == push.refId && paths.statementSha256 == push.statement.Sha256 &&
+		!paths.mayTouch(self.paths.seed, tokenPath)
+}
+
 // Whether the newest rule reads the push entry names for one of tokenPaths: neither the entry's digest nor the paths
 // the push is known to change rule it out for that one. What fetches records ahead of the rule asks this, as the rule
 // itself asks rulesOut: a record fetched for nothing puts one that is wanted out of the cache.
@@ -102,7 +117,8 @@ func (self *RecordCache) mayTouchAny(clusterId string, entry *sidecar.EvsWindowE
 	})
 }
 
-// Keeps the paths a checked one-part push changes, unless the cache holds them.
+// Keeps the paths that the record at place changes, a checked one-part push's or a checked part's, unless the cache
+// holds them.
 func (self *RecordCache) keepChangedPaths(clusterId string, place *protocol.EvsPlace, push *recordPush) {
 	key := recordCacheKeyOf(clusterId, place)
 	held := func() bool {

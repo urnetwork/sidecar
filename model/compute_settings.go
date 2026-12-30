@@ -246,6 +246,10 @@ type ComputeLedgerSettings struct {
 	// LowBurnTime (24 h) of it.
 	BurnWindow  time.Duration
 	LowBurnTime time.Duration
+	// §9.9's fixed amount: low under $1 as well, whatever the burn (owner decision 1715). It is below the smallest
+	// purchase (CreditMinNanoUsd), so an account isn't low after the first cent of one, and below pay as you go's
+	// PaygoThresholdNanoUsd, whose block doesn't wait for this state.
+	LowNanoUsd int64
 	// compute_suspend's accounts: one run examines at most SuspendBatchCount, by its cursor, before it continues where
 	// it stopped (500), and takes every account not active and every one whose update_time moved in the last
 	// SuspendLookback (10 minutes, past several missed runs of its minute). A reading: §14.5 names no figure.
@@ -622,6 +626,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		GraceMaxAge:       1 * time.Hour,
 		BurnWindow:        24 * time.Hour,
 		LowBurnTime:       24 * time.Hour,
+		LowNanoUsd:        usd(1),
 		SuspendBatchCount: 500,
 		SuspendLookback:   10 * time.Minute,
 

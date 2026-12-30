@@ -301,10 +301,10 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 	}
 }
 
-// A device that holds no compute policy, as one that does no remote work of its own, fetches it before it dials an
-// enclave: the handshake that follows is timed and judges the enclave's evidence by that policy.
-func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
-	devices, world, host := testSshIncarnation(t)
+// A device of the sponsor's that holds host's settings under the name build, as openSshEnclaveHarness reads them, and its
+// target. It has no compute policy, and refresh is how it asks for one.
+func newTestSshEnclaveCore(t *testing.T, devices *testSshDevices, world *testEnclaveVerifyWorld, host *sshEnclaveInstance, refresh func(context.Context) error) (*Sidecar, RemoteHarnessTarget) {
+	t.Helper()
 	core, _, _ := testPageHarnessClient(t, devices)
 	device, member := core.Identity().SidecarId, devices.net.member
 	saved := newTestEnclaveStoreWorld()
@@ -338,12 +338,8 @@ func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
 		Name: []byte(strings.TrimPrefix(EnclaveSettingsPath(host.id), enclaveSettingsDirectory)), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE,
 	})
 	policies := newTestAttestStoreWorld(t)
-	fetches := 0
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: policies.open(t, 0), Verifier: policies.verifier, Settings: DefaultAttestSettings(),
-		Refresh: func(context.Context) error {
-			fetches += 1
-			return errors.New("no route to the service")
-		}})
+		Refresh: refresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,13 +355,24 @@ func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := RemoteHarnessTarget{
+	return core, RemoteHarnessTarget{
 		Name: "enclave:build", NetworkId: devices.net.networkId, MemberId: member, CallerId: device,
 		EnclaveId: host.id, Incarnation: host.incarnation, writer: host.device, scope: scope,
 	}
+}
+
+// A device that holds no compute policy, as one that does no remote work of its own, fetches it before it dials an
+// enclave: the handshake that follows is timed and judges the enclave's evidence by that policy.
+func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
+	devices, world, host := testSshIncarnation(t)
+	fetches := 0
+	core, target := newTestSshEnclaveCore(t, devices, world, host, func(context.Context) error {
+		fetches += 1
+		return errors.New("no route to the service")
+	})
 	dialed := errors.New("dialed")
 	atDial := -1
-	_, err = core.openSshEnclaveHarness(t.Context(), target, Id{}, HarnessPersonOrigin(), false, func(context.Context, Id, Id) (net.Conn, error) {
+	_, err := core.openSshEnclaveHarness(t.Context(), target, Id{}, HarnessPersonOrigin(), false, func(context.Context, Id, Id) (net.Conn, error) {
 		atDial = fetches
 		return nil, dialed
 	})

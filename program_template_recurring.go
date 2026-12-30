@@ -79,6 +79,9 @@ func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *Pro
 // Confirm the running claim, activation, deadline, current scope and
 // member version immediately before crossing a workspace boundary.
 func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *ProgramScheduledStart) error {
+	// one answer, from one read of the vault
+	ctx, end := withinRecordSyncOnce(ctx)
+	defer end()
 	record, store, err := self.openRunner()
 	if err != nil {
 		return err

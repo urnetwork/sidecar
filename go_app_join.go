@@ -310,8 +310,6 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 	if err != nil {
 		return err
 	}
-	settings := *sidecar.settings.Evs
-	settings.CacheByteCount = self.network.settings.JoinCacheByteCount
 	if self.evs, err = NewEvsClient(&EvsClientArgs{NetworkId: networkId, EvsUrl: evs.Url, Transport: evs.Transport, ServiceToken: evs.Token,
 		ForgetServiceToken: evs.ForgetToken, PeerAuthenticated: evs.PeerAuthenticated, Sign: self.sign,
 		// this member's own instance is memory alone
@@ -323,11 +321,20 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 			}
 			return nil
 		},
-		ConfigWait: sidecar.evsConfigWait, ConfigFollow: sidecar.evsConfigFollow, Clock: sidecar.clock, Log: sidecar.log, Settings: &settings}); err != nil {
+		ConfigWait: sidecar.evsConfigWait, ConfigFollow: sidecar.evsConfigFollow, Clock: sidecar.clock, Log: sidecar.log, Settings: self.network.settings.memberEvs(sidecar.settings.Evs)}); err != nil {
 		return err
 	}
 	self.evs.EnablePrefixRules(sidecar.EvsPrefixRulesArgs())
 	return self.evs.StartSubscriptions()
+}
+
+// How a run's sidecar uses the storage, by how its device does. Nothing starts again as this client, so closing it takes
+// its leases off evs, which else tells a client that is gone of each change for up to evsLeaseLife.
+func (self *GoAppSettings) memberEvs(device *EvsSettings) *EvsSettings {
+	settings := *device
+	settings.CacheByteCount = self.JoinCacheByteCount
+	settings.SubscribeWakesOnly, settings.SubscribeCloseTimeout = true, self.LeaveTimeout
+	return &settings
 }
 
 // Says now and then that the run is there, which keeps its client, and hears when the network let go of it.
@@ -355,6 +362,10 @@ func (self *goAppSidecarMember) sidecarId() Id {
 func (self *goAppSidecarMember) evsRepo(ctx context.Context, repoId Id) (goAppEvsRepo, error) {
 	write, ok := self.args.access()[repoId]
 	if !ok {
+		if goAppChecksSwitchedOff() {
+			// a test asks what the run's keys and the network's policy say to that by themselves
+			return &goAppMemberRepo{EvsRepo: self.evs.Repo(repoId), member: self, repoId: repoId}, nil
+		}
 		return nil, errGoAppRefused
 	}
 	_, state, _, err := self.network.delegations.log()
@@ -499,13 +510,14 @@ func (self *goAppSidecarMember) grantedToken(ctx context.Context, resource strin
 		self.stateLock.Unlock()
 		if err != nil {
 			refusal := sidecarServiceTokenRefusalOf(err)
-			if refusal.final && !refusal.scopeRefused {
-				// api doesn't know the client any more
-				self.lapsed.Store(true)
-			}
-			if !refusal.scopeRefused || !lags {
+			if !lags || !refusal.scopeRefused && !refusal.unadmitted {
+				if refusal.final && !refusal.scopeRefused {
+					// api doesn't know the client any more
+					self.lapsed.Store(true)
+				}
 				return "", nil, err
 			}
+			// api's gate doesn't know yet that the log let the run in, or how far
 		} else if !lags {
 			return token.AccessToken, slices.Clone(token.Scopes), nil
 		}
@@ -526,11 +538,15 @@ func (self *goAppSidecarMember) close() {
 		self.evs.Close()
 	}
 	sidecar := self.network.sidecar
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(self.ctx), self.network.settings.LeaveTimeout)
-	defer cancel()
-	if err := self.revoke(ctx); err != nil {
-		sidecar.log.Infof("[go-app]a run's sidecar ends by itself: %v", err)
+	// each waits for itself: a log that is slow doesn't keep the client with api
+	leave := func(what string, act func(ctx context.Context) error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(self.ctx), self.network.settings.LeaveTimeout)
+		defer cancel()
+		if err := act(ctx); err != nil {
+			sidecar.log.Infof("[go-app]a run's %s ends by itself: %v", what, err)
+		}
 	}
+	leave("sidecar", self.revoke)
 	self.stateLock.Lock()
 	keys := self.keys
 	self.keys = nil
@@ -539,9 +555,7 @@ func (self *goAppSidecarMember) close() {
 		keys.erase()
 	}
 	if self.api != nil {
-		if err := self.api.RemoveClient(ctx, self.identity.ClientId); err != nil {
-			sidecar.log.Infof("[go-app]a run's client ends by itself: %v", err)
-		}
+		leave("client", func(ctx context.Context) error { return self.api.RemoveClient(ctx, self.identity.ClientId) })
 	}
 	self.tokens.clear()
 	if self.instance != nil {

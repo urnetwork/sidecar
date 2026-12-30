@@ -64,7 +64,12 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 	if err != nil {
 		return nil, err
 	}
-	if err := self.checkMarks(ctx, call, nil); err != nil {
+	policy, err := sources.Policy.PolicyCurrent()
+	if err != nil {
+		// this build's own texts count then, and no company is named for limited_use data
+		policy = nil
+	}
+	if err := self.checkMarks(ctx, call, policy); err != nil {
 		return nil, err
 	}
 	keys, err := path.keys()
@@ -99,12 +104,10 @@ func (self *inferSourceChecker) admitKey(ctx context.Context, call *InferCall, h
 	if err != nil {
 		return nil, stopped(err)
 	}
-	policy, err := sources.Policy.PolicyCurrent()
-	if err != nil {
-		// this build's own text counts then
-		policy = nil
-	}
 	if err := self.checkDisclosure(ctx, call, policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkLimitedUseYes(ctx, call, policy); err != nil {
 		return nil, err
 	}
 	call.Floor = gate.Assurance().EffectiveFloor()

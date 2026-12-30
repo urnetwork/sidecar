@@ -46,7 +46,7 @@ This answer stays here as the record of what stood before.
 
 - **QD-1479's rows.** The fold writes the owner's words after the owner statements' table and the answer in §4.10,
   §10.1 and §10.10, with a line naming it in §4.2, §4.4, §4.7, §4.9, §9.1 and §19.2. It does not rewrite each row the
-  compute plan's CR-1 to CR-30 name (`.stack/plan/COMPUTE-AMENDMENTS.md`): the answer governs those rows where they
+  compute plan's CR-1 to CR-30 name (`COMPUTE-AMENDMENTS.md`): the answer governs those rows where they
   differ. The simplification of 2026-12-02 (QD-1636 to QD-1638) replaced the automated payout of CR-3 and CR-13 to
   CR-30, later answers changed Chutes' terms in CR-8, CR-10, CR-11 and CR-29, and DESIGN-SECOND-PASS.md's entry 28
   rewrites those rows with them. CR-1's CO-56 went to the owner's own CO-56, so the owner's words carry no CO number

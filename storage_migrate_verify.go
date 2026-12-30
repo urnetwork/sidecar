@@ -13,6 +13,12 @@
 // version names any of these, so they are no part of the history that moves and the compare passes them over: those the
 // destination lacks that the move's mirror, caught up to the source's heads once more, does not hold.
 //
+// A small versionless file's segment rides in its push's batch record, which the source's list does not name until the
+// evacuation writes it to seg/, a day later on hosted storage; the copy brings it as an upload, so the destination has it
+// in seg/ from the start. So too a store collects a replaced version's content when it comes to it. A merge's compare
+// passes such a segment that the destination alone lists: its bytes are the ones its id names, and the history that
+// moved names it as versionless content. Anything else that the source does not have stops the repo.
+//
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
 
@@ -60,36 +66,61 @@ func (self *storageMigrationRun) migrateMismatch(ctx context.Context, repo *Side
 // The first key of repoId whose copy differs, "" for none.
 func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string, error) {
 	var mirror *EvsMirror
+	caughtUp := func() (*EvsMirrorStore, error) {
+		if mirror != nil {
+			return mirror.Store(), nil
+		}
+		// a mirror that lost what it held must not pass for one whose source names nothing
+		caught, err := self.mirror(repoId)
+		if err != nil {
+			return nil, err
+		}
+		synced, err := caught.syncMigration(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < synced.MissingCount {
+			return nil, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
+		}
+		mirror = caught
+		return mirror.Store(), nil
+	}
 	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.mergeAccess != nil, func(key string) (bool, error) {
 		object, err := ParseEvsMirrorName(key)
 		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts && object.Family != EvsMirrorSlots {
 			return false, nil
 		}
-		if mirror == nil {
-			// a mirror that lost what it held must not pass for one whose source names nothing
-			caught, err := self.mirror(repoId)
-			if err != nil {
-				return false, err
-			}
-			synced, err := caught.syncMigration(ctx)
-			if err != nil {
-				return false, err
-			}
-			if 0 < synced.MissingCount {
-				return false, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
-			}
-			mirror = caught
+		store, err := caughtUp()
+		if err != nil {
+			return false, err
 		}
-		held, err := mirror.Store().Has(object)
+		held, err := store.Has(object)
 		return err == nil && !held, err
+	}, func(object *protocol.EvsListedObject) (bool, error) {
+		return storageMigrateCarriedApart(object, caughtUp)
 	}, func(*protocol.EvsListedObject) {})
+}
+
+// Whether an object that only the destination lists is versionless content of the history that moved: a segment whose
+// bytes are the ones its id names, which a version of the source names so. See the file header.
+func storageMigrateCarriedApart(object *protocol.EvsListedObject, history func() (*EvsMirrorStore, error)) (bool, error) {
+	name, err := ParseEvsMirrorName(object.GetKey())
+	if err != nil || name.Family != EvsMirrorSegments || !bytes.Equal(name.ObjectId, object.GetSha256()) {
+		return false, nil
+	}
+	store, err := history()
+	if err != nil {
+		return false, err
+	}
+	return store.migrationNamesVersionless(name.ObjectId)
 }
 
 // The first key whose copy differs. A fresh cross-log arrival must match in both directions. The destination
 // admin files a new boundary for each copied ref, which replaces its old source reseed marker. unnamed says whether no
-// version of the source names an object that the destination lacks; matched gets each object that both hold, as the
-// destination listed it.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
+// version of the source names an object that the destination lacks; apart, whether an object that a merge's destination
+// alone lists is content of the history that moved all the same, nil for a whole move, which passes every such object;
+// matched gets each object that both hold, as the destination listed it.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, unnamed func(key string) (bool, error), apart func(object *protocol.EvsListedObject) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -141,11 +172,15 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			return nil
 		}
 		for !ended && held.GetKey() < object.GetKey() {
-			if merge {
-				mismatch = held.GetKey()
-				return errStorageMigrateStop
-			}
 			// A whole continuation can already hold objects of its own.
+			if merge {
+				if passed, err := apart(held); err != nil {
+					return err
+				} else if !passed {
+					mismatch = held.GetKey()
+					return errStorageMigrateStop
+				}
+			}
 			if err := next(); err != nil {
 				return err
 			}
@@ -167,8 +202,18 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {
 		return "", err
 	}
-	if mismatch == "" && merge && !ended {
-		mismatch = held.GetKey()
+	for mismatch == "" && merge && !ended {
+		passed, err := apart(held)
+		if err != nil {
+			return "", err
+		}
+		if !passed {
+			mismatch = held.GetKey()
+			break
+		}
+		if err := next(); err != nil {
+			return "", err
+		}
 	}
 	return mismatch, nil
 }

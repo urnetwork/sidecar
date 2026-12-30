@@ -191,7 +191,7 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 		if len(runs.ids) != 1 || !self.bindTerminalMentor(agent) {
 			return nil, errHarnessCommandNoRun
 		}
-		name = agent.name
+		name = agent.cardName()
 	}
 	input, err := json.Marshal(map[string]any{"command": harnessTerminalLine(params.Words), "stdin": params.Stdin})
 	if err != nil {

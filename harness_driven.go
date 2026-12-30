@@ -7,6 +7,8 @@
 //	          it has ended the agent is over: Done closes, and whoever started it starts it again
 //	message   what the person typed goes to the harness as typed, one message at a time. What comes for the agent
 //	          meanwhile waits for the turn's end. Text from anyone else goes between untrusted-data markers
+//	inbox     what other agents wrote starts no turn: it goes in after the message that starts the next one, or, where
+//	          that is a command, whose words it would become, the one after
 //	check     the import's owner is asked before each message, which goes nowhere without their yes. The harness's own
 //	          ways to start a turn by itself, its schedules and background work, are off
 //	events    the harness's text, tool calls and results are this Harness's events, journaled as any agent's
@@ -491,21 +493,36 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: "this agent's harness takes text alone, so the pictures were not sent and nothing was started"}
 	}
 	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, material: input.material, origin: input.origin, inbox: input.inbox}
+	// tells the inbox that the record has the message a run of the person's inbox starts with (startInboxRun)
+	delivered := input.delivered
+	note := input.note
 	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
 	// (runPrompt)
 	var taken *harnessQueued
 	defer func() { agent.putBack(ctx, taken) }()
 	for {
-		if ctx.Err() != nil || !agent.lease.live() {
+		if ctx.Err() != nil || !agent.lease.open() {
 			return agent.aborted()
 		}
 		agent.emit(NewHarnessTurnStartEvent())
 		agent.hooks(func(hook HarnessTurnHook) { hook.TurnStart(agent) })
+		noted := agent.deliverInboxNote(ctx, note, newMessages)
 		entryId, text, err := self.deliver(ctx, agent, item, newMessages)
+		if noted {
+			text = note + "\n\n" + text
+		}
+		note = ""
 		if err == nil {
 			taken = nil
+			if delivered != nil {
+				delivered()
+				delivered = nil
+			}
 			// after the message is in the record, so the person sees which one was not sent
 			if err = self.start.Check(ctx); err == nil {
+				text, err = self.withInbox(ctx, agent, text, newMessages)
+			}
+			if err == nil {
 				err = self.turn(ctx, agent, entryId, text, newMessages)
 			}
 		}
@@ -549,6 +566,16 @@ func (self *HarnessDriven) deliver(ctx context.Context, agent *harnessAgent, ite
 	seq := agent.emitDeliveredMessage(message, newMessages)
 	item.calendar.publish(ctx, agent, item.origin, message, seq)
 	return entry.Id(), text, nil
+}
+
+// Adds to text, which starts a turn, what waits in the agent's inbox. A command takes every word after it as its own, so
+// one goes as typed and the inbox waits.
+func (self *HarnessDriven) withInbox(ctx context.Context, agent *harnessAgent, text string, newMessages *[]*HarnessPiMessage) (string, error) {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return text, nil
+	}
+	waiting, err := agent.deliverInbox(ctx, newMessages)
+	return strings.Join(append([]string{text}, waiting...), "\n\n"), err
 }
 
 // Runs one message to its turn's end.

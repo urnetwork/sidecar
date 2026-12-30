@@ -31,7 +31,8 @@ func TestSshSettingsDefaults(t *testing.T) {
 	settings := DefaultSidecarSettings().Ssh
 	if settings == nil || settings.ClientSessionMaxCount != 16 || settings.EnclaveSessionMaxCount != 64 ||
 		settings.SessionIdleTimeout != 12*time.Hour || settings.ExecStreamMaxByteCount != 256*1024 ||
-		settings.CheckPeriod != 12*time.Hour || settings.ExecTimeout <= 0 || settings.EvidenceTimeout <= 0 ||
+		settings.ConnectionCommandMaxCount != 256 || settings.ConnectionKeepTimeout != 90*time.Second || settings.ConnectionJoinTimeout != 10*time.Minute ||
+		settings.ConnectionChannelTimeout != 5*time.Second || settings.CheckPeriod != 12*time.Hour || settings.ExecTimeout <= 0 || settings.EvidenceTimeout <= 0 ||
 		settings.AgentSocketPath != ".local/state/ur/ssh-agent.sock" {
 		t.Fatalf("SSH defaults: %+v", settings)
 	}

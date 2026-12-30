@@ -172,7 +172,7 @@ func (self *inferTeeAdmissionState) vmKey(instanceId string) ([sha256.Size]byte,
 	if instance == nil {
 		return [sha256.Size]byte{}, false
 	}
-	return sha256.Sum256(instance.Certificates[0].RawSubjectPublicKeyInfo), true
+	return sha256.Sum256(instance.Certificate.RawSubjectPublicKeyInfo), true
 }
 
 // What this admission's own read assigned to the instances it verified.

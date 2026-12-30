@@ -25,7 +25,7 @@ func TestAStorageThatCameHomeIsRestoredAfterItsDeviceIsLost(t *testing.T) {
 			end := now.Add(-24 * time.Hour)
 			deleted := end.Add(90 * 24 * time.Hour)
 			return &sidecar.QuotaLimits{
-				Tier: "free", StorageHosted: &hosted,
+				Tier: "free", StorageHosted: &hosted, Limits: map[string]int64{},
 				PlanEnd: &sidecar.QuotaPlanEnd{State: sidecar.QuotaPlanEndStateKept, EndTime: end, DeleteTime: &deleted, ByteCount: 1 << 20},
 			}
 		},

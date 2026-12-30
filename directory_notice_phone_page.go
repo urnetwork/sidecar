@@ -1,4 +1,4 @@
-//go:build !ios_extension && sidecar_page
+//go:build !ios_extension && !sidecar_http && sidecar_page
 
 // ur.io's page runs the directory's whole client and is no phone that a hint wakes, so it builds without a phone's part
 // (directory_notice_phone.go): a client here never has one.

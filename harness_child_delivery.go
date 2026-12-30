@@ -212,7 +212,7 @@ func (self *harnessAgent) tellParent(cut bool, spoke bool) error {
 	case err != nil:
 		self.harness.log.Warningf("[harness]child answer withheld: %v", err)
 		heading, trust = harnessChildNoAnswer, HarnessToolTrusted
-		out = &harnessAgentOut{Agent: self.id.String(), Name: self.name, Status: "settled", StopReason: ended, StopMessage: harnessChildStop(ended, failure)}
+		out = &harnessAgentOut{Agent: self.id.String(), Name: self.cardName(), Status: "settled", StopReason: ended, StopMessage: harnessChildStop(ended, failure)}
 		if ended == HarnessStopEnded {
 			out.StopMessage = "its answer was withheld, because it did not pass the checks its launch set"
 		}

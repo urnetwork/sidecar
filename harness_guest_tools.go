@@ -83,6 +83,8 @@ var harnessGuestTools = map[string]bool{
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,
 	HarnessToolComputeBudgetRaise: false,
+	// a program of the agent's own, whose reach no list here counts
+	HarnessToolGoBuild: false, HarnessToolGoRun: false,
 	// the folders of the person's phone
 	HarnessToolFolderList: false, HarnessToolFolderRead: false, HarnessToolFolderWrite: false, HarnessToolFolderDelete: false,
 }

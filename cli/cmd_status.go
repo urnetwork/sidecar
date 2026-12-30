@@ -171,8 +171,8 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			fmt.Fprintf(out, "clock:      %s\n", message)
 		}
 	}
-	for _, advice := range reply.CredentialStoreAdvice {
-		fmt.Fprintf(out, "warning:    %s\n", advice)
+	for _, store := range reply.CredentialStores {
+		fmt.Fprintf(out, "warning:    %s\n", store.Advice)
 	}
 	if 0 < len(reply.CredentialStores) {
 		fmt.Fprintf(out, "            Until then this computer can't be added to a network.\n")

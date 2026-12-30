@@ -285,7 +285,8 @@ func (self *GoApps) runChanged(key string) {
 		return true
 	}()
 	if due {
-		self.parts.clock.AfterFunc(self.parts.settings.StatusInterval, func() { self.writeStatus(self.ctx, key) })
+		// off the clock's goroutine: a write that the storage has wait for a while needs the clock to go on
+		self.parts.clock.AfterFunc(self.parts.settings.StatusInterval, func() { go self.writeStatus(self.ctx, key) })
 	}
 }
 

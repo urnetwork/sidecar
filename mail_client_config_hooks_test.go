@@ -235,7 +235,8 @@ func TestMailConfigRegistersItsLookupsOnceAndTakesThemBackAtClose(t *testing.T) 
 }
 
 // A fill binds the client's readers alone, and a request of its own can have a mailcfg reader built over them, which knows
-// neither the network's label nor a gate. The component's bind that follows, over the same repos and state, builds another.
+// no gate, nor the network's label where the bind names none. The component's bind that follows, over the same repos and
+// state, builds another.
 func TestMailClientBindAfterFillBuildsConfigAgain(t *testing.T) {
 	world := newMailClientTestWorld(t)
 	world.enable()
@@ -263,6 +264,21 @@ func TestMailClientBindAfterFillBuildsConfigAgain(t *testing.T) {
 	client.Bind(whole)
 	if again, err := client.mailConfig(); err != nil || again != config {
 		t.Errorf("the same bind built another mailcfg reader: %v", err)
+	}
+
+	// readers bound with the label answer at once, and give way to the whole bind's just the same
+	labeled := world.newClient()
+	whole, _, err = labeled.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	labeled.Bind(&MailBinding{Evs: whole.Evs, Engine: whole.Engine, Network: whole.Network})
+	if _, err := labeled.Burners(t.Context()); err != nil {
+		t.Fatalf("with its readers and the label the client's burners answered %v", err)
+	}
+	labeled.Bind(whole)
+	if config, err := labeled.mailConfig(); err != nil || config.gate == nil {
+		t.Errorf("the mailcfg reader kept after the whole bind has no gate, so no address can be made: %v", err)
 	}
 }
 

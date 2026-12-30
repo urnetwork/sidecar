@@ -315,7 +315,7 @@ ExecStart=` + strings.Join(quoted, " ") + `
 Restart=on-failure
 KillMode=mixed
 Delegate=cpu memory
-DelegateSubgroup=daemon
+DelegateSubgroup=` + sidecar.DaemonCgroup + `
 TimeoutStopSec=` + strconv.FormatInt(int64(stopTimeout/time.Second), 10) + `
 
 [Install]

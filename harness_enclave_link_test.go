@@ -29,7 +29,7 @@ type testEnclaveLinkWorld struct {
 	started *testDaemon
 	person  *testLinkPerson
 	record  *testLinkRecord
-	// the links that the enclave was given
+	// how often the enclave checked whose a connection is, several times for each: none was made where it is 0
 	dials atomic.Int32
 }
 
@@ -121,6 +121,36 @@ type testEnclaveLinkFiles struct {
 
 func (self *testEnclaveLinkFiles) FileSessionHandler(Id) func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 	return self.core.FileSessionHandler(self.agentId)
+}
+
+// While the policy of the log's newest statement isn't installed, as where this release can't install it, the person's own
+// enclave opens at once, on a clock that stands still, and shows no word on its tier. A new task there waits for the policy.
+func TestDaemonOpensTheMembersEnclaveBeforeItsPolicyStands(t *testing.T) {
+	world := newTestEnclaveLinkWorld(t)
+	network := world.devices.net
+	network.consentedMember("newcomer")
+	world.core.ConfigFollower().Client().position.Set(network.n)
+	if !world.core.computePolicyInstalling() {
+		t.Fatal("the newest statement's policy stands")
+	}
+	client := dialTestDaemon(t, world.started, DaemonModeControl)
+	if _, err := world.call(t, client, "enclave:studio", "manage", "", nil); err != nil {
+		t.Fatalf("its management: %v", err)
+	}
+	world.attach(t, client)
+	if list, err := world.listLive(t, client, "studio"); err != nil || len(list.Harnesses) != 1 || !list.Harnesses[0].Live || list.Harnesses[0].TierOff {
+		t.Fatalf("its list: %+v, %v", list, err)
+	}
+	provider, label := world.host.result.GetProvider(), ComputeLabel(world.host.result.GetLabel())
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err := world.core.enclaveTierAllowed(left, provider, label); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Errorf("a new task that nobody waits for any more: %v", err)
+	}
+	testFollowStatements(t, world.core, network)
+	if _, err := world.core.enclaveTierAllowed(t.Context(), provider, label); err != nil {
+		t.Errorf("a new task once the policy stands: %v", err)
+	}
 }
 
 // The person follows and answers a session in their enclave and is asked for no unlock. The link is in this computer's
@@ -235,6 +265,21 @@ func TestDaemonOpensTheFilesOfAnAttachedEnclaveSession(t *testing.T) {
 	}
 }
 
+// The settings of a running agents' enclave theirs with an id of its own, which name this member's network and device as
+// those of the person's own enclaves do.
+func testEnclaveSettingsOfTheirs(t *testing.T, network *testEnclaveNet) *EnclaveSettingsFile {
+	t.Helper()
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	_, provision := testEnclaveBootstrap(t)
+	provision.EnclaveId, provision.NetworkId, provision.SidecarId = NewEnclaveId(), network.networkId, network.sponsorDevice.sidecarId
+	bootstrap, err := NewEnclaveBootstrap(provision, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Name, file.EnclaveId, file.Incarnations[0].Bootstrap = "theirs", provision.EnclaveId, bootstrap
+	return file
+}
+
 // Another member's enclave and one of another network open to nobody through the daemon: by their own name, by one that
 // the person's vault gives them, and by their sidecar. Nobody is asked, and nothing is dialed.
 func TestDaemonOpensNoOtherEnclave(t *testing.T) {
@@ -247,13 +292,13 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 		},
 		"another network's enclave": func(*testEnclaveNet, Id) Id { return NewId() },
 	} {
-		t.Run(what, func(t *testing.T) {
+		t.Log(what)
+		func() {
 			world := newTestEnclaveLinkWorld(t)
 			network := world.devices.net
-			file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
-			file.Name = "theirs"
+			file := testEnclaveSettingsOfTheirs(t, network)
 			sidecarId := admit(network, file.EnclaveId)
-			world.core.ConfigFollower().Client().position.Set(network.n)
+			testFollowStatements(t, world.core, network)
 			client := dialTestDaemon(t, world.started, DaemonModeControl)
 			planner, threads := world.newPlanner(t), &harnessSidecarThreads{sidecar: world.core}
 			refused := func(when string) {
@@ -292,7 +337,7 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 					t.Errorf("%s: it counts as the person's own", when)
 				}
 			}
-			refused("named nowhere")
+			refused(what + " named nowhere")
 			store, err := world.core.EnclaveSettingsStore()
 			if err != nil {
 				t.Fatal(err)
@@ -309,15 +354,15 @@ func TestDaemonOpensNoOtherEnclave(t *testing.T) {
 			directory := store.args.Vault(place.vaultId).(*testEnclaveDirectory)
 			directory.save(t, network.sponsorDevice.sidecarId, file.EnclaveId, file.Name)
 			directory.put(EnclaveSettingsPath(file.EnclaveId), network.sponsorDevice.sidecarId, data)
-			refused("named in the person's vault")
+			refused(what + " named in the person's vault")
 			if world.person.askedCount() != 0 || world.dials.Load() != 0 {
-				t.Errorf("asked %d times, and gave the enclave %d links", world.person.askedCount(), world.dials.Load())
+				t.Errorf("%s: asked %d times, and gave the enclave %d links", what, world.person.askedCount(), world.dials.Load())
 			}
 			// the person's own still opens beside it
 			if _, err := world.call(t, client, "enclave:studio", "manage", "", nil); err != nil {
-				t.Errorf("the person's own enclave: %v", err)
+				t.Errorf("the person's own enclave beside %s: %v", what, err)
 			}
-		})
+		}()
 	}
 }
 
@@ -375,38 +420,49 @@ func TestDaemonEnclaveLinksEndWithTheSignIn(t *testing.T) {
 			network := world.devices.net
 			network.mustPost(network.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 				network.revocation(network.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-			world.core.ConfigFollower().Client().position.Set(network.n)
+			testFollowStatements(t, world.core, network)
 		},
 	} {
-		t.Run(what, func(t *testing.T) {
+		t.Log(what)
+		func() {
 			world := newTestEnclaveLinkWorld(t)
 			world.serveFiles(t)
 			client := dialTestDaemon(t, world.started, DaemonModeControl)
 			view := world.attach(t, client)
 			if card := world.card(t, client, "notes.md"); card.Preview != "before" {
-				t.Fatalf("the session's card says %+v", card)
+				t.Fatalf("before %s: the session's card says %+v", what, card)
 			}
 			end(t, world)
 			if _, err := world.call(t, client, "enclave:studio", "events", view, nil); err == nil {
-				t.Error("the view is read still")
+				t.Errorf("after %s: the view is read still", what)
 			}
 			answer := &FileEditorAnswer{}
 			if err := client.Call(t.Context(), "files.card", map[string]string{
 				"network": world.devices.net.networkId.String(), "host": "enclave:studio", "path": "notes.md",
 			}, true, answer); err == nil && answer.Card != nil && slices.ContainsFunc(answer.Card.Cards, func(card *FileCard) bool { return card.Preview != "" }) {
-				t.Errorf("the session's files are read still: %+v", answer.Card.Cards)
+				t.Errorf("after %s: the session's files are read still: %+v", what, answer.Card.Cards)
 			}
 			if _, err := world.call(t, client, "enclave:studio", "attach", "", map[string]string{"session": world.devices.agent.run.Id().String()}); err == nil {
-				t.Error("the session opens again")
+				t.Errorf("after %s: the session opens again", what)
 			}
-		})
+		}()
 	}
 }
 
 // A permission for the person's own enclaves opens no device, and one for a device no enclave, whatever name is asked for.
+// Neither is even asked whether it answers.
 func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	enclaves := newTestEnclaveLinkWorld(t)
 	devices := newTestDaemonLinkWorld(t)
+	remote, err := sidecarComputeComponent[remoteHarnessComponent](devices.core, remoteHarnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, observe := 0, remote.current().Observe
+	remote.current().Observe = func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+		asked++
+		return observe(ctx, target)
+	}
 	permit := func(core *Sidecar, ownEnclaves bool) *harnessLinkPermit {
 		return &harnessLinkPermit{life: t.Context(), capture: core.captureEnclaveCommandScope, current: func() bool { return true },
 			opened: func(*HarnessRemoteSession) error { return nil }, ownEnclaves: ownEnclaves}
@@ -420,8 +476,9 @@ func TestLinkPermitsOpenTheirOwnKindAlone(t *testing.T) {
 	if _, err := enclaves.core.importTalkTarget(t.Context(), permit(enclaves.core, false), ProgramImportTalk{}); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Errorf("an import's agent by a permission for a device: %v", err)
 	}
-	if devices.dials.Load() != 0 || enclaves.dials.Load() != 0 {
-		t.Errorf("%d and %d links", devices.dials.Load(), enclaves.dials.Load())
+	if asked != 0 || devices.dials.Load() != 0 || enclaves.dials.Load() != 0 {
+		t.Errorf("the device was asked %d times and dialed %d times, and the enclave checked %d connections",
+			asked, devices.dials.Load(), enclaves.dials.Load())
 	}
 }
 

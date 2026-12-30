@@ -153,6 +153,8 @@ type DaemonRpcErrorData struct {
 	ProgramRun *ProgramRunRefusedError `json:"program_run,omitempty"`
 	// template_repository_refused's: why a repository gets no plan of a template.
 	TemplateRepository *ProgramTemplateRefusedError `json:"template_repository,omitempty"`
+	// session_not_checked's: the entry that nobody checked, and the last one before it that was.
+	SessionUnchecked *SessionUncheckedError `json:"session_unchecked,omitempty"`
 }
 
 // DaemonRpcErrorData.Start's values.
@@ -170,6 +172,8 @@ const (
 	DaemonReasonProgramRunRefused = "program_run_refused"
 	// A template that got no plan for a repository: TemplateRepository says why.
 	DaemonReasonTemplateRepositoryRefused = "template_repository_refused"
+	// A session that goes on from no entry nobody checked: SessionUnchecked says which.
+	DaemonReasonSessionNotChecked = "session_not_checked"
 )
 
 // The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
@@ -209,6 +213,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	}
 	if refused := (*ProgramTemplateRefusedError)(nil); errors.As(err, &refused) {
 		return &DaemonRpcErrorData{Reason: DaemonReasonTemplateRepositoryRefused, TemplateRepository: refused}
+	}
+	if refused := (*SessionUncheckedError)(nil); errors.As(err, &refused) {
+		return &DaemonRpcErrorData{Reason: DaemonReasonSessionNotChecked, SessionUnchecked: refused}
 	}
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
@@ -273,6 +280,10 @@ func (self *DaemonRpcError) Unwrap() error {
 	case DaemonReasonTemplateRepositoryRefused:
 		if self.Data.TemplateRepository != nil {
 			return self.Data.TemplateRepository
+		}
+	case DaemonReasonSessionNotChecked:
+		if self.Data.SessionUnchecked != nil {
+			return self.Data.SessionUnchecked
 		}
 	case DaemonReasonOwnStorage:
 		return ErrEnclaveOwnStorage

@@ -295,6 +295,13 @@ func TestHarnessStrongReceiptRecordsCallsWithAMarker(t *testing.T) {
 	testHarnessStrongParts(t, "a kept back value")
 }
 
+// A chat that begins while nothing can be sealed, as after a start without a network, waits in the spool with its calls. Each call is
+// on record all the same, sealed after its answer: those of the start, one over nodes that waited once, and one that falls into the spool
+// again.
+func TestHarnessStrongReceiptRecordsCallsThatWaitInTheSpool(t *testing.T) {
+	testHarnessStrongParts(t, "in the spool")
+}
+
 // A summary whose model answered whole and that did not reach the conversation, as where a stop came beside the answer or
 // the write of its branch failed, is in the record: the person's next press takes it and pays for no other.
 func TestHarnessCompactTakesTheSummaryTheRecordHolds(t *testing.T) {
@@ -343,8 +350,17 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	clock := newHarnessTestClock()
 	world := newTestRecordBodyWorld()
+	var isLocked atomic.Bool
+	isLocked.Store(scenario == "in the spool")
 	record := world.recordWith(t, recordStore, func(args *SidecarRecordArgs) {
 		args.Clock, args.Runs, args.Spool = clock, sessionGatewayRunStore{runs: runs}, spool
+		sign := args.Sign
+		args.Sign = func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			if isLocked.Load() {
+				return nil, ErrSidecarStoreLocked
+			}
+			return sign(purpose, signedType, body, agentId)
+		}
 	})
 	gaps := []string{}
 	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore, Redactor: spool.Redactor(),
@@ -415,6 +431,10 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "a summary not put in" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "The run listed two deliveries."}
 	}
+	if scenario == "in the spool" {
+		prompts = []string{"List the deliveries.", "Which came first?", "And the last?"}
+		answers = []string{"Three deliveries came.", "The one from the north.", "The one from the coast."}
+	}
 	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
 	if scenario == "a kept back value" {
 		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
@@ -443,13 +463,37 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
 		return nil
 	}
-	for _, prompt := range prompts {
+	// lets what was written until now be sealed, or not
+	setLocked := func(locked bool) {
+		t.Helper()
+		if err := recorder.wait(ctx, agent.run.Id()); err != nil {
+			t.Fatal(err)
+		}
+		if isLocked.Store(locked); locked {
+			return
+		}
+		if err := record.DrainSpool(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, prompt := range prompts {
+		if scenario == "in the spool" {
+			if rows := testHarnessReceiptPartsRows(t, recordStore, world, world.auth.logId); (len(rows) == 0) != (i < 2) {
+				t.Fatalf("%d entries are sealed before prompt %d", len(rows), i)
+			}
+			if 0 < i {
+				setLocked(i == 2)
+			}
+		}
 		if err := agent.Prompt(ctx, prompt, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := agent.WaitForIdle(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if scenario == "in the spool" {
+		setLocked(false)
 	}
 	if scenario == "advisory calls" {
 		testHarnessAdvisoryCalls(t, ctx, agent, testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel), answers[1:])
@@ -483,6 +527,10 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 
 	runId := agent.run.Id()
+	// an entry is written behind the call it is of, and the last one's may still wait its turn
+	if err := recorder.wait(ctx, runId); err != nil {
+		t.Fatal(err)
+	}
 	rows := testHarnessReceiptPartsRows(t, recordStore, world, world.auth.logId)
 	nodes := map[Id]*protocol.SessionEntryBody{}
 	var modelCalls []*protocol.ModelCallBody
@@ -564,6 +612,37 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		if output := nodes[Id(modelCalls[0].GetContext().GetOutputNodeIds()[0])]; output.GetRedactions() != 1 || !bytes.Contains(output.GetItem(), []byte("[REDACTED:github-pat:")) {
 			t.Fatalf("the first call's answer is recorded with %d markers", output.GetRedactions())
+		}
+		return
+	}
+	if scenario == "in the spool" {
+		if len(modelCalls) != len(answers) || missed != 0 || len(gaps) != 0 {
+			t.Fatalf("a run that waited signed %d model calls with %d missed events, and counts %q", len(modelCalls), missed, gaps)
+		}
+		sealedSeqs := map[Id]uint64{}
+		for _, row := range rows {
+			switch body := row.body.(type) {
+			case *protocol.SessionEntryBody:
+				sealedSeqs[Id(body.GetNodeId())] = row.header.GetSeq()
+			case *protocol.ModelCallBody:
+				for _, nodeId := range [][]byte{body.GetContext().GetInputNodeId(), body.GetContext().GetOutputNodeIds()[0]} {
+					if seq := sealedSeqs[Id(nodeId)]; seq == 0 || row.header.GetSeq() <= seq {
+						t.Fatal("a call is sealed before what it is of")
+					}
+				}
+			}
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent {
+				t.Fatalf("call %d: a reader does not recompute the request sent: %v", i, err)
+			}
+			if !bytes.Contains(nodes[Id(call.GetInputNodeId())].GetItem(), []byte(prompts[i])) ||
+				!bytes.Contains(nodes[Id(call.GetOutputNodeIds()[0])].GetItem(), []byte(answers[i])) {
+				t.Fatalf("call %d is of another prompt or answer", i)
+			}
 		}
 		return
 	}
@@ -833,6 +912,49 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 		})
 		if taken := receipt.context != nil; taken != marked.taken {
 			t.Fatalf("a redacted node under exact %t with an omitted part %t: taken %t", marked.exact, marked.omitted, taken)
+		}
+	}
+}
+
+// A path is taken whether its nodes are sealed, read back or still in the spool, by the whole path's rule and by the one that goes node by
+// node, and its vault is the one that a node names. A node that is neither sealed nor waiting, or an input read back, is not taken.
+func TestHarnessTurnReceiptTakesAPathInTheSpool(t *testing.T) {
+	runId, agentId, vault := NewId(), NewId(), NewId()
+	native := &SessionJournal{record: &SidecarRecord{writer: &recordWriter{}}}
+	request := &InferRequest{Model: testHarnessResponseModel, RunId: &runId}
+	kinds := []string{"read back", "sealed", "waiting", "neither"}
+	for at := range len(kinds) * len(kinds) * len(kinds) {
+		names := []string{kinds[at%4], kinds[at/4%4], kinds[at/16]}
+		path, live, owner := []*harnessSessionNode{}, []*SessionRenderNode{}, &harnessPathOwner{}
+		for i, name := range names {
+			journal := native
+			if name == "read back" {
+				journal = nil
+			}
+			held, item := testHarnessReceiptPathNode(t, runId, agentId, vault, journal, "a note on "+name)
+			if name == "waiting" || name == "neither" {
+				held.journaled.Entry, held.journaled.isSpooled = nil, name == "waiting"
+			}
+			shape, err := held.shapeOf()
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner.add(i == 0, held, shape)
+			path, live = append(path, held), append(live, item)
+		}
+		wantTaken := !slices.Contains(names, "neither") && names[2] != "read back"
+		wantVault := vault
+		if !slices.Contains(names, "read back") && !slices.Contains(names, "sealed") {
+			wantVault = Id{}
+		}
+		receipt := &harnessTurnReceipt{runId: runId, agentId: agentId}
+		receipt.takeRender(path, live, request, &protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: true})
+		if taken := receipt.context != nil; taken != wantTaken || taken && (receipt.vault != wantVault || receipt.inputWaits != (names[2] == "waiting")) {
+			t.Errorf("%q: taken %t in vault %s", names, taken, receipt.vault)
+		}
+		if taken := !owner.broken && owner.runId == runId && owner.agentId == agentId && owner.native == path[2].native; taken != wantTaken ||
+			taken && owner.vault != wantVault {
+			t.Errorf("%q, node by node: taken %t in vault %s", names, taken, owner.vault)
 		}
 	}
 }

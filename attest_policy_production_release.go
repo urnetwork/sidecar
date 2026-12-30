@@ -19,9 +19,10 @@
 //   - each direct provider's inference disclosure says the same of the code that makes its calls
 //     (ComputePolicyDirectAuditLine), which that audit covers too, and each enclave disclosure of the code that sets an
 //     enclave up (ComputePolicyEnclaveAuditLine), whose audit is its own (§19.2; owner decision 1196);
-//   - a TEE provider whose word alone puts its GPUs into the machine checked says so in its disclosure, in the words
-//     that every app shows beside its models (attestGpuPlacementNote; owner decision 1684), and each machine it may
-//     serve from names its GPUs: for one that names none no GPU is checked and nothing says so.
+//   - a TEE provider's disclosure says what is true of its machines' GPUs, in the words that every app shows beside its
+//     models, and nothing of it that isn't: that their driver has a known hole (attestGpuDriverNote; owner decision
+//     1703), and that others may use other cards in the same machine (attestGpuSharedNote; 1705). Each machine that
+//     Chutes may serve from names its GPUs: for one that names none no GPU is checked and nothing says so.
 //
 // The builder (attest_policy_build.go) holds the audit's line and the labels to versions as §2.8 holds a fact: putting
 // the line in or taking it out is a new version, never a revision of words, and so is a TEE provider's label moving
@@ -45,9 +46,9 @@ var (
 	errComputePolicyProductionIdentity = errors.New("the production policy names a display identity not approved for production")
 	// A TEE provider's disclosure is missing, or does not state the external audit as it stands (K-111).
 	errComputePolicyProductionAudit = errors.New("the production policy's disclosures do not state the external audits as they stand")
-	// A TEE provider's disclosure leaves out what the check of its machines can't show of their GPUs, or one of its
+	// A TEE provider's disclosure leaves out what is true of its machines' GPUs or says what isn't, or one of Chutes'
 	// profiles names no GPU, so that neither a check nor a word would cover them.
-	errComputePolicyProductionGpu = errors.New("the production policy leaves a provider's GPUs unchecked or does not say what no check shows of them")
+	errComputePolicyProductionGpu = errors.New("the production policy leaves a provider's GPUs unchecked or does not say what is true of them")
 )
 
 // The line each TEE provider's inference disclosure carries among what could be exposed until the external audit of
@@ -284,28 +285,39 @@ func (self *computePolicyProductionCheck) checkAudit(policy *ComputePolicy) erro
 	return nil
 }
 
-// Refuses a TEE provider under whose scheme only its word puts a GPU into the machine checked where one of its profiles
-// names no GPU, since a machine that matched it would be taken with no GPU checked and nothing said, and one whose
-// disclosure leaves that word out.
+// Refuses a TEE provider of Chutes' machines where one of its profiles names no GPU, since a machine that matched it
+// would be taken with no GPU checked and nothing said; and a TEE provider whose disclosure leaves out what is true of its
+// machines (attest_gpu_notes.go), the driver's hole and that others have cards in the same machine, or still says it
+// when it isn't.
 func (self *computePolicyProductionCheck) checkGpus(policy *ComputePolicy) error {
 	for _, provider := range policy.Providers {
-		if !provider.gpuPlacementScheme() {
-			continue
-		}
+		unrepaired, shared := false, false
 		for _, profile := range provider.Profiles {
-			if profile.GpuCount == 0 {
+			if provider.chutes() && profile.GpuCount == 0 {
 				return computePolicyBuildError(errComputePolicyProductionGpu,
 					"the TEE provider %s's profile %s names no GPU, so no check and no word would cover the GPU a model runs on", provider.Id, profile.Id)
 			}
+			unrepaired = unrepaired || profile.takesUnrepairedDriver()
+			shared = shared || slices.ContainsFunc(provider.Models, func(model *ComputePolicyModel) bool { return model.sharesMachine(profile) })
 		}
 		id := string(ComputeDisclosureFamilyInference) + ":" + provider.Id
 		disclosure := policy.Disclosure(id)
-		if disclosure == nil || !provider.gpuPlacementByProvider() {
+		if disclosure == nil {
 			continue
 		}
-		if !computePolicyExposes(disclosure, attestGpuPlacementNote(provider.Id).Text) {
-			return computePolicyBuildError(errComputePolicyProductionGpu,
-				"%s's English text does not say that only the provider's word puts a GPU into the machine checked", id)
+		for _, said := range []struct {
+			note AttestGpuNote
+			true bool
+		}{
+			{note: attestGpuDriverNote(provider.Id), true: unrepaired},
+			{note: attestGpuSharedNote(), true: shared},
+		} {
+			switch says := computePolicyExposes(disclosure, said.note.Text); {
+			case said.true && !says:
+				return computePolicyBuildError(errComputePolicyProductionGpu, "%s's English text does not say what is true of its machines: %q", id, said.note.Text)
+			case !said.true && says:
+				return computePolicyBuildError(errComputePolicyProductionGpu, "%s's English text says what is not true of its machines: %q", id, said.note.Text)
+			}
 		}
 	}
 	return nil

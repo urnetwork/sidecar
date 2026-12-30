@@ -14,6 +14,8 @@
 //	         untrusted byte, an own device's untainted push being trusted as a fetch trusts it (GitFetchTrustOf). The
 //	         ancestors are read once, at the first judgement, and kept with their start times: a git session asks again
 //	         at its end, when its client has often ended and its context with it
+//	limited  a version that a run with the limited_use mark wrote gives the same runs that mark, and is refused to a
+//	         harness whose model calls aren't checked against it (AncestorRunsHeld's rule; DESIGN-COMPUTE §25.10)
 //	unknown  a caller whose process has ended (daemon_peer.go), or whose ancestry cannot be read up to its top, is judged
 //	         as a run, and what must taint it is refused, since no run is found to taint (toldProcessAncestors)
 //	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the harnesses' programs
@@ -73,6 +75,7 @@ type daemonContentGuard struct {
 	underHarness bool
 	private      bool
 	tainted      bool
+	limited      bool
 }
 
 // What the guard asks of one hosted network's runs: a *Sidecar's.
@@ -81,6 +84,7 @@ type daemonContentRuns interface {
 	taintProcessRuns(ctx context.Context, processes []runProcess) error
 	markProcessRuns(ctx context.Context, processes []runProcess, mark string) error
 	processRunsProvenance(ctx context.Context, processes []runProcess) (known bool, tainted bool, limitedUse bool)
+	processRunsHeld(ctx context.Context, processes []runProcess) (known bool, err error)
 }
 
 var _ daemonCallGuard = (*daemonContentGuard)(nil)
@@ -274,6 +278,44 @@ func (self *daemonContentGuard) taintContent(ctx context.Context) error {
 	}
 	self.tainted = true
 	return nil
+}
+
+// See evsContentGuard.
+func (self *daemonContentGuard) limitContent(ctx context.Context) error {
+	if !self.harness(ctx) {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.limited {
+		return nil
+	}
+	known := false
+	if err := self.eachAncestorRuns(ctx, func(ctx context.Context, runs daemonContentRuns) error {
+		runsKnown, err := runs.processRunsHeld(ctx, self.ancestors)
+		known = known || runsKnown
+		return err
+	}); err != nil {
+		return err
+	}
+	if !known {
+		// no run whose model calls the mark could hold
+		return ErrShellServiceModel
+	}
+	if err := self.eachAncestorRuns(ctx, func(ctx context.Context, runs daemonContentRuns) error {
+		return runs.markProcessRuns(ctx, self.ancestors, RunMarkLimitedUse)
+	}); err != nil {
+		return err
+	}
+	self.limited = true
+	return nil
+}
+
+// Whether nothing is left to mark: done, or a caller that is no run.
+func (self *daemonContentGuard) contentLimited() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.limited || (self.judged && !self.underHarness)
 }
 
 // See evsContentGuard. An agent no run is known of, by its harness's name alone or by programs that do not read, is

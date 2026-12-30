@@ -104,6 +104,8 @@ type SessionPage struct {
 	// Of TotalCount, the nodes whose writer's right this device could not judge (record_unchecked.go): shown, and named
 	// so once for the run.
 	UncheckedCount int `json:"unchecked,omitempty"`
+	// The device that wrote those, nil with none.
+	UncheckedFrom *Id `json:"unchecked_from,omitempty"`
 	// The device whose merge brought the run in and vouches for its writer, nil for any other run
 	// (record_merge_vouched.go).
 	VouchedBy *Id `json:"vouched_by,omitempty"`
@@ -124,6 +126,10 @@ type SessionPageNode struct {
 	// that text from outside the member's hands is in it (SessionHarnessEntryWithTrust).
 	Flagged   bool `json:"flagged,omitempty"`
 	Untrusted bool `json:"untrusted,omitempty"`
+	// One of the page's UncheckedCount, or its item is another node's that is.
+	Unchecked bool `json:"unchecked,omitempty"`
+	// The device whose ERASE, which nobody here can vouch for, hides the text (record_hidden.go), nil for any other node.
+	HiddenBy *Id `json:"hidden_by,omitempty"`
 	// What the checks found against it, its text then left out.
 	Invalid string `json:"invalid,omitempty"`
 	// The checks that wanted a node this read did not take in (the file header's checks row).
@@ -1193,7 +1199,7 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		defer reader.stateLock.Unlock()
 		for _, ref := range checks {
 			if ref.held != nil && ref.held.State.TextGone() {
-				ref.entry.State = ref.held.State
+				ref.entry.State, ref.entry.HiddenBy = ref.held.State, ref.held.HiddenBy
 				clear(ref.entry.Body)
 				ref.entry.Body = nil
 			}
@@ -1205,6 +1211,7 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 					for _, entry := range nodes {
 						if entry.Right == RecordEntryRightUnchecked {
 							page.UncheckedCount += 1
+							page.UncheckedFrom = &self.writerId
 						}
 						if vouchedBy := entry.VouchedBy; vouchedBy != (Id{}) {
 							page.VouchedBy = &vouchedBy
@@ -1241,7 +1248,11 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 		if ref.away {
 			page.AwayCount += 1
 		}
-		page.Nodes = append(page.Nodes, sessionPageNodeOf(view, nodes[ref.EntryId]))
+		node := sessionPageNodeOf(view, nodes[ref.EntryId])
+		if ref.entry.State == RecordEntryHidden {
+			node.HiddenBy = &ref.entry.HiddenBy
+		}
+		page.Nodes = append(page.Nodes, node)
 	}
 	if !page.HasOlder && 0 < len(page.Nodes) {
 		if first := page.Nodes[0]; first.ParentRunId != nil && first.ParentNodeId != nil {
@@ -1296,7 +1307,7 @@ func (self *sessionPageRead) withSameAs(ctx context.Context, refs []*sessionPage
 // A checked node as a page carries it.
 func sessionPageNodeOf(view *SessionRunView, node *SessionReadNode) *SessionPageNode {
 	pageNode := &SessionPageNode{SessionPagePosition: SessionPagePosition{Seq: node.Seq, EntryId: node.EntryId}, TimeMillis: node.TimeMillis,
-		State: node.State, Flagged: node.Flagged, Untrusted: node.Untrusted}
+		State: node.State, Flagged: node.Flagged, Untrusted: node.Untrusted, Unchecked: node.Right == RecordEntryRightUnchecked}
 	body := node.Body
 	if body != nil {
 		pageNode.NodeId, pageNode.Type = recordIdOf(body.GetNodeId()), body.GetType()
@@ -1327,6 +1338,7 @@ func sessionPageNodeOf(view *SessionRunView, node *SessionReadNode) *SessionPage
 		return pageNode
 	}
 	pageNode.Item = named.Body.GetItem()
+	pageNode.Unchecked = pageNode.Unchecked || named.Right == RecordEntryRightUnchecked
 	if untrusted, _ := sessionHarnessItemTrust(pageNode.Item); untrusted {
 		pageNode.Untrusted = true
 	}

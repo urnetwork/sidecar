@@ -22,11 +22,11 @@
 // §41, folded in from its entry 13), IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
 // from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
 // entry 15), IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), IC-41 with Linux
-// updates (CO-105; §45, folded in from its entry 17), IC-42 with Google AI plans (CO-108, CO-109; §46, folded in from
-// its entry 18), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in from its entry 20), and IC-44 with
-// improvement loops (CO-114, CO-117; §31.14.1, folded in from entry 22), while D-CTRUST-1 and
-// the plan still say IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's rows name
-// tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12, SKILL-M11-09 and CACL-M11-06), its tests to come with
+// updates (CO-105; §45, folded in from its entry 17), IC-42 with no Google login and no Google AI plan (§46, folded in
+// from its entry 18 and taken out by owner decision 1599), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in
+// from its entry 20), and IC-44 with improvement loops (CO-114, CO-117; §31.14.1, folded in from entry 22), while
+// D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's
+// rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12, SKILL-M11-09 and CACL-M11-06), its tests to come with
 // them. Where §2.4's text names support (IC-2, IC-12, IC-24), SUP is among the areas, its rows owned by the
 // support-skill track, since §28 has no plan tasks.
 // IC-26's and IC-27's rows are §37's, built in the second pass after M16 (§19.1, §37.28) by §19.4's track H, the
@@ -64,10 +64,9 @@
 // switch and package managers in the cli. So their milestone is M6's part for §45, which no compute milestone orders and
 // which the mark's floor predates (computeMilestoneM6Updates); the plan has no tasks for §45, and their tests come with
 // them (INTEGRATION.md's UPD).
-// IC-42's rows are §46's, built in the second pass after entry 17's (§46.20) by track H's and the apps' engineers
-// (§19.4's effort), so H owns them, in the root package beside the Harness and attached sessions: the managed
-// Antigravity's sign-in and the sign-in relay, its plan's container in the enclave, and the whole tasks it is given with
-// the gateway's refusal; the plan has no tasks for §46, and their tests come with them (INTEGRATION.md's GPLAN).
+// IC-42's rows are §46's, whose Google AI plans owner decision 1599 took out: that none can be defined, disclosed or
+// connected is held by the plans' own tests, M12a's, in the root package and the cli, and track H, which owns the
+// Harness and attached sessions, owns what stays, that sidecar never opens the login of a person's own Antigravity.
 // IC-43 names §6.4's model calls, whose floor INFER-M11-03's router checks already hold, and §47.6's three other ways
 // sidecar hands a model the person's work. Those are §47's, built in the second pass after entry 19's (§47.16) by
 // track H's and the apps' engineers (§19.4's effort), so H owns them, in the root package beside attached sessions,
@@ -177,7 +176,7 @@ var computeInvariantAreaCodes = []string{
 // §42's strong and weak harnesses, track H's; §43's import and Featured skills are track E's, track H's and the apps'
 // engineers'; §44's direct-call overruns are track C's, the compute service's, and the apps' engineers'; §45's Linux
 // updates are the updates track's, UPDATES-HANDOFF.md's build of the CLI, its daemon and the release tooling, with
-// DESIGN's M6; and §46's Google AI plans and §47's frontier labs are track H's and the apps' engineers'.
+// DESIGN's M6; and §46's refusal of Google AI plans and §47's frontier labs are track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
 	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "GPLAN", "FL", "HIMP"},
@@ -981,7 +980,7 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area: "PLAN", point: "a marked run cannot send its service content to a plan", pkg: ".",
-				tests: []string{"TestPlanLimitedUseRefused", "TestPlanCallChecksInOrder"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
+				tests: []string{"TestPlanLimitedUseRefused", "TestPlanLimitedUseRefusedAfterTheKeysYes", "TestPlanCallChecksInOrder"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
 			},
 			{
 				area:      "MAILCAL",
@@ -1806,26 +1805,28 @@ var computeInvariantMatrix = []*computeInvariant{
 	},
 	{
 		id:      "IC-42",
-		summary: "sidecar never reads, holds, copies or moves a Google login: a managed Antigravity signs in through Google's own page where it runs and keeps its login there, in the enclave in a container no agent reaches; Google's sign-in code crosses only the person's own devices and is kept nowhere; and a managed Antigravity is given only whole tasks and never offered through the gateway",
+		summary: "sidecar never reads, holds, copies or moves a Google login, and starts no Antigravity for a Google AI plan",
 		areas:   []string{"GPLAN"},
 		rows: []*computeInvariantRow{
 			{
 				area:      "GPLAN",
-				point:     "a managed Antigravity signs in only by its own sign-in, through Google's page on that machine, and sidecar opens no file of its login and carries none across machines or incarnations; the sign-in relay carries over the person's own attach link only the address Antigravity prints and the code the person pastes back, and keeps neither",
+				point:     "no Google AI plan is offered: a policy whose plans line defines one is refused whole, with a login's fields or as whole tasks, and so is its disclosure's id",
 				pkg:       ".",
-				milestone: computeMilestoneSecondPass,
+				tests:     []string{"TestPlanDefinitionRefusesInvalidLine", "TestPlanModelStrengthDefinition", "TestComputeDisclosureIdParse"},
+				milestone: computeMilestoneM12a,
 				task:      "H",
 			},
 			{
 				area:      "GPLAN",
-				point:     "in the enclave the managed Antigravity runs in the plan's container, which holds its home and shares only the run's folder with the agents' container; a new incarnation signs in again",
-				pkg:       ".",
-				milestone: computeMilestoneSecondPass,
+				point:     "ur plan takes ChatGPT and Grok alone: with google it asks nothing, shows no notice and calls nothing",
+				pkg:       "cli",
+				tests:     []string{"TestPlanConnectTakesItsTwoPlansAlone"},
+				milestone: computeMilestoneM12a,
 				task:      "H",
 			},
 			{
 				area:      "GPLAN",
-				point:     "a managed Antigravity gets only whole tasks, each an ACP prompt in a session of its own loop, never another loop's context, system prompt or tool definitions; the gateway never lists the plan's models, and ur plan gateway google is refused",
+				point:     "sidecar opens no file of the login of a person's own Antigravity and carries none across machines, also when a run is sent to its open session",
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",

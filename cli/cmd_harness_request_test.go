@@ -86,6 +86,8 @@ func TestUrHarnessRequestStates(t *testing.T) {
 		{replies: []*sidecar.HarnessManagementRequest{state("approved")}, asks: 1, says: "taking it in"},
 		{replies: []*sidecar.HarnessManagementRequest{state("refused")}, asks: 1, says: "said no"},
 		{replies: []*sidecar.HarnessManagementRequest{state("granted")}, asks: 1},
+		{replies: []*sidecar.HarnessManagementRequest{state("by_session")}, asks: 1, says: "one session at a time"},
+		{replies: []*sidecar.HarnessManagementRequest{state("by_session")}, status: true, asks: 1, says: "`ur agents ask`"},
 		{replies: []*sidecar.HarnessManagementRequest{state("other")}, asks: 1, says: "refused"},
 	} {
 		cli, out, _ := newTestUrCli("unreachable")

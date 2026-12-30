@@ -29,6 +29,7 @@
 //	         gives (ur approve --uses) narrows a template's to 2 or more, and one above the request's, above 1 for an
 //	         action that is no template, or below 2 for a template is refused (ErrApprovalUses). A version-1 template
 //	         names no count, so its approval takes the person's, 2 or more, as before the field, and none is refused
+//	away     while the store gives no answer this device's own requests alone are listed and decided (record_approval_away.go)
 //	cancel   ApprovalCancel{approval_id} by the identity key, after the same confirmation, filed in the request's log
 //	host     the row of §16.6's host table the approver side decides as (ApprovalApprover.ForHost,
 //	         record_approval_app.go): the daemon's by default, as above; an app in local mode's alike; a remote-mode
@@ -722,8 +723,13 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	if decision.OwnRequest && recordIdOf(request.Request.GetRequesterSidecarId()) != identity.SidecarId {
 		return fmt.Errorf("%w: another device filed the request", ErrSidecarApprovalNotEligible)
 	}
-	if waiting.Retired && decision.Decision == SidecarDecisionApprove {
-		return ErrApprovalRetired
+	if decision.Decision == SidecarDecisionApprove {
+		if waiting.Retired {
+			return ErrApprovalRetired
+		}
+		if err := approvalAwayRefusal(waiting); err != nil {
+			return err
+		}
 	}
 	channel, decisions := self.channel(waiting, identity, own)
 	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && len(decision.FilesShown) == 0 && slices.Contains(decisions, SidecarDecisionDeny) &&
@@ -829,6 +835,9 @@ func (self *ApprovalApprover) fileDecision(ctx context.Context, waiting *RecordP
 	decision, err := ParseStoredApprovalDecision(storedSigned)
 	if err != nil {
 		return err
+	}
+	if waiting.isAway {
+		return self.fileAway(ctx, waiting, storedSigned)
 	}
 	ref, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
 	if err != nil {

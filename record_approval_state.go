@@ -508,6 +508,8 @@ type ApprovalInbox struct {
 	// the requests this device's own approver decided since Run last looked, and that there are any
 	decidedHere  map[Id]bool
 	decisionHere chan struct{}
+	// when the person decided a request on this device while the store was silent, since this inbox opened
+	decidedAway map[Id]time.Time
 	// the requests whose no a person's press was answered with, since this inbox opened
 	pressesAnswered map[Id]bool
 	// counts what Run asks again for before its next poll: a request the log took, and each hint of a followed log
@@ -529,6 +531,7 @@ func NewApprovalInbox(args *ApprovalArgs) (*ApprovalInbox, error) {
 		withdrawals:             make(chan struct{}, 1),
 		decidedHere:             map[Id]bool{},
 		decisionHere:            make(chan struct{}, 1),
+		decidedAway:             map[Id]time.Time{},
 		pressesAnswered:         map[Id]bool{},
 		answerWake:              NewMonitorValue[uint64](0),
 		answers:                 approvalAnswerFollow{logIdUnsubscribes: map[Id]func(){}},
@@ -842,7 +845,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 				return false, fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 			}
 		}
-		if approvalPersonAlone(SidecarActionKind(request.Action.Action.GetKind())) && !approvalPersonDecision(decision) {
+		if approvalPersonAloneOn(request.Action.Action) && !approvalPersonDecision(decision) {
 			return false, fmt.Errorf("%w: this action needs the person's own decision", ErrApprovalRefused)
 		}
 		if !decision.Binds(request) {

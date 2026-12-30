@@ -211,6 +211,46 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "storage_upgrade_without.go",
 		reason: "init sets identity_revoke_device.go's endRemovedStorageTurn: the legs remove no device and move no storage, so there no removed device's turn in a move is ended",
 	},
+	{
+		name:   "config_rules_taken.go",
+		reason: "init sets config_client.go's newConfigRulesNotes (DESIGN-UI D-UI-101): the legs make no config client, so there no start's access rules are noted for a person",
+	},
+	{
+		name:   "record_hidden_answer.go",
+		reason: "init sets record_hidden.go's recordApplyShownAgain and recordReadShownAgain (DESIGN-UI D-UI-102): on the legs no view of the log says whose word is a person's, so no answer counts there and a hidden text stays hidden",
+	},
+	{
+		name:   "evs_verify_format2.go",
+		reason: "init sets evs_verify.go's evsNewFormat2Reader (D-EVS-39): the legs read the config repo alone, which holds no versionless version, so there a client reads format 1 and answers a format-2 construct unsupported, never tampered",
+	},
+	{
+		name:   "daemon_idle.go",
+		reason: "init sets sidecar_core.go's sidecarIndexerBusy (§5.8): no network has an extension as its indexer, so there none counts as work that keeps a program up",
+	},
+	{
+		name:   "evs_local_imported.go",
+		reason: "init sets evs_imported.go's evsImportedApplied (DESIGN 11.13.1): the legs have no folder of a repo, so there an import asks for none's versions",
+	},
+	{
+		name:   "identity_network_start.go",
+		reason: "init sets identity_revoke_self.go's sidecarNetworkAbsent (START-1, DESIGN 7.9): the legs start no network and sign no device out, so there a sign-out asks for none that nobody started",
+	},
+	{
+		name:   "identity_waiting.go",
+		reason: "init sets identity_revoke_self.go's sidecarWaitsToBeLetIn (DESIGN 5.6): the extension forwards for a device that is in its network and signs none out, so there no sign-out asks whether the device still waits",
+	},
+	{
+		name:   "storage_holder_tell.go",
+		reason: "init sets config_indexer.go's storeHolderBefore (owner decision 1661): the legs name no store's holder, so there our servers hear of none before the log",
+	},
+	{
+		name:   "storage_holder_other.go",
+		reason: "init sets config_indexer.go's storeHolderAfterRemoval (owner decision 1661): the legs remove no device, so nothing follows a removal there",
+	},
+	{
+		name:   "enclave_store_leave.go",
+		reason: "init sets config_indexer_enclave.go's enclaveStoreMoves (owner decision 1620): the legs move no storage, so there no store is named in an enclave",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.

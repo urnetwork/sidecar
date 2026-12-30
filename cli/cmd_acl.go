@@ -99,7 +99,7 @@ type urAclTarget interface {
 	// Answers the saved base's pin and the records the save left out of the head.
 	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error)
 	aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error)
-	aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error)
+	aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error)
 }
 
 func (self *urDaemonNetwork) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
@@ -253,11 +253,11 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				source, err := acl.aclSource(ctx, call.Hello, params.Network)
+				document, err := acl.aclSource(ctx, call.Hello, params.Network)
 				if err != nil {
 					return nil, err
 				}
-				return &urAclSourceReply{Source: string(source)}, nil
+				return document, nil
 			},
 		},
 		{
@@ -624,7 +624,7 @@ func runUrAclShowDocument(ctx context.Context, cli *urCli, network string) error
 	switch {
 	case document.Saved:
 		// saved since the caller asked for it
-		fmt.Fprintf(cli.stderr, "ur acl show: the network's policy, config version %d; edit it and save it with ur acl push <file>\n", document.ConfigVersion)
+		cli.sayAclPolicySaved(document)
 	case document.PlanUnknown:
 		fmt.Fprintf(cli.stderr, "ur acl show: the network has no policy of its own yet; this says what holds without one, in the words every plan takes, as your plan could not be read\n")
 	default:
@@ -632,6 +632,11 @@ func runUrAclShowDocument(ctx context.Context, cli *urCli, network string) error
 	}
 	cli.printAclSource(document.Source)
 	return nil
+}
+
+// Says on stderr which policy ur acl show --file prints.
+func (self *urCli) sayAclPolicySaved(document *sidecar.AclPolicyDocument) {
+	fmt.Fprintf(self.stderr, "ur acl show: the network's policy, config version %d; edit it and save it with ur acl push <file>\n", document.ConfigVersion)
 }
 
 // Prints a policy document: exact to a file or a pipe, and cleaned of what a terminal would act on where it goes to one,

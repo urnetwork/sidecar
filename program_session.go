@@ -887,6 +887,11 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 // Clears the in-memory and sealed marks after the first version lands or a terminal refusal.
 func (self *harnessAgent) finishPromptProgram(verified *ProgramPromptStart) {
 	self.stateLock.Lock()
+	if self.promptProgram == nil {
+		// another try has ended it
+		self.stateLock.Unlock()
+		return
+	}
 	// Clearing pending state also happens on terminal refusal. A QD-2074
 	// group is eligible only after this exact trusted first version lands.
 	self.ordinaryPrompt = self.ordinaryPrompt && verified != nil && verified.Trusted &&
@@ -903,6 +908,24 @@ func (self *harnessAgent) recordPromptProgram(ctx context.Context, start *Progra
 		return
 	}
 	self.harness.openRunPromptUpdate(self, start)
+	if self.run.awaitsCard() {
+		// the program names the agent as it is registered, which records it then
+		return
+	}
+	if self.lease.lateCard() != nil {
+		start = func() *ProgramPromptStart {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.promptProgram == nil {
+				return nil
+			}
+			return self.promptProgram.start
+		}()
+		if start == nil {
+			// it was recorded as the agent got its card
+			return
+		}
+	}
 	err := self.harness.programs.RecordPromptProgram(ctx, start)
 	if err != nil && !errors.Is(err, ErrProgramInvalid) {
 		self.harness.log.Warningf("[harness]a session's program was not recorded, its next prompt tries again")

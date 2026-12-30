@@ -44,7 +44,10 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 
 // Who reaches what in a Team is the person's alone, by whichever method it's told: an agent's shell reads none of them.
 func TestWhoReachesWhatIsThePersonsAlone(t *testing.T) {
-	for _, method := range []string{"acl.push.plan", "acl.source", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.roles.plan"} {
+	for _, method := range []string{
+		"acl.push.plan", "acl.source", "listeners.ask_access", "listeners.cancel_access", "listeners.plan_access", "team.access", "team.access.check",
+		"team.access.edit.plan", "team.access.sessions.plan", "team.access.taken.see", "team.roles.plan",
+	} {
 		if !sidecar.DaemonMethodRefusesAgents(method) {
 			t.Errorf("%s answers an agent's shell", method)
 		}

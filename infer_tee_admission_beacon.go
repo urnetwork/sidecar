@@ -245,7 +245,7 @@ func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, 
 		return nil, AttestCheckInput
 	}
 	relayed := document.Instance(id)
-	if relayed == nil || sha256.Sum256(relayed.Certificates[0].RawSubjectPublicKeyInfo) != vmKey {
+	if relayed == nil || sha256.Sum256(relayed.Certificate.RawSubjectPublicKeyInfo) != vmKey {
 		return nil, AttestCheckInstance
 	}
 	return &inferTeeBeaconCandidateEvidence{

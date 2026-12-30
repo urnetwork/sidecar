@@ -8,7 +8,8 @@
 //	stands for   the run is another device's, and that path needs a run here that asks: an agent of this Harness stands
 //	             for the subagent (harnessAgent.carries). It is tainted from its start, holds the task and the link to the
 //	             child in its record, says "working" while the child does, makes no model call, takes no text, and is over
-//	             with the child. A person's stop of it, or of the run that asked, ends the child
+//	             with the child. A person's stop of it, or of the run that asked, ends the child. Both devices go by the
+//	             status under its label, so no two that are open share one
 //	rights       the network's rules must let this device start agents on that one (AclState.AllowsDeviceHarnessAttach),
 //	             asked here before anything else and there again, on every message
 //	approval     one kind 24 for the start and one for each steer, bound to the run and agent of the session that asks,
@@ -30,6 +31,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +63,13 @@ const (
 	HarnessStopOutOfTime = "out_of_time"
 )
 
+// The label of the agent that stands for a subagent elsewhere, and of the next ones while others are open. The number is
+// no suffix: a registration adds one where another device has the label, and would then give two of them one name.
+const (
+	harnessCarriedLabel     AgentName = "remote-agent"
+	harnessCarriedLabelNext           = "remote-%d-agent"
+)
+
 // The tool a steer's approval names, and record.proto's mode of one.
 const (
 	harnessRemoteSteerTool        = "harness_run_steer"
@@ -84,6 +93,8 @@ type HarnessRemoteSubagent struct {
 	watch *harnessRemoteWatch
 	// closed once the run is over and its budget settled
 	finished chan struct{}
+	// gives back the label of the agent that stands for it here
+	freeLabel func()
 
 	stateLock sync.Mutex
 	agent     *harnessAgent
@@ -92,7 +103,7 @@ type HarnessRemoteSubagent struct {
 	waiting   []*harnessRemoteSay
 	sending   []*harnessRemoteSay
 	over      bool
-	// what the other device said last, and the most a call may have cost since
+	// what the other device said last, with what the calls open then held, and the most a call may have cost since
 	spentNanoUsd uint64
 	callNanoUsd  uint64
 	stop         string
@@ -421,9 +432,12 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	if err != nil {
 		return err
 	}
+	label, freeLabel := h.holdCarriedLabel()
+	self.freeLabel = freeLabel
 	began := false
 	defer func() {
 		if !began {
+			freeLabel()
 			self.budget.release()
 		}
 	}()
@@ -432,7 +446,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 		return err
 	}
 	self.watch.heard(nil, nil, marks)
-	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
+	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Name: string(label), Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
 		Budget: &HarnessBudget{RunNanoUsd: limit}}, &harnessAgentStart{carries: self, marks: marks})
 	if err != nil {
 		h.logRemoteSubagent("its record here", err)
@@ -458,7 +472,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	}
 	var child *HarnessRemoteChild
 	if err == nil {
-		name := strings.TrimRight(agent.name[:min(len(agent.name), 40)], "-") + "-remote"
+		name := strings.TrimRight(agent.cardName()[:min(len(agent.cardName()), 40)], "-") + "-remote"
 		child, err = h.launchRemote(ctx, agent, self.target, &HarnessLaunchSpec{Where: self.target.Name, Name: name,
 			Model: model, Instructions: task, Deadline: deadline})
 	}
@@ -477,6 +491,26 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	}
 	child.onDone(self.finish)
 	return nil
+}
+
+// Holds a label that no other open agent of this kind has, until free. A label is an agent's card and its status, by which
+// both devices know the run that a child belongs to: under one label, the start of the next would end the one before.
+func (self *Harness) holdCarriedLabel() (label AgentName, free func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	label = harnessCarriedLabel
+	for number := 2; self.carriedLabels[label]; number += 1 {
+		label = AgentName(fmt.Sprintf(harnessCarriedLabelNext, number))
+	}
+	if self.carriedLabels == nil {
+		self.carriedLabels = map[AgentName]bool{}
+	}
+	self.carriedLabels[label] = true
+	return label, func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.carriedLabels, label)
+	}
 }
 
 // Opens the one run of an agent that stands for work elsewhere: at work and dated as any run is, the task its first
@@ -519,30 +553,40 @@ func (self *harnessAgent) endCarried(message *HarnessPiMessage, end *harnessRunE
 	self.Close()
 }
 
-// Waits until the agent's status names its run: both devices read it from the person's agents before a child starts,
-// and the write follows the note.
+// Waits until the agent's status names its run: both devices read it from the person's agents before a child starts. A
+// status that could not be written is the error, and the start ends with it.
 func (self *harnessAgent) awaitCarriedStatus(ctx context.Context) error {
 	skill, ok := self.harness.skill.(*AgentsHarnessSkill)
 	if !ok || skill == nil || skill.client == nil {
 		return ErrHarnessSkillUnavailable
 	}
-	for {
-		client, err := skill.client()
-		if err == nil && client != nil {
-			status, statusErr := client.Status(ctx, AgentName(self.name))
-			if statusErr == nil && status != nil && status.Status != nil && status.Status.RunId == self.run.Id() {
-				return nil
-			}
-			err = statusErr
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), err)
-		case <-self.lifeCtx.Done():
-			return ErrHarnessAgentClosed
-		case <-self.harness.clock.After(self.harness.settings.WorkEventInterval):
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.lifeCtx, cancel)
+	defer stop()
+	err := self.awaitRunStatus(ctx)
+	if self.lifeCtx.Err() != nil {
+		return ErrHarnessAgentClosed
 	}
+	if err != nil {
+		return err
+	}
+	client, err := skill.client()
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		return ErrHarnessSkillUnavailable
+	}
+	status, err := client.Status(ctx, AgentName(self.cardName()))
+	if err != nil {
+		return err
+	}
+	if status == nil || status.Status == nil || status.Status.RunId != self.run.Id() {
+		// this device writes none, or another run's stands under the label
+		return errHarnessNoCarriedStatus
+	}
+	return nil
 }
 
 // The child's run is over, or its link: the session reads the answer or why there is none, the budget keeps what was
@@ -585,6 +629,7 @@ func (self *HarnessRemoteSubagent) finish() {
 	}
 	self.budget.settle(spent)
 	self.agent.endCarried(self.message, end)
+	self.freeLabel()
 	self.watch.end(text, stop, end.errorMessage)
 	close(self.finished)
 }
@@ -635,7 +680,8 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 	}
 	self.stateLock.Lock()
 	self.stop = asked.Stop
-	self.spentNanoUsd = max(self.spentNanoUsd, min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd))
+	// its last word stands: what an open call held is given back once the call's charge is known
+	self.spentNanoUsd = min(asked.SpentNanoUsd, offer.Budget.RunNanoUsd)
 	self.callNanoUsd = min(asked.CallNanoUsd, offer.Budget.RunNanoUsd)
 	sent := self.sending
 	self.sending = nil
@@ -666,6 +712,9 @@ func (self *HarnessRemoteSubagent) RunId() Id {
 func (self *HarnessRemoteSubagent) Wait(ctx context.Context, timeout time.Duration) (*HarnessSubagentProgress, error) {
 	return self.watch.Wait(ctx, timeout)
 }
+
+// The status that a child's device would read doesn't name the run that asks for the child.
+var errHarnessNoCarriedStatus = errors.New("the run's status is not written")
 
 // A steer or follow-up for a run that is over.
 var errHarnessRemoteSubagentOver = errors.Join(ErrHarnessSubagentInvalid, errors.New("the run is over"))

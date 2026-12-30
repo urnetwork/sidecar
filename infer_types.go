@@ -179,6 +179,8 @@ type InferRequest struct {
 	// The signed Harness registration for accounting. AgentId is the live
 	// session handle for local conversations and disclosure events.
 	billingAgentId *Id
+	// The run's agent has no card yet (harness_late_card.go), so only a model on this device takes the call.
+	awaitsCard bool
 	// The rendered Harness skill sections' byte counts, excluding the cache salt and instructions.
 	harnessSkillSectionByteCounts []int
 	// Where the call's prefix is warm (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8): nil for a call that shares no
@@ -204,6 +206,9 @@ type InferRequest struct {
 	harnessProbe bool
 	// A person's single call through the daemon, which belongs to no run of the Harness.
 	outsideHarness bool
+
+	// What it reads is private, whatever its run is marked: it takes a sealed machine as a private run does.
+	private bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge

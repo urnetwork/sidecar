@@ -499,6 +499,8 @@ type recordPush struct {
 	sealParts   []*sidecar.EvsSealPart
 	partChanges map[int][]*EvsCommittedChange
 	sealed      bool
+	// one part of a sealed push, as the cache keeps it beside the part's record: changes are that part's
+	part *sidecar.EvsCheckedPart
 	// a sealed push's every change, checked whole as its seal, once a fold read them all (fold.go)
 	allChanges []*EvsCommittedChange
 	// a DROP's body as checked (format 2): a one-part push's from its record, a sealed push's with allChanges; nil
@@ -506,13 +508,18 @@ type recordPush struct {
 	drop *sidecar.EvsCheckedDrop
 }
 
-// About the bytes a checked one-part push takes beside its record's, which its entry versions and source paths point into.
+// About the bytes a checked one-part push or part takes beside its record's, which its entry versions and source paths
+// point into.
 func (self *recordPush) byteCount() int64 {
 	// a change's two structs and its message, their pointers, its digests and the headers of its slices
 	const changeByteCount = 512
 	byteCount := int64(len(self.changes)) * changeByteCount
 	if self.payload != nil {
 		byteCount += int64(len(self.payload.NewObjects)+len(self.payload.ReuseList)+len(self.payload.SlotBodies)+len(self.payload.Erased)) * changeByteCount / 2
+	}
+	if self.part != nil {
+		// what each change brings of the part's sections: a file's segments and its keys
+		byteCount += int64(len(self.changes)) * changeByteCount / 2
 	}
 	for _, change := range self.changes {
 		byteCount += int64(len(change.TokenPath)) * sidecar.EvsTokenByteCount
@@ -588,6 +595,9 @@ func (self *RecordPushSource) ChangesAt(ctx context.Context, version uint64, ent
 	}
 	changes := []*EvsCommittedChange{}
 	for _, index := range partIndexes {
+		if self.cache.partRulesOut(self.cluster.ClusterId(), push, push.sealParts[index].Place, tokenPath) {
+			continue
+		}
 		partChanges, err := self.readPart(ctx, push, index)
 		if err != nil {
 			return nil, err
@@ -673,7 +683,9 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 		if err != nil {
 			return nil, err
 		}
-		return &recordPush{statement: statement, sealParts: parts, partChanges: map[int][]*EvsCommittedChange{}, sealed: true}, nil
+		return &recordPush{
+			statement: statement, repoId: self.repoId, refId: self.refId, sealParts: parts, partChanges: map[int][]*EvsCommittedChange{}, sealed: true,
+		}, nil
 	}
 	return nil, fmt.Errorf("%w: a record of type %d at a version's place", ErrEvsStatementMismatch, record.Type)
 }
@@ -697,6 +709,12 @@ func (self *RecordPushSource) readPart(ctx context.Context, push *recordPush, in
 		return changes, nil
 	}
 	sealPart := push.sealParts[index]
+	clusterId := self.cluster.ClusterId()
+	if kept := self.cache.checkedPart(clusterId, sealPart, push.statement); kept != nil {
+		self.cache.keepChangedPaths(clusterId, sealPart.Place, kept)
+		push.partChanges[index] = kept.changes
+		return kept.changes, nil
+	}
 	record, err := self.readRecord(ctx, sealPart.Place)
 	if err != nil {
 		return nil, err
@@ -719,9 +737,11 @@ func (self *RecordPushSource) readPart(ctx context.Context, push *recordPush, in
 	if checked.Root != sealPart.ChangesRoot {
 		return nil, fmt.Errorf("%w: a part whose changes_root the seal does not name", ErrEvsStatementMismatch)
 	}
-	changes := committedChanges(checked.Changes)
-	push.partChanges[index] = changes
-	return changes, nil
+	part := &recordPush{statement: push.statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), part: checked}
+	self.cache.keepCheckedPush(clusterId, sealPart.Place, part)
+	self.cache.keepChangedPaths(clusterId, sealPart.Place, part)
+	push.partChanges[index] = part.changes
+	return part.changes, nil
 }
 
 // Checked changes as the newest rule reads them.

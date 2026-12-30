@@ -677,8 +677,12 @@ type gkmGroupManager struct {
 	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
 	// where the last look found one (vaultKeyWaiting)
 	noKeyHolderSince time.Time
-	// under flowLock: this process raised the alarm for records of another log than its state's (alarmOtherLog)
-	otherLogAlarmed bool
+	// guards the two below; held for the wait's keychain record, and no lock but that record's is taken under it
+	otherLogLock sync.Mutex
+	// how long the records' refusal under the state's log goes without an alarm, nil for none noted (gkm_log.go)
+	otherLogWait *gkmOtherLogWait
+	// the logs, by A_0, under which this process raised the alarm for records of another (alarmOtherLog)
+	otherLogAlarmed map[string]bool
 	// guards writableTurn; held for no I/O, and no other lock is taken under it
 	turnLock sync.Mutex
 	// the writers that wait for flowLock, nil while none waits (gkm_access.go)

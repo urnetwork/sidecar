@@ -41,9 +41,9 @@
 // What the core can't know is what the other side did. An act may have been done though its answer was an error or never came, so an open
 // act is one that may have happened, never one that did.
 //
-// A mark holds the act's identity alone, never its text. Not covered: an act that needs no approval doesn't pass the gate and has no mark,
-// and neither has one of a run that an earlier version recorded. A child in an enclave writes a record of its own there, which its root run
-// here doesn't name.
+// A mark holds the act's identity alone, never its text. Not covered: an act that needs no approval doesn't pass the gate and has no mark
+// here (a paid web search has its own, harness_paid_search.go), and neither has one of a run that an earlier version recorded. A child in an
+// enclave writes a record of its own there, which its root run here doesn't name.
 
 package sidecar
 
@@ -1369,8 +1369,21 @@ func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct)
 // the record is here.
 func sessionOpenActs(view *SessionRunView, child *harnessOpenAct) (openActs *harnessOpenActs, left []*harnessOpenAct, isHeld bool) {
 	writerId := sessionRunWriter(view)
+	nodes, isHeld := sessionEntryNodes(view)
+	openActs = &harnessOpenActs{isMarked: slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool { return harnessIsActEntry(node.Entry) })}
+	left = child.leftBy(openActs, nodes)
+	openActs.setOrigin(view.RunId, writerId)
+	for _, act := range left {
+		// one that it had taken over itself keeps its own run and device
+		act.runId, act.deviceId = cmp.Or(act.runId, view.RunId), cmp.Or(act.deviceId, writerId)
+	}
+	return openActs, left, isHeld
+}
+
+// The Harness's entries in the record of a run, in the order they were written, and whether all of the record is here.
+func sessionEntryNodes(view *SessionRunView) (nodes []*HarnessJournalNode, isHeld bool) {
 	reads := slices.SortedStableFunc(slices.Values(view.Nodes), func(a *SessionReadNode, b *SessionReadNode) int { return cmp.Compare(a.Seq, b.Seq) })
-	nodes := make([]*HarnessJournalNode, 0, len(reads))
+	nodes = make([]*HarnessJournalNode, 0, len(reads))
 	isHeld = true
 	for _, read := range reads {
 		held, ok := view.itemOf(read)
@@ -1383,14 +1396,7 @@ func sessionOpenActs(view *SessionRunView, child *harnessOpenAct) (openActs *har
 				untrustedAccounting: read.Invalid != nil || read.untrustedAccounting || held.untrustedAccounting})
 		}
 	}
-	openActs = &harnessOpenActs{isMarked: slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool { return harnessIsActEntry(node.Entry) })}
-	left = child.leftBy(openActs, nodes)
-	openActs.setOrigin(view.RunId, writerId)
-	for _, act := range left {
-		// one that it had taken over itself keeps its own run and device
-		act.runId, act.deviceId = cmp.Or(act.runId, view.RunId), cmp.Or(act.deviceId, writerId)
-	}
-	return openActs, left, isHeld
+	return nodes, isHeld
 }
 
 // The open acts of a session whose last run is view, each child's by what childOf knows of it, nil for nothing.

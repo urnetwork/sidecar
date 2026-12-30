@@ -138,12 +138,27 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 
 // Keep a projected multiple together with its qualifier when the price or
 // the two model names would push it off the edge. At very small widths show
-// the qualifier alone. An unavailable row never advertises a multiple.
+// the qualifier alone. An unavailable row never advertises a multiple: past the
+// edge its reason comes right after its name, ahead of what no longer matters.
 func urHarnessPickerLine(row *sidecar.InferPickerRow, columns int) string {
 	line := urPickerRowLine(row)
 	prefix := row.Group + " · "
 	tag := row.Tag.Display
-	if row.Disabled != "" || tag == "" || urHarnessConsoleColumns(prefix+line) <= columns {
+	if urHarnessConsoleColumns(prefix+line) <= columns {
+		return prefix + line
+	}
+	if row.Disabled != "" {
+		at := strings.LastIndex(line, " · "+sidecar.HarnessSanitizeLine(row.Disabled))
+		if at < 0 {
+			return prefix + line
+		}
+		name, others, found := strings.Cut(line[:at], " · ")
+		if !found {
+			return prefix + line
+		}
+		return prefix + name + line[at:] + " · " + others
+	}
+	if tag == "" {
 		return prefix + line
 	}
 	line = strings.TrimSuffix(line, " · "+tag)

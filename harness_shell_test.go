@@ -158,7 +158,7 @@ func TestShellIsHeldAsTheToolsAre(t *testing.T) {
 	}
 }
 
-// The guard taints the run, write-ahead, and marks a read of the vault private.
+// The guard taints the run, write-ahead, and gives it the limited_use mark of a version that has it.
 func TestShellGuardTaintsTheRun(t *testing.T) {
 	shell, network, _ := newTestHarnessShell()
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec()}, &HarnessArgs{Network: network})
@@ -174,5 +174,14 @@ func TestShellGuardTaintsTheRun(t *testing.T) {
 	}
 	if tainted, _ := guard.runsProvenance(t.Context()); !tainted || !guard.contentTainted() || !run.Tainted() {
 		t.Error("the run isn't tainted")
+	}
+	if guard.contentLimited() {
+		t.Error("a new run has the limited_use mark")
+	}
+	if err := guard.limitContent(harnessCallContext(t.Context(), call)); err != nil {
+		t.Fatal(err)
+	}
+	if _, limitedUse := guard.runsProvenance(t.Context()); !limitedUse || !guard.contentLimited() {
+		t.Error("the run doesn't have the limited_use mark")
 	}
 }

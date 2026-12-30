@@ -293,6 +293,44 @@ func TestHarnessUrTerminalTaintsAnotherNetworksRun(t *testing.T) {
 	}
 }
 
+// What carries the limited_use mark reaches a harness's shell only while the harness holds a run handle at the gateway of
+// its run's network (DESIGN-COMPUTE §25.10), and a person's own program always.
+func TestAnAgentsShellGetsLimitedUseThroughTheGateway(t *testing.T) {
+	networks := newTestCallerNetworks(t)
+	ctx := t.Context()
+	store := newSidecarGatewayGrants(networks.other, nil)
+	networks.other.compute.Store(newSidecarComputeComponents(networks.other, []*sidecarComputeRegistration{{
+		name: gatewayGrantsComponent, construct: func(*Sidecar) (any, error) { return store, nil },
+	}}))
+	for _, asked := range []*Sidecar{networks.asked, networks.other} {
+		if err := asked.AncestorRunsHeld(ctx, 50); err != nil {
+			t.Errorf("a person's own reading: %v", err)
+		}
+		if err := asked.AncestorRunsHeld(ctx, 70); !errors.Is(err, ErrShellServiceModel) {
+			t.Errorf("a harness with its own login: %v", err)
+		}
+	}
+	grant, _, err := store.Make(ctx, &GatewayGrantArgs{Harness: "codex", AgentLabel: "agent1", AgentId: NewId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Mint(ctx, grant.GrantId, &GatewayRunHandle{Process: ProcessIdentity{Pid: 60, StartMillis: 600}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range []*Sidecar{networks.asked, networks.other} {
+		if err := asked.AncestorRunsHeld(ctx, 70); err != nil {
+			t.Errorf("a harness at the gateway: %v", err)
+		}
+	}
+	// a harness that ur's hooks don't reach has no run to mark
+	networks.table.add(80, 10, 800, "codex")
+	networks.table.add(90, 80, 900, "ur")
+	networks.table.marks[80], networks.table.marks[90] = "", ""
+	if err := networks.asked.AncestorRunsHeld(ctx, 90); !errors.Is(err, ErrShellServiceModel) {
+		t.Errorf("a harness with no run: %v", err)
+	}
+}
+
 // Every daemon method that taints its caller's runs, and how its handler reaches those of every hosted network. A method
 // added to daemon_method_rules.go with methodTaints fails here until it's listed, and one whose file no longer makes the
 // call fails too.
@@ -316,8 +354,8 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 		"files.rg_sparse": {"daemon_rg_sparse.go", "gitDaemonTaint(", "gitDaemonConnection("},
 		"git.run":         {"git_daemon.go", taints, "HarnessAncestor("},
 		// refused where another network holds a run above the caller
-		"goapps.build":      {"go_app_daemon.go", beside},
-		"goapps.build.show": {"go_app_daemon.go", beside},
+		"goapps.build":      {"go_app_agent_outside.go", ".RunsBeside("},
+		"goapps.build.show": {"go_app_agent_outside.go", ".RunsBeside("},
 		"goapps.module":     {"cli/cmd_go_modules.go", taints},
 		"harness.command":   {"harness_command_daemon.go", beside},
 		"harness.export":    {"cli/cmd_harness_history.go", taints},
@@ -376,12 +414,15 @@ func TestCallersRunsAreAskedForInOnePlace(t *testing.T) {
 		"cli/cmd_update_caller.go":    "asks the daemon who updates, and reads the programs' names where none answers",
 		"daemon_content_guard.go":     "asks each hosted network's",
 		"daemon_proc.go":              "reads the processes",
+		"go_app_agent_outside.go":     "asks RunsBeside too, and refuses a caller with a run of another network's",
+		"go_app_daemon.go":            "hands the processes to go_app_agent_outside.go",
 		"harness_command_daemon.go":   "asks callerRunsBeside too",
 		"mail_browser_daemon.go":      "asks each hosted network's by Daemon.HarnessAncestor, and names the browser that started the process",
 		"mcp/hook_bind.go":            "binds a session's or a hook's own runs, and asks for the others' in hook_bind_beside.go",
 		"mcp/hook_bind_gateway.go":    "as mcp/hook_bind.go",
 		"mcp/hook_coverage.go":        "as mcp/hook_bind.go; a gap stays in its own network",
 		"mcp/result.go":               "says whether a mark reaches this network's gateway",
+		"oauth_mark_gateway.go":       "asks each hosted network's whether their model calls are checked",
 		"record_disclose_ancestor.go": "HarnessAncestor itself",
 		"record_run_ancestor.go":      "TaintAncestorRuns and MarkAncestorRuns themselves",
 		"record_run_beside.go":        "the one place",

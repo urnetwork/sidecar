@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -200,9 +201,11 @@ type harnessTestNetwork struct {
 	// refused grants, by action and repo
 	refused    map[protocol.AclAction]map[Id]bool
 	inboxRepos map[Id]bool
-	record     harnessRecord
-	search     harnessSearchTools
-	effects    []*harnessTestEvsEffect
+	// the general repos that hold a group address's mail
+	groupInboxes map[Id]bool
+	record       harnessRecord
+	search       harnessSearchTools
+	effects      []*harnessTestEvsEffect
 	// a token form the matcher finds, "" for none
 	secret string
 	// a credential of the daemon's own, "" for none
@@ -316,7 +319,11 @@ func (self *harnessTestNetwork) AgentsInboxRepo(repoId Id) bool {
 }
 
 func (self *harnessTestNetwork) MailGroupInboxes(ctx context.Context) (map[Id]bool, error) {
-	return map[Id]bool{}, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	inboxes := map[Id]bool{}
+	maps.Copy(inboxes, self.groupInboxes)
+	return inboxes, nil
 }
 
 func (self *harnessTestNetwork) Record() (harnessRecord, error) {

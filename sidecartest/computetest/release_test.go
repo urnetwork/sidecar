@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,12 +135,12 @@ func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if statement.Version != "2026.4.2-1" || len(statement.Commit) != 40 || !statement.Signed.Equal(releaseSigned) ||
-		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 26 ||
+		statement.Expires.Sub(statement.Signed) != 60*24*time.Hour || len(statement.Artifacts) != 27 || !slices.Contains(statement.Artifacts, "sidecar-whole.wasm") ||
 		statement.Sizes["ur-2026.4.2-1-linux-arm64.tar.gz"] != 11 {
 		t.Fatalf("the statement: %+v", statement)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(release.Sums), "\n"), "\n")
-	if len(lines) != 27 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
+	if len(lines) != 28 || !strings.Contains(string(release.Sums), "  ur-release.json\n") {
 		t.Fatalf("the sums list %d files", len(lines))
 	}
 	for _, args := range []*computetest.FakeReleaseArgs{
@@ -297,6 +298,46 @@ func TestFakeReleaseSiteFindsWhatNamesSomeone(t *testing.T) {
 		response.Body.Close()
 		if err := site.CheckAnonymous(index, "dana"); !errors.Is(err, computetest.ErrFakeReleaseNamesSomeone) {
 			t.Errorf("%s passes: %v", name, err)
+		}
+	}
+}
+
+// A person's curl may say its own name and version, one curl alone, and nothing more than ur may.
+func TestFakeReleaseSiteTakesACurlsOwnName(t *testing.T) {
+	site := newReleaseSite(t)
+	for name, test := range map[string]struct {
+		agents []string
+		query  string
+		refuse bool
+	}{
+		"one curl":          {agents: []string{"curl/8.14.1", "curl/8.14.1"}},
+		"two curls":         {agents: []string{"curl/8.14.1", "curl/8.5.0"}, refuse: true},
+		"ur among them":     {agents: []string{"curl/8.14.1", "ur"}, refuse: true},
+		"ur alone":          {agents: []string{"ur"}, refuse: true},
+		"a system beside":   {agents: []string{"curl/8.14.1 (dana's laptop)"}, refuse: true},
+		"a query of curl's": {agents: []string{"curl/8.14.1"}, query: "from=2026.4.2-1", refuse: true},
+		"the person's name": {agents: []string{"curl/8.14.1", "dana"}, refuse: true},
+	} {
+		index := len(site.Requests())
+		for _, agent := range test.agents {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, computetest.FakeReleaseLatestUrl, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("User-Agent", agent)
+			request.URL.RawQuery = test.query
+			response, err := site.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+		}
+		err := computetest.CheckFakeReleaseCurl(site.RequestsSince(index), "dana")
+		if refused := errors.Is(err, computetest.ErrFakeReleaseNamesSomeone); refused != test.refuse {
+			t.Errorf("%s: %v, want a refusal %t", name, err, test.refuse)
+		}
+		if err := site.CheckAnonymous(index, "dana"); name != "ur alone" && !errors.Is(err, computetest.ErrFakeReleaseNamesSomeone) {
+			t.Errorf("%s passes as ur's: %v", name, err)
 		}
 	}
 }

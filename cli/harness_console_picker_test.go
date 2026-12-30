@@ -196,6 +196,20 @@ func TestUrHarnessConsolePickerNarrow(t *testing.T) {
 	if line := view.layout(urHarnessConsoleSize{columns: 72, rows: 8}).rows[2]; strings.Contains(line, "14×") {
 		t.Fatalf("unavailable row still has a rating %q", line)
 	}
+	// why a row is greyed stands in the list where the window has room for its name and the reason
+	row.Name, row.Tier, row.Disabled = "local-gemma-4-26b-a4b-off", sidecar.ModelTierEnterprise, "Needs 48 GiB of memory; this laptop has 16"
+	for columns, want := range map[int]string{
+		100: "On this device · local-gemma-4-26b-a4b-off · Needs 48 GiB of memory; this laptop has 16 · ",
+		200: "On this device · local-gemma-4-26b-a4b-off · Enterprise privacy · Local · free · on this device",
+	} {
+		if line := view.layout(urHarnessConsoleSize{columns: columns, rows: 8}).rows[2]; !strings.Contains(line, want) || !strings.Contains(line, row.Disabled) {
+			t.Fatalf("a greyed row in %d columns reads %q", columns, line)
+		}
+	}
+	row.Disabled, row.Connect = "Sign in to ChatGPT to use it", sidecar.PlanIdChatGpt
+	if line := view.layout(urHarnessConsoleSize{columns: 110, rows: 8}).rows[2]; !strings.Contains(line, "-off · Sign in to ChatGPT to use it · ur plan connect chatgpt · ") {
+		t.Fatalf("a greyed row's fix is off the edge: %q", line)
+	}
 }
 
 // A detail longer than the window is wide goes on under itself, so the console never shows a row's multiple and hides how

@@ -71,7 +71,7 @@
 //
 // Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
 // time. Barriers, keyed by the log:
-// record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
+// record.sync.before once a sync holds the log and before it reads, record.read.before and .after
 // around a stream's read, and record.view.wait where a search view finds the log being read and waits.
 
 package sidecar
@@ -232,8 +232,13 @@ type RecordReadEntry struct {
 	VouchedBy Id
 	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
 	HiddenBy Id
+	// what a hidden entry read as before
+	hiddenState RecordEntryState
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
+	// This device's own entry, read from its spool before it is sealed: it has no id, and its Header's seq keeps the order alone
+	// (session_untold.go).
+	unnumbered bool
 }
 
 // A copy, sharing nothing with the reader's.
@@ -700,6 +705,22 @@ func (self *RecordReader) authNow() RecordAuthView {
 	return RecordAuthUnavailable{}
 }
 
+// The state that judges what a sync of logId has in hand now: auth while the config log stands where it stood, else the
+// state it came to while the sync waited for evs. A device judges by what it knows when it reads (RECORD.md section 5.5's
+// old pin row), so what comes to one that heard of a removal meanwhile is never judged by the state from before, as if it
+// were read before the removal. ErrRecordNotReader where the log is no longer this device's to read.
+func (self *RecordReader) authInHand(auth RecordAuthView, logId Id) (RecordAuthView, error) {
+	now := self.authNow()
+	pin, nowPin := auth.Pin(), now.Pin()
+	if pin.GetVersion() == nowPin.GetVersion() && bytes.Equal(pin.GetChain(), nowPin.GetChain()) {
+		return auth, nil
+	}
+	if !now.Reads(logId, self.sidecarId) {
+		return nil, recordNotReader(now, logId)
+	}
+	return now, nil
+}
+
 // One alarm through the record's sink.
 func (self *RecordReader) raise(reason SidecarRecordAlarm, logId Id, sidecarId *Id) {
 	if self.alarm != nil {
@@ -888,11 +909,22 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		}
 		complete = complete && mergedComplete
 	}
-	if err := self.readErasures(ctx, streams, log); err != nil {
+	if err := self.readErasures(ctx, streams, log); errors.Is(err, ErrRecordAuthAhead) {
+		// an ERASE this state can't judge yet is taken by the sync after it can
+		complete = false
+	} else if err != nil {
+		return err
+	}
+	if auth, err = self.authInHand(auth, logId); err != nil {
 		return err
 	}
 	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
+	}
+	if recordReadShownAgain != nil {
+		if err := recordReadShownAgain(self, ctx, streams, log); err != nil {
+			return err
+		}
 	}
 	if err := self.checkChains(ctx, streams, auth, log); err != nil {
 		return err
@@ -970,7 +1002,8 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 }
 
 // Reads each of heads' streams past what this reader read, in the order of their sidecars. False where a stream was not
-// read to its head: a push waits on a pin this state has not reached, or the stream was wound back, which alarms.
+// read to its head: a push waits on a pin this state has not reached, as Ahead says before the read, or the stream was
+// wound back, which alarms.
 func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams, auth RecordAuthView, log *recordReadLog, heads []*RecordStreamHead) (bool, error) {
 	logId := log.logId
 	hookKey := recordChainIdText(logId)
@@ -986,9 +1019,16 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 			}
 			return log.streamVersions[head.SidecarId]
 		}()
+		if head.Ahead {
+			complete = false
+		}
 		pinned, err := self.pinnedVersion(log, head.SidecarId)
 		if err != nil {
 			return false, err
+		}
+		if head.Ahead && head.Version < max(readVersion, pinned) {
+			// read when this device's state stood further, on the same history (record_evs_ahead.go): nothing is lost
+			continue
 		}
 		if head.Version < max(readVersion, pinned) {
 			// evs holds less of this stream than this device already read: a lost read, which ends every search view
@@ -1043,10 +1083,17 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 						err = errors.Join(err, closeErr)
 					}
 				}()
+				if auth, err = self.authInHand(auth, logId); err != nil {
+					return false, err
+				}
 				return staged.walk(ctx, visit)
 			}
 			take := func(versions []*RecordStreamVersion) (bool, error) {
 				defer CloseRecordStreamVersions(versions)
+				var err error
+				if auth, err = self.authInHand(auth, logId); err != nil {
+					return false, err
+				}
 				log.signatures = newRecordSignatures(auth, self.settings.SignatureCheckCount, versions, readVersion)
 				defer func() {
 					log.signatures.close()
@@ -1829,6 +1876,9 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 	if entry.Kind() == RecordKindErasure && entry.Body != nil && entry.Right == RecordEntryRightJudged && self.erasureStands(log.logId, entry) {
 		self.applyErasureEntry(log, entry)
 	}
+	if entry.Kind() == RecordKindShownAgain && recordApplyShownAgain != nil {
+		recordApplyShownAgain(self, log, entry)
+	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
 		self.applyCoverageEntry(log, writerId, entry)
 	}
@@ -1858,6 +1908,9 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 	if err != nil {
 		return false, err
 	}
+	if auth, err = self.authInHand(auth, log.logId); err != nil {
+		return false, err
+	}
 	if taken, err := self.takeLosses(ctx, streams, log, nil); err != nil {
 		return false, err
 	} else if taken {
@@ -1872,6 +1925,10 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 	hookKey := recordChainIdText(log.logId)
 	complete := true
 	for _, head := range heads {
+		if head.Ahead {
+			complete = false
+			continue
+		}
 		if head.Moved == nil {
 			// a merge's stream is its merge's only once its EvsMoved closes it
 			continue
@@ -2533,6 +2590,8 @@ type recordBodySelection struct {
 	selects      func(entry *RecordReadEntry) bool
 	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
 	visit func(entry *RecordReadEntry) error
+	// With visit, hidden entries' bodies too, which stay hidden (hiddenSessionBlobs).
+	hidden bool
 	// Fetches the newest entry's body first, so a fetch that runs out of time has kept what the person saw last.
 	newest bool
 }
@@ -2642,7 +2701,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		defer self.stateLock.Unlock()
 		pendings := []*pending{}
 		for _, entry := range log.shownWithLock() {
-			if entry.State != RecordEntryDeferred {
+			if entry.State != RecordEntryDeferred && !(selection.hidden && entry.State == RecordEntryHidden) {
 				continue
 			}
 			index := slices.IndexFunc(entry.Copies, func(entryCopy *RecordEntryCopy) bool { return entryCopy.BodyVersion != 0 })
@@ -3229,7 +3288,7 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased
-	entry.HiddenBy = Id{}
+	entry.HiddenBy, entry.hiddenState = Id{}, ""
 }
 
 // The log's entries as read, in read order, each a copy.

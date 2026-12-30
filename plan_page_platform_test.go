@@ -34,12 +34,20 @@ func TestPlanPagePlatformConstraints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		other, err := leg.MatchFile(".", "sidecar_other_leg.go")
-		if err != nil {
-			t.Fatal(err)
+		// the extension's Worker has the other switch in a file of its own
+		others := 0
+		for _, name := range []string{"sidecar_other_leg.go", "sidecar_other_leg_http.go"} {
+			matches, err := leg.MatchFile(".", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matches {
+				others += 1
+			}
 		}
-		if worker != target.worker || other != target.other {
-			t.Errorf("%s/%s tags %v selected worker %t and other %t", target.goos, target.goarch, target.tags, worker, other)
+		// one file at most, since each declares the same switch
+		if worker != target.worker || (others == 1) != target.other || 1 < others {
+			t.Errorf("%s/%s tags %v selected worker %t and %d others", target.goos, target.goarch, target.tags, worker, others)
 		}
 	}
 	if sidecarEnrolledPageLeg {

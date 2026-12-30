@@ -24,6 +24,9 @@ type threadDropBasicInfo struct {
 	_              uint32
 }
 
+// 1970 as Windows counts time, in tenths of a microsecond since 1601.
+const threadDropEpoch1970 = 116444736000000000
+
 // The id of the file open opens and the time of its last change, which no usual program sets. False where its disk
 // keeps none, as FAT does.
 func threadDropChangeOf(info fs.FileInfo, open func() (io.ReadCloser, error)) (id uint64, changed int64, ok bool) {
@@ -42,6 +45,6 @@ func threadDropChangeOf(info fs.FileInfo, open func() (io.ReadCloser, error)) (i
 		windows.GetFileInformationByHandle(handle, &named) != nil {
 		return 0, 0, false
 	}
-	id, changed = uint64(named.FileIndexHigh)<<32|uint64(named.FileIndexLow), basic.ChangeTime
-	return id, changed, id != 0 && changed != 0
+	id = uint64(named.FileIndexHigh)<<32 | uint64(named.FileIndexLow)
+	return id, (basic.ChangeTime - threadDropEpoch1970) * 100, id != 0 && basic.ChangeTime != 0
 }

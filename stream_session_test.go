@@ -11,9 +11,11 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,6 +201,53 @@ func TestStreamFramesAtANewEpochWaitForTheOpenersHello(t *testing.T) {
 	}
 	if count := opener.subprotocol.StreamStats().SessionHelloCount; count != 1 {
 		t.Fatalf("the opener started %d Hellos for its stream in all", count)
+	}
+}
+
+// An opener's session gets a new epoch at a new send sequence, as the first open after a Hello starts one on the lane that the Hello let it
+// take. Where the acceptor has it first, its gate refuses the open, and the refusal reaches the opener at the epoch that the Hello proved,
+// with no word from connect. The open goes once more under one fresh Hello. A listener's own INVALID is asked once, whatever wait it names.
+func TestStreamOpenGoesAgainWhereTheAcceptorHasTheNewEpochFirst(t *testing.T) {
+	pair, acceptor, opener := newTestStreamSides(t, nil)
+	incomings := testStreamAccepting(t, acceptor, testStreamTarget)
+	if err := opener.subprotocol.EnsureHello(t.Context(), Id(acceptor.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	first := pair.epochOf(opener.clientId, acceptor.clientId)
+	hellos := len(testSentMessages(opener.sent(), protocol.MessageType_HELLO))
+	var moves, refusals atomic.Int64
+	opener.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		switch {
+		case from == opener && envelope.Type == uint32(protocol.MessageType_STREAM_OPEN) && moves.Add(1) == 1:
+			pair.rekey(opener.clientId, acceptor.clientId)
+		case from == acceptor && envelope.Type == uint32(protocol.MessageType_STREAM_REJECT) && refusals.Add(1) == 1:
+			to.subprotocol.receive(connect.SourceId(from.clientId), envelope, testRpcPeerOnTheClientSlot(from, to, first))
+			return nil
+		}
+		return envelope
+	})
+	stream, accepted := testStreamOpen(t, opener, acceptor, incomings, nil)
+	opener.setDeliver(nil)
+	if refusals.Load() != 1 || moves.Load() != 2 {
+		t.Fatalf("%d refusals of %d opens", refusals.Load(), moves.Load())
+	}
+	if got := len(testSentMessages(opener.sent(), protocol.MessageType_HELLO)); got != hellos+1 {
+		t.Fatalf("the opener sent %d Hellos, want 1", got-hellos)
+	}
+	testStreamCarries(t, stream, accepted, "at the new epoch")
+
+	const refusingTarget = "examplenet:refusing"
+	var asked atomic.Int64
+	if _, err := acceptor.subprotocol.Listen(refusingTarget, func(ctx context.Context, incoming *StreamIncoming) error {
+		asked.Add(1)
+		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_INVALID, RetryAfter: streamMovedRetryAfterMs * time.Millisecond}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var rejectErr *StreamRejectError
+	_, err := opener.subprotocol.OpenStream(t.Context(), Id(acceptor.clientId), &StreamOpenRequest{Target: refusingTarget})
+	if !errors.As(err, &rejectErr) || rejectErr.Code != protocol.StreamRejectCode_SR_INVALID || rejectErr.RetryAfter != 0 || asked.Load() != 1 {
+		t.Fatalf("a listener that refused was asked %d times: %v", asked.Load(), err)
 	}
 }
 

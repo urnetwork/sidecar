@@ -33,6 +33,8 @@ type testReopenCloud struct {
 	lost  int
 	// the vault lies in the storage, and answers while that is open
 	vault *testReopenVault
+	// which device has the storage by our servers, whom the device tells apart from the network's log
+	servers testStorageHolderApi
 }
 
 // The person's vault, silent while the storage that it lies in is closed.
@@ -90,6 +92,7 @@ func newTestReopenCloud(t *testing.T) *testReopenCloud {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	world.servers.install(sidecar)
 	world.disk = newTestReopenDisk(t, net.testConfigNet, clock, len(net.entries), nil)
 	world.store = world.guest
 	t.Cleanup(world.stops)
@@ -213,6 +216,9 @@ func (self *testReopenCloud) requireOpen(result *CloudCreateResult, err error, n
 	enrolledId, starts := self.enrolled.SidecarId, self.written.EnclaveIncarnations(EnclaveIdTagAtom(*self.first.EnclaveId))
 	if holder, named := self.written.StoreIndexer(); !named || holder.SidecarId != enrolledId || *result.Record.SidecarId != enrolledId || !slices.Equal(starts, []Id{enrolledId}) {
 		self.t.Fatalf("the disk's log names %+v, its starts %v, the record %s", holder, starts, result.Record.SidecarId)
+	}
+	if named := self.servers.named; named.HolderId != enrolledId || named.EnclaveId == nil || *named.EnclaveId != EnclaveIdTagAtom(*self.first.EnclaveId) {
+		self.t.Fatalf("our servers have %+v as the storage's holder", named)
 	}
 	if state, disk := self.adapter.vmState(result.Record.Resources); state != "running" || !disk {
 		self.t.Fatalf("the VM is %q, its disk %t", state, disk)

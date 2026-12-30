@@ -65,7 +65,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	world.install()
 	authority := &testTeamAgentsAuthority{testBridgeFileAuthority: &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: net}}
 	t.Cleanup(sidecar.InstallAuthority(authority))
-	config := &ConfigClient{}
+	config := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue(net.log.Pin().GetVersion())}
 	config.configLog.Store(net.log)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -492,20 +492,21 @@ func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
 	if request := world.request(t); request == nil || request.State != DirectoryRequestApproved || !request.Landing {
 		t.Errorf("while nobody knows, the request reads %+v", request)
 	}
-	world.clock.advance(teamAgentTryWait - time.Second)
+	// the log's time moves with the device's: api dates what it takes by its own
+	world.advance(teamAgentTryWait - time.Second)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts before the wait was over", posts)
 	}
-	world.clock.advance(time.Second)
+	world.advance(time.Second)
 	if posts, again := wakes(); posts == 0 || posts > first || again != 2*teamAgentTryWait {
 		t.Errorf("after the first wait %d posts, the first try made %d, the next in %s", posts, first, again)
 	}
-	world.clock.advance(teamAgentTryWait)
+	world.advance(teamAgentTryWait)
 	if posts, _ := wakes(); posts != 0 {
 		t.Errorf("%d posts though the second wait is longer", posts)
 	}
 	world.api.answers = nil
-	world.clock.advance(teamAgentTryWait)
+	world.advance(teamAgentTryWait)
 	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
 		t.Errorf("once api answers there is no access, the next in %s", again)
 	}
@@ -567,8 +568,10 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || len(page.Access) != 1 || len(page.Answers) != 1 {
 		t.Fatalf("the retired session's page is %+v, %v", page, err)
 	}
-	if _, err := world.cards.client(world.cards.phone).Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"}); err != nil {
-		t.Fatal(err)
+	// a retired session keeps its name from every other device for NameReuseAfter
+	world.cards.clock.Set(world.cards.clock.Now().Add(world.cards.settings.NameReuseAfter + time.Second))
+	if other, err := world.cards.client(world.cards.phone).Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"}); err != nil || other.Name != "notes" {
+		t.Fatalf("the other device's session is %+v, %v", other, err)
 	}
 	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || !page.Here || page.AgentId != world.ref.AgentId || len(page.Answers) != 1 {
 		t.Fatalf("the page of the answer whose session's name another has is %+v, %v", page, err)
@@ -583,7 +586,7 @@ func TestTeamAgentPageOfAClosedSession(t *testing.T) {
 	if told := world.answers.toldOf(t, guest); told.State != TeamAgentAnswerSent || told.Text != "hello" {
 		t.Errorf("the guest is told %+v", told)
 	}
-	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here {
+	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here || page.AgentId == world.ref.AgentId {
 		t.Errorf("with no answer left, the page of the other device's session is %+v, %v", page, err)
 	}
 	if _, err := world.sidecar.TeamAgentPage(t.Context(), "drafts"); !errors.Is(err, ErrTeamAgentGone) {

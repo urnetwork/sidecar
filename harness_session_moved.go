@@ -13,7 +13,8 @@
 // device: its session is free once the claim lapses.
 //
 // A run that was open when the app ended learns first who has its session. Until this device could ask, it sends no prompt, calls no tool and
-// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session.
+// takes up nothing by itself. That is stricter than for a run that was open when the network went: that one had the session. A run that the
+// store was told nothing of has nobody to ask about, and goes on (harness_untold.go).
 
 package sidecar
 
@@ -87,6 +88,9 @@ func (self *harnessSessionLease) loser() (deviceId Id, isMoved bool) {
 
 // Why the lease is over.
 func (self *harnessSessionLease) loss() error {
+	if refused := self.lateCard().refusal(); refused != nil {
+		return refused
+	}
 	switch deviceId, isMoved := self.loser(); {
 	case deviceId == (Id{}):
 		return ErrSessionClaimUnavailable
@@ -226,7 +230,7 @@ func (self *Harness) runOver(runId Id) error {
 func (self *Harness) journalMoved(ctx context.Context, open *harnessOpenRun, deviceId Id, nodes []*HarnessJournalNode, recorded *harnessRecordedRun) error {
 	last := nodes[0]
 	for _, node := range nodes {
-		if !harnessIsActEntry(node.Entry) && last.recordSequence <= node.recordSequence {
+		if !harnessIsMarkEntry(node.Entry) && last.recordSequence <= node.recordSequence {
 			last = node
 		}
 	}
@@ -253,6 +257,7 @@ func (self *Harness) followLost(runId Id) {
 		return
 	}
 	self.beside(func(ctx context.Context) {
+		defer self.runWaitsNoMore(runId)
 		unread := 0
 		for {
 			wait := self.settings.SessionClaimAskAgainAfter
@@ -275,7 +280,7 @@ func (self *Harness) followLost(runId Id) {
 			if !harnessReopensLater(err) {
 				return
 			}
-			if harnessClaimWaits(err) {
+			if harnessClaimWaits(err) || harnessReadSilent(err) {
 				unread = 0
 			} else {
 				unread += 1
@@ -311,6 +316,11 @@ func harnessClaimWaits(err error) bool {
 	return errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable)
 }
 
+// Whether err is a read that got no answer, which costs little and says nothing of the run.
+func harnessReadSilent(err error) bool {
+	return errors.Is(err, errStoreLate) || storeDidNotAnswer(err)
+}
+
 // Nil once there is nothing more to follow.
 func (self *Harness) reopenLost(ctx context.Context, runId Id) error {
 	runs, err := self.openRuns.List()
@@ -336,7 +346,7 @@ func (self *Harness) agentNamed(name string) HarnessAgent {
 	var named *harnessAgent
 	atWork := false
 	for _, agent := range self.agents {
-		if agent.name != name || agent.isClosed() {
+		if agent.cardName() != name || agent.isClosed() {
 			continue
 		}
 		running := agent.Running()
@@ -388,9 +398,14 @@ func (self *Harness) namedOpenAgent(ctx context.Context, name string) (HarnessAg
 }
 
 // The run's agent, reopened unless it is open. Nil too for a run whose session went on elsewhere, which ends here, and for one that is over.
-func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harnessAgent, error) {
+func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (reopened *harnessAgent, err error) {
 	self.reopenLock.Lock()
 	defer self.reopenLock.Unlock()
+	defer func() {
+		if !harnessReopensLater(err) {
+			self.runWaitsNoMore(run.RunId)
+		}
+	}()
 	if _, open := self.agentOf(run.AgentId); open {
 		return nil, nil
 	}
@@ -411,7 +426,8 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harn
 
 // Delivers the messages that a reopened agent's runs have not taken.
 func (self *Harness) takeUntaken(ctx context.Context, agent *harnessAgent) {
-	if self.untaken == nil {
+	if self.untaken == nil || agent.run.awaitsCard() {
+		// messages are addressed to a card, whose writing comes back here
 		return
 	}
 	agent.onceSessionAsked(ctx, func(ctx context.Context) {

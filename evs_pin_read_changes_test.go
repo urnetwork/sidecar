@@ -73,6 +73,21 @@ func newEvsPinReadLogWorld(t *testing.T) (*evsPinReadWorld, *SidecarInstance) {
 	return newEvsPinReadWorld(t, storeOf(t, instance, testNetworkId, evsComponentName), DefaultEvsSettings()), instance
 }
 
+// One over a store in memory alone, which has no log, and its instance.
+func newEvsPinReadMemoryWorld(t *testing.T) (*evsPinReadWorld, *SidecarInstance) {
+	t.Helper()
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), NewSidecarMemoryKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	store := storeOf(t, instance, testNetworkId, evsComponentName)
+	if SidecarStoreIsAtomic(store) {
+		t.Fatal("a store in memory has a log")
+	}
+	return newEvsPinReadWorld(t, store, DefaultEvsSettings()), instance
+}
+
 // How many files hold the read records: the whole one and its changes.
 func (self *evsPinReadWorld) fileCount() int {
 	self.t.Helper()
@@ -120,7 +135,18 @@ func (self *evsPinReadWorld) check(step string, want map[string]uint64) {
 // A read's record goes beside the whole file until there are DocumentChangeCount changes, and a restart at any point
 // finds them all, a path raised twice at its newer version.
 func TestEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T) {
-	world, instance := newEvsPinReadLogWorld(t)
+	testEvsReadRecordsRaisedBesideTheWholeFile(t, newEvsPinReadLogWorld)
+}
+
+// So it is in memory alone, where a Go app's run and an ephemeral sidecar keep it: with the whole file written at each
+// read, the first look at a folder of 10,000 files took minutes (WASM-15).
+func TestEvsReadRecordsRaisedBesideTheWholeFileInMemory(t *testing.T) {
+	testEvsReadRecordsRaisedBesideTheWholeFile(t, newEvsPinReadMemoryWorld)
+}
+
+func testEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T, newWorld func(t *testing.T) (*evsPinReadWorld, *SidecarInstance)) {
+	t.Helper()
+	world, instance := newWorld(t)
 	instance.settings.DocumentChangeCount = 4
 	want := map[string]uint64{}
 	for index := range 11 {

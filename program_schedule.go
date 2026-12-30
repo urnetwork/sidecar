@@ -67,6 +67,8 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil || !record.writer.wrotePast(vaultId, catalog.head) {
 			return catalog, err
 		}
+		// a check that reads each log once has to see that entry too (withRecordSyncOnce)
+		recordSyncOnceOf(ctx).forget(record.Reader().readLog(vaultId))
 	}
 }
 

@@ -364,6 +364,9 @@ func (self *evsQueue) deliverRecord(ctx context.Context, selected *evsQueueRecor
 				return nil
 			}
 		}
+		if err := writer.tellPlan(ctx, plan); err != nil {
+			return err
+		}
 	}
 	return streams.dispatchRecord(ctx, writer, plan)
 }

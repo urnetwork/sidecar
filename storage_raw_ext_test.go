@@ -54,10 +54,7 @@ func newStorageRawTestRepos(t *testing.T, networkId sidecar.Id) *storageRawTestR
 			t.Fatal(err)
 		}
 		repos.contents[sidecar.EvsRepoObjectKey(repoId)] = string(repoObject)
-		recordBytes := append([]byte{byte(protocol.EvsBatchRecordType_EVS_BATCH_PUSH)}, fmt.Sprintf("a push to the repo %d", i)...)
-		record := &evsservice.ContainerRecord{RefId: repoId, Version: 1, Bytes: recordBytes, Place: &protocol.EvsPlace{
-			Minute: 29_000_000, Instance: 7, Seq: uint32(i), Offset: sidecar.EvsBatchHeaderByteCount, Length: uint32(len(recordBytes)),
-		}}
+		record := storageRawTestRecord(t, 29_000_000, uint32(i), repoId, 1, fmt.Sprintf("a push to the repo %d", i))
 		for j := range 3 {
 			body := fmt.Sprintf("the segment %d of the repo %d", j, i)
 			segmentId := sha256.Sum256([]byte(body))
@@ -77,6 +74,24 @@ func newStorageRawTestRepos(t *testing.T, networkId sidecar.Id) *storageRawTestR
 		repos.contents[repos.packKey], repos.contents[repos.entryKey] = string(pack.Bytes), string(entry)
 	}
 	return repos
+}
+
+// The push of body to repoId's own ref as its batch held it, header included; the batch itself is nowhere in the store.
+func storageRawTestRecord(t *testing.T, minute uint32, seq uint32, repoId sidecar.Id, version uint64, body string) *evsservice.ContainerRecord {
+	t.Helper()
+	timeMs, pushId := int64(minute)*60_000, sha256.Sum256([]byte(body))
+	writer := sidecar.NewEvsBatchWriter(7, minute, seq, timeMs)
+	place, err := writer.Add(&sidecar.EvsBatchRecord{
+		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: repoId, RefId: repoId, PushId: sidecar.Id(pushId[:16]), TimeMs: timeMs, Body: []byte(body),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := writer.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &evsservice.ContainerRecord{RefId: repoId, Version: version, Place: place, Bytes: batch[place.GetOffset() : place.GetOffset()+place.GetLength()]}
 }
 
 // Three nights over blobs, whose raw objects are in. want stands after them. Of two segments that landed since, the one that an
@@ -102,11 +117,9 @@ func (self *storageRawTestRepos) nights(t *testing.T, clock *sidecartest.FakeClo
 	namedKey, orphanKey := evsservice.SegmentKey(repoId, named), evsservice.SegmentKey(repoId, orphan)
 	put(namedKey, []byte("pushed since"))
 	put(orphanKey, []byte("uploaded since, and never pushed"))
-	recordBytes := append([]byte{byte(protocol.EvsBatchRecordType_EVS_BATCH_PUSH)}, "a later push"...)
-	pack, err := evsservice.BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PACK, []*evsservice.ContainerRecord{{
-		RefId: repoId, Version: 2, Bytes: recordBytes, SegmentIds: [][32]byte{named},
-		Place: &protocol.EvsPlace{Minute: 29_000_001, Instance: 7, Offset: sidecar.EvsBatchHeaderByteCount, Length: uint32(len(recordBytes))},
-	}}, nil)
+	record := storageRawTestRecord(t, 29_000_001, 0, repoId, 2, "a later push")
+	record.SegmentIds = [][32]byte{named}
+	pack, err := evsservice.BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PACK, []*evsservice.ContainerRecord{record}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +159,9 @@ func storageRawTestNight(t *testing.T, ctx context.Context, clock *sidecartest.F
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &sidecar.ServiceHost{Blobs: blobs, Budget: budget, Clock: clock, ClockCheck: sidecartest.NewFakeClockCheck(nil)}
+	host := &sidecar.ServiceHost{
+		Blobs: blobs, Budget: budget, Clock: clock, ClockCheck: sidecartest.NewFakeClockCheck(nil), Gates: sidecar.NewStorageGates(sidecar.NewId(), nil),
+	}
 	pass, err := evsservice.NewNightlyPass(host, &evsservice.NightlyPassDeps{
 		NoStoredCounts: true, SegmentClusterBusy: func(context.Context, string) bool { return false },
 	})

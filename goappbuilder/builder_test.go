@@ -123,6 +123,12 @@ func TestBuilderNamesModulesThatDoNotCome(t *testing.T) {
 	if openCount == 0 || session.closeCount != openCount {
 		t.Errorf("%d sessions opened and %d closed", openCount, session.closeCount)
 	}
+	opened := openCount
+	modulesErr = nil
+	if _, err := builder.BuildGoApp(t.Context(), &sidecar.GoAppBuildRun{Source: source, Offline: true}); !errors.As(err, &modulesErr) ||
+		!slices.Contains(modulesErr.Modules, "text.example/fold@v1.0.0") || openCount != opened {
+		t.Errorf("a build that may not download: %v, with %d sessions", err, openCount-opened)
+	}
 }
 
 // The compiler is made ready before a build, or in one, and the space it takes is the builder's to tell and to free.

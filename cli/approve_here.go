@@ -30,6 +30,7 @@ const (
 // filed reaches the daemon's list a moment later, about a second with hosted storage, so ur waits for it there.
 func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
 	networks := urApproveNetworks(ctx, cli)
+	place := urApproveSomewhere
 	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
 	defer cancel()
 	for {
@@ -43,11 +44,15 @@ func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) stri
 			if item := items[at]; (item.Channel == "unlock" || item.Channel == "presence") && slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove) {
 				return urApproveOnThisComputer
 			}
-			return urApproveElsewhere
+			if !items[at].AwaitsDisclosure {
+				return urApproveElsewhere
+			}
+			// this computer takes an approval once the line that opens the request is here (urRequestToDecide)
+			place = urApproveElsewhere
 		}
 		select {
 		case <-waitCtx.Done():
-			return urApproveSomewhere
+			return place
 		case <-time.After(cli.settings.ApprovalSeenInterval):
 		}
 	}

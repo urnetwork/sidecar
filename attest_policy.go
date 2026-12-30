@@ -270,7 +270,8 @@ type ComputePolicyProvider struct {
 	Schemes []string `json:"schemes"`
 	// A1 or AP; A2 comes only from custody.
 	Label ComputeLabel `json:"label"`
-	// The provider's own roots, such as Chutes' VM root CA.
+	// Roots that the provider's evidence chains to beside the chip makers', such as Google's for its launch endorsement.
+	// None for Chutes, whose machines each make their own certificate (attest_chutes.go).
 	Roots []*ComputePolicyProviderRoot `json:"roots"`
 	// Each catalog model's provider id (Chutes: its chute_id).
 	Models []*ComputePolicyModel `json:"models"`
@@ -287,7 +288,7 @@ type ComputePolicyProvider struct {
 
 // A provider's own root.
 type ComputePolicyProviderRoot struct {
-	// Its name, such as sek8s-vm-root-ca.
+	// Its name, such as gce-endorsement.
 	Name   string `json:"name"`
 	Sha256 string `json:"sha256"`
 }
@@ -305,6 +306,9 @@ type ComputePolicyModel struct {
 	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// The GPUs that each instance of the model holds, all of which the device checks: fewer than the profile's where
+	// other customers have the machine's others (owner decision 1705). Chutes' models alone have it, and must.
+	GpuCount uint32 `json:"gpu_count,omitempty"`
 	// The name its instances serve it under, where that is not provider_model_id (Chutes: a model's name beside its
 	// chute_id): what a sealed request names, and what its answer may name. Empty, only provider_model_id is named.
 	ServedModel string `json:"served_model,omitempty"`
@@ -359,13 +363,16 @@ type ComputePolicyProfile struct {
 	Endorsement string `json:"endorsement,omitempty"`
 	// SNP: whether SINGLE_SOCKET must be set.
 	SingleSocket bool `json:"single_socket"`
-	// The GPU model and count every instance has, or empty and 0 for a CPU profile.
+	// The machine's GPU model and count, or empty and 0 for a CPU profile. An instance has them all but where its model's
+	// line names fewer.
 	GpuModel string `json:"gpu_model"`
 	GpuCount uint32 `json:"gpu_count"`
 	// D-TEE-14. Older documents remain readable but cannot attest a GPU.
 	GpuTopology      string                          `json:"gpu_topology,omitempty"`
 	GpuDriverMin     string                          `json:"gpu_driver_min,omitempty"`
 	GpuVbiosReleases []*ComputePolicyGpuVbiosRelease `json:"gpu_vbios_releases,omitempty"`
+	// The same for the BIOS of the machine's NVSwitches, for ppcie alone.
+	GpuSwitchBiosReleases []*ComputePolicyGpuVbiosRelease `json:"gpu_switch_bios_releases,omitempty"`
 	// For an enclave image, the payload root hash B must carry (§11.7's step 6), 32 bytes in hex; else empty.
 	PayloadRootSha256 string `json:"payload_root_sha256"`
 	// When the profile stops passing.
@@ -390,7 +397,9 @@ type ComputePolicyReplayed struct {
 type ComputePolicyDirectLine struct {
 	Providers []*ComputePolicyDirect `json:"providers"`
 	// Canonical model names without their effort, <provider>-<model>, a TEE provider's or a direct one's, whose
-	// provider's written terms bar training, keeping and reading (§5.4, §25.10).
+	// provider's written terms bar training, keeping and reading (§5.4, §25.10); and key:<provider>, a company that says it
+	// doesn't train its models on what its API gets unless the customer allows it, for any of its models on a person's own
+	// key there, once that person said yes (limited_use_yes.go).
 	LimitedUse []string `json:"limited_use"`
 }
 
@@ -582,6 +591,12 @@ func (self *ComputePolicy) LimitedUse(provider string, model string) bool {
 	return slices.Contains(self.Direct.LimitedUse, provider+"-"+model)
 }
 
+// Whether the limited_use line names the company of a person's own key, by its provider id. An address of the person's
+// own never is: nobody can say whose terms hold there.
+func (self *ComputePolicy) LimitedUseKey(provider string) bool {
+	return self != nil && provider != ProviderKeyCustom && slices.Contains(self.Direct.LimitedUse, providerKeyDisclosurePrefix+provider)
+}
+
 // Whether a revocation names the profile.
 func (self *ComputePolicy) ProfileRevoked(profileId string) bool {
 	return slices.Contains(self.Revoked.Profiles, profileId)
@@ -607,6 +622,16 @@ func (self *ComputePolicyProvider) Root(name string) *ComputePolicyProviderRoot 
 		}
 	}
 	return nil
+}
+
+// Whether the provider's machines are Chutes', by the scheme of their evidence.
+func (self *ComputePolicyProvider) chutes() bool {
+	return slices.Contains(self.Schemes, ComputePolicySchemeChutesE2e)
+}
+
+// Whether any of its machines has GPUs.
+func (self *ComputePolicyProvider) hasGpus() bool {
+	return slices.ContainsFunc(self.Profiles, func(profile *ComputePolicyProfile) bool { return profile != nil && 0 < profile.GpuCount })
 }
 
 // The profile of id under this provider, or nil.
@@ -1092,6 +1117,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		if computePolicyDuplicate(rootNames) {
 			return computePolicyFormatError("providers.%s.roots names a root twice", provider.Id)
 		}
+		if provider.chutes() && len(rootNames) != 0 {
+			return computePolicyFormatError("providers.%s.roots holds a root, and each of Chutes' machines makes a certificate of its own", provider.Id)
+		}
 		models := []string{}
 		for _, model := range provider.Models {
 			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
@@ -1118,6 +1146,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			}
 			if model.Weights != "" && !self.word(model.Weights, settings) {
 				return computePolicyFormatError("invalid weights identity")
+			}
+			if (model.GpuCount != 0) != (provider.chutes() && provider.hasGpus()) || attestGpuBoardCount < model.GpuCount {
+				return computePolicyFormatError("providers.%s.models, %s's gpu_count must be there for Chutes' machines with GPUs alone, 1 to %d", provider.Id, model.Model, attestGpuBoardCount)
 			}
 			models = append(models, model.Model)
 		}
@@ -1238,7 +1269,7 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	if (profile.GpuCount == 0) != (profile.GpuModel == "") || (profile.GpuModel != "" && !self.word(profile.GpuModel, settings)) {
 		return computePolicyFormatError("profile %s names a GPU model without a count, or the reverse", profile.Id)
 	}
-	if profile.hasGpuFloor() && !profile.validGpuFloor(settings) {
+	if profile.hasGpuFloor() && !profile.validGpuFloor(settings, provider.chutes()) {
 		return computePolicyFormatError("profile %s has an invalid GPU topology, driver floor or VBIOS release table", profile.Id)
 	}
 	if profile.PayloadRootSha256 != "" && !computePolicyHex(profile.PayloadRootSha256, 32) {
@@ -1331,7 +1362,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 	for i, name := range self.Direct.LimitedUse {
 		provider, model, ok := strings.Cut(name, "-")
 		listed := false
-		if ok {
+		if keyProvider, isKey := strings.CutPrefix(name, providerKeyDisclosurePrefix); isKey {
+			listed = keyProvider != ProviderKeyCustom && ProviderKeyDefinitionOf(keyProvider) != nil
+		} else if ok {
 			if teeProvider := self.Provider(provider); teeProvider != nil {
 				listed = teeProvider.ProviderModelId(model) != ""
 			} else if directProvider := self.DirectProvider(provider); directProvider != nil {
@@ -1339,7 +1372,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			}
 		}
 		if !listed || slices.Contains(self.Direct.LimitedUse[:i], name) {
-			return computePolicyFormatError("direct.limited_use names a model no provider line lists, or one twice")
+			return computePolicyFormatError("direct.limited_use names a model no provider line lists, a key of no listed company, or one twice")
 		}
 	}
 	return nil

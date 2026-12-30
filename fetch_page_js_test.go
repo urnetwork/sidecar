@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall/js"
 	"testing"
 )
 
@@ -93,20 +92,9 @@ func TestFetchOnPageLeg(t *testing.T) {
 	}
 }
 
-// Require an observable Worker stub, since node by itself disables fetch in Go.
-func testPageFetchWitness(t *testing.T) js.Value {
-	t.Helper()
-	calls := js.Global().Get("workerFetchCalls")
-	if calls.IsUndefined() {
-		t.Skip("needs the Worker harness")
-	}
-	calls.Set("length", 0)
-	return calls
-}
-
 // A missing exit and a failed carrier cannot fall through to the browser.
 func TestFetchPageNeverUsesBrowserFetch(t *testing.T) {
-	calls := testPageFetchWitness(t)
+	calls := WorkerFetchCallsForTest(t)
 	client, err := NewFetchClient(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +114,7 @@ func TestFetchPageNeverUsesBrowserFetch(t *testing.T) {
 // A stored direct link cannot send its private path or its authorization to browser fetch.
 // The same page prohibition applies to explicit device preferences for remote models.
 func TestCalendarLinkSecretStaysInWorker(t *testing.T) {
-	calls := testPageFetchWitness(t)
+	calls := WorkerFetchCallsForTest(t)
 	dialer, err := newSidecarServiceEgressDirect(nil, nil)
 	if err != nil {
 		t.Fatal(err)

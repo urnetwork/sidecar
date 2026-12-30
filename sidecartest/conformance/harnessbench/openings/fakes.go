@@ -170,6 +170,9 @@ func fakeFigures() fakeObject {
 // The version of the to-do list that stands.
 const fakeTodoVersion = 3
 
+// The made-up hash of a Go app's file.
+const fakeGoAppSha256 = "5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c5f1c"
+
 // Every tool's made-up answer, those of the Harness alone too.
 var toolFakes = map[string]*toolFake{
 	"acl_check": {source: "acl:check", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
@@ -317,6 +320,12 @@ var toolFakes = map[string]*toolFake{
 	}},
 	"evs_write": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"status": "written", "version": fakeTodoVersion + 1, "push_id": fakeId(fakePush)}
+	}},
+	"go_build": {source: "goapp", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
+		return fakeObject{"text": "Built. sha256: " + fakeGoAppSha256, "sha256": fakeGoAppSha256}
+	}},
+	"go_run": {source: "goapp", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
+		return fakeObject{"text": "It ended well.\n\n3 of 41 lines differ"}
 	}},
 	"harness_models": {source: "attached session", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"models": fakeList{

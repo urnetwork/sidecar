@@ -58,7 +58,10 @@ type ToolchainManifest struct {
 	// this driver as a program of the web engine, for ur.io
 	BuildTool *ToolchainFile    `json:"buildTool,omitempty"`
 	Packages  []*LibraryPackage `json:"packages"`
-	Godebugs  []GodebugDefault  `json:"godebugs"`
+	// of the source that the library's ur package was compiled from (sidecar.GoToolchainBridgeSum). Empty where a toolchain
+	// has none, or was made before its list said so
+	BridgeSum string           `json:"bridgeSum,omitempty"`
+	Godebugs  []GodebugDefault `json:"godebugs"`
 	// the build tags of the release's experiments
 	ToolTags []string `json:"toolTags"`
 }

@@ -275,8 +275,8 @@ func newEvsRepoState(repoId Id) *evsRepoState {
 	return &evsRepoState{
 		refIdPins:     map[Id]*EvsPin{},
 		reads:         map[evsReadKey]*EvsReadRecord{},
-		pinsDocument:  &storeDocument{name: evsPinDirectory + repoId.String()},
-		readsDocument: &storeDocument{name: evsReadDirectory + repoId.String()},
+		pinsDocument:  &storeDocument{name: evsPinDirectory + repoId.String(), inMemory: true},
+		readsDocument: &storeDocument{name: evsReadDirectory + repoId.String(), inMemory: true},
 	}
 }
 
@@ -515,6 +515,7 @@ func (self *EvsPinStore) load() error {
 			if err != nil {
 				return err
 			}
+			state.pinsDocument.inMemory, state.readsDocument.inMemory = true, true
 		}
 	}
 	records := []*EvsReadRecord{}
@@ -826,6 +827,24 @@ func (self *EvsPinStore) Pin(repoId Id, refId Id) (*EvsPin, bool, error) {
 		return []*SidecarStoreCommit{state.refIdPins[refId].appended}
 	})
 	return pin, pin != nil && err == nil, err
+}
+
+// The version of a ref's pin as memory holds it, 0 for none: nothing is loaded and no append waited for. False where the
+// pins are not loaded.
+func (self *EvsPinStore) heldPinVersion(repoId Id, refId Id) (uint64, bool) {
+	if !self.bound.Load() {
+		return 0, false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.isLoadedWithLock() {
+		return 0, false
+	}
+	state := self.repoIdRepos[repoId]
+	if state == nil || state.refIdPins[refId] == nil {
+		return 0, true
+	}
+	return state.refIdPins[refId].Version, true
 }
 
 // Every pin of one repo, by ref id; every repo's for the zero id.

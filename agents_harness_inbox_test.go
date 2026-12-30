@@ -38,7 +38,7 @@ func newTestHarnessInboxWorld(t *testing.T, client *AgentsClient, settings *Harn
 	world.harnessTestWorld = newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: world.inbox, Settings: settings})
 	watch, err := client.Watch(context.Background(), &AgentWatchArgs{AgentNames: world.inbox.names, MemberRepos: true, Delivery: world.inbox,
 		Limiter: world.inbox.limiter, Limited: world.inbox.limited, Held: world.inbox.heldFor, Passed: func(error) {
-			world.inbox.startTurns()
+			world.inbox.startTurns(context.Background())
 			world.passes.Add(1)
 		}})
 	if err != nil {

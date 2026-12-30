@@ -76,11 +76,11 @@ func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello, network string) 
 	return self.logEntry, nil
 }
 
-func (self *testUrAclTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error) {
+func (self *testUrAclTarget) aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
 	if self.source == "" {
 		return nil, sidecar.ErrAclPolicyEditNoDocument
 	}
-	return []byte(self.source), nil
+	return &sidecar.AclPolicyDocument{Source: self.source, Saved: true, ConfigVersion: 7}, nil
 }
 
 // A policy file whose one test fails on its own world: dana dials no one.

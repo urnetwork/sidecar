@@ -40,6 +40,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -211,41 +212,53 @@ type AttestExpected struct {
 	EnclaveId        []byte
 }
 
-// What one GPU's evidence holds, as the provider gave it: NVIDIA's SPDM evidence and the GPU's certificate chain, each
-// in the encoding NRAS takes (base64), passed through unread.
+// What one GPU's or NVSwitch's evidence holds, as the provider gave it: NVIDIA's SPDM evidence and the device's
+// certificate chain, each in the encoding NRAS takes (base64), which attest_gpu_report.go reads too.
 type AttestGpuEvidenceItem struct {
 	Evidence    string
 	Certificate string
 }
 
-// A machine's GPU evidence, one item per GPU. The architecture its verifier names is the profile's, never the
-// provider's word.
+// A machine's GPU evidence, one item per GPU, and one per NVSwitch where the machine holds its switches itself. The
+// architecture its verifier names is the profile's, never the provider's word.
 type AttestGpuEvidence struct {
-	Items []*AttestGpuEvidenceItem
+	Items    []*AttestGpuEvidenceItem
+	Switches []*AttestGpuEvidenceItem
 }
 
-// What one verified GPU says.
+// What one verified GPU says, or one verified NVSwitch, which has no model, driver or topology.
 type AttestGpuClaims struct {
-	// The GPU's index in the evidence, from 0.
+	// The device's index in the evidence, from 0.
 	Index int
 	// The profile's word for its model, such as b200: the policy's, never the evidence's.
 	Model string
 	// Its serial (the token's ueid), which revoked.gpu_serials names.
 	Serial string
-	// Its driver's and VBIOS's versions, as the verifier read them.
+	// Its driver's and VBIOS's versions, as the verifier read them; a switch's BIOS's.
 	DriverVersion string
 	VbiosVersion  string
-	// A topology shown independently of the provider. One report is all a
-	// single GPU needs (QD-2142, verifyGpus). No current NRAS claim can
-	// establish a multi-GPU topology on its own.
+	// Its chip, by the verifier's word.
+	chip string
+	// The topology that all of the machine's reports show together (attestGpuTopology).
 	topology string
+}
+
+// What a GPU verifier found: each device's claims, in the evidence's order, and the verifier's name (nras, local).
+type attestGpuVerdict struct {
+	gpus     []*AttestGpuClaims
+	switches []*AttestGpuClaims
+	verifier string
 }
 
 // What a GPU verifier checks one machine's GPUs against.
 type attestGpuArgs struct {
 	Evidence *AttestGpuEvidence
-	// The nonce the GPUs' evidence must answer, as the scheme derives it.
+	// Whether the GPUs' reports have NVIDIA's header (attestDeviceReport.headed).
+	Headed bool
+	// The nonce the evidence must answer, as the scheme derives it.
 	Nonce []byte
+	// How many GPUs the instance must have: the profile's, or fewer where the policy says so for the model.
+	Count int
 	// The newest verified policy and the profile the CPU evidence matched, whose GPU model and count every GPU must
 	// meet.
 	Policy  *ComputePolicy
@@ -257,9 +270,8 @@ type attestGpuArgs struct {
 // What checks a machine's GPUs: ATTEST-M15-01's NRAS client, then ATTEST-M15-02's local verifier. Implementations are
 // safe for concurrent use.
 type attestGpuVerifier interface {
-	// Each GPU's claims, in the evidence's order, and the verifier's name for the result (nras, local); an error names
-	// the check that failed.
-	verifyGpus(ctx context.Context, args *attestGpuArgs) ([]*AttestGpuClaims, string, error)
+	// The devices' claims; an error names the check that failed.
+	verifyGpus(ctx context.Context, args *attestGpuArgs) (*attestGpuVerdict, error)
 }
 
 // What NewAttestVerifier builds on.
@@ -382,12 +394,12 @@ type attestBinding struct {
 	oneUse bool
 	// The nonce GPU evidence answers, nil where the scheme derives none.
 	gpuNonce []byte
-	// Only a scheme whose CPU report data commits to every SPDM report can
-	// supply these digests. Chutes v1 has no such field.
+	// The digests of the GPUs' reports that the CPU's report data commits to,
+	// nil where the scheme commits to none, which refuses every GPU.
 	gpuReports [][sha256.Size]byte
-	// The scheme has no place for those digests (AttestScheme.gpuPlacementByProvider),
-	// set by its binding here alone.
-	gpuPlacementByProvider bool
+	// The GPUs of a machine that one instance of the model holds, by the
+	// policy; 0 where an instance holds the whole machine.
+	gpuCount int
 	// The provider model id the policy pins for the model, empty for an enclave.
 	providerModelId string
 }
@@ -433,7 +445,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	evidenceSha256 := [sha256.Size]byte{}
 	switch scheme {
 	case AttestSchemeChutesE2e:
-		instance, bodySha256, spkiSha256, failures := self.chutesWrapper(evidence, provider, expected, nonce, now)
+		instance, bodySha256, spkiSha256, failures := self.chutesWrapper(evidence, provider, expected, nonce)
 		for _, failure := range failures {
 			refusal.Failures = append(refusal.Failures, failure)
 		}
@@ -449,7 +461,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			Gpus:       instance.Gpus,
 		}
 		evidenceSha256 = bodySha256
-		binding, err = attestChutesBinding(provider, expected, nonce, spkiSha256)
+		binding, err = attestChutesBinding(provider, expected, nonce, instance, spkiSha256)
 	default:
 		binding, err = attestEnclaveBinding(scheme, expected, nonce)
 	}
@@ -554,23 +566,27 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 
 	// the GPUs, where the profile names any
-	gpuModels, gpuTopology := []string{}, ""
+	gpuModels, gpuTopology, gpuDriverUnrepaired := []string{}, "", false
 	verifierName := self.name
-	if 0 < profile.GpuCount || (evidence.Gpus != nil && 0 < len(evidence.Gpus.Items)) {
-		gpus, gpuVerifierName, err := self.verifyGpus(ctx, evidence.Gpus, binding.gpuNonce, policy, profile, now)
+	if 0 < binding.gpuCountOf(profile) || (evidence.Gpus != nil && 0 < len(evidence.Gpus.Items)) {
+		count := binding.gpuCountOf(profile)
+		verdict, err := self.verifyGpus(ctx, evidence.Gpus, count, binding.gpuNonce, policy, profile, now)
 		if err != nil {
 			refusal.add(AttestCheckGpu, err)
 			return nil, refusal
 		}
-		if err := binding.verifyGpuPlacement(profile, self.settings, evidence.Gpus, gpus); err != nil {
+		if err := binding.verifyGpuPlacement(provider, profile, self.settings, evidence.Gpus, verdict); err != nil {
 			refusal.add(AttestCheckGpu, err)
 			return nil, refusal
 		}
-		pass.Gpus = gpus
-		for _, gpu := range gpus {
+		pass.Gpus = verdict.gpus
+		for _, gpu := range verdict.gpus {
 			gpuModels, gpuTopology = append(gpuModels, gpu.Model), gpu.topology
+			if driver, ok := attestGpuDriver(gpu.DriverVersion); !ok || !attestGpuDriverRepaired(driver) {
+				gpuDriverUnrepaired = true
+			}
 		}
-		verifierName = verifierName + " / " + gpuVerifierName
+		verifierName = verifierName + " / " + verdict.verifier
 	}
 
 	lifetime := self.settings.PassLifetime
@@ -597,7 +613,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		ProviderModelId: binding.providerModelId,
 		GpuTopology:     gpuTopology,
 
-		GpuPlacementUnproven: 0 < len(gpuModels) && binding.gpuPlacementUnproven(),
+		GpuDriverUnrepaired: gpuDriverUnrepaired,
 	}
 	custody := self.custody
 	if evidence.cloud != nil {
@@ -677,22 +693,34 @@ func (self *AttestVerifier) nonceOf(scheme AttestScheme, expected *AttestExpecte
 	return expected.Nonce, nil
 }
 
-// chutes-e2e-v1's binding (§5.5): REPORTDATA from the nonce, the E2E key and the certificate's SPKI hash, the key
-// bound the E2E key, the GPUs' nonce derived from the nonce and the key, and the provider model id the policy pins.
-func attestChutesBinding(provider *ComputePolicyProvider, expected *AttestExpected, nonce []byte, spkiSha256 [sha256.Size]byte) (*attestBinding, error) {
-	reportData, err := AttestReportDataChutesE2e(nonce, expected.E2ePublicKey, spkiSha256[:])
+// chutes-e2e-v1's binding (§5.5): REPORTDATA from the nonce, the E2E key, the instance's workload and the certificate's
+// SPKI hash, the key bound the E2E key, the GPUs' nonce derived from the nonce and the key, and the provider model id
+// the policy pins. REPORTDATA covers the text that the GPUs' reports were read from, and so each of them.
+func attestChutesBinding(provider *ComputePolicyProvider, expected *AttestExpected, nonce []byte, instance *AttestChutesInstance, spkiSha256 [sha256.Size]byte) (*attestBinding, error) {
+	reportData, err := AttestReportDataChutesE2e(nonce, expected.E2ePublicKey, instance.Workload, spkiSha256[:])
 	if err != nil {
 		return nil, err
 	}
 	gpuNonce := attestChutesGpuNonce(nonce, expected.E2ePublicKey)
-	return &attestBinding{
+	binding := &attestBinding{
 		reportData:      reportData,
 		keySha256:       sha256.Sum256(expected.E2ePublicKey),
 		gpuNonce:        gpuNonce[:],
 		providerModelId: provider.ProviderModelId(expected.Model),
-
-		gpuPlacementByProvider: AttestSchemeChutesE2e.gpuPlacementByProvider(),
-	}, nil
+	}
+	if model := provider.Model(expected.Model); model != nil {
+		binding.gpuCount = int(model.GpuCount)
+	}
+	if instance.Gpus != nil {
+		for _, item := range instance.Gpus.Items {
+			report, err := base64.StdEncoding.Strict().DecodeString(item.Evidence)
+			if err != nil {
+				return nil, errors.New("a GPU's report is not base64")
+			}
+			binding.gpuReports = append(binding.gpuReports, sha256.Sum256(report))
+		}
+	}
+	return binding, nil
 }
 
 // The enclave schemes' bindings (§5.5): each recomputed from the device's own inputs, each pass one use. Their GPU
@@ -752,33 +780,62 @@ func attestEnclaveBinding(scheme AttestScheme, expected *AttestExpected, nonce [
 	return nil, fmt.Errorf("%w: a scheme this build does not bind", ErrAttestSchemeInput)
 }
 
-// The GPUs' checks, where the profile names GPUs or the evidence carries any: refused without a GPU verifier, without
+// The GPUs' checks, where the profile or the model's line names GPUs or the evidence carries any: refused without a GPU verifier, without
 // a nonce the scheme derives, or without evidence for a profile that names GPUs; and a profile that names none takes no
-// GPU evidence, since nothing would say what it must match.
-func (self *AttestVerifier) verifyGpus(ctx context.Context, evidence *AttestGpuEvidence, nonce []byte, policy *ComputePolicy, profile *ComputePolicyProfile, now time.Time) ([]*AttestGpuClaims, string, error) {
+// GPU evidence, since nothing would say what it must match. What the devices signed is read here first
+// (attest_gpu_report.go); then the verifier judges the same evidence, and each of its claims must be of the device whose
+// report was read.
+func (self *AttestVerifier) verifyGpus(ctx context.Context, evidence *AttestGpuEvidence, count int, nonce []byte, policy *ComputePolicy, profile *ComputePolicyProfile, now time.Time) (*attestGpuVerdict, error) {
 	if profile.GpuCount == 0 {
-		return nil, "", fmt.Errorf("GPU evidence for profile %s, which names no GPU", profile.Id)
+		return nil, fmt.Errorf("profile %s names no GPU, where the model uses %d or the evidence carries some", profile.Id, count)
 	}
 	if evidence == nil || len(evidence.Items) == 0 {
-		return nil, "", fmt.Errorf("profile %s names %d GPUs and the evidence carries none", profile.Id, profile.GpuCount)
+		return nil, fmt.Errorf("the policy names %d GPUs for profile %s and the evidence carries none", count, profile.Id)
 	}
 	if nonce == nil {
-		return nil, "", errors.New("the scheme derives no nonce for GPU evidence")
+		return nil, errors.New("the scheme derives no nonce for GPU evidence")
 	}
 	if self.gpus == nil {
-		return nil, "", errors.New("this build has no GPU verifier")
+		return nil, errors.New("this build has no GPU verifier")
 	}
-	gpus, name, err := self.gpus.verifyGpus(ctx, &attestGpuArgs{Evidence: evidence, Nonce: nonce, Policy: policy, Profile: profile, Now: now})
-	if err == nil && profile.GpuCount == 1 && len(evidence.Items) == 1 && len(gpus) == 1 && gpus[0] != nil && gpus[0].topology == "" {
-		// the CPU's measurements tell a machine launched with one GPU from one with more, and its one report is here
-		gpus[0].topology = attestGpuTopologySingle
+	if self.settings.GpuMaxCount < len(evidence.Items) || self.settings.GpuMaxCount < len(evidence.Switches) {
+		return nil, fmt.Errorf("evidence of %d GPUs and %d NVSwitches, where at most %d of each are read", len(evidence.Items), len(evidence.Switches), self.settings.GpuMaxCount)
 	}
-	return gpus, name, err
+	gpus, err := attestReadDevices("GPU", evidence.Items, nonce)
+	if err != nil {
+		return nil, err
+	}
+	switches, err := attestReadDevices("NVSwitch", evidence.Switches, nonce)
+	if err != nil {
+		return nil, err
+	}
+	topology, err := attestGpuTopology(gpus, switches)
+	if err != nil {
+		return nil, err
+	}
+	if chip, ok := attestGpuChips[profile.GpuModel]; !ok || gpus[0].chip != chip {
+		return nil, fmt.Errorf("the GPUs are not profile %s's %s", profile.Id, profile.GpuModel)
+	}
+	headed := gpus[0].headed
+	if slices.ContainsFunc(gpus, func(gpu *attestDeviceReport) bool { return gpu.headed != headed }) {
+		return nil, errors.New("the GPUs' reports have different layouts")
+	}
+	verdict, err := self.gpus.verifyGpus(ctx, &attestGpuArgs{Evidence: evidence, Headed: headed, Count: count, Nonce: nonce, Policy: policy, Profile: profile, Now: now})
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(attestDevicesJudged("GPU", gpus, verdict.gpus), attestDevicesJudged("NVSwitch", switches, verdict.switches)); err != nil {
+		return nil, err
+	}
+	for _, gpu := range verdict.gpus {
+		gpu.topology = topology
+	}
+	return verdict, nil
 }
 
 // chutes-e2e-v1's wrapper (ATTEST-M15-01): the instance's entry, the SHA-256 of its signed body as received, and its
 // certificate's SPKI hash, or the failures that refused it; a nil instance means nothing further can be checked.
-func (self *AttestVerifier) chutesWrapper(evidence *AttestEvidence, provider *ComputePolicyProvider, expected *AttestExpected, nonce []byte, now time.Time) (*AttestChutesInstance, [sha256.Size]byte, [sha256.Size]byte, []*AttestFailure) {
+func (self *AttestVerifier) chutesWrapper(evidence *AttestEvidence, provider *ComputePolicyProvider, expected *AttestExpected, nonce []byte) (*AttestChutesInstance, [sha256.Size]byte, [sha256.Size]byte, []*AttestFailure) {
 	failed := func(check string, format string, args ...any) []*AttestFailure {
 		return []*AttestFailure{{Check: check, Err: fmt.Errorf(format, args...)}}
 	}
@@ -801,14 +858,15 @@ func (self *AttestVerifier) chutesWrapper(evidence *AttestEvidence, provider *Co
 		return nil, [sha256.Size]byte{}, [sha256.Size]byte{}, failed(AttestCheckInstance, "the instance is not in the evidence answer")
 	}
 	if expected.Beacon != nil && !slices.Contains(expected.ListedInstanceIds, evidence.InstanceId) {
-		// the broker's fetch names no chute, so only the device's own list ties the instance to the model (§5.6)
+		// an instance that the provider no longer lists for the model takes no request (§5.6)
 		return nil, [sha256.Size]byte{}, [sha256.Size]byte{}, failed(AttestCheckInstance, "beacon evidence for an instance this device's own list does not name")
+	}
+	if instance.Workload.ChuteId != chuteId {
+		return nil, [sha256.Size]byte{}, [sha256.Size]byte{}, failed(AttestCheckModel, "the machine runs another chute than the policy's for %q", expected.Model)
 	}
 	spkiSha256, failures := attestVerifyChutesInstance(&attestChutesArgs{
 		Instance: instance,
-		Provider: provider,
 		Nonce:    nonce,
-		Now:      now,
 		Settings: self.settings,
 	})
 	return instance, sha256.Sum256(instance.AttestedBody), spkiSha256, failures

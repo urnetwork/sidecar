@@ -81,6 +81,9 @@ type toolchainManifest struct {
 	// for. It isn't in the id: what it asks of the compiler is in each call
 	BuildTool *manifestFile     `json:"buildTool,omitempty"`
 	Packages  []manifestPackage `json:"packages"`
+	// the hash of the source that ur was compiled from, for cmd/gotoolchainpack to tell a toolchain that is behind it. Its
+	// archive is in the id already
+	BridgeSum string            `json:"bridgeSum,omitempty"`
 	Godebugs  []manifestGodebug `json:"godebugs"`
 	// the build tags of the release's experiments for wasip1/wasm
 	ToolTags []string `json:"toolTags"`
@@ -297,7 +300,14 @@ func build(goRoot string, folders *buildFolders, nativeTargets []string, sums ma
 	// the standard library alone has a committed hash: the bridge's package changes with sidecar's own source
 	nameHashes["library"] = hashPackages(manifest.Packages)
 	if folders.bridge != "" {
-		bridge, err := buildBridge(libraryRoot, folders.bridge, workDirectory, outputDirectory, manifest.Packages)
+		files, err := bridgeFiles(folders.bridge)
+		if err != nil {
+			return nil, err
+		}
+		if manifest.BridgeSum, err = hashTree(files); err != nil {
+			return nil, err
+		}
+		bridge, err := buildBridge(libraryRoot, files, workDirectory, outputDirectory, manifest.Packages)
 		if err != nil {
 			return nil, err
 		}

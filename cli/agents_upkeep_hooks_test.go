@@ -219,11 +219,11 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return view.Card.IsRetired(), "its card stands"
 	})
-	if view, err := client.Card(phone.ctx, "asker"); err != nil || view.Card.IsRetired() {
-		t.Fatalf("another agent ended with it: %v", err)
+	// longer than the outbox waits for its next try, at passTime's pace: a jump ends the phone's own check of its store under way, and
+	// the store then takes no call until the next check, for longer than a call tries again
+	for next := phone.net.Clock().Now().Add(sidecar.DefaultSkillSettings().OutboxRetryWait); phone.net.Clock().Now().Before(next); {
+		testPassStep(phone.ctx, phone.net.Clock(), 100*time.Millisecond)
 	}
-	// longer than the outbox waits for its next try
-	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().OutboxRetryWait)
 	phone.await("the outbox still holds the ended agent's message", func() (bool, string) {
 		sent, err := client.FlushOutbox(phone.ctx)
 		if err != nil {
@@ -231,6 +231,19 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return len(sent) == 0, "it was sent"
 	})
+	phone.await("the other agent's card", func() (bool, string) {
+		view, err := client.Card(phone.ctx, "asker")
+		if err != nil {
+			return false, err.Error()
+		}
+		if view.Card.IsRetired() {
+			t.Fatal("another agent ended with it")
+		}
+		return true, ""
+	})
+	// time passes from here on: a call that the store asks to come again waits for that on this clock
+	stop := phone.passTime()
+	defer stop()
 	if texts, _ := phone.inbox(running, "asker"); len(texts) != 0 {
 		t.Fatalf("an ended agent's messages were sent: %q", texts)
 	}

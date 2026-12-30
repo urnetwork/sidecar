@@ -36,6 +36,7 @@ type CalendarFlowWorldForTest struct {
 	approval *testApprovalWorld
 	mail     *testHarnessMail
 	harness  *Harness
+	model    string
 	agent    HarnessAgent
 	log      *harnessEventLog
 	events   []*HarnessEvent
@@ -57,7 +58,10 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	tools, err := NewCalendarTools(&CalendarToolsArgs{Links: links, Transport: transport,
 		Policy:    func(context.Context) (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: true}, nil },
 		MailReads: mail.tools, Clock: approval.clock,
-		Component: func() (*CalendarComponent, error) { return component, nil }})
+		Component: func() (*CalendarComponent, error) { return component, nil },
+		SessionYeses: func() (*CalendarSessionYeses, error) {
+			return &CalendarSessionYeses{Inbox: approval.inbox, Runs: approval.runs}, nil
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +112,7 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &CalendarFlowWorldForTest{t: t, approval: approval, mail: mail, harness: harness, agent: agent, log: harnessCollect(t, agent)}
+	return &CalendarFlowWorldForTest{t: t, approval: approval, mail: mail, harness: harness, model: model, agent: agent, log: harnessCollect(t, agent)}
 }
 
 // The ids of the mailbox's unread messages, newest first, as mail_list names them, read in a run of their own.
@@ -123,6 +127,22 @@ func (self *CalendarFlowWorldForTest) MailIds() []string {
 		ids = append(ids, message.Id)
 	}
 	return ids
+}
+
+// The world as another agent that this one launched sees it, in the same session.
+func (self *CalendarFlowWorldForTest) Child() *CalendarFlowWorldForTest {
+	self.t.Helper()
+	parent := self.agent.(*harnessAgent)
+	agent, err := self.harness.startAgent(context.Background(), &HarnessAgentSpec{Model: self.model, Parent: &parent.id}, &harnessAgentStart{parent: parent, depth: 1})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return &CalendarFlowWorldForTest{t: self.t, approval: self.approval, mail: self.mail, harness: self.harness, model: self.model, agent: agent, log: harnessCollect(self.t, agent)}
+}
+
+// How many requests were filed so far.
+func (self *CalendarFlowWorldForTest) RequestCount() int {
+	return len(testCalendarRequests(self.approval))
 }
 
 // Prompts the agent with text, the person's input.

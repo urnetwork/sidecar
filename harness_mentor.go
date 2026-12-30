@@ -120,7 +120,7 @@ func (self *Harness) switchMentor(ctx context.Context, name, model string) {
 		defer self.stateLock.Unlock()
 		var named []*harnessAgent
 		for _, agent := range self.agents {
-			if agent.name == name && agent.cardMentor {
+			if agent.cardName() == name && agent.cardMentor {
 				named = append(named, agent)
 			}
 		}

@@ -15,8 +15,8 @@
 // CTRUST's acknowledgment (urHarnessDisclosureEntry, which ur harness's dialog uses too), and the prompt asked again;
 // without a terminal, or in a build CTRUST's texts are not in yet, the command answers disclosure_required with its fix.
 // Every delta passes HarnessSanitize before it reaches the terminal, and a refusal prints its code and the router's own
-// words, never a provider's. A call that fails after part of its answer leaves that part on stdout and exits 1. What no
-// check shows of the machine that answered (AttestGpuNotes) follows on stderr, in the words that the model lists have
+// words, never a provider's. A call that fails after part of its answer leaves that part on stdout and exits 1. What is
+// true of the GPUs of the machine that answered (AttestGpuNotes) follows on stderr, in the words that the model lists have
 // beside the model.
 
 package cli

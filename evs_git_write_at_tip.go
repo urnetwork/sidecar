@@ -4,10 +4,10 @@
 // owner decisions 81, 141; D-EVS-22; GIT-M13-03): head mode, and a desktop daemon with no system git, commit the one
 // path on the ref's tip through the bundled git and publish it, where §16.2 had them answer EVS_GIT_REF:
 //
-//	store    a scratch repository under the client's temporary directory, made for the try and removed after it: the
-//	         ref fetched into it with every blob deferred, so only trees and commits are rebuilt and no file's content
-//	         is read. Nothing of it reaches the run, which is answered the push's id and versions alone, so the fetch
-//	         judges no push's provenance and taints nothing
+//	store    a scratch repository (scratchGit) under the client's temporary directory, or in the memory of a page, which
+//	         has no directory, made for the try and removed after it: the ref fetched into it with every blob deferred,
+//	         so only trees and commits are rebuilt and no file's content is read. Nothing of it reaches the run, which is
+//	         answered the push's id and versions alone, so the fetch judges no push's provenance and taints nothing
 //	check    each try only while the path's newest version on evs is still base_version, 0 for a path that does not
 //	         stand, so a write never lands over a change it did not see (ErrEvsPathMoved)
 //	commit   the tip's tree with the one path written or removed (a file in the way of a directory replaced, as
@@ -30,7 +30,7 @@
 // TemporaryDirectory, which is the instance's own and is emptied as it opens, so a killed try leaves nothing: one over
 // the client's sealed store is not built (incomplete). A refusal names no path or content (I-13).
 //
-// On every leg but the forwarding role's and the page Worker's (GIT-M13-08 brings the page leg). Safe for concurrent
+// On every leg but the forwarding role's and the small core's (sidecar_http). Safe for concurrent
 // use: the tip CAS orders tries against every other publisher of the ref.
 
 package sidecar
@@ -40,7 +40,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -175,28 +174,12 @@ func (self *EvsRepo) writeAtTipBundled(ctx context.Context, args *EvsWriteAtTipA
 // moved tip answers the push's GitPushRejectedError; every other failure is answered as the file header's answers
 // row says.
 func (self *EvsRepo) writeAtTipTry(ctx context.Context, refName []byte, args *EvsWriteAtTipArgs, clientId Id) (EvsGitOid, error) {
-	dir, err := os.MkdirTemp(self.client.args.TemporaryDirectory, "ur-write-at-tip-")
-	if err != nil {
-		return EvsGitOid{}, err
-	}
-	defer os.RemoveAll(dir)
-	fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
-	if err != nil {
-		return EvsGitOid{}, err
-	}
-	defer closeFileSystem()
 	branch := string(refName)
-	url := (&GitRemoteUrl{Network: self.client.args.NetworkId.String(), RepoId: self.repoId}).String()
-	repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Remote: url, Branch: branch})
+	repository, closeScratch, err := self.scratchGit(ctx, branch)
 	if err != nil {
 		return EvsGitOid{}, err
 	}
-	// every blob deferred, and nothing judged: no byte of what the fetch rebuilds reaches the run
-	repository.state.Lazy = true
-	trustTrees := func(ctx context.Context, signerSidecarId Id, provenance *EvsPushProvenance) bool { return true }
-	if err := repository.Connect(&GitEvsArgs{Evs: self.client, Trust: trustTrees}); err != nil {
-		return EvsGitOid{}, err
-	}
+	defer closeScratch()
 	fetched, err := repository.Fetch(ctx, []string{branch})
 	if err != nil {
 		return EvsGitOid{}, err

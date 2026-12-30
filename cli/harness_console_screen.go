@@ -37,7 +37,7 @@ type urHarnessLiveScreen struct {
 	templates      *urTemplateConsole
 	skills         *urSkillConsole
 	templateClosed bool
-	// Whether the approval over the screen stands for a request that is not read yet (approvalWaits).
+	// Whether the approval over the screen stands for a request that is not read yet, or not whole (approvalWaits).
 	approvalUnread bool
 	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
 	overruns        *sidecar.ComputeOverrunsView

@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -350,7 +351,7 @@ func testVaultFinishedAsAnotherDevicePutsItAway(t *testing.T, stops bool) {
 	world.close(first)
 	world.net.Faults().Clear()
 
-	held, release, landed := world.holdDeletion(!stops)
+	held, release, landed := world.holdDeletion(begun, !stops)
 	world.open(second)
 	world.awaitClosed("the other device's RepoDelete", held)
 
@@ -396,7 +397,7 @@ func TestVaultFinishedBetweenTheTwoLooksIsRestored(t *testing.T) {
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
 	world.close(first)
 	world.net.Faults().Clear()
-	held, release, _ := world.holdDeletion(true)
+	held, release, _ := world.holdDeletion(begun, true)
 	world.open(second)
 	world.awaitClosed("the other device's RepoDelete", held)
 	// nothing moves the clock from here on, so the wait between the two looks shows by when it ends
@@ -436,9 +437,10 @@ func TestVaultFinishedBetweenTheTwoLooksIsRestored(t *testing.T) {
 	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 }
 
-// Holds each RepoDelete on its way to the network's log until release: held closes at the first, and landed once one is
-// in the log and evs knows of it. Where answers is false that one's sender never hears of it.
-func (self *testMemberVaultWorld) holdDeletion(answers bool) (held <-chan struct{}, release func(), landed <-chan struct{}) {
+// Holds each RepoDelete of the vault begun on its way to the network's log until release: held closes at the first, and
+// landed once one is in the log and evs knows of it. Where answers is false that one's sender never hears of it. Another
+// repo's fails the test: a device that starts again on a log from before the vault made one of its own beside it.
+func (self *testMemberVaultWorld) holdDeletion(begun sidecar.Id, answers bool) (held <-chan struct{}, release func(), landed <-chan struct{}) {
 	api := self.engines.Api()
 	reached, released, entered := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var holds, lands sync.Once
@@ -448,6 +450,14 @@ func (self *testMemberVaultWorld) holdDeletion(answers bool) (held <-chan struct
 			return nil, err
 		}
 		if signed.GetType() != uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
+			return api.AppendStatement(ctx, self.networkId, signedBytes)
+		}
+		deletion := &protocol.RepoDelete{}
+		if err := proto.Unmarshal(signed.GetBody(), deletion); err != nil {
+			return nil, err
+		}
+		if repoId := deletion.GetRepoId(); !bytes.Equal(repoId, begun.Bytes()) {
+			self.t.Errorf("repo %x is deleted, and the vault is %s", repoId, begun)
 			return api.AppendStatement(ctx, self.networkId, signedBytes)
 		}
 		holds.Do(func() { close(reached) })
@@ -483,7 +493,8 @@ func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*si
 		for _, running := range devices {
 			deletion := running.ConfigFollower().VerifiedState().Repo(begun).GetDeletion()
 			if deletion.GetDeletedAt() == 0 || deletion.GetRestoredAt() == 0 {
-				return false, fmt.Sprintf("%v", deletion)
+				return false, fmt.Sprintf("%s: %v; it read the log to %v, %v", running.Identity().SidecarId, deletion, running.ConfigFollower().Status().Pin,
+					running.ConfigFollower().Client().FollowError())
 			}
 		}
 		return true, ""

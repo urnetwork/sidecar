@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -331,12 +332,12 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 }
 
 // A Harness on core, whose device is caller, and an agent of it that was asked for work in 20 minutes.
-func (self *testRemoteChildParent) plan(t *testing.T, core *Sidecar, caller Id) {
+func (self *testRemoteChildParent) plan(t *testing.T, core *Sidecar, caller Id, changes ...func(args *HarnessArgs)) {
 	t.Helper()
 	cards := newTestAgentCardsWorld(t)
 	cards.members[caller], cards.consented[caller] = cards.member, true
 	client := cards.client(caller)
-	agents := newTestAgentsHarness(t, client)
+	agents := newTestAgentsHarness(t, client, changes...)
 	entry, err := agents.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)
@@ -382,6 +383,35 @@ func (self *testRemoteChildParent) linkedHost(t *testing.T) (dial func(authorize
 			stop: func() bool { return true }, authorize: authorize,
 		}
 	}, far
+}
+
+// Answers on the host's end of the link as a device that started registered: says on asked that its end was asked for, and
+// tells it once answer is closed.
+func (self *testRemoteChildParent) answerChild(t *testing.T, far HarnessAttachLink, registered *harnessChildRegistration, end any, asked chan<- struct{}, answer <-chan struct{}) {
+	host := NewHarnessRpcCodec(far, HarnessRpcReceiver, nil)
+	host.mode = HarnessRpcModeManage
+	for {
+		cmd, err := host.ReadCommand()
+		if err != nil {
+			return
+		}
+		var data any = registered
+		if cmd.Type != HarnessRpcLaunchAgent {
+			close(asked)
+			<-answer
+			data = end
+		}
+		reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, data)
+		if err == nil {
+			err = host.WriteResponse(reply)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		if cmd.Type != HarnessRpcLaunchAgent {
+			return
+		}
+	}
 }
 
 // A carried pipe as the ssh channel that a link reads and writes.
@@ -493,7 +523,7 @@ func TestHarnessRemoteChildAwaitsItsParentsStatus(t *testing.T) {
 	}
 }
 
-// A parent that reads something untrusted while its launch on another device is being made, as another child's answer,
+// A parent that reads something untrusted while its launch on another device is being made, as another child's tainted answer,
 // has the launch made again under its taint, once. It was refused, and its step told as one that could not start (DUE-20).
 func TestHarnessRemoteChildStartsAgainUnderItsParentsTaint(t *testing.T) {
 	world := newTestRemoteChildParent(t)
@@ -539,7 +569,7 @@ func TestHarnessRemoteChildStartsAgainWhenItsLinkSendsNothing(t *testing.T) {
 		}
 		return dial(func(ctx context.Context, link HarnessAttachLink, _ Id) error {
 			if looks += 1; looks == 2 {
-				// another child's answer, read after the first look at the link
+				// another child's tainted answer, read after the first look at the link
 				if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
 					t.Error(err)
 				}
@@ -659,5 +689,110 @@ func TestHarnessRemoteChildFollowedUntilItsTimeRunsOut(t *testing.T) {
 	}
 	if line := "an agent on another device gave no answer: its time ran out"; !strings.Contains(world.log.all(), line) {
 		t.Errorf("the log lacks %q:\n%s", line, world.log.all())
+	}
+}
+
+// Q-HARN-8 (b), decision 1687. What a child on another computer of the person's answers taints its parent's run where the
+// run over there was tainted, and leaves it as it was otherwise. It taints as well wherever that isn't certain, and an
+// answer that isn't this child's, or that says less than its launch did, isn't read at all.
+func TestHarnessRemoteChildAnswerTaintsAsItsRun(t *testing.T) {
+	untainted, tainted := map[string]any{"tainted": false}, map[string]any{"tainted": true}
+	taintParent := func(child *HarnessRemoteChild) {
+		if err := child.parent.run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+			t.Error(err)
+		}
+	}
+	taintedAtLaunch := func(child *HarnessRemoteChild) {
+		taintParent(child)
+		child.origin = HarnessRunOrigin(*child.origin.RunId, *child.origin.AgentId, true)
+	}
+	for _, c := range []struct {
+		name string
+		// what the host says beside the end itself
+		said map[string]any
+		// a change between the launch and the answer
+		change func(child *HarnessRemoteChild)
+		// whether the answer is read at all, whether it is tainted, and whether the parent's run is once it came
+		refused, tainted, parentTainted bool
+	}{
+		{name: "an untainted run's", said: untainted},
+		{name: "a tainted run's", said: tainted, tainted: true, parentTainted: true},
+		{name: "one with no word of its taint", tainted: true, parentTainted: true},
+		{name: "one with an empty word of its taint", said: map[string]any{"tainted": nil}, tainted: true, parentTainted: true},
+		{name: "one of an enclave that isn't the member's", said: untainted, change: func(child *HarnessRemoteChild) {
+			child.target.DeviceId, child.target.EnclaveId, child.target.Incarnation = Id{}, NewId(), 1
+		}, tainted: true, parentTainted: true},
+		{name: "one of a device that isn't the member's", said: untainted, change: func(child *HarnessRemoteChild) {
+			child.target.DeviceId = NewId()
+		}, tainted: true, parentTainted: true},
+		{name: "an untainted run's for a parent tainted since the launch", said: untainted, change: taintParent, parentTainted: true},
+		{name: "a tainted run's for a parent tainted at the launch", said: tainted, change: taintedAtLaunch, tainted: true, parentTainted: true},
+		{name: "an untainted run's for a parent tainted at the launch", said: untainted, change: taintedAtLaunch, refused: true, parentTainted: true},
+		{name: "another run's", said: map[string]any{"tainted": false, "run": NewId()}, refused: true},
+	} {
+		world := newTestRemoteChildParent(t)
+		parent := world.parent
+		if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(parent.name), Status: &AgentStatus{
+			State: AgentStateWorking, RunId: parent.run.Id(), Activity: "planning", Updated: world.cards.now(),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		dial, far := world.linkedHost(t)
+		world.reached = func() {}
+		world.link = func() *HarnessRemoteSession {
+			return dial(func(context.Context, HarnessAttachLink, Id) error { return nil })
+		}
+		registered := &harnessChildRegistration{Agent: NewId(), Run: NewId(), Card: NewId(), Name: "helper"}
+		end := map[string]any{"agent": registered.Agent, "run": registered.Run, "ended": true, "checked": true, "marks": 0, "text": "done"}
+		maps.Copy(end, c.said)
+		asked, answer := make(chan struct{}), make(chan struct{})
+		go world.answerChild(t, far, registered, end, asked, answer)
+		child, err := world.harness.launchRemote(t.Context(), parent, world.target, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+		})
+		if err != nil || child == nil {
+			t.Fatalf("%s: the start answered %v:\n%s", c.name, err, world.log.all())
+		}
+		for i, step := range []<-chan struct{}{asked, child.done} {
+			select {
+			case <-step:
+			case <-time.After(testScaled(30 * time.Second)):
+				t.Fatalf("%s: step %d never came:\n%s", c.name, i, world.log.all())
+			}
+			if i == 0 {
+				if c.change != nil {
+					c.change(child)
+				}
+				close(answer)
+			}
+		}
+		if parent.run.Tainted() != c.parentTainted {
+			t.Fatalf("%s: the parent's run is tainted %t, want %t:\n%s", c.name, parent.run.Tainted(), c.parentTainted, world.log.all())
+		}
+		for _, checked := range []bool{false, true} {
+			origin, text, err := child.readAnswer(t.Context(), checked)
+			if c.refused {
+				if err == nil || origin != nil || text != "" {
+					t.Fatalf("%s was read: %q, %+v", c.name, text, origin)
+				}
+				continue
+			}
+			if err != nil || text != "done" || origin.Tainted != c.tainted || *origin.RunId != registered.Run || *origin.AgentId != registered.Agent {
+				t.Fatalf("%s: %q, %+v, %v:\n%s", c.name, text, origin, err, world.log.all())
+			}
+		}
+		// the message of the child's end says the same and changes no more than the answer did
+		if _, err := parent.startRun(); err != nil {
+			t.Fatal(err)
+		}
+		err = parent.hearRemoteChild(child)
+		parent.stateLock.Lock()
+		told := parent.steering
+		parent.steering = nil
+		parent.stateLock.Unlock()
+		parent.endRun()
+		if err != nil || len(told) != 1 || strings.Contains(told[0].text, "done") == c.refused || parent.run.Tainted() != c.parentTainted {
+			t.Fatalf("%s: the parent was told %+v, %v, and its run is tainted %t", c.name, told, err, parent.run.Tainted())
+		}
 	}
 }

@@ -71,7 +71,7 @@ func (self *fileWorkspaceTarget) read(ctx context.Context, name string) (*fileEd
 		return nil, errHarnessDesignNotAllowed
 	}
 	link := &protocol.FileLink{Kind: 7, Who: 1, Where: snapshot.where(), SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: name, Path: name}
-	version := &fileEditorVersion{path: name, link: link, location: self.agent.name, size: row.file.Size, changedSeconds: row.file.ChangedSeconds}
+	version := &fileEditorVersion{path: name, link: link, location: self.agent.cardName(), size: row.file.Size, changedSeconds: row.file.ChangedSeconds}
 	if row.file.Size > uint64(self.settings.ReadByteCount) {
 		version.viewOnly = fileTooLargeReason
 		return version, nil

@@ -55,7 +55,7 @@ var providerKeyDisclosureWordings = []*providerKeyDisclosureWords{
 	{
 		provider: ProviderKeyOpenAi, reader: "OpenAI",
 		summary: "Uses your own OpenAI API key from your own devices. OpenAI reads everything in these conversations.",
-		read:    "OpenAI says it doesn't train on what the API gets unless you opt in, and may keep it for up to 30 days to look for abuse.",
+		read:    "OpenAI says it doesn't train its models on what the API gets unless you opt in, but may use some customers' content to train the systems that detect abuse. It may keep what it gets for up to 30 days to look for abuse.",
 		end:     "Only you can, on OpenAI's page for API keys.",
 	},
 	{
@@ -131,10 +131,16 @@ func providerKeyDisclosureId(id string) bool {
 // The text of id that counts under policy, which may be nil: this build's, or the policy's where that is newer and in a
 // form the registry takes. Nil for a provider this build doesn't list.
 func providerKeyDisclosureOf(policy *ComputePolicy, id string, settings *ComputeDisclosureSettings) *ComputePolicyDisclosure {
+	return computeDisclosureNewest(providerKeyDisclosures, policy, id, settings)
+}
+
+// The text of id that counts under policy, which may be nil, where this build ships one: shipped's, or the policy's where
+// that is newer and in a form the registry takes. Nil for an id shipped has none of.
+func computeDisclosureNewest(shipped []*ComputePolicyDisclosure, policy *ComputePolicy, id string, settings *ComputeDisclosureSettings) *ComputePolicyDisclosure {
 	var newest *ComputePolicyDisclosure
-	for _, shipped := range providerKeyDisclosures {
-		if shipped.Id == id {
-			newest = shipped
+	for _, held := range shipped {
+		if held.Id == id {
+			newest = held
 		}
 	}
 	if newest == nil || policy == nil {
@@ -152,8 +158,12 @@ func providerKeyDisclosureOf(policy *ComputePolicy, id string, settings *Compute
 	return newest
 }
 
-// The text of any id that counts under policy: a key's as above, any other one the policy's alone. Nil for none.
+// The text of any id that counts under policy: a key's as above, a yes's for one session likewise
+// (limited_use_yes.go), any other one the policy's alone. Nil for none.
 func computeDisclosureEntryOf(policy *ComputePolicy, id string) *ComputePolicyDisclosure {
+	if limitedUseYes(id) {
+		return limitedUseYesDisclosureOf(policy, id, DefaultComputeDisclosureSettings())
+	}
 	if providerKeyDisclosureId(id) {
 		return providerKeyDisclosureOf(policy, id, DefaultComputeDisclosureSettings())
 	}

@@ -434,10 +434,11 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 		refKey:     self.args.refKey,
 		groupInbox: self.args.groupInbox,
 	}
+	paths = slices.DeleteFunc(paths, func(path string) bool {
+		return indexExcluded(indexPlace{repoKind: view.repoKind, groupInbox: self.args.groupInbox, path: path})
+	})
+	indexReadAhead(content, paths)
 	for _, path := range paths {
-		if indexExcluded(indexPlace{repoKind: view.repoKind, groupInbox: self.args.groupInbox, path: path}) {
-			continue
-		}
 		state, err := content.State(ctx, path, ref.pin)
 		if err != nil {
 			return nil, nil, err

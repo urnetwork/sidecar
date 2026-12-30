@@ -73,7 +73,8 @@ func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarness
 	return item, true, nil
 }
 
-// Whether the takeover over the screen is of an approval whose request is not read yet, to be asked for again.
+// Whether the takeover over the screen is of an approval whose request is not read yet, or not whole, to be asked for
+// again.
 func (self *urHarnessLiveScreen) approvalWaits() bool {
 	return self.approvalUnread && self.input.focus == urHarnessFocusTakeover &&
 		strings.HasPrefix(self.input.activePill.subject, urHarnessApprovalSubject) && self.input.activeTakeoverRows() != nil
@@ -91,9 +92,15 @@ func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urH
 			add(key+"-"+strconv.Itoa(index), line, false)
 		}
 	}
-	note("action", approval.text)
 	item, read, err := self.view.approvalHere(ctx, approval)
-	self.approvalUnread = !read
+	// one that lacks the line of a disclosure takes a yes once that is here, so it is asked for again too
+	self.approvalUnread = !read || item != nil && item.AwaitsDisclosure
+	action := approval.text
+	if item != nil && item.Text != "" {
+		// the request as this device answers it, with the disclosure that opens it, which the run's event is without
+		action = item.Text
+	}
+	note("action", action)
 	if item == nil {
 		if err != nil {
 			note("cause", "This device can't read the request now: "+err.Error())
