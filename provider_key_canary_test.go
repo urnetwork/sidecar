@@ -73,8 +73,15 @@ func TestProviderKeyIsSeenByNobody(t *testing.T) {
 		// what a program that is started now is given
 		said["a child's environment"] = strings.Join(os.Environ(), "\n")
 		for where, text := range said {
-			// four letters say something in words, and nothing in a sealed file, which may hold any four
-			if testProviderKeyShows(text, key) || where != "the server's files" && strings.Contains(text, key[len(key)-4:]) {
+			has := testProviderKeyShows(text, key) || strings.Contains(text, key[len(key)-4:])
+			if where == "the server's files" {
+				// a sealed file may hold any few letters, so there only a longer piece is the key's
+				has = false
+				for start := 0; start+12 <= len(key); start++ {
+					has = has || strings.Contains(text, key[start:start+12])
+				}
+			}
+			if has {
 				t.Errorf("%s: %s has a part of the key", step, where)
 			}
 		}
