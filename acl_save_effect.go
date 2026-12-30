@@ -40,7 +40,7 @@ func (self *TeamAccessRule) TextFields() (*AclPolicyRuleFields, error) {
 // The policy document that the next save starts from, byte for byte, and its config version, for a device that may save
 // one; ErrAclPolicyEditNoDocument where the network has none.
 func (self *Sidecar) AclPolicySource(ctx context.Context) (*AclPolicyDocument, error) {
-	_, state, tip, err := self.aclSaveContext(ctx, true)
+	_, _, tip, err := self.aclSaveContext(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -51,5 +51,6 @@ func (self *Sidecar) AclPolicySource(ctx context.Context) (*AclPolicyDocument, e
 	if source == nil {
 		return nil, ErrAclPolicyEditNoDocument
 	}
-	return &AclPolicyDocument{Source: string(source), Saved: true, ConfigVersion: state.Base().GetConfigVersion()}, nil
+	// the newest head's, which can be newer than the signed base this device goes by
+	return &AclPolicyDocument{Source: string(source), Saved: true, ConfigVersion: tip.Version}, nil
 }
