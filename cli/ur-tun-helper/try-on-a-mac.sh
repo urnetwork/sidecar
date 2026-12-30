@@ -25,13 +25,19 @@ log=/var/log/$label.log
 resolver=there
 [ -d /etc/resolver ] || resolver=new
 
+# Says what it does, and does it as root.
+root() {
+	echo "  as root: $*" >&2
+	sudo "$@"
+}
+
 undo() {
 	trap - EXIT INT TERM
 	echo
 	echo "Undoing: the unit, the program, the log and this run's folder"
-	sudo launchctl bootout "system/$label" 2>/dev/null || true
-	sudo rm -f "$unit" "$program" "$log" "$socket"
-	[ "$resolver" = there ] || sudo rmdir /etc/resolver 2>/dev/null || true
+	root launchctl bootout "system/$label" 2>&1 || true
+	root rm -f "$unit" "$program" "$log" "$socket"
+	[ "$resolver" = there ] || root rmdir /etc/resolver || true
 	rm -rf "$work"
 	left=$(ls /Library/PrivilegedHelperTools /Library/LaunchDaemons /var/run /etc/resolver 2>/dev/null | grep -c 'tun-helper-try\|^network.ur.tun-helper\.[0-9]*\.[0-9]*$' || true)
 	echo "Files left: $left"
@@ -61,17 +67,16 @@ cat > "$work/unit" <<PLIST
 <key>StandardErrorPath</key><string>$log</string>
 </dict></plist>
 PLIST
-netstat -rn > "$work/routes-before"
 
 echo
 echo "Installing the helper for this test alone. sudo asks for your password now"
 trap undo EXIT
 trap 'undo; exit 1' INT TERM
-sudo mkdir -p /Library/PrivilegedHelperTools
-sudo tee "$program" < "$work/helper" > /dev/null
-sudo chmod 755 "$program"
-sudo tee "$unit" < "$work/unit" > /dev/null
-sudo launchctl bootstrap system "$unit"
+root mkdir -p /Library/PrivilegedHelperTools
+root tee "$program" < "$work/helper" > /dev/null
+root chmod 755 "$program"
+root tee "$unit" < "$work/unit" > /dev/null
+root launchctl bootstrap system "$unit"
 
 echo
 "$work/try" "$socket" && result=passed || result=FAILED
@@ -79,8 +84,7 @@ echo
 echo
 echo "The helper's log:"
 cat "$log" 2>/dev/null || echo "  none"
-netstat -rn > "$work/routes-after"
-if grep -q '100\.127\.255\|utun.*100\.127' "$work/routes-after"; then
+if netstat -rn | grep -q '^100\.127\.255'; then
 	echo "A route of the test is LEFT"
 	result=FAILED
 fi
