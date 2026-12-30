@@ -41,6 +41,9 @@ func urTunHelperSocketPath(uid int) string {
 	return fmt.Sprintf("/var/run/%s.%d.sock", urTunHelperLabel, uid)
 }
 
+// What one's own build of ur hears from a helper that an ur of ours installed.
+var errUrTunHelperNotOurs = errors.New("ur tun's helper answers only an ur signed by URnetwork. For your own build, run its own ur tun helper install")
+
 var _ urTunSystem = (*urTunHelperSystem)(nil)
 var _ urTunPastEndSystem = (*urTunHelperSystem)(nil)
 
@@ -97,6 +100,9 @@ func urTunHelperCall(socketPath string, open bool, timeout time.Duration) (*net.
 		}
 		welcome := &tunhelper.Welcome{}
 		err = tunhelper.Read(io.MultiReader(bytes.NewReader(start), conn), welcome)
+		if err == nil && welcome.Refused {
+			return nil, nil, errUrTunHelperNotOurs
+		}
 		if err == nil && open && device == nil {
 			err = errors.New("no descriptor came with it")
 		}
@@ -108,6 +114,9 @@ func urTunHelperCall(socketPath string, open bool, timeout time.Duration) (*net.
 	}()
 	if err != nil {
 		conn.Close()
+		if err == errUrTunHelperNotOurs {
+			return nil, nil, nil, err
+		}
 		return nil, nil, nil, fmt.Errorf("ur's tunnel helper did not answer: %w", err)
 	}
 	conn.SetDeadline(time.Time{})

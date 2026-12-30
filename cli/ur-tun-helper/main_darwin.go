@@ -4,6 +4,7 @@
 //
 //	start    launchd listens on a socket that only that person may open, and starts one of these for each connection,
 //	         with the connection as its standard input (install.sh's plist, cli/tun_helper_install_darwin.go)
+//	caller   that person's account, and an ur that we signed, asked of the kernel after each message (caller_darwin.go)
 //	ask      tunhelper.go: hello, then set as often as the tunnel changes. Each set is held to that file's bounds
 //	end      when the connection ends, for whatever reason, all that was set comes off and the program ends
 //	crash    the next one to start takes off what one that died left (left_darwin.go)
@@ -33,6 +34,12 @@ import (
 // How long the other end has for its hello.
 const helloTimeout = 10 * time.Second
 
+// The word behind the person's number that lets a program we didn't sign call: one's own build of ur. It stands in the
+// plist, which only root writes, after the person's password.
+const ownBuild = "own-build"
+
+var errNotOurs = errors.New("a program that URnetwork didn't sign called")
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	log.SetPrefix("[" + strconv.Itoa(os.Getpid()) + "] ")
@@ -44,7 +51,7 @@ func main() {
 
 // Serves the connection launchd passed, for the person whose number root wrote into the plist.
 func run(args []string) error {
-	if len(args) != 1 {
+	if len(args) != 1 && (len(args) != 2 || args[1] != ownBuild) {
 		return errors.New("launchd starts this program, with a person's number")
 	}
 	uid, err := strconv.ParseUint(args[0], 10, 32)
@@ -69,34 +76,18 @@ func run(args []string) error {
 	}()
 	return (&helper{
 		uid:            uint32(uid),
+		ownBuild:       len(args) == 2,
 		kernel:         &darwinKernel{},
 		runDirectory:   "/var/run",
 		namesDirectory: "/etc/resolver",
 	}).serve(conn)
 }
 
-// The account at the other end, by the kernel's word.
-func peerUidOf(conn *net.UnixConn) (uint32, error) {
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var peer *unix.Xucred
-	var peerErr error
-	if err := raw.Control(func(fd uintptr) {
-		peer, peerErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
-	}); err != nil {
-		return 0, err
-	}
-	if peerErr != nil {
-		return 0, peerErr
-	}
-	return peer.Uid, nil
-}
-
 // One run of the program. A test gives it folders of its own and a kernel that only writes down what it is asked.
 type helper struct {
-	uid            uint32
+	uid uint32
+	// Whether any program of that account may call.
+	ownBuild       bool
 	kernel         kernel
 	runDirectory   string
 	namesDirectory string
@@ -105,13 +96,16 @@ type helper struct {
 // Answers conn until it ends or asks for something out of bounds.
 func (self *helper) serve(conn *net.UnixConn) error {
 	// the socket's mode keeps others out already: this asks the kernel as well
-	if peerUid, err := peerUidOf(conn); err != nil || peerUid != self.uid && peerUid != 0 {
+	if peerUid, err := accountOf(conn); err != nil || peerUid != self.uid && peerUid != 0 {
 		return errors.New("another account called")
 	}
 	self.clearLeft()
 	conn.SetReadDeadline(time.Now().Add(helloTimeout))
 	hello := &tunhelper.Hello{}
-	if err := tunhelper.Read(conn, hello); err != nil {
+	if err := self.read(conn, hello); err != nil {
+		if errors.Is(err, errNotOurs) {
+			write(conn, &tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: tunhelper.Build, Refused: true}, nil)
+		}
 		return err
 	}
 	if hello.Protocol < 1 {
@@ -138,7 +132,7 @@ func (self *helper) serve(conn *net.UnixConn) error {
 	log.Print("a tunnel is open")
 	for {
 		wanted := &tunhelper.Set{}
-		if err := tunhelper.Read(conn, wanted); errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		if err := self.read(conn, wanted); errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
 			return nil
 		} else if err != nil {
 			return err
@@ -150,6 +144,17 @@ func (self *helper) serve(conn *net.UnixConn) error {
 			return err
 		}
 	}
+}
+
+// Reads one message, and refuses it from a program that may not call.
+func (self *helper) read(conn *net.UnixConn, message any) error {
+	if err := tunhelper.Read(conn, message); err != nil || self.ownBuild {
+		return err
+	}
+	if signed, err := signatureOf(conn); err != nil || !signed.ours() {
+		return errNotOurs
+	}
+	return nil
 }
 
 // Writes message, with rights, a descriptor's, beside it.

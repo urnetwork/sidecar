@@ -37,6 +37,8 @@ type testTunHelper struct {
 	calls int
 	// what it answers a set, nil for all done
 	answer func(wanted *tunhelper.Set) *tunhelper.Done
+	// whether it takes this ur for none of ours
+	refuses bool
 }
 
 func newTestTunHelper(t *testing.T) *testTunHelper {
@@ -77,7 +79,10 @@ func (self *testTunHelper) serve(conn *net.UnixConn) {
 		return
 	}
 	welcome := &tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: tunhelper.Build}
-	if !hello.Open {
+	if self.refuses {
+		welcome.Refused = true
+	}
+	if !hello.Open || self.refuses {
 		wire, _ := tunhelper.Encode(welcome)
 		conn.Write(wire)
 		return
@@ -330,6 +335,16 @@ func TestTunHelperMissingIsAPrivilege(t *testing.T) {
 	system.ClearPastEnd("ur-test")
 	if calls, open := helper.counts(); calls != 1 || open != 0 {
 		t.Fatalf("%d calls, %d tunnels", calls, open)
+	}
+}
+
+// One's own build, at a helper that an ur of ours installed, hears which command puts that right.
+func TestTunHelperTakesNoUrThatIsNotOurs(t *testing.T) {
+	helper := newTestTunHelper(t)
+	helper.refuses = true
+	opened, err := testTunHelperSystem(newTestDarwinWorld(t), helper).Open("ur-test", connect.DefaultTunnelMtu)
+	if opened != nil || !errors.Is(err, errUrTunHelperNotOurs) || !strings.Contains(err.Error(), "run its own ur tun helper install") {
+		t.Fatalf("%v %v", opened, err)
 	}
 }
 

@@ -282,11 +282,37 @@ func TestTunHelperUsesNoCopyThatChanged(t *testing.T) {
 		}
 		requireTestTunHelperNothing(t, mac)
 	}
-	// one's own build brings one's own helper
+}
+
+// One's own build has no signature of ours for the helper to know it by. Its install says what that means, and the word
+// that allows it stands in root's plist. An ur of ours takes it out again.
+func TestTunHelperForOnesOwnBuild(t *testing.T) {
 	mac := newTestTunHelperMac(t)
-	mac.urSigned, mac.helperSigned = false, false
-	if _, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true}, "y"); err != nil {
-		t.Fatal(err)
+	install := func(ownBuild bool) (string, string) {
+		t.Helper()
+		mac.ran, mac.urSigned, mac.helperSigned = nil, !ownBuild, !ownBuild
+		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true}, "y")
+		if err != nil || len(mac.ran) == 0 {
+			t.Fatalf("%v, ran %q, said %s", err, mac.ran, output)
+		}
+		unit, err := os.ReadFile(mac.unit())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return output, string(unit)
+	}
+	const words, argument = "the helper will answer any program of your account", "<string>501</string>\n\t\t<string>own-build</string>\n\t</array>"
+	for range 2 {
+		if output, unit := install(true); !strings.Contains(output, words) || !strings.Contains(unit, argument) {
+			t.Fatalf("one's own: %s\n%s", output, unit)
+		}
+		if output, unit := install(false); strings.Contains(output, words) || strings.Contains(unit, "own-build") {
+			t.Fatalf("ours: %s\n%s", output, unit)
+		}
+	}
+	mac.urSigned = false
+	if output, err := runTestTunHelper(t, false, true, docopt.Opts{}); err != nil || !strings.Contains(output, "set up by another build of ur") {
+		t.Fatalf("%s %v", output, err)
 	}
 }
 

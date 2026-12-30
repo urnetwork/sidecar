@@ -73,6 +73,8 @@ type Welcome struct {
 	Build    int `json:"build"`
 	// The tunnel's interface, as the system named it.
 	Device string `json:"device,omitempty"`
+	// The helper answers only an ur that URnetwork signed, and this one isn't: nothing was opened, and it ends.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // All that is wanted of the tunnel.

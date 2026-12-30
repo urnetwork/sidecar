@@ -8,6 +8,8 @@
 //	program  its bytes go to root's folder through a pipe from ur, which read them, so root opens no file of the
 //	         person's. ur then reads root's copy back, which only root can change, and holds it to our signature where
 //	         this ur has it. Only then does it take the program's name
+//	caller   the helper answers only an ur that we signed. One's own build has no signature of ours, so its install writes
+//	         own-build behind the person's number: only root can, so no program in the account can do it alone
 //	unit     one plist for each person: launchd listens on a socket of theirs alone, mode 0600, and starts the helper for
 //	         each connection, as it does sshd (inetdCompatibility). With no tunnel up nothing of it runs
 
@@ -60,7 +62,7 @@ const urTunHelperPlist = `<?xml version="1.0" encoding="UTF-8"?>
 	<key>ProgramArguments</key>
 	<array>
 		<string>%[3]s/%[1]s</string>
-		<string>%[2]d</string>
+		<string>%[2]d</string>%[6]s
 	</array>
 	<key>Sockets</key>
 	<dict>
@@ -160,6 +162,26 @@ func (self *urTunHelperMac) Installed() bool {
 	return err == nil
 }
 
+// Whether URnetwork didn't sign this ur.
+func (self *urTunHelperMac) OwnBuild(ctx context.Context) bool {
+	executable, err := self.executable()
+	return err != nil || self.run(ctx, []string{"codesign", "--verify", "--strict", "-R", urTunHelperRequirement("network.ur.cli"), executable}, nil) != nil
+}
+
+// The plist that this ur writes.
+func (self *urTunHelperMac) unitText(ctx context.Context) []byte {
+	callers := ""
+	if self.OwnBuild(ctx) {
+		callers = "\n\t\t<string>own-build</string>"
+	}
+	return []byte(fmt.Sprintf(urTunHelperPlist, urTunHelperLabel, self.uid, urTunHelperFolder, urTunHelperSocketPath(self.uid), urTunHelperLogFolder, callers))
+}
+
+func (self *urTunHelperMac) Fits(ctx context.Context) bool {
+	held, err := os.ReadFile(self.unit())
+	return err == nil && bytes.Equal(held, self.unitText(ctx))
+}
+
 func (self *urTunHelperMac) Administers() bool {
 	return self.administers()
 }
@@ -190,17 +212,12 @@ func (self *urTunHelperMac) InstallSteps(ctx context.Context) ([]*urTunHelperSte
 		return nil, fmt.Errorf("this ur came without its tunnel helper: %w", err)
 	}
 	// an ur we signed brings a helper we signed; one's own build brings one's own
-	signed := self.run(ctx, []string{"codesign", "--verify", "--strict", "-R", urTunHelperRequirement("network.ur.cli"), executable}, nil) == nil
+	signed := !self.OwnBuild(ctx)
 	folder, staged := filepath.Join(self.root, urTunHelperFolder), self.program()+".new"
 	steps := []*urTunHelperStep{
 		{argv: []string{"mkdir", "-p", folder}},
 		{own: "checks that only root can write to the folders of the program and the unit", check: func(ctx context.Context) error {
-			for _, path := range []string{filepath.Join(self.root, "/Library"), folder, filepath.Join(self.root, urTunHelperUnitFolder)} {
-				if err := self.rootsAlone(path); err != nil {
-					return err
-				}
-			}
-			return nil
+			return self.rootsFolders()
 		}},
 		{argv: []string{"tee", staged}, input: program},
 		{own: "checks that root's copy is this ur's helper" + map[bool]string{true: ", signed by URnetwork", false: ""}[signed], check: func(ctx context.Context) error {
@@ -219,10 +236,9 @@ func (self *urTunHelperMac) InstallSteps(ctx context.Context) ([]*urTunHelperSte
 		{argv: []string{"chmod", "755", staged}},
 		{argv: []string{"mv", "-f", staged, self.program()}},
 	}
-	unit := []byte(fmt.Sprintf(urTunHelperPlist, urTunHelperLabel, self.uid, urTunHelperFolder, urTunHelperSocketPath(self.uid), urTunHelperLogFolder))
-	if held, err := os.ReadFile(self.unit()); err != nil || !bytes.Equal(held, unit) || !self.loaded(ctx) {
+	if !self.Fits(ctx) || !self.loaded(ctx) {
 		steps = append(steps, self.unloadSteps(ctx)...)
-		steps = append(steps, &urTunHelperStep{argv: []string{"tee", self.unit()}, input: unit},
+		steps = append(steps, &urTunHelperStep{argv: []string{"tee", self.unit()}, input: self.unitText(ctx)},
 			&urTunHelperStep{argv: []string{"launchctl", "bootstrap", "system", self.unit()}})
 	}
 	return steps, nil
@@ -254,8 +270,27 @@ func (self *urTunHelperMac) unloadSteps(ctx context.Context) []*urTunHelperStep 
 	return []*urTunHelperStep{{argv: []string{"launchctl", "bootout", "system/" + self.label()}}}
 }
 
-// Refuses a folder that anybody but root can change: what root runs from there would be theirs to choose.
-func (self *urTunHelperMac) rootsAlone(path string) error {
+func (self *urTunHelperMac) RootsAlone() error {
+	if err := self.rootsFolders(); err != nil {
+		return err
+	}
+	if err := self.rootsAlone(self.program(), 0); err != nil {
+		return err
+	}
+	return self.rootsAlone(self.unit(), 0)
+}
+
+func (self *urTunHelperMac) rootsFolders() error {
+	for _, folder := range []string{"/Library", urTunHelperFolder, urTunHelperUnitFolder} {
+		if err := self.rootsAlone(filepath.Join(self.root, folder), fs.ModeDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Refuses a folder or a file that anybody but root can change: what root runs from there would be theirs to choose.
+func (self *urTunHelperMac) rootsAlone(path string, kind fs.FileMode) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -266,8 +301,8 @@ func (self *urTunHelperMac) rootsAlone(path string) error {
 		// a test's folder is the test's own
 		owner = uint32(os.Getuid())
 	}
-	if !ok || !info.IsDir() || stat.Uid != owner || info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s can be changed by others than root, so the helper isn't installed there", path)
+	if !ok || info.Mode().Type() != kind || stat.Uid != owner || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s can be changed by others than root", path)
 	}
 	return nil
 }
@@ -276,6 +311,9 @@ func (self *urTunHelperMac) rootsAlone(path string) error {
 func (self *urTunHelperMac) Silent(err error) string {
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		return "macOS doesn't start it: look for it in System Settings, General, Login Items & Extensions, or run ur tun helper install"
+	}
+	if errors.Is(err, errUrTunHelperNotOurs) {
+		return "It answers only an ur signed by URnetwork. For this one, run ur tun helper install"
 	}
 	return strings.TrimSpace(err.Error()) + ". Its log is " + filepath.Join(urTunHelperLogFolder, self.label()+".log")
 }

@@ -26,6 +26,12 @@ import (
 // The helper on this computer, for one account.
 type urTunHelperPlace interface {
 	Installed() bool
+	// Whether what is installed is set up as this ur sets it up, for the same callers.
+	Fits(ctx context.Context) bool
+	// Whether URnetwork didn't sign this ur: the helper then has to answer any program of the account.
+	OwnBuild(ctx context.Context) bool
+	// Nil where only root can change what is installed, and else what others can.
+	RootsAlone() error
 	// Whether the account asking may administer this computer.
 	Administers() bool
 	// The number of the helper that answers.
@@ -54,8 +60,10 @@ const urTunHelperRefusal = "ur tun helper install puts it in place"
 // What the person reads before the one question.
 const urTunHelperAsk = "ur tun needs a small helper that runs as root, since only root may open a tunnel on this system. " +
 	"It opens ur's tunnel and sets its addresses, routes and names, nothing else. Where your network or you turn that on, " +
-	"the tunnel carries all internet traffic of this computer, other accounts' too.\n" +
-	"Install it? sudo asks for your password next."
+	"the tunnel carries all internet traffic of this computer, other accounts' too.\n"
+
+// What one who built ur reads after it.
+const urTunHelperAskOwnBuild = "URnetwork didn't sign this ur, so the helper will answer any program of your account, not ur alone.\n"
 
 var (
 	errUrTunHelperNone    = errors.New("ur tun has no helper on this system yet: ur tun says what it needs here")
@@ -88,6 +96,8 @@ func runUrTunHelper(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		cli.printf("ur tun's helper is installed and doesn't answer. %s\n", place.Silent(err))
 	case build < tunhelper.Build:
 		cli.printf("ur tun's helper is installed and works. This ur has a newer one: ur tun helper install\n")
+	case !place.Fits(ctx):
+		cli.printf("ur tun's helper is installed and works, set up by another build of ur. For this one: ur tun helper install\n")
 	default:
 		cli.printf("ur tun's helper is installed and works\n")
 	}
@@ -96,7 +106,7 @@ func runUrTunHelper(ctx context.Context, cli *urCli, options docopt.Opts) error 
 
 // Installs the helper after the person's yes, and answers whether it is there now.
 func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace, account string, yes bool, dryRun bool) (bool, error) {
-	if place.Installed() {
+	if place.Installed() && place.Fits(ctx) {
 		if build, err := place.Build(); err == nil && tunhelper.Build <= build {
 			cli.printf("ur tun's helper is installed already, and works\n")
 			return true, nil
@@ -118,7 +128,11 @@ func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace,
 		return false, fmt.Errorf("this account can't administer this computer. Somebody who can may run, in their own account: "+
 			"ur tun helper install --for=%s", name)
 	}
-	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, urTunHelperAsk, yes)
+	question := urTunHelperAsk
+	if place.OwnBuild(ctx) {
+		question += urTunHelperAskOwnBuild
+	}
+	asked, err := runUrTunHelperSteps(ctx, cli, place, steps, question+"Install it? sudo asks for your password next.", yes)
 	if err != nil {
 		return false, fmt.Errorf("the helper wasn't installed: %w", err)
 	}
@@ -181,12 +195,19 @@ func runUrTunHelperSteps(ctx context.Context, cli *urCli, place urTunHelperPlace
 			}
 		}
 	}
-	for _, step := range steps {
-		if err := place.Run(ctx, sudo, step); err != nil {
-			return false, err
-		}
+	if err := runUrTunHelperStepsAs(ctx, place, sudo, steps); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+func runUrTunHelperStepsAs(ctx context.Context, place urTunHelperPlace, sudo []string, steps []*urTunHelperStep) error {
+	for _, step := range steps {
+		if err := place.Run(ctx, sudo, step); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printUrTunHelperSteps(cli *urCli, steps []*urTunHelperStep) {

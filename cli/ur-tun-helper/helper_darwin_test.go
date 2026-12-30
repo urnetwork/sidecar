@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -108,7 +109,8 @@ func testHeld(to string, gateway string, index int, flags int) heldRoute {
 }
 
 func newTestHelper(t *testing.T, kernel *testKernel) *helper {
-	return &helper{uid: uint32(os.Getuid()), kernel: kernel, runDirectory: t.TempDir(), namesDirectory: t.TempDir()}
+	// the test is no ur that we signed
+	return &helper{uid: uint32(os.Getuid()), ownBuild: true, kernel: kernel, runDirectory: t.TempDir(), namesDirectory: t.TempDir()}
 }
 
 // ur's end of a helper's connection, and what serve ended with.
@@ -303,6 +305,85 @@ func TestAnotherAccountIsNotHeard(t *testing.T) {
 	}
 	if _, err := caller.conn.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("it was answered: %v", err)
+	}
+}
+
+// The test's own program, which nobody signed, is told so and gets nothing.
+func TestOnlyOurUrIsHeard(t *testing.T) {
+	helper := newTestHelper(t, newTestKernel())
+	helper.ownBuild = false
+	caller := callTestHelper(t, helper)
+	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	welcome := &tunhelper.Welcome{}
+	if err := tunhelper.Read(caller.conn, welcome); err != nil || !welcome.Refused || welcome.Device != "" {
+		t.Fatalf("welcome %+v, %v", welcome, err)
+	}
+	if err := caller.wait(); !errors.Is(err, errNotOurs) || helper.kernel.(*testKernel).packets != nil {
+		t.Fatalf("ended with %v", err)
+	}
+}
+
+func TestOurSignatureIsAllOfIt(t *testing.T) {
+	// a release's flags, as the kernel gives them for a Developer ID program under the hardened runtime
+	const flags = 0x22015311
+	ours := signature{flags: flags, category: categoryDeveloperId, team: "6BGU69Q742", name: "network.ur.cli"}
+	if !ours.ours() {
+		t.Fatal("ours isn't")
+	}
+	for name, change := range map[string]func(signed *signature){
+		"no signature":             func(signed *signature) { *signed = signature{} },
+		"changed since it started": func(signed *signature) { signed.flags &^= csValid },
+		"no hardened runtime":      func(signed *signature) { signed.flags &^= csRuntime },
+		"open to a debugger":       func(signed *signature) { signed.flags |= csGetTaskAllow },
+		"a debugger was let in":    func(signed *signature) { signed.flags |= csDebugged },
+		"signed for development":   func(signed *signature) { signed.category = 3 },
+		"signed by nobody":         func(signed *signature) { signed.category = 10 },
+		"another team's":           func(signed *signature) { signed.team = "H7V7XYVQ7D" },
+		"no team's":                func(signed *signature) { signed.team = "" },
+		"our engine":               func(signed *signature) { signed.name = "network.ur.cli.engine" },
+	} {
+		signed := ours
+		if change(&signed); signed.ours() {
+			t.Errorf("%s: ours", name)
+		}
+	}
+}
+
+// The real kernel's word: the program that wrote last, Apple's own shell here, and nobody once it has ended.
+func TestKernelNamesTheOneWhoWroteLast(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []*os.File{os.NewFile(uintptr(fds[0]), "ours"), os.NewFile(uintptr(fds[1]), "theirs")}
+	defer files[1].Close()
+	passed, err := net.FileConn(files[0])
+	files[0].Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := passed.(*net.UnixConn)
+	defer conn.Close()
+	shell := exec.Command("/bin/bash", "-c", "printf m; read answer")
+	shell.Stdout = files[1]
+	stdin, err := shell.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := signatureOf(conn)
+	if err != nil || signed.name != "com.apple.bash" || signed.category != 1 || signed.team != "" || signed.flags&csValid == 0 || signed.ours() {
+		t.Errorf("the shell is %+v, %v", signed, err)
+	}
+	stdin.Close()
+	shell.Wait()
+	if signed, err := signatureOf(conn); err == nil {
+		t.Errorf("a program that ended is %+v", signed)
 	}
 }
 
