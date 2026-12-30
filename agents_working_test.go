@@ -33,6 +33,8 @@ type testAgentsWorking struct {
 	local     []*ProgramLocalAgent
 	// the Harness's event, nil while nothing hears it
 	event func()
+	// called once, on the watch's goroutine, by the next round: after its answer, and before the watch waits
+	answered func()
 }
 
 // The laptop's builder is at work, by the state it last wrote.
@@ -89,6 +91,16 @@ func (self *testAgentsWorking) start() {
 			last = now
 		},
 		passed: func() {
+			answered := func() func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				answered := self.answered
+				self.answered = nil
+				return answered
+			}()
+			if answered != nil {
+				answered()
+			}
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.roundCount += 1
@@ -146,18 +158,42 @@ func (self *testAgentsWorking) advanceToOwed() bool {
 	return owed
 }
 
-// Runs the rounds that are owed until the watch waits for nothing but timerCount deadlines.
+// Runs the rounds that are owed until the watch waits for nothing but timerCount deadlines, with every subscription that it
+// asked for standing: each owes a read once it stands.
 func (self *testAgentsWorking) settle(timerCount int) {
 	self.t.Helper()
+	self.settleAsking(timerCount, 0)
+}
+
+// The same with askedCount subscriptions that the test holds back.
+func (self *testAgentsWorking) settleAsking(timerCount int, askedCount int) {
+	self.t.Helper()
 	for self.ctx.Err() == nil {
+		// a subscription that stands before the rounds has its read marked by then: it is read in them, or still due after
+		// them. The rounds may have asked for another one, whose read comes at any time.
+		asked, repoCount := self.subscriptionCounts()
 		// a round that ran already, and then a whole one
 		self.round()
 		self.round()
-		if !self.advanceToOwed() && self.clock.TimerCount() == timerCount {
+		_, laterRepoCount := self.subscriptionCounts()
+		if asked == askedCount && laterRepoCount == repoCount && !self.advanceToOwed() && self.clock.TimerCount() == timerCount {
 			return
 		}
 	}
-	self.t.Fatalf("the watch did not come to rest: %d timers", self.clock.TimerCount())
+	asked, _ := self.subscriptionCounts()
+	self.t.Fatalf("the watch did not come to rest: %d timers, %d subscriptions asked for", self.clock.TimerCount(), asked)
+}
+
+// How many subscriptions the watch asked for that don't stand yet, and how many repos it asked for one of or has one of.
+func (self *testAgentsWorking) subscriptionCounts() (askedCount int, repoCount int) {
+	self.watch.stateLock.Lock()
+	defer self.watch.stateLock.Unlock()
+	for _, subscription := range self.watch.subscriptions {
+		if subscription == nil {
+			askedCount += 1
+		}
+	}
+	return askedCount, len(self.watch.subscriptions)
 }
 
 // Waits for the end of a round.
@@ -330,6 +366,76 @@ func TestAgentsWorkingReadsOnlyAtAChange(t *testing.T) {
 	if got := env.clock.TimerCount(); got != 0 {
 		t.Fatalf("%d timers with nothing to wait for", got)
 	}
+}
+
+// A state that grows old after a round's answer, and before the watch waits again, is told as over with nothing else to
+// wake the watch.
+func TestAgentsWorkingEndsAStateThatGrewOldBeforeTheWait(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	edge := env.world.now().Add(DefaultProgramSettings().StatusStaleAfter)
+	env.start()
+	env.await(true)
+	env.settle(1)
+	marked := make(chan struct{})
+	func() {
+		env.stateLock.Lock()
+		defer env.stateLock.Unlock()
+		env.answered = func() {
+			// the mark that asked for this round, or for one after it, is taken back
+			<-marked
+			select {
+			case <-env.watch.wake:
+			default:
+			}
+			env.clock.Advance(edge.Sub(env.clock.Now()))
+		}
+	}()
+	env.watch.mark()
+	close(marked)
+	env.await(false)
+}
+
+// The agents' cards and states are in the agents repo alone. An agent's own repo holds messages: neither its subscription,
+// once it stands, nor a gap there has the agents read again, which takes the files of each of them.
+func TestAgentsWorkingReadsNoAgentForAnAgentsOwnRepo(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	agentsRepoId := env.world.agentsRepo().repoId
+	give := env.holdSubscriptions(func(repoId Id) bool { return repoId != agentsRepoId })
+	env.start()
+	env.await(true)
+	env.settleAsking(1, 1)
+	// each read of the agents asks for them once, and each of the messages does
+	requireReads := func(want int, change func()) {
+		t.Helper()
+		readCount := env.reads()
+		change()
+		env.settle(1)
+		if got := env.reads() - readCount; got != want {
+			t.Fatalf("read %d times for %d", got, want)
+		}
+		env.requireQuiet()
+	}
+	requireReads(1, give)
+	card, err := env.phone.Card(env.ctx, "builder")
+	if err != nil || card == nil || card.Card == nil {
+		t.Fatal(err)
+	}
+	requireReads(1, func() { env.gap(card.Card.AgentRepo) })
+	requireReads(2, func() { env.gap(agentsRepoId) })
+}
+
+// A state that was written after the agents were read, and before the subscription stood, is read once it stands.
+func TestAgentsWorkingReadsWhatLandedBeforeTheSubscriptionStood(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	give := env.holdSubscriptions(func(repoId Id) bool { return true })
+	env.start()
+	env.await(true)
+	env.settleAsking(1, 2)
+	env.write(env.laptop, "builder", AgentStateIdle)
+	env.settleAsking(1, 2)
+	env.requireQuiet()
+	give()
+	env.await(false)
 }
 
 // This device's Harness speaks for its own agents, at once: also for one that it ended, whose last status says otherwise.
@@ -523,6 +629,30 @@ func TestAgentsWorkingWithoutASubscription(t *testing.T) {
 	env.await(true)
 }
 
+// Holds back each of the watch's subscriptions of a repo that isHeld names, until give.
+func (self *testAgentsWorking) holdSubscriptions(isHeld func(repoId Id) bool) (give func()) {
+	given := make(chan struct{})
+	repo := self.phone.args.Repo
+	self.phone.args.Repo = func(repoId Id) AgentsRepoAccess {
+		if !isHeld(repoId) {
+			return repo(repoId)
+		}
+		return &testAgentsHeldSubscription{agentsRepoWithSubscriber: repo(repoId).(agentsRepoWithSubscriber), given: given}
+	}
+	return func() { close(given) }
+}
+
+// Says that some of repoId's changes were lost, as evs does.
+func (self *testAgentsWorking) gap(repoId Id) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	for _, watcher := range self.world.watchers[repoId] {
+		if !watcher.closed {
+			watcher.changes(&EvsRepoChange{RepoId: repoId, Paths: watcher.prefixes, Gap: true})
+		}
+	}
+}
+
 type agentsRepoWithSubscriber interface {
 	AgentsRepoAccess
 	agentsRepoSubscriber
@@ -538,4 +668,18 @@ func (self *testAgentsUnsubscribed) Subscribe(ctx context.Context, args *EvsSubs
 		return nil, errors.New("synthetic: no lease")
 	}
 	return self.agentsRepoWithSubscriber.Subscribe(ctx, args)
+}
+
+type testAgentsHeldSubscription struct {
+	agentsRepoWithSubscriber
+	given chan struct{}
+}
+
+func (self *testAgentsHeldSubscription) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	select {
+	case <-self.given:
+		return self.agentsRepoWithSubscriber.Subscribe(ctx, args)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
