@@ -1302,7 +1302,7 @@ type harnessQueued struct {
 	answers *harnessAgentWaitTarget
 	// the child on another host whose end this item tells
 	remote harnessRemoteReference
-	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
+	// the questions text says nobody answered, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
 	// never ran.

@@ -84,7 +84,7 @@ func (self *harnessQuestions) drop(wait *harnessQuestionWait) error {
 	return self.resolve(wait, HarnessQuestionCanceled, nil, "")
 }
 
-// The person's answer to one question, as a thread's evidence shows it.
+// The person's answer to one question, as a thread's evidence shows it, empty where there is none.
 func (self *HarnessQuestionResolution) answerText(question *HarnessQuestion, at int) string {
 	for _, answer := range self.Answers {
 		if answer.Question != at {
@@ -101,13 +101,13 @@ func (self *HarnessQuestionResolution) answerText(question *HarnessQuestion, at 
 			return strings.Join(labels, ", ")
 		}
 	}
-	return harnessQuestionNoAnswer
+	return ""
 }
 
-// Closes the threads of a settled question, each with who settled it and how. A canceled question's stay open: its
-// card is still answerable, in a new message of the run.
+// Closes the threads of a settled question, each with who settled it and how. The threads of one that was canceled, or
+// that nobody answered in time, stay open: its card is still answerable, in a new message of the run.
 func (self *harnessThreads) questionAnswered(ctx context.Context, request *HarnessQuestionRequest, answer *HarnessQuestionResolution) {
-	if self == nil || answer.Source == HarnessQuestionCanceled {
+	if self == nil || answer.Source != HarnessQuestionPerson && answer.Source != HarnessQuestionWithdrawn {
 		return
 	}
 	settings := self.store.Settings()
@@ -128,13 +128,8 @@ func (self *harnessThreads) questionAnswered(ctx context.Context, request *Harne
 			}
 			close := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.store.Now().UnixMilli(), Evidence: ThreadEvidenceAnswer,
 				Text: threadAnswerText(self.store, &request.RunId, answer.answerText(&request.Questions[at], at))}
-			switch answer.Source {
-			case HarnessQuestionWithdrawn:
+			if answer.Source == HarnessQuestionWithdrawn {
 				close.By, close.Evidence, close.Text = ThreadCloserAgent, ThreadEvidenceWithdrawn, self.store.Words(&request.RunId, answer.Why, settings.WhyMaxCharCount)
-			case HarnessQuestionPerson:
-			default:
-				close.By, close.Evidence = ThreadCloserEvidence, ThreadEvidenceSettled
-				close.Text = self.store.Words(&request.RunId, "decided for you: "+answer.answerText(&request.Questions[at], at), settings.WhyMaxCharCount)
 			}
 			if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
 				self.harness.log.Warningf("[harness]the answered question's thread did not close: %v", err)

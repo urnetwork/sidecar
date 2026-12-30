@@ -474,8 +474,8 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if len(self.threadCheck.asks) > 0 {
 		ended.fields.set("asks", slices.Clone(self.threadCheck.asks))
 	}
-	if decisions := harnessQuestionDecisions(newMessages); len(decisions) != 0 {
-		ended.fields.set(harnessQuestionDecisionsMember, decisions)
+	if unanswered := harnessQuestionsUnanswered(newMessages); len(unanswered) != 0 {
+		ended.fields.set(harnessQuestionUnansweredMember, unanswered)
 		self.harness.questions.emit(self.id, ended)
 	} else {
 		self.emit(ended)
