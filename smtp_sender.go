@@ -13,6 +13,7 @@
 //	          a mismatch reconnects once with the other count and retry_of_send_id, a second is deferred
 //	envelope  MAIL FROM is the message's Sender, or what SmtpSenderArgs.Envelope answers at each attempt: the
 //	          bounce address at the envelope the edge derives then, which strict mode moves (QD-1129)
+//	          One that can't be read is held as a connection lost before the edge answered: soon, then less often
 //	outcomes  sent; queued (no ready key set: the host only queues, D-SMTP-18); deferred with retry_after_ms
 //	          (HALTED, QUOTA, TRY_LATER, KEYS, a temporary failure, a host whose cap is under the bytes, the day's
 //	          retry units spent); too_large with the bytes and the cap; refused with the MX's code; tls_refused
@@ -771,6 +772,8 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 		return outcome
 	}
+	// what the last try failed at, said with its wait at V(1)
+	var cause error
 	hold := func(next time.Time, held bool, reason string) *SmtpDomainOutcome {
 		now := self.clock.Now()
 		if !held {
@@ -785,6 +788,9 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		outcome.progress = progress.record
 		outcome.RetryAfter = max(next.Sub(now), 0)
 		outcome.UpdateTime = now
+		if cause != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[smtp]send %s: held for %s after %s\n", hex.EncodeToString(message.EffectKey), outcome.RetryAfter, cause)
+		}
 		return outcome
 	}
 	scheduled := func(reason string) *SmtpDomainOutcome {
@@ -854,6 +860,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		return outcome
 	}
 	if err != nil {
+		cause = err
 		return scheduled("")
 	}
 	defer release()
@@ -868,7 +875,9 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 	if self.args.Envelope != nil {
 		sender, err = self.args.Envelope(ctx, plan.wire.HeaderFromDomain())
 		if err != nil {
-			return scheduled("")
+			// nothing has left for the edge: soon again, as a connection lost before it answered is
+			cause = err
+			return lost(false)
 		}
 	}
 
@@ -903,6 +912,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			DsnCount:        dsnCount,
 			HardBounceCount: hardBounceCount,
 		})
+		cause = connectionResult.Err
 		if connectionResult.OutcomeSent {
 			self.dsnCountsSent(dsnCount, hardBounceCount)
 		}
