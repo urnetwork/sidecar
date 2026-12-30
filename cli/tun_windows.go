@@ -13,7 +13,8 @@
 //	           and arm64's (QD-823); an architecture with none loads no DLL, the closed direction
 //	device     the adapter ur-<instance>, its MTU the settings'; creating one takes an elevated daemon, refused clearly
 //	           otherwise
-//	addresses  this host's overlay /32s on the adapter (CreateUnicastIpAddressEntry)
+//	addresses  this host's overlay /32s on the adapter (CreateUnicastIpAddressEntry), or the adapter's own
+//	           (tun_own_address.go) while it has claimed none
 //	routes     each of Bridge.Routes() on the adapter, on link (CreateIpForwardEntry2); a prefix another interface's
 //	           route holds keeps it, counted, since Windows would otherwise choose between them by metric
 //	resolver   bridge_dns_windows.go's
@@ -164,6 +165,8 @@ type urTunWindowsSystem struct {
 	create             func(name string, mtu int) (tun.Device, error)
 	setEgressInterface func(index4 uint32, index6 uint32)
 	networkChanged     func()
+	// The adapter's own addresses (tun_own_address.go).
+	ownAddresses func() (ipv4 netip.Addr, ipv6 netip.Addr)
 }
 
 var _ urTunSystem = (*urTunWindowsSystem)(nil)
@@ -189,6 +192,7 @@ func newUrTunWindowsSystem(settings *urTunSettings, log sidecar.Logger) urTunSys
 		create:             urTunWindowsCreate,
 		setEgressInterface: connect.SetEgressInterfaceIndex,
 		networkChanged:     connect.NetworkChanged,
+		ownAddresses:       urTunOwnAddresses,
 	}
 }
 
@@ -253,6 +257,11 @@ func (self *urTunWindowsSystem) Open(name string, mtu int) (urTunInterface, erro
 	if err := self.ipHelper.SetMtu(iface.luid, mtu); err != nil {
 		iface.Close()
 		return nil, fmt.Errorf("the adapter's MTU did not set (%w)", urTunWindowsError(err))
+	}
+	iface.ownIpv4, _ = self.ownAddresses()
+	if err := iface.SetAddresses(nil); err != nil {
+		iface.Close()
+		return nil, fmt.Errorf("the adapter took no address (%w)", err)
 	}
 	return iface, nil
 }
@@ -783,6 +792,9 @@ type urTunWindowsInterface struct {
 	luid       uint64
 	device     tun.Device
 	eventsDone chan struct{}
+	// the adapter's own address, for a device that has claimed none: without one Windows has every IPv4 program hear
+	// "unreachable host", though the routes are on. IPv6 goes in from the adapter's link-local address
+	ownIpv4 netip.Addr
 
 	stateLock sync.Mutex
 	// what it added, which Close and the next sets remove
@@ -824,6 +836,9 @@ func (self *urTunWindowsInterface) SetAddresses(addresses []netip.Addr) error {
 	defer self.stateLock.Unlock()
 	if self.closed {
 		return errUrTunClosed
+	}
+	if !slices.ContainsFunc(addresses, netip.Addr.Is4) {
+		addresses = []netip.Addr{self.ownIpv4}
 	}
 	ipHelper := self.system.ipHelper
 	var setErr error
