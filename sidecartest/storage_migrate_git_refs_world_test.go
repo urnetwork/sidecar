@@ -414,16 +414,15 @@ func (self *gitRefsMove) finish(chains map[sidecar.Id][]byte, answerCount func(r
 func TestStorageMigrateMovesGitRefsThatNameEachOther(t *testing.T) {
 	for _, history := range gitRefsHistories() {
 		for _, isCut := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, cut %t", history.name, isCut), func(t *testing.T) {
-				world := newGitRefsWorld(t)
-				history.make(world)
-				chains := world.chains()
-				world.migrate().finish(chains, func(run int) int {
-					if isCut {
-						return run + 1
-					}
-					return 0
-				})
+			t.Log(fmt.Sprintf("%s, cut %t", history.name, isCut))
+			world := newGitRefsWorld(t)
+			history.make(world)
+			chains := world.chains()
+			world.migrate().finish(chains, func(run int) int {
+				if isCut {
+					return run + 1
+				}
+				return 0
 			})
 		}
 	}
@@ -435,20 +434,19 @@ func TestStorageMigrateGoesOnWithGitRefsThatHaveNoOrderYet(t *testing.T) {
 	for name, history := range map[string]func(world *gitRefsWorld){
 		"a path epoch to come": gitRefsLongAfterEpoch, "a cited file to be written": gitRefsWrittenManyTimes,
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newGitRefsWorld(t)
-			history(world)
-			chains := world.chains()
-			move := world.migrate()
-			move.finish(chains, func(run int) int {
-				if run == 0 {
-					return 2
-				}
-				if run == 1 {
-					move.forgetOrder()
-				}
-				return 0
-			})
+		t.Log(name)
+		world := newGitRefsWorld(t)
+		history(world)
+		chains := world.chains()
+		move := world.migrate()
+		move.finish(chains, func(run int) int {
+			if run == 0 {
+				return 2
+			}
+			if run == 1 {
+				move.forgetOrder()
+			}
+			return 0
 		})
 	}
 }
@@ -594,21 +592,20 @@ func TestStorageMigrateTakesPushesWhileItListsGitRefs(t *testing.T) {
 		},
 	} {
 		for at := 1; at <= 3; at += 1 {
-			t.Run(fmt.Sprintf("%s in look %d", during.name, at), func(t *testing.T) {
-				world := newGitRefsWorld(t)
-				during.make(world)
-				move := world.migrate()
-				isDone := move.duringList(low, at, func() { during.push(world) })
-				migration, err := move.engine.Start(move.ctx, move.migrationId, move.holderId, sidecar.SidecarActConfirmed)
-				if err != nil {
-					t.Fatalf("the move: %v", err)
-				}
-				if !isDone() {
-					t.Fatal("nothing was pushed while the refs were listed")
-				}
-				move.checkMoved(migration, nil)
-				world.requireRefs("moved", move.destination, world.chains())
-			})
+			t.Log(fmt.Sprintf("%s in look %d", during.name, at))
+			world := newGitRefsWorld(t)
+			during.make(world)
+			move := world.migrate()
+			isDone := move.duringList(low, at, func() { during.push(world) })
+			migration, err := move.engine.Start(move.ctx, move.migrationId, move.holderId, sidecar.SidecarActConfirmed)
+			if err != nil {
+				t.Fatalf("the move: %v", err)
+			}
+			if !isDone() {
+				t.Fatal("nothing was pushed while the refs were listed")
+			}
+			move.checkMoved(migration, nil)
+			world.requireRefs("moved", move.destination, world.chains())
 		}
 	}
 }
@@ -639,9 +636,9 @@ func TestEvsReseedReturnsGitRefsThatNameEachOther(t *testing.T) {
 			}
 			world.requireRefs("re-seeded", world.currentStore(), chains)
 		}
-		t.Run(history.name, func(t *testing.T) { reseed(t, nil) })
-		t.Run(history.name+", one path in memory", func(t *testing.T) {
-			reseed(t, func(settings *sidecar.EvsSettings) { settings.ReplayOrderMaxEntryCount = 1 })
-		})
+		t.Log(history.name)
+		reseed(t, nil)
+		t.Log(history.name + ", one path in memory")
+		reseed(t, func(settings *sidecar.EvsSettings) { settings.ReplayOrderMaxEntryCount = 1 })
 	}
 }

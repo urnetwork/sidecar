@@ -52,13 +52,15 @@ def owning_section(code):
 wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section(k.split('-')[1]) not in v[0].split(':')[0]]
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
-# Only actual definitions in the two companion documents resolve their own identifiers.
+# Only actual definitions in the three companion documents resolve their own identifiers.
 ui_doc = (design.parent.parent / 'DESIGN-UI.md').read_text()
 companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', ui_doc, re.M))
 # A D-UI- row carries who took it and when in its first cell: "| D-UI-62 (taken 2026-12-23, UI-115) |".
 companion_ids.update(re.findall(r'^\| (D-UI-\d+) \([^|]*\) \|', ui_doc, re.M))
 compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
 companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|D-GAMMA-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+names_doc = (design.parent.parent / 'DESIGN-NAMES.md').read_text()
+companion_ids.update(re.findall(r'^\| (Q-NAME-\d+) \|', names_doc, re.M))
 program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):

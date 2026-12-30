@@ -445,7 +445,8 @@ func TestReseedFormat2KeepsContentThatALaterVersionTookOver(t *testing.T) {
 			isLetGo: true,
 		},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			site, history := newReseedFormat2Site(t)
 			first := site.plan()
 			segmentId, receipt := history.upload(site, first, x, 0, 1, "v1")
@@ -485,7 +486,7 @@ func TestReseedFormat2KeepsContentThatALaterVersionTookOver(t *testing.T) {
 			if !fixture.segmentStored(segmentId) {
 				t.Fatal("the content that stands is gone")
 			}
-		})
+		}()
 	}
 }
 

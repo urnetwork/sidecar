@@ -106,53 +106,52 @@ func TestEvsOldVersionsReadPastAPathEpochEndToEnd(t *testing.T) {
 		{name: "its directory removed and made again after it", steps: [][]string{{"1", "2"}, {"docs", "3"}, {"4"}}},
 	} {
 		for _, copiedFirst := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, copied first %t", c.name, copiedFirst), func(t *testing.T) {
-				world := newEpochWorld(t)
-				w := world.device("w", nil)
-				contents := map[uint64][]byte{}
-				step := func(step string) {
-					t.Helper()
-					if removed := map[string]string{"": "docs/a", "docs": "docs"}[step]; removed != "" {
-						if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: removed, Remove: true}); err != nil {
-							t.Fatal(err)
-						}
-						return
-					}
-					content := versionlessContent("version "+step, 40*1024)
-					written, err := w.writeSetting("docs/a", content, sidecar.EvsVersioningOn)
-					if err != nil {
+			t.Log(fmt.Sprintf("%s, copied first %t", c.name, copiedFirst))
+			world := newEpochWorld(t)
+			w := world.device("w", nil)
+			contents := map[uint64][]byte{}
+			step := func(step string) {
+				t.Helper()
+				if removed := map[string]string{"": "docs/a", "docs": "docs"}[step]; removed != "" {
+					if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: removed, Remove: true}); err != nil {
 						t.Fatal(err)
 					}
-					contents[written.PathVersion] = content
+					return
 				}
-				copied := func(epoch uint64) {
-					t.Helper()
-					if result := world.copyInto(world.mainRefId(w), epoch); !result.SourcesDropped {
-						t.Fatalf("the copy into epoch %d: %+v", epoch, result)
-					}
-					world.requireWholeHistory(fmt.Sprintf("epoch %d copied", epoch), "docs/a", contents)
+				content := versionlessContent("version "+step, 40*1024)
+				written, err := w.writeSetting("docs/a", content, sidecar.EvsVersioningOn)
+				if err != nil {
+					t.Fatal(err)
 				}
-				for i, steps := range c.steps {
-					epoch := uint64(i + 1)
-					if 1 < epoch {
-						world.cutOver(w, epoch)
-						world.requireWholeHistory(fmt.Sprintf("epoch %d begun", epoch), "docs/a", contents)
-						if copiedFirst {
-							copied(epoch)
-						}
-					}
-					for _, name := range steps {
-						step(name)
-					}
-					// a removed file's name goes to evs only once the head lists no source (§11.6's read row)
-					if last := steps[len(steps)-1]; copiedFirst || epoch == 1 || last != "" && last != "docs" {
-						world.requireWholeHistory(fmt.Sprintf("written in epoch %d", epoch), "docs/a", contents)
-					}
-					if 1 < epoch && !copiedFirst {
+				contents[written.PathVersion] = content
+			}
+			copied := func(epoch uint64) {
+				t.Helper()
+				if result := world.copyInto(world.mainRefId(w), epoch); !result.SourcesDropped {
+					t.Fatalf("the copy into epoch %d: %+v", epoch, result)
+				}
+				world.requireWholeHistory(fmt.Sprintf("epoch %d copied", epoch), "docs/a", contents)
+			}
+			for i, steps := range c.steps {
+				epoch := uint64(i + 1)
+				if 1 < epoch {
+					world.cutOver(w, epoch)
+					world.requireWholeHistory(fmt.Sprintf("epoch %d begun", epoch), "docs/a", contents)
+					if copiedFirst {
 						copied(epoch)
 					}
 				}
-			})
+				for _, name := range steps {
+					step(name)
+				}
+				// a removed file's name goes to evs only once the head lists no source (§11.6's read row)
+				if last := steps[len(steps)-1]; copiedFirst || epoch == 1 || last != "" && last != "docs" {
+					world.requireWholeHistory(fmt.Sprintf("written in epoch %d", epoch), "docs/a", contents)
+				}
+				if 1 < epoch && !copiedFirst {
+					copied(epoch)
+				}
+			}
 		}
 	}
 }

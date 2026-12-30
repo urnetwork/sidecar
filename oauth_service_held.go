@@ -32,6 +32,7 @@ type serviceHeldAnswer struct {
 	more bool
 }
 
+// None held yet, within settings' bounds.
 func newServiceHeldAnswers(settings *OauthSettings) *serviceHeldAnswers {
 	return &serviceHeldAnswers{settings: settings, answers: map[string]*serviceHeldAnswer{}}
 }
