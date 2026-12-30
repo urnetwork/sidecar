@@ -1,81 +1,83 @@
 # Handoff: `ur tun`'s root helper
 
-2026-12-29. The design is [DESIGN.md §17.11.1](DESIGN.md#17111-the-tunnel-helper), with `ur setup`'s part in DESIGN-COMPUTE.md §38.7 to §38.16 (owner decision 1700, CO-258). Nothing is built. Four questions are the owner's (Q-BRIDGE-12 to Q-BRIDGE-15), and the design is written to the recommended answer to each, which holds until the owner says otherwise (owner decision 1380).
+2026-12-29. The design is [DESIGN.md §17.11.1](DESIGN.md#17111-the-tunnel-helper), with `ur setup`'s part in DESIGN-COMPUTE.md §38.7 to §38.16. The owner decided for the helper (1700, CO-258), that one yes covers all it can do (1701), and that the whole first release of `ur` waits for its outside review (1702). It isn't replaced without a password (1703), and brings `wintun.dll` once counsel has read its license (1704).
 
-## For whoever builds it
+**Built:** the macOS helper, the daemon's side, `ur tun helper` and the one question, on `feature/tun-helper`. Its tests need no root and pass. Nobody has run it as root yet: `sh cli/ur-tun-helper/try-on-a-mac.sh` is the first thing to do, on any Mac.
 
-Each part lands by itself. Sizes are estimates of new Go lines without tests, which take about as many again.
+## The way to the release
 
-| # | Part | Where | About | Done when |
+All three systems stand before the first release, each with its tries on real computers and its review. Sizes are lines of Go without tests, estimates but for the first.
+
+| # | Part | Where | Lines | Its review can start |
 |---|---|---|---:|---|
-| 1 | macOS, the network's own addresses: the split, the wire, the helper, `ur tun helper`, the question in `ur tun` | sidecar | 1,300, and 1,300 moved | on a Mac, a first `ur tun` asks once and the second doesn't; TUN-1 to TUN-3, TUN-5 to TUN-8, TUN-10 |
-| 2 | macOS, default traffic with its own yes, and the signature check | sidecar | 350 | TUN-4, the macOS half of TUN-3 |
-| 3 | The row in `ur install`, `ur doctor`, `ur uninstall`; uninstall.sh and install.sh; the `.pkg` | sidecar, mmm, build | 500 | TUN-9, then TUN-11 by hand |
-| 4 | Linux with systemd, and sockets bound to an interface | sidecar, connect, build | 500 | TUN-12 |
-| 5 | Windows: the service, the packets' pipe, installing itself | sidecar, build | 1,300 | TUN-13 |
-| 6 | The outside review, for each system before it ships | `cli/ur-tun-helper` and what it imports | | Q-BRIDGE-15 |
+| 1 | macOS: the helper, the wire, private addresses and default traffic | `cli/ur-tun-helper`, `cli/tunhelper` | 1,090, built | once `try-on-a-mac.sh` passes |
+| 2 | macOS: the daemon's side, `ur tun helper`, the question | `cli/tun_helper_darwin.go`, `cli/tun_helper_install_darwin.go`, `cli/cmd_tun_helper.go` | 945, built | the plist and root's steps go to the reviewer with 1 |
+| 3 | Linux with systemd: the same program over netlink, two unit templates; connect's sockets bound to an interface | sidecar, connect | 700 | once it runs on Ubuntu and Fedora |
+| 4 | Windows: the service, the packets' pipe, installing itself | sidecar | 1,300 | once it runs on Windows 11 |
+| 5 | The row in `ur install`, `ur doctor`, `ur uninstall`; uninstall.sh and install.sh | sidecar, mmm | 500 | not under review: nothing of it is root's |
+| 6 | The packages and signing | build | 100 | the packaged program is what TUN-11 to TUN-13 try |
 
-**The split.** Today the platform's half of the tunnel is in `cli/tun_<system>.go` and `cli/bridge_dns_<system>.go`, behind `urTunSystem` and `urTunInterface` (`cli/tun_device.go`).
+- **The order:** 1 and 2 to review now, while 3 is built; then 4, the longest, which sets the date; 5 and 6 beside them. 3 needs nothing of 4.
+- **The reviewer** should be found now. They read each system's part when it's ready, not all three at the end.
+- **For less in the way,** the owner could let the release wait for macOS alone, where a person has no other way, since Linux has `setcap` and Windows an elevated daemon. They haven't been asked that.
 
-- `cli/tundevice/` takes what needs the right: opening the device, addresses, routes, names, default routes, the carve's host routes. A daemon with its own right calls it as it is, so nothing that works now changes.
-- `cli/tunhelper/` has the wire, the bounds and the daemon's end: one more `urTunSystem`, whose `Open` answers a device made from the descriptor and whose setters send `set`.
-- `cli/ur-tun-helper/` is the program, beside `cli/ur-unlock`.
-- Reading stays in the daemon and needs no right: `RoutedElsewhere`, `LocalAddresses`, `WatchLocal`. So does binding connect's sockets, which now sits inside `SetExits`. It moves out: bind, then ask for default traffic; default traffic off, then let go. The helper must not import connect.
-- The daemon chooses in `tunUpWithLock`: its own right, then the helper, then `errUrTunPrivilege`, on which `ur tun` asks, installs and sends `tun.up` again. A connection that ends closes the tunnel, and `owedTun` brings it back.
-- `urTunDarwinPrivilegeText` and `urTunWindowsPrivilegeText` change to name `ur tun helper install`. Linux' text keeps `setcap` and gains it.
+## What the reviewer gets
 
-**macOS.**
+- `cli/ur-tun-helper` and `cli/tunhelper`, their tests, and `go list -deps`: the standard library, `golang.org/x/net/route`, `golang.org/x/sys/unix`. No code of `ur`'s is in the program.
+- The plist, and `ur tun helper install --dry-run`'s output, which is what root runs.
+- DESIGN.md §17.11.1, above all its bounds and its worst case, and this list of what to try to break:
+  - a message, or an order of messages, that puts on what the bounds refuse, or stops the program without taking its things off
+  - a file or link in `/etc/resolver` or `/var/run` that has it write, remove or read elsewhere. Both folders are root's, and the group `daemon` may write to `/var/run`. It follows no link in either
+  - many connections at once. launchd starts 8 at most by `Instances`, a key that Apple's `ssh.plist` has and launchd.plist(5) doesn't
+  - another account's process that is heard, by a race or a passed descriptor
+  - routes or names left behind, or another program's taken off
+- Two questions of ours:
+  - Is the check of our signature on macOS worth its code (17.11.1's "Our `ur`")? Since one yes covers all, any program of the person's can take the computer's traffic through the helper. With the check it could still start the real `ur`, on a network of its own.
+  - Should the helper leave root's rights that it doesn't need, by a sandbox profile? Apple calls `sandbox_init` deprecated, and we haven't tried one.
 
-```text
-plist       Label network.ur.tun-helper.501; ProgramArguments: the program, --uid, 501; Sockets, Listener:
-            SockPathName, SockPathOwner 501, SockPathMode 384, which is 0600 since a plist has no octal;
-            KeepAlive, Crashed true; RunAtLoad true; StandardErrorPath;
-            AssociatedBundleIdentifiers network.ur.cli
-crash       launchd counts a signal as a crash, and a Go panic exits with 2: debug.SetTraceback("crash")
-idle        launchd starts a job once in 10 s at most, and never ends one: the helper leaves after 30 s
-socket      launch_activate_socket through purego, as cli/unit_darwin.go has it for the gateway
-device      tun.CreateTUNFromFile(file, 0) in the daemon: with an MTU it would set one, which takes root
-routes      a routing socket has its right from when it was made (xnu's rtsock.c): never pass one out
-copy        codesign --verify --strict -R '=anchor apple generic and identifier "network.ur.tun-helper" and
-            certificate leaf[subject.OU] = "6BGU69Q742"' on root's copy
-bundle      no entitlement: ur's own need the bundle's profile, and a program copied out of it with them is
-            killed at its start
-```
+## For whoever builds the rest
 
-**Linux.** `urTunLinuxCreate` stays with the opener. The daemon takes the descriptor by `tun.CreateUnmonitoredTUNFromFD`, which sets no MTU. The opener sets `TUNSETOWNER` to the person and, as a tunnel ends, deletes the device where it outlived the descriptor (`TUNSETPERSIST` takes no right).
+**How the macOS part is made,** and why it differs from the first draft: the helper has its own kernel calls, about 200 lines that `cli/tun_darwin.go` has too. A shared package would put `ur`'s code, and its settings and logger, under review. `launchd` starts one run for each connection, so the program has no listening, no idle timer and nothing shared between tunnels. The daemon chooses in `urTunHelperSystem.Open`: root opens its own tunnel, as before.
+
+**Linux.**
 
 ```text
-ur-tun-helper@.socket    ListenStream=/run/ur-tun-helper/%i.sock, SocketUser=%i, SocketMode=0600,
-                         DirectoryMode=0755, WantedBy=sockets.target
-ur-tun-helper@.service   ExecStart=<program> --uid %i, Restart=on-failure, Wants= and After=modprobe@tun.service,
-                         RuntimeDirectory=ur-tun-helper, RuntimeDirectoryPreserve=yes, and 17.11.1's limits
-connect                  egress_linux.go: SO_BINDTODEVICE by the interface indexes, beside the mark. Its comment that
-                         the binding needs CAP_NET_RAW holds only before Linux 5.7 or for a socket already bound
+wire        add mdns to Set (17.7.1's MulticastDNS for the link), in the first release that has a Linux helper
+units       ur-tun-helper@.socket: ListenStream=/run/ur-tun-helper/%i.sock, SocketUser=%i, SocketMode=0600,
+            DirectoryMode=0755, Accept=yes. Find out how the service's instance then learns the person's number:
+            with Accept=yes systemd names each instance itself. Else the program takes it from SO_PEERCRED and
+            checks that a unit for it is enabled
+limits      17.11.1's, with RuntimeDirectory=ur-tun-helper and RuntimeDirectoryPreserve=yes for the left files
+device      TUNSETIFF with ur%d, TUNSETOWNER the person; tun.CreateUnmonitoredTUNFromFD in the daemon, which sets
+            no MTU; at the end delete the device where TUNSETPERSIST, which takes no right, made it stay
+connect     egress_linux.go: SO_BINDTODEVICE by the interface indexes, beside the mark. Its comment that the
+            binding needs CAP_NET_RAW holds only before Linux 5.7 or for a socket already bound
 ```
 
-**Windows.** `cli/tun_windows.go` loads `wintun.dll` in the helper alone, from the helper's own folder, against the same pins. Installing copies it there after the check. The pipe is made with `FILE_FLAG_FIRST_PIPE_INSTANCE` and `PIPE_REJECT_REMOTE_CLIENTS`, and `ur` opens it with `SECURITY_IDENTIFICATION`. Packets go in batches of up to 64, each with a 2-byte length before it. If TUN-13 measures too little, a shared ring of our own replaces the pipe, never Wintun's own rings, whose license allows its API alone. With Administrator protection the elevated program is another account, so the SID is an argument.
+**Windows.** `wintun.dll` loads in the helper alone, from the helper's own folder, against the pins in `cli/tun_wintun.go`. The pipe is made with `FILE_FLAG_FIRST_PIPE_INSTANCE` and `PIPE_REJECT_REMOTE_CLIENTS`, and `ur` opens it with `SECURITY_IDENTIFICATION`. Packets go in batches of up to 64, each with a 2-byte length before it. If TUN-13 measures too little, a shared ring of our own replaces the pipe, never Wintun's own rings, whose license allows its API alone. With Administrator protection the elevated program is another account, so the SID is an argument.
 
-**Root's steps** are a list in code, which `--dry-run` prints and the installation runs, so they can't differ. Each is `sudo` with one plain system command, and the plist, unit and grant go in by `tee` from its input.
+**`ur setup`'s row** goes through `urTunHelperPlatform` and `runUrTunHelperSteps`, without their question: the checklist's one approval is the yes, so the words about all internet traffic stand in its preview (DESIGN-COMPUTE.md §38.8).
+
+**Merging:** `feature/ur-help` gives every command its help and lists those without. `ur tun helper` is new to it.
 
 ## For whoever tests
 
-- INTEGRATION.md, TUN-1 to TUN-13. The first ten are Go tests: the recorders in `cli/tun_darwin_test.go`, `cli/tun_linux_test.go` and `cli/tun_windows_test.go` already stand in for each kernel. TUN-3, TUN-5 and TUN-8 also run as root in a container.
-- TUN-11, TUN-12 and TUN-13 are lists for a person at real computers. Write down what the system shows, since these words aren't known yet.
+- INTEGRATION.md, TUN-1 to TUN-13, all of which gate the release. Each names its functions where they're written.
+- `cd cli && go test ./tunhelper ./ur-tun-helper` takes seconds. The daemon's side is in package `cli`: `-run 'TunHelper|LostTun|TunOffers'`.
+- `cli/ur-tun-helper/try-on-a-mac.sh` needs a Mac and a password. It undoes itself, also after Ctrl-C, and `try-on-a-mac.sh undo` does that alone.
 
 ## For whoever packages
 
-- build, `all/ur`: the helper is built and signed before `ur`'s bundle, as `ur-engine` is. The deb, rpm and Arch packages gain one program and two unit templates, switched off, and still no maintainer script.
+- build, `all/ur`: the helper is built with `CGO_ENABLED=0` and signed as `network.ur.tun-helper`, with the hardened runtime and no entitlement, before `ur`'s bundle, as `ur-engine` is. It goes beside `ur` in `ur.app`'s `Contents/MacOS`. The deb, rpm and Arch packages gain one program and two unit templates, switched off, and still no maintainer script.
 - The `.pkg`'s postinstall and install.sh replace an installed helper from the release, and install none.
-- install.sh and uninstall.sh are in mmm.
 
 ## Not known yet
 
 | What | Where it shows |
 |---|---|
-| A utun descriptor passed to a person's process reads and writes. xnu's source has a check only where it is opened | part 1's first hour |
+| A utun opened as root reads and writes in a person's process. xnu's source has a check only where it is opened | `try-on-a-mac.sh` |
 | What macOS calls the background item, and what `ur` sees once it's switched off | TUN-11 |
-| Whether `SecCodeCheckValidity` takes `LOCAL_PEERTOKEN`'s token as Apple's engineer says it does, and how narrow the race is | part 2 |
-| `SocketUser=%i` with a number, and SELinux on a passed tun descriptor | part 4 |
-| Whether systemd-resolved still takes names from a daemon that has CAP_NET_ADMIN by file capability, as `cli/bridge_dns_linux.go` says. Its current source names root and its own account alone | part 4; it concerns today's way too |
-| What Windows' window calls the program, and whether an administrator's ssh session needs none | TUN-13 |
-| How fast packets go through the pipe | TUN-13 |
+| That launchd gives the log to `StandardErrorPath` and not to the connection. The program works either way | `try-on-a-mac.sh`, which prints the log |
+| `SocketUser=%i` with a number, and SELinux on a passed tun descriptor | part 3 |
+| Whether systemd-resolved still takes names from a daemon that has CAP_NET_ADMIN by file capability, as `cli/bridge_dns_linux.go` says. Its current source names root and its own account alone | part 3; it concerns today's way too |
+| What Windows' window calls the program, whether an administrator's ssh session needs none, and how fast packets go through the pipe | TUN-13 |
