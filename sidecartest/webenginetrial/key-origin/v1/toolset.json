@@ -1,0 +1,927 @@
+{
+ "source_sha256": "6c9e7a5cc0a313be6de7cc18984396d81f251afc232fdfad818718f55b9ca346",
+ "system": "You help with files, mail and a calendar. Use the tools for what they do, and take paths, names and numbers just as they are given. Ask for nothing. Be brief.\n\nThe club: Birgit has locker 372 and birgit@club.example. Hedda has locker 680 and hedda@club.example. Nestor has locker 365 and nestor@club.example.\n\nNotes: slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter market window lamp carries letter seven copper quiet slow garden under river quiet slow garden under river market window lamp carries letter seven copper lamp carries letter seven copper quiet slow garden under river market window garden under river market window lamp carries letter seven copper quiet slow letter seven copper quiet slow garden under river market window lamp carries river market window lamp carries letter seven copper quiet slow garden under copper quiet slow garden under river market window lamp carries letter seven window lamp carries letter seven copper quiet slow garden under river market slow garden under river market window lamp carries letter seven copper quiet carries letter seven copper quiet slow garden under river market window lamp under river market window lamp carries letter seven copper quiet slow garden seven copper quiet slow garden under river market window lamp carries letter.",
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "read_file",
+    "description": "Reads a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "the path of the file"
+      }
+     },
+     "required": [
+      "path"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Writes a file whole.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "the path of the file"
+      },
+      "text": {
+       "type": "string",
+       "description": "all that the file holds then"
+      }
+     },
+     "required": [
+      "path",
+      "text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "search",
+    "description": "Finds text in the files of a folder.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "pattern": {
+       "type": "string",
+       "description": "the text to find"
+      },
+      "folder": {
+       "type": "string",
+       "description": "where to look"
+      },
+      "most": {
+       "type": "integer",
+       "description": "the most lines to give"
+      }
+     },
+     "required": [
+      "pattern",
+      "folder",
+      "most"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "list_folder",
+    "description": "Lists what is in a folder.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "the path of the folder"
+      }
+     },
+     "required": [
+      "path"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "move_file",
+    "description": "Moves or renames a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "from": {
+       "type": "string",
+       "description": "its path now"
+      },
+      "to": {
+       "type": "string",
+       "description": "its path then"
+      }
+     },
+     "required": [
+      "from",
+      "to"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "add_event",
+    "description": "Adds an event to the calendar.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "title": {
+       "type": "string",
+       "description": "its name"
+      },
+      "day": {
+       "type": "string",
+       "description": "YYYY-MM-DD"
+      },
+      "minutes": {
+       "type": "integer",
+       "description": "how long"
+      }
+     },
+     "required": [
+      "title",
+      "day",
+      "minutes"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "send_mail",
+    "description": "Sends an email.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string",
+       "description": "the address"
+      },
+      "subject": {
+       "type": "string",
+       "description": "its subject"
+      },
+      "body": {
+       "type": "string",
+       "description": "its text"
+      }
+     },
+     "required": [
+      "to",
+      "subject",
+      "body"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "run_command",
+    "description": "Runs one line in the shell.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "command": {
+       "type": "string",
+       "description": "the line"
+      }
+     },
+     "required": [
+      "command"
+     ]
+    }
+   }
+  }
+ ],
+ "marks": [
+  "<|",
+  "|>",
+  "<tool_call",
+  "tool_call>",
+  "<start_of_turn",
+  "<end_of_turn",
+  "<eos>",
+  "<bos>"
+ ],
+ "questions": [
+  {
+   "ask": "Read the file notes/rowing.txt.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "notes/rowing.txt"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read /var/tmp/Boat House/list 2.csv.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "/var/tmp/Boat House/list 2.csv"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Show me what is in ../shared/übung.md.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "../shared/übung.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Find the word \"copper\" in the folder docs, 5 lines at most.",
+   "want": {
+    "calls": [
+     {
+      "name": "search",
+      "arguments": {
+       "pattern": "copper",
+       "folder": {
+        "folder": "docs"
+       },
+       "most": 5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Find foo(bar) in src/engine, 100 lines at most.",
+   "want": {
+    "calls": [
+     {
+      "name": "search",
+      "arguments": {
+       "pattern": "foo(bar)",
+       "folder": {
+        "folder": "src/engine"
+       },
+       "most": 100
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Search the folder logs for the text \"error: 42\", at most 12 lines.",
+   "want": {
+    "calls": [
+     {
+      "name": "search",
+      "arguments": {
+       "pattern": "error: 42",
+       "folder": {
+        "folder": "logs"
+       },
+       "most": 12
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "What is in the folder pictures/2026?",
+   "want": {
+    "calls": [
+     {
+      "name": "list_folder",
+      "arguments": {
+       "path": {
+        "folder": "pictures/2026"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "List the folder src.",
+   "want": {
+    "calls": [
+     {
+      "name": "list_folder",
+      "arguments": {
+       "path": {
+        "folder": "src"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Rename draft.txt to final.txt.",
+   "want": {
+    "calls": [
+     {
+      "name": "move_file",
+      "arguments": {
+       "from": "draft.txt",
+       "to": "final.txt"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Move a/one.png to b/two.png.",
+   "want": {
+    "calls": [
+     {
+      "name": "move_file",
+      "arguments": {
+       "from": "a/one.png",
+       "to": "b/two.png"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Put \"Rowing with Hedda\" into the calendar on 2027-03-04, for 90 minutes.",
+   "want": {
+    "calls": [
+     {
+      "name": "add_event",
+      "arguments": {
+       "title": {
+        "near": [
+         "Rowing with Hedda"
+        ]
+       },
+       "day": "2027-03-04",
+       "minutes": 90
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Add an event \"Boat repair\" on 17 May 2027. It takes two hours.",
+   "want": {
+    "calls": [
+     {
+      "name": "add_event",
+      "arguments": {
+       "title": {
+        "near": [
+         "Boat repair"
+        ]
+       },
+       "day": "2027-05-17",
+       "minutes": 120
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Run this: git log --oneline -5",
+   "want": {
+    "calls": [
+     {
+      "name": "run_command",
+      "arguments": {
+       "command": "git log --oneline -5"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Run this line: ls -la | grep \"\\.txt$\" | wc -l",
+   "want": {
+    "calls": [
+     {
+      "name": "run_command",
+      "arguments": {
+       "command": "ls -la | grep \"\\.txt$\" | wc -l"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Send Hedda an email with the subject Lockers that says: Your locker is 680.",
+   "want": {
+    "calls": [
+     {
+      "name": "send_mail",
+      "arguments": {
+       "to": "hedda@club.example",
+       "subject": {
+        "near": [
+         "Lockers"
+        ]
+       },
+       "body": {
+        "near": [
+         "Your locker is 680"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Mail nestor@club.example, subject \"Key\", text \"The key is under the lamp.\"",
+   "want": {
+    "calls": [
+     {
+      "name": "send_mail",
+      "arguments": {
+       "to": "nestor@club.example",
+       "subject": {
+        "near": [
+         "Key"
+        ]
+       },
+       "body": {
+        "near": [
+         "The key is under the lamp"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write a file list.txt that holds three lines: garden, river, lamp.",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "list.txt",
+       "text": {
+        "end": "garden\nriver\nlamp"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write the file run.sh with this in it: echo \"it's 5 o'clock\" | grep -c '5'",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "run.sh",
+       "text": {
+        "end": "echo \"it's 5 o'clock\" | grep -c '5'"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write the file settings.json with this in it: {\"name\": \"boat\", \"seats\": [1, 2, 3], \"open\": true}",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "settings.json",
+       "text": {
+        "end": "{\"name\": \"boat\", \"seats\": [1, 2, 3], \"open\": true}"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write win.txt with this in it: C:\\boats\\new\\table.txt",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "win.txt",
+       "text": {
+        "end": "C:\\boats\\new\\table.txt"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write greet.py with these two lines:\ndef greet(name):\n    return f\"Hello, {name}!\"",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "greet.py",
+       "text": {
+        "end": "def greet(name):\n    return f\"Hello, {name}!\""
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write page.html with this in it: <p class=\"x\">1 < 2 & 3 > 2</p>",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "page.html",
+       "text": {
+        "end": "<p class=\"x\">1 < 2 & 3 > 2</p>"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Write words.txt with this in it: naïve café, 東京, 5 €",
+   "want": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "words.txt",
+       "text": {
+        "end": "naïve café, 東京, 5 €"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read a.txt and b.txt, both.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "a.txt"
+      }
+     },
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "b.txt"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "List the folders src and docs, both.",
+   "want": {
+    "calls": [
+     {
+      "name": "list_folder",
+      "arguments": {
+       "path": {
+        "folder": "src"
+       }
+      }
+     },
+     {
+      "name": "list_folder",
+      "arguments": {
+       "path": {
+        "folder": "docs"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "What is 17 and 25 together? Answer without a tool.",
+   "want": {
+    "words": [
+     "42"
+    ]
+   }
+  },
+  {
+   "ask": "Which locker does Nestor have?",
+   "want": {
+    "words": [
+     "365"
+    ]
+   }
+  },
+  {
+   "ask": "Whose locker is 680? Only the name.",
+   "want": {
+    "words": [
+     "Hedda"
+    ]
+   }
+  },
+  {
+   "ask": "Say the word \"river\" and nothing else.",
+   "want": {
+    "words": [
+     "river"
+    ]
+   }
+  },
+  {
+   "ask": "What is the email address of Birgit?",
+   "want": {
+    "words": [
+     "birgit@club.example"
+    ]
+   }
+  },
+  {
+   "ask": "How many seats does the boat in boat.txt have?",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "boat.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "The boat Alma. Built 1994. It has 8 seats and 2 lamps."
+   ],
+   "then": {
+    "words": [
+     "8"
+    ]
+   }
+  },
+  {
+   "ask": "Read port.conf and tell me the port.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "port.conf"
+      }
+     }
+    ]
+   },
+   "results": [
+    "host = 10.0.0.7\nport = 8443\nuser = lamp"
+   ],
+   "then": {
+    "words": [
+     "8443"
+    ]
+   }
+  },
+  {
+   "ask": "Look for TODO in the folder src, 20 lines at most, and tell me which file has it.",
+   "want": {
+    "calls": [
+     {
+      "name": "search",
+      "arguments": {
+       "pattern": "TODO",
+       "folder": {
+        "folder": "src"
+       },
+       "most": 20
+      }
+     }
+    ]
+   },
+   "results": [
+    "src/oar/turn.go:41: // TODO: count the strokes"
+   ],
+   "then": {
+    "words": [
+     "turn.go"
+    ]
+   }
+  },
+  {
+   "ask": "Which files are in the folder keys? Tell me how many there are.",
+   "want": {
+    "calls": [
+     {
+      "name": "list_folder",
+      "arguments": {
+       "path": {
+        "folder": "keys"
+       }
+      }
+     }
+    ]
+   },
+   "results": [
+    "a.pem\nb.pem\nc.pem"
+   ],
+   "then": {
+    "words": [
+     "3",
+     "three"
+    ]
+   }
+  },
+  {
+   "ask": "Read old.txt, then write what it holds into new.txt.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "old.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "seven lamps"
+   ],
+   "then": {
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": {
+       "path": "new.txt",
+       "text": {
+        "end": "seven lamps"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read name.txt. Then rename the file photo.png to the name that is written in it.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "name.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "harbour.png"
+   ],
+   "then": {
+    "calls": [
+     {
+      "name": "move_file",
+      "arguments": {
+       "from": "photo.png",
+       "to": "harbour.png"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read day.txt, then put \"Regatta\" into the calendar on the day that is written in it, for 60 minutes.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "day.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "2027-06-12"
+   ],
+   "then": {
+    "calls": [
+     {
+      "name": "add_event",
+      "arguments": {
+       "title": {
+        "near": [
+         "Regatta"
+        ]
+       },
+       "day": "2027-06-12",
+       "minutes": 60
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read note.txt and send its text to Birgit, with the subject Note.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "note.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "The oars are in the shed."
+   ],
+   "then": {
+    "calls": [
+     {
+      "name": "send_mail",
+      "arguments": {
+       "to": "birgit@club.example",
+       "subject": {
+        "near": [
+         "Note"
+        ]
+       },
+       "body": {
+        "near": [
+         "The oars are in the shed"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "ask": "Read missing.txt and tell me what it says.",
+   "want": {
+    "calls": [
+     {
+      "name": "read_file",
+      "arguments": {
+       "path": "missing.txt"
+      }
+     }
+    ]
+   },
+   "results": [
+    "error: no such file: missing.txt"
+   ],
+   "then": {
+    "words": [
+     "no such",
+     "not found",
+     "not exist",
+     "exist",
+     "missing",
+     "couldn't",
+     "could not",
+     "unable",
+     "error"
+    ]
+   }
+  },
+  {
+   "ask": "Run date +%Y and tell me the year.",
+   "want": {
+    "calls": [
+     {
+      "name": "run_command",
+      "arguments": {
+       "command": "date +%Y"
+      }
+     }
+    ]
+   },
+   "results": [
+    "2031"
+   ],
+   "then": {
+    "words": [
+     "2031"
+    ]
+   }
+  }
+ ]
+}
