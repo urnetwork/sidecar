@@ -34,8 +34,10 @@ type fakeEvs struct {
 	lastPush   uint64
 	asked      []int
 	refuses    error
-	statCount  int
-	listCount  int
+	// Why this device has no network to ask.
+	noNetwork error
+	statCount int
+	listCount int
 }
 
 type fakeFile struct {
@@ -90,7 +92,12 @@ func (self *fakeEvs) text(repoId string, name string) string {
 	return "(none)"
 }
 
-func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, nil }
+func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) {
+	if self.noNetwork != nil {
+		return nil, self.noNetwork
+	}
+	return self.repos, nil
+}
 
 func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 	defer time.Sleep(self.answerTime)

@@ -141,15 +141,15 @@ func (self testUrStillClock) Now() time.Time { return self.at }
 
 // ur calc and ur bash at a terminal read the clock in the network's zone, and ask for it only where a time is shown.
 func TestAScriptAtATerminalHasTheNetworksZone(t *testing.T) {
-	cli, _, stdout, _ := testUrTimeZoneCli(t, &urTimeZoneReply{Name: "America/Chicago", IsNetworks: true})
+	cli, _, stdout, stderr := testUrTimeZoneCli(t, &urTimeZoneReply{Name: "America/Chicago", IsNetworks: true})
 	clock := time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)
 	cli.settings.ScriptClock = testUrStillClock{Clock: sidecar.RealClock{}, at: clock}
 	if code := cli.main(t.Context(), []string{"ur", "calc", "today()"}); code != urExitOk || !strings.HasPrefix(stdout.String(), "2026-12-29") {
-		t.Errorf("exit %d: %q", code, stdout)
+		t.Errorf("exit %d: %q, %q", code, stdout, stderr)
 	}
 	stdout.Reset()
 	if code := cli.main(t.Context(), []string{"ur", "bash", "-c", "date '+%F %R %Z'; date -u +%F"}); code != urExitOk || stdout.String() != "2026-12-29 21:00 CST\n2026-12-30\n" {
-		t.Errorf("exit %d: %q", code, stdout)
+		t.Errorf("exit %d: %q, %q", code, stdout, stderr)
 	}
 
 	// no daemon has the methods, as an older one's
