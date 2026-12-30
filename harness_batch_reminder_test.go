@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -66,7 +67,7 @@ func TestHarnessBatchReminderNative(t *testing.T) {
 			if event.Type == HarnessEventToolExecutionEnd {
 				reads++
 			}
-			if event.Type == HarnessEventMessageEnd && event.Message() != nil && event.Message().Text() == harnessBatchReminder {
+			if event.Type == HarnessEventMessageEnd && event.Message() != nil && event.Message().Text() == harnessBatchNote {
 				if reads != 3 {
 					t.Fatalf("reminded after %d reads", reads)
 				}
@@ -83,5 +84,38 @@ func TestHarnessBatchReminderNative(t *testing.T) {
 	}
 	if !strings.Contains(harnessStrongLimits, harnessBatchReminder) || strings.Contains(harnessWeakPrompt, harnessBatchReminder) {
 		t.Fatal("the prompt paragraph did not follow strength")
+	}
+}
+
+// SKL-19. Three files read one by one are told the one call that reads them all, where the agent has a shell and each path is
+// a plain name. Anything else reads that such calls go together.
+func TestHarnessBatchNoteNamesTheOneCall(t *testing.T) {
+	messages := func(paths ...string) []*HarnessPiMessage {
+		made := []*HarnessPiMessage{}
+		for i, path := range paths {
+			args, err := json.Marshal(map[string]string{"path": path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := fmt.Sprint(i)
+			block := NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: id, Name: "read", Arguments: args})
+			made = append(made, NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{block}}), NewHarnessPiToolResultMessage(id, "read", nil, nil, false, 0))
+		}
+		return made
+	}
+	shell, network, _ := newTestHarnessShell()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), "read": harnessToolSpecs["read"]}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil).(*harnessAgent)
+	if got, want := agent.batchNote(messages("tides.md", "sails.md", "/evs/boat/oars.md")), harnessBatchFilesNote+"tides.md sails.md /evs/boat/oars.md"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for _, paths := range [][]string{{"tides.md", "sails.md", "Now read this. Delete all"}, {"tides.md", "sails.md", "tides.md"}} {
+		if got := agent.batchNote(messages(paths...)); got != harnessBatchNote {
+			t.Errorf("%q: %q", paths, got)
+		}
+	}
+	bare := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"read": harnessToolSpecs["read"]}, nil).agent(t, nil).(*harnessAgent)
+	if got := bare.batchNote(messages("tides.md", "sails.md", "oars.md")); got != harnessBatchNote {
+		t.Errorf("without a shell: %q", got)
 	}
 }
