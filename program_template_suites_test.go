@@ -1,7 +1,7 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The CI gate's step in a shell, over a repository with a base and a change (§41.15). The suite is a stand-in that
-// prints what the change's own file says, in the form go test -json has.
+// prints what the change's own file says, in the form go test -json has. Not in a browser's build, which starts no program.
 package sidecar
 
 import (
@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A repository whose origin/main is base and whose checkout holds change.
@@ -457,5 +458,16 @@ exit 0`
 		if passed != (c.want == "") || !strings.Contains(output, c.want) {
 			t.Errorf("%s: passed %v with %s", name, passed, output)
 		}
+	}
+}
+
+// The gate's own job reads the list the Harness wrote.
+func TestTemplateQuarantineReadsInTheGatesJob(t *testing.T) {
+	list := &templateChangesList{files: map[string]string{templateQuarantinePath: "[]\n"}, room: 20}
+	list.quarantine([]templateFlakyTest{{tool: "Go", id: "acme/store.TestTimer"}, {tool: "Go", id: "acme/store.TestClock"}}, "dana", time.Now(), 14*24*time.Hour)
+	gate := newTemplateTestGate(t, map[string]string{"results.txt": "pass TestAdd\nfail TestTimer\nfail TestClock\n", templateQuarantinePath: list.files[templateQuarantinePath]}, nil)
+	output, passed := gate.run(t, templateTestGoCheck(), "go", templateTestGoTool, "GITHUB_BASE_REF=main")
+	if !passed || strings.Count(output, "::notice title=ur-gate::quarantined: ") != 2 {
+		t.Fatalf("passed %v with %s", passed, output)
 	}
 }
