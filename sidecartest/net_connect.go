@@ -320,6 +320,8 @@ func netClientSettings() *connect.ClientSettings {
 	settings.ForwardBufferSettings.IdleTimeout = 1 * time.Second
 	settings.ContractManagerSettings.LegacyCreateContract = false
 	settings.EncryptionSettings.Mode = connect.EncryptionModeRequired
+	// as a sidecar has it (sidecar.ApplySidecarClientSettings)
+	settings.EncryptionSettings.KeepBacklogOnPeerSessionLoss = true
 	settings.EncryptionSettings.TlsTimeout = 30 * time.Second
 	return settings
 }

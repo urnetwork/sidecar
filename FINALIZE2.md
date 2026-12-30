@@ -281,7 +281,7 @@ Core's KNOWN-REDS (`KNOWN-REDS.md`):
 
 Other main-merge facts:
 
-- Connect's wire numbers moved for main: `Ack.nothing_delivered` is 19, and `CreateContract.window_delegation` is 11.
+- Connect's wire numbers moved for main: `Ack.nothing_delivered` is 21 (19 until main took it on 30 December), and `CreateContract.window_delegation` is 11.
   The design text still says 18 until the fold (QD-1928).
 - The ROOT checkouts of factury, apple and windows were switched from `main` to `sidecar` on 2026-12-17, because a
   ROOT checkout on `main` makes landings refuse.
