@@ -525,7 +525,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 26 | 270 |
+| `sidecare2e` | 39 | 285 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -11194,7 +11194,7 @@ every open run on every device.
 *Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_scrub_redact_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
+*In* `user_scrub_redact_page_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
 §37.11, §37.12; DESIGN-UI.md T39.
 
 <a id="scrub-11"></a>
@@ -24305,9 +24305,9 @@ which could pass here, that owner decision 1599 took out (10.1).
 <!-- schedule: counts -->
 | Area | Cases | P0 | P1 | P2 | Variants planned | Variants scheduled | Further tests scheduled | Not scheduled | Live legs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
-| STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
-| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 51 | 0 | 0 |
+| START | 7 | 4 | 3 | 0 | 13 | 13 | 28 | 0 | 1 |
+| STORE | 5 | 1 | 3 | 1 | 10 | 9 | 12 | 1 | 0 |
+| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 54 | 0 | 0 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
@@ -24317,20 +24317,20 @@ which could pass here, that owner decision 1599 took out (10.1).
 | MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 19 | 0 | 5 |
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
-| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 31 | 0 | 5 |
+| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 32 | 0 | 5 |
 | ENC | 7 | 2 | 5 | 0 | 7 | 6 | 31 | 5 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
-| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 2 | 0 |
+| SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 3 | 0 |
 | LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
 | TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 4 | 3 |
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 17 | 12 | 1 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 18 | 12 | 0 | 0 |
 | HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 20 | 4 | 0 |
 | INST | 27 | 10 | 16 | 1 | 30 | 30 | 3 | 1 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
@@ -24354,7 +24354,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **613** | **289** | **303** | **21** | **703** | **688** | **619** | **45** | **51** |
+| **All** | **613** | **289** | **303** | **21** | **703** | **689** | **625** | **45** | **51** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -24427,7 +24427,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [START-2](#start-2) | P0 | hosted, store | `RefusesASwappedKey` (hosted, store); `RefusesForgedKeys`, `SelfAdmitOffNeedsAnAdmin` (hosted) | — |
 | [START-3](#start-3) | P1 | hosted, store | `HostedTaggedRunner`, `ReapsASilentRunner`, `RefusesAKeyWhoseMakerLostTheRole` (hosted); `PreApprovedKeyAdmitsItsDevice` (hosted, store) | live leg: a CI provider |
 | [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
-| [START-5](#start-5) | P0 | hosted, island | `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
+| [START-5](#start-5) | P0 | hosted, island | `CodeAtTerminal`, `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
 | [START-6](#start-6) | P1 | hosted, store | `OtherHardware`, `Removed` (hosted, store); `QueuedEdit` (hosted) | — |
 | [START-7](#start-7) | P1 | hosted | `Revoked` (hosted) | — |
 <!-- /schedule -->
@@ -24440,7 +24440,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [STORE-1](#store-1) | P0 | hosted, store, island | `ConcurrentClones`, `Native`, `OtherHead` (hosted) | — |
 | [STORE-2](#store-2) | P1 | hosted, store | `Folder` (hosted) | — |
 | [STORE-3](#store-3) | P2 | hosted | `Drops`, `LfsPruneRefuses`, `Page` (hosted); `LargeFileAtHome` (island); `LfsPrune` (hosted, store) | — |
-| [STORE-4](#store-4) | P1 | hosted | `Erasure` (store); `Laptops` (hosted) | store: TestE2eUserStore4Erasure is the whole case there |
+| [STORE-4](#store-4) | P1 | hosted | `Erasure` (store); `Laptops`, `OlderNames` (hosted) | store: TestE2eUserStore4Erasure is the whole case there |
 | [STORE-5](#store-5) | P1 | hosted, store | — | — |
 <!-- /schedule -->
 
@@ -24451,11 +24451,11 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | --- | --- | --- | --- | --- |
 | [HOME-1](#home-1) | P0 | island | `BrowserIsland`, `EachDeviceItsOwnIsland`, `OfflineDisk`, `ReceivesMail` (island) | — |
 | [HOME-2](#home-2) | P1 | island | `BrowserIsNotOffered`, `NothingAdmitted`, `PairedAgent`, `PairedService`, `ReadsLaptopMail` (island); `DaemonBinding` (hosted) | — |
-| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `OlderHead`, `PhoneVpnMovesOver`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
-| [HOME-4](#home-4) | P0 | store, hosted | `MailMerges`, `RemovalGivenUp`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
+| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `LaptopReadsOn`, `OlderHead`, `PhoneVpnMovesOver`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
+| [HOME-4](#home-4) | P0 | store, hosted | `BranchesMove`, `MailMerges`, `RemovalGivenUp`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
 | [HOME-5](#home-5) | P1 | store, island | `HostedMailQuotaCustody` (hosted); `MailWaitsWhileFull` (island, store) | — |
 | [HOME-6](#home-6) | P1 | store, island | `ExportComesBack` (island); `ExportIntoTheStore`, `OlderThanTheLaptopRead`, `Restore`, `SignedHistoryRestore`, `ThroughTheHolder` (store) | — |
-| [HOME-7](#home-7) | P1 | store-to-hosted | `HeldStoreMovesUp`, `IslandsFollowTheNasUp`, `Move`, `MovesDownAndUpAgain`, `ReserveFails`, `TeamMovesUp` (store-to-hosted) | — |
+| [HOME-7](#home-7) | P1 | store-to-hosted | `HeldStoreMovesUp`, `IslandsFollowTheNasUp`, `Move`, `MovesDownAndUpAgain`, `Offer`, `ReserveFails`, `TeamMovesUp` (store-to-hosted) | — |
 | [HOME-8](#home-8) | P1 | hosted-to-store | `Mail`, `MoveDown`, `MovesHomePastAnErasure`, `OnCredits`, `ProMovesHome`, `Suspended`, `TeamOnCredits` (hosted-to-store) | — |
 | [HOME-9](#home-9) | P1 | island, store | `IndexerAway` (store); `PhoneReceives`, `ReceiverMoves`, `TwoReceivers`, `Wake` (island) | — |
 | [HOME-10](#home-10) | P1 | store, island | — | — |
@@ -24596,7 +24596,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [BOT-2](#bot-2) | P1 | default | `ChildLoop`, `HostedFanout`, `HostedHiring` (default) | — |
 | [BOT-3](#bot-3) | P0 | hosted, store | `Asked`, `Conversation`, `Team` (hosted) | — |
 | [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
-| [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `Terminal` (node) | — |
+| [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `TeamSession`, `Terminal` (node) | — |
 | [BOT-6](#bot-6) | P0 | recorded-harnesses | `EveryHarness`, `HostedRecorded` (recorded-harnesses) | live leg: each vendor's release |
 | [BOT-7](#bot-7) | P1 | scripted-model, lean-test-policy | `Backstops`, `HostedRecordAndTaint`, `OnPlan` (scripted-model) | live leg: one model the harness bench measured lean |
 | [BOT-8](#bot-8) | P1 | fake-engine, scripted-model | — | live leg: one model's harness bench result |
@@ -24670,8 +24670,8 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SITE-1](#site-1) | P0 | node | — | — |
 | [SITE-2](#site-2) | P1 | none | `Download` (node) | every variant: ur.io's page runs no model of its own yet (DESIGN-COMPUTE.md 6.5, CO-47, CO-49) |
 | [SITE-3](#site-3) | P1 | node | `Community`, `Desktop` (node) | — |
-| [SITE-4](#site-4) | P1 | fixture | — | `Fill`: URnetwork's extension has no fill, and ur native-host relays no vault method to it (DESIGN.md 18.8, D-SDK-30) |
-| [SITE-5](#site-5) | P1 | node | — | — |
+| [SITE-4](#site-4) | P1 | fixture | — | `Fill`: a pairing and each fill take the computer's unlock, which no worker can ask for, and the extension beside it opens no native port (DESIGN.md 18.8, owner decisions 1102 and 1593) |
+| [SITE-5](#site-5) | P1 | node | — | `OtherBrowser`: ur.io has no way yet to a browser that waits (DESIGN-UI.md TM3, owner decision 1476) |
 | [SITE-6](#site-6) | P2 | node | `Community` (node) | — |
 | [SITE-7](#site-7) | P2 | node, headless | — | — |
 <!-- /schedule -->
@@ -24800,7 +24800,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SCRUB-7](#scrub-7) | P0 | default | — | — |
 | [SCRUB-8](#scrub-8) | P1 | default | — | — |
 | [SCRUB-9](#scrub-9) | P0 | default | — | — |
-| [SCRUB-10](#scrub-10) | P1 | none | `Phone` (default) | every variant: ur.io has no run view that redacts yet (DESIGN-COMPUTE.md 37.11 and 37.12) |
+| [SCRUB-10](#scrub-10) | P1 | default | `Phone` (default) | — |
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
 | [SCRUB-12](#scrub-12) | P1 | default | `Laptop`, `Tmux` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
