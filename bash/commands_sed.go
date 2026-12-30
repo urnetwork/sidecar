@@ -90,6 +90,8 @@ type sedParser struct {
 	labels   map[string]int
 	// The text of the last a, i or c, which ended with a backslash.
 	pending *sedCommand
+	// What the caller is told of a mistake beside sed's own words, "" for nothing.
+	advice string
 }
 
 // A { that isn't closed yet, with what a message says of its place.
@@ -152,6 +154,7 @@ func (self *sedParser) until(delimiter int, pattern bool) (text string, ok bool)
 		case c == '[' && pattern && c != delimiter:
 			out.WriteByte('[')
 			if !self.bracket(&out) {
+				self.advice = `sed: a [ is never closed. For the character itself, write \[`
 				return "", false
 			}
 			continue
@@ -623,14 +626,37 @@ func (self *sedParser) translation(command *sedCommand) error {
 	return nil
 }
 
+// Advises on a replacement that has markCount of its three marks.
+func (self *sedParser) adviseMarks(delimiter int, markCount int) {
+	if self.advice != "" {
+		return
+	}
+	mark, missing := "|", "nothing follows the s"
+	if ' ' < delimiter && delimiter < 0x7f {
+		mark = string(rune(delimiter))
+		missing = "the second and the last " + mark + " are missing"
+		if markCount == 2 {
+			missing = "the last " + mark + " is missing"
+		}
+	}
+	form := "s" + mark + "old" + mark + "new" + mark
+	if self.at < len(self.text) {
+		missing += " before the line ends"
+		form += `, with \n for a line break`
+	}
+	self.advice = "sed: " + missing + ". The form is " + form
+}
+
 func (self *sedParser) substitution(command *sedCommand) error {
 	delimiter := self.next()
 	pattern, ok := self.until(delimiter, true)
-	replacement := ""
+	replacement, markCount := "", 1
 	if ok {
+		markCount = 2
 		replacement, ok = self.until(delimiter, false)
 	}
 	if !ok {
+		self.adviseMarks(delimiter, markCount)
 		return self.fail("unterminated `s' command")
 	}
 	folds, lines, counted := false, false, false
@@ -833,7 +859,11 @@ func sed(ctx context.Context, call *Call) int {
 			parser.name = "-e expression #" + strconv.Itoa(expressions)
 		}
 		if err := parser.parse(); err != nil {
-			return call.Fail("%s", err)
+			call.Fail("%s", err)
+			if parser.advice != "" {
+				call.say("%s", parser.advice)
+			}
+			return 1
 		}
 	}
 	if err := parser.finish(); err != nil {

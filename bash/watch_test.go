@@ -166,3 +166,32 @@ func TestWatchChangesNoCommand(t *testing.T) {
 		}
 	}
 }
+
+// Beside GNU's words, which stay as they are, the caller hears which file of two isn't there, and which mark of sed's s.
+func TestWhatIsMissingIsNamed(t *testing.T) {
+	for script, want := range map[string]struct {
+		said   []string
+		stderr string
+	}{
+		"mv a.md gone/x.md":   {said: []string{"the folder /shed/gone isn't there"}, stderr: "mv: cannot move 'a.md' to 'gone/x.md': No such file or directory\n"},
+		"mv a.md gone/":       {said: []string{"the folder /shed/gone isn't there"}, stderr: "mv: cannot move 'a.md' to 'gone/': Not a directory\n"},
+		"mv old gone/new/":    {said: []string{"the folder /shed/gone isn't there"}, stderr: "mv: cannot move 'old' to 'gone/new/': No such file or directory\n"},
+		"cp a.md gone/x.md":   {said: []string{"the folder /shed/gone isn't there"}, stderr: "cp: cannot create regular file 'gone/x.md': No such file or directory\n"},
+		"cp -r old gone/new":  {said: []string{"the folder /shed/gone isn't there"}, stderr: "cp: cannot create directory 'gone/new': No such file or directory\n"},
+		"mv none.md old/x.md": {said: []string{}, stderr: "mv: cannot stat 'none.md': No such file or directory\n"},
+		"mv a.md old/b.md/x":  {said: []string{}, stderr: "mv: cannot stat 'old/b.md/x': Not a directory\n"},
+		"sed -i 's|- a lamp|- ' a.md": {said: []string{"sed: the last | is missing. The form is s|old|new|"},
+			stderr: "sed: -e expression #1, char 13: unterminated `s' command\n"},
+		"sed 's/lamp' a.md": {said: []string{"sed: the second and the last / are missing. The form is s/old/new/"}, stderr: "sed: -e expression #1, char 6: unterminated `s' command\n"},
+		"sed 's/lamp/a\nb/' a.md": {said: []string{`sed: the last / is missing before the line ends. The form is s/old/new/, with \n for a line break`},
+			stderr: "sed: -e expression #1, char 8: unterminated `s' command\n"},
+		"sed 's' a.md":      {said: []string{"sed: nothing follows the s. The form is s|old|new|"}, stderr: "sed: -e expression #1, char 1: unterminated `s' command\n"},
+		"sed 's/[/x/' a.md": {said: []string{`sed: a [ is never closed. For the character itself, write \[`}, stderr: "sed: -e expression #1, char 6: unterminated `s' command\n"},
+	} {
+		said, errs := []string{}, &bytes.Buffer{}
+		status, err := Run(t.Context(), &Args{Files: NewMemoryFiles(DefaultSettings(), time.Now), Dir: "/", Stderr: errs, Say: func(text string) { said = append(said, text) }}, testWatchFiles+script)
+		if err != nil || status != 1 || !slices.Equal(said, want.said) || errs.String() != want.stderr {
+			t.Errorf("%s: exit %d, %v, said %q, stderr %q", script, status, err, said, errs)
+		}
+	}
+}

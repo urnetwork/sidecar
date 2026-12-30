@@ -62,8 +62,11 @@ type HarnessScript struct {
 	Workspace *HarnessScriptWorkspace
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
 	Temporary any
-	Now       func() time.Time
-	Timeout   time.Duration
+	// The folders that earlier scripts of the run made, as the shell answered them (HarnessScriptEnd.Folders), nil for its
+	// first.
+	Folders HarnessScriptFolders
+	Now     func() time.Time
+	Timeout time.Duration
 	// The most bytes that standard output and standard error keep, each: its first and last half.
 	OutputByteCount int
 	// Hears what its commands look for and move.
@@ -83,9 +86,16 @@ type HarnessScriptAnswer struct {
 type HarnessScriptEnd struct {
 	HarnessScriptAnswer
 	Temporary any
+	Folders   HarnessScriptFolders
 	TimedOut  bool
 	// What failed where the shell itself did, for the log: nothing of the script is in it. "" for a script that ran.
 	Crash string
+}
+
+// The folders that scripts made, of which EVS has one only once a file is in it. Safe for concurrent use.
+type HarnessScriptFolders interface {
+	// Those of a repository's default branch.
+	Paths(repoId string) []string
 }
 
 // Runs scripts. Safe for concurrent use.
@@ -195,10 +205,11 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	}
 	workspace := harnessScriptWorkspace(ctx, call.Workspace())
 	defer workspace.changed()
+	memory := call.agent.runMemory(call.run.runId)
 	var stopped atomic.Pointer[harnessShellParked]
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
-		Workspace: workspace,
-		Text:      in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
+		Workspace: workspace, Folders: memory.madeFolders(nil),
+		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
@@ -223,6 +234,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	})
 	if end != nil {
 		call.agent.shellTemporary(end.Temporary)
+		memory.madeFolders(end.Folders)
 		if end.Crash != "" {
 			self.harness.log.Errorf("[harness]a script ended by a fault in ur bash itself: %s", end.Crash)
 		}
@@ -235,7 +247,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if end != nil {
 		result = &harnessShellResult{ExitCode: end.Status, TimedOut: end.TimedOut, Stdout: end.Stdout, Stderr: end.Stderr}
 		noter := &harnessShellNoter{look: newHarnessQuietLook(self.harness.network, self.harness.clock, guard), places: harnessPlacesOf(ctx, self.harness.network, self.harness.clock.Now()), seen: seen, script: in.Command, stdout: end.Stdout,
-			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: call.agent.runMemory(call.run.runId), workspace: workspace}
+			stderr: end.Stderr, status: end.Status, agentId: agentId, memory: memory, workspace: workspace}
 		notes := noter.notes(ctx)
 		result.Said, result.Changed, result.Near, result.Files = seen.saidText(), notes.changed, notes.near, notes.files
 	}

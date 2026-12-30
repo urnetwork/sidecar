@@ -352,6 +352,7 @@ func (self *copier) copyFolder(ctx context.Context, from string, to string, info
 	if old == nil {
 		if err := call.makeFolder(ctx, to); err != nil {
 			call.Fail("cannot create directory %s: %s", call.quoteFile(to), errorText(err))
+			call.sayAbsent(ctx, err, from, to)
 			return false
 		}
 		if made, err := call.look(ctx, to, true); err == nil {
@@ -542,6 +543,7 @@ func (self *copier) copyContent(ctx context.Context, from string, to string, inf
 	}
 	if err != nil {
 		call.Fail("cannot create regular file %s: %s", call.quoteFile(to), errorText(err))
+		call.sayAbsent(ctx, err, from, to)
 		return false
 	}
 	if !self.attributesOnly {
@@ -578,7 +580,9 @@ func (self *copier) move(ctx context.Context, from string, to string, info fs.Fi
 		if errors.Is(err, fs.ErrExist) || errors.Is(err, ErrIsDirectory) || errors.Is(err, ErrNotEmpty) {
 			return self.fail("cannot overwrite %s: %s", call.quoteFile(to), errorText(err))
 		}
-		return self.fail("cannot move %s to %s: %s", call.quoteFile(from), call.quoteFile(to), errorText(err))
+		self.fail("cannot move %s to %s: %s", call.quoteFile(from), call.quoteFile(to), errorText(err))
+		call.sayAbsent(ctx, err, from, to)
+		return false, false
 	}
 	last := path.Base(strings.TrimRight(from, "/"))
 	if last == "." || last == ".." {

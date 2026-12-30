@@ -28,6 +28,7 @@ type shell struct {
 	commands map[string]Command
 	missing  func(name string) string
 	watch    Watch
+	say      func(text string)
 	user     string
 	host     string
 	now      func() time.Time

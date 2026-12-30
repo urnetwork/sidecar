@@ -192,6 +192,8 @@ func TestUrBashHere(t *testing.T) {
 		{args: []string{"tr a-z A-Z > /evs/notes/new; cat /evs/notes/new"}, stdin: "piped\n", stdout: "PIPED\n", saves: 1},
 		{args: []string{"buffer; for i in 1 2 3; do echo $i > /evs/notes/$i; done; rm /evs/notes/todo.md; sync; ls /evs/notes"}, stdout: "1\n2\n2026\n3\n", saves: 1},
 		{args: []string{"echo x > /evs/notes/refused; echo $?"}, stdout: "1\n", stderr: "bash: line 1: /evs/notes/refused: not here\n", saves: 1},
+		{args: []string{"mkdir /evs/notes/x; mv /evs/notes/todo.md /evs/notes/y/z"}, code: 1, stderr: "mv: cannot move '/evs/notes/todo.md' to '/evs/notes/y/z': No such file or directory\nbash: the folder /evs/notes/y isn't there\n" +
+			"bash: the folder /evs/notes/x is empty: it is there for this script, and stays once a file is in it\n"},
 		{args: []string{"ls /evs/mail/sam@plum.example"}, stdout: "20261227-saturday\n"},
 		{args: []string{"echo x > /tmp/made; cat /tmp/made; cat /etc/hosts"}, stdout: "x\n", stderr: "cat: /etc/hosts: No such file or directory\n", code: 1},
 		{args: []string{"share; ur share"}, stderr: "ur share: daemon rpc -32002: shares were asked for\nur share: daemon rpc -32002: shares were asked for\n", code: 1},

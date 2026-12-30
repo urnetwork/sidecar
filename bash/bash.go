@@ -63,6 +63,9 @@ type Args struct {
 	Missing func(name string) string
 	// Hears what the script looks for and moves, nil for nobody.
 	Watch Watch
+	// Hears what we say of a command beside its own words, as which file of two isn't there, nil for nobody. Safe for
+	// concurrent use.
+	Say func(text string)
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
@@ -102,6 +105,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		commands: commandsWith(args.Commands),
 		missing:  args.Missing,
 		watch:    args.Watch,
+		say:      args.Say,
 		user:     cmp.Or(args.User, "user"),
 		host:     cmp.Or(args.Host, "ur"),
 		now:      args.Now,

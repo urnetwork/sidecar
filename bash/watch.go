@@ -1,7 +1,11 @@
 package bash
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io/fs"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -76,6 +80,31 @@ func (self *Call) watchFailed(text string) {
 		names = append(names, self.Path(found[3]))
 	}
 	self.shell.watch.Failed(self.Name, names, found[4])
+}
+
+// Says of a command what its own words leave out, to the caller alone.
+func (self *Call) say(format string, values ...any) {
+	if self.shell != nil && self.shell.say != nil {
+		self.shell.say(fmt.Sprintf(format, values...))
+	}
+}
+
+// Says which file isn't there, where a command of two names says only that one isn't: its source, or the folder that the
+// target goes into.
+func (self *Call) sayAbsent(ctx context.Context, err error, source string, target string) {
+	if self.shell == nil || self.shell.say == nil || !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrNotDirectory) {
+		return
+	}
+	folder := path.Dir(self.Path(target))
+	info, err := self.look(ctx, source, true)
+	if errors.Is(err, fs.ErrNotExist) {
+		self.say("%s isn't there", self.Path(source))
+	} else if err == nil && !info.IsDir() && strings.HasSuffix(target, "/") {
+		folder = self.Path(target)
+	}
+	if _, err := self.look(ctx, folder, true); errors.Is(err, fs.ErrNotExist) {
+		self.say("the folder %s isn't there", folder)
+	}
 }
 
 // How many commands a script lists, 0 for one that does more than list them: a loop, a condition, ||, a function, a command
