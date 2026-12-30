@@ -930,8 +930,10 @@ func TestStorageFollowRestoresADeletedRepoWhereItIs(t *testing.T) {
 		status int
 		// the repo is said to be still moving
 		moving bool
+		// the holder is said to be away, and to be the one that the storage is leaving
+		left bool
 	}{
-		{name: "away", holder: func(world *storageFollowTestWorld, path string) { world.listen() }},
+		{name: "away", left: true, holder: func(world *storageFollowTestWorld, path string) { world.listen() }},
 		{name: "refusing this device", moving: true, holder: func(world *storageFollowTestWorld, path string) { world.left.refuseAll() }},
 		// the hosted store's word that it is not there is then an earlier one, which a process of that store still keeps
 		{name: "that moved the repo", moving: true, holder: func(world *storageFollowTestWorld, path string) {
@@ -964,7 +966,7 @@ func TestStorageFollowRestoresADeletedRepoWhereItIs(t *testing.T) {
 			c.holder(world, path)
 			status, _, err := world.call(t, http.MethodPost, path+"/restore", "")
 			var offline *EvsHolderOfflineError
-			if status != c.status || errors.As(err, &offline) != (c.status == 0) || offline != nil && offline.Moving != c.moving {
+			if status != c.status || errors.As(err, &offline) != (c.status == 0) || offline != nil && (offline.Moving != c.moving || offline.Left != c.left) {
 				t.Errorf("a holder %s, joined %t: the restore answered %d, %v", c.name, joined, status, err)
 			}
 		}

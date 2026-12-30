@@ -757,7 +757,9 @@ func (self *EvsRepo) deletionCall(now bool) *evsCall {
 // would refuse: the route alone goes, since the call after that statement may have never reached evs, and a repo that
 // stands active answers it as done. A repo past deleted answers 409 SHREDDING. evs is asked before the statement too: a
 // storage that moved since the deletion holds nothing of the repo, and the log would call it restored for good
-// (ErrEvsRestoreMoved).
+// (ErrEvsRestoreMoved). In the middle of a move to the hosted store the repo can be where this device gets no answer, for as
+// long as the deletion can be undone: the statement is filed then, and the store that holds the repo restores it as it reads
+// that in the log (evsservice/reconcile.go). The call still says that the repo is not there yet.
 func (self *EvsRepo) Restore(ctx context.Context) error {
 	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
 		return err
@@ -787,7 +789,7 @@ func (self *EvsRepo) restoreNewest(ctx context.Context) (bool, error) {
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
 			return false, ErrEvsRestoreMoved
 		}
-		if err != nil && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		if err != nil && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) && !evsRepoStillToLeave(err) {
 			return false, err
 		}
 		restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}

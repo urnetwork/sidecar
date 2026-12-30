@@ -632,6 +632,11 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			refused.Body.Close()
 		}
 		closeRequestBody(request)
+		if offline, away := EvsHolderOfflineOf(err); away {
+			leaving := *offline
+			leaving.Left = true
+			err = &leaving
+		}
 		return nil, err
 	}
 	gone, err := self.gone(left)

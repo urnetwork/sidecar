@@ -2770,7 +2770,10 @@ restore    POST /evs/v1/repos/<id>/restore (admin; ur evs restore): deleted -> a
            object read, under the restored deletion or one before it; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
            for a repo its state shows restored, so a repo/ a recovery's place created deleted while evs's
            projection trailed the RepoRestore returns without waiting for the reconciler's daily walk (owner
-           decision 618)
+           decision 618). A device asks the route before it files the RepoRestore too: a store that the storage moved to
+           since the deletion holds nothing of the repo, 404, and then nothing is filed, nor where no store answers. In the
+           middle of a move to the hosted store the log is there already, and the old holder judges by it, so where that
+           holder gives the device no answer the RepoRestore is filed, and the holder restores the repo once it reads it
 start      taskworker, 7 d 10 min after the RepoDelete's entry, once the newest projection holds no RepoRestore of its
            deletion_id, which api takes only within 7 d (§8.8): deleted -> shredding by If-Match; exactly one of
            restore and start wins, as the log says; members get a hint, drop RK_g and caches, and mirrors drop the
