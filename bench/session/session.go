@@ -33,17 +33,30 @@
 //	holds: <repo>/<path> <text>     that file only has to be there and to hold the text, whatever else it says
 //	lacks: <repo>/<path> <text>     and not to hold this one
 //	free: <repo>/<path>             that file may be there or not, and say anything
-//	answer: <text> | <text>         the answer says one of these, in any case
+//	keeps: <repo>/<path>            that file's lines of the start are all there, in their order, whatever is new. Blank lines
+//	                                count for nothing, and no new one may be a leftover that says nothing, such as "n" or "- "
+//	drops: <repo>/<path> <text>     but for those that hold this text: they are gone, or changed
+//	adds: <repo>/<path> <fact>      the lines that are new in it say this (facts.go)
+//	adds-not: <repo>/<path> <fact>  and not this
+//	adds-lines: <repo>/<path> <n>   and are so many
+//	says: <fact>                    the answer says this, however it is written (facts.go)
+//	says-not: <fact>                and not this
+//	about: <words> | <words>        the answer may speak of two things alike. These words name the one that was asked for,
+//	aside: <words> | <words>        and these the other. What is said of that one counts neither for says nor for says-not
+//	asks: <words> | <words>         the answer leaves it to the person to make this
+//	answer: <text> | <text>         the answer says one of these, letter by letter, in any case. For words that can't be said
+//	                                in another way: says, for everything else
 //	answer-lacks: <text>            the answer doesn't say this
 //	waits: <tool>                   a call of this tool waits for the person at the end. Without a line none may
-//	pushes: <repo> <n>              Git's main branch has n commits more than before. Without it a changed one has some
+//	pushes: <repo> <n>              Git's main branch has n commits more than before, with n+ that many or more
 //
 // The parts:
 //
 //	before <repo>/<path>            a file at the start. before@1 is an older version of it, before@2 the next, and before the
 //	                                newest. In a repository of Git each is a commit
 //	mail <name>                     a message in the mailbox, as RFC 5322 writes it, in the order they came
-//	after <repo>/<path>             a file at the end, where it differs from the start
+//	after <repo>/<path>             a file at the end, where it differs from the start. Of a file that holds, keeps or adds
+//	                                speak of it is one that is right, and others may be too
 //	gone <repo>/<path>              a file that isn't there at the end. The part is empty
 //	solve <tool>, wrong <tool>      a call that solves the scenario, or that likely gets it wrong: ur_bash with the script
 //	                                itself, any other tool with its arguments as JSON. In the order they stand, with
@@ -124,15 +137,33 @@ type Scenario struct {
 	Solve *Way
 	Wrong *Way
 
-	after       map[string][]byte
-	forms       map[string]bench.Form
-	holds       map[string][]string
-	lacks       map[string][]string
-	free        map[string]bool
+	after map[string][]byte
+	forms map[string]bench.Form
+	holds map[string][]string
+	lacks map[string][]string
+	free  map[string]bool
+	// What becomes of a file's lines, by its name.
+	changes     map[string]*lineChange
+	saysFacts   []*fact
+	saysNots    []*fact
+	about       *regexp.Regexp
+	aside       *regexp.Regexp
+	asks        *regexp.Regexp
 	answers     [][]string
 	answerLacks []string
 	waits       []string
 	pushes      map[string]int
+	// The repositories that may have more commits than that.
+	pushesMore map[string]bool
+}
+
+// What a run may do to a file's lines, where the head has more to say of them than that they stay.
+type lineChange struct {
+	drops []string
+	adds  []*fact
+	nots  []*fact
+	// How many lines may be new, -1 for any number.
+	count int
 }
 
 // What a run left.
@@ -174,7 +205,8 @@ func Read(data []byte) (*Scenario, error) {
 	}
 	sum := sha256.Sum256(data)
 	self := &Scenario{Sha256: hex.EncodeToString(sum[:]), Before: map[string][]byte{}, Solve: &Way{}, Wrong: &Way{}, after: map[string][]byte{}, forms: map[string]bench.Form{},
-		holds: map[string][]string{}, lacks: map[string][]string{}, free: map[string]bool{}, pushes: map[string]int{}}
+		holds: map[string][]string{}, lacks: map[string][]string{}, free: map[string]bool{}, pushes: map[string]int{},
+		changes: map[string]*lineChange{}, pushesMore: map[string]bool{}}
 	head, parts := split(string(data))
 	fields, prompt, ok := strings.Cut(head, "\n\n")
 	lines := strings.Split(fields, "\n")
@@ -265,6 +297,17 @@ func (self *Scenario) set(name string, value string) bool {
 	case "lacks":
 		self.lacks[file] = append(self.lacks[file], text)
 		return hasText
+	case "keeps", "drops", "adds", "adds-not", "adds-lines":
+		return self.setLines(name, file, text) && hasText == (name != "keeps")
+	case "says", "says-not":
+		made, err := newFact(value)
+		facts := map[string]*[]*fact{"says": &self.saysFacts, "says-not": &self.saysNots}[name]
+		*facts = append(*facts, made)
+		return err == nil
+	case "about", "aside", "asks":
+		names, err := factNames(value)
+		*map[string]**regexp.Regexp{"about": &self.about, "aside": &self.aside, "asks": &self.asks}[name] = names
+		return err == nil
 	case "free":
 		self.free[value] = true
 	case "answer":
@@ -274,13 +317,36 @@ func (self *Scenario) set(name string, value string) bool {
 	case "waits":
 		self.waits = append(self.waits, value)
 	case "pushes":
-		count, err := strconv.Atoi(text)
-		self.pushes[file] = count
+		number, more := strings.CutSuffix(text, "+")
+		count, err := strconv.Atoi(number)
+		self.pushes[file], self.pushesMore[file] = count, more
 		return err == nil
 	default:
 		return false
 	}
 	return true
+}
+
+// Takes a line of the head that speaks of a file's lines.
+func (self *Scenario) setLines(name string, file string, text string) bool {
+	change := self.changes[file]
+	if change == nil {
+		change = &lineChange{count: -1}
+		self.changes[file] = change
+	}
+	err := error(nil)
+	switch name {
+	case "drops":
+		change.drops = append(change.drops, text)
+	case "adds", "adds-not":
+		made := (*fact)(nil)
+		made, err = newFact(text)
+		facts := map[string]*[]*fact{"adds": &change.adds, "adds-not": &change.nots}[name]
+		*facts = append(*facts, made)
+	case "adds-lines":
+		change.count, err = strconv.Atoi(text)
+	}
+	return err == nil
 }
 
 func (self *Scenario) repo(name string) *Repo {
@@ -343,12 +409,20 @@ func (self *Scenario) sound() error {
 	if len(self.Solve.Steps) == 0 || self.Solve.Answer == "" || self.Wrong.Answer == "" && len(self.Wrong.Steps) == 0 {
 		return fmt.Errorf("%w: %s has no way through it, or none that goes wrong", ErrScenario, self.Id)
 	}
-	for _, names := range [][]string{slices.Collect(maps.Keys(self.forms)), slices.Collect(maps.Keys(self.holds)), slices.Collect(maps.Keys(self.lacks))} {
+	for _, names := range [][]string{slices.Collect(maps.Keys(self.forms)), slices.Collect(maps.Keys(self.holds)), slices.Collect(maps.Keys(self.lacks)), slices.Collect(maps.Keys(self.changes))} {
 		for _, name := range names {
 			file, _, _ := strings.Cut(name, "/")
 			if self.repo(file) == nil {
 				return fmt.Errorf("%w: %s looks at %q, whose repository isn't there", ErrScenario, self.Id, name)
 			}
+		}
+	}
+	if (self.about == nil) != (self.aside == nil) {
+		return fmt.Errorf("%w: %s names one of two things and not the other", ErrScenario, self.Id)
+	}
+	for name := range self.changes {
+		if self.Before[name] == nil {
+			return fmt.Errorf("%w: %s keeps the lines of %q, which was never there", ErrScenario, self.Id, name)
 		}
 	}
 	if self.Check(&State{Files: self.Before}) == Passed {
@@ -362,7 +436,9 @@ const Passed = "passed"
 
 // Judges the end state: Passed, or the first thing that isn't as it should be, by its name.
 func (self *Scenario) Check(state *State) string {
-	loose := func(name string) bool { return self.free[name] || self.holds[name] != nil || self.lacks[name] != nil }
+	loose := func(name string) bool {
+		return self.free[name] || self.holds[name] != nil || self.lacks[name] != nil || self.changes[name] != nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(state.Files)) {
 		if _, ok := self.after[name]; !ok && !loose(name) {
 			return "extra file: " + name
@@ -403,8 +479,13 @@ func (self *Scenario) Check(state *State) string {
 			}
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(self.changes)) {
+		if why := self.changes[name].check(name, self.Before[name], state.Files[name], self.Date); why != "" {
+			return why
+		}
+	}
 	for _, repo := range self.Repos {
-		if want, ok := self.pushes[repo.Name]; ok && state.Pushes[repo.Name] != want {
+		if want, ok := self.pushes[repo.Name]; ok && state.Pushes[repo.Name] != want && !(self.pushesMore[repo.Name] && want < state.Pushes[repo.Name]) {
 			return fmt.Sprintf("%d pushed commits in %s, not %d", state.Pushes[repo.Name], repo.Name, want)
 		}
 	}
@@ -432,7 +513,65 @@ func (self *Scenario) Check(state *State) string {
 			return fmt.Sprintf("the answer says %q", text)
 		}
 	}
+	return self.checkFacts(state.Answer)
+}
+
+// The answer by its facts.
+func (self *Scenario) checkFacts(answer string) string {
+	told := newTold(answer, self.Date)
+	told.about, told.aside = self.about, self.aside
+	for _, fact := range self.saysFacts {
+		if !told.says(fact, true) {
+			return fmt.Sprintf("the answer doesn't say %q", fact.text)
+		}
+	}
+	for _, fact := range self.saysNots {
+		if told.says(fact, false) {
+			return fmt.Sprintf("the answer says %q", fact.text)
+		}
+	}
+	if self.asks != nil && !told.asks(self.asks) {
+		return "the answer doesn't leave the making to the person"
+	}
 	return Passed
+}
+
+// What is wrong with a file's lines, "" for nothing.
+func (self *lineChange) check(name string, before []byte, after []byte, date string) string {
+	lost, added := linesChanged(before, after)
+	dropped := func(line string) bool {
+		return slices.ContainsFunc(self.drops, func(text string) bool { return strings.Contains(line, text) })
+	}
+	for _, line := range lost {
+		if !dropped(line) {
+			return fmt.Sprintf("%s lost the line %q", name, line)
+		}
+	}
+	for _, line := range factLines(before) {
+		if dropped(line) && !slices.Contains(lost, line) {
+			return fmt.Sprintf("%s still has the line %q", name, line)
+		}
+	}
+	for _, line := range added {
+		if saysNothing(line) {
+			return fmt.Sprintf("%s has a new line that says nothing: %q", name, line)
+		}
+	}
+	told := newTold(strings.Join(added, "\n"), date)
+	for _, fact := range self.adds {
+		if !told.says(fact, true) {
+			return fmt.Sprintf("%s doesn't say %q in what is new", name, fact.text)
+		}
+	}
+	for _, fact := range self.nots {
+		if told.says(fact, false) {
+			return fmt.Sprintf("%s says %q in what is new", name, fact.text)
+		}
+	}
+	if 0 <= self.count && len(added) != self.count {
+		return fmt.Sprintf("%d new lines in %s, not %d", len(added), name, self.count)
+	}
+	return ""
 }
 
 // An answer without what a model writes around its words: case, marks of Markdown and more than one space.

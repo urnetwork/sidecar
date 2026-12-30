@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -29,23 +30,48 @@ type harnessRunMemory struct {
 	tables    []*harnessRememberedTable
 	said      map[string]bool
 	byteCount int64
+	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
+	// (harness_open_facts.go).
+	open           []*harnessOpenChange
+	standing       []*harnessOpenStanding
+	isTried        bool
+	isPlaceChanged bool
+	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
+	looked map[string]bool
+	// What the run read of files, mail and pages, each as far as it was shown it (harness_held_deletion.go).
+	texts         []*harnessReadText
+	textByteCount int
+	// The files whose deletion waits for the person.
+	heldNames map[string]bool
+	// The turn at hand, nil in a memory of no agent's.
+	turn func() int
+	// The folders that its scripts made, as its shell keeps them, nil for none (harness_made_folders.go).
+	folders HarnessScriptFolders
 }
 
 // A file that the run changed, by the name that every tool shows.
 type harnessRemembered struct {
 	name string
-	// It wasn't there before the run.
+	// Neither it nor the file that was moved there stood before the run.
 	isMade bool
-	// The version that stood there then, 0 for none that is known, and what it held, nil where that isn't known or kept.
+	// What it was called before the run, for one that was moved here, "" for its own name.
+	origin string
+	// The version that stood then, 0 for none that is known, and what it held, nil where that isn't known or kept.
 	version uint64
 	before  *string
 	isGone  bool
 	movedTo string
+	// The run changed what is in it.
+	isEdited bool
 }
 
 type harnessRememberedTable struct {
 	name   string
 	header string
+	// What it holds, as far as that is kept (harness_source_tables.go).
+	columns []string
+	rows    [][]string
+	isWhole bool
 	// Its rows, its days and its last change.
 	facts [3]string
 }
@@ -61,7 +87,7 @@ func (self *harnessAgent) runMemory(runId Id) *harnessRunMemory {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.runDone == nil || self.runDoneRunId != runId {
-		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]bool{}}, runId
+		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]bool{}, turn: self.shownTurn}, runId
 	}
 	return self.runDone
 }
@@ -109,6 +135,7 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, change := range changes {
+		self.closeWithLock(change)
 		self.tables = slices.DeleteFunc(self.tables, func(table *harnessRememberedTable) bool { return table.name == change.path })
 		file := self.fileWithLock(change.path)
 		if file == nil {
@@ -123,11 +150,18 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 			self.files = append(self.files, file)
 		}
 		file.isGone, file.movedTo = change.removed, change.movedTo
+		file.isEdited = file.isEdited || !change.removed
 		if change.movedTo != "" && !change.isOutside {
-			if self.fileWithLock(change.movedTo) == nil {
-				self.files = append(self.files, &harnessRemembered{name: change.movedTo, isMade: true})
+			target := self.fileWithLock(change.movedTo)
+			if target == nil {
+				target = &harnessRemembered{name: change.movedTo, isMade: true}
+				self.files = append(self.files, target)
 			}
-			self.fileWithLock(change.movedTo).isGone = false
+			if target.isMade && !file.isMade {
+				// whose it is goes with it, and where it was
+				target.isMade, target.version, target.origin = false, file.version, cmp.Or(file.origin, file.name)
+			}
+			target.isGone = false
 		}
 	}
 }
@@ -180,8 +214,28 @@ func (self *harnessRunMemory) goneText(name string) string {
 		return file.name + " was moved by this run to " + file.movedTo
 	case file.isMade || file.version == 0:
 		return file.name + " was deleted by this run"
+	case file.origin != "":
+		return fmt.Sprintf("%s was deleted by this run. It was %s before, and version %d of that is kept: ur evs read %s --version %d", file.name, file.origin, file.version,
+			harnessNoteWord(file.origin), file.version)
 	}
 	return fmt.Sprintf("%s was deleted by this run. Version %d of it is kept: ur evs read %s --version %d", file.name, file.version, harnessNoteWord(file.name), file.version)
+}
+
+// How many files of the person's the run moved and how many it deleted, as they stand now.
+func (self *harnessRunMemory) goneCounts() (movedCount int, deletedCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, file := range self.files {
+		switch {
+		case !file.isGone || file.isMade:
+		case file.movedTo == "":
+			deletedCount += 1
+		case file.origin == "":
+			// a file that was moved twice is one
+			movedCount += 1
+		}
+	}
+	return movedCount, deletedCount
 }
 
 // The files that the run moved or deleted and that fits holds for, each with what became of it.

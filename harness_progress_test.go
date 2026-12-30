@@ -60,10 +60,13 @@ func TestHarnessProgressMeterStopsOnlyAtTheShownLimit(t *testing.T) {
 			if line := meters[turns].PersonText(); !strings.Contains(line, fmt.Sprintf("no progress %d of %d", turns, test.limit)) || strings.Contains(line, "cost stop") {
 				t.Fatalf("%s meter for the person: %s", test.strength, line)
 			}
-			if turns == 1 {
+			line := meters[turns].ModelText()
+			if turns*2 < test.limit && turns < test.limit-1 {
+				if strings.Contains(line, "nothing new") {
+					t.Fatalf("%s meter for the model says early: %s", test.strength, line)
+				}
 				continue
 			}
-			line := meters[turns].ModelText()
 			if !strings.HasSuffix(line, fmt.Sprintf("| the last %d turns changed nothing and showed nothing new: ls gave the same answer again %d times. At %d the run stops", turns, turns, test.limit)) ||
 				strings.Contains(line, "cost stop") || harnessQuoteMeterLines(line) != "> "+line {
 				t.Fatalf("%s meter for the model: %s", test.strength, line)
@@ -240,7 +243,11 @@ func TestHarnessStallNamesItsCause(t *testing.T) {
 		t.Fatalf("the cause %+v after %d turns", cause, progress.stalled)
 	}
 	meter := &HarnessTurnMeter{Turn: 9, PromptTurn: 9, TurnCap: 30, Billing: harnessMeterLocal, Stalled: 4, StallLimit: 10, StallKind: cause.kind, StallTool: cause.tool, StallCount: cause.count}
-	if got, want := meter.ModelText(), "[sidecar] turn 9 of 30 | 0 s | the last 4 turns changed nothing and showed nothing new: git failed 2 times for the same reason. At 10 the run stops"; got != want {
+	if got, want := meter.ModelText(), "[sidecar] turn 9 of 30 | 0 s"; got != want {
+		t.Errorf("before half of the way to the stop: %q", got)
+	}
+	meter = &HarnessTurnMeter{Turn: 9, PromptTurn: 9, TurnCap: 30, Billing: harnessMeterLocal, Stalled: 5, StallLimit: 10, StallKind: cause.kind, StallTool: cause.tool, StallCount: cause.count}
+	if got, want := meter.ModelText(), "[sidecar] turn 9 of 30 | 0 s | the last 5 turns changed nothing and showed nothing new: git failed 2 times for the same reason. At 10 the run stops"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	meter.StallTool, meter.StallKind = "", harnessStallRefused
@@ -262,8 +269,16 @@ func TestHarnessMeterForTheModelIsShort(t *testing.T) {
 	if got, want := meter.ModelText(), "[sidecar] turn 19 of 30 | context 17K of 32.8K | 4 of 60 min | changed so far: /evs/boat/tides.md, /evs/boat/list.csv and 3 more"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	meter.MovedCount, meter.DeletedCount = 4, 1
+	if got, want := meter.ModelText(), "changed so far: /evs/boat/tides.md, /evs/boat/list.csv and 3 more, 4 files moved, 1 deleted"; !strings.HasSuffix(got, " | "+want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	meter.Changed, meter.ChangedMore, meter.MovedCount = nil, 0, 0
+	if got, want := meter.ModelText(), "so far: 1 file deleted"; !strings.HasSuffix(got, " | "+want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 	tokens = 16_000
-	meter.Changed, meter.ChangedMore, meter.Reopened = nil, 5, true
+	meter.Changed, meter.ChangedMore, meter.Reopened, meter.DeletedCount = nil, 5, true, 0
 	meter.Clock = &HarnessDeadlineMeter{Phase: "first pass", Used: 4, Window: 60, Checked: 1, Total: 3}
 	meter.BudgetLeft = &HarnessMeterBudget{Period: "run", NanoUsd: 8_160_000_000}
 	if got, want := meter.ModelText(), "[sidecar] turn 19 of 30 | budget left $8.16 (run) | 4 of 60 min · first pass 1 of 3 | changed since this session was opened again: 5 files"; got != want {
@@ -291,8 +306,8 @@ func TestHarnessMeterNamesWhatTheRunChanged(t *testing.T) {
 		for _, name := range names {
 			call.wrotePlace(EvsPlace{RepoId: repoId, Path: name}, 3, false)
 		}
-		named, more, _ := agent.changedSoFar(t.Context())
-		return strings.Join(named, " "), more
+		soFar := agent.changedSoFar(t.Context())
+		return strings.Join(soFar.names, " "), soFar.more
 	}
 	place := harnessPlacesOf(t.Context(), network, world.harness.clock.Now()).Path(repoId, "")
 	if named, more := wrote("a.md"); named != "" || more != 0 {
@@ -324,6 +339,9 @@ func TestHarnessMeterNamesWhatTheRunChanged(t *testing.T) {
 	agent.written = harnessWritten{}
 	if named, more := wrote("a.md", "b.md"); named != "" || more != 0 {
 		t.Errorf("two files of one turn, which its own results name: %q and %d", named, more)
+	}
+	if named, more := wrote(); named != "" || more != 0 {
+		t.Errorf("the turn after, which changed nothing: %q and %d", named, more)
 	}
 	if named, more := wrote("c.md"); named != place+"/a.md "+place+"/b.md "+place+"/c.md" || more != 0 {
 		t.Errorf("one more in a later turn: %q and %d", named, more)

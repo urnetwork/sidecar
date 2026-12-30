@@ -166,7 +166,12 @@ func (self *script) closeStreams() {
 	}()
 	releaseInputs(inputs)
 	for _, number := range self.streams.numbers() {
-		if err := self.streams.put(number, nil).shared.release(); err != nil {
+		one := self.streams.put(number, nil)
+		if one == nil {
+			// a coprocess that ended meanwhile closed it
+			continue
+		}
+		if err := one.shared.release(); err != nil {
 			fmt.Fprintf(self.stderr, "%s: %d: %s\n", self.name, number, errorText(err))
 			self.noteUnsaved(0)
 		}
@@ -376,7 +381,11 @@ func (self *script) openStream(ctx context.Context, handler interp.HandlerContex
 	_, thereErr := self.files.Stat(ctx, name)
 	file, err := self.files.Open(ctx, name, flag)
 	if err != nil {
-		return nil, self.madeError(ctx, name, flag, err)
+		err = self.madeError(ctx, name, flag, err)
+		if writes && self.watch != nil {
+			self.watch.Failed("", []string{name}, errorText(err))
+		}
+		return nil, err
 	}
 	if writes && thereErr != nil && mode != 0o644 {
 		_ = self.files.SetMode(ctx, name, mode)
@@ -530,7 +539,7 @@ func sharedOf(reader io.Reader) *sharedInput {
 }
 
 func (self *script) standFor(real io.Reader) (io.ReadWriteCloser, error) {
-	input, err := openOwnInput(strings.NewReader(""))
+	input, err := openOwnInput(context.Background(), strings.NewReader(""))
 	if err != nil {
 		return nil, err
 	}

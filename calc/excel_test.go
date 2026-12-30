@@ -9,7 +9,7 @@ import (
 
 // The examples of Microsoft's own pages on these functions (support.microsoft.com, "ROUND function" and so on, read
 // 2026-12-30), with the data that the page has them on and the answer that it gives. Where the page shows fewer digits,
-// ours is rounded to as many.
+// ours is rounded to as many. Its days are written here as ours are.
 var documentedExamples = []struct {
 	data     string
 	formulas []string
@@ -25,7 +25,16 @@ var documentedExamples = []struct {
 	{"", []string{"=COS(1.047)", "0.5001711", "=COS(60*PI()/180)", "0.5", "=COS(RADIANS(60))", "0.5"}},
 	{"Data\n39790\n19\n22.24\nTRUE\n#DIV/0!\n", []string{"=COUNTA(A2:A6)", "5"}},
 	{"Data,Data\n6,\n,27\n4,34\n", []string{"=COUNTBLANK(A2:B4)", "2"}},
+	{"", []string{
+		"=DATE(108,1,2)", "2008-01-02", "=DATE(2008,1,2)", "2008-01-02", "=DATE(2008,14,2)", "2009-02-02", "=DATE(2008,-3,2)", "2007-09-02", "=DATE(2008,1,35)", "2008-02-04",
+		"=DATE(2008,1,-15)", "2007-12-16", "=DATE(-1,1,2)", "#NUM!", "=DATE(10000,1,2)", "#NUM!",
+	}},
+	{"Month,Day,Year\n3,14,2012\n", []string{"=DATE(C2,A2,B2)", "2012-03-14"}},
+	{"Date\n2012-03-14\n", []string{"=DATE(YEAR(A2)+5,MONTH(A2),DAY(A2))", "2017-03-14"}},
+	{"Date\n2011-04-15\n", []string{"=DAY(A2)", "15"}},
 	{"", []string{"=DEGREES(PI())", "180"}},
+	{"Date\n2011-01-15\n", []string{"=EDATE(A2,1)", "2011-02-15", "=EDATE(A2,-1)", "2010-12-15", "=EDATE(A2,2)", "2011-03-15"}},
+	{"Date\n2011-01-01\n", []string{"=EOMONTH(A2,1)", "2011-02-28", "=EOMONTH(A2,-3)", "2010-10-31"}},
 	{"", []string{"=EXP(1)", "2.71828183", "=EXP(2)", "7.3890561"}},
 	{"", []string{"=FACT(5)", "120", "=FACT(1.9)", "1", "=FACT(0)", "1", "=FACT(-1)", "#NUM!", "=FACT(1)", "1"}},
 	{"", []string{"=FLOOR(3.7,2)", "2", "=FLOOR(-2.5,-2)", "-2", "=FLOOR(2.5,-2)", "#NUM!", "=FLOOR(1.58,0.1)", "1.5", "=FLOOR(0.234,0.01)", "0.23"}},
@@ -127,7 +136,11 @@ func asPlaces(found string, expected string) string {
 func TestEachFunctionAnswersItsExample(t *testing.T) {
 	for _, one := range functions() {
 		answer := reckon("", nil, one.example)
-		if strings.TrimSpace(answer.out) != one.answer || answer.status != 0 || answer.err != "" {
+		note := ""
+		if one.name == "today" {
+			note = "ur calc: today is 2025-03-14 in UTC\n"
+		}
+		if strings.TrimSpace(answer.out) != one.answer || answer.status != 0 || answer.err != note {
 			t.Errorf("%s: %s = %q %q, expected %s", one.name, one.example, answer.out, answer.err, one.answer)
 		}
 		if !strings.HasPrefix(one.example, one.name+"(") {

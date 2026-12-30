@@ -35,12 +35,13 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "grep", usage: "[-inF] <pattern> [path]", tool: "grep", positionals: "pattern path"},
 		{name: "find", usage: "<glob or words> [--path <path>]", tool: "find", positionals: "query"},
 		{name: "ls", usage: "[path]", tool: "ls", positionals: "path"},
+		{name: "calc", usage: "'<Excel formula>' [table] [--by <columns>] (or a table in stdin)", tool: HarnessToolUrBash, input: "command", isPart: true},
 		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
 		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
-		{name: "calc", usage: "'<Excel formula>' [table] [--by <columns>] (or a table in stdin)", tool: HarnessToolUrBash, input: "command", isPart: true},
 		{name: "evs read", usage: "<path> [--version <n>]", tool: "evs_read", positionals: "path"},
 		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
 		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
+		{name: "evs undo", usage: "<path> --version <n> (undoes what that version did, and keeps all that came since)", tool: HarnessToolUrBash, isPart: true},
 		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
 		{name: "evs delete", usage: "<path> --base-version <n>", tool: "evs_delete", positionals: "path"},
 		{name: "folder list", usage: "[folder] [path]", tool: HarnessToolFolderList, positionals: "folder path"},
@@ -240,12 +241,12 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 		}
 		fields[field] = target
 		fields["limit"] = harness.settings.OpenCardCount
-	case self.name == "calc":
-		// the script shell has calc, which reads the network's files there by the rules of any script
+	case self.isPart:
+		// the script shell has it, over the network's files by the rules of any script
 		if len(words) == 0 {
 			return nil, invalid
 		}
-		script := "ur calc " + harnessTerminalLine(words)
+		script := "ur " + self.name + " " + harnessTerminalLine(words)
 		if stdin != nil {
 			script = "printf %s " + harnessTerminalLine([]string{*stdin}) + " | " + script
 		}

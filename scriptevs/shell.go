@@ -43,6 +43,10 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		defer files.Close()
 		temporary = files
 	}
+	folders, ok := script.Folders.(*urbash.MadeFolders)
+	if !ok {
+		folders = &urbash.MadeFolders{}
+	}
 	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -84,17 +88,31 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		watch = scriptWatch{watch: script.Watch}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch,
+		Watch: watch, Say: script.Say, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
-			Say:  func(text string) { fmt.Fprintf(stderr, "bash: %s\n", text) },
+			Copy: func(ctx context.Context, repoId sidecar.Id) error {
+				reply := &sidecar.ScriptCopyReply{}
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+					return err
+				}
+				return ErrorOf(reply.Refusal)
+			},
+			Say: func(text string) {
+				if script.Say != nil {
+					script.Say(text)
+				}
+			},
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
-	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
+		end.Crash = crash.Report
+	}
 	end.Status = status
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
@@ -132,6 +150,10 @@ func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ra
 
 func (self scriptWatch) Unclosed(mark string, line int, text string) {
 	self.watch.Unclosed(mark, line, text)
+}
+
+func (self scriptWatch) Failed(command string, names []string, reason string) {
+	self.watch.Failed(command, names, reason)
 }
 
 func contains(names []string, name string) bool {

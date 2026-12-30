@@ -386,6 +386,50 @@ func harnessMailResult(value any, untrusted bool, details *harnessMailDetails) (
 	return result, nil
 }
 
+// What mail_list gave as text for a script, a line for each message, and what there is to say of the list. ok is false for
+// an answer that isn't one.
+func harnessMailListText(result *HarnessToolResult) (text string, note string, ok bool) {
+	out := &harnessMailListOut{}
+	if json.Unmarshal([]byte(harnessWithoutMarks(result.Text)), out) != nil {
+		return "", "", false
+	}
+	lines, isOneRepo := &strings.Builder{}, !slices.ContainsFunc(out.Messages, func(listed *harnessMailListed) bool { return listed.Repo != out.Messages[0].Repo })
+	for _, listed := range out.Messages {
+		parts := []string{listed.Id, listed.Time}
+		if !listed.Seen {
+			parts = append(parts, "unread")
+		}
+		if listed.Spam {
+			parts = append(parts, "spam")
+		}
+		if !isOneRepo {
+			parts = append(parts, "in "+listed.Repo)
+		}
+		parts = append(parts, "from "+listed.From, strconv.Quote(listed.Subject))
+		if listed.SignIn != "" {
+			parts = append(parts, "(sign-in mail)")
+		}
+		if listed.Snippet != "" {
+			parts = append(parts, strconv.Quote(listed.Snippet))
+		}
+		if listed.AttachmentCount != 0 {
+			parts = append(parts, "("+harnessCounted(listed.AttachmentCount, "attachment", "attachments")+")")
+		}
+		lines.WriteString(HarnessSanitizeLine(strings.Join(parts, "  ")) + "\n")
+	}
+	switch {
+	case out.Note != "":
+		note = out.Note
+	case out.CapReached && len(out.Messages) == 0:
+		note = "No more mail is listed for this request"
+	case out.CapReached:
+		note = "The list ends at " + harnessCounted(len(out.Messages), "message", "messages") + ". There may be older ones, which weren't gone through"
+	case out.NextCursor != "":
+		note = "There are older messages, which weren't gone through: ur mail list --cursor " + out.NextCursor
+	}
+	return lines.String(), note, true
+}
+
 // The withholding a call applies: true unless the person's switch is allow (the file header's sign-in row).
 func (self *HarnessMailTools) withholds(ctx context.Context) bool {
 	return self.signInMail(ctx) != HarnessSignInMailAllow
@@ -929,6 +973,9 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 		return nil, errHarnessMailUnavailable
 	}
 	run := call.Run()
+	if call.agent != nil {
+		call.agent.runMemory(run.Id()).lookedIn(harnessLookedMail)
+	}
 	env := &HarnessMailEnv{RunId: run.Id(), Allowance: run.Allowance(), Prompt: run.PromptCount(), Taint: func(ctx context.Context) error {
 		return run.Taint(ctx, RunTaintUntrustedData)
 	}}

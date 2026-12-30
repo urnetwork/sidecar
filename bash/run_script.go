@@ -148,10 +148,10 @@ var ownBuiltins = []string{"alias", "bg", "bind", "break", "builtin", "caller", 
 
 // Makes a reader the script's own input. One that the script around this one reads too isn't copied: each reads on where the
 // other ended, and takes no more than it asks for.
-func (self *script) takeInput(stdin io.Reader) (err error) {
+func (self *script) takeInput(ctx context.Context, stdin io.Reader) (err error) {
 	shared := sharedOf(stdin)
 	if _, isFile := stdin.(*os.File); isFile || !copiesOwnInput || shared == nil && self.depth == 0 {
-		self.ownInput, err = openOwnInput(stdin)
+		self.ownInput, err = openOwnInput(ctx, stdin)
 		self.ownReader = self.ownInput
 		return err
 	}
@@ -170,7 +170,7 @@ func (self *script) start(ctx context.Context, args *scriptArgs) error {
 	if stdin == nil {
 		stdin = &deviceFile{Reader: nameDevices["null"]()}
 	}
-	if err := self.takeInput(stdin); err != nil {
+	if err := self.takeInput(ctx, stdin); err != nil {
 		return err
 	}
 	given := args.environ
@@ -186,24 +186,34 @@ func (self *script) start(ctx context.Context, args *scriptArgs) error {
 	if _, ok := given["HOME"]; !ok {
 		names = append(names, "HOME")
 	}
+	// each of them in Guard: the interpreter calls them in the goroutines of its pipes and background jobs too
 	runner, err := interp.New(
 		interp.StdIO(self.ownInput, args.stdout, &complaints{script: self, writer: args.stderr}),
 		interp.Env(environment{nameValues: given, own: self.ownVariables(args)}),
 		interp.Params(append([]string{"--"}, args.words...)...),
-		interp.CallHandler(self.call),
-		interp.ExecHandlers(func(interp.ExecHandlerFunc) interp.ExecHandlerFunc { return self.exec }),
-		interp.OpenHandler(self.open),
-		interp.StatHandler(self.stat),
-		interp.ReadDirHandler2(func(ctx context.Context, name string) ([]fs.DirEntry, error) {
-			entries, err := self.files.ReadDir(ctx, absolute(ctx, name))
-			if errors.Is(err, fs.ErrPermission) {
-				// a pattern finds nothing in a folder that can't be looked into
-				err = pathError("open", name, fs.ErrNotExist)
-			}
-			return entries, err
+		interp.CallHandler(func(ctx context.Context, args []string) ([]string, error) {
+			return guarded(ctx, func() ([]string, error) { return self.call(ctx, args) })
 		}),
-		interp.AccessHandler(self.access),
-		interp.ProcSubstHandler(self.substitute),
+		interp.ExecHandlers(func(interp.ExecHandlerFunc) interp.ExecHandlerFunc {
+			return func(ctx context.Context, args []string) error {
+				return Guard(ctx, func() error { return self.exec(ctx, args) })
+			}
+		}),
+		interp.OpenHandler(func(ctx context.Context, name string, flag int, mode os.FileMode) (io.ReadWriteCloser, error) {
+			return guarded(ctx, func() (io.ReadWriteCloser, error) { return self.open(ctx, name, flag, mode) })
+		}),
+		interp.StatHandler(func(ctx context.Context, name string, follow bool) (fs.FileInfo, error) {
+			return guarded(ctx, func() (fs.FileInfo, error) { return self.stat(ctx, name, follow) })
+		}),
+		interp.ReadDirHandler2(func(ctx context.Context, name string) ([]fs.DirEntry, error) {
+			return guarded(ctx, func() ([]fs.DirEntry, error) { return self.readDir(ctx, name) })
+		}),
+		interp.AccessHandler(func(ctx context.Context, name string, mode interp.AccessMode) error {
+			return Guard(ctx, func() error { return self.access(ctx, name, mode) })
+		}),
+		interp.ProcSubstHandler(func(ctx context.Context, operator syntax.ProcOperator) (*interp.ProcSubstFile, error) {
+			return guarded(ctx, func() (*interp.ProcSubstFile, error) { return self.substitute(ctx, operator) })
+		}),
 	)
 	if err != nil {
 		return err
@@ -330,8 +340,14 @@ func (self *script) readStatements(made *preparer, text string) (statements []*s
 		var parseErr error
 		statements = nil
 		for statement, err := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(strings.NewReader(text)) {
+			if err == nil {
+				err = functionWithoutName(statement)
+			}
 			if err != nil {
 				parseErr = err
+				break
+			}
+			if parseErr = badOperator(text, statement); parseErr != nil {
 				break
 			}
 			statements = append(statements, statement)
@@ -405,8 +421,8 @@ func repair(text string) string {
 		return `"` + strings.ReplaceAll(text, `"`, `\"`) + `"`
 	}
 	parses := func(text string) bool {
-		_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
-		return err == nil
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+		return err == nil && badOperator(text, file) == nil
 	}
 	slices.SortStableFunc(reader.spans, func(x syntaxSpan, y syntaxSpan) int { return x.at - y.at })
 	done := 0
@@ -496,6 +512,19 @@ func repairReturns(text string) string {
 		}
 	}
 	return text
+}
+
+// The error of a statement that has `()a`, a function without a name. The parser takes it, as another shell does, and
+// bash doesn't. nil for any other statement.
+func functionWithoutName(statement *syntax.Stmt) error {
+	var found error
+	syntax.Walk(statement, func(node syntax.Node) bool {
+		if function, ok := node.(*syntax.FuncDecl); ok && function.Name == nil && found == nil {
+			found = syntax.ParseError{Pos: function.Pos(), Text: "a function without a name"}
+		}
+		return found == nil
+	})
+	return found
 }
 
 // A script that the parser doesn't take though bash may.
@@ -865,7 +894,12 @@ func (self *script) runCommand(ctx context.Context, call *Call, command Command)
 		output.writer = &closedStream{}
 	}
 	call.Stdout, call.Stderr = output, &watchedErrors{writer: call.Stderr, ctx: callCtx}
-	status := command(callCtx, call)
+	status := StatusCrashed
+	// where it crashes, the run is over, and what it changed is let go of below
+	_ = Guard(ctx, func() error {
+		status = command(callCtx, call)
+		return nil
+	})
 	goOn()
 	if err := ctx.Err(); err != nil {
 		// stopped, and what it didn't finish isn't saved but let go of

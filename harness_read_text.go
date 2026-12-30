@@ -37,6 +37,9 @@ const (
 
 // A result for the model that called for it, after everything that a result goes through.
 func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, result *HarnessToolResult) string {
+	if result.answerKind == "" && result.Trust == HarnessToolUntrusted && call.ToolName() != HarnessToolUrBash {
+		self.runMemory(call.run.runId).noteText(harnessTextRead(call.ToolName(), nil, result.Text, true))
+	}
 	at := strings.IndexByte(result.Text, '{')
 	if result.answerKind == "" || at < 0 {
 		return result.shownText()
@@ -75,6 +78,7 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 			// the loop's own marks are around the whole of it, and leave none standing inside
 			text = harnessWithoutMarks(text)
 		}
+		self.runMemory(call.run.runId).noteText(&harnessReadText{name: out.Path, text: text})
 	}
 	parts := []string{}
 	for _, part := range []string{harnessQuoteOwnLines(text), harnessOwnLines(notes)} {

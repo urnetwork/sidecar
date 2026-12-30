@@ -63,6 +63,8 @@ type HarnessToolResult struct {
 	writtenPath string
 	// What of the call the tool itself read another way than it was written, each in a few fixed words (harness_tool_read_call.go).
 	readSo []string
+	// The Harness's own words beside the result, "" for none.
+	note string
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun
@@ -72,6 +74,9 @@ type HarnessToolResult struct {
 	answerKind string
 	// What a terminal's rg prints on its standard error, apart from Text and checked as Text is.
 	diagnostics string
+	// What the tool says in the Harness's own words of a command that a script ran, apart from what the command printed: it
+	// stands beside the script's output, where no line of a program can pass for it (harness_shell_text.go).
+	said string
 	// What is near a search that found nothing. It is checked by itself, and then stands last in Text too, after the status.
 	near string
 	// The lines of Text that are ours, each as it stands there. Any other that begins as ours do is quoted for the model, or all

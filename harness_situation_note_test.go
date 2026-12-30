@@ -33,7 +33,7 @@ func TestHarnessSituationNoteSaysTheTimeAndWhetherAnybodyIsThere(t *testing.T) {
 	snapshot := world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
 	note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
 	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45"
-	if alone := want + "\nNobody is there to answer questions now. What stays open goes in your last message."; note != alone {
+	if alone := want + "\nNobody is there to answer now. First do all they asked that needs no answer from them: your last message ends the run."; note != alone {
 		t.Fatalf("situation note %q, want %q", note, alone)
 	}
 	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())

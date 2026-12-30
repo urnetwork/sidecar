@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -27,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 type harnessWritten struct {
@@ -47,10 +49,15 @@ type harnessWritten struct {
 	lineCount int
 	// The session goes on from its journal, which says nothing of what it changed before.
 	reopened bool
-	// The files that the prompt changed, for its end (harness_run_end.go), and the last change that was refused.
-	prompt   []harnessWrittenChange
-	isPrompt map[harnessWrittenChange]bool
-	refused  *harnessRefusedChange
+	// The files that the prompt changed, for its end (harness_run_end.go), and how many changes there were before it.
+	prompt            []harnessWrittenChange
+	isPrompt          map[harnessWrittenChange]bool
+	promptChangeCount uint64
+	// The words of each command that the session's scripts and its git ran, and how many there are. Past
+	// harnessRanWordCount, or once a tool that isn't sidecar's ran something, no claim of a command is false.
+	ran       [][]string
+	wordCount int
+	isUnheld  bool
 }
 
 // A file that a call of the session changed: one of the network, or at held in the workspace.
@@ -108,28 +115,49 @@ func (self *harnessWritten) tellAgain() {
 // The files that the session changed so far, for the status line of the turn that changed one more: the last of them by
 // name and how many others there are. Nothing for a turn that changed no other file, and nothing where all of them are the
 // turn's own, which its results name. A name that isn't plain is counted.
-func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, more int, reopened bool) {
+func (self *harnessAgent) changedSoFar(ctx context.Context) *harnessChangedSoFar {
 	written := &self.written
 	changed, reopened := func() ([]harnessWrittenChange, bool) {
 		written.stateLock.Lock()
 		defer written.stateLock.Unlock()
 		count, before := len(written.changed), written.lineCount
 		written.lineCount = count
-		if count < 2 || count <= written.toldCount || before == 0 {
+		if before == 0 {
+			// the results of the turn that changed the first ones name them all
+			written.toldCount = count
+		}
+		if count < 2 || count <= written.toldCount {
 			return nil, false
 		}
 		written.toldCount = count
 		return written.changed[:len(written.changed):len(written.changed)], written.reopened
 	}()
+	soFar := &harnessChangedSoFar{reopened: reopened}
 	if len(changed) == 0 {
-		return nil, 0, false
+		return soFar
 	}
-	for _, name := range self.changeNames(ctx, changed[max(0, len(changed)-max(0, self.harness.settings.MeterChangedCount)):]) {
-		if self.run.plainName(name) {
-			names = append(names, name)
+	memory, standing := self.runMemory(self.run.runId), []string{}
+	for _, name := range self.changeNames(ctx, changed) {
+		// one that isn't there is told by its count, and so is one that was moved and not changed
+		if file := memory.file(name); file == nil || !file.isGone && (file.origin == "" || file.isEdited) {
+			standing = append(standing, name)
 		}
 	}
-	return names, len(changed) - len(names), reopened
+	for _, name := range standing[max(0, len(standing)-max(0, self.harness.settings.MeterChangedCount)):] {
+		if self.run.plainName(name) {
+			soFar.names = append(soFar.names, name)
+		}
+	}
+	soFar.more = len(standing) - len(soFar.names)
+	soFar.movedCount, soFar.deletedCount = memory.goneCounts()
+	return soFar
+}
+
+type harnessChangedSoFar struct {
+	names                    []string
+	more                     int
+	movedCount, deletedCount int
+	reopened                 bool
 }
 
 // The files of changed as tools and people name them, "" for one that has no name now.
@@ -148,6 +176,9 @@ func (self *harnessAgent) changeNames(ctx context.Context, changed []harnessWrit
 	}
 	return names
 }
+
+// How many words of commands a session's record holds.
+const harnessRanWordCount = 65536
 
 // The tools of sidecar's that write no file, or that say here which.
 var harnessWritesNamed = map[string]bool{
@@ -289,6 +320,83 @@ func (self *harnessWritten) hide() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.unnamed = true
+}
+
+// Notes what a call ran, for a report that says so.
+func (self *harnessWritten) noteRan(result *harnessCallResult) {
+	call := result.executed
+	if call == nil || call.Name == harnessToolBash {
+		return
+	}
+	text := ""
+	switch call.Name {
+	case HarnessToolUrBash:
+		in := struct {
+			Command string `json:"command"`
+		}{}
+		_ = json.Unmarshal(call.Arguments, &in)
+		text = in.Command
+	case HarnessToolGit, HarnessToolJj:
+		in := struct {
+			Args []string `json:"args"`
+		}{}
+		_ = json.Unmarshal(call.Arguments, &in)
+		text = call.Name + " " + strings.Join(in.Args, " ")
+	default:
+		if result.hidesWrites() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.isUnheld = true
+		}
+		return
+	}
+	commands := harnessCommandsIn(text)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, words := range commands {
+		if self.wordCount += len(words); harnessRanWordCount < self.wordCount {
+			self.isUnheld, self.ran = true, nil
+			return
+		}
+		self.ran = append(self.ran, words)
+	}
+}
+
+// Whether a report may say that it ran text: each command of it has its words, in their order, in one that ran. So a git
+// status that a script ran with -C is one.
+func (self *harnessWritten) isRun(text string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.isUnheld {
+		return true
+	}
+	commands := harnessCommandsIn(text)
+	return len(commands) != 0 && !slices.ContainsFunc(commands, func(claimed []string) bool {
+		return !slices.ContainsFunc(self.ran, func(ran []string) bool {
+			at := 0
+			for _, word := range ran {
+				if at < len(claimed) && word == claimed[at] {
+					at += 1
+				}
+			}
+			return at == len(claimed)
+		})
+	})
+}
+
+// The words of each command in a script's text, without its quotation marks and the ur before a command of ours.
+func harnessCommandsIn(text string) [][]string {
+	commands := [][]string{}
+	for _, command := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("\n;|&", r) }) {
+		words := strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"'`()", r) })
+		if 1 < len(words) && words[0] == "ur" {
+			words = words[1:]
+		}
+		if len(words) != 0 {
+			commands = append(commands, words)
+		}
+	}
+	return commands
 }
 
 // Whether a call that ran may have written files it doesn't name.

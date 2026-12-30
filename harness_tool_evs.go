@@ -69,7 +69,7 @@ const (
 
 // The tools' descriptions, MCP's text: fixed by the build.
 const (
-	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
+	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by name, id and kind, and whether it may write each. A repo that holds a password or a key is listed as locked, and no tool opens it. Each other repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: a change in a git repo is yours alone until git pushes it, and one in a file repo is saved as it is written. Either is absent where it cannot be told now."
 	harnessEvsListDescription    = "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked."
 	harnessEvsHistoryDescription = "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path."
 	harnessEvsReadDescription    = "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run."
@@ -126,13 +126,16 @@ const harnessCanonicalActionVersionVersioning = 2
 // What evs_read and evs_write answer of a change that waits in this device's write queue, MCP's.
 const harnessEvsQueuedState = "queued"
 
+// A change of a Git repository that is in the run's working copy, before git commit and git push.
+const harnessEvsUnpushedState = "unpushed"
+
 // What a pending drop's version reads with (§16.5), MCP's text.
 const harnessEvsDropPendingWarning = "a drop lists this version: from not_before its history is dropped, and it reads no more"
 
 // The evs tools' refusals, each constant, MCP's meaning in the Harness's words.
 var (
 	errHarnessEvsUnavailable = errors.New("this sidecar holds no evs client for the network yet: the person can run ur status in their own terminal")
-	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is")
+	errHarnessEvsPath        = errors.New("path takes a file's path in the repository, as letters/spring.md: evs_list shows what there is")
 	errHarnessEvsErased      = errors.New("this version was erased")
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
@@ -493,6 +496,8 @@ type harnessEvsReadIn struct {
 	Hit     string `json:"hit,omitempty"`
 	// what a tool of the workspace takes of the file's bytes, whose answer is returned in their place; nil for all of them
 	lines func(name string, content []byte) (string, error)
+	// Reads what the network holds, and not the run's working copy: for a write that goes to the network too.
+	pushed bool
 }
 
 // The lines that a read wants of a file.
@@ -563,7 +568,8 @@ type harnessEvsDeleteIn struct {
 
 // evs_write's and evs_delete's data, MCP's.
 type harnessEvsWriteOut struct {
-	// written, or queued with queue_id and how many changes wait, no version until the store's holder gives one
+	// written, or queued with queue_id and how many changes wait, no version until the store's holder gives one, or unpushed
+	// for a change in the run's working copy of a Git repository
 	Status string `json:"status"`
 	// What was written; absent in a record from before the tools wrote it.
 	Repo       string `json:"repo,omitempty"`
@@ -770,7 +776,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 			return nil, err
 		}
 	}
-	repo, err := harnessEvsRepoOf(network, repoId)
+	repo, err := harnessReadRepoOf(ctx, network, repoId)
 	if err != nil {
 		return nil, err
 	}
@@ -780,6 +786,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 	listed := place.readArgs()
 	listed.Settings, listed.IndexFiles = true, self.IncludeIndex
 	listing, err := repo.List(ctx, listed)
+	listing, err = call.memory().withMadeFolders(*place, listing, err)
 	if err != nil {
 		return nil, harnessEvsAbsentError(ctx, tool, network, repo, *place, err)
 	}
@@ -1047,7 +1054,13 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 			return nil, err
 		}
 	}
-	repo, err := harnessEvsRepoOf(network, ref.RepoId)
+	repoOf := harnessReadRepoOf
+	if self.pushed {
+		repoOf = func(_ context.Context, network harnessDesignNetwork, repoId Id) (harnessEvsRepo, error) {
+			return harnessEvsRepoOf(network, repoId)
+		}
+	}
+	repo, err := repoOf(ctx, network, ref.RepoId)
 	if err != nil {
 		return nil, err
 	}
@@ -1091,7 +1104,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 		if self.Hit != "" {
 			return nil, harnessEvsError(err)
 		}
-		if _, isDirectory := EvsOtherKind(err); isDirectory {
+		if _, isDirectory := EvsOtherKind(err); isDirectory || errors.Is(err, ErrEvsPathAbsent) && call.memory().isMadeFolder(EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}) {
 			return self.folder(ctx, tool, call, network)
 		}
 		if ref.Version != 0 && errors.Is(err, ErrEvsPathAbsent) {
@@ -1455,8 +1468,20 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err != nil {
 		return nil, err
 	}
+	if isNew := plan.base == 0 && plan.baseQueued == nil; (isNew || plan.remove) && call.memory().isMadeFolder(EvsPlace{RepoId: plan.repoId, Path: plan.path}) {
+		if plan.remove {
+			return nil, ErrEvsDeleteFolder
+		}
+		return nil, errHarnessPlaceFolder
+	}
+	if call.agent != nil && (plan.remove || len(plan.content) == 0 && plan.base != 0) {
+		if held := call.agent.heldDeletion([]string{plan.file}, nil); held != nil {
+			return nil, refusalSaying(errHarnessDeletionHeld, held.text())
+		}
+	}
+	copied := false
 	defer func() {
-		if err == nil {
+		if err == nil && !copied {
 			call.wrotePlace(EvsPlace{RepoId: plan.repoId, Path: plan.path}, int64(len(plan.content)), plan.remove)
 		}
 	}()
@@ -1474,11 +1499,28 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 				out.Version, out.PushId = pathVersion, pushId.String()
 				result.Meter(int64(len(plan.content)))
 			}
-			return result.toolResult(network, out, nil)
+			written, err := result.toolResult(network, out, nil)
+			if copied, copyErr := harnessCopyOf(ctx, network, plan.repoId); err == nil && copyErr == nil && copied != nil {
+				copied.Close()
+				folder := strings.TrimSuffix(plan.file, "/"+plan.path)
+				written.note = "It is saved on main. Your own copy at " + folder + " has it after git -C " + folder + " pull"
+			}
+			return written, err
 		case outcome.State == ApprovalOutcomeNotDone:
 			return nil, errHarnessEvsConflict
 		}
 		return nil, errHarnessEvsUncertain
+	}
+	if copied, err = plan.intoCopy(ctx, tool, network); err != nil {
+		return nil, err
+	}
+	if copied {
+		call.agent.runMemory(call.Run().runId).changed([]*harnessChange{{path: plan.file, stood: plan.base != 0, removed: plan.remove}})
+		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file}, nil)
+		if err == nil && call.Run().copiesTold.first(plan.repoId) {
+			written.note = ScriptUnpushedText(strings.TrimSuffix(plan.file, "/"+plan.path))
+		}
+		return written, err
 	}
 	repo, err := harnessEvsRepoOf(network, plan.repoId)
 	if err != nil {

@@ -1940,6 +1940,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			if implicitWorkspace && issue.Ignore.Line > 0 && issue.Path != "." {
 				issue.Path = rgWalkChildPath(".", issue.Path)
 			}
+		} else if errors.Is(issue.Err, fs.ErrNotExist) && harnessNamesMadeFolder(ctx, issue.Path) {
+			// an empty one, which has nothing to find
+			return true
 		} else if summaryMode && issue.Path != "" && errors.Is(issue.Err, fs.ErrNotExist) {
 			return output.diagnostic(true, "rg: ", issue.Path, ": No such file or directory (os error 2)\n")
 		}

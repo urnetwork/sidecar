@@ -246,13 +246,22 @@ func TestUrGitTaintsAncestorRuns(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(refused, "x", "from-a-tainted-run.txt")); err == nil {
 		t.Fatal("a refused clone wrote the tainted run's file")
 	}
-	// below a worktree's top, where git would read path arguments from, ur git does not run
+	// below a worktree's top a command's paths begin there, as stock git has it
 	sub := filepath.Join(parent, "trusted", "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if below := gitDaemonRun(t, run, 4242, sub, "add", "x"); below.ExitCode != 128 || !strings.Contains(below.Stderr, "runs at a worktree's top directory") {
+	if below := gitDaemonRun(t, run, 4242, sub, "add", "x"); below.ExitCode != 128 || below.Stderr != "fatal: pathspec 'x' did not match any files\n" {
 		t.Fatalf("a command below the top: %d %s", below.ExitCode, below.Stderr)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "x"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if added := gitDaemonRun(t, run, 4242, sub, "add", "x"); added.ExitCode != 0 || added.Stdout+added.Stderr != "" {
+		t.Fatalf("an add below the top: %+v", added)
+	}
+	if held := gitDaemonRun(t, run, 4242, filepath.Dir(sub), "status", "-s"); !strings.Contains(held.Stdout, "A  sub/x\n") {
+		t.Fatalf("what it added: %+v", held)
 	}
 	// params that do not read are refused
 	if _, err := run.Handler(t.Context(), &sidecar.DaemonCall{Params: []byte(`{"args":["status"],"dir":"relative"}`)}); err == nil {

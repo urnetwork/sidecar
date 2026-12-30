@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -150,6 +151,22 @@ func TestHarnessWorkspaceWritesNothingOfGitsThroughALink(t *testing.T) {
 	_, hooksErr := os.Stat(filepath.Join(clone, ".git", "hooks"))
 	if err != nil || string(held) != "[core]\n" || !errors.Is(attributesErr, os.ErrNotExist) || !errors.Is(hooksErr, os.ErrNotExist) {
 		t.Errorf("git's config holds %q, %v; attributes: %v; hooks: %v", held, err, attributesErr, hooksErr)
+	}
+	// nor the working copies of /evs, which are read and written at /evs
+	copied := filepath.Join(workspace.HostPath(), harnessCopiesFolder, "one")
+	if err := errors.Join(os.MkdirAll(copied, 0o700), os.WriteFile(filepath.Join(copied, "a.md"), []byte("theirs"), 0o600), os.Symlink("../"+harnessCopiesFolder, filepath.Join(clone, "e"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteFile("lamp/e/one/b.md", []byte("x")); !errors.Is(err, ErrHarnessWorkspacePath) {
+		t.Errorf("written into a working copy: %v", err)
+	}
+	_, _, readErr := workspace.ReadFile("lamp/e/one/a.md", 1024)
+	_, _, statErr := workspace.Stat("lamp/e/one")
+	_, _, listErr := workspace.ReadDir("lamp/e")
+	for _, err := range []error{readErr, statErr, listErr} {
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a working copy read through a link: %v", err)
+		}
 	}
 	// a clone that brings such a link is read as ever
 	if data, _, err := workspace.ReadFile("lamp/more.md", 1024); err != nil || string(data) != "[core]\n" {

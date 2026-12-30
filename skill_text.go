@@ -14,7 +14,8 @@
 //	enclave   an enclave's Harness: the being-managed lines and the enclave's own, never the managing ones
 //	managing  an enclave agent that a rule lets manage another enclave (Q-HARN-9, QD-1323): enclave's lines and the
 //	          managing ones too
-//	installed an external harness, which manages no Harness: neither the managing nor the being-managed lines
+//	installed an external harness, which manages no Harness: neither the managing nor the being-managed lines, and one
+//	          that names ur calc, which the Harness's own tools do for the others
 //	installed-enclave  a harness installed in an enclave: installed's, with the being-managed and enclave lines, since
 //	          threads reach it, though it reads them only at its next turn
 //	areas     the area lines of web search, mail and calendar, connected services and an enclave's egress and data

@@ -302,29 +302,36 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 			}
 		}
 	}
-	// the newest system message on the path is the one in force: the Harness writes each whole
+	// the newest system message on the path is the one in force, with those right after it that only add tools: many
+	// tools are written in several messages (harnessPiSystemEntries)
 	systemAt := -1
 	for i, node := range path {
 		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			systemAt = i
+			sections := harnessPiObject{}
+			node.Entry.Message().object.decode("sections", &sections)
+			if systemAt < 0 || 0 < len(sections) {
+				systemAt = i
+			}
 		}
 	}
 	for i, node := range path {
 		if node.Entry.Type() == HarnessPiEntryMessage && node.Entry.Message().Role() == HarnessPiRoleSystem {
-			if i != systemAt {
+			if i < systemAt {
 				continue
 			}
 			message := node.Entry.Message()
-			sections := harnessPiObject{}
-			message.object.decode("sections", &sections)
-			texts := []string{}
-			for _, field := range sections {
-				text := ""
-				json.Unmarshal(field.value, &text)
-				texts = append(texts, text)
+			if i == systemAt {
+				sections := harnessPiObject{}
+				message.object.decode("sections", &sections)
+				texts := []string{}
+				for _, field := range sections {
+					text := ""
+					json.Unmarshal(field.value, &text)
+					texts = append(texts, text)
+				}
+				request.Messages = append([]*InferMessage{{Role: InferRoleSystem,
+					Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}}}, request.Messages...)
 			}
-			request.Messages = append([]*InferMessage{{Role: InferRoleSystem,
-				Parts: []*InferPart{{Kind: InferPartText, Text: strings.Join(texts, "\n\n")}}}}, request.Messages...)
 			tools := []*HarnessPiTool{}
 			message.object.decode("toolsAdded", &tools)
 			for _, tool := range tools {

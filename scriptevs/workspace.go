@@ -13,8 +13,9 @@ import (
 	"github.com/urnetwork/sidecar/bash"
 )
 
-// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there, by whatever link a
-// name leads to it. Safe for concurrent use.
+// An agent's workspace as the /tmp of its scripts: the folder on the disk, but for what git keeps there, and without the
+// working copies of /evs, which are in it under a name that no script has. Each is judged by where a name's links lead. Safe
+// for concurrent use.
 type workspaceFiles struct {
 	*bash.LocalFiles
 	workspace *sidecar.HarnessScriptWorkspace
@@ -54,6 +55,9 @@ func (self *workspaceFiles) changeBut(ctx context.Context, where func() []string
 		}
 		held := where()
 		for _, name := range held {
+			if self.workspace.IsCopies(name) {
+				return &bash.Refusal{Text: "that name is taken"}
+			}
 			if self.workspace.IsGit(name) && !isFree(name) {
 				return &bash.Refusal{Text: "only git changes its own files"}
 			}
@@ -72,9 +76,40 @@ func (self *workspaceFiles) changeBut(ctx context.Context, where func() []string
 	}
 }
 
+// Reads what where names, which isn't there for a script where it is of the working copies.
+func (self *workspaceFiles) look(where func() string, act func() error) error {
+	return self.workspace.HoldLinks(func() error {
+		if self.workspace.IsCopies(where()) {
+			return fs.ErrNotExist
+		}
+		return act()
+	})
+}
+
+func (self *workspaceFiles) Stat(ctx context.Context, name string) (info fs.FileInfo, err error) {
+	err = self.look(func() string { return self.landed(ctx, name) }, func() (err error) {
+		info, err = self.LocalFiles.Stat(ctx, name)
+		return err
+	})
+	return info, err
+}
+
+func (self *workspaceFiles) Lstat(ctx context.Context, name string) (info fs.FileInfo, err error) {
+	err = self.look(func() string { return self.entry(ctx, name) }, func() (err error) {
+		info, err = self.LocalFiles.Lstat(ctx, name)
+		return err
+	})
+	return info, err
+}
+
 func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (bash.File, error) {
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND) == 0 {
-		return self.LocalFiles.Open(ctx, name, flag)
+		var file bash.File
+		err := self.look(func() string { return self.landed(ctx, name) }, func() (err error) {
+			file, err = self.LocalFiles.Open(ctx, name, flag)
+			return err
+		})
+		return file, err
 	}
 	opened := &workspaceFile{workspace: self.workspace}
 	err := self.change(ctx, func() []string { return []string{self.landed(ctx, name)} }, func() (err error) {
@@ -89,7 +124,13 @@ func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (ba
 
 // A clone's .git comes last, and the mark on what it brought last of all, so that rm -r reaches them once the rest is gone.
 func (self *workspaceFiles) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
-	entries, err := self.LocalFiles.ReadDir(ctx, name)
+	var entries []fs.DirEntry
+	folder := ""
+	err := self.look(func() string { folder = self.landed(ctx, name); return folder }, func() (err error) {
+		entries, err = self.LocalFiles.ReadDir(ctx, name)
+		return err
+	})
+	entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return self.workspace.IsCopies(path.Join(folder, entry.Name())) })
 	slices.SortStableFunc(entries, func(a fs.DirEntry, b fs.DirEntry) int {
 		return self.last(name, a.Name()) - self.last(name, b.Name())
 	})

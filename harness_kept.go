@@ -113,7 +113,7 @@ type HarnessKeptFolder struct {
 
 // One repository in a folder.
 type HarnessKeptRepository struct {
-	// Its place in the folder, for a push, "." for the folder itself.
+	// Its place in the folder, for a push, "." for the folder itself, or the folder of /evs that it is a run's own copy of.
 	Directory string `json:"directory"`
 	// The repository it is a clone of, as its remote names it, "" for one of its own; and the outside host, "" for a
 	// repository in URnetwork.

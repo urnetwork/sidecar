@@ -79,6 +79,12 @@ func TestRepositoryFilesInALine(t *testing.T) {
 	}
 	// what may not be read isn't even counted
 	readable := func(path string) bool { return !strings.HasPrefix(path, "rcpt/") }
+	// a folder that has a row of its own is no file, and stands as a folder though nothing is in it
+	folders := testRepoNames("oars.md", "log", "log/a.md", "spare")
+	folders[1].Kind, folders[3].Kind = "folder", "folder"
+	if got := newHarnessRepoFiles(&FileNames{Files: folders}, everything, harnessPlainName).words(6); got != "2 files: log/, spare/, oars.md" {
+		t.Error(got)
+	}
 	if got := newHarnessRepoFiles(&FileNames{Files: testRepoNames("oars.md", "rcpt/a.md")}, readable, harnessPlainName).words(6); got != "1 file: oars.md" {
 		t.Errorf("with a file that may not be read: %q", got)
 	}

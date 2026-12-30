@@ -130,6 +130,8 @@ type HarnessSettings struct {
 	AnswerContinuationCount int
 	// How often a prompt's end is told what stands open by the run's own record (harness_run_end.go): 1. Zero never.
 	EndFactsCount int `settings:"zero"`
+	// How much of the person's own words stands before it: 600.
+	EndAskedCharCount int
 	// The messages that a run gets once a guard has ended it, to say where it stands, with none of its calls run: 1. Zero
 	// ends it without a word.
 	GuardAnswerCount int `settings:"zero"`
@@ -608,6 +610,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WeakNoProgressTurnCount:      30,
 		AnswerContinuationCount:      2,
 		EndFactsCount:                1,
+		EndAskedCharCount:            600,
 		GuardAnswerCount:             1,
 		EndChangedCount:              10,
 		CheckAttemptCount:            3,
@@ -784,7 +787,7 @@ type HarnessSituationSettings struct {
 	// the Harness's estimate (TokenEstimateByteCount): 400. The note is withheld whole where it would pass this or
 	// what the model's window has left before its answer and the compaction reserve. Zero turns the note off.
 	TokenCount int64 `settings:"zero"`
-	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
+	// The most bytes of the note's text: 600, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
 	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
@@ -807,11 +810,30 @@ type HarnessSituationSettings struct {
 	RepoFilesTimeout   time.Duration `settings:"zero"`
 }
 
+// Copies the caller's tighter bounds. Raising a setting cannot relax the design's limits.
+func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
+	limits := *DefaultHarnessSituationSettings()
+	if self != nil {
+		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
+		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
+		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
+		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
+		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
+		limits.RepoCount = min(limits.RepoCount, self.RepoCount)
+		limits.RepoByteCount = min(limits.RepoByteCount, self.RepoByteCount)
+		limits.RepoFilesCount = min(limits.RepoFilesCount, self.RepoFilesCount)
+		limits.RepoFilesNameCount = min(limits.RepoFilesNameCount, self.RepoFilesNameCount)
+		limits.RepoFilesByteCount = min(limits.RepoFilesByteCount, self.RepoFilesByteCount)
+		limits.RepoFilesTimeout = self.RepoFilesTimeout
+	}
+	return limits
+}
+
 // The note's defaults, which are also its ceilings.
 func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
-		ByteCount:            400,
+		ByteCount:            600,
 		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,

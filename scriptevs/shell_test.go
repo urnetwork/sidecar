@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/bash"
 )
 
 // A run whose network has the repository notes, one file in it, and the commands that a test gives.
@@ -23,7 +25,13 @@ type testRun struct {
 	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
 	git     bool
 	last    any
+	made    sidecar.HarnessScriptFolders
 	watch   *testWatch
+	// What was said beside the output.
+	said []string
+	// Whether a git notes is a working copy by now, and why it can't be made one, "" where it can.
+	copied     bool
+	uncopyable string
 	// The agent's workspace, nil for none on a disk.
 	workspace *sidecar.HarnessScriptWorkspace
 }
@@ -54,7 +62,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 	case sidecar.DaemonMethodScriptRead:
 		return give(&sidecar.ScriptReadReply{Version: version, Content: []byte(text)})
 	case sidecar.DaemonMethodScriptSave:
-		if self.git {
+		if self.git && !self.copied {
 			return give(&sidecar.ScriptSaveReply{Refusal: &sidecar.ScriptRefusal{Kind: sidecar.ScriptUncopied}})
 		}
 		reply := &sidecar.ScriptSaveReply{}
@@ -63,6 +71,12 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 			reply.Versions = append(reply.Versions, &sidecar.ScriptVersion{Version: 4, PushId: self.notesId, ByteCount: int64(len(change.Content))})
 		}
 		return give(reply)
+	case sidecar.DaemonMethodScriptCopy:
+		if self.uncopyable != "" {
+			return give(&sidecar.ScriptCopyReply{Refusal: &sidecar.ScriptRefusal{Kind: sidecar.ScriptDenied, Text: self.uncopyable}})
+		}
+		self.copied = true
+		return give(&sidecar.ScriptCopyReply{})
 	}
 	return fmt.Errorf("no method %s", method)
 }
@@ -70,8 +84,9 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
 	script := &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Folders: self.made, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
+		Say: func(text string) { self.said = append(self.said, text) },
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
 			self.commands, self.folders = append(self.commands, strings.Join(words, " ")), append(self.folders, sidecar.HarnessScriptFolder(ctx))
 			if self.answer == nil {
@@ -85,7 +100,7 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	}
 	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
-		self.last = end.Temporary
+		self.last, self.made = end.Temporary, end.Folders
 	}
 	return end, err
 }
@@ -136,12 +151,36 @@ func TestShellEndsAtACommandThatWaits(t *testing.T) {
 	}
 }
 
-// A Git repository is read, and a change there says where to make it. A long output keeps its ends.
+// A command of ur's that fails by a fault of ours ends its script alone, in a pipe too. The agent reads that it wasn't the
+// script's, and the harness gets the place without a word of the script.
+func TestShellOutlivesAPanic(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	run.answer = func(words []string, _ *string) (*sidecar.HarnessScriptAnswer, error) { panic("kiln " + words[1]) }
+	for _, script := range []string{`echo before; mail send; echo after`, `echo before; mail send | cat; echo after`} {
+		end, err := run.run(script)
+		if err != nil || end.Status != bash.StatusCrashed || end.Stdout != "before\n" || end.Stderr != "bash: "+(&bash.CrashError{}).Error()+"\n" {
+			t.Errorf("%s: %+v, %v", script, end, err)
+		}
+		if !strings.Contains(end.Crash, "shell_test.go:") || strings.Contains(end.Crash, "kiln") {
+			t.Errorf("%s: the report is %q", script, end.Crash)
+		}
+	}
+}
+
+// The first change in a Git repository makes it a working copy and says once what that means, and where none can be made
+// nothing is changed. A long output keeps its ends.
 func TestShellGitAndLongOutput(t *testing.T) {
 	run := &testRun{t: t, notesId: sidecar.NewId(), git: true}
-	end, err := run.run(`cat /evs/notes/a.txt; echo x >> /evs/notes/a.txt`)
-	if err != nil || end.Status == 0 || end.Stdout != "wick\nlamp\n" || !strings.Contains(end.Stderr, "change it in your workspace") {
-		t.Errorf("%+v, %v", end, err)
+	end, err := run.run(`cat /evs/notes/a.txt; echo x >> /evs/notes/a.txt; echo y > /evs/notes/b.txt`)
+	if err != nil || end.Status != 0 || end.Stdout != "wick\nlamp\n" || end.Stderr != "" || strings.Join(run.said, "|") != sidecar.ScriptUnpushedText("/evs/notes") {
+		t.Errorf("%+v, %v, said %q", end, err, run.said)
+	}
+	if got := strings.Join(run.saved, ","); got != "a.txt=wick\nlamp\nx\n,b.txt=y\n" {
+		t.Errorf("saved %q", got)
+	}
+	run = &testRun{t: t, notesId: sidecar.NewId(), git: true, uncopyable: "nothing was changed: no git here"}
+	if end, err := run.run(`echo x >> /evs/notes/a.txt`); err != nil || end.Status == 0 || !strings.Contains(end.Stderr, run.uncopyable) || len(run.saved) != 0 {
+		t.Errorf("%+v, %v, saved %v", end, err, run.saved)
 	}
 	end, err = run.run(`echo first; seq 1 5000; echo last; nosuchcommand`)
 	if err != nil || !strings.HasPrefix(end.Stdout, "first\n1\n") || !strings.HasSuffix(end.Stdout, "5000\nlast\n") || 2200 < len(end.Stdout) || end.Status != 127 {
@@ -189,6 +228,9 @@ func (self *testWatch) Unchanged(name string, commands string) {
 }
 func (self *testWatch) Skipped(ranCount int, count int) {
 	self.heard = append(self.heard, fmt.Sprintf("%d of %d ran", ranCount, count))
+}
+func (self *testWatch) Failed(command string, names []string, reason string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s of %q failed: %s", command, names, reason))
 }
 func (self *testWatch) Unclosed(mark string, line int, text string) {
 	self.heard = append(self.heard, fmt.Sprintf("%s unclosed on line %d before %q", mark, line, text))
@@ -242,5 +284,26 @@ func TestShellNamesACommandOnce(t *testing.T) {
 		if end, err := run.run("ur mail list"); err != nil || end.Stderr != want || end.Status != 1 {
 			t.Errorf("%q: %+v, %v", said, end, err)
 		}
+	}
+}
+
+// A folder that one call makes is there for the next one of the run, and for no other run.
+func TestShellKeepsAMadeFolderForTheRun(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	if end, err := run.run(`mkdir /evs/notes/garden_new`); err != nil || end.Status != 0 || end.Stderr != "" {
+		t.Fatalf("mkdir: %+v, %v", end, err)
+	}
+	other := &testRun{t: t, notesId: run.notesId}
+	if end, err := other.run(`ls /evs/notes/garden_new`); err != nil || end.Status == 0 {
+		t.Errorf("another run: %+v, %v", end, err)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/garden_new/plan.md`); err != nil || end.Status != 0 || !strings.Contains(strings.Join(run.saved, ","), "garden_new/plan.md=wick\nlamp\n") {
+		t.Errorf("mv into it: %+v, %v, saved %q", end, err, run.saved)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/shed/b.txt; sed -i 's|wick|' /evs/notes/a.txt`); err != nil || end.Status != 1 {
+		t.Errorf("mv into none: %+v, %v", end, err)
+	}
+	if want := []string{"the folder /evs/notes/garden_new is empty: it is there for this session, and stays once a file is in it", "the folder /evs/notes/shed isn't there", "sed: the last | is missing. The form is s|old|new|"}; !slices.Equal(run.said, want) {
+		t.Errorf("said %q", run.said)
 	}
 }

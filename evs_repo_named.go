@@ -41,8 +41,8 @@ const (
 
 var (
 	// What a caller gave is neither an id nor the name of one repository.
-	ErrRepoNameUnknown = errors.New("no repository has this name or id: evs_repos lists them")
-	ErrRepoNameShared  = errors.New("two repositories have this name: use the id of one, which evs_repos lists")
+	ErrRepoNameUnknown = errors.New("no repository has this name or id")
+	ErrRepoNameShared  = errors.New("two repositories have this name: use the id of one")
 
 	// The start of an id where only a whole one is taken.
 	ErrRepoIdStart = errors.New("a deletion takes a repository's name or its whole id, never the start of one")
@@ -51,9 +51,9 @@ var (
 	ErrEvsPlacePath  = errors.New("path is names joined by /, with no ..")
 	ErrEvsPlaceMail  = errors.New("/evs/mail is your person's mail: mail_list and mail_read read it, and ur_bash")
 	// A path with no repository.
-	ErrEvsPlaceRepo = errors.New("which repository? Give the path as /evs/<repository>/<path>: evs_repos lists them")
+	ErrEvsPlaceRepo = errors.New("which repository? Give the path as /evs/<repository>/<path>")
 	// A write names a branch.
-	ErrEvsPlaceRef = errors.New("a file is written on its repository's main version: leave @<branch> out, or change the branch in a clone")
+	ErrEvsPlaceRef = errors.New("a file is written on its repository's main version: leave @<branch> out, or change the branch with git")
 	// A write or a deletion names a folder.
 	ErrEvsPlaceFolder = errors.New("a path that ends with / is a folder: name the file, as /evs/<repository>/<folder>/<file>")
 )
@@ -62,6 +62,8 @@ var (
 type EvsPlaceNetworkError struct {
 	// This session's network, as an address begins.
 	Own string
+	// The network that the address names.
+	Given string
 	// The repository of this network that the address may have meant, as a path, "" for none.
 	Here string
 }
@@ -380,7 +382,7 @@ func (self *EvsPlaces) placeOf(text string, isWhole bool) (*EvsPlace, error) {
 				// a repository's name alone, since a network alone is no place
 				return self.placeNamed(network, isWhole)
 			}
-			refusal := &EvsPlaceNetworkError{}
+			refusal := &EvsPlaceNetworkError{Given: network}
 			if self.networkId != (Id{}) {
 				refusal.Own = gitRemoteScheme + self.networkId.String()
 			}

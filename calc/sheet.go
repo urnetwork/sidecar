@@ -33,6 +33,8 @@ type column struct {
 	// How many of them are numbers, and how many are anything else that isn't empty.
 	numberCount int
 	textCount   int
+	// One of them is a day, so that an empty cell is a missing day and not 0.
+	hasDays bool
 	// Money's sign by row, nil where there is one kind of money or none.
 	moneySigns []string
 }
@@ -260,6 +262,7 @@ func (self *sheet) load(at int) *column {
 		if !ok {
 			column.values[i] = textValue(text)
 			column.textCount += 1
+			column.hasDays = column.hasDays || plainDay(text) != ""
 			continue
 		}
 		column.numberCount += 1

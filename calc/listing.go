@@ -78,11 +78,13 @@ func nearestFunction(name string) string {
 	return near
 }
 
-// What takes the place of a function of Excel's that isn't here.
+// What takes the place of a function that isn't here, of Excel's or, without its _, of another program's.
 var insteadNames = map[string]string{
 	"subtotal": "sum", "aggregate": "sum", "averagea": "average", "rank": "large or small", "rank.eq": "large or small", "unique": "--by, or countunique for how many", "groupby": "--by", "pivotby": "--by",
 	"percentile.exc": "percentile", "quartile.exc": "quartile", "stdeva": "stdev", "stdevpa": "stdevp", "vara": "var", "varpa": "varp", "maxa": "max", "mina": "min",
-	"mode.mult": "mode", "floor.precise": "floor", "ceiling.precise": "ceiling", "iso.ceiling": "ceiling",
+	"now": "today, the day alone", "datedif": "days, which counts days", "datevalue": "a day as it is written, 2025-03-14",
+	"dateadd": "edate(start, months), or a day + a number of days", "addmonths": "edate(start, months)", "adddays": "a day + a number of days", "datediff": "days(end, start)",
+	"getdate": "today", "currentdate": "today", "mode.mult": "mode", "floor.precise": "floor", "ceiling.precise": "ceiling", "iso.ceiling": "ceiling",
 }
 
 // What is said of a function that isn't there: whether Excel has it, what is near, and then all that there are.
@@ -96,7 +98,9 @@ func unknownFunction(name string) *problem {
 		}
 		return &problem{text: text, listsFunctions: true}
 	}
-	if near := nearestFunction(name); near != "" {
+	if instead := insteadNames[strings.ReplaceAll(lower, "_", "")]; instead != "" {
+		text += ". Nearest: " + instead
+	} else if near := nearestFunction(name); near != "" {
 		text += ". Nearest: " + near
 	} else {
 		near := nearest(lower, slices.Collect(func(yield func(string) bool) {

@@ -24,7 +24,8 @@ func TestCalcInAScript(t *testing.T) {
 			return 0
 		}}
 		commands["calc"] = commands["ur"]
-		status, err := Run(t.Context(), &Args{Evs: evs, Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Dir: "/evs/notes", Commands: commands, Now: time.Now, Stdout: stdout, Stderr: stderr,
+		status, err := Run(t.Context(), &Args{Evs: evs, Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Dir: "/evs/notes", Commands: commands, Now: func() time.Time { return time.Date(2025, 3, 15, 2, 30, 0, 0, time.UTC) }, Zone: time.UTC,
+			Stdout: stdout, Stderr: stderr,
 			HasHeader: func(rows [][]string) (bool, bool) { return rows[0][0] == "who", true }}, script)
 		return &fakeRun{stdout: stdout.String(), stderr: stderr.String(), status: status, err: err}
 	}
@@ -35,7 +36,10 @@ func TestCalcInAScript(t *testing.T) {
 		}
 	}
 	for script, want := range map[string]string{
-		"calc 1/4":                  "0.25\n",
+		"calc 1/4": "0.25\n",
+		// the same day as date has, whatever the zone
+		"calc 'today()'; date +%F":                                "2025-03-15\n2025-03-15\n",
+		"export TZ=America/Chicago; calc 'today() + 1'; date +%F": "2025-03-15\n2025-03-14\n",
 		"ur calc 2 + 3":             "5\n",
 		"ur calc '(40.00 + 2.5)*2'": "85.00\n",
 		"ur other calc":             "ur [\"other\" \"calc\"]\n",

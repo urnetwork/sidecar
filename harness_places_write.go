@@ -6,7 +6,8 @@
 // grant, tier, approval, taint and answer are the call's, and a version that came meanwhile refuses it as it would there.
 //
 //	no such path   for an agent that isn't given evs_read and evs_write
-//	a clone        for a Git repository's file: the answer names the command
+//	unpushed       a Git repository's file is changed in the run's working copy (harness_copies.go), which the call makes where
+//	               there is none. What a person's approval guards there goes to evs_write as it stands
 //	text alone     what evs_write takes: a file of another kind is refused, and stays as it is
 //
 // The record keeps the call as the model made it.
@@ -19,12 +20,9 @@ import (
 	"encoding/json"
 	"errors"
 	"unicode/utf8"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
-	errHarnessPlaceClone  = errors.New("a Git repository's file is changed in a clone, then committed and pushed")
 	errHarnessPlaceText   = errors.New("a file of /evs is saved as text, and this one is none: it stays as it is")
 	errHarnessPlaceFolder = errors.New("the path is a folder: name a file in it")
 )
@@ -78,7 +76,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		return nil, errHarnessNetworkPath
 	}
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
-	place, err := harnessPlaceFile(places, network, path)
+	place, err := harnessPlaceFile(places, path)
 	if edit == nil && errors.Is(err, ErrRepoNameUnknown) {
 		err = refusalSaying(ErrRepoNameUnknown, err.Error()+". Only your person makes a new one: ask them for it")
 	}
@@ -87,10 +85,29 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	}
 	file := places.Path(place.RepoId, place.Path)
 	next := &harnessEvsWriteIn{Path: file, Content: content}
+	// whether the change goes into a working copy, where no version of the network's is its base
+	copies := func(ctx context.Context, call *HarnessCall) (bool, error) {
+		if harnessCopyAway(call) || harnessRepoMode(ctx, network, place.RepoId) != scriptRefModeGit {
+			return false, nil
+		}
+		if design, ok := write.(*harnessDesignTool); ok {
+			if args, err := json.Marshal(next); err != nil || harnessEvsWriteTier(design, call, args) == HarnessToolTierOutward {
+				return false, err
+			}
+		}
+		return true, harnessMakeCopy(ctx, call, place.RepoId)
+	}
 	var data []byte
 	// evs_read as it stands but for what it does with the file: its base alone for a write, which takes none of the file
 	lookup := *reader
 	lookup.execute = func(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, _ []byte) (*HarnessToolResult, error) {
+		isCopied, err := copies(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		if edit == nil && isCopied {
+			return &HarnessToolResult{Trust: HarnessToolTrusted}, nil
+		}
 		if edit == nil {
 			version, pushId, err := harnessEvsParkedBase(ctx, tool, network, &harnessEvsWritePlan{repoId: place.RepoId, path: place.Path})
 			if err != nil {
@@ -106,7 +123,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		in := &harnessEvsReadIn{Path: file, lines: func(_ string, content []byte) (string, error) {
 			data, isFile = bytes.Clone(content), true
 			return "", nil
-		}}
+		}, pushed: !isCopied}
 		result, err := in.read(ctx, tool, call, network)
 		if err != nil {
 			return nil, err
@@ -127,10 +144,6 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	call.guidance = nil
 	defer self.harness.parked.release(call)
 	looked, err := harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil)
-	if _, refusal := harnessPlaceFile(places, network, path); refusal != nil {
-		// what kind of repository it is may be known only once the lookup opened it
-		return nil, harnessDesignCheckedError(network, refusal)
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +169,8 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	return placed, nil
 }
 
-// The file of the main version that path names, refused for a Git repository's.
-func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path string) (*EvsPlace, error) {
+// The file of the main version that path names.
+func harnessPlaceFile(places *EvsPlaces, path string) (*EvsPlace, error) {
 	place, err := places.Place("", path)
 	switch {
 	case err != nil:
@@ -170,12 +183,6 @@ func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path stri
 		return nil, errHarnessPlaceFolder
 	case EvsPlaceIsFolder("", path):
 		return nil, ErrEvsPlaceFolder
-	}
-	kind, readable := places.kinds()[place.RepoId]
-	if readable && EvsRepoKindHasRemote(kind) && network.EvsRepoRemotes(map[Id]protocol.RepoKind{place.RepoId: kind})[place.RepoId].RefMode == scriptRefModeGit {
-		repo := places.Repo(place.RepoId)
-		return nil, refusalSaying(errHarnessPlaceClone, places.Path(place.RepoId, place.Path)+" is in a Git repository, whose files are changed in a clone: git clone "+
-			repo+", then edit "+place.Path+" in its folder, git commit and git push")
 	}
 	return place, nil
 }

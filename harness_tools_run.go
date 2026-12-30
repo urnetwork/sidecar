@@ -43,6 +43,7 @@ type harnessCallResult struct {
 	readback    harnessReadback
 	writtenPath string
 	readSo      []string
+	note        string
 	// The file a refused write or edit would have left unparseable, empty for any other result, and the digest of the one
 	// that stands there instead, empty for none.
 	unparsedPath string
@@ -68,6 +69,8 @@ type harnessCallResult struct {
 	builtIn bool
 	// why the call never reached its tool, HarnessRefusedCallTool or HarnessRefusedCallArguments, empty where it did
 	refused string
+	// Its file has no place that it could be written to, so nobody was asked about it.
+	isUnplaced bool
 	// The one member that a call refused for its arguments is right without (harness_repeat.go).
 	leaveOut string
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
@@ -90,7 +93,11 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	if self.isReceipt {
 		message.object.set(harnessReceiptMember, true)
 	}
-	if note := self.toolCall.reading.with(self.readSo).Note(); note != "" && self.refused == "" {
+	note := self.toolCall.reading.with(self.readSo).Note()
+	if note != "" && self.note != "" {
+		note += "\n[sidecar] "
+	}
+	if note += self.note; note != "" && self.refused == "" {
 		message.object.set(harnessCallReadMember, note)
 	}
 	harnessStampResultOf(message, self.resultOf)
@@ -178,6 +185,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
 	if err != nil {
+		result.isUnplaced = true
 		result.text = harnessQuoteOwnLines(harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount))
 		result.isError = true
 		return result
@@ -276,6 +284,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
 	result.readSo = append(placed.read(), ran.result.readSo...)
+	result.note = ran.result.note
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
@@ -707,6 +716,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		self.noteRefusedChange(result)
 	} else if result.writtenPath != "" {
 		self.written.wroteHeld(result.writtenPath)
+		self.runMemory(self.run.runId).wroteHeld(result.writtenPath, self.workspace)
 	}
 	changes, isKnown := self.written.changes()
 	self.progress.observe(result, changes, self.harness.settings.ProgressHistoryCount)

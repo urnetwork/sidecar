@@ -55,7 +55,7 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, err := initial.prepareLoad(ctx, settings, host.tools, agent.profile, agent.spec.Tools, nil,
-		harnessStrengthSkillText(HarnessStrengthWeak, harnessStrengthTestSkillText), harnessToolBudget(settings, selection.Entry))
+		initial.ownText(harnessStrengthSkillText(HarnessStrengthWeak, harnessStrengthTestSkillText)), harnessToolBudget(settings, selection.Entry))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"mvdan.cc/sh/v3/expand"
 )
@@ -65,7 +66,9 @@ func (self *Call) Path(name string) string {
 
 // Says what went wrong, after the command's name, and answers 1.
 func (self *Call) Fail(format string, values ...any) int {
-	fmt.Fprintf(self.Stderr, "%s: %s\n", self.Name, fmt.Sprintf(format, values...))
+	text := fmt.Sprintf(format, values...)
+	fmt.Fprintf(self.Stderr, "%s: %s\n", self.Name, text)
+	self.watchFailed(text)
 	return 1
 }
 
@@ -237,3 +240,6 @@ func isFolder(info fs.FileInfo) bool { return info != nil && info.IsDir() }
 
 // Whether a pipe or a redirection gave the command a standard input, and not the script its own.
 func (self *Call) HasInput() bool { return self.hasInput }
+
+// The time now in the script's zone, as date has it.
+func (self *Call) Now() time.Time { return self.now().In(self.zone()) }

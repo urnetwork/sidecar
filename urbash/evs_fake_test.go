@@ -25,6 +25,8 @@ type fakeEvs struct {
 	repos       []*Repo
 	repoFiles   map[string]map[string]*fakeFile
 	repoFolders map[string]map[string]bool
+	// Every version that each file had, by its repository's id and path.
+	versions map[string][]*fakeFile
 	// How long a save takes, before others can see it.
 	saveTime time.Duration
 	// How long an answer is on its way, which has what was there when it was asked for. A file's content takes three times
@@ -73,6 +75,14 @@ func (self *fakeEvs) put(repoId string, name string, content string) {
 	self.makeFoldersWithLock(repoId, name)
 	self.lastPush += 1
 	self.repoFiles[repoId][name] = &fakeFile{content: []byte(content), version: &Version{Number: self.lastPush, PushId: strconv.FormatUint(self.lastPush, 10), ByteCount: int64(len(content)), Time: time.Unix(1700000000, 0)}}
+	self.keepWithLock(repoId, name)
+}
+
+func (self *fakeEvs) keepWithLock(repoId string, name string) {
+	if self.versions == nil {
+		self.versions = map[string][]*fakeFile{}
+	}
+	self.versions[repoId+"/"+name] = append(self.versions[repoId+"/"+name], self.repoFiles[repoId][name])
 }
 
 func (self *fakeEvs) makeFoldersWithLock(repoId string, name string) {
@@ -162,6 +172,19 @@ func (self *fakeEvs) Read(_ context.Context, place *Place, out io.Writer) (*Vers
 	return file.version, err
 }
 
+// Every version of a file is kept.
+func (self *fakeEvs) ReadVersion(_ context.Context, place *Place, version uint64, out io.Writer) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, file := range self.versions[place.Repo.Id+"/"+place.Path] {
+		if file.version.Number == version {
+			_, err := out.Write(file.content)
+			return err
+		}
+	}
+	return fs.ErrNotExist
+}
+
 func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*Version, error) {
 	time.Sleep(self.saveTime)
 	self.stateLock.Lock()
@@ -198,6 +221,7 @@ func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*
 			continue
 		}
 		files[change.Path] = &fakeFile{content: change.Content, version: version}
+		self.keepWithLock(repo.Id, change.Path)
 		self.makeFoldersWithLock(repo.Id, change.Path)
 		said = append(said, change.Path)
 	}

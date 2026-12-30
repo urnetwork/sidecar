@@ -21,7 +21,7 @@ func HarnessScriptFolder(ctx context.Context) string {
 	return folder
 }
 
-// The words of a git or a jj that a script runs, with the folder that the script went to as their -C. One that names its
+// The words of a git or a jj that a script runs, with the folder that the script went to as their -C. One that names a whole
 // folder itself stays, and so does a clone from a folder of the network, which goes to the workspace's root.
 func harnessScriptGitWords(ctx context.Context, words []string) []string {
 	folder := HarnessScriptFolder(ctx)
@@ -30,8 +30,8 @@ func harnessScriptGitWords(ctx context.Context, words []string) []string {
 	}
 	at := 1
 	for ; at < len(words) && strings.HasPrefix(words[at], "-"); at += 1 {
-		if words[at] != "--no-pager" && words[at] != "-P" {
-			return words
+		if words[at] == "-C" {
+			at += 1
 		}
 	}
 	if words[0] == HarnessToolJj && at+1 < len(words) && words[at] == "git" {

@@ -128,6 +128,8 @@ type HarnessRun struct {
 	// what §22.5's listed-URL rule reads of them (fetch_listed.go).
 	personLock   sync.Mutex
 	personInputs []string
+	// what it was told of its changes that nobody else has (harness_copies_unpushed.go)
+	copiesTold harnessCopiesTold
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.

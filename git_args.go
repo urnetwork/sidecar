@@ -16,8 +16,9 @@
 //	global    -C <dir> before the command, the worktree the command runs in, relative to where it runs and never
 //	          leaving it; --no-pager and -P, which change nothing since nothing pages; every other global option is
 //	          refused, -c and --config among them, so no command sets config (§13.7)
-//	no-ops    --no-color on diff, log, show and grep, which change nothing since nothing is colored, and how much clone and
-//	          fetch say (--quiet, --progress)
+//	no-ops    --no-color on diff, log, show and grep, which change nothing since nothing is colored, and how much more clone
+//	          and fetch say (--progress)
+//	quiet     -q where stock git takes it: a command that ends well prints nothing (GitParsedArgs.Quiet)
 //	passed    the flags of clone and fetch that only have less of the history come (--depth, --single-branch). It comes whole
 //	          here, so the command goes on without them, and its answer says so (GitParsedArgs.Note)
 //
@@ -56,6 +57,8 @@ type gitArgsCommand struct {
 	flags []gitArgsFlag
 	// Flags that change nothing here, dropped from the argv.
 	noOps []string
+	// Takes gitArgsQuiet: a command that ends well then prints nothing.
+	quiet bool
 	// Flags dropped as well, which the answer says the command went on without.
 	passed []gitArgsFlag
 	// Prefixes a flag's whole value rides on (log's --pretty=format:).
@@ -68,8 +71,10 @@ type gitArgsCommand struct {
 	readForms []string
 }
 
-// How much clone and fetch say of what they do, which is the same here whatever is asked.
-var gitArgsSaid = []string{"-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress"}
+var gitArgsQuiet = []string{"-q", "--quiet"}
+
+// How much more or less clone and fetch say of what they do, which is the same here whatever is asked.
+var gitArgsSaid = []string{"-v", "--verbose", "--progress", "--no-progress"}
 
 // How much of the history clone and fetch bring.
 var gitArgsHistory = []gitArgsFlag{
@@ -85,11 +90,11 @@ var gitArgsHints = map[string]string{
 
 // The whitelist: see the file header.
 var gitArgsCommands = map[string]*gitArgsCommand{
-	"init": {usage: []string{"init [ur://<net>/id:<repo> | ur://<net>]"}, noOps: []string{"-q", "--quiet"}},
+	"init": {usage: []string{"init [<folder>]"}, quiet: true},
 	"clone": {
-		usage: []string{"clone ur://<net>/id:<repo> [<dir>] [--branch <branch>] [--sparse <prefix>]"},
+		usage: []string{"clone <repository> [<folder>] [--branch <branch>] [--sparse <prefix>]"},
 		flags: []gitArgsFlag{{names: []string{"--branch", "-b"}, value: true}, {names: []string{"--sparse"}, value: true}},
-		noOps: gitArgsSaid, passed: gitArgsHistory,
+		noOps: gitArgsSaid, passed: gitArgsHistory, quiet: true,
 	},
 	"status": {
 		usage: []string{"status [-s | --short] [-b | --branch] [--porcelain[=v1]] [--long]"},
@@ -115,6 +120,7 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 	"rm": {
 		usage: []string{"rm [--cached] [-r] [-f] [--] <path>..."},
 		flags: []gitArgsFlag{{names: []string{"--cached"}}, {names: []string{"-r"}}, {names: []string{"-f", "--force"}}},
+		quiet: true,
 	},
 	"mv": {usage: []string{"mv <source>... <destination>"}},
 	"commit": {
@@ -123,6 +129,7 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 			{names: []string{"-m", "--message"}, value: true}, {names: []string{"-a", "--all"}}, {names: []string{"--amend"}},
 			{names: []string{"--allow-empty"}},
 		},
+		quiet: true,
 	},
 	"log": {
 		usage: []string{"log [-n <count> | -<count>] [--oneline] [--stat] [--format=<format>] [<rev>] [-- <path>...]"},
@@ -141,8 +148,8 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 		flags:     []gitArgsFlag{{names: []string{"-d", "--delete"}}, {names: []string{"-D"}}, {names: []string{"--list"}}},
 		readForms: []string{"", "--list"},
 	},
-	"switch":   {usage: []string{"switch [-c] <branch> [<start>]"}, flags: []gitArgsFlag{{names: []string{"-c", "--create"}}}},
-	"checkout": {usage: []string{"checkout <branch>", "checkout -- <path>..."}},
+	"switch":   {usage: []string{"switch [-c] <branch> [<start>]"}, flags: []gitArgsFlag{{names: []string{"-c", "--create"}}}, quiet: true},
+	"checkout": {usage: []string{"checkout [-b] <branch> [<start>]", "checkout -- <path>..."}, flags: []gitArgsFlag{{names: []string{"-b"}}}, quiet: true},
 	"restore": {
 		usage: []string{"restore [--staged] [--] <path>..."},
 		flags: []gitArgsFlag{{names: []string{"--staged", "-S"}}, {names: []string{"--worktree", "-W"}}},
@@ -150,12 +157,13 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 	"reset": {
 		usage: []string{"reset [--soft | --mixed | --hard] [<commit>]"},
 		flags: []gitArgsFlag{{names: []string{"--soft"}}, {names: []string{"--mixed"}}, {names: []string{"--hard"}}},
+		quiet: true,
 	},
-	"merge": {usage: []string{"merge [<commit>]", "merge --abort"}, flags: []gitArgsFlag{{names: []string{"--abort"}}}},
-	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}, noOps: gitArgsSaid, passed: gitArgsHistory},
-	"pull":  {usage: []string{"pull [origin] [<branch>]"}},
+	"merge": {usage: []string{"merge [<commit>]", "merge --abort"}, flags: []gitArgsFlag{{names: []string{"--abort"}}}, quiet: true},
+	"fetch": {usage: []string{"fetch [origin] [<branch>...]"}, noOps: gitArgsSaid, passed: gitArgsHistory, quiet: true},
+	"pull":  {usage: []string{"pull [origin] [<branch>]"}, quiet: true},
 	"push": {usage: []string{"push [-u] [origin] [<branch>[:<remote branch>]]", "push [--force] [--delete] [origin] <branch or tag>... (outside hosts)"},
-		flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}, {names: []string{"-f", "--force"}}, {names: []string{"-d", "--delete"}}}},
+		flags: []gitArgsFlag{{names: []string{"-u", "--set-upstream"}}, {names: []string{"-f", "--force"}}, {names: []string{"-d", "--delete"}}}, quiet: true},
 	"stash": {usage: []string{"stash [push]", "stash pop", "stash list", "stash drop"}, readForms: []string{"list"}},
 	"tag": {
 		usage:     []string{"tag [-l]", "tag <name> [<commit>]", "tag -a <name> -m <message> [<commit>]"},
@@ -253,6 +261,8 @@ type GitParsedArgs struct {
 	Reads bool
 	// The flags that the command goes on without (gitArgsCommand.passed), each once.
 	Passed []string
+	// Whether the command prints nothing where it ends well (gitArgsCommand.quiet).
+	Quiet bool
 	// The argv is ur jj's, which GitRun reads itself.
 	jj bool
 }
@@ -354,6 +364,9 @@ func gitParseArgs(argv []string) (*GitParsedArgs, error) {
 				first = ""
 			}
 			continue
+		case command.quiet && slices.Contains(gitArgsQuiet, arg):
+			parsed.Quiet = true
+			continue
 		case command.count && strings.Trim(arg[1:], "0123456789") == "" && 1 < len(arg):
 			parsed.Args = append(parsed.Args, arg)
 			continue
@@ -403,6 +416,10 @@ func gitParseArgs(argv []string) (*GitParsedArgs, error) {
 		letters := arg[1:]
 		for position := 0; position < len(letters); position += 1 {
 			name := "-" + letters[position:position+1]
+			if command.quiet && slices.Contains(gitArgsQuiet, name) {
+				parsed.Quiet = true
+				continue
+			}
 			flag := find(name)
 			if flag == nil {
 				return nil, refuse(name)

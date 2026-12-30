@@ -24,6 +24,7 @@ const harnessRepoSmallFileCount = 20
 
 // What one repository holds, by the names that the agent may read.
 type harnessRepoFiles struct {
+	// A folder that is a row of its own is none of them.
 	fileCount int
 	// Names are missing, since the index is still being made, so there is nothing to count.
 	isPart  bool
@@ -48,14 +49,19 @@ func newHarnessRepoFiles(names *FileNames, allow func(string) bool, plain func(s
 		if file == nil || !allow(file.Path) {
 			continue
 		}
-		files.fileCount += 1
+		count := 1
+		if file.Kind == "folder" {
+			count = 0
+		}
+		files.fileCount += count
 		name, _, isFolder := strings.Cut(file.Path, "/")
 		entry := entries[name]
 		if entry == nil {
-			entry = &harnessRepoEntry{name: name, isFolder: isFolder}
+			entry = &harnessRepoEntry{name: name}
 			entries[name] = entry
 		}
-		entry.fileCount += 1
+		entry.isFolder = entry.isFolder || isFolder || count == 0
+		entry.fileCount += count
 		entry.changedSeconds = max(entry.changedSeconds, file.ChangedSeconds)
 		if !file.Tainted && !file.Outside && !strings.HasPrefix(name, ".") && plain(name) {
 			entry.isShown = true
@@ -100,13 +106,10 @@ func (self *harnessRepoFiles) words(nameCount int) string {
 		return ""
 	case self.isPart:
 		return "among others " + strings.Join(shown, ", ")
-	case self.fileCount == 0:
+	case len(self.entries) == 0:
 		return "empty"
 	}
-	count := fmt.Sprintf("%d files", self.fileCount)
-	if self.fileCount == 1 {
-		count = "1 file"
-	}
+	count := harnessCounted(self.fileCount, "file", "files")
 	if len(shown) == 0 {
 		return count
 	}

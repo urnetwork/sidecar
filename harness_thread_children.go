@@ -27,6 +27,7 @@ type harnessChildThreads struct {
 func (self *harnessAgent) startThreadCheck() {
 	self.threadCheck = harnessThreadCheck{}
 	self.written.startPrompt()
+	self.runMemory(self.run.runId).startPrompt()
 	root := self.workEntryAgent()
 	root.stateLock.Lock()
 	defer root.stateLock.Unlock()

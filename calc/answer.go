@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -50,7 +51,9 @@ func (self *run) groups(evaluator *evaluator, by []group) ([]*rowGroup, error) {
 			case one.column < 0:
 				keys = append(keys, row.table.name)
 			default:
-				keys = append(keys, self.sheet.cell(self.sheet.columns[one.column], row))
+				key := self.sheet.cell(self.sheet.columns[one.column], row)
+				// one day is one group, however each file writes it
+				keys = append(keys, cmp.Or(plainDay(key), key))
 			}
 		}
 		key := strings.Join(keys, "\x00")
@@ -122,7 +125,10 @@ type cellJson struct {
 
 func (self *run) answer(ctx context.Context, text string, statements []*statement) error {
 	facts := newFacts()
-	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts}
+	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now}
+	if evaluator.now == nil {
+		evaluator.now = time.Now
+	}
 	if self.sheet != nil {
 		for at := range self.sheet.rows {
 			evaluator.rows = append(evaluator.rows, at)
@@ -391,6 +397,7 @@ func tableText(header []string, rows [][]string) string {
 // the number means.
 func (self *run) tell(made *answerJson, facts *facts) []string {
 	if self.sheet == nil {
+		made.Notes = append(slices.Clone(facts.told), made.Notes...)
 		return made.Notes
 	}
 	sheet, notes := self.sheet, []string{}
@@ -400,7 +407,9 @@ func (self *run) tell(made *answerJson, facts *facts) []string {
 		made.Files = append(made.Files, fileJson{Path: one.name, ReadAs: one.format, Header: one.header != nil, Rows: len(one.rows), FirstDay: first, LastDay: last})
 		text := fmt.Sprintf("%s has %s", one.name, counted(len(one.rows), "row"))
 		if first != "" {
-			text += ", " + first + " to " + last
+			if text += ", " + first; last != first {
+				text += " to " + last
+			}
 		}
 		parts = append(parts, text)
 		notes = append(notes, one.notes...)
@@ -499,11 +508,12 @@ func (self *run) days(one *table) (first string, last string) {
 			if len(row.cells) <= place || row.cells[place] == "" {
 				continue
 			}
-			if !isDay(row.cells[place]) {
+			day := plainDay(row.cells[place])
+			if day == "" {
 				first = ""
 				break
 			}
-			day := row.cells[place][:10]
+			day = day[:10]
 			if first == "" || day < first {
 				first = day
 			}

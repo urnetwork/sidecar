@@ -6,13 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/urnetwork/sidecar/calc"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -108,6 +111,12 @@ type testNoteWorld struct {
 // A network with the repository shed, whose agent has ur_bash.
 func newTestNoteWorld(t *testing.T) *testNoteWorld {
 	t.Helper()
+	return newTestNoteWorldWith(t)
+}
+
+// The same, whose agent has more tools.
+func newTestNoteWorldWith(t *testing.T, more ...*HarnessToolSpec) *testNoteWorld {
+	t.Helper()
 	network := newHarnessTestNetwork()
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
 	network.names = map[Id]string{repoId: "shed"}
@@ -115,9 +124,13 @@ func newTestNoteWorld(t *testing.T) *testNoteWorld {
 	spec := &HarnessToolSpec{Name: HarnessToolUrBash, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: func(harness *Harness) (HarnessTool, error) {
 		return &testNoteTool{harnessShellTool: &harnessShellTool{harness: harness, shell: shell}, shell: shell}, nil
 	}}
-	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: spec}, &HarnessArgs{Network: network})
+	specs, names := map[string]*HarnessToolSpec{}, []string{}
+	for _, spec := range append([]*HarnessToolSpec{spec}, more...) {
+		specs[spec.Name], names = spec, append(names, spec.Name)
+	}
+	world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Network: network})
 	return &testNoteWorld{harnessTestWorld: world, network: network, repoId: repoId, repo: repo, shell: shell,
-		agent: world.agent(t, &HarnessAgentSpec{Tools: []string{HarnessToolUrBash}}).(*harnessAgent)}
+		agent: world.agent(t, &HarnessAgentSpec{Tools: names}).(*harnessAgent)}
 }
 
 // What the model reads of a script, and its members.
@@ -172,7 +185,7 @@ func TestShellNotesNeitherTaintNorMark(t *testing.T) {
 		script.read(world.repoId, "in/b.md")
 		script.save(world.repoId, &ScriptChange{Path: "in/b.md", Content: []byte("a stranger's torch\n"), BaseVersion: 3})
 	})
-	if !strings.Contains(result.Changed, "1 - a stranger's lamp") || !strings.HasPrefix(text, HarnessUntrustedBegin) || !strings.HasSuffix(text, HarnessUntrustedEnd) || !run.Tainted() {
+	if !strings.Contains(result.Changed, `1 - "a stranger's lamp"`) || !strings.HasPrefix(text, HarnessUntrustedBegin) || !strings.HasSuffix(text, HarnessUntrustedEnd) || !run.Tainted() {
 		t.Errorf("the model reads %s", text)
 	}
 }
@@ -220,51 +233,30 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Content: []byte("x\n")})
 		script.save(world.repoId, &ScriptChange{Path: "part.md", Remove: true, BaseVersion: 4})
 	})
-	want := `1 of 2 replacements took a part of a longer one: "pine" in "pineapple", /evs/shed/list.csv:3
+	want := `1 of the 2 places held a longer word, "pineapple" and not "pine". It says "ashapple" now:
+  /evs/shed/list.csv:3 (columns who,place)
+  3 - "Tamsin,pineapple"
+  3 + "Tamsin,ashapple"
+  the file as it was before this: ur evs read /evs/shed/list.csv --version 3
 5 files: 1 changed, 1 new, 2 moved, 1 deleted; 2 more were read and stay as they were
 what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 changed /evs/shed/list.csv: 2 lines changed
-  2 - Orin,pine
-  2 + Orin,ash
-  3 - Tamsin,pineapple
-  3 + Tamsin,ashapple
+  2 - "Orin,pine"
+  2 + "Orin,ash"
+  3 - "Tamsin,pineapple"
+  3 + "Tamsin,ashapple"
 moved /evs/shed/old.md to /evs/shed/attic/old.md
 /evs/shed/attic holds nothing else
 deleted /evs/shed/gone.md
 moved /evs/shed/away.md to /tmp/away.md, out of your person's files
-new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row, 2025-05-04), /evs/shed/2/a.csv (1 row, 2026-05-04)
-  its first row isn't a header: Orin,5
-  line 2 holds a header's words, not a row's: who,0
-  1 + Orin,5
-  2 + who,0
+new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row, 2025-05-04), /evs/shed/2/a.csv (1 row, 2026-05-04); no row stands in both
+  it has no header: line 1 is a row already, "Orin,5". /evs/shed/1/a.csv has one: day,who,sum
+  line 2 is the header of a file that was read, counted as a row: "who,0"
+  1 + "Orin,5"
+  2 + "who,0"
 /evs/shed now holds 2 files and 3 folders: 1/, 2/, attic/, list.csv, sums.csv`
 	if result.Changed != want {
 		t.Errorf("got\n%s\nwant\n%s", result.Changed, want)
-	}
-}
-
-// A replacement is told of only where it is the odd one among those of its text, and never with what the person hid.
-func TestShellTellsOddReplacements(t *testing.T) {
-	for _, one := range []struct {
-		lines []string
-		text  string
-		want  string
-	}{
-		{[]string{"a lamp", "lamp, blue", "two lamps"}, "lamp", `1 of 3 replacements took a part of a longer one: "lamp" in "lamps", /evs/shed/a.md:3`},
-		{[]string{"a lamp", "two lamps", "lamplight"}, "lamp", ""},
-		{[]string{"a lamp", "lamp2, blue"}, "lamp", ""},
-		{[]string{"1,5", "2,7"}, ",", ""},
-		{[]string{"5 kr", "15 kr"}, "5 kr", `1 of 2 replacements took a part of a longer one: "5 kr" in "15 kr", /evs/shed/a.md:2`},
-		{[]string{"a lamp", "hidden lamps"}, "lamp", ""},
-	} {
-		seen := &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: func(text string) string { return strings.ReplaceAll(text, "hidden lamps", "[hidden]") }}
-		for i, line := range one.lines {
-			start := strings.Index(line, one.text)
-			seen.Replaced("/evs/shed/a.md", i+1, []byte(line), start, start+len(one.text))
-		}
-		if got := strings.Join(seen.replacedWithLock(), "\n"); got != one.want {
-			t.Errorf("%q in %q: %s", one.text, one.lines, got)
-		}
 	}
 }
 
@@ -281,12 +273,15 @@ func TestShellTellsOfAnOlderVersion(t *testing.T) {
 	put("letter.md", version("a stranger's words\n", stranger), version("mine\n", person))
 	many := "line 1\nline 2\nline 3\nline 4\n"
 	put("many.md", version(many, person), version("line 5\n", person))
+	world.repo.put("young.md", "a rag\n", own, person)
 	for _, one := range [][2]string{
 		{"paint.md", `/evs/shed/paint.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 1 line, "- linseed oil". What each version changed: ur evs history /evs/shed/paint.md`},
 		// once in a run
 		{"paint.md", ""},
 		{"list.md", ""},
 		{"letter.md", "/evs/shed/letter.md, 1 line, version 2 of 2026-11-24, and an older one is kept: ur evs history /evs/shed/letter.md"},
+		// a file that came after its repository's first save has no version below its own first
+		{"young.md", ""},
 		{"many.md", `/evs/shed/many.md, 1 line, version 2 of 2026-11-24. It took out 3 lines, from "line 2" on. What each version changed: ur evs history /evs/shed/many.md`},
 	} {
 		text, result := world.answer(t, "cat "+one[0], func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, one[0]) })
@@ -394,6 +389,77 @@ func TestShellTellsFilesApartOverCalls(t *testing.T) {
 	}
 }
 
+// The files of a script for ur calc.
+type testNoteCalcFiles struct {
+	script *testNoteScript
+	repoId Id
+}
+
+func (self *testNoteCalcFiles) Find(_ context.Context, word string) (*calc.File, error) {
+	return &calc.File{Name: word, IsThere: strings.HasPrefix(word, "/evs/")}, nil
+}
+
+func (self *testNoteCalcFiles) Open(_ context.Context, name string) (io.ReadCloser, error) {
+	text, _ := self.script.read(self.repoId, strings.TrimPrefix(name, "/evs/shed/"))
+	return io.NopCloser(strings.NewReader(text)), nil
+}
+
+// ur calc says itself how many rows and which days each of several files has, so that no line beside its output says it
+// again.
+func TestShellLeavesOutWhatCalcSaid(t *testing.T) {
+	reckon := func(isHeard bool, calls ...[]string) (string, *harnessShellResult) {
+		world := newTestNoteWorld(t)
+		own := world.network.identity.SidecarId
+		world.repo.put("1/a.csv", "day,who,sum\n2025-05-04,Orin,2\n2025-05-09,Wren,4\n", own, &EvsPushProvenance{})
+		world.repo.put("2/a.csv", "day,who,sum\n2026-05-04,Orin,3\n", own, &EvsPushProvenance{})
+		world.repo.put("2/b.csv", "day,who,sum\n2026-05-04,Orin,3\n2026-06-04,Wren,1\n", own, &EvsPushProvenance{})
+		world.repo.put("3/a.csv", "who,sum\nOrin,3\n", own, &EvsPushProvenance{})
+		world.repo.put("4/a.csv", "day,who,sum\n2026-05-04,Orin,3\n", own, &EvsPushProvenance{})
+		return world.answer(t, "ur calc", func(script *testNoteScript) {
+			stdout, stderr := &strings.Builder{}, &strings.Builder{}
+			for _, words := range calls {
+				script.end.Status = calc.Run(script.ctx, &calc.Args{Words: words, Files: &testNoteCalcFiles{script: script, repoId: world.repoId}, Stdout: stdout, Stderr: stderr, HasHeader: ToolTableHasHeader})
+			}
+			if script.end.Stdout = stdout.String(); isHeard {
+				script.end.Stderr = stderr.String()
+			}
+		})
+	}
+	// the lines on versions are another test's
+	withoutOlder := func(files string) string {
+		return strings.Join(slices.DeleteFunc(strings.Split(files, "\n"), func(line string) bool { return strings.Contains(line, " are kept: ") }), "\n")
+	}
+	for _, one := range []struct {
+		calls [][]string
+		// What stands beside the output, and what would where calc said nothing of its files.
+		want   string
+		silent string
+	}{
+		{[][]string{{"sum(sum)", "/evs/shed/1/a.csv", "/evs/shed/4/a.csv"}}, "The 2 tables have the same columns, day,who,sum; no row stands in both",
+			"/evs/shed/1/a.csv  2 rows, 2025-05-04 to 2025-05-09\n/evs/shed/4/a.csv  1 row, 2026-05-04\n  the same columns, day,who,sum; no row stands in both"},
+		{[][]string{{"sum(sum)", "/evs/shed/2/a.csv", "/evs/shed/2/b.csv", "--by", "file"}}, "The 2 tables have the same columns, day,who,sum; 1 row stands in both",
+			"/evs/shed/2/a.csv  1 row, 2026-05-04\n/evs/shed/2/b.csv  2 rows, 2026-05-04 to 2026-06-04\n  the same columns, day,who,sum; 1 row stands in both"},
+		// what calc doesn't say stays
+		{[][]string{{"sum(sum)", "/evs/shed/1/a.csv", "/evs/shed/2/a.csv"}}, "/evs/shed/2/a.csv  In its folder: b.csv\n  the same columns, day,who,sum; no row stands in both",
+			"/evs/shed/1/a.csv  2 rows, 2025-05-04 to 2025-05-09\n/evs/shed/2/a.csv  1 row, 2026-05-04. In its folder: b.csv\n  the same columns, day,who,sum; no row stands in both"},
+		{[][]string{{"sum(sum)", "/evs/shed/1/a.csv", "/evs/shed/3/a.csv"}}, "/evs/shed/1/a.csv  columns day,who,sum\n/evs/shed/3/a.csv  columns who,sum",
+			"/evs/shed/1/a.csv  2 rows, 2025-05-04 to 2025-05-09; columns day,who,sum\n/evs/shed/3/a.csv  1 row; columns who,sum"},
+		// and all of it where each file had a call of its own
+		{[][]string{{"sum(sum)", "/evs/shed/1/a.csv"}, {"sum(sum)", "/evs/shed/4/a.csv"}},
+			"/evs/shed/1/a.csv  2 rows, 2025-05-04 to 2025-05-09\n/evs/shed/4/a.csv  1 row, 2026-05-04\n  the same columns, day,who,sum; no row stands in both",
+			"/evs/shed/1/a.csv  2 rows, 2025-05-04 to 2025-05-09\n/evs/shed/4/a.csv  1 row, 2026-05-04\n  the same columns, day,who,sum; no row stands in both"},
+	} {
+		_, result := reckon(true, one.calls...)
+		if files := withoutOlder(result.Files); files != one.want {
+			t.Errorf("%q: got\n%s\nwant\n%s", one.calls, files, one.want)
+		}
+		_, result = reckon(false, one.calls...)
+		if files := withoutOlder(result.Files); files != one.silent {
+			t.Errorf("%q, its messages unheard: got\n%s\nwant\n%s", one.calls, files, one.silent)
+		}
+	}
+}
+
 // What a run did itself is said where it looks for what was there before: a word, a file, a folder, and its own table.
 func TestShellTellsWhatTheRunItselfDid(t *testing.T) {
 	world := newTestNoteWorld(t)
@@ -426,7 +492,7 @@ func TestShellTellsWhatTheRunItselfDid(t *testing.T) {
 		{run: func(script *testNoteScript) {
 			script.end.Status, script.end.Stderr = 1, "cat: more-b.md: No such file or directory\n"
 		}},
-		{run: func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, "sums.csv") }, files: "/evs/shed/sums.csv, which this run wrote:\n  its first row isn't a header: Orin,5"},
+		{run: func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, "sums.csv") }, files: "/evs/shed/sums.csv, which this run wrote:\n  it has no header: line 1 is a row already, \"Orin,5\""},
 	} {
 		_, result := world.answer(t, "a script", one.run)
 		if result.Near != one.near || result.Files != one.files {
@@ -462,8 +528,8 @@ func TestShellSaysWhatItChangedInItsOwnFolder(t *testing.T) {
 			change(script, "c.md", "rope\ntwine\n")
 			change(script, "boat/.git/HEAD", "x")
 			change(script, "boat/d.md", "tar\n")
-		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder, which your person doesn't see"},
-		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - twine\n  2 + yarn"},
+		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder. Your person never sees it: what they asked for goes under /evs"},
+		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - \"twine\"\n  2 + \"yarn\""},
 		{"a saved one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, ""},
 		{"a moved one", func(script *testNoteScript) {
 			change(script, "e.md", "rope\nyarn\n")

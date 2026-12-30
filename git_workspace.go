@@ -30,7 +30,7 @@ func newGitWorkspaceFileSystem(workspace *harnessWorkspace, name string) (GitFil
 	if err := workspace.usable(); err != nil {
 		return nil, nil, err
 	}
-	held, err := harnessWorkspacePath(name)
+	held, err := harnessWorktreePath(name)
 	if err != nil {
 		return nil, nil, err
 	}

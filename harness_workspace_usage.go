@@ -169,7 +169,7 @@ func (self *harnessWorkspace) countUsage(again bool) error {
 // The files the cap counts, walked: every regular file beneath the root, the bundled git's worktrees among them.
 func (self *harnessWorkspace) walkUsage() (int64, error) {
 	total := int64(0)
-	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(self.wholeFS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// a file gone since the listing counts nothing
 			if errors.Is(err, fs.ErrNotExist) {

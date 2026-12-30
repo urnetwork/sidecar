@@ -131,7 +131,7 @@ func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (_ *Ev
 			writer.discard()
 		}
 	}()
-	result, notes, err := self.exportRefs(ctx, writer, refNames)
+	result, notes, err := self.exportRefs(ctx, writer, refNames, args)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +148,9 @@ func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (_ *Ev
 
 // Rebuilds the refs named into writer's repository, their notes for the caller to write or to leave. Where an import or
 // a site loss took history from a ref it had read it fails with errEvsRoundStale: what it wrote may be of two histories.
-func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
+func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter, refNames [][]byte, args *EvsExportArgs) (*EvsExportResult, []*evsExportNote, error) {
 	export := newEvsGitExport(self, writer)
+	export.args = args
 	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
 	defer export.store.close()
 	defer export.release()
@@ -232,7 +233,7 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 				return nil, nil, err
 			}
 			export.fileHeads = append(export.fileHeads, verified)
-			return self.exportFileRef(ctx, export.writer, verified, gitRef)
+			return self.exportFileRef(ctx, export.writer, verified, gitRef, export.args)
 		default:
 			done()
 			return nil, nil, fmt.Errorf("%w: ref mode %d", ErrEvsExport, head.Head.GetRefMode())
@@ -357,6 +358,8 @@ type evsGitExport struct {
 	dones []func()
 	// what the bundled git's store asks beyond export (GIT-M13-02); nil for export and the local tier
 	options *evsGitReplayOptions
+	// what an export was asked for, nil for any other replay
+	args *EvsExportArgs
 	// the ref and the chains around the version applyUpdate writes, for a deferred blob's locator; nil between them
 	applying *evsGitApplying
 }

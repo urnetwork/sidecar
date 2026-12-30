@@ -564,7 +564,12 @@ func (self *Harness) keptRepositories(ctx context.Context, hostPath string, sinc
 			unread = unread || err != nil
 			return
 		}
-		row := &HarnessKeptRepository{Directory: filepath.ToSlash(directory), Remote: remote, CommitCount: commitCount, FileCount: fileCount, Way: HarnessKeptStays}
+		directory = filepath.ToSlash(directory)
+		if place, ok := harnessCopyPlace(directory); ok && self.network != nil {
+			// a run's own copy of a repository, which the person knows by its folder in the network
+			directory = harnessPlacesOf(ctx, self.network, self.clock.Now()).File(place)
+		}
+		row := &HarnessKeptRepository{Directory: directory, Remote: remote, CommitCount: commitCount, FileCount: fileCount, Way: HarnessKeptStays}
 		if gitHostRemote(remote) {
 			// the hosts of other names than their own are the person's, and only the push needs those
 			if address, err := ParseGitHostAddress(remote, nil, DefaultGitHostSettings()); err == nil {

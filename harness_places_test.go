@@ -17,6 +17,8 @@ type harnessPlacesTestWorld struct {
 	*harnessDesignTestWorld
 	family, club         Id
 	familyFiles, clubber *harnessTestEvsRepo
+	// The folders that the run's scripts made, nil for none.
+	folders HarnessScriptFolders
 }
 
 func newHarnessPlacesTestWorld(t *testing.T) *harnessPlacesTestWorld {
@@ -47,6 +49,7 @@ func (self *harnessPlacesTestWorld) agentCall(t *testing.T, tools []string, name
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: "researcher", Profile: HarnessProfileLocal, ToolCallId: "call_1", ToolName: name, Workspace: newHarnessTestWorkspace(t, 1024*1024)})
 	call.agent = &harnessAgent{harness: self.harness, spec: &HarnessAgentSpec{Tools: tools}, strength: HarnessStrengthStrong, profile: HarnessProfileLocal}
+	call.memory().madeFolders(self.folders)
 	ran, err := harnessRunToolCall(t.Context(), call, spec, tool, []byte(args), nil)
 	if err != nil {
 		return nil, err
@@ -286,7 +289,7 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 	}
 	for _, repository := range []string{"family", address} {
 		encoded, _ := json.Marshal(map[string][]string{"args": {"clone", repository}})
-		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family/<path>") {
+		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family is a repository of files") {
 			t.Errorf("git clone %s of a repository of files runs %q, %v", repository, argv, err)
 		}
 	}

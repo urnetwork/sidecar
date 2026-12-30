@@ -127,7 +127,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 		if _, ok := kinds[id]; !ok {
 			continue
 		}
-		reader, err := harnessEvsRepoOf(network, id)
+		reader, err := harnessReadRepoOf(ctx, network, id)
 		if err != nil {
 			continue
 		}

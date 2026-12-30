@@ -38,7 +38,7 @@ func TestEvsToolsAnswerWithWhatThereIs(t *testing.T) {
 		{tool: "evs_read", arguments: map[string]any{"path": "2026/payments.csv", "repo": "club", "version": 700}, code: McpCodeFailedPrecondition,
 			want: "nothing stands at that path in that version: evs_history lists its versions"},
 		{tool: "evs_read", arguments: map[string]any{"repo": "club", "version": 0}, code: McpCodeInvalidArguments,
-			want: "path takes a file's path in the repository, as 2026/payments.csv: evs_list shows what there is"},
+			want: "path takes a file's path in the repository, as letters/spring.md: evs_list shows what there is"},
 	} {
 		response := env.callTool(conn, "2025-11-25", c.tool, c.arguments)
 		wantMcpError(t, response, c.code, c.want)

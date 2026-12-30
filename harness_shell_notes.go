@@ -59,12 +59,14 @@ type HarnessShellNoteSettings struct {
 	HoldsCount int
 	// How many versions of a file's history are listed.
 	HistoryCount int
+	// How many of its commands' own notes are told.
+	SaidCount int
 }
 
 func DefaultHarnessShellNoteSettings() *HarnessShellNoteSettings {
 	return &HarnessShellNoteSettings{HarnessNoteSettings: DefaultHarnessNoteSettings(), Near: DefaultHarnessNearSettings(),
 		VainCount: 2, SearchCount: 20, ReadCount: 3, AlikeCount: 6, ListedCount: 5000, FolderCount: 3, Time: 2 * time.Second,
-		InsideCount: 200, InsideTime: time.Second, OlderCount: 4, GoneCount: 3, HoldsCount: 5, HistoryCount: 20}
+		InsideCount: 200, InsideTime: time.Second, OlderCount: 4, GoneCount: 3, HoldsCount: 5, HistoryCount: 20, SaidCount: 10}
 }
 
 // A file of a repo's ref, as a key.
@@ -88,13 +90,11 @@ type harnessShellRead struct {
 	agentId *Id
 }
 
-// What sed -i replaced one text by another in: whole words and numbers, or a part of longer ones.
-type harnessShellReplaced struct {
-	text                  string
-	wholeCount, partCount int
-	// The first place that was a part of a longer one: that one, and where it stands.
-	longer string
-	place  string
+// A change that a command of a script couldn't make. The command is "" for a redirection.
+type harnessShellFailed struct {
+	command string
+	names   []string
+	reason  string
 }
 
 // What a script did to a path, all its saves together.
@@ -104,8 +104,18 @@ type harnessShellSave struct {
 	base    uint64
 	content []byte
 	removed bool
+	// It went into a working copy, of whose files no version is kept.
+	isCopied bool
 	// How many files the script had read before the last of them.
 	readCount int
+}
+
+// The version that the network keeps of what stood there, 0 for none.
+func (self *harnessShellSave) keptVersion() uint64 {
+	if self.isCopied {
+		return 0
+	}
+	return self.base
 }
 
 // What a script's calls for files gave and what its commands said they do. Safe for concurrent use; a nil one notes nothing.
@@ -129,13 +139,26 @@ type harnessShellSeen struct {
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
-	replaced            []*harnessShellReplaced
-	vain                []*harnessNearSearch
+	// What its commands couldn't change.
+	failed   []*harnessShellFailed
+	replaced []*harnessShellReplaced
+	vain     []*harnessNearSearch
 	// Those that looked in one file alone, whether they found anything or not.
-	single        []*harnessNearSearch
-	searchCount   int
-	hasFound      bool
+	single      []*harnessSingleSearch
+	searchCount int
+	// Whether one of them found something in a file, and by a name.
+	hasFound, hasFoundName bool
+	// All that ended in vain, for where they looked, and whether there were more than are counted.
+	searched      []*harnessNearSearch
+	isUncounted   bool
 	keptByteCount int64
+	// The older versions of files that it read.
+	olderReads []*harnessOlderRead
+	// What commands of ur gave it to read.
+	texts []*harnessReadText
+	// What was said of its commands, each once, and how much more there was.
+	said          []string
+	moreSaidCount int
 }
 
 var _ HarnessScriptWatch = (*harnessShellSeen)(nil)
@@ -168,6 +191,42 @@ func (self *harnessShellSeen) noteList(in *ScriptPlace, reply *ScriptListReply) 
 	}
 }
 
+// text is what the Harness says of one of the script's commands, "" for nothing.
+func (self *harnessShellSeen) noteSaid(text string) {
+	text = strings.TrimSpace(text)
+	if self == nil || text == "" {
+		return
+	}
+	if self.check != nil {
+		text = self.check(text)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case slices.Contains(self.said, text):
+	case len(self.said) < self.settings.SaidCount:
+		self.said = append(self.said, text)
+	default:
+		self.moreSaidCount += 1
+	}
+}
+
+// What was said of its commands, in their order, for harnessOwnLines to mark.
+func (self *harnessShellSeen) saidText() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	lines := []string{}
+	for _, text := range self.said {
+		for line := range strings.SplitSeq(text, "\n") {
+			lines = append(lines, strings.TrimPrefix(line, harnessOwnLinePrefix+" "))
+		}
+	}
+	if 0 < self.moreSaidCount {
+		lines = append(lines, fmt.Sprintf("%d more notes on the script's commands were left out", self.moreSaidCount))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (self *harnessShellSeen) noteFolderWithLock(place harnessShellPlace) {
 	if self.folders == nil {
 		self.folders = map[harnessShellPlace]bool{}
@@ -182,7 +241,7 @@ func harnessIsTableName(name string) bool {
 }
 
 func (self *harnessShellSeen) noteRead(in *ScriptReadParams, reply *ScriptReadReply) {
-	if self == nil || reply == nil || reply.Version == nil || in.Offset != 0 || scriptIsGitPath(in.Path) {
+	if self == nil || reply == nil || reply.Version == nil || in.Offset != 0 || in.Older != 0 || scriptIsGitPath(in.Path) {
 		return
 	}
 	self.stateLock.Lock()
@@ -228,26 +287,51 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 			self.saves = append(self.saves, &harnessShellSave{place: place, base: change.BaseVersion})
 		}
 		save := self.saves[at]
-		save.content, save.removed, save.readCount = change.Content, change.Remove, len(self.reads)
+		save.content, save.removed, save.isCopied, save.readCount = change.Content, change.Remove, reply.Copied, len(self.reads)
 	}
 }
 
 func (self *harnessShellSeen) Search(search *HarnessScriptSearch) HarnessScriptSearchWatch {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.searchCount += 1; self.hasFound || self.settings.SearchCount < self.searchCount {
+	if self.hasFound {
+		return nil
+	}
+	for i, held := range self.vain {
+		// one search to whoever reads its answer: find's -exec makes one for each file
+		if held.goOn(search) {
+			self.vain = slices.Delete(self.vain, i, i+1)
+			return held
+		}
+	}
+	if self.searchCount += 1; self.settings.SearchCount < self.searchCount {
+		self.isUncounted = true
 		return nil
 	}
 	return newHarnessNearSearch(search, self.settings.Near, self.check, func(search *harnessNearSearch, found bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.hasFound = self.hasFound || found; !found && len(self.vain) < self.settings.VainCount {
+		if found && search.search.Names {
+			// a find that met a name says nothing of the search behind it
+			self.hasFoundName = true
+		} else if found {
+			self.hasFound = true
+		} else if len(self.vain) < self.settings.VainCount {
 			self.vain = append(self.vain, search)
 		}
-		if search.fileCount == 1 && len(search.names) == 1 && !search.search.Names && len(self.single) < self.settings.VainCount {
-			self.single = append(self.single, search)
+		if !found && !slices.Contains(self.searched, search) {
+			self.searched = append(self.searched, search)
+		}
+		if search.fileCount-search.startCount == 1 && 0 < len(search.names) && !search.search.Names && len(self.single) < self.settings.VainCount {
+			self.single = append(self.single, &harnessSingleSearch{search: search.search, name: search.names[len(search.names)-1]})
 		}
 	})
+}
+
+// A search in one file.
+type harnessSingleSearch struct {
+	search *HarnessScriptSearch
+	name   string
 }
 
 func (self *harnessShellSeen) Moved(from string, to string) {
@@ -256,54 +340,19 @@ func (self *harnessShellSeen) Moved(from string, to string) {
 	self.moves = append(self.moves, [2]string{from, to})
 }
 
-func (self *harnessShellSeen) Replaced(name string, number int, line []byte, start int, end int) {
-	from, to := start, end
-	if start < end {
-		first, _ := utf8.DecodeRune(line[start:end])
-		last, _ := utf8.DecodeLastRune(line[start:end])
-		for 0 < from {
-			before, size := utf8.DecodeLastRune(line[:from])
-			if !harnessGoesOn(before, first) {
-				break
-			}
-			from -= size
-		}
-		for to < len(line) {
-			after, size := utf8.DecodeRune(line[to:])
-			if !harnessGoesOn(last, after) {
-				break
-			}
-			to += size
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	at := slices.IndexFunc(self.replaced, func(replaced *harnessShellReplaced) bool { return replaced.text == string(line[start:end]) })
-	if at < 0 {
-		if self.settings.SearchCount <= len(self.replaced) {
-			return
-		}
-		at = len(self.replaced)
-		self.replaced = append(self.replaced, &harnessShellReplaced{text: string(line[start:end])})
-	}
-	replaced := self.replaced[at]
-	if from == start && to == end {
-		replaced.wholeCount += 1
-		return
-	}
-	if replaced.partCount += 1; replaced.partCount == 1 && isEvsPlaceText(name) {
-		// what the person hid may be longer than the word
-		if whole := string(line); self.check(whole) == whole {
-			replaced.longer, replaced.place = string(line[from:to]), fmt.Sprintf("%s:%d", name, number)
-		}
-	}
-}
-
 func (self *harnessShellSeen) Unchanged(name string, commands string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if (isEvsPlaceText(name) || harnessInShellFolder(name)) && len(self.unchanged) < self.settings.SearchCount {
 		self.unchanged = append(self.unchanged, [2]string{name, commands})
+	}
+}
+
+func (self *harnessShellSeen) Failed(command string, names []string, reason string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.failed) < self.settings.SearchCount && len(names) != 0 {
+		self.failed = append(self.failed, &harnessShellFailed{command: command, names: names, reason: reason})
 	}
 }
 
@@ -364,23 +413,6 @@ func (self *harnessShellSeen) undoneWithLock(status int, stderr string, hasOwnCh
 	return append(lines, "Nothing was changed: no line of "+which+" fits "+harnessNoteLine(commands, 0, self.settings.HarnessNoteSettings))
 }
 
-// Whether two letters, or two digits, stand in one word or number.
-func harnessGoesOn(a rune, b rune) bool {
-	return unicode.IsLetter(a) && unicode.IsLetter(b) || unicode.IsDigit(a) && unicode.IsDigit(b)
-}
-
-// Replacements of one text that are of two kinds, the odd ones a part of a longer word or number: seldom what was meant.
-func (self *harnessShellSeen) replacedWithLock() []string {
-	lines := []string{}
-	for _, replaced := range self.replaced {
-		if replaced.partCount != 0 && replaced.partCount <= replaced.wholeCount && replaced.longer != "" {
-			lines = append(lines, fmt.Sprintf("%d of %d replacements took a part of a longer one: %s in %s, %s", replaced.partCount, replaced.partCount+replaced.wholeCount,
-				strconv.Quote(harnessNoteLine(replaced.text, 0, self.settings.HarnessNoteSettings)), strconv.Quote(harnessNoteLine(replaced.longer, 0, self.settings.HarnessNoteSettings)), HarnessSanitizeLine(replaced.place)))
-		}
-	}
-	return lines[:min(len(lines), self.settings.VainCount)]
-}
-
 // Where what stood at a path is now, by the moves of the script in their order, the path itself for one that it moved
 // nowhere.
 func (self *harnessShellSeen) movedWithLock(name string) string {
@@ -412,6 +444,8 @@ type harnessShellNoter struct {
 
 	// What was read for searches by name.
 	inside []*harnessShellRead
+	// Whether it is told that a search found nothing.
+	isInVain bool
 	// The names in folders that were looked up.
 	folderNames map[harnessShellPlace][]string
 }
@@ -428,6 +462,8 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	notes := &harnessShellNotes{near: self.near(ctx)}
 	// what isn't there is told by what the run did before
 	files := append(self.gone(), self.holds(ctx)...)
+	// before what the script changed, which closes what it did after all
+	self.failed()
 	changed, own := self.changed(ctx), self.changedInWorkspace()
 	lines := self.seen.undoneWithLock(self.status, self.stderr, own != "")
 	for _, text := range []string{changed, own} {
@@ -439,8 +475,17 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	if read := self.filesRead(ctx); read != "" {
 		files = append(files, read)
 	}
+	files = append(files, self.olderVersions(ctx)...)
 	files = append(files, self.goneFrom(ctx)...)
 	notes.files = strings.Join(files, "\n")
+	for _, read := range self.seen.reads {
+		self.memory.lookedIn(self.places.Path(read.place.repoId, ""))
+	}
+	self.readTexts()
+	if self.isInVain {
+		// last, since it may take the longest and matters the least
+		notes.near = strings.TrimSpace(notes.near + "\n" + self.notSearched(ctx))
+	}
 	return notes
 }
 
@@ -628,7 +673,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		if !save.removed || save.base == 0 {
 			continue
 		}
-		change := &harnessChange{path: self.shown(save.place), stood: true, version: save.base, removed: true}
+		change := &harnessChange{path: self.shown(save.place), stood: true, version: save.keptVersion(), removed: true}
 		folder := save.place
 		if folder.path = path.Dir(save.place.path); folder.path != "." {
 			change.isFolderGone = self.seen.goneFolders[folder]
@@ -661,12 +706,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			saveChanges[target] = &harnessChange{path: change.movedTo, stood: true, before: before, after: settings.text(target.content)}
 		}
 	}
-	columns := []string{}
-	for _, read := range self.seen.reads {
-		if table := ToolTableOf(read.place.path, read.content); table != nil {
-			columns = append(columns, table.Columns...)
-		}
-	}
+	sources := self.sourceTables()
 	shown := []*harnessChange{}
 	for _, save := range self.seen.saves {
 		if change := saveChanges[save]; change != nil {
@@ -677,12 +717,12 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 			// a file that the script itself made and took away is nobody's news
 			continue
 		}
-		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.base, after: settings.text(save.content), columns: columns,
+		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.keptVersion(), after: settings.text(save.content), sources: sources,
 			isGiven: func(line string) bool { return strings.Contains(self.script, strings.TrimSpace(line)) }}
 		if change.stood {
 			change.before = self.text(self.read(ctx, save.place, save.base))
 		} else {
-			change.beside, change.readPaths = self.beside(ctx, save.place), self.readBefore(save)
+			change.beside, change.readPaths, change.shared = self.beside(ctx, save.place), self.readBefore(save), self.sharedBefore(save)
 			if len(change.readPaths) == 0 && ToolTableOf(save.place.path, save.content) != nil {
 				change.tables = self.tablesBefore()
 			}
@@ -696,16 +736,22 @@ func (self *harnessShellNoter) changed(ctx context.Context) string {
 		// what the run found, and not what it made of it since
 		one := *change
 		if file := self.memory.file(change.path); file != nil {
-			if one.isOwn = file.isMade; file.version != 0 {
+			if one.isOwn, one.origin = file.isMade, file.origin; file.version != 0 {
 				one.version = file.version
 			}
 		}
 		shown = append(shown, &one)
 	}
 	self.memory.changed(changes)
-	lines := self.seen.replacedWithLock()
+	lines := append(self.oddReplacements(ctx), self.stillStands(ctx)...)
 	if text := harnessChangedText(shown, self.stayedCount(), settings.HarnessNoteSettings, self.seen.check); text != "" {
 		lines = append(lines, text)
+	}
+	for _, save := range self.seen.saves {
+		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
+			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
+			lines = append(lines, back.said(ctx, self.text(self.read(ctx, save.place, save.base)), settings.text(save.content))...)
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -747,6 +793,13 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		return arrived[change]
 	})
 	self.memory.changed(changes)
+	sources := self.sourceTables()
+	for _, change := range changes {
+		change.sources = sources
+		if held, ok := harnessShellPath(self.workspace.workspace, change.path); ok {
+			self.memory.closeCloned(harnessPathInClone(self.workspace.workspace, held))
+		}
+	}
 	lines := []string{}
 	if text := harnessChangedText(changes, 0, self.seen.settings.HarnessNoteSettings, self.seen.check); text != "" {
 		lines = append(lines, text)
@@ -755,7 +808,7 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		lines = append(lines, HarnessSanitizeLine(clone)+" was a clone, and what wasn't pushed from it is gone with it")
 	}
 	if isNew && !self.memory.isTold("own folder") {
-		lines = append(lines, harnessShellFolder+" is your own folder, which your person doesn't see")
+		lines = append(lines, harnessShellFolder+" is your own folder. Your person never sees it: what they asked for goes under "+evsPlaceRoot)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -891,6 +944,9 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 	}
 	texts := []string{}
 	for _, search := range self.seen.vain {
+		if search.search.Names && self.seen.hasFoundName {
+			continue
+		}
 		if text := self.didItself(search); text != "" {
 			texts = append(texts, text)
 			continue
@@ -909,7 +965,7 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 			return ""
 		})
 		if text != "" {
-			texts = append(texts, text)
+			texts, self.isInVain = append(texts, text), true
 		}
 	}
 	return strings.Join(texts, "\n")
@@ -953,7 +1009,11 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	hereCount := len(files)
 	for _, table := range self.memory.tablesRead() {
 		if !slices.ContainsFunc(files, func(file *toldFile) bool { return file.name == table.name }) {
-			files = append(files, &toldFile{name: table.name, header: table.header, facts: table.facts})
+			file := &toldFile{name: table.name, header: table.header, facts: table.facts}
+			if table.isWhole {
+				file.table = &ToolTable{Header: table.header, Columns: table.columns, Rows: table.rows}
+			}
+			files = append(files, file)
 		}
 	}
 	printed := map[string]bool{}
@@ -980,7 +1040,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		}
 	}
 	wantsColumns := func(file *toldFile) bool {
-		if file.table == nil || file.header == "" || printed[file.header] || self.stdout == "" {
+		if file.read == nil || file.table == nil || file.header == "" || printed[file.header] || self.stdout == "" {
 			return false
 		}
 		return tableCount <= settings.ReadCount && !isNamed(file) || slices.ContainsFunc(harnessTextLines(string(file.read.content)), func(line string) bool {
@@ -1012,8 +1072,8 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	for _, file := range alike {
 		said := []string{}
 		for i, fact := range file.facts {
-			// what all of them share sets none apart
-			if fact != "" && slices.ContainsFunc(alike, func(other *toldFile) bool { return other.facts[i] != fact }) {
+			// what all of them share sets none apart, and what the script printed of one, as ur calc does, is known
+			if fact != "" && !self.isPrinted(file.name, fact) && slices.ContainsFunc(alike, func(other *toldFile) bool { return other.facts[i] != fact }) {
 				said = append(said, fact)
 			}
 		}
@@ -1050,14 +1110,20 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 		}
 	}
 	if shared != "" {
-		blocks, counts = append(blocks, []string{"  " + shared}), append(counts, 0)
+		if slices.ContainsFunc(alike, func(file *toldFile) bool { return file.said != "" }) {
+			shared = "  " + shared
+		} else {
+			// no line above names them
+			shared = fmt.Sprintf("The %d tables have %s", len(alike), shared)
+		}
+		blocks, counts = append(blocks, []string{shared}), append(counts, 0)
 	}
 	for _, file := range files[:readCount] {
 		lines := []string{}
 		if held := self.memory.file(file.name); held != nil {
 			// a draft of the run's own, whose oddities it may not have seen
 			content := settings.text(file.read.content)
-			odd := (&harnessChange{path: file.name, after: content}).tableLines(settings.HarnessNoteSettings)
+			odd := (&harnessChange{path: file.name, after: content, sources: self.sourceTables()}).tableLines(settings.HarnessNoteSettings)
 			if len(odd) != 0 && !self.memory.isTold(fmt.Sprintf("own\x00%s\x00%d", file.name, file.read.version.Version)) {
 				lines = append([]string{HarnessSanitizeLine(file.name) + ", which this run wrote:"}, odd...)
 			}
@@ -1072,10 +1138,22 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	}
 	for _, file := range files[:hereCount] {
 		if file.table != nil && self.memory.file(file.name) == nil {
-			self.memory.read(&harnessRememberedTable{name: file.name, header: file.header, facts: file.facts})
+			self.memory.read(harnessTableToRemember(file.name, file.table, file.facts))
 		}
 	}
 	return harnessNoteText(blocks, counts, settings.HarnessNoteSettings)
+}
+
+// Whether the script's messages say a fact of a file by its name already: "/evs/notes/a.csv has 2 rows, 2025-03-14".
+func (self *harnessShellNoter) isPrinted(name string, fact string) bool {
+	for line := range strings.Lines(self.stderr) {
+		for part := range strings.SplitSeq(line, "; ") {
+			if _, said, ok := strings.Cut(part, name+" has "); ok && strings.Contains(" "+strings.TrimSpace(said)+",", " "+fact+",") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // What a line has to hold for a phrase to be in it, large and small letters aside, "" for one that is too short.
@@ -1090,13 +1168,13 @@ func harnessPhrase(text string) string {
 func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 	lines, settings := []string{}, self.seen.settings
 	for _, search := range self.seen.single {
-		place := self.placeOf(search.names[0])
+		place := self.placeOf(search.name)
 		if place == nil || place.ref != "" || self.memory.file(self.shown(*place)) != nil {
 			// what the run itself took out is said another way
 			continue
 		}
 		at := slices.IndexFunc(self.seen.reads, func(read *harnessShellRead) bool { return read.place == *place })
-		if at < 0 || self.seen.reads[at].content == nil || len(search.search.Patterns) != 1 {
+		if at < 0 || self.seen.reads[at].content == nil || self.seen.reads[at].version.Copied || len(search.search.Patterns) != 1 || search.search.Names {
 			continue
 		}
 		newest, phrase := self.seen.reads[at], harnessPhrase(harnessPatternText(search.search.Patterns[0], search.search))
@@ -1156,7 +1234,7 @@ func harnessSharedRows(a *ToolTable, b *ToolTable) string {
 // What there is to say of the older versions of a file that a script read, once a run (harness_versions.go).
 func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead) string {
 	name := self.shown(read.place)
-	if read.version.Version < 2 || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
+	if read.version.Version < 2 || read.version.Copied || read.place.ref != "" || self.memory.isTold("older\x00"+name) {
 		return ""
 	}
 	versions := []*harnessFileVersion{{version: read.version.Version, time: ToolMillisText(read.version.TimeMillis)}}
@@ -1169,6 +1247,9 @@ func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead
 	}
 	for version := read.version.Version - 1; 0 < version && len(versions) <= self.seen.settings.OlderCount; version -= 1 {
 		versions = append(versions, self.look.version(ctx, read.place, version, self.agentId, self.seen.check))
+		if versions[len(versions)-1].isAbsent {
+			break
+		}
 	}
 	return harnessOlderText(name, versions, self.seen.settings.HarnessNoteSettings)
 }

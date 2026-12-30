@@ -16,11 +16,11 @@ const (
 	gitFrontJjName = "front-jj"
 
 	harnessJjDescription = "Runs jj in your workspace with the arguments you give, as argv: the bundled ur jj on a git " +
-		"repository, whose only remote is EVS. Your files are the change @; every command takes them in first, with nothing to " +
+		"repository of the network or a clone of one. Your files are the change @; every command takes them in first, with nothing to " +
 		"add. It takes status, diff, show, log, evolog, file list, file show, describe, new, commit, edit, squash, abandon, " +
 		"restore, rebase, undo, op log, op restore, bookmark, git fetch, git push, workspace add, list and forget; anything " +
-		"else answers what is supported. Give messages with -m. A file that holds a secret is left out and named. Name a " +
-		"worktree with -R <dir>. Output past 256 KiB is cut."
+		"else answers what is supported. Give messages with -m. A file that holds a secret is left out and named. -R names " +
+		"the folder, /evs/<repository> for one of the network. Output past 256 KiB is cut."
 	harnessJjSchema = `{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"},` +
 		`"description":"jj's arguments after jj, as argv: [\"log\", \"-r\", \"@-\"]"}},"required":["args"],"additionalProperties":false}`
 )

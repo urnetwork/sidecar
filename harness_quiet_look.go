@@ -12,6 +12,8 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -53,17 +55,52 @@ type harnessQuietLook struct {
 }
 
 func newHarnessQuietLook(network harnessDesignNetwork, clock Clock, guard *harnessShellGuard) *harnessQuietLook {
-	return &harnessQuietLook{network: network, files: &scriptFiles{network: network, clock: clock, settings: DefaultScriptSettings(), agent: true},
-		guard: &harnessQuietGuard{harnessShellGuard: guard}, byteCount: DefaultHarnessNoteSettings().ContentByteCount}
+	files := &scriptFiles{network: network, clock: clock, settings: DefaultScriptSettings(), agent: true}
+	if call := guard.call; !harnessCopyAway(call) {
+		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
+			copied, err := harnessCopyOf(harnessCallContext(ctx, call), network, repoId)
+			if err != nil || copied == nil {
+				return nil, err
+			}
+			return copied, nil
+		}
+	}
+	return &harnessQuietLook{network: network, files: files, guard: &harnessQuietGuard{harnessShellGuard: guard}, byteCount: DefaultHarnessNoteSettings().ContentByteCount}
+}
+
+// A file as the run's working copy of its repository has it, false where there is none. Nil for one that may not be shown,
+// that isn't there or that is large.
+func (self *harnessQuietLook) readCopy(ctx context.Context, place harnessShellPlace) (read *harnessShellRead, ok bool) {
+	copied, err := self.files.copyFor(ctx, &ScriptPlace{RepoId: place.repoId, Ref: place.ref, Path: place.path})
+	if err != nil || copied == nil {
+		return nil, err != nil
+	}
+	defer copied.Close()
+	reply, err := self.files.copyRead(copied, &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: place.repoId, Path: place.path}})
+	if err != nil || reply.Refusal != nil || int64(len(reply.Content)) != reply.Version.ByteCount || self.byteCount < reply.Version.ByteCount {
+		return nil, true
+	}
+	return &harnessShellRead{place: place, version: reply.Version, content: reply.Content}, true
 }
 
 // A file at a version, 0 for the newest. Nil for one that may not be shown as the run stands, and for one that is large or
 // away.
 func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace, version uint64) *harnessShellRead {
+	read, _ := self.readOrAbsent(ctx, place, version)
+	return read
+}
+
+// The same, and whether it is nil since there is no such version.
+func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShellPlace, version uint64) (read *harnessShellRead, isAbsent bool) {
 	repo, refusal, err := self.files.repoOf(place.repoId, protocol.AclAction_ACL_ACTION_READ)
 	identity := self.network.Identity()
 	if refusal != nil || err != nil || identity == nil || self.guard.admitPath(ctx, place.repoId, evsContentRead, place.path) != nil {
-		return nil
+		return nil, false
+	}
+	if version == 0 {
+		if read, ok := self.readCopy(withEvsContentGuard(ctx, self.guard), place); ok {
+			return read, false
+		}
 	}
 	args := &EvsReadArgs{Path: place.path, Version: version, NoWait: true, Provenance: true, MaxByteCount: self.byteCount}
 	if place.ref != "" {
@@ -72,24 +109,24 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 	content := &bytes.Buffer{}
 	info, err := repo.ReadHead(withEvsContentGuard(ctx, self.guard), args, content)
 	if err != nil || version != 0 && info.Version != version || info.Drop != nil {
-		return nil
+		return nil, errors.Is(err, ErrEvsPathAbsent)
 	}
 	if harnessEvsTrust(info, identity.SidecarId) == harnessDesignTrustUntrusted && !self.guard.contentTainted() ||
 		info.Provenance.MarksLimitedUse() && !self.guard.call.run.LimitedUse() {
-		return nil
+		return nil, false
 	}
-	read := &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
+	read = &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
 	if info.Provenance != nil {
 		read.agentId = info.Provenance.AgentId
 	}
-	return read
+	return read, false
 }
 
 // A version of a file as it may be shown, without its text where that isn't ours to look at here.
 func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
 	held := &harnessFileVersion{version: version}
-	read := self.read(ctx, place, version)
-	if read == nil {
+	read, isAbsent := self.readOrAbsent(ctx, place, version)
+	if held.isAbsent = isAbsent; read == nil {
 		return held
 	}
 	text := check(string(read.content))
@@ -138,6 +175,33 @@ func (self *harnessQuietLook) names(ctx context.Context, place harnessShellPlace
 	return names
 }
 
+// Where the text still stands that a change of one file replaced in it, "" for a change that isn't one.
+func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessChange, memory *harnessRunMemory, settings *HarnessShellNoteSettings) string {
+	check := self.guard.call.run.checkedText
+	if change.before == nil || change.after == nil || !utf8.ValidString(*change.before) || !utf8.ValidString(*change.after) {
+		return ""
+	}
+	text := harnessReplacedText(*change.before, *change.after)
+	if !harnessIsPhrase(text) || check(text) != text {
+		return ""
+	}
+	changed := map[int]bool{}
+	for _, pair := range harnessCompare(*change.before, *change.after).pairs {
+		changed[pair.after+1] = true
+	}
+	places := harnessPlacesOf(ctx, self.network, self.files.clock.Now())
+	look := &harnessStillLook{look: self, places: places, fileCount: settings.InsideCount, time: settings.InsideTime,
+		saved: func(place harnessShellPlace) []byte {
+			if places.File(EvsPlace{RepoId: place.repoId, Path: place.path}) == change.path {
+				return []byte(*change.after)
+			}
+			return nil
+		}, isReplaced: func(name string, number int) bool { return name == change.path && changed[number] }}
+	look.search(ctx, text)
+	memory.stands("still\x00"+text, harnessStillStands(text, memory.atTurn(), settings))
+	return look.said(text, check, settings.HarnessNoteSettings)
+}
+
 // What a tool that writes one file of the network says of it, once it is written: "" where it can say nothing.
 func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *harnessEvsWritePlan) string {
 	if plan.baseQueued != nil {
@@ -164,12 +228,20 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	}
 	shown := *change
 	if file := memory.file(change.path); file != nil {
-		if shown.isOwn = file.isMade; file.version != 0 {
+		if shown.isOwn, shown.origin = file.isMade, file.origin; file.version != 0 {
 			shown.version = file.version
 		}
 	}
+	shown.sources = memory.tablesRead()
 	memory.changed([]*harnessChange{change})
 	text := harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
+	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
+		text += "\n" + stands
+	}
+	if change.stood && !change.removed {
+		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
+		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
+	}
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
 		return ""

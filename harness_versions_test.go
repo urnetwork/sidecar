@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -24,18 +25,19 @@ func TestHistoryTextSaysWhatEachVersionChanged(t *testing.T) {
 		"# Shed\n- lamp\n- rope\n", "deleted", "# Shed\n- lamp\n- rope\n", "# Shed\n- lamp\n- cord\n")
 	want := `/evs/shed/my list.md has 7 versions, the newest first:
 6  2026-11-06T09:00:00Z  1 line changed
-     - - rope
-     + - cord
+     3 - "- rope"
+     3 + "- cord"
 5  2026-11-05T09:00:00Z  new, 3 lines
 4  2026-11-04T09:00:00Z  deleted
-3  2026-11-03T09:00:00Z  3 lines taken out
-     - Spare:
-     - - two, in the box
-     and 1 more line
+3  2026-11-03T09:00:00Z  took out lines 4 to 7, the end of the file:
+     5 - "Spare:"
+     6 - "- two, in the box"
+     7 - "- one, lent"
 2  2026-11-02T09:00:00Z  the same text
 1  2026-11-01T09:00:00Z
 and 1 older one
-one of them whole: ur evs read '/evs/shed/my list.md' --version 5`
+the file as it was before version 3: ur evs read '/evs/shed/my list.md' --version 2
+to put back what version 3 took out, and keep all that came since: ur evs undo '/evs/shed/my list.md' --version 3`
 	if got := harnessHistoryText("/evs/shed/my list.md", versions, 1, DefaultHarnessNoteSettings()); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -44,7 +46,11 @@ one of them whole: ur evs read '/evs/shed/my list.md' --version 5`
 	}
 	versions = testFileVersions("a\n", "b\n")
 	versions[1].text = nil
-	if got := harnessHistoryText("/evs/shed/a.md", versions, 0, DefaultHarnessNoteSettings()); got != "/evs/shed/a.md has 2 versions, the newest first:\n2  2026-11-02T09:00:00Z\n1  2026-11-01T09:00:00Z  new\none of them whole: ur evs read /evs/shed/a.md --version 1" {
+	if got := harnessHistoryText("/evs/shed/a.md", versions, 0, DefaultHarnessNoteSettings()); got != "/evs/shed/a.md has 2 versions, the newest first:\n2  2026-11-02T09:00:00Z\n1  2026-11-01T09:00:00Z  new\nthe file as it was before version 2: ur evs read /evs/shed/a.md --version 1\nto undo what version 2 did, and keep all that came since: ur evs undo /evs/shed/a.md --version 2" {
+		t.Error(got)
+	}
+	// one that is gone is read as it was, and nothing of it is undone
+	if got := harnessHistoryText("/evs/shed/a.md", testFileVersions("a\n", "b\n", "deleted"), 0, DefaultHarnessNoteSettings()); !strings.HasSuffix(got, "\nthe file as it was before version 2: ur evs read /evs/shed/a.md --version 1") {
 		t.Error(got)
 	}
 }
@@ -67,6 +73,15 @@ func TestOlderTextNamesTheVersionThatTookLinesOut(t *testing.T) {
 		if got := harnessOlderText("/evs/shed/a.md", one.versions, DefaultHarnessNoteSettings()); got != one.want {
 			t.Errorf("got\n%s\nwant\n%s", got, one.want)
 		}
+	}
+	// numbers go on from the repository's own, so the versions of a file that came later begin above 1
+	younger := testFileVersions("a\n", "b\n", "a\nc\n", "a\nb\n")
+	younger[2].isAbsent, younger[2].text = true, nil
+	if got := harnessOlderText("/evs/shed/a.md", younger[:3], DefaultHarnessNoteSettings()); got != start+"4 of 2026-11-04, and an older one is kept: ur evs history /evs/shed/a.md" {
+		t.Error(got)
+	}
+	if got := harnessOlderText("/evs/shed/a.md", append(testFileVersions("a\n", "a\nb\n")[:1], &harnessFileVersion{version: 1, isAbsent: true}), DefaultHarnessNoteSettings()); got != "" {
+		t.Error(got)
 	}
 	own := testFileVersions("a\nb\nc\n", "a\nb\n")
 	own[0].isOwn = true

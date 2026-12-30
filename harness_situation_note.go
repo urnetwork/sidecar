@@ -14,27 +14,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Copies the caller's tighter bounds (harness_settings.go). Raising a setting cannot relax the design's limits.
-func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
-	limits := *DefaultHarnessSituationSettings()
-	if self != nil {
-		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
-		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
-		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
-		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
-		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
-		limits.RepoCount = min(limits.RepoCount, self.RepoCount)
-		limits.RepoByteCount = min(limits.RepoByteCount, self.RepoByteCount)
-		limits.RepoFilesCount = min(limits.RepoFilesCount, self.RepoFilesCount)
-		limits.RepoFilesNameCount = min(limits.RepoFilesNameCount, self.RepoFilesNameCount)
-		limits.RepoFilesByteCount = min(limits.RepoFilesByteCount, self.RepoFilesByteCount)
-		limits.RepoFilesTimeout = self.RepoFilesTimeout
-	}
-	return limits
-}
-
-// What the note says where nobody could answer a question. Models asked, and took the silence for a yes.
-const harnessSituationNobody = "Nobody is there to answer questions now. What stays open goes in your last message."
+// What the note says where nobody could answer a question. Models asked, and took the silence for a yes, or ended the run
+// with work left that they could have done.
+const harnessSituationNobody = "Nobody is there to answer now. First do all they asked that needs no answer from them: your last message ends the run."
 
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {

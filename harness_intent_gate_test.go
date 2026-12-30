@@ -13,7 +13,8 @@ import (
 // model.
 func TestHarnessIntentGuidanceIsTheStrongPrompts(t *testing.T) {
 	strong := harnessStrengthSkillText(HarnessStrengthStrong, "the skill")
-	for _, taught := range []string{"beyond their words", "only what you need to know", "what you chose where their words left it open", "what is still open", "what you offer next"} {
+	for _, taught := range []string{"beyond their words", "only what you need to know", "what you chose where their words left it open", "what you couldn't do, and why",
+		"Do all that they asked and that needs no answer from them before your last message"} {
 		if !strings.Contains(strong, taught) {
 			t.Errorf("the strong prompt does not say %q", taught)
 		}

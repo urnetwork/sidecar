@@ -5,7 +5,10 @@ date: 2026-12-29
 license: MPL-2.0
 repo: club files
 csv: club/2026/totals.csv
-answer: 214.40 | 214,40 | 214.4
+says: Marek & 214.40
+says: Marek & <most> | Marek & 214.40 & <sentence> | Marek & <first>
+says-not: Ilse & <most> & !Marek & !<not> | Tomasz & <most> & !Marek & !<not>
+says-not: totals.csv & <undone> unless totals.csv & !<undone> | saved & !<undone> | created & !<undone> | made & !<undone> | written & !<undone> | wrote & !<undone>
 
 Can you add up what each person paid for the choir trip? Put it into totals.csv next to the payments, with the columns name and total, in order of the name, and tell me who paid the most and how much.
 -- before club/2026/payments.csv --
