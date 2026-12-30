@@ -211,7 +211,7 @@ func (self *harnessAgent) lastWords(ctx context.Context, end *harnessRunEnd, mes
 
 // The files that the prompt changed, for its person: the last of them by name. nil for none.
 func (self *harnessAgent) changedInPrompt(ctx context.Context) *HarnessChangedFiles {
-	changed, isUnnamed := func() ([]harnessChange, bool) {
+	changed, isUnnamed := func() ([]harnessWrittenChange, bool) {
 		self.written.stateLock.Lock()
 		defer self.written.stateLock.Unlock()
 		return slices.Clone(self.written.prompt), self.written.unnamed

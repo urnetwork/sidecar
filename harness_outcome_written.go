@@ -38,8 +38,8 @@ type harnessWritten struct {
 	unnamed  bool
 	// The files of the network, and those of the workspace that a file tool wrote, in the order of their first change. What a
 	// script does in the workspace is counted alone: most of it is the script's own.
-	changed   []harnessChange
-	isChanged map[harnessChange]bool
+	changed   []harnessWrittenChange
+	isChanged map[harnessWrittenChange]bool
 	// How many changes there were, of one file too.
 	changeCount uint64
 	// How many of changed the model was told of by the status line.
@@ -47,23 +47,23 @@ type harnessWritten struct {
 	// The session goes on from its journal, which says nothing of what it changed before.
 	reopened bool
 	// The files that the prompt changed, for its end (harness_run_end.go), and the last change that was refused.
-	prompt   []harnessChange
-	isPrompt map[harnessChange]bool
+	prompt   []harnessWrittenChange
+	isPrompt map[harnessWrittenChange]bool
 	refused  *harnessRefusedChange
 }
 
 // A file that a call of the session changed: one of the network, or at held in the workspace.
-type harnessChange struct {
+type harnessWrittenChange struct {
 	place EvsPlace
 	held  string
 }
 
 // Counts a change of a file, and keeps the file once.
-func (self *harnessWritten) noteChangeWithLock(change harnessChange) {
+func (self *harnessWritten) noteChangeWithLock(change harnessWrittenChange) {
 	self.changeCount += 1
 	if !self.isPrompt[change] {
 		if self.isPrompt == nil {
-			self.isPrompt = map[harnessChange]bool{}
+			self.isPrompt = map[harnessWrittenChange]bool{}
 		}
 		self.isPrompt[change] = true
 		self.prompt = append(self.prompt, change)
@@ -72,7 +72,7 @@ func (self *harnessWritten) noteChangeWithLock(change harnessChange) {
 		return
 	}
 	if self.isChanged == nil {
-		self.isChanged = map[harnessChange]bool{}
+		self.isChanged = map[harnessWrittenChange]bool{}
 	}
 	self.isChanged[change] = true
 	self.changed = append(self.changed, change)
@@ -87,7 +87,7 @@ func (self *harnessWritten) wroteHeld(name string) {
 		self.changeCount += 1
 		return
 	}
-	self.noteChangeWithLock(harnessChange{held: held})
+	self.noteChangeWithLock(harnessWrittenChange{held: held})
 }
 
 // How many changes the session's calls made so far, and whether that is all of them.
@@ -109,7 +109,7 @@ func (self *harnessWritten) tellAgain() {
 // turn's own result names. A name that isn't plain is counted.
 func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, more int, reopened bool) {
 	written := &self.written
-	changed, reopened := func() ([]harnessChange, bool) {
+	changed, reopened := func() ([]harnessWrittenChange, bool) {
 		written.stateLock.Lock()
 		defer written.stateLock.Unlock()
 		if len(written.changed) < 2 || len(written.changed) <= written.toldCount {
@@ -130,7 +130,7 @@ func (self *harnessAgent) changedSoFar(ctx context.Context) (names []string, mor
 }
 
 // The files of changed as tools and people name them, "" for one that has no name now.
-func (self *harnessAgent) changeNames(ctx context.Context, changed []harnessChange) []string {
+func (self *harnessAgent) changeNames(ctx context.Context, changed []harnessWrittenChange) []string {
 	var places *EvsPlaces
 	if network := self.harness.network; network != nil {
 		places = harnessPlacesOf(ctx, network, self.harness.clock.Now())
@@ -169,7 +169,7 @@ func (self *HarnessCall) wrotePlace(place EvsPlace, byteCount int64, removed boo
 	written := &self.agent.written
 	written.stateLock.Lock()
 	defer written.stateLock.Unlock()
-	written.noteChangeWithLock(harnessChange{place: place})
+	written.noteChangeWithLock(harnessWrittenChange{place: place})
 	if removed {
 		delete(written.places, place)
 		return
