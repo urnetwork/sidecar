@@ -296,8 +296,39 @@ func (self *searchCursorTable) finish(session Id, token string) {
 	}
 }
 
-// What session's hit id names, while a live cursor of the session holds it; ErrSearchHitUnknown otherwise.
+// What session's hit id names, as the newest search whose live cursor holds it judged it; ErrSearchHitUnknown for an id no
+// live cursor of the session holds.
 func (self *searchCursorTable) openHit(session Id, hitId string) (*SearchHitRef, error) {
+	self.sweep()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	cursor := self.newestHolderWithLock(session, hitId)
+	if cursor == nil {
+		return nil, ErrSearchHitUnknown
+	}
+	opened := *cursor.hits[hitId]
+	return &opened, nil
+}
+
+// The live cursor of session's newest search that holds hitId, nil for none. A hit id names a document's version and no
+// judgement of it, so two searches of a session can keep one id differently: the row of a file in an index names no
+// writer, and its hit is a member's, where this device's own scan of the file names one.
+func (self *searchCursorTable) newestHolderWithLock(session Id, hitId string) *searchCursor {
+	var newest *searchCursor
+	for _, cursor := range self.cursors {
+		if cursor.session != session || cursor.hits[hitId] == nil || cursor.stream.scopeEnded() {
+			continue
+		}
+		if newest == nil || newest.openedAt.Before(cursor.openedAt) {
+			newest = cursor
+		}
+	}
+	return newest
+}
+
+// Whether a live cursor of session keeps hitId exactly as ref. A proof asks this for what its own search kept, and never
+// what the id opens: another search of the session can have judged the document otherwise (newestHolderWithLock).
+func (self *searchCursorTable) keepsHit(session Id, hitId string, ref SearchHitRef) bool {
 	self.sweep()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -305,12 +336,11 @@ func (self *searchCursorTable) openHit(session Id, hitId string) (*SearchHitRef,
 		if cursor.session != session || cursor.stream.scopeEnded() {
 			continue
 		}
-		if ref, ok := cursor.hits[hitId]; ok {
-			opened := *ref
-			return &opened, nil
+		if held := cursor.hits[hitId]; held != nil && *held == ref {
+			return true
 		}
 	}
-	return nil, ErrSearchHitUnknown
+	return false
 }
 
 // Ends every cursor idle past Search.CursorTimeout or ended by its scope.
