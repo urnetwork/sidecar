@@ -1070,13 +1070,16 @@ func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
 		ask   func(ctx context.Context, repo *EvsRepo) error
 		filed []bridge.SignedType
 		route string
+		// evs is asked before the statement and once more after it
+		asksFirst bool
 	}{
 		{name: "a delete", ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
 		{name: "a delete again", row: deleted, ask: remove(false), route: "DELETE " + path},
 		{name: "a delete after a restore", row: restored, ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
 		{name: "a shred of a deleted repo", row: deleted, ask: remove(true), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path + "?now=1"},
 		{name: "a shred again", row: shred, ask: remove(true), route: "DELETE " + path + "?now=1"},
-		{name: "a restore", row: deleted, ask: restore, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}, route: "POST " + path + "/restore"},
+		{name: "a restore", row: deleted, ask: restore, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}, route: "POST " + path + "/restore",
+			asksFirst: true},
 		{name: "a restore again", row: restored, ask: restore, route: "POST " + path + "/restore"},
 	} {
 		routes := []string{}
@@ -1089,7 +1092,11 @@ func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
 		if err := one.ask(t.Context(), test.client.Repo(evsTestId("repo"))); err != nil {
 			t.Errorf("%s: %v", one.name, err)
 		}
-		if !slices.Equal(test.poster.filed, one.filed) || !slices.Equal(routes, []string{one.route}) {
+		wantRoutes := []string{one.route}
+		if one.asksFirst {
+			wantRoutes = append(wantRoutes, one.route)
+		}
+		if !slices.Equal(test.poster.filed, one.filed) || !slices.Equal(routes, wantRoutes) {
 			t.Errorf("%s: filed %v, sent %v", one.name, test.poster.filed, routes)
 		}
 	}

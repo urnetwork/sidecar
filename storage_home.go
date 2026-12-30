@@ -210,6 +210,8 @@ type StorageHomeLook struct {
 	Estimate time.Duration
 	// The devices that can take it: this one alone from our servers.
 	Places []*StorageHomePlace
+	// What was deleted and can be restored until the storage moves (storageRestorableRepos).
+	DeletedRepoIds []Id
 	// Another admin has to sign too.
 	NeedsSecond   bool
 	NeedByteCount int64

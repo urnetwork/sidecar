@@ -50,6 +50,24 @@ func StorageMovingRepos(repos []*SidecarMigrationRepo) []*SidecarMigrationRepo {
 	return slices.DeleteFunc(slices.Clone(repos), func(repo *SidecarMigrationRepo) bool { return repo.Stays != nil })
 }
 
+// The repos that were deleted and that the log still lets a person restore. A move leaves them where they are and brings
+// nothing of them to where the storage goes, so they can't be restored once it is there: said before the yes.
+func storageRestorableRepos(state *ConfigState, now time.Time) ([]Id, error) {
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	settings, repoIds := DefaultAclAccessLogSettings(), []Id{}
+	for _, repoId := range acl.RepoIds() {
+		repo := acl.Repo(repoId)
+		if deletion := repo.GetDeletion(); storageSecondDeleted(repo) && !deletion.GetNow() &&
+			settings.RepoRestoreWithinWindow(deletion.GetDeletedTimeMs(), now.UnixMilli()) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	return repoIds, nil
+}
+
 // When our servers delete what a move from source leaves there, since the plan that kept it has ended; nil where no day is
 // set, and for a store of a device's.
 func (self *Sidecar) StorageStaysDeleteTime(source StorageStoreRef) *time.Time {

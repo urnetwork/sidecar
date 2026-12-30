@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -191,6 +192,25 @@ func (self *storageMigrationRun) homeForget(repoId Id) error {
 	return mirror.Store().Forget()
 }
 
+// Drops what was fetched of each repo that isn't among repos any more, since it was deleted meanwhile: restored, it is
+// fetched anew.
+func (self *storageMigrationRun) homeLeaves(repos []*SidecarMigrationRepo) error {
+	home := self.home()
+	if home == nil {
+		return nil
+	}
+	for _, held := range self.migration.Repos {
+		if storageWholeLists(repos, held.RepoId) {
+			continue
+		}
+		if err := self.homeForget(held.RepoId); err != nil {
+			return err
+		}
+		home.Repos = slices.DeleteFunc(home.Repos, func(row *SidecarMigrationHomeRepo) bool { return row.RepoId == held.RepoId })
+	}
+	return nil
+}
+
 // Lets the repos open here and go at the source, once each of the move is proven. True says that the steps go on.
 func (self *storageMigrationRun) homeClears(ctx context.Context) (bool, error) {
 	home := self.home()
@@ -243,8 +263,9 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 		home.Stage, home.Committed = StorageHomeStageFetch, false
 		self.State, self.Error = SidecarMigrationFailed, err.Error()
 		return true, errors.Join(err, save())
-	case errors.Is(err, errStorageWholeReposChanged) && !self.LogHandedOver:
-		// so does it here: the next run lists the repos again, and fetches those that are new
+	case (errors.Is(err, errStorageWholeReposChanged) || !home.part() && storageRepoDeleted(err)) && !self.LogHandedOver:
+		// so does it here: the next run lists the repos again, without one that was deleted while it was counted or fetched,
+		// and fetches those that are new
 		home.Stage, home.Committed = StorageHomeStageFetch, false
 		return true, errors.Join(errStorageHomeAgain, err, save())
 	case errors.Is(err, errStorageMigrateRetryPending), errors.Is(err, errStorageMigrateSourcePending),
@@ -252,6 +273,11 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 		return true, errors.Join(errStorageHomeAgain, err, save())
 	}
 	return false, nil
+}
+
+// Whether a store answered that the repo was deleted there.
+func storageRepoDeleted(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
 
 // A move whose stores didn't open, as homeEnded. False for a move of another kind.

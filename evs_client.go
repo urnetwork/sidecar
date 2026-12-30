@@ -52,6 +52,8 @@ var (
 	// The core's statement poster is not wired (CORE-M2-02), so no access-log statement can be filed and nothing
 	// that needs one is sent.
 	ErrEvsNoStatementPoster = errors.New("evs: no statement poster")
+	// A deletion that can't be taken back, since the storage has moved on without the repo. Nothing was filed.
+	ErrEvsRestoreMoved = errors.New("evs: the storage in use has nothing of this repo, so it can't be restored: what is deleted stays behind when the storage moves")
 	// The client has no verified config state to judge statements at, so nothing reads as verified.
 	ErrEvsNoConfig = errors.New("evs: no verified config state")
 	// A repo this sidecar, which is no member device, created waits keying for a member device to form its group and
