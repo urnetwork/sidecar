@@ -547,8 +547,9 @@ rows:
       - {name: FuzzPdf, package: filedoc}
 
   - id: tun-helper
-    spec: "DESIGN.md §17.11.1 (owner decision 1700): FuzzRead, the reader of what ur asks of ur tun's root helper: total on any bytes, refusing without a panic, and what passes its check inside each bound (INTEGRATION.md TUN-1)"
+    spec: "DESIGN.md §17.11.1 (owner decision 1700): FuzzRead, the reader of what ur asks of ur tun's root helper: total on any bytes, refusing without a panic, and what passes its check inside each bound; FuzzReadFrame, the packets beside it on Windows (INTEGRATION.md TUN-1, TUN-13)"
     owner: BRIDGE-M6-06
     milestone: M6
     targets:
       - {name: FuzzRead, package: tunhelper}
+      - {name: FuzzReadFrame, package: tunhelper}

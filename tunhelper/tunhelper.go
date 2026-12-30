@@ -5,6 +5,8 @@
 //	set    Set -> Done, as often as the tunnel changes: each Set is all that is wanted, never a change to the last
 //	end    closing the connection, which takes off all that was set
 //
+// On Windows the tunnel's packets go over the same connection, both ways (packets.go).
+//
 // A message is its length, 4 bytes, big-endian, and a JSON object. Anything else ends the connection: a longer message,
 // a field this file does not have, or a value that Check refuses. No message names an interface, a gateway, an account,
 // a path or a command, and none holds free text.
@@ -247,6 +249,11 @@ func Read(reader io.Reader, message any) error {
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return errors.New("a message cut short")
 	}
+	return Decode(body, message)
+}
+
+// Reads a message's bytes, all of them.
+func Decode(body []byte, message any) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(message); err != nil {
