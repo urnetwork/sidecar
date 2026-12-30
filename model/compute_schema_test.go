@@ -19,7 +19,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	"id": {
 		"network_id", "lot_id", "charge_id", "subject_ref", "sidecar_id", "store_sidecar_id", "agent_id", "member_id", "enclave_id",
 		"op_key", "payer_member_id", "request_id", "approval_id", "effect_key", "subject_id", "code_id",
-		"redemption_id", "user_id", "reserve_id",
+		"redemption_id", "user_id", "reserve_id", "chargeback_review_staff_id",
 	},
 	// nano-USD
 	"amount": {
@@ -42,7 +42,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"update_time", "create_time", "expire_time", "reversed_time", "start_time", "end_time", "settle_time",
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
 		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time", "period_start", "period_end",
-		"storage_warned_time",
+		"storage_warned_time", "chargeback_time", "chargeback_review_time",
 		"storage_deleted_time",
 		"credit_expire_time",
 		"anchor",
@@ -60,7 +60,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	// of the model it served, a review's ticket
 	"reference": {
 		"market_ref", "catalog_id", "provider_ref", "stripe_customer_id", "stripe_payment_method_id",
-		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "stripe_sub", "setup_id", "item_id", "reference", "invoice_id", "customer_id",
+		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "chargeback_review_ref", "stripe_sub", "setup_id", "item_id", "reference", "invoice_id", "customer_id",
 		"declared_id",
 	},
 	// keyed hashes (§9.11)

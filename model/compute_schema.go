@@ -133,6 +133,10 @@ func ComputeLedgerMigrations() []*operator.Migration {
 					reversed_time timestamptz,
 					lapsed_nano_usd bigint,
 					refunded_nano_usd bigint,
+					chargeback_time timestamptz,
+					chargeback_review_time timestamptz,
+					chargeback_review_staff_id uuid,
+					chargeback_review_ref text,
 					PRIMARY KEY (lot_id),
 					UNIQUE (market, market_ref)
 				)

@@ -19,7 +19,8 @@
 //	                   removed, while what it paid for stays charged and is owed, so settled falls by the lot's whole
 //	                   paid amount and may go negative; what other unreversed lots have left pays what it can of that
 //	                   at once, as booking would have drawn them. A chargeback also suspends the network's compute and
-//	                   lapses its promotional lots at once (§9.11).
+//	                   lapses its promotional lots at once (§9.11); so does one that comes after a refund.
+//	ComputeChargebackReview  ends that suspension once a person of the staff has looked, with who and why on the lots.
 //
 // A promotion pays no overrun: it pays no search (§9.11), and a reversed purchase's debt is not free credit's to settle,
 // so a promotion's credit leaves the overrun where it stands, and what of the promotion is left lapses with it.
@@ -411,7 +412,7 @@ type ComputeReverseAnswer struct {
 
 // Reverses request's lot (see the file header): a store's refund or a chargeback. A lot already reversed is answered as
 // it stands; no lot for the reference answers a nil Lot, reversing nothing. A promotion is no market's money and is
-// never reversed: it lapses.
+// never reversed: it lapses. A chargeback after a refund of the same payment takes nothing more, and suspends.
 func ComputeReverseLot(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeReverseRequest) (*ComputeReverseAnswer, error) {
 	if !request.Market.Valid() || request.Market == model.ComputeMarketPromotion || request.MarketRef == "" {
 		return nil, fmt.Errorf("%w: a reversal names a market's money and its reference", ErrComputeLedgerArgs)
@@ -448,6 +449,7 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 	}
 	answer := &ComputeReverseAnswer{}
 	stateBefore := model.ComputeAccountState(0)
+	changed := false
 	err := func() error {
 		// the network first, unlocked, so the fence is taken before any row lock, as a booking takes them
 		found, err := model.ComputeLotByMarketRefInTx(env, ctx, tx, request.Market, request.MarketRef, false)
@@ -462,7 +464,9 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 			return err
 		}
 		answer.Lot = lot
-		if lot.ReversedTime != nil {
+		// a chargeback after a refund of the same payment takes nothing more, and still suspends
+		refunded := lot.ReversedTime != nil
+		if refunded && (!request.Chargeback || lot.ChargebackTime != nil) {
 			return nil
 		}
 		before, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, lot.NetworkId, now)
@@ -479,7 +483,10 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 			owed -= *lot.RefundedNanoUsd
 		}
 		owed = max(owed, 0)
-		reversed, err := model.ComputeLotReverseInTx(env, ctx, tx, lot.LotId, now)
+		if refunded {
+			owed = 0
+		}
+		reversed, err := model.ComputeLotReverseInTx(env, ctx, tx, lot.LotId, request.Chargeback, now)
 		if err != nil {
 			return err
 		}
@@ -527,16 +534,17 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 			return err
 		}
 		*answer = ComputeReverseAnswer{
-			Lot: reversed, Reversed: true, RemovedNanoUsd: removed, OwedNanoUsd: owed, OverrunDrawnNanoUsd: drawn,
+			Lot: reversed, Reversed: !refunded, RemovedNanoUsd: removed, OwedNanoUsd: owed, OverrunDrawnNanoUsd: drawn,
 			LapsedNanoUsd: lapsed, Account: account,
 		}
+		changed = true
 		return nil
 	}()
 	if err != nil {
 		return nil, nil, err
 	}
 	finish := func() {
-		if !answer.Reversed {
+		if !changed {
 			return
 		}
 		answer.Projected = computeProjectionRefresh(env, ctx, settings, answer.Lot.NetworkId, now, true)
@@ -546,8 +554,8 @@ func ComputeReverseLotInTx(env operator.Env, ctx context.Context, tx operator.Db
 	return answer, finish, nil
 }
 
-// Whether a chargeback suspended networkId's compute (§9.11): what the promotion route refuses by, and what §9.9's
-// states (BAL-M12-12) keep suspended whatever the balance says, until a person's review.
+// Whether a chargeback suspends networkId's compute (§9.11): what the promotion route refuses by, and what §9.9's
+// states (BAL-M12-12) keep suspended whatever the balance says, until a person's review (ComputeChargebackReview).
 func ComputeChargebackSuspended(env operator.Env, ctx context.Context, networkId operator.Id) (bool, error) {
 	db, err := env.Db()
 	if err != nil {
@@ -560,4 +568,54 @@ func ComputeChargebackSuspended(env operator.Env, ctx context.Context, networkId
 		return err
 	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
 	return suspended, err
+}
+
+// A person of the staff looked at what suspended a network's compute (§9.11).
+type ComputeChargebackReviewRequest struct {
+	NetworkId operator.Id
+	// The staff member's opaque reviewer id (abuse-staff.yml), which the lots keep.
+	StaffId operator.Id
+	// The review's reference, an operator's ticket or case, which the lots keep as the reason.
+	Reference string
+}
+
+// What a review came to.
+type ComputeChargebackReviewAnswer struct {
+	// The chargebacks whose suspension it ended, 0 for a retry or where none stood.
+	ReviewedCount int64
+	// The network's state after it (§9.9): suspended still while its balance says so.
+	State model.ComputeAccountState
+}
+
+// Ends the suspension that chargebacks left on request's network, on the record: what it buys from now on can be used, as
+// its balance allows. The reversed lots stay reversed, what they had paid for stays owed, and an operator's hold (§17.2)
+// stands. A retry changes nothing and reviews the state again.
+func ComputeChargebackReview(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeChargebackReviewRequest) (*ComputeChargebackReviewAnswer, error) {
+	clock, err := env.Clock()
+	if err != nil {
+		return nil, err
+	}
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	answer := &ComputeChargebackReviewAnswer{}
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		if err := model.ComputeFenceInTx(env, ctx, tx, request.NetworkId); err != nil {
+			return err
+		}
+		var err error
+		answer.ReviewedCount, err = model.ComputeChargebackReviewInTx(env, ctx, tx, request.NetworkId, request.StaffId, request.Reference, clock.Now())
+		return err
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, err
+	}
+	// a review that fails here is made good by a retry, or by compute_suspend's next run
+	change, err := ComputeSuspendEvaluate(env, ctx, settings, request.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	answer.State = change.To
+	return answer, nil
 }
