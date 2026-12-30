@@ -44,12 +44,7 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 		access.Switch = func(ctx context.Context) error { return sidecar.followPushedStore(ctx, destination) }
 	}
 	if storageRefHosted(source) {
-		access.Switch = func(ctx context.Context) error {
-			if err := sidecar.switchWholeStore(ctx, destination); err != nil {
-				return err
-			}
-			return sidecar.endHostedDesignationsLeft(ctx)
-		}
+		access.Leaves = sidecar.endHostedDesignationsLeft
 	}
 	if !sourceNeeded {
 		access.SourceOver = sidecar.wholeStoreSwitched(destination)

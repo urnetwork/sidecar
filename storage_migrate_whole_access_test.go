@@ -166,17 +166,38 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 	}
 }
 
-// A storage that comes home from our servers while a later device still waits to bring its own there takes that device's name
-// off the log at its switch, once: the storage may go to another device of the network then, and that device may be removed.
-// One that had given its store over keeps its name, for what it brought is told by it.
+// A storage that comes home from our servers while the log names devices whose storage was on its way there takes those names
+// off the log at its end, once: the storage may go to another device of the network then, and each of them may be removed. The
+// first of them only cleans up by then. It keeps its name where our servers never held one of the network's folders, which may
+// be on that device alone, and so does one that had given its store over, for what it brought is told by it.
 func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
-	for _, gives := range []bool{false, true} {
+	for _, c := range []struct {
+		name string
+		// The device named first: its store went to our servers whole, or it gave its own over.
+		first bool
+		gives bool
+		// A folder of the log that our servers never held.
+		unplaced bool
+		// How many designations end, and whether the first device's stands.
+		ends   int
+		stands bool
+	}{
+		{name: "two devices wait", ends: 2},
+		{name: "a device gave its store over", gives: true, ends: 2, stands: true},
+		{name: "the first device only cleans up", first: true, ends: 3},
+		{name: "a folder is on the first device alone", first: true, unplaced: true, ends: 2, stands: true},
+	} {
 		log := newStoreDesignationLogTest(t)
 		log.bringsFiles(t)
-		net, given := log.net, testConfigDevice{}
-		if gives {
-			given = net.designated("the desktop that gave its store over")
-			net.mustPost(given, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(given, "the desktop's store"))
+		net, first, unplaced := log.net, testConfigDevice{}, []Id{}
+		if c.first || c.gives {
+			first = net.designated("the desktop that had the storage")
+		}
+		if c.gives {
+			net.mustPost(first, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(first, "the desktop's store"))
+		}
+		if c.unplaced {
+			unplaced = append(unplaced, net.createGeneralRepo("the photos"))
 		}
 		laptop, tablet := net.designated("the laptop that waits"), net.designated("the tablet that waits")
 		log.follow()
@@ -191,21 +212,28 @@ func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
 		goesUp := func() bool {
 			return (&storageHomeStanding{state: net.log.State(), inUse: home}).goesUp()
 		}
-		if !goesUp() || !gives && checkDeviceRevokeMoving(net.log.State(), laptop.sidecarId, DeviceRevokeLost) == nil {
-			t.Fatal("CONTROL FAILED: the devices that wait hold nothing back")
+		held := laptop
+		if c.first || c.gives {
+			held = first
+		}
+		if !goesUp() || checkDeviceRevokeMoving(net.log.State(), held.sidecarId, DeviceRevokeLost) == nil {
+			t.Fatalf("CONTROL FAILED: %s: the devices that the log names hold nothing back", c.name)
 		}
 
 		access, err := openStorageWholeAccess(t.Context(), log.sidecar, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis}, home, false)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if access.Leaves == nil {
+			t.Fatal("the move home ends nothing that the log says of other devices")
+		}
 		for again := range 2 {
-			if err := access.Switch(t.Context()); err != nil {
-				t.Fatalf("a device gave its store over %t: the switch: %v", gives, err)
+			if err := errors.Join(access.Switch(t.Context()), access.Leaves(t.Context(), unplaced)); err != nil {
+				t.Fatalf("%s: the end of the move: %v", c.name, err)
 			}
 			posts := len(log.deltaApi.postsSoFar())
-			if posts != 2 {
-				t.Fatalf("a device gave its store over %t: %d statements after switch %d, not the ends of two designations", gives, posts, again+1)
+			if posts != c.ends {
+				t.Fatalf("%s: %d statements after end %d, not the ends of %d designations", c.name, posts, again+1, c.ends)
 			}
 			if again == 0 {
 				for index := range posts {
@@ -215,13 +243,16 @@ func TestAStorageBroughtHomeNamesNobodyOnTheWayToOurServers(t *testing.T) {
 			}
 		}
 		state := net.log.State()
-		if _, stands := state.HostedStoreMerge(given.sidecarId); stands != gives || goesUp() != gives {
-			t.Errorf("a device gave its store over %t: its entry stands %t, and the storage is on its way to our servers %t", gives, stands, goesUp())
+		if stands := hostedStorageComesFrom(state, first.sidecarId); stands != c.stands || goesUp() != c.stands {
+			t.Errorf("%s: the first device's name stands %t, and the storage is on its way to our servers %t", c.name, stands, goesUp())
 		}
 		for _, device := range []testConfigDevice{laptop, tablet} {
 			if err := checkDeviceRevokeMoving(state, device.sidecarId, DeviceRevokeLost); err != nil {
-				t.Errorf("a device gave its store over %t: one that brought nothing can't be removed: %v", gives, err)
+				t.Errorf("%s: one that brought nothing can't be removed: %v", c.name, err)
 			}
+		}
+		if err := checkDeviceRevokeMoving(state, first.sidecarId, DeviceRevokeLost); c.unplaced && err == nil {
+			t.Errorf("%s: that device may be removed with the folder", c.name)
 		}
 	}
 }
