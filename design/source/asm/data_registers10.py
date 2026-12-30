@@ -818,5 +818,5 @@ Q['Q-BRIDGE-13'] = ("How does a repaired helper get in where ur's own update has
                     "(a), owner decision 1703: the password once more, only when the helper itself must change.")
 Q['Q-BRIDGE-14'] = ("Does the Windows helper bring `wintun.dll`?",
                     "(a), owner decision 1704: yes, the pinned one, once counsel has read its license.")
-Q['Q-BRIDGE-15'] = ("Does a release wait for the helper's outside review?",
-                    "(b), owner decision 1702: the first release waits, on all three systems.")
+Q['Q-BRIDGE-15'] = ("Does a release wait for the helper's review?",
+                    "(b), owner decision 1702: the first release waits, on all three systems, and we review in house.")

@@ -17275,8 +17275,8 @@ approval  one question on /dev/tty: "Write these changes to 3 harnesses' files a
           changes to 3 harnesses' files and import 2 featured skills? [y/N]", and y files one kind 19 for each
           import, which that answer approves on an approval-capable device, each elsewhere waiting there
           (K-54), the harnesses' files written at once (§43.17)
-helper    with ur tun's helper picked, the preview names its program, its unit, that sudo asks for a password, or
-          Windows for permission, and that the one yes covers all the helper can do: "Where your network or you
+helper    with ur tun's helper picked, the preview shows each command that sudo will run, says that it asks for a
+          password, or Windows for permission, and that the one yes covers all the helper can do: "Where your network or you
           turn that on, the tunnel carries all internet traffic of this computer, other accounts' too" ([owner
           decision 1701](DESIGN.md#od-1701)). The question names it, "Write these changes to 3 harnesses' files, seal
           them and install ur tun's helper? [y/N]". It comes last, after every harness is written. A password
@@ -17406,8 +17406,8 @@ projects  with `--project`, the current project's installs are the rows; install
           under the checklist and never touched, each with its folder and
           `cd <folder> && ur uninstall --project`, since their files are committed and teammates share them; a
           project whose folder is gone is a row of its own, whose removal drops only ur's seal
-helper    ur tun's helper, where this account has it, is the last row, unchecked: it isn't a harness's, and
-          `ur tun helper remove` takes it away alone (DESIGN §17.11.1)
+helper    ur tun's helper isn't a harness's, so it has no row. Where this account has it, a line under the list
+          says "ur tun's helper stays: ur tun helper remove takes it away" (DESIGN §17.11.1)
 preview   one preview of every removal for every harness picked, then one approval, as 38.8; the same `--all`,
           `--yes` and `--dry-run`, and the same refusal of an agent's `--yes` (38.9)
 removes   exactly what `ur install` wrote, found by the seal's own inputs, ur's path among them, so entries

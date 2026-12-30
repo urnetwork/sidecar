@@ -9415,9 +9415,9 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: “No, one yes covers all”. The one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts' too.
     - Statement: the owner's own answer, 2026-12-29.
 
-1702. **Does the whole first release of `ur` wait for the outside review of `ur tun`'s root helper?**
-    - Question: the helper runs as root, so somebody outside should review it before it ships. Recommended was that each system's helper comes after its own review and no release waits.
-    - Answer: “Yes, wait for the review”.
+1702. **Does the whole first release of `ur` wait for the review of `ur tun`'s root helper, and who reviews it?**
+    - Question: the helper runs as root, so it should be reviewed before it ships. Recommended was that each system's helper comes after its own review and no release waits. Asked next was who should review it, about 1,100 lines for the Mac now, then roughly 700 for Linux and 1,300 for Windows.
+    - Answer: “Yes, wait for the review”, and then “we will review in house”.
     - Statement: the owner's own answer, 2026-12-29.
 
 1703. **Is `ur tun`'s root helper ever replaced without a password?**

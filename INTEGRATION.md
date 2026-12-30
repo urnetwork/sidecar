@@ -209,7 +209,7 @@ This document refers to it rather than repeating it.
   JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   SKL-1 to SKL-20 and SHL-1 to SHL-17 gate the library of skills and `ur bash`, which are in this release (CO-220, CO-228).
-  TUN-1 to TUN-13 gate this release, with the outside review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)).
+  TUN-1 to TUN-13 gate this release, with our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
   SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
@@ -2225,7 +2225,7 @@ parentheses.
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
 | [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
 | [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
-| [TUN-3](#tun-3) | One account | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-3](#tun-3) | One account, and our `ur` | P0 | this release, on M6 | package tests, Linux containers |
 | [TUN-4](#tun-4) | Default traffic, all or nothing | P0 | this release, on M6 | package tests |
 | [TUN-5](#tun-5) | Either end dies | P0 | this release, on M6 | package tests, Linux containers |
 | [TUN-6](#tun-6) | Older and newer | P1 | this release, on M6 | package tests |
@@ -3649,7 +3649,7 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
-- TUN-1 to TUN-13 gate this release, and with them the outside review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-8 and TUN-10 are written and pass (2026-12-29), TUN-11 has its script, and TUN-9 waits for the row in `ur setup`. Linux and Windows aren't built.
+- TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1702](DESIGN.md#od-1702)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
@@ -23969,13 +23969,13 @@ model that caches by itself.
 
 <a id="tun-3"></a>
 
-##### TUN-3. One account
+##### TUN-3. One account, and our `ur`
 
 *P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
 
-**It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+**It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. On macOS a program that URnetwork didn't sign as `ur` is told so at its first message and gets nothing, whichever part of the signature is missing, and one whose message came from another program is judged by that one. One's own build is heard only where root's plist says so, which its own `ur tun helper install` writes after saying what that means, and a release's takes out again. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperIsNoAgentsToInstall`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`, `TestOnlyOurUrIsHeard`, `TestOurSignatureIsAllOfIt`, `TestKernelNamesTheOneWhoWroteLast`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperTakesNoUrThatIsNotOurs`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperForOnesOwnBuild`, `TestTunHelperIsNoAgentsToInstall`.
 
 <a id="tun-4"></a>
 
@@ -23983,9 +23983,9 @@ model that caches by itself.
 
 *P0 · this release, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
 
-**It holds when** — With default traffic on, the ways round go on before the halves and come off after them, and follow the computer to another network. With no default route, another VPN's half or a refused half, none of it is on, the network's own addresses work and `ur tun` says why. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
+**It holds when** — With default traffic on, the ways round go on before the halves and come off after them, and follow the computer to another network, or back to the same one. With no default route, another VPN's half or a refused half, none of it is on, the network's own addresses work and `ur tun` says why. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
 
-*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`.
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`.
 
 <a id="tun-5"></a>
 
@@ -24033,7 +24033,9 @@ model that caches by itself.
 
 *P1 · this release, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
 
-**It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. uninstall.sh removes it for every account, also with a broken `ur`
+**It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. `ur uninstall` says that it stays, and how to remove it. uninstall.sh removes it for every account, also with a broken `ur` or none. A release's `ur.app` has it beside `ur`, signed under its own name
+
+*In* cli/cmd_tun_helper_setup_darwin_test.go: `TestInstallOffersTheTunHelperAndPutsItLast`, `TestInstallWithoutThePasswordKeepsTheRest`, `TestInstallOffersTheTunHelperOnlyToAPerson`, `TestInstallLeavesTheTunHelperUncheckedWhereItIsLittleUse`, `TestInstallWithNoHarnessStillOffersTheTunHelper`, `TestInstallQuestionNamesTheTunHelper`, `TestUninstallAndDoctorSeeTheTunHelper`. In mmm, `mmm/uninstall_sh_test.go`: TestUninstallTakesTheTunHelperOfEveryAccount. In build, `all/ur_macos_release_test.go`: TestUrMacosShipsTheTunHelperOnBothArchitectures.
 
 <a id="tun-10"></a>
 
@@ -24051,7 +24053,9 @@ model that caches by itself.
 
 *P0 · this release, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
 
-**It holds when** — `cli/ur-tun-helper/try-on-a-mac.sh` passes: a tunnel opened as root reads and writes in the person's own process, and nothing of it is left. Then, from a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit, with no second question. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+**It holds when** — `cli/ur-tun-helper/try-on-a-mac.sh` passes: a tunnel opened as root reads and writes in the person's own process; a program we didn't sign isn't heard; the computer's internet traffic goes into the tunnel, with the ways round it, and comes back; another account gets nothing; `kill -9` of either end leaves nothing; `ur tun helper install` and `remove` work; and, where the person says yes, a network that goes and comes back, and sleep. Then, with an `ur` that we signed, which no Mac of ours has had yet: it is heard, and a program with another company's Developer ID isn't. Then, from a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit, with no second question. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+
+**Done so far** — 2026-12-29, arm64, Darwin 27.2: the script's first form passed at its first run. The helper opened utun8 as root and handed it to a program of user 501, which read a packet from it and wrote one into it; `ping` was answered through it; no name, address, route, interface or file was left. The rest of the script is newer than that run
 
 <a id="tun-12"></a>
 

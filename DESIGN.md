@@ -1550,7 +1550,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1660"></a>1660 | 2026-12-28 | May ur.io take a role from somebody who left the group it follows, without the passkey? | “Yes, remove it by itself (Recommended)”: while an Owner or Admin has ur.io open, it takes the role as the apps and `ur` do. It only takes, never gives. Every other change of a Team there still asks for the passkey ([owner decision 1316](#od-1316)). | §7, §8, §23 |
 | <a id="od-1700"></a>1700 | 2026-12-29 | Does `ur tun` get a helper, so that `ur` needs no special rights? | “ok let’s go the helper direction. `ur setup` can just preinstall the helper also”: a small root program, installed once with the person’s password, opens the tunnel, and `ur` goes on as the person (§17.11.1). | §4, §17 |
 | <a id="od-1701"></a>1701 | 2026-12-29 | Does all internet traffic through `ur tun`’s root helper need a yes of its own? | “No, one yes covers all”: the one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts’ too (§17.11.1). | §17 |
-| <a id="od-1702"></a>1702 | 2026-12-29 | Does the whole first release of `ur` wait for the outside review of `ur tun`’s root helper? | “Yes, wait for the review”, on macOS, Linux and Windows (§17.11.1). | §17 |
+| <a id="od-1702"></a>1702 | 2026-12-29 | Does the whole first release of `ur` wait for the review of `ur tun`’s root helper, and who reviews it? | “Yes, wait for the review”, on macOS, Linux and Windows, and “we will review in house” (§17.11.1). | §17 |
 | <a id="od-1703"></a>1703 | 2026-12-29 | Is `ur tun`’s root helper ever replaced without a password? | No: it comes along where ur’s own update runs as root anyway, and elsewhere the person is asked once more, only when the helper itself must change. Taken by the lead. | §17 |
 | <a id="od-1704"></a>1704 | 2026-12-29 | Does the Windows helper of `ur tun` bring `wintun.dll`? | Yes, the pinned one, once counsel has read its license; until then a person fetches it ([owner decision 222](#od-222)). Taken by the lead. | §17 |
 
@@ -26830,7 +26830,7 @@ ipv6     ::/0 goes through the tun too, with IPv6 copies of the two rules on Lin
 
 #### 17.11.1 The tunnel helper
 
-**What it is ([owner decision 1700](#od-1700)).** Only root may open a tunnel on macOS, only CAP_NET_ADMIN on Linux and only an administrator on Windows, and `ur` runs as the person (§5.8). The helper, `ur-tun-helper`, is a small program of its own beside `ur` in every release (§4.10). It is installed once, with the person's password, and from then on opens the tunnel for that person's daemon. `ur` itself never runs as root. macOS is built and no release has it (2026-12-29); Linux and Windows are designed here.
+**What it is ([owner decision 1700](#od-1700)).** Only root may open a tunnel on macOS, only CAP_NET_ADMIN on Linux and only an administrator on Windows, and `ur` runs as the person (§5.8). The helper, `ur-tun-helper`, is a small program of its own beside `ur` in every release (§4.10). It is installed once, with the person's password, and from then on opens the tunnel for that person's daemon. `ur` itself never runs as root. macOS is built and no release has it (2026-12-29); Linux and Windows are designed here. On the owner's Mac (Darwin 27.2, 2026-12-29) a tunnel that the helper opened as root was read and written in the person's own process, and nothing of it was left afterwards.
 
 ```text
 ur tun --> ur daemon, as the person                       ur-tun-helper, as root (Windows: LocalSystem)
@@ -26845,7 +26845,7 @@ ur tun --> ur daemon, as the person                       ur-tun-helper, as root
 
 ```text
 hello  {protocol, open}         -> {protocol, build, device}, and on macOS and Linux the device's descriptor
-                                   (SCM_RIGHTS); without open, the answer alone
+                                   (SCM_RIGHTS); without open, the answer alone; refused, for an ur not ours
 set    {addresses, routes, zones, resolver, default_traffic, keep}      all that is wanted, each time
                                 -> {left_count, failed_count, names, default_traffic}
 end    closing the connection; no message for it
@@ -26872,8 +26872,22 @@ The helper compares each `set` with what it has put on and changes the differenc
 
 **Who may ask.**
 - *One account.* Each person has a socket or pipe of their own, which no other account can open: mode 0600, or on Windows a DACL of their SID and SYSTEM, remote clients refused. The helper asks the kernel for the peer's account as well (`LOCAL_PEERCRED`, `SO_PEERCRED`, the pipe client's token) and hears nobody else but root. On Windows `ur` checks that the pipe's server is the service's process before it speaks.
-- *Our `ur`, on macOS: designed, not built.* There the helper can also hold the peer to our signature, `network.ur.cli` of team 6BGU69Q742 (`LOCAL_PEERTOKEN`, then `SecCodeCheckValidity`). It would be a second fence, not the boundary: another program of the person's can start the real `ur`, on a network of its own, and the check has a race, since the kernel names the process that last used the socket. It would withhold the descriptor, so such a program could turn the tunnel on and not read its packets. It costs the helper its first library beyond the system's calls. The outside review says whether it is worth that. Linux and Windows can have none: a program of the same account can put its code into `ur`'s process there.
+- *Our `ur`, on macOS.* After each message, and before it does anything, the helper asks the kernel which program used the other end last (`LOCAL_PEERTOKEN`) and how that one is signed (`csops_audittoken`). It hears only a program with our Developer ID, team 6BGU69Q742, the identifier `network.ur.cli` and the hardened runtime, into which no debugger was let. These are two system calls that macOS has had since 13: no library, no cgo and no program started. The table below says what that holds off.
+- *One's own build* of `ur` has no signature of ours. Its own `ur tun helper install` writes the word `own-build` behind the person's number in root's plist, and the helper then hears any program of that account. Only root writes that file, after the password, and the question says what it means. So no program in the account can switch the check off, and a release's `ur tun helper install` takes the word out again.
 - *Agents.* The helper sees the daemon, whoever typed the command, so it can't tell an agent. The daemon can: `tun.up` and `tun.down` stay the person's ([owner decision 1171](#od-1171)), and installing and removing the helper is refused to a caller with a harness process among its ancestors.
+
+**What the check of our signature holds off,** as the kernel answered on Darwin 27.2, 2026-12-29:
+
+| Who calls | The kernel's word | Heard |
+|---|---|---|
+| a program with another company's Developer ID | that team and name | no |
+| one signed ad hoc, under the name `network.ur.cli` | no team, not a Developer ID | no |
+| one signed ad hoc, with our team written into it | none: macOS kills it at its start | no |
+| one with no signature | none: Apple silicon kills it at its start | no |
+| one that writes, then turns into the real `ur`, or starts it with the connection as its input | `ur`, for that one message. The next that it writes itself is its own again, 400 times of 400 | for that one |
+| one that has a running, real `ur` write every message, by `ur bash` for one | `ur` | yes |
+
+So it holds off every program that calls the helper by itself, and none that is written against `ur`. Such a program can also start the real `ur` on a network of its own, or change `ur`'s files, which are the person's. No check in the helper ends that: what runs as the person may do what the person may. A program signed with a certificate of somebody's own that names our team wasn't tried; the kernel gives the Developer ID's category only to Apple's. Linux and Windows can have no such check, since a program of the same account can put its code into `ur`'s process there.
 
 **Where it is.**
 
@@ -26886,7 +26900,7 @@ The helper compares each `set` with what it has put on and changes the differenc
 | runs as | root | root with CAP_NET_ADMIN alone | LocalSystem, with only the privileges it needs |
 | log | `/var/log/network.ur.tun-helper.<uid>.log`, a few lines a tunnel | the journal | `%ProgramData%\URnetwork\tun-helper.log`, 1 MB |
 
-- The helper keeps no setting. The person's number is the unit's, which root wrote.
+- The helper keeps no setting. The person's number, and `own-build` behind it, are the unit's, which root wrote.
 - Every folder on the way to the program must be root's, writable by nobody else, or it isn't installed. So on macOS it never runs from `/usr/local`, which Homebrew may give to the person.
 - The Linux unit stays root, since systemd-resolved takes a link's names from root without asking anybody. It has `CapabilityBoundingSet=CAP_NET_ADMIN`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `DevicePolicy=closed` with `DeviceAllow=/dev/net/tun rw`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` and `SystemCallFilter=@system-service`, and no `PrivateDevices`, whose `/dev` has no tun.
 - The log has starts, ends and why. It never has an address, a range, a name or an interface (I-13).
@@ -26895,7 +26909,7 @@ The helper compares each `set` with what it has put on and changes the differenc
 - *On demand.* On macOS and Linux one run of the program is one tunnel. With no tunnel up, nothing of it runs.
 - *The connection is the lease.* `ur tun down`, the daemon's end and its crash all close it. The helper then takes off default routes, the ways round them, routes, names and addresses, and ends. It keeps no copy of the descriptor, so the device goes with the daemon. On Linux it deletes a device that is still there, since the holder of a descriptor can make the device outlast it.
 - *Its own crash* ends the connection as well: the daemon closes the device, owes itself the tunnel as after a lost bridge, and opens it again. What outlasts a device is the ways round it, which leave by another interface, and macOS' and Windows' names. Each run lists its ways round in a locked file that only root reads, in `/var/run` or `/run`, which a restart empties, and signs its files of names with that file's own name. The next run, and every daemon's start calls for one, takes off what a file with no lock lists and every name with no file behind it. So nothing waits for a restart or a person, as it does for a daemon run as root.
-- *Sleep and another network.* The helper watches nothing. The daemon notices, as before, binds its sockets again and sends `set`, and the helper reads the default routes anew.
+- *Sleep and another network.* The helper watches nothing. The daemon notices, as before, binds its sockets again and sends `set`, and the helper reads the routes anew. It puts on again what is no longer there: a network that goes away takes the ways round by it along, also when the same one comes back.
 - *Two people* have two units and two tunnels. A route or the default traffic that one has is left to them. A computer's routes are everybody's, so another account's programs can send into the tunnel, as into any VPN.
 - *Two instances* of `ur` are two connections. *An app's VPN* beside it: the daemon yields before it opens anything (17.11), and the helper leaves the other's routes alone.
 
@@ -26919,6 +26933,8 @@ done      The helper is installed. ur tun helper remove takes it away. The syste
 no        Not installed. ur bridge reaches the network without a tunnel.
 no admin  this account can't administer this computer. Somebody who can may run, in their own account:
           ur tun helper install --for=dana
+own build before "Install it?": URnetwork didn't sign this ur, so the helper will answer any program of your
+          account, not ur alone.
 no tty    there is no terminal to ask at, so nothing changed. At a terminal on this computer, run:
           ur tun helper install
 silent    the helper is in place and doesn't answer. macOS doesn't start it: look for it in System Settings,
@@ -26938,7 +26954,7 @@ ur tun helper remove     ends this account's tunnels and removes its unit, and w
                          program: --for=<account>, --yes, --dry-run
 ```
 
-`ur install`'s checklist has it as a row, so `ur setup` installs it; `ur doctor` checks it; uninstall.sh removes it for every account (DESIGN-COMPUTE.md §38.7, §38.16, §38.14). The deb, rpm and Arch packages carry the program and its two unit templates switched off, the `.pkg` and the archives the program alone.
+`ur install`'s checklist has it as a row, so `ur setup` installs it; `ur doctor` checks it; uninstall.sh removes it for every account (DESIGN-COMPUTE.md §38.7, §38.16, §38.14), and Homebrew only with `--zap`, since a cask's own uninstall runs before each upgrade too. The deb, rpm and Arch packages carry the program and its two unit templates switched off, the `.pkg` and the archives the program alone.
 
 **Where none is needed,** nothing changes: a daemon with a right of its own never asks for the helper. That is the file capability on Linux, a container with `--cap-add NET_ADMIN --device /dev/net/tun`, an enclave, root's own instance and an elevated daemon on Windows. Linux without systemd (Alpine, some WSL) takes no helper yet and keeps the `setcap` line.
 
@@ -26946,13 +26962,15 @@ ur tun helper remove     ends this account's tunnels and removes its unit, and w
 
 | Who | Gets | Doesn't get |
 |---|---|---|
-| another program of the same person, or `ur` itself taken over, once the helper is installed | all traffic of the computer, every account's: it sees where all of it goes and reads what isn't encrypted. It can pose as private hosts, and answer names under ur.network | root, a file, a program started, a firewall rule, another interface, another program's routes |
+| a program of the same person that is written against `ur`, or `ur` itself taken over, once the helper is installed. On Linux, on Windows and with one's own build, any program of that person | all traffic of the computer, every account's: it sees where all of it goes and reads what isn't encrypted. It can pose as private hosts, and answer names under ur.network | root, a file, a program started, a firewall rule, another interface, another program's routes |
 | another account of the computer | the tunnel's routes, as with any VPN: its programs reach what the network lets this device reach | the socket, the packets of others |
 | whoever finds a fault in the helper | root's rights on macOS, LocalSystem's on Windows, CAP_NET_ADMIN and root's files that the unit leaves readable on Linux | a way in from the network: it listens to one account alone, on this computer |
 
-The first row is what the one yes allows. On macOS such a program calls the helper directly today; the signature check above would leave it the real `ur` alone.
+The first row is what the one yes allows.
 
-**Its review holds the first release ([owner decision 1702](#od-1702)).** Asked whether the whole first release of `ur` waits for it, the owner said, 2026-12-29: “Yes, wait for the review”. So three helpers, their tests on real computers and three reviews stand between us and the release. The reviewer reads two folders: `cli/ur-tun-helper`, which shares no code with `ur`, and `tunhelper`, the wire. They import the standard library and `golang.org/x/net/route` and `golang.org/x/sys/unix`, and a test holds them to that list, with nothing that dials, listens on a network or starts a program. Beside them the reviewer gets the unit's text and root's steps. TUN-HELPER-HANDOFF.md says when each system's review can start.
+**Its review holds the first release ([owner decision 1702](#od-1702)).** Asked whether the whole first release of `ur` waits for it, the owner said, 2026-12-29: “Yes, wait for the review”, and asked who reviews it: “we will review in house”. So three helpers, their tries on real computers and three reviews of our own stand between us and the release: macOS, Linux, Windows, each once its part is done and has run on a real computer. The reviewer reads two folders: `cli/ur-tun-helper`, which shares no code with `ur`, and `tunhelper`, the wire. They import the standard library and `golang.org/x/net/route` and `golang.org/x/sys/unix`, and a test holds them to that list, with nothing that dials, listens on a network or starts a program.
+
+Whoever reads it in house knows the project, and so sees less of what a stranger would. TUN-HELPER-HANDOFF.md makes up for that: what to try to break, each point with its lines and how one would notice; what root does, step by step; and what the tests show and don't.
 
 ### 17.12 Alternatives considered
 
@@ -27047,9 +27065,9 @@ The first row is what the one yes allows. On macOS such a program calls the help
 
 **D-BRIDGE-30 (adopted by the owner 2026-12-02, QD-1681).** Community derives both the block and the addresses. `ur bridge block` refuses a chosen block on Community. For the derivation, a Community network's block is the j-th of the 62 /16s 17.4 allows, j from the first 8 bytes of SHA-256 over the label `urnetwork-sidecar-v1/bridge-block` and the network id, mod 62, which every island takes at its Genesis and the network store keeps; a sidecar's i-th address, i from 0 to 7, is the lower /17's k-th usable host outside `<block>.0.0/24`, k from SHA-256 over `urnetwork-sidecar-v1/bridge-address`, the network id, its sidecar_id and i, mod 32,258; a claim files the first derivation its store leaves free, naming i, and every reader holds a claim of its own store, and a paired device's address as its reach answer states it, to that derivation of the claimant's verified id; a paired device's address that meets a sidecar of the other's own island is reported in the next reach answer and settled with no other message, the greater sidecar_id moving to its next derivation as its island device's admin assignment, the old address draining as a cycled block's, and a carved local /32 moving the sidecar it meets the same way; a device routes each device it is paired with and the routes its reach answer names, never that island's other sidecars, its own island winning an overlapping prefix and the earlier pairing an identical one, while aliases, egress specs and exits stay within their own island; a D-ACL-28 dial's /32 is routed only while the viewer holds the host's answer and only where no sidecar it already routes holds that address; on Community no address is chosen and no block cycled, an upgrade keeping the derivations as claims and a downgrade's destination re-deriving the block and every address, the old ones draining (17.4, 17.8). *Why:* a stateless derivation lets every island agree with no table both read, and a self-certifying address lets a device route a peer it holds no config of, a paired device holding none of the other island's (§7.9's pair row); 32,258 slots make a meeting rare, about one pair in 32,000, and the greater-id rule settles one deterministically on both sides; a chosen block would need a shared record that islands lack, and a downgraded network's later islands must derive what its store already holds.
 
-**D-BRIDGE-31 (proposed).** Where the daemon has no right to open a tunnel, `ur-tun-helper` does it: a root program of its own, LocalSystem on Windows. It opens the device, hands the descriptor over on macOS and Linux and passes packets on in Windows, and sets addresses, routes, names and default routes, by two requests that it holds to its own bounds. No interface, gateway, account, path, command or free text crosses. It shares no code with `ur` but the wire (17.11.1). *Why:* [owner decision 1700](#od-1700); what reads a network's packets, mail and models shouldn't be root, and what is root should be read whole by somebody outside.
+**D-BRIDGE-31 (proposed).** Where the daemon has no right to open a tunnel, `ur-tun-helper` does it: a root program of its own, LocalSystem on Windows. It opens the device, hands the descriptor over on macOS and Linux and passes packets on in Windows, and sets addresses, routes, names and default routes, by two requests that it holds to its own bounds. No interface, gateway, account, path, command or free text crosses. It shares no code with `ur` but the wire (17.11.1). *Why:* [owner decision 1700](#od-1700); what reads a network's packets, mail and models shouldn't be root, and what is root should be small enough to be read whole.
 
-**D-BRIDGE-32 (proposed).** The helper hears one account, by a socket of that person's own and the kernel's word for the peer. The one yes at its installation covers default traffic, every account's, and the question says so (17.11.1). *Why:* other programs of the person are inside the device's trust ([owner decision 47](#od-47)), so the bounds must hold against them too; the owner's “No, one yes covers all” ([owner decision 1701](#od-1701)).
+**D-BRIDGE-32 (proposed).** The helper hears one account, by a socket of that person's own and the kernel's word for the peer, and on macOS only an `ur` that we signed, by the kernel's word after each message. One's own build is heard where root's plist says so. The one yes at its installation covers default traffic, every account's, and the question says so (17.11.1). *Why:* other programs of the person are inside the device's trust ([owner decision 47](#od-47)), so the bounds must hold against them too; the owner's “No, one yes covers all” ([owner decision 1701](#od-1701)).
 
 **D-BRIDGE-33 (proposed).** On macOS and Linux one run of the helper is one connection and one tunnel, and the connection is the lease: whichever end dies, everything it set comes off, by the next run if it was its own crash. Protocol 1 stays in every release, so either side may be older. It is replaced by ur's own root steps, or with a new yes, never by itself (17.11.1). *Why:* today a dead root daemon leaves host routes until a restart; a run that serves one connection needs no idle timer and no state between tunnels; and an update path of its own would be a second way to root ([owner decision 1703](#od-1703)).
 
@@ -27079,13 +27097,13 @@ The first row is what the one yes allows. On macOS such a program calls the help
 
 **Q-BRIDGE-11.** How does the advertising proxy name a remote instance whose name and type are already in view on the machine? **Decided by owner 2026-11-24 ([owner decision 778](#od-778)):** (a), the recommendation, under the owner's standing acceptance of recommended options: a remote instance keeps its own name where nothing in view has it, else takes `<name> (<client-name>)`; a local instance always wins its name, and the same device seen on the machine's own LAN is not registered again (17.7.1), so a remote instance never passes for a local one, and a client that keys on an instance's name finds it unchanged. (b), every remote instance renamed `<name> (<client-name>)`, would rename every remote device on every host. *Residual:* none.
 
-**Q-BRIDGE-12.** Does default traffic through the helper need a yes of its own? **Decided by owner 2026-12-29 ([owner decision 1701](#od-1701)):** (b), against the recommendation: “No, one yes covers all”. The helper's installation covers it, and its question says that the tunnel can carry all internet traffic of the computer, other accounts' too. (a), a second yes when a network first needs it, was not taken. *Residual:* a program of the person's that calls the helper gets that too (17.11.1's worst case).
+**Q-BRIDGE-12.** Does default traffic through the helper need a yes of its own? **Decided by owner 2026-12-29 ([owner decision 1701](#od-1701)):** (b), against the recommendation: “No, one yes covers all”. The helper's installation covers it, and its question says that the tunnel can carry all internet traffic of the computer, other accounts' too. (a), a second yes when a network first needs it, was not taken. *Residual:* a program of the person's that is written against `ur` gets that too (17.11.1's worst case).
 
 **Q-BRIDGE-13.** How does a repaired helper get in where ur's own update has no root step, with Homebrew and Windows' zip? **Decided by owner 2026-12-29 ([owner decision 1703](#od-1703)):** (a), the recommendation, under the owner's standing acceptance of recommended options ([owner decision 1380](#od-1380)): the person's password once more, only when the helper itself must change. (b), the helper installing by itself what our two release keys signed, was not taken: whoever had those keys would have root on every such computer with nobody asked. *Residual:* none.
 
 **Q-BRIDGE-14.** Does the Windows helper bring `wintun.dll`? **Decided by owner 2026-12-29 ([owner decision 1704](#od-1704)):** (a), the recommendation, under the owner's standing acceptance of recommended options ([owner decision 1380](#od-1380)): yes, the pinned one, signed by WireGuard LLC, once counsel has read its license. Until then the person puts it beside `ur.exe`, as [owner decision 222](#od-222) has it, so the release doesn't wait for counsel. The DLL is then root's copy, checked against the pins, in the helper's own folder. *Residual:* counsel's reading.
 
-**Q-BRIDGE-15.** Does a release wait for the helper's outside review? **Decided by owner 2026-12-29 ([owner decision 1702](#od-1702)):** (b), against the recommendation: “Yes, wait for the review”. The whole first release of `ur` waits for the helpers of all three systems and their reviews. (a), each system's helper coming after its own review, was not taken. *Residual:* none.
+**Q-BRIDGE-15.** Does a release wait for the helper's review? **Decided by owner 2026-12-29 ([owner decision 1702](#od-1702)):** (b), against the recommendation: “Yes, wait for the review”. The whole first release of `ur` waits for the helpers of all three systems and their reviews, which are our own: “we will review in house”. (a), each system's helper coming after its own review, was not taken. *Residual:* none.
 
 ### 17.15 Departures from PLAN.md
 
@@ -27134,7 +27152,7 @@ The first row is what the one yes allows. On macOS such a program calls the help
 | A paired device's derived address meets a sidecar of the other device's island, about one pair in 32,000 ([owner decision 816](#od-816)'s answer 19) | Low | Low | the reach answer reports it and the greater id moves to its next derivation, the old address draining (D-BRIDGE-30); routing keeps a device's own island's sidecar meanwhile |
 | On Community no admin chooses or cycles the block, so a network whose carrier or LAN overlaps its derived /16 cannot move the whole block (D-BRIDGE-30) | Low | Medium | 17.4's per-/32 carve, and an address meeting a carved /32 moving to its next derivation; an upgrade to Pro restores the choice |
 | Xcode connects to a device only at a link-local IPv6 address, as Apple's DTS describes its connections, so it lists the shared iPhone but does not reach it at the translator's ULA address | Medium | High | §22.7's S8 run on a real Xcode and iPhone before M6's exit decides; if it fails, the translator also takes a link-local address on `ur tun`'s own link, which no LAN shares, and the proxy registers the device there on that interface, a change §17.7.1 and 17.5 make before M6's exit; other clients, pymobiledevice3's among them, already reach the iPhone at a routable address |
-| The tunnel helper has a fault, and a program of the person's gets more than its bounds, root on macOS at worst (17.11.1) | Low | High | Two requests and no text, path or command; one folder of its own to read; written in Go, which stops at a memory error; one account's socket; CAP_NET_ADMIN alone on Linux; an outside review before the first release ([owner decision 1702](#od-1702)) |
+| The tunnel helper has a fault, and a program of the person's gets more than its bounds, root on macOS at worst (17.11.1) | Low | High | Two requests and no text, path or command; one folder of its own to read; written in Go, which stops at a memory error; one account's socket, and our `ur` alone on macOS; CAP_NET_ADMIN alone on Linux; our own review of it before the first release ([owner decision 1702](#od-1702)) |
 | A program of the person's calls the helper and takes all traffic of the computer, every account's (17.11.1; [owner decision 1701](#od-1701)) | Low | High | The question at the installation says that the tunnel can carry it; `ur tun helper remove`; the signature check on macOS, if the review finds it worth its size |
 | macOS or a managed computer switches the helper off, and `ur tun` stops with it | Medium | Low | `ur tun` and `ur doctor` name the switch; the team and label that a manager can allow (17.11.1) |
 
@@ -36264,7 +36282,7 @@ M6       the CAA chain (§12, §13); the audit reader's receipts and the team   
          reports and readiness (§12, §13, §19); service                       FS-126, the P2P schedule
          discovery's watch messages, records, caps and                        (D-PROTO-10); the record's checkpoint
          translation (§12, §17; owner decision 778); ur tun's root helper on  and packet vectors (RECORD.md section
-         macOS, Linux and Windows, each with its outside review (§17; owner   20); FS-76's and FS-80's team-record
+         macOS, Linux and Windows, each with our own review (§17; owner       20); FS-76's and FS-80's team-record
          decisions 1700, 1702)                                                cases, FS-83's team cases, the
                                                                               directory's format-2 cases and
                                                                               FS-111's team-record case once M10's
@@ -37404,7 +37422,7 @@ Every Q- item, in section order: 261 items. 199 were decided by the owner (32 of
 | [Q-BRIDGE-12](#1714-open-questions) | Does default traffic through the helper need a yes of its own? | decided ([owner decision 1701](#od-1701), 2026-12-29) | (b), [owner decision 1701](#od-1701): one yes covers all, and the question says so. | owner |
 | [Q-BRIDGE-13](#1714-open-questions) | How does a repaired helper get in where ur's own update has no root step? | decided ([owner decision 1703](#od-1703), 2026-12-29) | (a), [owner decision 1703](#od-1703): the password once more, only when the helper itself must change. | owner |
 | [Q-BRIDGE-14](#1714-open-questions) | Does the Windows helper bring `wintun.dll`? | decided ([owner decision 1704](#od-1704), 2026-12-29) | (a), [owner decision 1704](#od-1704): yes, the pinned one, once counsel has read its license. | owner |
-| [Q-BRIDGE-15](#1714-open-questions) | Does a release wait for the helper's outside review? | decided ([owner decision 1702](#od-1702), 2026-12-29) | (b), [owner decision 1702](#od-1702): the first release waits, on all three systems. | owner |
+| [Q-BRIDGE-15](#1714-open-questions) | Does a release wait for the helper's review? | decided ([owner decision 1702](#od-1702), 2026-12-29) | (b), [owner decision 1702](#od-1702): the first release waits, on all three systems, and we review in house. | owner |
 | [Q-SDK-1](#1813-open-questions) | [X14] What runs the extension's sidecar? | decided ([owner decision 26](#od-26)) | (a) a slimmed WASM Worker, HTTPS-only first; (c) native companion meanwhile; residual: size spike. | owner |
 | [Q-SDK-2](#1813-open-questions) | Where does the sidecar run beside a network process (PLAN.md:28, :31)? | decided ([owner decision 87](#od-87)); amended ([owner decision 197](#od-197), 2026-11-09); amended ([owner decision 1097](#od-1097), 2026-12-22) | (a), amended by [owner decision 197](#od-197): forwarding-only VPN components, on Community following their sidecar role. | owner |
 | [Q-SDK-3](#1813-open-questions) | Do phones get wake pushes? | decided ([owner decision 88](#od-88)) | (b) content-free APNs and FCM wakes from the first app hosts (M8). | owner |

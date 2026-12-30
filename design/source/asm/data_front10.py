@@ -4334,7 +4334,7 @@ INDEX += [
     (1660, 'May ur.io take a role from somebody who left the group it follows, without the passkey?', '“Yes, remove it by itself (Recommended)”: while an Owner or Admin has ur.io open, it takes the role as the apps and `ur` do. It only takes, never gives. Every other change of a Team there still asks for the passkey (@@OD:1316@@).'),
     (1700, 'Does `ur tun` get a helper, so that `ur` needs no special rights?', '“ok let’s go the helper direction. `ur setup` can just preinstall the helper also”: a small root program, installed once with the person’s password, opens the tunnel, and `ur` goes on as the person (§17.11.1).'),
     (1701, 'Does all internet traffic through `ur tun`’s root helper need a yes of its own?', '“No, one yes covers all”: the one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts’ too (§17.11.1).'),
-    (1702, 'Does the whole first release of `ur` wait for the outside review of `ur tun`’s root helper?', '“Yes, wait for the review”, on macOS, Linux and Windows (§17.11.1).'),
+    (1702, 'Does the whole first release of `ur` wait for the review of `ur tun`’s root helper, and who reviews it?', '“Yes, wait for the review”, on macOS, Linux and Windows, and “we will review in house” (§17.11.1).'),
     (1703, 'Is `ur tun`’s root helper ever replaced without a password?', 'No: it comes along where ur’s own update runs as root anyway, and elsewhere the person is asked once more, only when the helper itself must change. Taken by the lead.'),
     (1704, 'Does the Windows helper of `ur tun` bring `wintun.dll`?', 'Yes, the pinned one, once counsel has read its license; until then a person fetches it (@@OD:222@@). Taken by the lead.'),
 ]
