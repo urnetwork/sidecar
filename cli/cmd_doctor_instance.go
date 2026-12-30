@@ -450,6 +450,10 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		case network.State == "unenrolled" && 0 < len(network.KeptDevices):
 			findings = append(findings, urDoctorFailure("This computer started over in network "+network.NetworkId.String()+" and isn't in it yet. Run "+
 				self.command("login --network="+network.NetworkId.String())+", or "+self.command("keychain start-over --undo")+" to bring the old device back."))
+		case network.State == "unenrolled" && network.Reason == "":
+			// its person ended the device here, by a start over that nothing takes back or a sign-out. ur setup would skip the
+			// sign-in beside another network
+			findings = append(findings, urDoctorFailure("Not signed in to network "+network.NetworkId.String()+". Run "+self.command("login --network="+network.NetworkId.String())+"."))
 		case network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
