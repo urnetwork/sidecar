@@ -163,8 +163,13 @@ func harnessLeftText(text string, places []*HarnessLeftNumber, check func(text s
 		}
 		command = first.Command + " " + strings.Join(names, " ")
 	}
+	if what == "it" {
+		what += " was"
+	} else {
+		what += " were"
+	}
 	if command == "" {
-		return strings.Join(lines, "\n")
+		return strings.Join(append(lines, "  if "+what+" meant too, give the whole number"), "\n")
 	}
 	becomes := ""
 	if first := places[0]; isShown(first.Instead) && isShown(first.Line) {
@@ -173,12 +178,10 @@ func harnessLeftText(text string, places []*HarnessLeftNumber, check func(text s
 			becomes = strings.Replace(becomes, "the first", "it", 1)
 		}
 	} else {
-		becomes = " changes " + strings.Replace(what, "they", "them", 1)
-	}
-	if what == "it" {
-		what += " was"
-	} else {
-		what += " were"
+		becomes = " changes it"
+		if 1 < len(places) {
+			becomes = " changes them"
+		}
 	}
 	return strings.Join(append(lines, "  if "+what+" meant too, this"+becomes+": "+command), "\n")
 }

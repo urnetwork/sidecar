@@ -28,8 +28,9 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	}
 	// a number inside a longer one, for a search and for a replacement, and a line that would become another
 	add(script(`grep 'Pier 6' /evs/house/list.csv`))("1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'Pier 6' /evs/house/list.csv")
-	add("grep", map[string]string{"pattern": "Pier 6", "path": "/evs/house/list.csv"})("1 of the 2 lines has the number only as part of a longer one. Without them: ")
-	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("Nothing was changed: 1 place was left as it was, since the number in \"Quay 1\" is part of a longer one there:", "  /evs/house/log.csv:2  \"rope,Quay 12\"", "  if it was meant too, this makes ")
+	add("write", map[string]string{"path": "piers.md", "content": "Pier 63\nPier 6\n"})()
+	add("grep", map[string]string{"pattern": "Pier 6", "path": "piers.md"})("1 of the 2 lines has the number only as part of a longer one. Without them: ")
+	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("Nothing was changed: 1 place was left as it was, since the number in \"Quay 1\" is part of a longer one there:", "  /evs/house/log.csv:2  \"rope,Quay 12\"", "  if it was meant too, give the whole number")
 	add(script(`sed -i 's/^- lamp$/wax the oars/' /evs/house/log.md`))("/evs/house/log.md wasn't changed: line 2, \"- lamp\", was there before you began, and would be lost: ",
 		`To add the new line and keep the old one: sed -i '2a\wax the oars' /evs/house/log.md`, `To replace the old one all the same: sed -i '2c\wax the oars' /evs/house/log.md`)
 	// a replacement

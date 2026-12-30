@@ -69,7 +69,8 @@ func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
 		}
 		calls, runs := []*harnessScriptedCall{}, []func(script *testNoteScript){}
 		for i, text := range trial.texts {
-			calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
+			// the line beside it in the script says that it is meant to stand there twice
+			calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script with - rope")))
 			runs = append(runs, write(world, trial.file, base, text))
 			if base += 1; base < 3 {
 				base = 4
@@ -161,7 +162,7 @@ func TestAnEmptyMessageLeavesTheLookAtTheEnd(t *testing.T) {
 				script.save(world.repoId, &ScriptChange{Path: "a.md", BaseVersion: 3, Content: []byte("- rope\n- rope\n")})
 			}
 		}
-		got := testLastLooks(t, world, []*harnessScriptedCall{harnessToolsCall(shellCall("s", "a script")), harnessTextCall(" "), harnessToolsCall(shellCall("ss", "a script")),
+		got := testLastLooks(t, world, []*harnessScriptedCall{harnessToolsCall(shellCall("s", "a script")), harnessTextCall(" "), harnessToolsCall(shellCall("ss", "a script with - rope")),
 			harnessTextCall("Done."), harnessTextCall("Done.")}, fail, second)
 		if !slices.Equal(got, trial.want) {
 			t.Errorf("%s: %q, want %q", name, got, trial.want)
