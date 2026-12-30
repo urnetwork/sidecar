@@ -3081,11 +3081,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur infer` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2) |
 | `ur install` | 32 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-4](#fl-4), [FL-5](#fl-5), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
-| `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
+| `ur keychain` | 3 | [START-5](#start-5), [START-6](#start-6), [INST-24](#inst-24) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
 | `ur listeners` | 1 | [NET-6](#net-6) |
 | `ur lock` | 1 | [START-6](#start-6) |
-| `ur login` | 8 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10) |
+| `ur login` | 9 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-24](#inst-24) |
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 9 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
@@ -12595,21 +12595,24 @@ interception.
 **Who:** dana (laptop, phone): an instance locked, a second instance unenrolled (`keystore_lost`), `<state>` with mode
 0755, the laptop's clock three minutes fast, and one of the stack's hosts unreachable.
 
-1. Dana runs `ur doctor`: the locked instance, "fix: ur unlock"; the unenrolled one, "fix: ur setup"; "<state> is open
-   to others, fix: narrow it to 0700"; "the clock is 3 min off the api's"; and the unreachable host, each named.
+1. Dana runs `ur doctor`: the locked instance, "fix: ur unlock"; the unenrolled one, "fix: ur keychain recover, or ur
+   keychain start-over without the code"; "<state> is open to others, fix: narrow it to 0700"; "the clock is 3 min off
+   the api's"; and the unreachable host, each named.
 2. Dana approves: `<state>` is narrowed to 0700 and its files to 0600; nothing else changes, and no instance is signed
    in or unlocked.
-3. Dana runs `ur unlock` and `ur setup` as named; `ur doctor` then passes both.
+3. Dana runs `ur unlock` and, without a code, `ur keychain start-over` as named; `ur doctor` names the `ur login` that is
+   left, and then passes both.
 
 **Holds**
 
 - `ur doctor` signs nothing in or out and never widens a mode.
 - Each failure it doesn't fix names the command that does.
 
-**Also:** A readable network credential of an older app sits on the host: it is named with the app to update.
+**Also:** The keys are lost once more: `ur setup` starts the instance over too. A readable network credential of an older
+app sits on the host: it is named with the app to update.
 
-*Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur setup`; services: api, connect; outside: a
-pseudo-terminal.
+*Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur keychain`, `ur login`, `ur setup`; services: api,
+connect; outside: a pseudo-terminal.
 
 *In* `user_inst_doctor_signin_test.go`, `TestE2eUserInst24`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15,
 Q-INST-14), §38.16; DESIGN §5.9, §18.9.
