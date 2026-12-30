@@ -128,6 +128,9 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 	if err != nil {
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}
+	if look.DeletedRepoIds, err = storageRestorableRepos(standing.state, self.sidecar.clock.Now()); err != nil {
+		return nil, errors.Join(ErrStorageMoveAway, err)
+	}
 	if look.Repos, err = standing.engine.countRepos(ctx, look.Source, repos, true, false); err != nil {
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}

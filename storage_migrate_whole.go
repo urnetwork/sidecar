@@ -275,6 +275,9 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		repos = append(repos, held)
 	}
+	if err := self.homeLeaves(repos); err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
 	migration.Repos = repos
 	migration.Clashes = nil
 	for _, repo := range repos {
@@ -337,14 +340,24 @@ func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, liste
 }
 
 // Judges the repos the stopped log names against the move's: one it does not hold, or holds no longer by right, came
-// in since they were listed, so the next run lists them again.
+// in since they were listed, and one it holds that the log no longer names was deleted, so the next run lists them again.
 func (self *storageMigrationRun) checkWholeRepos(repos []*SidecarMigrationRepo) error {
 	for _, repo := range repos {
 		if held := self.migration.repo(repo.RepoId); held == nil || !repo.Admin && !held.Finished() {
 			return errStorageWholeReposChanged
 		}
 	}
+	if slices.ContainsFunc(self.migration.Repos, func(held *SidecarMigrationRepo) bool {
+		return !held.Finished() && !storageWholeLists(repos, held.RepoId)
+	}) {
+		return errStorageWholeReposChanged
+	}
 	return nil
+}
+
+// Whether repoId is among repos.
+func storageWholeLists(repos []*SidecarMigrationRepo, repoId Id) bool {
+	return slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.RepoId == repoId })
 }
 
 // Hands the log over before the first repo moves, recorded before the first cut.
