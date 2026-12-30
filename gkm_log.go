@@ -24,6 +24,10 @@
 //	         refusal is kept beside the records with that refusal's time, so a restart begins no new one, and a clock that
 //	         stands before that time ends it. It is this device's own clock, never the one that shows api's time, which an
 //	         answer of api's may set back a second at any moment. Another log has a wait of its own
+//	moving   but for a repo that a move of this device's own names and has not ended (GkmGroupClientArgs.OwnMove). Its
+//	         RepoCreate stands in the new log before the form that brings its keys, for as long as the move waits, for
+//	         room there, say. That is this device's own word, so it isn't followed either, and no wait begins and no
+//	         alarm says so
 
 package sidecar
 
