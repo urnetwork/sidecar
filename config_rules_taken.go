@@ -46,6 +46,11 @@ type ConfigRulesTaken struct {
 type configRulesTakenNotes struct {
 	client *ConfigClient
 	taken  []*ConfigRulesTaken
+
+	// Under the client's followLock: whether a start with no log began, and the rules this device had then, nil for none.
+	// Each later try goes by them, since one that failed may have verified newer heads.
+	noLogStarted bool
+	noLogBefore  *configRulesBefore
 }
 
 // One start of a client (configRulesStart).
@@ -64,7 +69,19 @@ func init() {
 
 // See configRulesNotes.
 func (self *configRulesTakenNotes) beforeStart(log *ConfigLog) configRulesStart {
-	return &configRulesTakenStart{client: self.client, before: self.client.rulesBefore(log)}
+	if log != nil {
+		return &configRulesTakenStart{client: self.client, before: self.client.rulesBefore(log)}
+	}
+	if !self.noLogStarted {
+		self.noLogStarted, self.noLogBefore = true, self.client.rulesBefore(nil)
+	}
+	start := &configRulesTakenStart{client: self.client}
+	if self.noLogBefore != nil {
+		// a copy, so that a head the comparison reads goes with the start
+		before := *self.noLogBefore
+		start.before = &before
+	}
+	return start
 }
 
 // See configRulesNotes.
