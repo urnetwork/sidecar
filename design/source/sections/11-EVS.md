@@ -2358,9 +2358,11 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a git push that is on its way as its device goes over to another store, nothing of
           it taken yet, is taken for that one, and git hears nothing of the change, nor does it of one that comes while it
-          reads a repo; a device that took the store over itself delivers what it had waiting to its own
-          store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
-          it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
+          reads a repo; a git push that the store took just before it went over is read back at the device that holds
+          the store now, whether git still waits for it or its answer was lost, and what an owned ref queued while this
+          device or our servers held the store goes on there; a device that took the store over itself delivers what
+          it had waiting to its own store, and the files, git pushes and record pushes it writes meanwhile go behind
+          that until the last of it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
           record push that a device made while it held the store itself goes to the next holder too, once that
           store's Genesis and the push's pin are both on the verified log, and a journal entry that no store took is
           dropped at once, its push built anew under the same push id;
@@ -4828,7 +4830,9 @@ end       the device's own store is kept until the store in use has each reposit
 **A copy takes the holder's place** (owner decision 1593). A full copy (11.13) becomes the network's storage when the device that held it is lost:
 
 ```text
-when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question
+when      the holder hasn't answered for 5 min, or was removed, and doesn't answer a last question; the person's device
+          and the copy's each count their own 5 min, and a copy's device that hasn't counted them yet refuses with how
+          much of its own wait is left
 question  it names the time the copy is from, each repository that isn't whole in it, or how many have no name on this
           device, and what the holder's disk didn't give when it was copied. What is missing stays with the lost device,
           and nothing says that it is gone (owner decision 1655). The yes carries a digest of exactly that; a copy that

@@ -21949,12 +21949,12 @@ model that caches by itself.
 
 ##### MERGE-4. The simulated release resolves the same sibling modules
 
-*P1 · second pass, on M0 · stack (local module and license fixtures) · from QD-1522, QD-1530, QD-1583, QD-1618*
+*P1 · second pass, on M0 · stack (local module and license fixtures) · from QD-1522, QD-1530, QD-1583*
 
-**Who** — A release reviewer with offline module fixtures and test producer records.
+**Who** — A release reviewer with offline module fixtures.
 
 1. Compare root, CLI and release simulation. Check the first-party QUIC sibling, MIT-0 admission for asm v1.2.1 and the matched v1.36.12 protobuf tool and library. Change one in the fixture and require the discrepancy to surface.
-2. Order sn before server. Replace a historical producer seal in a fixture. The operator still sees qualification pending and cannot select the unqualified version.
+2. Order sn before server. (The step's second half, a replaced seal of the latency competition's baseline release, ended when main removed that competition on 30 December.)
 
 <a id="merge-5"></a>
 
