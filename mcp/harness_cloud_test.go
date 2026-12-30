@@ -693,6 +693,40 @@ func TestProjectCloudProfileRefusals(t *testing.T) {
 	}
 }
 
+// Whether a file of server/mcp may import path: nothing of this repository's, whose path is sidecarPath, but in a test the
+// guard that keeps tests off real hosts, which holds nothing of sidecar's. A release writes that path with its /vN.
+func testServerMcpImports(sidecarPath string, file string, path string) bool {
+	inside, ours := strings.CutPrefix(path, sidecarPath)
+	if !ours || inside != "" && inside[0] != '/' {
+		return true
+	}
+	return strings.HasSuffix(file, "_test.go") && regexp.MustCompile(`^(/v[0-9]+)?/sidecartest/realhosts$`).MatchString(inside)
+}
+
+// The one import that a test there may have is that one alone, and the product has none.
+func TestServerMcpMayImportTheHostGuardInTestsAlone(t *testing.T) {
+	sidecarPath := "github.com/urnetwork/" + "sidecar"
+	for _, row := range []struct {
+		file string
+		path string
+		may  bool
+	}{
+		{file: "guard_test.go", path: sidecarPath + "/sidecartest/realhosts", may: true},
+		{file: "guard_test.go", path: sidecarPath + "/v2026/sidecartest/realhosts", may: true},
+		{file: "guard_test.go", path: sidecarPath + "/sidecartest/realhosts/other"},
+		{file: "guard_test.go", path: sidecarPath + "/sidecartest"},
+		{file: "guard_test.go", path: sidecarPath + "/mcp"},
+		{file: "guard_test.go", path: sidecarPath},
+		{file: "server.go", path: sidecarPath + "/sidecartest/realhosts"},
+		{file: "server.go", path: sidecarPath + "/v2026"},
+		{file: "server.go", path: "github.com/urnetwork/server", may: true},
+	} {
+		if may := testServerMcpImports(sidecarPath, row.file, row.path); may != row.may {
+			t.Errorf("%s may import %s: %v", row.file, row.path, may)
+		}
+	}
+}
+
 // D-MCP-7: no URnetwork-hosted MCP serves sidecar tools, so server/mcp imports no sidecar package. The server
 // repository is this one's sibling in every checkout that builds both, beside the repository's top, which on a version
 // branch is above the module's v2026/ (§4.9); where it is absent there is nothing to read.
@@ -725,7 +759,7 @@ func TestServerMcpImportsNoSidecar(t *testing.T) {
 		read += 1
 		for _, spec := range parsed.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
-			if path == sidecarPath || strings.HasPrefix(path, sidecarPath+"/") {
+			if !testServerMcpImports(sidecarPath, entry.Name(), path) {
 				t.Errorf("server/mcp/%s imports %s", entry.Name(), path)
 			}
 		}
