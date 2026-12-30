@@ -986,6 +986,7 @@ func TestHarnessConfigReadKeptWhileStoreSlow(t *testing.T) {
 		Lifetime:  t.Context(),
 		Settings:  world.settings,
 		Clock:     clock,
+		Saver:     world.person,
 	})
 	if err != nil {
 		t.Fatal(err)

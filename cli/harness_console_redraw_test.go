@@ -57,7 +57,7 @@ func TestUrHarnessConsoleRedrawsAfterARedaction(t *testing.T) {
 			t.Fatal(poll.err)
 		}
 		if poll.redraw {
-			screen.redrawRun()
+			screen.redrawRun(ctx)
 		}
 		view.presentEvents(ctx, poll.reply, poll.after)
 		return screen.layout(size).screen()
@@ -90,6 +90,60 @@ func TestUrHarnessConsoleRedrawsAfterARedaction(t *testing.T) {
 	}
 	if !slices.Equal(afters, []uint64{0, 1, 0, 2}) {
 		t.Fatalf("the console read the run after %v", afters)
+	}
+}
+
+// The list of earlier prompts, and a search of them, stay open while the run is drawn again, and hold the masked prompts
+// alone: the Enter that a person was about to press picks one, and sends nothing of what they had written.
+func TestUrHarnessConsoleKeepsItsPromptListAsItRedraws(t *testing.T) {
+	const value, marker = "synthetic-lilac-sample", "[REDACTED:redact:0a1b2c3d]"
+	// what the daemon answers each read of the list, in order
+	lists := make(chan []string, 4)
+	plain, masked := []string{"use " + value, "and now"}, []string{"use " + marker, "and now"}
+	fake := newTestUrHarnessDaemon()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		fake.register(daemon)
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urHarnessConsoleSessionMethod, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &urHarnessConsoleSession{Prompts: <-lists}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	size := urHarnessConsoleSize{columns: 100, rows: 20}
+	for _, test := range []struct{ name, open, title string }{
+		{name: "the list", open: "\x1b[A", title: "Prompt history"},
+		{name: "a search of it", open: "\x12", title: "Search prompts"},
+	} {
+		for _, list := range [][]string{plain, masked, masked, nil} {
+			lists <- list
+		}
+		view := &urHarnessView{cli: cli, person: true, agent: &sidecar.HarnessAgentReply{}}
+		screen := &urHarnessLiveScreen{view: view, transcript: &urHarnessConsoleTranscript{}, shortGuide: true, settings: defaultUrHarnessConsoleSettings()}
+		decoder := newUrHarnessConsoleDecoder(screen.settings.draftBytes)
+		screen.input.lifetime = decoder.lifetime
+		press := func(keys string) string {
+			decoder.feed([]byte(keys), func(event *urHarnessConsoleInputEvent) { screen.receive(t.Context(), event) })
+			return screen.layout(size).screen()
+		}
+		press("half a thought")
+		if opened := press(test.open); !strings.Contains(opened, test.title) || !strings.Contains(opened, value) {
+			t.Fatalf("%s: the console drew %q", test.name, opened)
+		}
+		screen.redrawRun(t.Context())
+		if redrawn := screen.layout(size).screen(); !strings.Contains(redrawn, test.title) || !strings.Contains(redrawn, marker) || strings.Contains(redrawn, value) {
+			t.Errorf("%s: the console drew %q", test.name, redrawn)
+		}
+		press("\r")
+		if draft := screen.input.frame.draft; draft != "use "+marker || screen.input.focus != urHarnessFocusPrompt {
+			t.Errorf("%s: Enter left the draft %q", test.name, draft)
+		}
+		press(test.open)
+		screen.redrawRun(t.Context())
+		if screen.input.focus != urHarnessFocusPrompt || screen.input.history != nil || screen.input.frame.draft != "use "+marker {
+			t.Errorf("%s: with nothing to list, the focus is %v and the draft %q", test.name, screen.input.focus, screen.input.frame.draft)
+		}
+		decoder.close()
 	}
 }
 

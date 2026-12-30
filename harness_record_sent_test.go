@@ -232,7 +232,7 @@ func TestHarnessRunSentBeforeItIsReadBack(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	harness, run, other := world.harness(), testSessionRun(), testSessionRun()
 	noRoute := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
-	streams := &testUnreachedStreams{RecordStreams: world.device.tap, err: noRoute}
+	streams := &testUnreachedStreams{RecordStreams: world.device.tap, err: sidecar.StoreUnreachedForTest(noRoute)}
 	world.record.Bind(streams, func() sidecar.RecordAuthView { return world.world.auth.Tip() })
 	if err := harness.ToolResult(other, "b", "", "a synthetic result"); err != nil {
 		t.Fatal(err)

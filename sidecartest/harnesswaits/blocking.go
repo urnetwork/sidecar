@@ -219,6 +219,7 @@ var Exceptions = map[string]string{
 	"harness_daemon_work.go:next:<-timeout":                           "Long-poll expiry answers with no newer state.",
 	"harness_daemon_work.go:next:<-self.session":                      "The app closed the session that long-polls the run.",
 	"harness_daemon_work.go:next:<-ctx.Done()":                        "The app canceled its long poll of the run.",
+	"harness_session_claim.go:project:reads.Wait()":                   "Join the reads of a session list's claims, each of which ends with the list's own time.",
 	"harness_device_link.go:permit:<-ctx.Done()":                      "The app canceled its call while another of its connection's stood at the person's prompt. No run waits on it.",
 	"harness_device_link.go:permit:<-self.turn":                       "The call gives back the turn that it holds, so this receive never blocks.",
 	"harness_device_link.go:harnessWhileOpen:<-open.Done()":           "A permission, or a link to a teammate's session, that ended releases its watcher. No run waits on it.",

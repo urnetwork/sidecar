@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -81,6 +82,11 @@ func (self *harnessRecordForTestReader) runUnsent(runId Id) (bool, error) {
 func (self *HarnessRecordForTest) SendBeforeRead(ctx context.Context, record *SidecarRecord, run *SessionRun) error {
 	harness := &Harness{runReader: &harnessRecordForTestReader{record: record}, journal: self.journal, clock: RealClock{}, settings: DefaultHarnessSettings()}
 	return harness.sendRun(ctx, run.RunId)
+}
+
+// err as the store's client gives it for a call that failed on its way.
+func StoreUnreachedForTest(err error) error {
+	return fmt.Errorf("evs append: %w", storeTransportFailure{error: err})
 }
 
 // Notes that the store was told nothing of the run, as its start without an answer does.

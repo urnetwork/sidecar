@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -681,6 +682,10 @@ func (self *harnessSessionClaims) sawTerm(runId Id) bool {
 	return ok && now.Sub(seen.since) >= seen.term()
 }
 
+// How many of a session list's claims are read at once. Read one after the other, each session of a long list added its
+// own wait for the store.
+const sessionClaimListReadCount = 8
+
 // T9 and AN-18 get the existing device:<id> identifier, never a lease id
 // or an idle writer's name. A view can resolve display text against signed
 // device names. A local text search never issues per-match network reads.
@@ -696,18 +701,24 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 	defer cancel()
 	stop := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
 	defer stop()
-	held := []Id{}
-	for _, row := range sizes.Runs {
-		if ctx.Err() != nil {
-			break
-		}
-		holder, _, err := self.observe(ctx, vault, row.RunId)
-		if err == nil {
-			row.ClaimKnown = true
-			if holder != (Id{}) {
-				row.ClaimedBy = []string{"device:" + holder.String()}
-				held = append(held, row.RunId)
+	holders := make([]Id, len(sizes.Runs))
+	var next atomic.Int64
+	var reads sync.WaitGroup
+	for range min(sessionClaimListReadCount, len(sizes.Runs)) {
+		reads.Go(func() {
+			for i := int(next.Add(1)) - 1; i < len(sizes.Runs) && ctx.Err() == nil; i = int(next.Add(1)) - 1 {
+				if holder, _, err := self.observe(ctx, vault, sizes.Runs[i].RunId); err == nil {
+					sizes.Runs[i].ClaimKnown, holders[i] = true, holder
+				}
 			}
+		})
+	}
+	reads.Wait()
+	held := []Id{}
+	for i, row := range sizes.Runs {
+		if holders[i] != (Id{}) {
+			row.ClaimedBy = []string{"device:" + holders[i].String()}
+			held = append(held, row.RunId)
 		}
 	}
 	// one write for all the rows. Where it fails their holders still show, and a later look tries again

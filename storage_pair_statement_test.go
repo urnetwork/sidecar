@@ -1,7 +1,7 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
-// A pairing that follows its own Sidecar's pending statement (storage_pair.go), on a device that holds an island: a
-// page has no pairings to list.
+// A pairing that follows its own Sidecar's pending statement (storage_pair.go), on a device that holds an island. A
+// browser's island, a page's or the extension's, pairs with none and lists none (D-SDK-40; TestStoragePairSidecarReadsItsModeAndConfig).
 
 package sidecar
 
