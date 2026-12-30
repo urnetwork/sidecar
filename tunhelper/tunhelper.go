@@ -97,6 +97,8 @@ type Set struct {
 	DefaultTraffic bool `json:"default_traffic"`
 	// Addresses that keep the computer's own way then, its resolvers above all.
 	Keep []netip.Addr `json:"keep"`
+	// Linux alone: whether the system's resolver searches for hosts on the tunnel's link (17.7.1).
+	Mdns bool `json:"mdns,omitempty"`
 }
 
 // What a Refusal was about.
@@ -105,6 +107,7 @@ const (
 	ChangeRoute    = "route"
 	ChangeWayRound = "way_round"
 	ChangeDefault  = "default_route"
+	ChangeRule     = "rule"
 	ChangeTable    = "table"
 )
 
@@ -150,6 +153,7 @@ func (self *Done) Refuse(what string, ipv6 bool, err error) {
 func (self *Done) Why() string {
 	words := map[string]string{
 		ChangeAddress: "address", ChangeRoute: "route", ChangeWayRound: "way round the tunnel", ChangeDefault: "default route",
+		ChangeRule: "rule",
 	}
 	parts := []string{}
 	for _, refusal := range self.Refused {
