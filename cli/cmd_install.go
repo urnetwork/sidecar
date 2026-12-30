@@ -217,15 +217,19 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 
 	skills := &urInstallSkills{network: urOptionString(options, "--network")}
+	helper := &urInstallTunHelper{}
 	if !single {
 		if len(names) == 0 && !yes && !dryRun && !urOptionBool(options, "--all") {
 			skills.available, err = sidecar.ProgramFeaturedSources()
 			if err != nil {
 				return err
 			}
+			if project == "" {
+				helper.find(ctx, cli)
+			}
 		}
-		names, err = urInstallSelect(ctx, cli, options, names, home, stateDirectory, skills)
-		if err != nil || len(names) == 0 && len(skills.selected) == 0 {
+		names, err = urInstallSelect(ctx, cli, options, names, home, stateDirectory, skills, helper)
+		if err != nil || len(names) == 0 && len(skills.selected) == 0 && !helper.picked {
 			return err
 		}
 	}
@@ -244,7 +248,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		teamRequired, requiredNote, readRule = urInstallHarnessTeamRequired(ctx, cli)
 	}
 	if !single {
-		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule, skills)
+		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule, skills, helper)
 	}
 	harness := names[0]
 	if dryRun && urOptionBool(options, "--gateway") {

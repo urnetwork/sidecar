@@ -29,7 +29,7 @@ tests and other documents name.
 
 ## 1. The short version
 
-- **The cases.** Section 10 plans 613 tests, and 172 more have joined since (the front of 10, and 10.7). Each is one
+- **The cases.** Section 10 plans 613 tests, and 185 more have joined since (the front of 10, and 10.7). Each is one
   use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
   person would. It maps every use case to its tests. All 613 have their test (5.2).
 - **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
@@ -531,6 +531,9 @@ A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All a
 The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-20, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-19. All are the
 repository's own Go tests too.
+
+`ur tun`'s root helper (DESIGN.md §17.11.1) adds TUN-1 to TUN-13. TUN-1 to TUN-10 are the repository's own Go tests, which need no
+root but in a container. TUN-11 to TUN-13 are lists that a person works through on real computers.
 
 Git on outside hosts (DESIGN-COMPUTE.md §57) adds GITH-1 to GITH-20. All but GITH-17 are the module's own Go tests too.
 
@@ -1634,6 +1637,19 @@ parentheses.
 | [SHL-17](#shl-17) | `ifconfig` shows ur's tunnel | P1 | third pass, on M13a | package tests |
 | [SHL-18](#shl-18) | A shell to type in | P1 | third pass, on M13a | package tests |
 | [SHL-19](#shl-19) | Every command tells what it does, and plain `ur` is that alone | P1 | third pass, on M13a | package tests |
+| [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
+| [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
+| [TUN-3](#tun-3) | One account, and our `ur` | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-4](#tun-4) | Default traffic, all or nothing | P0 | this release, on M6 | package tests |
+| [TUN-5](#tun-5) | Either end dies | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-6](#tun-6) | Older and newer | P1 | this release, on M6 | package tests |
+| [TUN-7](#tun-7) | The one question | P0 | this release, on M6 | package tests, a pseudo-terminal |
+| [TUN-8](#tun-8) | A right of its own | P0 | this release, on M6 | package tests, Linux containers |
+| [TUN-9](#tun-9) | Setup, doctor and uninstall | P1 | this release, on M6 | package tests, a pseudo-terminal, Linux containers |
+| [TUN-10](#tun-10) | Little inside, little said | P0 | this release, on M6 | package tests |
+| [TUN-11](#tun-11) | On a real Mac | P0 | this release, on M6 | by hand, on arm64 and Intel, the newest macOS and the one before |
+| [TUN-12](#tun-12) | On real Linux | P0 | this release, on M6 | by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd |
+| [TUN-13](#tun-13) | On real Windows | P0 | this release, on M6 | by hand, on Windows 11, x64 and arm64 |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2023,6 +2039,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-254 | `ifconfig` shows ur's tunnel | [SHL-17](#shl-17) |
 | CO-256 | `ifconfig` shows all that is known of the tunnel, to agents too | [SHL-17](#shl-17) |
 | CO-257 | Help for every command, plain `ur` is help alone, `ur harness` opens the console or answers a prompt, and `ur bash` is a shell to type in | [BOT-13](#bot-13), [BOT-15](#bot-15), [SHL-18](#shl-18), [SHL-19](#shl-19) |
+| CO-258 | A root helper opens the tunnel, and `ur setup` installs it | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2968,6 +2985,7 @@ itself (10.1).
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
 | `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19) |
+| `ur tun`'s root helper | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
@@ -3055,6 +3073,7 @@ version 0's.
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
+- TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
 - SKL-1 to SKL-20 and SHL-1 to SHL-19 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
@@ -23446,6 +23465,136 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 **It holds when** — each command of `ur` and each one below it has a text, with every option, fixed word and argument of its own usage lines, and no text names one that isn't there. Every example is taken by the parser that the command itself has. No line is wider than 80 columns. `-h`, `--help`, `-?`, `--?`, `ur help <command>` and `ur <command> help` print the same page on stdout with status 0, at every level, with no daemon, network or sign-in, and never where the word is a script's, a prompt's or another program's. A wrong use is one line of what is wrong, the usage of the nearest command and how to ask, on stderr with status 2, and names what a slip of the hand meant. An option that every command may have is read before the command too. `ur` alone prints the help of `ur -h` with a terminal and without one, reads nothing and asks no daemon, and says how to sign in only where nobody has. It never speaks MCP and never opens the console, and `ur --plain` is no command. An agent in a run reads the same texts, with the options that it has there. All of it as data, for the docs, has every command, sorted and the same from run to run, with those that others start marked. `ur doctor` names a harness whose entry starts plain `ur`, in each of their settings files, and what puts the right one there. What a text says of an option is what the option does
 
 *In* cli/help_test.go: `TestUrHelpIsAskedInEveryWay`, `TestUrHelpOfEveryCommand`, `TestUrRgHelpHasRipgrepsText`, `TestUrHelpLeavesOthersWords`, `TestUrWrongUseNamesTheNearest`, `TestUrAloneIsHelp`, `TestUrHelpDataHasEveryCommand`, `TestUrHelpForAnAgentInARun`. *In* cli/help_texts_test.go: `TestUrHelpTexts`, `TestUrHelpUsageIsTheProgramsOwn`. *In* cli/cmd_doctor_test.go: `TestDoctorNamesAHarnessThatStartsPlainUr`. *In* cli/command_words_test.go: `TestUrCommandFirst`, `TestUrHarnessCommandWrongUse`. *In* cli/cmd_option_words_test.go: `TestUrOptionWords`. *In* cli/harness_console_terminal_test.go: `TestUrHarnessConsolePreservesCommandRoutes`. *In* cli/harness_console_live_unix_test.go: `TestUrHarnessConsoleOnPty`. *In* mcp/harness_install_plain_test.go: `TestHarnessPlainUrServersAreNamed`. *In* urhelp and urhelp/urhelptest: the reading of a text, the page, the nearest name, and the check that finds what a text lacks. That the sentences are true is by reading.
+
+#### TUN. `ur tun`'s root helper
+
+*From DESIGN.md §17.11.1. TUN-1 to TUN-10 are the repository's own Go tests, on a kernel that only writes down what it is asked. Where they need two accounts or a real device they run in a container as root. The last three are lists for a person at a real computer: a system's own question, its settings and its sleep are in no container.*
+
+<a id="tun-1"></a>
+
+##### TUN-1. Two requests, and nothing else
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — The helper takes `hello` and then `set`, as often as the tunnel changes, in that form alone. An unknown field, a message too long, cut short or with more behind it, a wrong type or a number out of range ends the connection, and the tunnel with it. Fuzzed bytes never stop the reader
+
+*In* tunhelper/tunhelper_test.go: `TestMessageGoesThere`, `TestReadRefusesWhatIsNoMessage`, `TestReadStopsAtTheMostBytes`, `TestReadTellsAnEndFromACut`, `FuzzRead`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestHelloAloneOpensNothing`, `TestOutOfBoundsEndsTheTunnel`.
+
+<a id="tun-2"></a>
+
+##### TUN-2. Its own bounds
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31; DESIGN.md §17.11.1*
+
+**It holds when** — Each row of the bounds holds at its edge and one past it, whatever `ur` asks: counts, addresses, routes, zones. A route that another interface already covers is left to it and counted, an address there stays off, and another program's file for a name stays. A link where the helper writes or reads leads it nowhere. Setting the same again changes nothing, and another address takes the tunnel's routes along, so that no program calls from one that is gone
+
+*In* tunhelper/tunhelper_test.go: `TestAddressBounds`, `TestRouteBounds`, `TestZoneBounds`, `TestCheckCounts`. *In* cli/ur-tun-helper/helper_darwin_test.go: `TestWhatOthersHaveStaysTheirs`, `TestAddressTakesNoHostsPlace`, `TestFilesFollowNoLink`, `TestSetChangesOnlyTheDifference`, `TestRoutesLeanOnAnAddressThatStays`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLeavesOutWhatItWouldRefuse`.
+
+<a id="tun-3"></a>
+
+##### TUN-3. One account, and our `ur`
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-32; DESIGN.md §17.11.1*
+
+**It holds when** — Another account can't open the socket, and is refused by the kernel's word for it where it could. On macOS a program that URnetwork didn't sign as `ur` is told so at its first message and gets nothing, whichever part of the signature is missing, and one whose message came from another program is judged by that one. One's own build is heard only where root's plist says so, which its own `ur tun helper install` writes after saying what that means, and a release's takes out again. An agent's `ur tun`, `ur tun helper install` and `remove` are refused, and nothing is asked
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestAnotherAccountIsNotHeard`, `TestOnlyOurUrIsHeard`, `TestOurSignatureIsAllOfIt`, `TestKernelNamesTheOneWhoWroteLast`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperTakesNoUrThatIsNotOurs`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperForOnesOwnBuild`, `TestTunHelperIsNoAgentsToInstall`.
+
+<a id="tun-4"></a>
+
+##### TUN-4. Default traffic, all or nothing
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-32, Q-BRIDGE-12; DESIGN.md §17.11.1*
+
+**It holds when** — With default traffic on, the ways round go on before the default route's parts and come off after them, and follow the computer to another network, also one whose gateway has the same address, or back to the same one. With no default route, another VPN's half or a refused part, none of it is on, the network's own addresses work, and `ur tun` and the helper's log say which route it was and the kernel's reason. On a computer with IPv6 that holds for IPv6's halves too, so no IPv6 leaves beside the tunnel. On a kernel that looks a bound socket's default route up at 0.0.0.0 and ::, as macOS' does, the daemon's own sockets go round the tunnel to every address, and every other program's traffic goes into it. A kernel that takes no route into a tunnel without an address of its family, as macOS' does, takes them all, for a device that has claimed no address too. The daemon's own sockets are bound before it is on and let go after it is off. No second question comes
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestDefaultTrafficGoesRoundForTheComputersOwn`, `TestNetworkThatCameBackGetsItsWaysRoundAgain`, `TestNetworkWithTheSameGatewayGetsNewWaysRound`, `TestDefaultTrafficNeedsAnAddressOfEachFamily`, `TestBoundSocketsGoRoundTheTunnel`, `TestDefaultTrafficIsAllOrNothing`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperBindsBeforeDefaultTraffic`, `TestTunHelperHoldsDefaultTraffic`. *In* cli/tun_own_address_darwin_test.go: `TestTunDarwinGivesTheUtunAnAddressOfEachFamily`, `TestTunDarwinHoldsDefaultTrafficWithoutAnIpv6Address`, `TestTunDarwinNetworkWithTheSameGatewayGetsNewHostRoutes`, `TestTunHelperGivesTheTunnelAnAddressOfEachFamily`, `TestTunHelperTakesTheNextAddressBesideAnotherAccounts`, `TestTunHelperSaysWhatMacosRefused`. *In* cli/tun_darwin_test.go: `TestTunDarwinBoundSocketsKeepTheHostsRoute`, `TestTunDarwinExitsHoldBesideAnotherVpnsHalf`.
+
+<a id="tun-5"></a>
+
+##### TUN-5. Either end dies
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — `ur tun down`, a dead daemon and a dead helper each leave no route, rule, address, name or device of ours. After a dead helper the tunnel comes back by itself, with nobody asked. What it left is off once the next one starts, and a living one's things stay. Two people's tunnels don't touch each other
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestTunnelFromOpenToEnd`, `TestNextRunTakesOffWhatACrashLeft`. *In* cli/tun_helper_darwin_test.go: `TestTunHelperLostEndsTheTunnel`, `TestLostTunComesBack`.
+
+<a id="tun-6"></a>
+
+##### TUN-6. Older and newer
+
+*P1 · this release, on M6 · package tests · from D-BRIDGE-33; DESIGN.md §17.11.1*
+
+**It holds when** — A helper answers a later `ur` with its own protocol, and today's `ur` works with every helper ever released. An installed helper as new as this `ur`'s is not replaced. An older one works, and `ur tun helper` says that this `ur` has a newer
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestHelloAloneOpensNothing`. *In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperSaysWhatIsThere`, `TestTunHelperInstallsOverAnOlderOneAlone`.
+
+<a id="tun-7"></a>
+
+##### TUN-7. The one question
+
+*P0 · this release, on M6 · package tests, a pseudo-terminal · from D-BRIDGE-34, Q-BRIDGE-12; DESIGN.md §17.11.1*
+
+**It holds when** — The words of DESIGN.md §17.11.1 come before anything else, all internet traffic of the computer among them. Only y or yes goes on. A no, a refused password, an account that can't administer the computer and no terminal each say what to do and leave the computer as it was. `--dry-run` prints each of root's steps, and the ones that run are the same. A copy that isn't what `ur` wrote, or a folder that others can change, stops it before anything uses it
+
+*In* cli/cmd_tun_helper_darwin_test.go: `TestTunHelperAsksOnceAndInstalls`, `TestTunHelperNoLeavesEverything`, `TestTunHelperNeedsATerminalAndAnAdministrator`, `TestTunHelperDryRunShowsTheVerySteps`, `TestTunHelperUsesNoCopyThatChanged`, `TestTunHelperRemoves`.
+
+<a id="tun-8"></a>
+
+##### TUN-8. A right of its own
+
+*P0 · this release, on M6 · package tests, Linux containers · from D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — A daemon with the file capability, one in a container with NET_ADMIN, an enclave's, root's own and an elevated one on Windows open the tunnel as before and never look for the helper. Linux without systemd keeps the `setcap` line
+
+*In* cli/tun_helper_darwin_test.go: `TestTunHelperIsNotAskedByRoot`.
+
+<a id="tun-9"></a>
+
+##### TUN-9. Setup, doctor and uninstall
+
+*P1 · this release, on M6 · package tests, a pseudo-terminal, Linux containers · from CO-258; DESIGN.md §17.11.1*
+
+**It holds when** — `ur setup` ends with the helper checked, installs it after every harness, and stands without it when the password isn't given. `--all --yes` leaves it out. `ur doctor` tells one that is missing, switched off, writable by somebody else and too old apart, and runs no `sudo`. `ur uninstall` says that it stays, and how to remove it. uninstall.sh removes it for every account, also with a broken `ur` or none. A release's `ur.app` has it beside `ur`, signed under its own name
+
+*In* cli/cmd_tun_helper_setup_darwin_test.go: `TestInstallOffersTheTunHelperAndPutsItLast`, `TestInstallWithoutThePasswordKeepsTheRest`, `TestInstallOffersTheTunHelperOnlyToAPerson`, `TestInstallLeavesTheTunHelperUncheckedWhereItIsLittleUse`, `TestInstallWithNoHarnessStillOffersTheTunHelper`, `TestInstallQuestionNamesTheTunHelper`, `TestUninstallAndDoctorSeeTheTunHelper`. In mmm, `mmm/uninstall_sh_test.go`: TestUninstallTakesTheTunHelperOfEveryAccount. In build, `all/ur_macos_release_test.go`: TestUrMacosShipsTheTunHelperOnBothArchitectures.
+
+<a id="tun-10"></a>
+
+##### TUN-10. Little inside, little said
+
+*P0 · this release, on M6 · package tests · from D-BRIDGE-31, I-13; DESIGN.md §17.11.1*
+
+**It holds when** — The helper's imports are on the list, and nothing in it dials, listens on a network or starts a program. Its log holds no address, range, name or interface, also of a request that it refused
+
+*In* cli/ur-tun-helper/helper_darwin_test.go: `TestImportsAreTheListed`, `TestLogNamesNothingOfTheNetwork`.
+
+<a id="tun-11"></a>
+
+##### TUN-11. On a real Mac
+
+*P0 · this release, on M6 · by hand, on arm64 and Intel, the newest macOS and the one before · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — `cli/ur-tun-helper/try-on-a-mac.sh` passes, with nothing under "Didn't pass" or "Left out": macOS answers each of the helper's calls as the helper expects (`TestRealKernelTakesWhatTheTunnelNeeds` and `TestRealKernelLetsBoundSocketsGoRound`, which root runs); a tunnel opened as root reads and writes in the person's own process; a program we didn't sign isn't heard; the computer's internet traffic goes into the tunnel, IPv6 too, with the ways round it, and comes back; another account gets nothing; `kill -9` of either end leaves nothing; `ur tun helper install` and `remove` work; and, where the person says yes, a network that goes and comes back, and sleep. Then, with an `ur` that we signed, which no Mac of ours has had yet: it is heard, and a program with another company's Developer ID isn't. Then, from a release's `.pkg`, install.sh and Homebrew: `ur setup` and a first `ur tun`, with a password and with Touch ID, over ssh, and for an account that isn't an administrator's. Another program, `curl`, reaches another device by name. Default traffic goes through an exit, with no second question. `kill -9` of either end, sleep, another Wi-Fi, a cable pulled, a restart with the power cut, two accounts at once, the URnetwork app beside it. Switched off in System Settings, `ur tun` names the switch; what macOS shows there and in its notice is written down here. An update, and `ur tun helper remove`, leave `netstat -rn`, `scutil --dns` and `/etc/resolver` as they were
+
+**Done so far** — 2026-12-29, arm64, Darwin 27.2: the script's first form passed at its first run. The helper opened utun8 as root and handed it to a program of user 501, which read a packet from it and wrote one into it; `ping` was answered through it; no name, address, route, interface or file was left. The second form, the same evening: a helper as `ur` installs it didn't hear a program that we didn't sign; `ur tun helper install`, `ur doctor` and `ur tun helper remove` did what they say; everything was taken off. Every part with the internet traffic failed: macOS refused IPv6's halves, since the tunnel had only an IPv4 address. The third form, at 23:25, with all its parts: macOS took each address and route as the helper expects; the internet traffic went into the tunnel, IPv6 too, and came back; another account got nothing; either side killed, the network's return and sleep left nothing. One line failed: with the internet traffic taken, a socket bound to en0, as the daemon's own are, found the network unreachable, since the half 0.0.0.0/1 hid en0's default route from it. The fourth, `try-on-a-mac.sh internet`, at 23:51, with the default route in parts that leave 0.0.0.0 and :: out: a program's traffic went into the tunnel and bound sockets by en0, for IPv4 and IPv6; the traffic was asked for twice, given back, and nothing was left. The script said that its first part didn't pass, since it expected IPv4's error for IPv6 as well where the halves hide the way: its own mistake, put right. **Still to run with the parts,** at the release's own try: another account, either side killed, the network's return, sleep, install and removal, which passed with the halves
+
+<a id="tun-12"></a>
+
+##### TUN-12. On real Linux
+
+*P0 · this release, on M6 · by hand, on Ubuntu, Debian, Fedora and Arch, a server under systemd-networkd, and WSL2 with systemd · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the packages and from install.sh, with `ip route`, `ip rule` and `resolvectl` as they were at the end. SELinux lets the descriptor pass. Default traffic goes without a mark, on sockets bound to the interface, and is held on a kernel before 5.7. systemd-networkd, which by default removes rules that aren't its own, is seen to leave ours or the tunnel says so
+
+<a id="tun-13"></a>
+
+##### TUN-13. On real Windows
+
+*P0 · this release, on M6 · by hand, on Windows 11, x64 and arm64 · from D-BRIDGE-31 to D-BRIDGE-34; DESIGN.md §17.11.1*
+
+**It holds when** — As TUN-11, from the zip and winget, with Windows' own question for an administrator, for a standard user and with Administrator protection on, over ssh, and with the URnetwork app's service beside it. The packets a second through the pipe are measured against an elevated daemon's own Wintun
 
 #### TUNE. Tuning in the app
 

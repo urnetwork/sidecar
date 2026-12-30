@@ -729,6 +729,37 @@ func TestTunWindowsCarvedHostRoutesFollowTheDefaultRoute(t *testing.T) {
 	}
 }
 
+// An adapter that went and came back without the host route this interface put on: a sync puts it on again
+// (tun_host_routes_test.go's root cause, through the interface).
+func TestTunWindowsNetworkThatCameBackGetsItsHostRouteAgain(t *testing.T) {
+	world := newTestWindowsWorld(t)
+	world.ipHelper.table = testWindowsHostTable()
+	iface := world.open(t)
+	if err := iface.SetCarved(testWindowsCarve("203.0.113.53")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"add host route 203.0.113.53 by 192.0.2.1 on 0x10"}
+	for name, sync := range map[string]func() error{
+		"SetExits":  func() error { _, err := iface.SetExits(true); return err },
+		"SetCarved": func() error { return iface.SetCarved(testWindowsCarve("203.0.113.53")) },
+	} {
+		world.ipHelper.replaceRoutes(func(held urTunWindowsRoute) bool { return held.dst == netip.MustParsePrefix("203.0.113.53/32") })
+		world.ipHelper.take()
+		if err := sync(); err != nil {
+			t.Fatal(err)
+		}
+		if calls := world.ipHelper.take(); !slices.Equal(calls, want) {
+			t.Errorf("%s: %v", name, calls)
+		}
+		if err := sync(); err != nil || 0 < len(world.ipHelper.take()) {
+			t.Errorf("%s again wrote what is there: %v", name, err)
+		}
+	}
+}
+
 // What the host refuses of a host route: one already there by the time it is written is left to its holder and never
 // removed; one IP Helper refuses is counted, with no address in the words, and tried again at the next SetCarved; one
 // that will not come off is kept and tried again; and exits whose halves will not go on leave no host route on.
