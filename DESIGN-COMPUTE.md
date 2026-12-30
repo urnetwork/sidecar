@@ -3634,9 +3634,10 @@ Examples:        that work as they stand, each with what it does
 See also:        at most three
 ```
 
-- **Asking** works in every way at every level: `-h`, `--help`, `-?`, `--?`, `ur help <command> [<subcommand>]`, and `ur <command> help` where `help` can't be an argument. Never past a lone `--`, and never inside a script, a prompt or another program's words. `ur git <command> -h` and `ur jj <command> -h` are ur's own, and say what is special here. `ur rg -h` has ur's text and then ripgrep's.
-- **It needs nothing:** no daemon, no network, no sign-in. It goes to stdout with status 0. Where nobody has signed in on the computer, `ur -h` says that `ur login` does that.
-- **A wrong use** goes to stderr with status 2: what is wrong in one line, the usage of the nearest command, and how to ask. A slip of the hand is answered with the name that was meant.
+- **Asking** works in every way at every level: `-h`, `--help`, `-?`, `--?`, `ur help <command> [<subcommand>]`, and `ur <command> help` where `help` can't be an argument: an id or a number is never `help`, and nor is a word that leaves the command without what it needs, as in `ur run help`. Never past a lone `--`, and never inside a script, a prompt or another program's words. `ur git <command> -h` and `ur jj <command> -h` are ur's own, and say what is special here. `ur rg -h` has ur's text and then ripgrep's.
+- **It needs nothing:** no daemon, no network, no sign-in. It goes to stdout with status 0. Where nobody has signed in on the computer, `ur -h` says that `ur login` does that, and so does any command that needs the network. The instance's own file says whether anybody has.
+- **A wrong use** goes to stderr with status 2: what is wrong in one line, the usage of the nearest command, and how to ask. A slip of the hand is answered with the name that was meant, in `ur git` and `ur jj` too, which keep git's and jj's own statuses.
+- **Options that every command may have** stand before the command too: `ur --json mail list` and `ur mail --json list` are `ur mail list --json` (CO-252).
 - **One text for each,** in package `urhelp`, one file each. It has no usage lines and no list of the commands below it: those come from the commands' own registration, so the two can't differ. Agents read the same texts by `ur help` in their `ur` tool and in `ur bash`, with the options that they have there.
 - **What holds it:** each command, option and argument has its text, no text names what isn't there, and every example is one that `ur` takes (INTEGRATION.md SHL-19).
 - **For the docs,** `cli/ur-help-data` writes all of them as one JSON file: command, group, usage, sentences, options, examples and what to see next. The commands that agents, git and apps start by themselves are marked.
