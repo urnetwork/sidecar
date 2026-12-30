@@ -264,3 +264,75 @@ func TestProgramPackSetupAnswersAMovedImport(t *testing.T) {
 	active.binding.Phase, active.failure, active.canStop, active.canRetry, active.canWake = "failed", "snapshot", false, true, true
 	act("setup")
 }
+
+// An import whose looks say which of them went by the record their page began with.
+type importPageFixture struct {
+	*importLiveFixture
+	looks []bool
+	// This device's files are newer than the record a page begins with, so only a look that asks the store sees the import.
+	newer bool
+}
+
+// The state, and whether the look at it was a page's.
+func (self *importPageFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	page := recordSyncOnceOf(ctx).stands()
+	self.looks = append(self.looks, page)
+	if page && self.newer {
+		return nil, ErrProgramImportUnavailable
+	}
+	return self.importLiveFixture.importState(ctx, entry)
+}
+
+// A person's imports, one of which another device replaces under a page's looks: the first look past them finds it.
+type importReplacedStore struct {
+	*importControlStore
+	replaced func()
+}
+
+// The imports as they are now.
+func (self *importReplacedStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	if self.replaced != nil && !recordSyncOnceOf(ctx).stands() {
+		self.replaced()
+		self.replaced = nil
+	}
+	return self.importControlStore.DefinitionSnapshot(ctx)
+}
+
+// Every look a page of imports takes goes by the record as its read began, and the store is asked once more at the end
+// (§43.13). An act's own looks each ask the store, and only the page it answers with goes by one.
+func TestProgramPackPageGoesByOneRecord(t *testing.T) {
+	settings, live := testImportLive(t, nil)
+	name := live.saved[0].Reference.Name
+	host := &importPageFixture{importLiveFixture: live}
+	settings.ImportHost = host
+	reads := func(what string, rereads int, looks ...bool) {
+		t.Helper()
+		host.looks = nil
+		again := 0
+		settings.importReread = func(error) { again++ }
+		rows, err := settings.InstalledPacks(t.Context(), name)
+		if err != nil || len(rows) != 1 || rows[0].Phase != "ready" || again != rereads || !slices.Equal(host.looks, looks) {
+			t.Errorf("%s: %+v, %v, after %d reads again and the looks %v", what, rows, err, again, host.looks)
+		}
+	}
+	reads("a page", 0, true, true)
+	host.newer = true
+	reads("a page whose device's files are newer", 0, true, false, false)
+	host.newer = false
+
+	store := settings.importStore.(*importControlStore)
+	settings.importStore = &importReplacedStore{importControlStore: store, replaced: func() {
+		store.current.EntryId = NewId()
+		live.active.binding.EntryId = store.current.EntryId
+	}}
+	reads("a page whose import another device replaced", 1, true, true, true, true)
+
+	request := testImportAction(t, settings, "stop")
+	host.looks = nil
+	if page, err := settings.ControlPack(t.Context(), request, true); err != nil || page.Phase != "stopped" || live.applied != 1 {
+		t.Fatalf("a stop: %+v, %v", page, err)
+	}
+	if len(host.looks) < 4 || host.looks[0] || host.looks[1] || slices.Contains(host.looks[len(host.looks)-2:], false) {
+		t.Errorf("a stop's looks went by a page's record: %v", host.looks)
+	}
+}

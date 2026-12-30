@@ -401,8 +401,11 @@ func (self *ProgramSettings) actedImport(ctx context.Context, name string) (item
 	if host, ok := self.ImportHost.(programImportLiveHost); ok {
 		clock = host.importClock()
 	}
-	err = self.readImport(ctx, clock, func() (err error) {
-		item, state, _, err = self.currentImport(ctx, name)
+	err = self.readImport(ctx, clock, func() error {
+		_, err := self.importPage(ctx, func(ctx context.Context) (items []*ProgramImportProgress, err error) {
+			item, state, _, err = self.currentImport(ctx, name)
+			return []*ProgramImportProgress{item}, err
+		})
 		return err
 	})
 	return item, state, err

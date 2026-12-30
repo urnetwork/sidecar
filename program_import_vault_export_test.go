@@ -85,9 +85,9 @@ const (
 
 // Calls write at that point of each read of the person's programs for which moves says so, and has this device sync it.
 // The caller calls the function it answers when it is done.
-func moveImportVault(t *testing.T, owner *programImportOwner, at int, moves func() bool, write func()) func() {
+func moveImportVault(t *testing.T, owner *programImportOwner, at int, looks bool, moves func() bool, write func()) func() {
 	t.Helper()
-	return besideImportVault(t, owner, at, moves, func() {
+	return besideImportVault(t, owner, at, looks, moves, func() {
 		write()
 		if err := owner.store.record.Reader().Sync(t.Context(), owner.scope.vaultId); err != nil {
 			t.Error(err)
@@ -95,8 +95,9 @@ func moveImportVault(t *testing.T, owner *programImportOwner, at int, moves func
 	})
 }
 
-// Calls beside at that point of each read for which moves says so, as moveImportVault does.
-func besideImportVault(t *testing.T, owner *programImportOwner, at int, moves func() bool, beside func()) func() {
+// Calls beside at that point of each read for which moves says so, as moveImportVault does. With looks a read that asks
+// the store for nothing, as most of a page's do, is one too.
+func besideImportVault(t *testing.T, owner *programImportOwner, at int, looks bool, moves func() bool, beside func()) func() {
 	t.Helper()
 	reader, writer := owner.store.record.Reader(), owner.store.record.writer
 	log := reader.readLog(owner.scope.vaultId)
@@ -114,7 +115,10 @@ func besideImportVault(t *testing.T, owner *programImportOwner, at int, moves fu
 	synced, asks := readSync(), importVaultMoved
 	bind(func() RecordAuthView {
 		if !log.syncLock.TryLock() {
-			// the sync's own
+			// the sync's own, with which each read begins, also one that goes by what its page read before
+			if looks {
+				asks = 0
+			}
 			return auth()
 		}
 		log.syncLock.Unlock()
@@ -123,7 +127,7 @@ func besideImportVault(t *testing.T, owner *programImportOwner, at int, moves fu
 		}
 		if asks++; asks == at && moves() {
 			beside()
-			synced = readSync()
+			synced, asks = readSync(), at
 		}
 		return auth()
 	})
@@ -137,7 +141,7 @@ func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportRefe
 	t.Helper()
 	owner, rereads := newImportVaultOwner(t, store, &importVaultRooms{}), 0
 	owner.settings.importReread = func(error) { rereads++ }
-	defer moveImportVault(t, owner, importVaultMoved, func() bool { return rereads < moves }, write)()
+	defer moveImportVault(t, owner, importVaultMoved, false, func() bool { return rereads < moves }, write)()
 	err := owner.bindImportRuntime(t.Context(), ref)
 	return rereads, err
 }
@@ -148,13 +152,48 @@ func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportRefe
 func CrossImportReadsFixture(t *testing.T, store *ProgramStore, ref *ProgramImportReference, crossed func(read int) bool, write func()) (int, int, error) {
 	t.Helper()
 	owner, reads := newImportVaultOwner(t, store, &importVaultRooms{}), 0
-	defer moveImportVault(t, owner, importVaultCrossed, func() bool { reads++; return crossed(reads) }, write)()
+	defer moveImportVault(t, owner, importVaultCrossed, true, func() bool { reads++; return crossed(reads) }, write)()
 	if ref != nil {
 		err := owner.bindImportRuntime(t.Context(), ref)
 		return 0, reads, err
 	}
 	rows, err := owner.settings.InstalledPacks(t.Context(), "")
 	return len(rows), reads, err
+}
+
+// ImportPageSyncsFixture answers how often the page of what is installed, on store's own device, asked the store for the
+// person's record.
+func ImportPageSyncsFixture(t *testing.T, store *ProgramStore) (int, error) {
+	t.Helper()
+	owner := newImportVaultOwner(t, store, &importVaultRooms{})
+	reader, writer := owner.store.record.Reader(), owner.store.record.writer
+	log := reader.readLog(owner.scope.vaultId)
+	readSync := func() uint64 {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		return log.readSyncNumber
+	}
+	bind := func(auth func() RecordAuthView) {
+		writer.stateLock.Lock()
+		defer writer.stateLock.Unlock()
+		writer.authFunc = auth
+	}
+	_, _, auth := writer.binding()
+	// a read of the programs asks for their rights once its sync is over
+	synced, syncs := readSync(), 0
+	bind(func() RecordAuthView {
+		if number := readSync(); number != synced {
+			synced = number
+			syncs++
+		}
+		return auth()
+	})
+	defer bind(auth)
+	rows, err := owner.settings.InstalledPacks(t.Context(), "")
+	if err == nil && len(rows) != 1 {
+		t.Errorf("the page shows %d imports", len(rows))
+	}
+	return syncs, err
 }
 
 // CrossProgramReadsFixture answers how many reads of the person's programs act made on store's own device, where write
@@ -166,7 +205,7 @@ func CrossProgramReadsFixture(t *testing.T, store *ProgramStore, crossed func(re
 		t.Fatal(err)
 	}
 	owner, reads := &programImportOwner{store: store, scope: scope}, 0
-	defer moveImportVault(t, owner, importVaultCrossed, func() bool { reads++; return crossed(reads) }, write)()
+	defer moveImportVault(t, owner, importVaultCrossed, false, func() bool { reads++; return crossed(reads) }, write)()
 	act()
 	return reads
 }
@@ -180,7 +219,7 @@ func CutProgramReadFixture(t *testing.T, store *ProgramStore, cut func(), act fu
 		t.Fatal(err)
 	}
 	owner, done := &programImportOwner{store: store, scope: scope}, false
-	defer besideImportVault(t, owner, importVaultCrossed, func() bool { return !done }, func() { done = true; cut() })()
+	defer besideImportVault(t, owner, importVaultCrossed, false, func() bool { return !done }, func() { done = true; cut() })()
 	act()
 	return done
 }
@@ -202,7 +241,7 @@ func CutImportInstallationFixture(t *testing.T, store *ProgramStore, programId I
 	if err := receipt.save(ProgramSha256{1}, NewId()); err != nil {
 		t.Fatal(err)
 	}
-	defer besideImportVault(t, owner, importVaultMoved, func() bool { return !done }, func() { done = true; cut() })()
+	defer besideImportVault(t, owner, importVaultMoved, false, func() bool { return !done }, func() { done = true; cut() })()
 	install, err := owner.installation(t.Context(), version.EntryId, Id{}, ProgramSha256{})
 	if err == nil && (install.receipt.installedEntryId != version.EntryId || len(install.enclaveIds) != 1) {
 		t.Errorf("the installation: %+v", install)

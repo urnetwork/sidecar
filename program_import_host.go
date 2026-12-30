@@ -201,10 +201,48 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 	}
 	var items []*ProgramImportProgress
 	err := self.readImport(ctx, clock, func() (err error) {
-		items, err = self.installedPacks(ctx, name)
+		items, err = self.importPage(ctx, func(ctx context.Context) ([]*ProgramImportProgress, error) {
+			return self.installedPacks(ctx, name)
+		})
 		return err
 	})
 	return items, err
+}
+
+// One read of a page of imports. It looks at the person's record some twenty times for each of them, and all those looks
+// go by the record as the store had it when the read began, so the store is asked once for them (§43.13). It is asked
+// once more at the end: an import that isn't the one shown any more moved under the page. What refuses such a read is
+// looked at again with every look asking for itself, since this device's own files can be newer than the record the page
+// began with. No act goes by a page: ControlPack reads for itself.
+func (self *ProgramSettings) importPage(ctx context.Context, read func(ctx context.Context) ([]*ProgramImportProgress, error)) ([]*ProgramImportProgress, error) {
+	if self == nil || self.importStore == nil {
+		return read(ctx)
+	}
+	look, end := withRecordSyncOnce(ctx)
+	defer end()
+	items, err := read(look)
+	if errors.As(err, new(*programImportMovedError)) || err != nil && !errors.Is(err, ErrProgramImportChanged) && !errors.Is(err, ErrProgramImportUnavailable) {
+		return nil, err
+	}
+	var shown *ProgramDefinitionSnapshot
+	if err == nil {
+		shown, err = self.importStore.DefinitionSnapshot(look)
+	}
+	if err != nil {
+		return read(ctx)
+	}
+	latest, err := self.importStore.DefinitionSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		before, beforeErr := item.Reference.versionIn(shown)
+		after, afterErr := item.Reference.versionIn(latest)
+		if (beforeErr == nil) != (afterErr == nil) || beforeErr == nil && before.EntryId != after.EntryId {
+			return nil, importMoved("its record", nil)
+		}
+	}
+	return items, ctx.Err()
 }
 
 // Calls read, and again where an import moved under it, as often and as long as the settings let it. read takes every

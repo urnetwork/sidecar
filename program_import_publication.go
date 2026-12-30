@@ -346,7 +346,10 @@ func removedImportVersion(versions []*ProgramVersion, name string) (*ProgramVers
 // Preserve signed references and local withdrawal notices on another
 // enrolled reader, without any local provider, setup or action claims.
 func (self *programImportOwner) ListImports(ctx context.Context) ([]*ProgramImportProgress, error) {
-	view, err := self.DefinitionSnapshot(ctx)
+	// each receipt is held to the record as it stood when the list was begun, and the store is asked again at the end
+	look, end := withinRecordSyncOnce(ctx)
+	defer end()
+	view, err := self.DefinitionSnapshot(look)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +375,7 @@ func (self *programImportOwner) ListImports(ctx context.Context) ([]*ProgramImpo
 		names[ref.Name] = true
 		row := &ProgramImportProgress{Phase: "unavailable", Reference: ref.clone()}
 		if version.WriterSidecarId == self.deviceId {
-			if current, err := self.importReceipt(ctx, version); err == nil {
+			if current, err := self.importReceipt(look, version); err == nil {
 				row = current
 			}
 		}

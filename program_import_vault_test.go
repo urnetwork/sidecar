@@ -119,6 +119,20 @@ func TestProgramImportReadsACrossedRecordAgain(t *testing.T) {
 	}
 }
 
+// A page of imports asks the store for the person's record twice: as its read begins, and once all of it is read (§43.13).
+func TestProgramImportPageAsksForTheRecordTwice(t *testing.T) {
+	world := newTestRecordWorld(t)
+	writer := world.device(true).open()
+	store := testOpenProgramStore(t, writer)
+	sidecar.InstallImportFixture(t, store)
+	if err := writer.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if syncs, err := sidecar.ImportPageSyncsFixture(t, store); err != nil || syncs != 2 {
+		t.Errorf("the page asked for the record %d times: %v", syncs, err)
+	}
+}
+
 // What a change to an import left when this device went away is taken up for every room whose record reads. One that does
 // not is told of, and holds back no other.
 func TestProgramImportRecoveryPassesAnUnreadRoom(t *testing.T) {
