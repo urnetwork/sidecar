@@ -54,6 +54,11 @@ type MxEdgeSettings struct {
 	// Sessions at once from one sender /24 or /48 to one network in this process, past which the
 	// handshake closes (reading 1). Default 2, as §15.4 fixes it.
 	NetworkSenderSessionCount int `yaml:"network_sender_sessions"`
+	// How long a session past NetworkSenderSessionCount waits for one of the sender's others to end before
+	// its handshake closes. Default 5 s: a sender's next connection meets its last one's end within a round
+	// trip to the receiver, a session of one small message takes about a second, and a sender waits for a
+	// handshake far longer (Postfix 300 s).
+	NetworkSenderWaitTimeout time.Duration `yaml:"network_sender_wait"`
 	// Sessions at once to one network in this process, past which the handshake closes (reading 1).
 	// Default 256, reading 2's proposal, tuned at T5.
 	NetworkSessionCount int `yaml:"network_sessions"`
@@ -282,6 +287,7 @@ func DefaultMxEdgeSettings() *MxEdgeSettings {
 		SenderSessionCount:           8,
 		SenderAggregateSessionCount:  32,
 		NetworkSenderSessionCount:    2,
+		NetworkSenderWaitTimeout:     5 * time.Second,
 		NetworkSessionCount:          256,
 		ProcessSessionCount:          50000,
 		DialogTimeout:                5 * time.Minute,

@@ -8,7 +8,8 @@
 //  2. sidecar.yml's mxedge gate, and the router's own readiness: closed or not ready, internal_error;
 //  3. route on SNI alone through {mxr_<net>} (route_cache.go): no SNI or an unknown, suspended or
 //     released name, unrecognized_name; Redis unanswered, internal_error;
-//  4. the network's gate and its caps (caps.go's AdmitNetwork, reading 1): internal_error;
+//  4. the network's gate and its caps (caps.go's AdmitNetwork, reading 1), the sender's own cap there after a
+//     short wait for one of its sessions to end: internal_error;
 //  5. its lease on meter mx (splice.go): spent, internal_error;
 //  6. Find <network_id>:smtp/25/<host> with the process's K client ids and open StreamOpen{ticket,
 //     MailIngress, early_data} through MxEdgeDialer, the hello's first 2,048 B in early_data and the
@@ -430,6 +431,33 @@ func (self *MxEdgeService) serveRouter(session *mxSession) string {
 	return result
 }
 
+// AdmitNetwork for a session past its sender's cap at networkId: waits up to NetworkSenderWaitTimeout for the
+// sender's other sessions there to end, and takes the first place that one leaves. The wait counts nothing at the
+// network, and as many can wait as the sender's caps let connect. A drain ends it, since the sender then retries
+// another process sooner.
+func (self *MxEdgeService) awaitNetworkSender(hold *mxCapHold, networkId sidecar.Id) mxCapRefusal {
+	expired := make(chan struct{})
+	stop := self.clock.AfterFunc(self.settings.NetworkSenderWaitTimeout, func() {
+		close(expired)
+	})
+	defer stop()
+	for {
+		refusal, sessionEnded := self.caps.AdmitNetworkOrEnd(hold, networkId)
+		if sessionEnded == nil {
+			return refusal
+		}
+		select {
+		case <-sessionEnded:
+		case <-expired:
+			return refusal
+		case <-self.router.holds.draining:
+			return refusal
+		case <-self.ctx.Done():
+			return refusal
+		}
+	}
+}
+
 // Steps 4 to 7 for a session whose SNI named route, returning its result and the bytes it passed.
 func (self *MxEdgeService) routeNetwork(session *mxSession, hello *MxClientHello, sni string, route *MailRoute) (string, int64) {
 	router := self.router
@@ -440,7 +468,11 @@ func (self *MxEdgeService) routeNetwork(session *mxSession, hello *MxClientHello
 		self.closeRouterHandshake(session, MxTlsAlertInternalError)
 		return mxSessionResultGateClosed, 0
 	}
-	if refusal := self.caps.AdmitNetwork(session.hold, networkId); refusal != mxCapRefusalNone {
+	refusal := self.caps.AdmitNetwork(session.hold, networkId)
+	if refusal == mxCapRefusalNetworkSender {
+		refusal = self.awaitNetworkSender(session.hold, networkId)
+	}
+	if refusal != mxCapRefusalNone {
 		self.metrics.capRefusals.Add(1, string(refusal))
 		self.closeRouterHandshake(session, MxTlsAlertInternalError)
 		return mxSessionResultNetworkCap, 0

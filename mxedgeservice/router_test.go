@@ -446,21 +446,15 @@ func (self *testRouter) dialFrom(sender string, serverName string) (*testClient,
 // session to end, and the closed-handshake memory to answer 451 for the sender's next plaintext try.
 func (self *testRouter) expectClosedHandshake(sender string, serverName string, alert mxedgeservice.MxTlsAlert) {
 	self.t.Helper()
-	self.expectClosedHandshakeBeside(sender, serverName, alert, 0)
-}
-
-// expectClosedHandshake with running sessions open beside it, which go on.
-func (self *testRouter) expectClosedHandshakeBeside(sender string, serverName string, alert mxedgeservice.MxTlsAlert, running int) {
-	self.t.Helper()
 	client := self.reachTls(sender)
 	client.write(string(testRouterHello(serverName, 64)))
 	client.expectBytes(testAlertRecord(alert))
 	client.expectEnd()
-	self.service.AwaitSessionCount(running)
+	self.service.AwaitSessionCount(0)
 	if code := self.plaintextReplyTo(sender); code != "451" {
 		self.t.Errorf("a plaintext retry after the closed handshake got %s, not 451", code)
 	}
-	self.service.AwaitSessionCount(running)
+	self.service.AwaitSessionCount(0)
 }
 
 // Reads exactly byteCount bytes from the receiver's end.
@@ -665,13 +659,25 @@ func TestRouterRouteUnansweredClosesAndIsNotKept(t *testing.T) {
 
 // The network caps close in the handshake once SNI names the network (reading 1): with one session per
 // sender /24 per network, a second sender of the /24 closes as internal_error while the first splices,
-// and a sender of another /24 still splices.
+// once it has waited NetworkSenderWaitTimeout for the first to end, and a sender of another /24 still
+// splices.
 func TestRouterNetworkCapsCloseInTheHandshake(t *testing.T) {
 	router := newTestRouter(t, &testRouterOptions{settings: func(settings *mxedgeservice.MxEdgeSettings) {
 		settings.NetworkSenderSessionCount = 1
 	}})
 	first, firstReceiver := router.dialFrom("203.0.113.9", testRouteSni)
-	router.expectClosedHandshakeBeside("203.0.113.10", testRouteSni, mxedgeservice.MxTlsAlertInternalError, 1)
+	second := router.waitBesideSender("203.0.113.10")
+	if value := router.host.Metrics.Value("urnetwork_mxedge_cap_refusals_total", "network_sender"); value != 0 {
+		t.Errorf("%v network_sender refusals before the wait's end", value)
+	}
+	router.clock.Advance(router.settings.NetworkSenderWaitTimeout)
+	second.expectBytes(testAlertRecord(mxedgeservice.MxTlsAlertInternalError))
+	second.expectEnd()
+	router.service.AwaitSessionCount(1)
+	if code := router.plaintextReplyTo("203.0.113.10"); code != "451" {
+		t.Errorf("a plaintext retry after the closed handshake got %s, not 451", code)
+	}
+	router.service.AwaitSessionCount(1)
 	if value := router.host.Metrics.Value("urnetwork_mxedge_cap_refusals_total", "network_sender"); value != 1 {
 		t.Errorf("%v network_sender refusals", value)
 	}
@@ -681,6 +687,64 @@ func TestRouterNetworkCapsCloseInTheHandshake(t *testing.T) {
 	otherReceiver.writer.Close()
 	other.expectEnd()
 	router.service.AwaitSessionCount(0)
+}
+
+// Reaches TLS from sender, whose /24 is at its cap at testRouteSni's network, and returns once the session waits for
+// one of the others to end.
+func (self *testRouter) waitBesideSender(sender string) *testClient {
+	self.t.Helper()
+	client := self.reachTls(sender)
+	expireAt := self.clock.Now().Add(self.settings.NetworkSenderWaitTimeout)
+	client.write(string(testRouterHello(testRouteSni, 64)))
+	self.awaitTimerAt(expireAt)
+	return client
+}
+
+// A sender within its cap opens its next connection right after it closed the last one, whose receiver's end is
+// still to come: the next one waits for it and splices, and nothing is refused.
+func TestRouterNextSessionWaitsForTheSendersLastToEnd(t *testing.T) {
+	router := newTestRouter(t, &testRouterOptions{settings: func(settings *mxedgeservice.MxEdgeSettings) {
+		settings.NetworkSenderSessionCount = 1
+	}})
+	last, lastReceiver := router.dialFrom(testSender, testRouteSni)
+	next := router.waitBesideSender(testSender)
+	select {
+	case <-router.dialer.dialing:
+		t.Fatal("the next session was dialed beside the last one")
+	default:
+	}
+	lastReceiver.writer.Close()
+	last.expectEnd()
+	select {
+	case nextReceiver := <-router.dialer.dialing:
+		nextReceiver.writer.Close()
+	case <-router.ctx.Done():
+		t.Fatal("the next session was not dialed")
+	}
+	next.expectEnd()
+	router.service.AwaitSessionCount(0)
+	if value := router.host.Metrics.Value("urnetwork_mxedge_cap_refusals_total", "network_sender"); value != 0 {
+		t.Errorf("%v network_sender refusals", value)
+	}
+}
+
+// A drain ends the wait: the sender retries another process sooner than this one ends.
+func TestRouterDrainEndsTheWaitForASender(t *testing.T) {
+	router := newTestRouter(t, &testRouterOptions{settings: func(settings *mxedgeservice.MxEdgeSettings) {
+		settings.NetworkSenderSessionCount = 1
+	}})
+	last, lastReceiver := router.dialFrom(testSender, testRouteSni)
+	next := router.waitBesideSender(testSender)
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		router.service.Drain()
+	}()
+	next.expectBytes(testAlertRecord(mxedgeservice.MxTlsAlertInternalError))
+	next.expectEnd()
+	lastReceiver.writer.Close()
+	last.expectEnd()
+	<-drained
 }
 
 // An alias's route names the network's label, which the stream target needs, and its SNI is

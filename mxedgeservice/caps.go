@@ -7,6 +7,10 @@
 // A cap has two moments, because a network is known only from SNI, after STARTTLS's 220, when no SMTP
 // reply can follow in the clear. Admit runs before the banner, and past a cap the session gets 421.
 // AdmitNetwork runs once SNI names a network, and past a cap the handshake closes instead (reading 1).
+// Past the cap of a sender at the network, the session first waits a little for one of the sender's
+// others to end (AdmitNetworkOrEnd, router.go's awaitNetworkSender): a session counts until the
+// receiver's end of it has come too, so a sender that closes a connection and opens its next one keeps
+// to the cap and still meets the last one here.
 //
 // Safe for concurrent use.
 
@@ -57,6 +61,8 @@ type mxCaps struct {
 	aggregateCounts     map[netip.Prefix]int
 	networkCounts       map[sidecar.Id]int
 	networkSenderCounts map[mxNetworkSender]int
+	// for each sender at a network that a session waits for, closed when one of its sessions ends
+	networkSenderEnds map[mxNetworkSender]chan struct{}
 }
 
 // Counters at zero, read against settings' caps.
@@ -67,6 +73,7 @@ func newMxCaps(settings *MxEdgeSettings) *mxCaps {
 		aggregateCounts:     map[netip.Prefix]int{},
 		networkCounts:       map[sidecar.Id]int{},
 		networkSenderCounts: map[mxNetworkSender]int{},
+		networkSenderEnds:   map[mxNetworkSender]chan struct{}{},
 	}
 }
 
@@ -109,10 +116,32 @@ func (self *mxCaps) Admit(sender netip.Addr) (*mxCapHold, mxCapRefusal) {
 // Counts an admitted session against networkId's caps, or says which refused it and counts nothing. A
 // session names one network, so a second call on a hold refuses.
 func (self *mxCaps) AdmitNetwork(hold *mxCapHold, networkId sidecar.Id) mxCapRefusal {
-	networkSender := mxNetworkSender{networkId: networkId, aggregate: hold.aggregate}
-
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.admitNetworkWithLock(hold, networkId)
+}
+
+// AdmitNetwork, and where the sender's cap at the network refuses, what closes when one of the sender's
+// sessions there ends. Nil otherwise.
+func (self *mxCaps) AdmitNetworkOrEnd(hold *mxCapHold, networkId sidecar.Id) (mxCapRefusal, <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refusal := self.admitNetworkWithLock(hold, networkId)
+	if refusal != mxCapRefusalNetworkSender {
+		return refusal, nil
+	}
+	networkSender := mxNetworkSender{networkId: networkId, aggregate: hold.aggregate}
+	sessionEnded, ok := self.networkSenderEnds[networkSender]
+	if !ok {
+		// Release deletes it: a full cap has a session that is still to end
+		sessionEnded = make(chan struct{})
+		self.networkSenderEnds[networkSender] = sessionEnded
+	}
+	return refusal, sessionEnded
+}
+
+func (self *mxCaps) admitNetworkWithLock(hold *mxCapHold, networkId sidecar.Id) mxCapRefusal {
+	networkSender := mxNetworkSender{networkId: networkId, aggregate: hold.aggregate}
 	if hold.inNetwork || hold.released || self.settings.NetworkSessionCount <= self.networkCounts[networkId] {
 		return mxCapRefusalNetwork
 	}
@@ -141,6 +170,10 @@ func (self *mxCaps) Release(hold *mxCapHold) {
 	if hold.inNetwork {
 		mxCapDecrement(self.networkCounts, hold.networkSender.networkId)
 		mxCapDecrement(self.networkSenderCounts, hold.networkSender)
+		if sessionEnded, ok := self.networkSenderEnds[hold.networkSender]; ok {
+			delete(self.networkSenderEnds, hold.networkSender)
+			close(sessionEnded)
+		}
 	}
 }
 
