@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -240,4 +242,50 @@ func TestGkmClientOfADelegationReadsItsWraps(t *testing.T) {
 			t.Errorf("it asked for the wraps of %v, not %s", wraps.recipients, one.want)
 		}
 	}
+}
+
+// A run that ends while it follows a folder leaves no lease with evs, on a desktop too, whose own daemon keeps its leases.
+func TestGoAppRunsLeasesEndWithIt(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	world.push(&evsTestChange{path: "a/1", content: []byte("a")})
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	settings := DefaultGoAppSettings()
+	settings.LeaveTimeout = 30 * time.Second
+	*test.client.settings = *settings.memberEvs(test.client.settings)
+	subscribeEvsTest(t, test, world, &EvsSubscribeArgs{Paths: []string{"a"}})
+	if got := leases.fields(); len(got) != 1 {
+		t.Fatalf("a run that follows a folder holds the leases %q", got)
+	}
+	test.client.Close()
+	if got := leases.fields(); len(got) != 0 {
+		t.Errorf("a run that ended holds the leases %q", got)
+	}
+}
+
+// CO-200: a run that the log just let in waits for an exchange whose gate hasn't read that entry yet, though it answers as
+// for a client that is gone. Once every gate must know the run, the same answer ends the run's sidecar. On the code before,
+// the first file that a run asked for failed now and then.
+func TestGoAppRunWaitsForTheGateThatDoesNotKnowItYet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refusalCount := 3
+		api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+			if refusalCount == 0 {
+				return syntheticResponse(request, http.StatusOK, `{"access_token":"synthetic-service-token","issued_token_type":"urn:ietf:params:oauth:token-type:access_token","token_type":"N_A","expires_in":900}`, nil), nil
+			}
+			refusalCount -= 1
+			return syntheticResponse(request, http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Synthetic."}`, nil), nil
+		}})
+		installTestDpopSigner(t, api)
+		member := &goAppSidecarMember{network: &goAppSidecarNetwork{sidecar: &Sidecar{clock: RealClock{}, settings: DefaultSidecarSettings()}}, api: api}
+		member.lag()
+		if token, err := member.token(t.Context(), "https://gkm.example", nil); err != nil || token != "synthetic-service-token" || member.lapsed.Load() {
+			t.Fatalf("right after it joined: %q %v, lapsed %t", token, err, member.lapsed.Load())
+		}
+		time.Sleep(goAppGateLag)
+		refusalCount = 1
+		if token, err := member.token(t.Context(), "https://evs.example", nil); err == nil || !member.lapsed.Load() {
+			t.Errorf("long after it joined: %q %v, lapsed %t", token, err, member.lapsed.Load())
+		}
+	})
 }

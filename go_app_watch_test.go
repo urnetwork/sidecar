@@ -452,11 +452,13 @@ func TestGoAppFollowsSixteenFolders(t *testing.T) {
 		full <- struct{}{}
 		<-quiet
 		program.watch(map[string]any{"folder": "notes"})
+		full <- struct{}{}
 		<-program.ctx.Done()
 		return 0
 	})
 	device.runWithLeave(sha256)
 	world.await("sixteen folders", func() bool { return len(full) == 1 })
+	<-full
 	world.awaitFollowers(device.settings.WatchMaxCount - 1)
 	world.clock.Advance(2 * device.settings.IdleTimeout)
 	if device.liveRun().isIdle() {
@@ -464,6 +466,8 @@ func TestGoAppFollowsSixteenFolders(t *testing.T) {
 	}
 	close(quiet)
 	world.awaitFollowers(device.settings.WatchMaxCount)
+	// the storage has the follower before the program has its answer
+	world.await("the answer to the last one", func() bool { return len(full) == 1 })
 	device.stop()
 }
 
