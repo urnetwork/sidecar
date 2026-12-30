@@ -261,4 +261,28 @@ func TestGitCloneTakesARepositorysNameOrId(t *testing.T) {
 			t.Errorf("git clone %s runs %q, %v", repository, argv, err)
 		}
 	}
+	// a flag that isn't there is what is refused, and no word after it is taken for a repository
+	flagged := []string{"clone", "--config", "core.pager=less", "family"}
+	encoded, _ := json.Marshal(map[string][]string{"args": flagged})
+	argv, err := tool.argv(nil, encoded)
+	unsupported := (*GitUnsupportedError)(nil)
+	if _, parseErr := gitParseArgs(argv); err != nil || !slices.Equal(argv, flagged) || !errors.As(parseErr, &unsupported) || unsupported.Flag != "--config" {
+		t.Errorf("git %q runs %q, %v", flagged, argv, err)
+	}
+	// a repository of files is answered with its folder
+	remotes := world.network.remotes
+	world.network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		held := remotes(kinds)
+		for repoId, remote := range held {
+			remote.RefMode = scriptRefModeFile
+			held[repoId] = remote
+		}
+		return held
+	}
+	for _, repository := range []string{"family", address} {
+		encoded, _ := json.Marshal(map[string][]string{"args": {"clone", repository}})
+		if argv, err := tool.argv(nil, encoded); !errors.Is(err, errGitToolFiles) || !strings.Contains(err.Error(), "/evs/family/<path>") {
+			t.Errorf("git clone %s of a repository of files runs %q, %v", repository, argv, err)
+		}
+	}
 }

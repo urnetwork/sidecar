@@ -14,7 +14,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The names of the repositories that a call could clone, git's own: none where it can't be told now.
+// The names of the repositories that a call could clone, git's own and those of which this device can't tell yet who writes
+// them.
 func harnessClonableRepoNames(ctx context.Context, network harnessDesignNetwork, now time.Time) []string {
 	names, kinds := []string{}, map[Id]protocol.RepoKind{}
 	if network == nil {
@@ -32,7 +33,8 @@ func harnessClonableRepoNames(ctx context.Context, network harnessDesignNetwork,
 	}
 	remotes := network.EvsRepoRemotes(kinds)
 	for _, repoId := range repoIds {
-		if remotes[repoId].RefMode == scriptRefModeGit {
+		mode := remotes[repoId].RefMode
+		if mode == scriptRefModeGit || mode == "" && kinds[repoId] == protocol.RepoKind_REPO_KIND_GENERAL {
 			names = append(names, places.Repo(repoId))
 		}
 	}

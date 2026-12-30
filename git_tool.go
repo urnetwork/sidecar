@@ -66,8 +66,10 @@ var (
 // errGitToolWhichWorktree with the worktrees of the workspace.
 type gitWhichWorktreeError struct {
 	worktrees []string
-	// The repositories that the call could clone, where there is no worktree.
-	repos []string
+	// The repositories that the call could clone, where there is no worktree, and the folders of all there are, where none can
+	// be cloned.
+	repos   []string
+	folders []string
 }
 
 func (self *gitWhichWorktreeError) Error() string {
@@ -77,6 +79,9 @@ func (self *gitWhichWorktreeError) Error() string {
 	case 0 < len(self.repos):
 		return "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are " +
 			harnessPlainNames(self.repos)
+	case 0 < len(self.folders):
+		return "fatal: not a git repository, and the workspace holds none. Your person's files are in no Git repository: read and write them in " +
+			harnessPlainNames(self.folders)
 	}
 	return errGitToolWhichWorktree.Error()
 }
@@ -461,7 +466,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	worktree, err := self.worktreeOf(workspace, parsed)
 	if which := (*gitWhichWorktreeError)(nil); self.harness != nil && errors.As(err, &which) && len(which.worktrees) == 0 {
-		which.repos = harnessClonableRepoNames(ctx, self.harness.network, self.harness.clock.Now())
+		if which.repos = harnessClonableRepoNames(ctx, self.harness.network, self.harness.clock.Now()); len(which.repos) == 0 {
+			which.folders = harnessEvsFolders(ctx, self.harness)
+		}
 	}
 	if err != nil {
 		return nil, err

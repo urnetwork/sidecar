@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A git tool over a fresh workspace and run, committing as clientId, its remotes refused.
@@ -137,6 +139,19 @@ func TestGitToolSaysWhatThereIs(t *testing.T) {
 	_, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil)
 	if want := "fatal: not a git repository, and the workspace holds none: git clone <repository> comes first. Your person's are lantern"; !errors.Is(err, errGitToolWhichWorktree) || err.Error() != want {
 		t.Errorf("git status answered %v, not %q", err, want)
+	}
+	// one whose writer this device can't tell yet may be Git's, and where none is Git's the answer has where the files are
+	for mode, want := range map[string]string{"": "Your person's are house and lantern", scriptRefModeFile: "Your person's files are in no Git repository: read and write them in /evs/house and /evs/lantern"} {
+		network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+			remotes := map[Id]EvsRepoRemote{}
+			for repoId := range kinds {
+				remotes[repoId] = EvsRepoRemote{RefMode: mode}
+			}
+			return remotes
+		}
+		if _, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("git status with repositories of %q answered %v, not %q", mode, err, want)
+		}
 	}
 	text, details := world.git("clone", "--mirror", "lantern")
 	if details.ExitCode != 129 || !strings.HasPrefix(text, "git clone: '--mirror' is not supported by ur git; supported: clone ") || !strings.Contains(text, "--branch <branch>") {

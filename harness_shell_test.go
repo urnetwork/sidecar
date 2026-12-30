@@ -176,3 +176,35 @@ func TestShellGuardTaintsTheRun(t *testing.T) {
 		t.Error("the run isn't tainted")
 	}
 }
+
+// Git in a script ends as git does, so that what the script does next goes by it: a form that isn't there is no success,
+// and its words are no output. ur --help is ur help. The folder that the shell calls /tmp is no other tool's, and those say
+// where the file can be read.
+func TestShellGitFailsAsGitDoes(t *testing.T) {
+	shell, network, _ := newTestHarnessShell()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{HarnessToolUrBash: shell.spec(), HarnessToolGit: harnessToolSpecs[HarnessToolGit],
+		"read": harnessToolSpecs["read"], "write": harnessToolSpecs["write"]}, &HarnessArgs{Network: network})
+	agent := world.agent(t, nil)
+	world.router.script(harnessToolsCall(shellCall("git", "git remote -v"), shellCall("help", "--help"),
+		[3]string{"read", "read", `{"path":"/tmp/notes.md"}`}, [3]string{"write", "write", `{"path":"/tmp/notes.md","content":"b"}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "look")
+	harnessAwaitIdle(t, agent)
+	made := world.router.made()
+	answer := func(id string) string { return testHarnessAskToolText(t, made[len(made)-1], id) }
+	ended := struct {
+		ExitCode int    `json:"exit_code"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+	}{}
+	if text := answer("git"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 1 || ended.Stdout != "" || !strings.Contains(ended.Stderr, "'remote' is not supported") {
+		t.Errorf("git remote: %s", text)
+	}
+	if text := answer("help"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 0 || !strings.Contains(ended.Stdout, "git <subcommand>") {
+		t.Errorf("--help: %s", text)
+	}
+	for _, id := range []string{"read", "write"} {
+		if text := answer(id); !strings.Contains(text, "ur_bash's own folder /tmp") {
+			t.Errorf("%s of /tmp: %s", id, text)
+		}
+	}
+}

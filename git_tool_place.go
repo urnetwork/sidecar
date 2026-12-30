@@ -8,16 +8,26 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A clone of a repository whose files are saved as they are written, which Git has none of.
+var errGitToolFiles = errors.New("a repository of files has no clone")
 
 // The call's argv, with the repository that it names as its address.
 func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	argv, err := gitToolArgv(args)
 	if err != nil || self.jj || self.harness == nil || self.harness.network == nil || self.harness.network.Identity() == nil {
 		return argv, err
+	}
+	if _, err := gitParseArgs(argv); errors.As(err, new(*GitUnsupportedError)) {
+		// a flag that isn't there is what is wrong, and not what stands after it
+		return argv, nil
 	}
 	command, at := gitRemoteWord(argv)
 	if at < 0 || gitOutsideText(argv[at]) || command == "init" && !gitPlaceText(argv[at]) {
@@ -32,6 +42,12 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	repoId, err := places.RepoId(argv[at])
 	if err != nil {
 		return nil, err
+	}
+	if kind, readable := places.kinds()[repoId]; command == "clone" && readable && EvsRepoKindHasRemote(kind) {
+		if remote := network.EvsRepoRemotes(map[Id]protocol.RepoKind{repoId: kind})[repoId]; remote.RefMode == scriptRefModeFile {
+			folder := places.Path(repoId, "")
+			return nil, refusalSaying(errGitToolFiles, folder+" is a repository of files and has no clone: read and write its files as "+folder+"/<path>")
+		}
 	}
 	if _, err := ParseGitRemoteUrl(argv[at]); err == nil {
 		// an address as it is, whose clone has the folder it always had

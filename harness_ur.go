@@ -157,7 +157,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if err != nil {
 		return nil, err
 	}
-	help := words[0] == "help"
+	help := harnessUrIsHelp(words[0])
 	if help {
 		if input.Stdin != nil {
 			return nil, errors.New("Usage: ur help [command]")
@@ -207,6 +207,11 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		_, _, ok := self.urTool(ctx, command)
 		return ok
 	}))
+}
+
+// Whether a command's first word asks for the commands there are.
+func harnessUrIsHelp(word string) bool {
+	return word == "help" || word == "--help" || word == "-h"
 }
 
 // What ur answers to words that are no command of the run: the commands that begin with the same word, else the nearest

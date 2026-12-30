@@ -369,7 +369,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 	if err := harnessUrRefusal(words); err != nil {
 		return refuse(err.Error())
 	}
-	if words[0] == "help" {
+	if harnessUrIsHelp(words[0]) {
 		lines := []string{}
 		for _, command := range harnessUrCommands() {
 			if _, _, ok := self.commandTool(ctx, command); ok {
@@ -430,7 +430,21 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		return &HarnessScriptAnswer{Stdout: text}, ran.result.Trust != HarnessToolTrusted, nil
+		answer := &HarnessScriptAnswer{Stdout: text}
+		if command.tool == HarnessToolGit || command.tool == HarnessToolJj {
+			// a script goes on by what git ended with
+			ended := struct {
+				ExitCode    int    `json:"exit_code"`
+				Unsupported string `json:"unsupported"`
+			}{}
+			if json.Unmarshal(ran.result.Details, &ended) == nil {
+				answer.Status = ended.ExitCode
+			}
+			if ended.Unsupported != "" {
+				answer.Stdout, answer.Stderr = "", text
+			}
+		}
+		return answer, ran.result.Trust != HarnessToolTrusted, nil
 	}
 	return refuse(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {
 		_, _, ok := self.commandTool(ctx, command)
