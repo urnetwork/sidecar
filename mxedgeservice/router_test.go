@@ -666,6 +666,9 @@ func TestRouterNetworkCapsCloseInTheHandshake(t *testing.T) {
 		settings.NetworkSenderSessionCount = 1
 	}})
 	first, firstReceiver := router.dialFrom("203.0.113.9", testRouteSni)
+	// it splices, so the clock's step below is past every bound of its setup
+	go firstReceiver.writer.Write([]byte("220 first\r\n"))
+	first.expectBytes([]byte("220 first\r\n"))
 	second := router.waitBesideSender("203.0.113.10")
 	if value := router.host.Metrics.Value("urnetwork_mxedge_cap_refusals_total", "network_sender"); value != 0 {
 		t.Errorf("%v network_sender refusals before the wait's end", value)
