@@ -138,7 +138,7 @@
 //     Responses API and model catalog, and the request bytes and socket peer as an exit witness. The issuer and API
 //     share the loopback TLS fake. Fixture URLs, client IDs, scope extensions and wire choices await the provider
 //     live check and stay in this package.
-//   - tee.go, tee_tdx.go, tee_sev.go and tee_vtpm.go, FakeTeeEvidence: TEE evidence a verifier can check (§5.3, §5.7),
+//   - tee.go, tee_settings.go, tee_tdx.go, tee_sev.go and tee_vtpm.go, FakeTeeEvidence: TEE evidence a verifier can check (§5.3, §5.7),
 //     under test roots (FakeTeeRoots) that pass only under a policy pinning them (ApplyPolicy): Intel TDX quotes
 //     (versions 4 and 5) and AMD SEV-SNP reports (VCEK or VLEK) of named machines, encoded by the vendored libraries'
 //     own encoders, binding the report data, launch data and measurements the caller sets; both vendors' collateral, each
