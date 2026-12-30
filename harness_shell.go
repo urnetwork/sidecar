@@ -444,7 +444,7 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		answer := &HarnessScriptAnswer{Stdout: text}
+		answer := &HarnessScriptAnswer{Stdout: text, Stderr: ran.result.diagnostics}
 		if command.tool == HarnessToolGit || command.tool == HarnessToolJj {
 			// a script goes on by what git ended with
 			ended := struct {

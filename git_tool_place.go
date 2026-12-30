@@ -65,7 +65,7 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	argv = slices.Clone(argv)
 	argv[at] = EvsRepoIdUrl(network.Identity(), repoId)
 	if command == "clone" && len(gitPositionals(argv[at-1:])) == 1 {
-		if directory := gitPlaceDirectory(places, call, repoId, argv[:at]); directory != "" {
+		if directory := gitPlaceDirectory(places, repoId, argv[:at]); directory != "" {
 			argv = append(argv, directory)
 		}
 	}
@@ -91,9 +91,9 @@ func gitInitFolder(call *HarnessCall, argv []string, at int) []string {
 	return append([]string{"-C", folder}, rest...)
 }
 
-// The folder of a clone by name: the repository's name, or "" where it has none that a folder may have or the folder is
-// there, for the id that git takes then.
-func gitPlaceDirectory(places *EvsPlaces, call *HarnessCall, repoId Id, before []string) string {
+// The folder of a clone by name: the repository's name, there already or not, or "" where it has none that a folder may
+// have, for the id that git takes then.
+func gitPlaceDirectory(places *EvsPlaces, repoId Id, before []string) string {
 	name := places.Repo(repoId)
 	if strings.HasPrefix(name, repoIdPrefix) || gitCheckPath(name, 0) != nil {
 		return ""
@@ -102,14 +102,8 @@ func gitPlaceDirectory(places *EvsPlaces, call *HarnessCall, repoId Id, before [
 	if err != nil {
 		return ""
 	}
-	held, err := harnessWorkspacePath(path.Join(parsed.Dir, name))
-	if err != nil {
+	if _, err := harnessWorkspacePath(path.Join(parsed.Dir, name)); err != nil {
 		return ""
-	}
-	if call != nil && call.Workspace() != nil {
-		if _, _, err := call.Workspace().Stat(held); err == nil {
-			return ""
-		}
 	}
 	return name
 }

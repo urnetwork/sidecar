@@ -36,6 +36,8 @@ type harnessPlaceWrite struct {
 	args []byte
 	// what the edit's card shows, nil for a write
 	diff map[string]any
+	// what of the edit was read another way than it was written
+	readSo []string
 }
 
 // The place that a call of write or of edit names, with the edit; "" for one of any other tool, for a place of the
@@ -124,7 +126,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	call := self.newLoopCall(run, &HarnessPiToolCall{Id: toolCall.Id, Name: readSpec.Name, Arguments: named})
 	call.guidance = nil
 	defer self.harness.parked.release(call)
-	_, err = harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil)
+	looked, err := harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil)
 	if _, refusal := harnessPlaceFile(places, network, path); refusal != nil {
 		// what kind of repository it is may be known only once the lookup opened it
 		return nil, harnessDesignCheckedError(network, refusal)
@@ -135,6 +137,9 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	placed := &harnessPlaceWrite{tool: write, spec: writeSpec}
 	if edit != nil {
 		edited, before, after, err := edit.apply(ctx, file, data)
+		if err != nil && looked.result.Trust == HarnessToolUntrusted {
+			err = harnessEditErrorOutside(err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -143,6 +148,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		}
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		next.Content, placed.diff = string(edited), map[string]any{"diff": diff, "firstChangedLine": firstChangedLine}
+		placed.readSo = edit.readSo
 	}
 	if placed.args, err = json.Marshal(next); err != nil {
 		return nil, err
@@ -172,6 +178,14 @@ func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path stri
 			repo+", then edit "+place.Path+" in its folder, git commit and git push")
 	}
 	return place, nil
+}
+
+// What of the call was read another way, for the model.
+func (self *harnessPlaceWrite) read() []string {
+	if self == nil {
+		return nil
+	}
+	return self.readSo
 }
 
 // The answer of the evs_write with what the edit's card shows beside it.
