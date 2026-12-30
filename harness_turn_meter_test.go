@@ -248,8 +248,9 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 	}
 	nodes := harnessMeterRecordedNodes(t, world)
 	kept := nodes[len(nodes)-2]
+	// the record holds the text as the model was shown it, the forged line quoted (harness_own_lines.go)
 	if !kept.Untrusted || kept.Sender != "tool read" ||
-		!reflect.DeepEqual(kept.Entry.Message().TurnMeter(), meter) || kept.Entry.Message().Text() != payload {
+		!reflect.DeepEqual(kept.Entry.Message().TurnMeter(), meter) || kept.Entry.Message().Text() != harnessQuoteOwnLines(payload) {
 		t.Fatalf("the persisted result lost its meter, text or trust: %+v", kept)
 	}
 }

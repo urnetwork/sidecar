@@ -55,8 +55,14 @@ func harnessUntrustedSender(sender string) string {
 	return cleaned
 }
 
-// text between the untrusted-data markers, naming its verified sender, with every marker inside it broken.
+// text between the untrusted-data markers, naming its verified sender, with every marker inside it broken, and quoted where
+// a line of it looks like one of ours (harness_own_lines.go).
 func HarnessUntrustedText(sender string, text string) string {
+	return harnessUntrustedFence(sender, harnessQuoteOwnLines(text))
+}
+
+// As HarnessUntrustedText, for text that a program or a script has too, or in which our lines are told apart already.
+func harnessUntrustedFence(sender string, text string) string {
 	return HarnessUntrustedBegin + " (from " + harnessUntrustedSender(sender) + ")\n" +
 		harnessUntrustedBreakMarkers(text) + "\n" + HarnessUntrustedEnd
 }

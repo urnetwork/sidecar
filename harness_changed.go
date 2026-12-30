@@ -103,7 +103,7 @@ type harnessChange struct {
 // The change as it may be shown, with its texts as check gives them.
 func (self *harnessChange) checked(check func(text string) string) *harnessChange {
 	checked := *self
-	checked.path, checked.movedTo = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo)
+	checked.path, checked.movedTo, checked.origin = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo), HarnessSanitizeLine(self.origin)
 	checked.isSame = self.before != nil && self.after != nil && *self.before == *self.after
 	checked.sources = []*harnessRememberedTable{}
 	for _, source := range self.sources {

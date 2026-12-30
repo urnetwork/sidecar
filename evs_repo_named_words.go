@@ -29,6 +29,7 @@ func (self *EvsPlaces) readableIds() []Id {
 	return repoIds
 }
 
+// The names of the repositories whose files the caller may open.
 func (self *EvsPlaces) readable() []string {
 	repos := []string{}
 	for _, repoId := range self.readableIds() {

@@ -524,7 +524,7 @@ func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *Harn
 		if foreign == "" {
 			return ""
 		}
-		return HarnessUntrustedText("evs", foreign) + "\n"
+		return harnessUntrustedFence("evs", foreign) + "\n"
 	}
 	foreign := string(output.untrusted.stdout) + string(output.untrusted.stderr)
 	text, diagnostics := string(output.stdout)+string(output.stderr)+fenced(foreign), ""
@@ -532,8 +532,10 @@ func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *Harn
 		text = string(output.stdout) + fenced(string(output.untrusted.stdout))
 		diagnostics = string(output.stderr) + fenced(string(output.untrusted.stderr))
 	}
+	own := output.own
 	if output.stop != "" {
-		text += harnessGnuGrepStopPrefix + output.stop + harnessRgStopSuffix
+		stop := harnessGnuGrepStopPrefix + output.stop + harnessRgStopSuffix
+		text, own = text+stop, append(own, stop)
 	}
 	matched := quiet && status == 0
 	if matched && !output.apart {
@@ -544,7 +546,7 @@ func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *Harn
 		// says in its details that the text's last line is the status and no match
 		result = harnessRgQuietResult(text, output.stop)
 	}
-	result.diagnostics = diagnostics
+	result.diagnostics, result.own = diagnostics, own
 	if foreign != "" {
 		result.Trust = HarnessToolUntrusted
 	}

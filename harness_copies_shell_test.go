@@ -35,7 +35,7 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		{script: `cd /evs/boat; [ -z "$(git add README.md 2>&1; git status -s 2>&1)" ] && echo clean`, version: 5,
 			says: []string{"clean\n[sidecar] Nothing was added: README.md is as it was."}},
 		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
-		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
+		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier [6]/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
 			says: []string{"1\n[sidecar] The place held another number", "\n  to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv\n"}},
 		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
 		// a repository that nobody made takes no file, and says so with a / at its end too

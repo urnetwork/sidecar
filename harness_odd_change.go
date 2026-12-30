@@ -275,7 +275,8 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 			}
 			script := strconv.Itoa(odd.number) + command
 			if len(lines) != 0 {
-				script += `\` + strings.ReplaceAll(strings.ReplaceAll(strings.Join(lines, "\n"), `\`, `\\`), "\n", "\\\n")
+				// each in one line of the command, as GNU's sed reads it
+				script += `\` + strings.ReplaceAll(strings.ReplaceAll(strings.Join(lines, "\n"), `\`, `\\`), "\n", `\n`)
 			}
 			return "sed -i '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + harnessNoteWord(HarnessSanitizeLine(name))
 		}

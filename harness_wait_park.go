@@ -785,7 +785,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			commandStarted: call.commandStarted.Load()}
 		if err != nil {
 			result.isError = true
-			result.text = err.Error()
+			result.text = harnessQuoteOwnLines(err.Error())
 			result.noteUnparsed(err)
 		} else if ran != nil && ran.result != nil {
 			result.taintJob = ran.taintJob
@@ -974,21 +974,21 @@ func (self *harnessParkedCalls) settleError(ctx context.Context, entry *harnessP
 			text = harnessParkedLostText(true)
 		}
 		if cause != nil {
-			text += harnessParkedCauseWords + cause.Error()
+			text += harnessParkedCauseWords + harnessQuoteOwnLines(cause.Error())
 		}
 		self.settleUnknown(ctx, entry, outcome, text)
 		return
 	}
 	if effect == harnessParkedDone {
 		if cause != nil {
-			self.settleAs(ctx, entry, HarnessParkedRan, harnessParkedDoneFailedWords+cause.Error(), resultOf)
+			self.settleAs(ctx, entry, HarnessParkedRan, harnessParkedDoneFailedWords+harnessQuoteOwnLines(cause.Error()), resultOf)
 		} else {
 			self.settleAs(ctx, entry, HarnessParkedRan, harnessParkedDoneText, resultOf)
 		}
 		return
 	}
 	if cause != nil {
-		what += cause.Error()
+		what += harnessQuoteOwnLines(cause.Error())
 	}
 	if effect == harnessParkedPartDone {
 		what = harnessParkedPartDoneWords + what

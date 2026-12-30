@@ -6,6 +6,8 @@
 //	as written   each old text stands once in the file as it was, and no two of them overlap
 //	line ends    \n written out as two characters is a line's end where the text fits so, once, and in no other way, and the
 //	             file has no such characters itself. The answer says that it was read so
+//	our mark     "> " before a line that begins with [sidecar] is what a model was shown it with (harness_own_lines.go), and
+//	             is left out where the file has the text so, once, and not as written
 //	white space  text that differs in white space alone is shown and never taken: in many files white space means something
 //	numbers      a number at an end of it is a whole one, and stands elsewhere where a longer one has it (harness_whole_numbers.go)
 //	outside      lines of a file that others wrote are left out of a refusal, which has no untrusted marks around it
@@ -36,6 +38,9 @@ const (
 // What a call is told that had \n in place of the ends of lines.
 const harnessEditLineEndNote = `\n in oldText and newText as the end of a line`
 
+// What a call is told that had the lines as it was shown them.
+const harnessEditQuoteNote = `without the "> " that marks a file's own [sidecar] line`
+
 // One text of an edit that can't be replaced. from is the first of lines, 0 for a reason that shows none.
 type harnessEditReason struct {
 	text  string
@@ -48,6 +53,7 @@ type harnessEditRefusal struct {
 	reasons []*harnessEditReason
 }
 
+// Every reason, each with the file's lines where it has some, as far as there is room.
 func (self *harnessEditRefusal) Error() string {
 	text := "Nothing was changed"
 	for i, reason := range self.reasons {
@@ -111,15 +117,24 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 			continue
 		}
 		places, part := harnessNumberPlaces(content, oldText)
-		if written := strings.ReplaceAll(oldText, `\n`, "\n"); len(places) == 0 && len(part) == 0 && written != oldText && !strings.Contains(content, `\n`) && strings.Count(content, written) == 1 {
-			oldText, newText, places = written, strings.ReplaceAll(newText, `\n`, "\n"), []int{strings.Index(content, written)}
-			if !slices.Contains(readSo, harnessEditLineEndNote) {
-				readSo = append(readSo, harnessEditLineEndNote)
+		for _, other := range []struct {
+			oldText, newText, note string
+			isAsked                bool
+		}{
+			{strings.ReplaceAll(oldText, `\n`, "\n"), strings.ReplaceAll(newText, `\n`, "\n"), harnessEditLineEndNote, !strings.Contains(content, `\n`)},
+			{harnessWithoutQuotes(oldText), harnessWithoutQuotes(newText), harnessEditQuoteNote, true},
+		} {
+			if len(places) != 0 || len(part) != 0 || !other.isAsked || other.oldText == oldText || strings.Count(content, other.oldText) != 1 {
+				continue
+			}
+			oldText, newText = other.oldText, other.newText
+			if places, part = harnessNumberPlaces(content, oldText); !slices.Contains(readSo, other.note) {
+				readSo = append(readSo, other.note)
 			}
 		}
 		switch {
 		case len(places) == 0 && 0 < len(part):
-			refuse(harnessEditInNumbers(content, part, name, label(i, "oldText")))
+			refuse(harnessEditInNumbers(content, oldText, part, name, label(i, "oldText")))
 		case len(places) == 0:
 			refuse(harnessEditNear(content, oldText, name, label(i, "oldText")))
 		case 1 < len(places):
@@ -161,15 +176,16 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	return "", nil, refusal
 }
 
+// text with \n at the end of each line, whichever end it had.
 func harnessEditLineEnds(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
 // Why a text that is only ever part of a longer number isn't replaced, with the first line that has it.
-func harnessEditInNumbers(content string, part []int, name string, label string) *harnessEditReason {
+func harnessEditInNumbers(content string, oldText string, part []int, name string, label string) *harnessEditReason {
 	line := strings.Count(content[:part[0]], "\n") + 1
 	return &harnessEditReason{text: "the number in " + label + " is part of a longer one wherever it stands in " + name + ", " + harnessEditPlaces(content, part) +
-		". To change that one, give the whole number", lines: harnessEditShown(strings.Split(content, "\n")[line-1 : line]), from: line}
+		". To change that one, give the whole number", lines: harnessEditShown(strings.Split(content, "\n")[line-1 : line+strings.Count(oldText, "\n")]), from: line}
 }
 
 // The lines that places of content are in.

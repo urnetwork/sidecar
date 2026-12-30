@@ -292,6 +292,8 @@ type harnessRgOutput struct {
 	near string
 	// The words of the call, for one that is said back.
 	argv []string
+	// What the search says of itself, not rg: the lines of the output that are ours.
+	own []string
 	// The whole output of a search over refs is checked before it is shown (withheld). Only there are lines kept.
 	checked bool
 	// The lines that printed in parts, or in another form as --json's base64 and escapes are: as the files hold them, which
@@ -373,6 +375,15 @@ func (self *harnessRgOutput) appendRecord(dst *[]byte, parts ...string) bool {
 		*dst = staged
 	}
 	return self.stop == ""
+}
+
+// Says one line of ours, marked so, among the diagnostics.
+func (self *harnessRgOutput) say(failed bool, line string) {
+	held := len(self.stderr)
+	self.diagnostic(failed, line)
+	if held < len(self.stderr) {
+		self.own = append(self.own, line)
+	}
 }
 
 // Prints bounded stderr without formatting the complete diagnostic up front.
@@ -568,7 +579,7 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 		case self.fence != nil:
 			return self.fence(foreign) + "\n"
 		}
-		return HarnessUntrustedText("evs", foreign) + "\n"
+		return harnessUntrustedFence("evs", foreign) + "\n"
 	}
 	foreign := string(self.untrusted.stdout) + string(self.untrusted.stderr)
 	text, diagnostics := "", ""
@@ -594,7 +605,7 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	if self.quiet && status == 0 {
 		result = harnessRgQuietResult(text+trailer, self.stop)
 	}
-	result.diagnostics = diagnostics
+	result.diagnostics, result.own = diagnostics, append(self.own, trailer)
 	self.addNear(result)
 	if foreign != "" {
 		result.Trust = HarnessToolUntrusted
@@ -2326,6 +2337,6 @@ func (self *harnessRgTool) emptyNotice(ctx context.Context, output *harnessRgOut
 	nothing := &harnessEmptySearch{harness: self.harness, workspace: call.Workspace(), folder: "."}
 	notice := "[sidecar] " + strings.Join(nothing.lines(ctx), " ") + "\n"
 	if len(notice) < output.remaining {
-		output.diagnostic(true, notice)
+		output.say(true, notice)
 	}
 }

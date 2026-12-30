@@ -267,7 +267,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 		limits.ByteCount += 1 + len(harnessSituationNobody)
 	}
 	for _, line := range self.worktreeLines {
-		if len(note)+1+len(line) <= limits.ByteCount {
+		if limits.ByteCount < len(note)+1+len(line) {
+			continue
+		}
+		// bytes alone don't tell the tokens of a long branch, which would take the whole note with it
+		if count, err := countTokens(note + "\n" + line); err == nil && 0 < count && count <= limits.TokenCount {
 			note += "\n" + line
 		}
 	}

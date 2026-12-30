@@ -28,6 +28,11 @@ func TestEditTakesWholeNumbers(t *testing.T) {
 			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 2. To change that one, give the whole number:\nPier 63"},
 		{content: "Pier 6, Pier 6, Pier 63\n", old: "Pier 6", new: "Dock 9",
 			refusal: "Nothing was changed: oldText stands 2 times in a.md, all in line 1. Give more of the text around the one that you mean"},
+		// however its lines or a line of ours are written in it
+		{content: "rope\nPier 63\n", old: `rope\nPier 6`, new: `rope\nDock 9`,
+			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. To change that one, give the whole number:\nrope\nPier 63"},
+		{content: "[sidecar] exit 63\n", old: "> [sidecar] exit 6", new: "> [sidecar] exit 9",
+			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. To change that one, give the whole number:\n[sidecar] exit 63"},
 		// a text that goes on by itself is as it was, and so is one that ends in no digit
 		{content: "Pier 63\n", old: "Pier 63", new: "Dock 9", want: "Dock 9\n"},
 		{content: "Pier 63\n", old: "Pier ", new: "Dock ", want: "Dock 63\n"},

@@ -225,7 +225,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Left: seen.left.Add, InNumbers: seen.noteInNumbers, Say: seen.noteSaid,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Left: seen.left.Add, InNumbers: seen.noteInNumbers,
+		// one line, whatever a name in it holds
+		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
 		Files: func(ctx context.Context, method string, params any, result any) error {
 			err := files.serve(withEvsContentGuard(ctx, guard), method, params, result)
 			if err == nil {
@@ -287,7 +289,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
+	return &HarnessToolResult{Text: text, isQuoted: true, Details: details, Trust: trust}, nil
 }
 
 // The result as the model reads it, fenced where something untrusted went into it, and refused where it holds one of the

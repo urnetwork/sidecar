@@ -175,7 +175,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	if toolCall.Name == harnessToolUr {
 		resolved, err := self.urInvocation(ctx, spec, args)
 		if err != nil {
-			result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+			result.text = harnessQuoteOwnLines(harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount))
 			result.isError = true
 			return result
 		}
@@ -186,7 +186,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
 	if err != nil {
 		result.isUnplaced = true
-		result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+		result.text = harnessQuoteOwnLines(harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount))
 		result.isError = true
 		return result
 	}
@@ -274,7 +274,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	result.commandStarted = call.commandStarted.Load()
 	if err != nil {
-		result.text = err.Error()
+		result.text = harnessQuoteOwnLines(err.Error())
 		result.details = harnessNeedDetailsOf(err)
 		result.isError = true
 		result.noteUnparsed(err)

@@ -35,6 +35,24 @@ import (
 
 const DaemonMethodScriptCopy = "files.script.copy"
 
+// Which repository's copy files.script.copy is to find.
+type ScriptCopyParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+}
+
+// Where the copy is, or what has to come first.
+type ScriptCopyReply struct {
+	Refusal *ScriptRefusal `json:"refusal,omitempty"`
+	// The copy's folder on this computer, where git.run runs.
+	Directory string `json:"directory,omitempty"`
+	// Nothing is there yet: git.run's clone makes it, in the folder's parent under the folder's name.
+	Clone bool `json:"clone,omitempty"`
+	// It is a repo's history, which git only reads. Its files aren't written out yet where Reset says so.
+	History bool `json:"history,omitempty"`
+	Reset   bool `json:"reset,omitempty"`
+}
+
 // A git repo's file can't be changed before its folder is a working copy: files.script.copy makes the way for one.
 const ScriptUncopied = "uncopied"
 
@@ -67,6 +85,7 @@ type scriptCopy interface {
 	Close() error
 }
 
+// An opened file of a copy.
 type scriptCopyFile interface {
 	io.ReaderAt
 	io.Closer
@@ -77,18 +96,22 @@ type scriptRootCopy struct {
 	root *os.Root
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) Lstat(name string) (fs.FileInfo, error) {
 	return self.root.Lstat(scriptCopyName(name))
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) Stat(name string) (fs.FileInfo, error) {
 	return self.root.Stat(scriptCopyName(name))
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) ReadDir(name string) ([]fs.DirEntry, error) {
 	return fs.ReadDir(self.root.FS(), path.Clean("./"+name))
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) Open(name string) (scriptCopyFile, error) {
 	return self.root.Open(scriptCopyName(name))
 }
@@ -105,6 +128,7 @@ func (self *scriptRootCopy) landed(name string) (string, error) {
 	return held, nil
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) WriteFile(name string, content []byte) error {
 	held, err := self.landed(name)
 	if err != nil {
@@ -116,6 +140,7 @@ func (self *scriptRootCopy) WriteFile(name string, content []byte) error {
 	return self.root.WriteFile(scriptCopyName(held), content, 0o644)
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) Remove(name string) error {
 	folder, err := self.landed(path.Dir(name))
 	if err != nil {
@@ -124,6 +149,7 @@ func (self *scriptRootCopy) Remove(name string) error {
 	return self.root.Remove(scriptCopyName(path.Join(folder, path.Base(name))))
 }
 
+// See scriptCopy.
 func (self *scriptRootCopy) Close() error { return self.root.Close() }
 
 // A repo's copy where there is one, opened so that no name leads out of it. nil for none.

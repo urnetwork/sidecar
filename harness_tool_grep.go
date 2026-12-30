@@ -309,11 +309,12 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	}
 	if matchCount == 0 {
 		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: held}
-		lines := append([]string{"No matches found"}, nothing.lines(ctx)...)
+		lines, own := append([]string{"No matches found"}, nothing.lines(ctx)...), ""
 		if near.hasNear() {
-			lines = append(lines, harnessOwnLines(near.text(DefaultHarnessNoteSettings(), nil)))
+			own = harnessOwnLines(near.text(DefaultHarnessNoteSettings(), nil))
+			lines = append(lines, own)
 		}
-		return &HarnessToolResult{Text: strings.Join(lines, "\n"), Trust: HarnessToolTrusted}, nil
+		return &HarnessToolResult{Text: strings.Join(lines, "\n"), own: []string{own}, Trust: HarnessToolTrusted}, nil
 	}
 	truncation := harnessTruncateHead(outputLines, len(outputLines), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
@@ -330,10 +331,12 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	if 0 < len(notices) {
 		text += "\n\n[" + strings.Join(notices, ". ") + "]"
 	}
+	own := ""
 	if said := numbers.said(grep.wholeNumber()); said != "" {
-		text += "\n" + harnessOwnLines(said)
+		own = harnessOwnLines(said)
+		text += "\n" + own
 	}
-	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: text, own: []string{own}, Trust: HarnessToolTrusted}, nil
 }
 
 // find's arguments.
@@ -502,12 +505,13 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if call != nil && call.Run() != nil {
 		call.Run().countFind(ctx, found)
 	}
-	results := found.Lines()
+	results, own := found.Lines(), ""
 	if len(results) == 0 {
 		nothing := &harnessEmptySearch{harness: self.harness, workspace: workspace, folder: searched, network: everywhere, names: true, query: find.Query}
 		results = append([]string{"No files found matching pattern"}, nothing.lines(ctx)...)
 		if near := self.near(ctx, options, settings, now, sets); near != "" {
-			results = append(results, harnessOwnLines(near))
+			own = harnessOwnLines(near)
+			results = append(results, own)
 		}
 	}
 	if found.Remaining > 0 {
@@ -540,7 +544,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if len(fenced) > self.settings.OutputByteCount {
 			return nil, errHarnessDesignTooLarge
 		}
-		return &HarnessToolResult{Text: fenced, Trust: HarnessToolUntrusted}, nil
+		return &HarnessToolResult{Text: fenced, own: []string{own}, Trust: HarnessToolUntrusted}, nil
 	}
-	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: text, own: []string{own}, Trust: HarnessToolTrusted}, nil
 }

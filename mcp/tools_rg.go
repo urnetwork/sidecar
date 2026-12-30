@@ -67,6 +67,10 @@ func addEvsRg(catalog *McpCatalog) {
 		ctx = sidecar.WithEvsReadContext(ctx, &sidecar.EvsReadContext{Purpose: sidecar.RecordReadPurposeSearch, RunId: &call.RunId})
 		search := *in
 		search.Near = true
-		return access.Search(ctx, &search)
+		found, err := access.Search(ctx, &search)
+		if err != nil {
+			return nil, err
+		}
+		return found.ForModel(), nil
 	})
 }
