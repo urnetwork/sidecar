@@ -52,8 +52,8 @@ func TestTheNearestLineHidesWhatThePersonHid(t *testing.T) {
 		"the door code is new": `The nearest is line 2: "the door code is [hidden]"`,
 		"door\\nthe door code": "sed takes one line at a time, and that text stands on 2:\n  1  \"at the door\"\n  2  \"the door code is [hidden]\"",
 	} {
-		noter := &harnessShellNoter{seen: &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: check, missed: []string{pattern}}}
-		if got := noter.missed("at the door\nthe door code is " + secret + "\n"); got != want {
+		noter := &harnessShellNoter{seen: &harnessShellSeen{settings: DefaultHarnessShellNoteSettings(), check: check}}
+		if got := noter.missed([]string{pattern}, "at the door\nthe door code is " + secret + "\n"); got != want {
 			t.Errorf("%q: got %q, want %q", pattern, got, want)
 		}
 	}
