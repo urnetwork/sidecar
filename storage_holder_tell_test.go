@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -21,10 +22,12 @@ import (
 
 // Our servers as a test has them: the holder that they have, those that they signed out, and what they were told.
 type testStorageHolderApi struct {
-	away    bool
-	named   StorageHolderNamed
-	removed []Id
-	told    []*storageHolderTell
+	away bool
+	// they don't know that the network let the device in
+	notLetIn bool
+	named    StorageHolderNamed
+	removed  []Id
+	told     []*storageHolderTell
 }
 
 func (self *testStorageHolderApi) install(sidecar *Sidecar) {
@@ -39,6 +42,8 @@ func (self *testStorageHolderApi) tell(ctx context.Context, tell *storageHolderT
 	switch {
 	case self.away:
 		return &SidecarApiError{Route: "POST /sidecar/storage-holder", Status: http.StatusServiceUnavailable}
+	case self.notLetIn:
+		return refused(SidecarLetInCodeNotLetIn, nil)
 	case slices.Contains(self.removed, tell.HolderId):
 		return refused("storage_to", nil)
 	case self.named.HolderId == (Id{}), slices.Contains(self.removed, self.named.HolderId), self.named.HolderId == tell.HolderId, slices.Contains(tell.From, self.named.HolderId),
@@ -51,7 +56,8 @@ func (self *testStorageHolderApi) tell(ctx context.Context, tell *storageHolderT
 }
 
 // The device that had the storage stops for the new one only once our servers have the new one: while they don't answer the
-// move waits, and that one goes on. A copy that took its place meanwhile keeps it. Where they still have the device of a move
+// move waits, and that one goes on. The person reads what they are to do about it, which isn't the same where our servers did
+// answer and only don't know yet that this device was let in. A copy that took its place meanwhile keeps it. Where they still have the device of a move
 // that ended halfway, the log that names this one is the better word.
 func TestTheOldHolderStopsOnceOurServersHaveTheNewOne(t *testing.T) {
 	across := newStorageAcrossTestNet(t)
@@ -76,12 +82,14 @@ func TestTheOldHolderStopsOnceOurServersHaveTheNewOne(t *testing.T) {
 		api     testStorageHolderApi
 		stops   bool
 		waits   bool
+		words   string
 		namedBy int
 	}{
 		"nothing was said yet":            {stops: true, namedBy: 1},
 		"the holder is known":             {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: holderId}}, stops: true, namedBy: 1},
 		"the answer was lost before":      {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: nextId}}, stops: true, namedBy: 1},
-		"our servers are away":            {api: testStorageHolderApi{away: true}, waits: true, namedBy: 1},
+		"our servers are away":            {api: testStorageHolderApi{away: true}, waits: true, words: "they didn't answer. Try again once this device is online", namedBy: 1},
+		"they don't know who let it in":   {api: testStorageHolderApi{notLetIn: true}, waits: true, words: "Turn your other devices on and try again in a minute", namedBy: 1},
 		"a copy took the holder's place":  {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: otherId}, removed: []Id{holderId}}, namedBy: 2},
 		"another move ended halfway":      {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: otherId}}, stops: true, namedBy: 3},
 		"a move into an enclave did that": {api: testStorageHolderApi{named: StorageHolderNamed{HolderId: otherId, EnclaveId: &nextId}}, stops: true, namedBy: 3},
@@ -113,6 +121,9 @@ func TestTheOldHolderStopsOnceOurServersHaveTheNewOne(t *testing.T) {
 			}
 			if err == nil || asked != 0 || errors.Is(err, errStorageHolderUntold) != c.waits || storageWholeRunRefused(err) == c.waits {
 				t.Errorf("the holder was asked %d times: %v", asked, err)
+			}
+			if refusal := StorageActRefusal(err); c.waits && (refusal == nil || !strings.HasSuffix(refusal.Message, c.words)) {
+				t.Errorf("the person reads %+v", refusal)
 			}
 			elsewhere := (*storageHolderElsewhereError)(nil)
 			if !c.waits && (!errors.As(err, &elsewhere) || elsewhere.HolderId != otherId || StorageActRefusal(err) == nil) {
@@ -149,7 +160,13 @@ func TestAMoveGivenBackTellsOurServersWhoKeepsTheStorage(t *testing.T) {
 	if !slices.Equal(world.asked, []string{protocol.EvsRepoState_EVS_REPO_ACTIVE.String()}) {
 		t.Fatalf("the settings stay closed: %v", world.asked)
 	}
-	api.away = false
+	// they answer, but don't know yet that this device was let in: it asks them again too
+	api.away, api.notLetIn = false, true
+	if err := whole.giveBack(t.Context(), migrationId, world.repoId); !errors.Is(err, errStorageHolderUntold) {
+		t.Fatalf("while our servers don't know that this device was let in: %v", err)
+	}
+	requireOpen(true)
+	api.notLetIn = false
 	if err := whole.giveBack(t.Context(), migrationId, world.repoId); err != nil || api.named.HolderId != holderId {
 		t.Fatalf("our servers have %s: %v", api.named.HolderId, err)
 	}

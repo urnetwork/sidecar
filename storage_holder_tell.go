@@ -33,7 +33,9 @@ var (
 )
 
 const (
-	storageHolderUntoldWords    = "our servers have to know which device has the network's storage before it moves, and they didn't answer. Try again once this device is online"
+	storageHolderUntoldWords = "our servers have to know which device has the network's storage before it moves, and they didn't answer. Try again once this device is online"
+	// they did answer, and what they miss is another device's word, which goes to them once that device is on
+	storageHolderNotLetInWords  = "our servers don't know yet that one of your devices let this device in, so they don't take its word for which device has the storage. Nothing changed: the storage stays where it is. Turn your other devices on and try again in a minute"
 	storageHolderElsewhereWords = "%s has the network's storage by now"
 )
 
@@ -85,7 +87,11 @@ func (self *Sidecar) tellStorageHolder(ctx context.Context, tell *storageHolderT
 		return fmt.Errorf("%w: %w", errStorageHolderRefused, err)
 	case !sidecarRemoveAnswered(err), errors.As(err, &refusal) && refusal.Code == SidecarLetInCodeNotLetIn:
 		self.log.Infof("[storage]our servers don't have which device has the storage yet: %s", err)
-		return fmt.Errorf("%w: %w", errStorageHolderUntold, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageHolderUntoldWords})
+		words := storageHolderUntoldWords
+		if refusal != nil && refusal.Code == SidecarLetInCodeNotLetIn {
+			words = storageHolderNotLetInWords
+		}
+		return fmt.Errorf("%w: %w", errStorageHolderUntold, &StorageRefusalError{Code: StorageRefusalRefused, Message: words})
 	case refusal.Code == sidecarRemoveStorageTaken && refusal.SuccessorId != nil:
 		name := self.storageHolderConfigName(*refusal.SuccessorId)
 		if name == "" {
