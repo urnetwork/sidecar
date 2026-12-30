@@ -1315,7 +1315,7 @@ parentheses.
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
-| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | package tests, by hand on each system |
+| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | stack, package tests, by hand on each system |
 
 **TEAM.** Teams: people, roles, rules and removal
 
@@ -1501,7 +1501,7 @@ parentheses.
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
-| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack (headless) |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -2237,7 +2237,7 @@ parentheses.
 | [GITH-18](#gith-18) | Port 22 | P0 | third pass, on M13a | package tests |
 | [GITH-19](#gith-19) | What the host will run | P0 | third pass, on M13a | package tests |
 | [GITH-20](#gith-20) | It leaves | P0 | third pass, on M13a | package tests |
-| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | the phone apps, a desktop and a visitor's browser |
+| [WASM-1](#wasm-1) | The API on a phone | P0 | this release, on M13a | stack (hosted); the phone apps, a desktop and a visitor's browser |
 | [WASM-2](#wasm-2) | Every app builds, every app runs | P0 | this release, on M13a | every app |
 | [WASM-3](#wasm-3) | One source, one file | P0 | this release, on M13a | every app |
 | [WASM-4](#wasm-4) | Only what it was given | P0 | this release, on M13a | every app |
@@ -4635,7 +4635,7 @@ outside: a copier that follows each backup service's rules.
 
 ##### HOME-12. An account page asks for the sign-in once after a start, on Windows and Linux
 
-*P0 · M8; this release · package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
+*P0 · M8; this release · stack, package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
 
 **It holds when** — after a sign-in, a quit and a new start, the VPN connects, Burner and Bot work, and nothing has asked for anything. The first account page then asks "Sign in again", once, and no other page asks until the app closes. The network's sign-in is in no file of the app, before that and after it. On the Mac nobody is asked, and another program of the same person can't read the file. Being built (2026-12-25).
 
@@ -8074,7 +8074,7 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 ##### SITE-11. ur.io asks for the sign-in again when it matters
 
-*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+*P0 · this release, before setting up devices is opened to everybody · stack (headless) · from UI-194; DESIGN §18.7, D-SDK-11*
 
 **It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
 
@@ -24017,7 +24017,7 @@ model that caches by itself.
 
 ##### WASM-1. The API on a phone
 
-*P0 · this release, on M13a · the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
+*P0 · this release, on M13a · stack (hosted); the phone apps, a desktop and a visitor's browser · from CO-195; §58.7*
 
 **It holds when** — On a phone host, the scenario's source is built and run. Its own `main()` publishes `api`, and nothing else sets it up. A visitor stores a note and reads it back through the TLS edge; the edge and EVS's servers hold no plaintext of it, by canary. "Keep running on" starts the same file on a second device. The phone's app closes, and the visitor reads the same note at the same address. **This is the acceptance test.** It assumes storage that answers while the phone is closed: hosted, or a store on a device that stays on. With a store on the phone alone, the second device still serves the note if it had kept it, and new saves wait (§58.7).
 
