@@ -58,15 +58,15 @@ func (self *testTimeZoneWorld) device(name string, zone string, memberId sidecar
 	return running, self.standing(running, self.network)
 }
 
-// Waits until client has a base after version, and answers its state.
+// Waits until client has a head with a time zone, at version or after it, and answers its state.
 func (self *testTimeZoneWorld) next(client *sidecar.ConfigClient, version uint64) *sidecar.ConfigState {
 	self.t.Helper()
 	ctx, cancel := context.WithTimeout(self.ctx, configFollowTestTimeout)
 	defer cancel()
-	for version += 1; ; version += 1 {
+	for ; ; version += 1 {
 		state, err := client.WaitFor(ctx, version)
 		if err != nil {
-			self.t.Fatalf("no head with a time zone: %v", err)
+			self.t.Fatalf("no head with a time zone before %d, the device is at %d: %v", version, client.Pin().GetVersion(), err)
 		}
 		if settings, known := state.HeadSettings(); known && settings.GetTimeZone() != nil {
 			return state
