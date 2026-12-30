@@ -509,6 +509,9 @@ func TestApplySidecarClientSettings(t *testing.T) {
 		if settings.EncryptionSettings.Mode != connect.EncryptionModeRequired {
 			t.Errorf("mode %v", settings.EncryptionSettings.Mode)
 		}
+		if !settings.EncryptionSettings.KeepBacklogOnPeerSessionLoss {
+			t.Error("what waits for a peer that restarts is given up")
+		}
 		if !settings.EncryptionSettings.ExposeVerifiedPeerClientKey {
 			t.Error("C15's key not exposed")
 		}

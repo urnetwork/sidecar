@@ -189,7 +189,8 @@ var x9Rows = []x9Row{
 		id: "C21", disposition: x9Lands, milestone: 1, task: "connect-restarted-responder (connect 65eb58f2)",
 		marker: "handshakeRecordStale", markerKind: x9MarkerName,
 		defaultOffNotNeeded: "on by default by owner decision 691: it corrects connect's own session recovery against a responder " +
-			"restarted under the same identity, so no client keeps the old behavior; connect's " +
+			"restarted under the same identity. Under Required, connect's main ends what waits for such a peer with an error, and " +
+			"KeepBacklogOnPeerSessionLoss, which a sidecar sets, keeps it; connect's " +
 			"TestRestartedResponderUnderSameIdentityIsReachedAtOnce and TestRestartedResponderNeverMeetsADroppedAttemptsHandshake pin the new one",
 	},
 	{

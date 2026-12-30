@@ -363,6 +363,9 @@ func ApplySidecarClientSettings(clientSettings *connect.ClientSettings) {
 		clientSettings.EncryptionSettings = connect.DefaultEncryptionSettings()
 	}
 	clientSettings.EncryptionSettings.Mode = connect.EncryptionModeRequired
+	// what waits for a peer that restarts goes out under its next session (C21); connect's default ends it with an
+	// error, for apps whose traffic asks again by itself
+	clientSettings.EncryptionSettings.KeepBacklogOnPeerSessionLoss = true
 	clientSettings.EncryptionSettings.ExposeVerifiedPeerClientKey = true
 	clientSettings.EncryptionSettings.GateReceiveOnSignedIdentity = true
 	// sessions on X25519MLKEM768 alone (C24; §6.9, D-PROTO-29): a peer without it gets no session, which Required
