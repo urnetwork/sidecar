@@ -161,12 +161,12 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 	}
 	firstSnapshot := world.harness.situationSnapshot(t.Context(), first.Id(), first.Run().Id())
 	firstNote := firstSnapshot.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(firstNote, "\nOpen steps 4\nOpen reported items 6") {
+	if !strings.HasSuffix(firstNote, "\nOpen steps 4\nOpen reported items 6\n"+harnessSituationNobody) {
 		t.Errorf("first run note %q", firstNote)
 	}
 	secondSnapshot := world.harness.situationSnapshot(t.Context(), second.Id(), second.Run().Id())
 	secondNote := secondSnapshot.render(second.Id(), second.Run().Id(), nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(secondNote, "\nOpen steps 1\nOpen reported items 12") {
+	if !strings.HasSuffix(secondNote, "\nOpen steps 1\nOpen reported items 12\n"+harnessSituationNobody) {
 		t.Errorf("second run note %q", secondNote)
 	}
 	for _, text := range []string{
@@ -338,7 +338,7 @@ func TestHarnessSituationNoteRequiresExactTokenBound(t *testing.T) {
 	if snapshot == nil {
 		t.Fatal("missing situation snapshot")
 	}
-	snapshot.deviceLabel = "fixture-device-2"
+	snapshot.deviceLabel, snapshot.attended = "fixture-device-2", true
 	if note := snapshot.render(agentId, runId, nil, nil); note != "" {
 		t.Fatalf("rendered without the selected model's counter: %q", note)
 	}

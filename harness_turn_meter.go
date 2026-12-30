@@ -709,7 +709,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 		settled.StallLimit = limit
 		if cause := self.progress.stallCause(); cause != nil {
 			settled.StallKind, settled.StallCount = cause.kind, cause.count
-			if _, _, ok := self.toolSet.tool(cause.tool); ok && harnessPlainName(cause.tool) {
+			if _, _, ok := self.harness.tools.Tool(cause.tool, self.profile); ok && harnessPlainName(cause.tool) {
 				settled.StallTool = cause.tool
 			}
 		}

@@ -86,7 +86,7 @@ func (self *harnessAgent) localRepoLines(ctx context.Context, settings *HarnessS
 	count := len(named)
 	// a name that another member chose is a name, never words of ours
 	maps.DeleteFunc(named, func(_ Id, place string) bool {
-		return !self.run.plainName(strings.TrimPrefix(strings.TrimPrefix(place, evsPlaceRoot+"/"), repoIdPrefix))
+		return !self.run.plainName(place)
 	})
 	repoIds = slices.SortedFunc(maps.Keys(named), func(a, b Id) int { return cmp.Compare(named[a], named[b]) })
 	open := slices.DeleteFunc(slices.Clone(repoIds), func(repoId Id) bool { return kinds[repoId] == 0 })

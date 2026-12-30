@@ -529,11 +529,11 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	defer unlock()
 	identity := harnessQuestionEntryOf(ctx, self.harness.journal, runId, turn.id)
 	if !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
-		return nil, nil, ErrHarnessQuestionInvalid
+		return nil, nil, harnessNotAsked(fmt.Errorf("%w: the call has no id that the record can keep", ErrHarnessQuestionInvalid))
 	}
 	prompt, err := self.journal.load(runId, turn.prompt)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the questions did not read: %w", err)
+		return nil, nil, harnessNotAsked(fmt.Errorf("the questions did not read: %w", err))
 	}
 	var record *harnessQuestionRecord
 	for i := range prompt.Records {

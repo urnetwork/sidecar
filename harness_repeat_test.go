@@ -114,13 +114,25 @@ func TestHarnessRepeatFollowsTheResult(t *testing.T) {
 	world = newHarnessTestWorld(t, nil, tools, nil)
 	world.router.script(harnessToolsCall([3]string{"1", "look", `{}`}), harnessToolsCall([3]string{"2", "lack", `{}`}),
 		harnessToolsCall([3]string{"3", "look", `{}`}), harnessToolsCall([3]string{"4", "lack", `{"a":1}`}), harnessTextCall("done"))
-	harnessPromptIdle(t, world.agent(t, nil), "Look twice.")
-	requests := world.router.made()
+	agent := world.agent(t, nil)
+	harnessPromptIdle(t, agent, "Look twice.")
+	harnessAwaitIdle(t, agent)
+	// each journaled result as the session's own renderer shows it to a model
 	last := map[string]string{}
-	for _, message := range requests[len(requests)-1].Messages {
-		if message.Role == InferRoleTool {
-			last[message.ToolCallId] = message.Text()
+	for _, id := range world.journal.order {
+		node := world.journal.node(agent.Run().Id(), id)
+		if node == nil || node.Entry.Type() != HarnessPiEntryMessage || node.Entry.Message().Role() != HarnessPiRoleToolResult {
+			continue
 		}
+		item, err := node.Entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		message, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.Untrusted, Sender: node.Sender}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last[message.ToolCallId] = message.Text()
 	}
 	if strings.Contains(last["1"]+last["2"], "as at turn") {
 		t.Errorf("a first result is called a repeat: %q, %q", last["1"], last["2"])

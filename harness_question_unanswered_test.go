@@ -157,7 +157,9 @@ func TestHarnessRefusedQuestionSaysThatItWasNotAsked(t *testing.T) {
 	world.router.script(harnessToolsCall([3]string{"unread", HarnessToolAskPerson, `{"questions":"Which boat?"}`}),
 		harnessToolsCall([3]string{"broken", HarnessToolAskPerson, strings.Replace(testHarnessAskDeletion, `"label":"Keep it"`, `"label":"Delete it"`, 1)}),
 		harnessToolsCall([3]string{"back", HarnessToolAskPerson, `{"withdraw":3,"why":"settled"}`}), harnessTextCall("Done."))
-	harnessPromptIdle(t, world.agent(t, nil), "File the new receipts.")
+	agent := world.agent(t, nil)
+	harnessPromptIdle(t, agent, "File the new receipts.")
+	harnessAwaitIdle(t, agent)
 	requests := world.router.made()
 	last := requests[len(requests)-1]
 	for _, id := range []string{"unread", "broken"} {

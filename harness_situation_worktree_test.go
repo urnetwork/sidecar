@@ -251,7 +251,7 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		agent := world.agent(t, nil)
 		agentId, runId := agent.Id(), agent.Run().Id()
 		world.harness.network = &harnessSidecarNetwork{sidecar: host}
-		const label = "\nDevice fixture-device"
+		const label = "\nDevice fixture-device\n" + harnessSituationNobody
 		if note := world.harness.situationNote(t.Context(), agentId, runId, nil, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
 			t.Fatalf("%s: the current device label was absent", change)
 		}

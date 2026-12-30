@@ -18,7 +18,12 @@ func harnessPlainName(name string) bool {
 	if name == "" || harnessPlainNameCharCount < utf8.RuneCountInString(name) || !utf8.ValidString(name) {
 		return false
 	}
-	for _, c := range name {
+	// a repository that nobody named goes by its id
+	unnamed, isUnnamed := strings.CutPrefix(name, evsPlaceRoot+"/"+repoIdPrefix)
+	if !isUnnamed {
+		unnamed = name
+	}
+	for _, c := range unnamed {
 		if !unicode.IsLetter(c) && !unicode.IsMark(c) && !unicode.IsDigit(c) && !strings.ContainsRune("/._-+@~", c) {
 			return false
 		}
