@@ -42,8 +42,8 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`tail -n +2 /evs/house/1/a.csv > /evs/house/rows.csv`))("new /evs/house/rows.csv, 2 lines", "  it has no header: line 1 is a row already, ")
 	add(script(`cat /evs/house/1/a.csv /evs/house/2/a.csv > /evs/house/both.csv`))("new /evs/house/both.csv, ", "  line 4 is the header once more, counted as a row: ")
 	// folders, mv, cp and sed's own mistakes
-	add(script(`mkdir /evs/house/attic`))("the folder /evs/house/attic is empty: it is there for this session, and stays once a file is in it")
-	add(script(`mkdir /evs/house/attic/a /evs/house/attic/b`))("the folders /evs/house/attic/a, /evs/house/attic/b are empty: ")
+	add(script(`mkdir /evs/house/attic`))("made the folder /evs/house/attic. It is empty: it is there for this session, and stays once a file is in it")
+	add(script(`mkdir /evs/house/attic/a /evs/house/attic/b`))("made 2 folders: /evs/house/attic/a, /evs/house/attic/b. They are empty: ")
 	add(script(`mv /evs/house/keys.md /evs/house/nowhere/keys.md`))("exit 1", "the folder /evs/house/nowhere isn't there")
 	add(script(`cp /evs/house/keys.md /evs/house/nowhere/keys.md`))("the folder /evs/house/nowhere isn't there")
 	add(script(`sed -i 's/Dock 9/Pier 6' /evs/house/keys.md`))("sed: the last / is missing. The form is s/old/new/")
@@ -67,7 +67,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`rm -r /evs/house/bills`))("Nothing was deleted. Of them 2 are your person's, from before this run: /evs/house/bills/rope.md, /evs/house/bills/tar.md", "Your person's words don't name it: /evs/house/note.md, which this run read, does.")
 	// git's words, by itself and in a script
 	add("write", map[string]string{"path": "/evs/house/fern.md", "content": "fern\n"})("new /evs/house/fern.md, 1 line", "it is version ")
-	add("write", map[string]string{"path": "/evs/boat/src/lamp.txt", "content": "glass\nlamp\n"})("saved /evs/boat/src/lamp.txt in your copy of the repository, and not pushed yet", "/evs/boat is a Git repository: its changes stay on this device until ")
+	add("write", map[string]string{"path": "/evs/boat/src/lamp.txt", "content": "glass\nlamp\n"})("changed /evs/boat/src/lamp.txt: 1 line changed", "it is in your copy of the repository, and not pushed yet", "/evs/boat is a Git repository: its changes stay on this device until ")
 	add(git("-C", "/evs/boat", "add", "README.md"))("Nothing was added: README.md is as it was.")
 	add(git("status", "-s"))("in /evs/boat")
 	add(git("show", "HEAD:b.txt"))("in /evs/boat")
