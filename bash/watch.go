@@ -46,8 +46,9 @@ type Watch interface {
 	Moved(from string, to string)
 	// A place of a line, valid until the call returns, that sed -i replaced in a file.
 	Replaced(name string, number int, line []byte, start int, end int)
-	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that.
-	Unchanged(name string, commands string)
+	// A file that sed -i left as it was. commands are its replacements as they were given, "" where it did more than that,
+	// and patterns all that it looked for.
+	Unchanged(name string, commands string, patterns []string)
 	// Commands that didn't run, since one before them in their && failed: how many ran, and how many the script has. Only
 	// of a script that does nothing but list commands.
 	Skipped(ranCount int, count int)

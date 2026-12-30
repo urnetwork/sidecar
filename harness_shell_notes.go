@@ -134,8 +134,9 @@ type harnessShellSeen struct {
 	empty   []harnessShellPlace
 	// Those that it removed.
 	goneFolders map[harnessShellPlace]bool
-	// The files that sed -i left as they were, each with its replacements.
+	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
 	unchanged [][2]string
+	missed    []string
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
@@ -340,10 +341,13 @@ func (self *harnessShellSeen) Moved(from string, to string) {
 	self.moves = append(self.moves, [2]string{from, to})
 }
 
-func (self *harnessShellSeen) Unchanged(name string, commands string) {
+func (self *harnessShellSeen) Unchanged(name string, commands string, patterns []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if (isEvsPlaceText(name) || harnessInShellFolder(name)) && len(self.unchanged) < self.settings.SearchCount {
+		if len(self.unchanged) == 0 {
+			self.missed = patterns
+		}
 		self.unchanged = append(self.unchanged, [2]string{name, commands})
 	}
 }
@@ -466,7 +470,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	// before what the script changed, which closes what it did after all
 	self.failed()
 	changed, own := self.changed(ctx), self.changedInWorkspace()
-	lines := self.withAbsent(self.seen.undoneWithLock(self.status, self.stderr, own != ""))
+	lines := self.withAbsent(self.withMissed(ctx, self.seen.undoneWithLock(self.status, self.stderr, own != "")))
 	for _, text := range []string{changed, own} {
 		if text != "" {
 			lines = append(lines, text)

@@ -151,7 +151,9 @@ func (self scriptWatch) Replaced(name string, number int, line []byte, start int
 	self.watch.Replaced(name, number, line, start, end)
 }
 
-func (self scriptWatch) Unchanged(name string, commands string) { self.watch.Unchanged(name, commands) }
+func (self scriptWatch) Unchanged(name string, commands string, patterns []string) {
+	self.watch.Unchanged(name, commands, patterns)
+}
 
 func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ranCount, count) }
 

@@ -1205,6 +1205,28 @@ func (self *sedRun) replacements() string {
 	return strings.Join(given, "; ")
 }
 
+// What the script looks for, as it was given.
+func (self *sedRun) patterns() []string {
+	given := []string{}
+	add := func(pattern string) {
+		if pattern != "" && !slices.Contains(given, pattern) {
+			given = append(given, pattern)
+		}
+	}
+	for _, command := range self.commands {
+		for _, address := range []*sedAddress{command.from, command.to} {
+			if address != nil && address.matches {
+				source := strings.TrimRight(address.source, "IM")
+				add(source[1 : len(source)-1])
+			}
+		}
+		if command.name == 's' {
+			add(command.source)
+		}
+	}
+	return given
+}
+
 // Ends a file of its own lines: its result takes its place once the whole of it is there.
 func (self *sedRun) finishFile(ctx context.Context) {
 	name := self.name
@@ -1241,7 +1263,7 @@ func (self *sedRun) finishFile(ctx context.Context) {
 	if err != nil {
 		self.fail(4, "couldn't write %s: %s", name, errorText(err))
 	} else if sum := sha256.Sum256(held.content); self.given != nil && bytes.Equal(sum[:], self.given.Sum(nil)) {
-		self.call.shell.watch.Unchanged(self.call.Path(name), self.replacements())
+		self.call.shell.watch.Unchanged(self.call.Path(name), self.replacements(), self.patterns())
 	}
 }
 

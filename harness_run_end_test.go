@@ -98,7 +98,7 @@ func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
 		watch.Failed("mv", []string{"/evs/shed/a.md", "/evs/attic"}, missing)
 		watch.Failed("mv", []string{"/evs/shed/b.md", "/evs/attic"}, missing)
 	})
-	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/") })
+	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/", nil) })
 	const both = "\n- turn 1: mv of /evs/shed/a.md, /evs/shed/b.md failed: " + missing + ". The files are where they were\n"
 	for name, trial := range map[string]struct {
 		runs []func(world *testNoteWorld, script *testNoteScript)

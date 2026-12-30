@@ -603,13 +603,13 @@ func TestShellTellsWhatDidNotHappen(t *testing.T) {
 		{hear: func(seen *harnessShellSeen) { seen.Skipped(1, 2) }, status: 1},
 		{hear: func(seen *harnessShellSeen) { seen.Unclosed("'", 2, "s/x/y/ a.md and more of it") }, status: 2, stderr: "bash: ...",
 			want: `Nothing of the script ran: the ' before "s/x/y/ a.md and more" in line 2 is never closed`},
-		{hear: func(seen *harnessShellSeen) { seen.Unchanged("/evs/shed/a.md", "s/oak/ash/") }, want: "Nothing was changed: no line of /evs/shed/a.md fits s/oak/ash/"},
+		{hear: func(seen *harnessShellSeen) { seen.Unchanged("/evs/shed/a.md", "s/oak/ash/", nil) }, want: "Nothing was changed: no line of /evs/shed/a.md fits s/oak/ash/"},
 		{hear: func(seen *harnessShellSeen) {
-			seen.Unchanged("/evs/shed/a.md", "s/oak/ash/")
-			seen.Unchanged("/evs/shed/b.md", "s/oak/ash/")
-			seen.Unchanged("/tmp/c.md", "s/oak/ash/")
+			seen.Unchanged("/evs/shed/a.md", "s/oak/ash/", nil)
+			seen.Unchanged("/evs/shed/b.md", "s/oak/ash/", nil)
+			seen.Unchanged("/tmp/c.md", "s/oak/ash/", nil)
 		}, want: "Nothing was changed: no line of 3 files, /evs/shed/a.md, /evs/shed/b.md, /tmp/c.md, fits s/oak/ash/"},
-		{hear: func(seen *harnessShellSeen) { seen.Unchanged("/evs/shed/a.md", "") }, want: "Nothing was changed: sed left /evs/shed/a.md as it was"},
+		{hear: func(seen *harnessShellSeen) { seen.Unchanged("/evs/shed/a.md", "", nil) }, want: "Nothing was changed: sed left /evs/shed/a.md as it was"},
 		{hear: func(*harnessShellSeen) {}, status: 1, stderr: "find: missing argument to `-exec'\n", want: `-exec needs its end, as in: find . -name '*.md' -exec wc -l {} \;`},
 	} {
 		seen := &harnessShellSeen{settings: DefaultHarnessShellNoteSettings()}
