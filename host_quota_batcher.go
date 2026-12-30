@@ -9,7 +9,8 @@
 // urnetwork_quota_usage_batches_dropped_total and urnetwork_quota_usage_dropped_bytes_total, which alert:
 // under-billing, never double-billing. Drain sends the open window at once, as SIGTERM asks; a kill loses
 // the open window and whatever is still unanswered, at most a minute of this process's metered bytes
-// while api answers (FI-13(a)).
+// while api answers (FI-13(a)). What a drain could not send and what an end loses, each says: no metric counts
+// it, which would alert at every kill.
 //
 // evsservice.UsageBatcher and the edges' lease files wrap this rather than repeat it. Safe for
 // concurrent use.
@@ -89,6 +90,7 @@ type QuotaUsageBatcher struct {
 	quota    Quota
 	clock    Clock
 	producer string
+	log      Logger
 	settings *QuotaUsageBatcherSettings
 	// 16 random bytes drawn at construction, which every batch id of this process hashes
 	instanceId          [16]byte
@@ -98,6 +100,8 @@ type QuotaUsageBatcher struct {
 	// wakes run before its timer: a drain asking for the open window
 	wake chan struct{}
 	done chan struct{}
+	// what the end lost is said once
+	lostOnce sync.Once
 
 	stateLock   sync.Mutex
 	windowStart time.Time
@@ -111,8 +115,8 @@ type QuotaUsageBatcher struct {
 }
 
 // A running batcher for producer, one of the QuotaProducer names, sending through host.Quota, counting
-// in host.Metrics and timing its windows on host.Clock. settings nil takes the defaults. It runs until
-// ctx ends or Close.
+// in host.Metrics, saying in host.Log what its end loses and timing its windows on host.Clock. settings nil takes the
+// defaults. It runs until ctx ends or Close.
 func NewQuotaUsageBatcher(ctx context.Context, host *ServiceHost, producer string, settings *QuotaUsageBatcherSettings) (*QuotaUsageBatcher, error) {
 	if settings == nil {
 		settings = DefaultQuotaUsageBatcherSettings()
@@ -130,6 +134,10 @@ func NewQuotaUsageBatcher(ctx context.Context, host *ServiceHost, producer strin
 	// never fails: since Go 1.24 a broken system generator crashes the program instead
 	cryptorand.Read(instanceId[:])
 	clock := host.ClockOrReal()
+	log := host.Log
+	if log == nil {
+		log = NewNoopLogger()
+	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &QuotaUsageBatcher{
 		ctx:         cancelCtx,
@@ -137,6 +145,7 @@ func NewQuotaUsageBatcher(ctx context.Context, host *ServiceHost, producer strin
 		quota:       host.Quota,
 		clock:       clock,
 		producer:    producer,
+		log:         log,
 		settings:    settings,
 		instanceId:  instanceId,
 		wake:        make(chan struct{}, 1),
@@ -219,8 +228,47 @@ func (self *QuotaUsageBatcher) AddStoredDelta(networkId connect.Id, byteDelta in
 	return nil
 }
 
-// Sends the open window now and returns once every batch is answered or dropped, or ctx ends first. For
-// SIGTERM: an engine's Drain calls it, then Close. Adds that arrive meanwhile are sent too.
+// What api has not answered for: the open window and every batch cut from one before. Its networks are not named.
+type quotaUsageUnsent struct {
+	eventCount        int
+	transferByteCount int64
+	// events that also hold a change of the stored bytes, which the nightly count corrects
+	storedEventCount int
+}
+
+func (self *quotaUsageUnsent) add(event *UsageEvent) {
+	if event.TransferByteCount == 0 && event.StoredByteDelta == 0 {
+		return
+	}
+	self.eventCount += 1
+	self.transferByteCount += event.TransferByteCount
+	if event.StoredByteDelta != 0 {
+		self.storedEventCount += 1
+	}
+}
+
+func (self *quotaUsageUnsent) String() string {
+	return fmt.Sprintf("%d usage events, %d transfer bytes, %d with stored bytes", self.eventCount, self.transferByteCount, self.storedEventCount)
+}
+
+func (self *QuotaUsageBatcher) unsent() *quotaUsageUnsent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	unsent := &quotaUsageUnsent{}
+	for _, event := range self.keyEvents {
+		unsent.add(event)
+	}
+	for _, send := range self.sends {
+		for _, event := range send.batch.Events {
+			unsent.add(event)
+		}
+	}
+	return unsent
+}
+
+// Sends the open window now and returns once every batch is answered or dropped, or ctx ends first, and then says how
+// much is not answered yet, which goes on being sent until Close. For SIGTERM: an engine's Drain calls it, then Close.
+// Adds that arrive meanwhile are sent too.
 func (self *QuotaUsageBatcher) Drain(ctx context.Context) error {
 	func() {
 		self.stateLock.Lock()
@@ -252,18 +300,23 @@ func (self *QuotaUsageBatcher) Drain(ctx context.Context) error {
 		select {
 		case <-roundDone:
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("not answered yet: %s: %w", self.unsent(), ctx.Err())
 		case <-self.done:
 			return ErrQuotaUsageBatcherClosed
 		}
 	}
 }
 
-// Stops at once, as a kill would: the open window and every unanswered batch are lost. Returns once run
+// Stops at once, as a kill would: the open window and every unanswered batch are lost, and said. Returns once run
 // has. Safe more than once.
 func (self *QuotaUsageBatcher) Close() {
 	self.cancel()
 	<-self.done
+	self.lostOnce.Do(func() {
+		if unsent := self.unsent(); 0 < unsent.eventCount {
+			self.log.Warningf("[usage]%s ended before api answered for %s: nothing bills them", self.producer, unsent)
+		}
+	})
 }
 
 // Wakes run for a round, unless a wake already waits.

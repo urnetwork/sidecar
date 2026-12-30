@@ -6,8 +6,10 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +40,7 @@ type quotaBatcherFixture struct {
 	faults  *sidecartest.FaultQueue
 	quota   *sidecartest.FakeQuota
 	metrics *sidecartest.FakeMetrics
+	log     *sidecar.ServiceLogForTest
 	batcher *sidecar.QuotaUsageBatcher
 	start   time.Time
 }
@@ -48,13 +51,14 @@ func newQuotaBatcherFixture(t *testing.T) *quotaBatcherFixture {
 	faults := sidecartest.NewFaultQueue()
 	quota := sidecartest.NewFakeQuota(clock, faults, nil)
 	metrics := sidecartest.NewFakeMetrics(nil)
-	host := &sidecar.ServiceHost{Quota: quota, Metrics: metrics, Clock: clock}
+	log := &sidecar.ServiceLogForTest{}
+	host := &sidecar.ServiceHost{Quota: quota, Metrics: metrics, Clock: clock, Log: log}
 	batcher, err := sidecar.NewQuotaUsageBatcher(t.Context(), host, sidecar.QuotaProducerEvs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(batcher.Close)
-	fixture := &quotaBatcherFixture{clock: clock, faults: faults, quota: quota, metrics: metrics, batcher: batcher, start: clock.Now()}
+	fixture := &quotaBatcherFixture{clock: clock, faults: faults, quota: quota, metrics: metrics, log: log, batcher: batcher, start: clock.Now()}
 	awaitQuotaTimerAt(t, clock, fixture.at(60*time.Second))
 	if violations := metrics.Violations(); len(violations) != 0 {
 		t.Fatalf("metrics %v", violations)
@@ -247,6 +251,56 @@ func TestQuotaUsageBatcherDrainWaitsOutALostResponse(t *testing.T) {
 	}
 	if len(fixture.quota.SentBatches()) != 2 || len(fixture.quota.Batches()) != 1 {
 		t.Errorf("sent %d, applied %d", len(fixture.quota.SentBatches()), len(fixture.quota.Batches()))
+	}
+}
+
+// A drain whose time is up says what api has not answered for, which is still sent until the batcher ends. The end says
+// what is lost with it, once, and nothing where api answered in time.
+func TestQuotaUsageBatcherSaysWhatItsEndLoses(t *testing.T) {
+	for _, answers := range []bool{false, true} {
+		fixture := newQuotaBatcherFixture(t)
+		if _, err := fixture.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHost, KeyPrefix: "quota.ReportUsage", Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+			t.Fatal(err)
+		}
+		networkId := connect.NewId()
+		mustAdd(t, fixture.batcher.AddTransfer(networkId, sidecar.QuotaMeterEvs, 100))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		drained := make(chan error, 1)
+		go func() {
+			drained <- fixture.batcher.Drain(ctx)
+		}()
+		// the batch was refused and waits for its next try
+		awaitQuotaTimerAt(t, fixture.clock, fixture.at(5*time.Second))
+		cancel()
+		select {
+		case err := <-drained:
+			if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "1 usage events, 100 transfer bytes") {
+				t.Errorf("answers %t: a drain whose time is up: %v", answers, err)
+			}
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
+			t.Fatal("the drain never returned")
+		}
+		if lines := fixture.log.Lines(); len(lines) != 0 {
+			t.Errorf("answers %t: said before the end: %q", answers, lines)
+		}
+		want := []string{}
+		if answers {
+			fixture.faults.Clear()
+			fixture.step(t, fixture.at(5*time.Second), fixture.at(65*time.Second))
+			if got := fixture.quota.TransferUsed(networkId, sidecar.QuotaMeterEvs); got != 100 {
+				t.Errorf("transfer %d after the drain", got)
+			}
+		} else {
+			mustAdd(t, fixture.batcher.AddTransfer(networkId, sidecar.QuotaMeterEvs, 7))
+			mustAdd(t, fixture.batcher.AddStoredDelta(networkId, 512))
+			want = append(want, "[usage]evs ended before api answered for 2 usage events, 107 transfer bytes, 1 with stored bytes: nothing bills them")
+		}
+		fixture.batcher.Close()
+		fixture.batcher.Close()
+		if lines := fixture.log.Lines(); !slices.Equal(lines, want) {
+			t.Errorf("answers %t: the end said %q, want %q", answers, lines, want)
+		}
 	}
 }
 
