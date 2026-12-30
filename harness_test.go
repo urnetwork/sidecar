@@ -444,6 +444,11 @@ func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[
 	if args.Router == nil {
 		args.Router = router
 	}
+	if args.Settings == nil {
+		// what a run's end asks of the model takes another message, which only its own tests script (harness_run_end_test.go)
+		args.Settings = DefaultHarnessSettings()
+		args.Settings.EndFactsCount, args.Settings.GuardAnswerCount = 0, 0
+	}
 	args.Journal = world.journal
 	args.Skill = world.skill
 	args.Runs = runs

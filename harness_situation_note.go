@@ -14,18 +14,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Copies the caller's tighter bounds (harness_settings.go). Raising a setting cannot relax the design's limits.
-func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
-	limits := *DefaultHarnessSituationSettings()
-	if self != nil {
-		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
-		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
-		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
-		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
-		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
-	}
-	return limits
-}
+// What the note says where nobody could answer a question. Models asked, and took the silence for a yes, or ended the run
+// with work left that they could have done.
+const harnessSituationNobody = "Nobody is there to answer now. First do all they asked that needs no answer from them: your last message ends the run."
 
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {
@@ -37,7 +28,12 @@ type harnessSituationSnapshot struct {
 	deviceScope          *harnessSituationDeviceScope
 	work                 *harnessSituationWork
 	waitingQuestionCount int
-	worktreeLines        []string
+	// Whether somebody could answer a question now, as ask_person finds it.
+	attended      bool
+	worktreeLines []string
+	// Where the person's files are, the fullest first, of which the first that the note has room for stands. nil but for a
+	// model of this device.
+	repoLines []string
 	// A template's program, nil for any other agent.
 	template *harnessTemplateTask
 }
@@ -63,12 +59,14 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 
 	snapshot := &harnessSituationSnapshot{
-		agentId:  agentId,
-		runId:    runId,
-		at:       at,
-		profile:  agent.profile,
-		work:     agent.run.situationWork(),
-		template: agent.template,
+		agentId:   agentId,
+		runId:     runId,
+		at:        at,
+		profile:   agent.profile,
+		work:      agent.run.situationWork(),
+		template:  agent.template,
+		repoLines: agent.localRepoLines(ctx, self.settings.Situation),
+		attended:  self.ui.Attached(runId),
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
@@ -241,7 +239,7 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 	if err != nil {
 		return ""
 	}
-	lines := []string{"Situation", "Local time " + string(at), "Profile " + string(self.profile)}
+	lines := []string{"Situation", "Local time " + string(at)}
 	var deviceScope *harnessSituationDeviceScope
 	if label := self.deviceLabel; 0 < len(label) && len(label) <= limits.DeviceLabelByteCount && isDnsLowerBytes(label, "-") &&
 		label[0] != '-' && label[len(label)-1] != '-' {
@@ -263,9 +261,21 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 		note += "\n" + program
 		limits.ByteCount += 1 + len(program)
 	}
+	if !self.attended {
+		// a fixed line, which takes no room from the others
+		note += "\n" + harnessSituationNobody
+		limits.ByteCount += 1 + len(harnessSituationNobody)
+	}
 	for _, line := range self.worktreeLines {
 		if len(note)+1+len(line) <= limits.ByteCount {
 			note += "\n" + line
+		}
+	}
+	for _, line := range self.repoLines {
+		// whole or not at all: the rest of the note doesn't give way to it
+		if count, err := countTokens(note + "\n" + line); err == nil && 0 < count && count <= limits.TokenCount {
+			note += "\n" + line
+			break
 		}
 	}
 	if count, err := countTokens(note); err != nil || count <= 0 || limits.TokenCount < count {

@@ -202,6 +202,10 @@ func (self *humanValues) takenOut(err error, results ...*HarnessToolResult) (err
 			found = true
 			result.diagnostics = string(self.mask([]byte(result.diagnostics)))
 		}
+		if self.held([]byte(result.said)) {
+			found = true
+			result.said = string(self.mask([]byte(result.said)))
+		}
 		if self.held(result.Details) {
 			found = true
 			result.Details = self.maskBody(result.Details)

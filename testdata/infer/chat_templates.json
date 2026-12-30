@@ -1,0 +1,1200 @@
+{
+ "note": "Conversations as the engine takes them, and the prompt of each. 'maker' is the text that the maker's own template gives for it, rendered by jinja2 3.1.6 as transformers does, without <bos>: Google's of 2026-07-09 and Qwen/Qwen3.5-4B's at 851bf6e8. 'prompt' is ours where it differs, and 'why' says why. Everything is made up.",
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "ask",
+    "description": "Asks the person <now> & then.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "questions": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "question",
+         "options"
+        ],
+        "properties": {
+         "question": {
+          "type": "string",
+          "description": "What to ask."
+         },
+         "options": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "required": [
+            "label"
+           ],
+           "properties": {
+            "label": {
+             "type": "string"
+            },
+            "kind": {
+             "type": "string",
+             "enum": [
+              "one",
+              "two"
+             ]
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "place": {
+       "type": "object",
+       "required": [
+        "name"
+       ],
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "row": {
+         "type": "integer",
+         "description": "From 0."
+        }
+       }
+      },
+      "any": {
+       "type": "object"
+      },
+      "count": {
+       "type": "integer",
+       "nullable": true
+      }
+     },
+     "required": [
+      "questions"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read",
+    "description": "Reads a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ]
+    }
+   }
+  }
+ ],
+ "cases": [
+  {
+   "template": "gemma-4.jinja",
+   "name": "tools",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hello."
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHello.<turn|>\n<|turn>model\n"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "null and nested arguments",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Ask me."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "ask",
+        "arguments": {
+         "questions": [
+          {
+           "question": "Which?",
+           "options": [
+            {
+             "label": "a"
+            }
+           ]
+          }
+         ],
+         "count": null,
+         "place": {
+          "name": "x",
+          "row": 2
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "ask",
+       "response": "a"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nAsk me.<turn|>\n<|turn>model\n<|tool_call>call:ask{count:null,place:{name:<|\"|>x<|\"|>,row:2},questions:[{options:[{label:<|\"|>a<|\"|>}],question:<|\"|>Which?<|\"|>}]}<tool_call|><|tool_response>response:ask{value:<|\"|>a<|\"|>}<tool_response|>"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "two calls and their results",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a and b."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "b"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      },
+      {
+       "name": "read",
+       "response": "two"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a and b.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_call>call:read{path:<|\"|>b<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>one<|\"|>}<tool_response|><|tool_response>response:read{value:<|\"|>two<|\"|>}<tool_response|>"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "a refused call",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "the path is outside the workspace: use ur_bash"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>the path is outside the workspace: use ur_bash<|\"|>}<tool_response|>"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "text after a result",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "It says one."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Thanks. And b?"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>one<|\"|>}<tool_response|>It says one.<turn|>\n<|turn>user\nThanks. And b?<turn|>\n<|turn>model\n"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "three turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hi."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hello."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Say one."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "One."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Say two."
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nHi.<turn|>\n<|turn>model\nHello.<turn|>\n<|turn>user\nSay one.<turn|>\n<|turn>model\nOne.<turn|>\n<|turn>user\nSay two.<turn|>\n<|turn>model\n"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "a chain of calls",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "see b"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "b"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "two"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>see b<|\"|>}<tool_response|><|tool_call>call:read{path:<|\"|>b<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>two<|\"|>}<tool_response|>"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "the person after a result",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Stop there."
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>one<|\"|>}<tool_response|><turn|>\n<|turn>user\nStop there.<turn|>\n<|turn>model\n"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "text beside a call",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "I look."
+      }
+     ],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>one<|\"|>}<tool_response|>I look.<turn|>\n",
+   "prompt": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\nI look.<|tool_call>call:read{path:<|\"|>a<|\"|>}<tool_call|><|tool_response>response:read{value:<|\"|>one<|\"|>}<tool_response|>",
+   "why": "Google's puts the text behind the call's result, and the engine only takes a text that grows"
+  },
+  {
+   "template": "gemma-4.jinja",
+   "name": "two notes of the person",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Situation: morning."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    }
+   ],
+   "maker": "<|turn>system\nYou help.<|tool>declaration:ask{description:<|\"|>Asks the person <now> & then.<|\"|>,parameters:{properties:{any:{properties:{},type:<|\"|>OBJECT<|\"|>},count:{nullable:true,type:<|\"|>INTEGER<|\"|>},place:{properties:{name:{type:<|\"|>STRING<|\"|>},row:{description:<|\"|>From 0.<|\"|>,type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>name<|\"|>],type:<|\"|>OBJECT<|\"|>},questions:{items:{additionalProperties:false,properties:{options:{items:{properties:{kind:{enum:[<|\"|>one<|\"|>,<|\"|>two<|\"|>],type:<|\"|>STRING<|\"|>},label:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>label<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>},question:{description:<|\"|>What to ask.<|\"|>,type:<|\"|>STRING<|\"|>}},required:[<|\"|>question<|\"|>,<|\"|>options<|\"|>],type:<|\"|>OBJECT<|\"|>},type:<|\"|>ARRAY<|\"|>}},required:[<|\"|>questions<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:read{description:<|\"|>Reads a file.<|\"|>,parameters:{properties:{path:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>path<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nSituation: morning.<turn|>\n<|turn>user\nRead a.<turn|>\n<|turn>model\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "tools",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hello."
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nHello.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "null and nested arguments",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Ask me."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "ask",
+        "arguments": {
+         "questions": [
+          {
+           "question": "Which?",
+           "options": [
+            {
+             "label": "a"
+            }
+           ]
+          }
+         ],
+         "count": null,
+         "place": {
+          "name": "x",
+          "row": 2
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "ask",
+       "response": "a"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nAsk me.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=ask>\n<parameter=questions>\n[{\"question\": \"Which?\", \"options\": [{\"label\": \"a\"}]}]\n</parameter>\n<parameter=count>\nNone\n</parameter>\n<parameter=place>\n{\"name\": \"x\", \"row\": 2}\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\na\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "two calls and their results",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a and b."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "b"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      },
+      {
+       "name": "read",
+       "response": "two"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a and b.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=read>\n<parameter=path>\nb\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response>\n<tool_response>\ntwo\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "a refused call",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "the path is outside the workspace: use ur_bash"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\nthe path is outside the workspace: use ur_bash\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "text after a result",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "It says one."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Thanks. And b?"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response><|im_end|>\n<|im_start|>assistant\nIt says one.<|im_end|>\n<|im_start|>user\nThanks. And b?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "prompt": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nIt says one.<|im_end|>\n<|im_start|>user\nThanks. And b?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "why": "Qwen's leaves the empty thought out of older turns, and the engine only takes a text that grows"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "three turns",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hi."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "Hello."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Say one."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "One."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Say two."
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nHello.<|im_end|>\n<|im_start|>user\nSay one.<|im_end|>\n<|im_start|>assistant\nOne.<|im_end|>\n<|im_start|>user\nSay two.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "prompt": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nHello.<|im_end|>\n<|im_start|>user\nSay one.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nOne.<|im_end|>\n<|im_start|>user\nSay two.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "why": "Qwen's leaves the empty thought out of older turns, and the engine only takes a text that grows"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "a chain of calls",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "see b"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "b"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "two"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\nsee b\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\nb\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\ntwo\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "the person after a result",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Stop there."
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response><|im_end|>\n<|im_start|>user\nStop there.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "prompt": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response><|im_end|>\n<|im_start|>user\nStop there.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+   "why": "Qwen's leaves the empty thought out of older turns, and the engine only takes a text that grows"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "text beside a call",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "I look."
+      }
+     ],
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": {
+         "path": "a"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": [
+      {
+       "name": "read",
+       "response": "one"
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nI look.\n\n<tool_call>\n<function=read>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\none\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  {
+   "template": "qwen3.5.jinja",
+   "name": "two notes of the person",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You help."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Situation: morning."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Read a."
+      }
+     ]
+    }
+   ],
+   "maker": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ask\", \"description\": \"Asks the person <now> & then.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"question\", \"options\"], \"properties\": {\"question\": {\"type\": \"string\", \"description\": \"What to ask.\"}, \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"label\"], \"properties\": {\"label\": {\"type\": \"string\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"one\", \"two\"]}}}}}}}, \"place\": {\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"row\": {\"type\": \"integer\", \"description\": \"From 0.\"}}}, \"any\": {\"type\": \"object\"}, \"count\": {\"type\": \"integer\", \"nullable\": true}}, \"required\": [\"questions\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"read\", \"description\": \"Reads a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\"}}, \"required\": [\"path\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>\n\nYou help.<|im_end|>\n<|im_start|>user\nSituation: morning.<|im_end|>\n<|im_start|>user\nRead a.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  }
+ ]
+}

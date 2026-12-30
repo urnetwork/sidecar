@@ -116,6 +116,8 @@ type ScriptVersion struct {
 	PushId     Id     `json:"push_id"`
 	ByteCount  int64  `json:"byte_count,omitempty"`
 	TimeMillis int64  `json:"time_ms,omitempty"`
+	// A working copy's file: Version only tells its contents apart, and is none that the network keeps.
+	Copied bool `json:"copied,omitempty"`
 }
 
 type ScriptStatParams struct {
@@ -134,6 +136,8 @@ type ScriptReadParams struct {
 	Offset int64 `json:"offset,omitempty"`
 	// The version of the parts before this one, 0 for the first.
 	Version uint64 `json:"version,omitempty"`
+	// The version to read, 0 for the newest.
+	Older uint64 `json:"older,omitempty"`
 }
 
 type ScriptReadReply struct {
@@ -198,10 +202,14 @@ type scriptFiles struct {
 	maker RepoMaker
 	// Where the caller's working copies are (daemon_script_copy.go), "" for a device that keeps none.
 	copies string
+	// Notes what an agent's script read and changed, nil for a caller that asks for no such notes.
+	seen *harnessShellSeen
 	// In place of copies for an agent of the Harness, whose working copies are in its workspace (harness_copies.go): opens a
 	// repository's, nil for none, and makes it.
 	agentCopy func(ctx context.Context, repoId Id) (scriptCopy, error)
 	makeCopy  func(ctx context.Context, repoId Id) error
+	// Why nothing of a save is made now, nil where it may be (harness_held_deletion.go).
+	held func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal
 	// Whether a change is the first of the agent's run in a repository's working copy.
 	firstUnpushed func(repoId Id) bool
 }
@@ -282,6 +290,7 @@ var scriptGuardRefusals []error
 func scriptRefusalOf(err error) *ScriptRefusal {
 	var guard *HarnessGuardError
 	var conflict *EvsPathConflictError
+	var firstPlan *harnessFirstPlanError
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		return &ScriptRefusal{Kind: ScriptAbsent}
@@ -289,6 +298,9 @@ func scriptRefusalOf(err error) *ScriptRefusal {
 		return &ScriptRefusal{Kind: ScriptNotFolder}
 	case errors.As(err, &guard):
 		return &ScriptRefusal{Kind: ScriptDenied, Text: guard.Error()}
+	case errors.As(err, &firstPlan):
+		// what the plan still lacks, as any other tool's refusal says it
+		return &ScriptRefusal{Kind: ScriptDenied, Text: firstPlan.Error()}
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		refusal := &ScriptRefusal{Kind: ScriptChanged}
 		if conflict != nil && 0 < len(conflict.Paths) {
@@ -429,13 +441,17 @@ func (self *scriptFiles) read(ctx context.Context, params *ScriptReadParams) (*S
 	}
 	if copied != nil {
 		defer copied.Close()
+		if params.Older != 0 {
+			// git has the older versions of these
+			return &ScriptReadReply{Refusal: &ScriptRefusal{Kind: ScriptAbsent}}, nil
+		}
 		return self.copyRead(copied, params)
 	}
 	if content := self.generatedGit(params.RepoId, params.Path); content != nil {
 		return &ScriptReadReply{Version: &ScriptVersion{ByteCount: int64(len(content))}, Content: content}, nil
 	}
 	args := params.readArgs()
-	args.MaxByteCount = self.settings.FileByteCount
+	args.MaxByteCount, args.Version = self.settings.FileByteCount, params.Older
 	part := &scriptPart{skip: params.Offset, left: self.settings.PartByteCount}
 	info, err := harnessQueuedReads{harnessEvsRepo: repo}.ReadHead(ctx, args, part)
 	if err != nil {

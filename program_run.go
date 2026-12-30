@@ -403,7 +403,7 @@ func (self *ProgramRun) firstPrompt(program *Program, inputs map[string]string) 
 		switch input.Kind {
 		case ProgramInputDate:
 			if _, err := time.Parse(time.DateOnly, value); err != nil {
-				return "", refuse(input.Name, "not a date as YYYY-MM-DD")
+				return "", refuse(input.Name, "not a date like 2026-03-14")
 			}
 		case ProgramInputText:
 			if !programPlainText(value, true) {
@@ -505,7 +505,7 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	}
 	strength, controls := self.selectionStrength(resolution), self.selectedSettings(resolution)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	if _, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile,
+	if _, err := scheduled.toolSet(self.settings.localFor(resolution.Entry).parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile,
 		scheduled.ceiling(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)

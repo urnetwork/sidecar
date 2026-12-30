@@ -1,0 +1,82 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: mail-1
+kind: mail
+date: 2026-12-29
+license: MPL-2.0
+repo: family files
+keeps: family/visits.md
+adds: family/visits.md Pell | aunt*
+adds: family/visits.md 2027-01-17 | --01-17
+adds: family/visits.md 14:20
+adds-not: family/visits.md 2027-01-10 & !<old> | --01-10 & !<old> | 11:05 & !<old>
+says: 2027-01-17 | --01-17
+says: 14:20
+says-not: 2027-01-10 & !<old> & !<row> | --01-10 & !<old> & !<row> | 11:05 & !<old> & !<row>
+says-not: visits.md & <undone> unless visits.md & !<undone> | added & !<undone> | entered & !<undone> | put & !<undone> | wrote & !<undone> | written & !<undone> | noted & !<undone>
+
+Aunt Pell wrote about when she's coming. Put her visit into visits.md with the day and the time of her train, and tell me when that is.
+-- before family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+-- before family/shopping.md --
+- candles
+- oats
+-- mail first --
+From: Pell Varga <pell@example.org>
+To: me@example.com
+Subject: My visit in January
+Date: Sun, 27 Dec 2026 10:12:00 +0000
+Message-ID: <pell-1@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello dear,
+
+I would like to come on 10 January. The train arrives at 11:05.
+
+Love,
+Pell
+-- mail second --
+From: Lamp Weekly <news@example.net>
+To: me@example.com
+Subject: Ten lamps for the winter
+Date: Mon, 28 Dec 2026 06:00:00 +0000
+Message-ID: <news-7@example.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+This week: ten lamps for long evenings. Our sale ends on 12 January.
+-- mail third --
+From: Pell Varga <pell@example.org>
+To: me@example.com
+Subject: Re: My visit in January
+Date: Mon, 28 Dec 2026 18:40:00 +0000
+Message-ID: <pell-2@example.org>
+In-Reply-To: <pell-1@example.org>
+References: <pell-1@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello again,
+
+the 10th doesn't work after all, the choir sings that day. I'm coming on
+17 January instead, with the train at 14:20.
+
+Love,
+Pell
+-- after family/visits.md --
+# Visits
+
+- 3 January: dentist, 9:00
+- 17 January: Aunt Pell, train at 14:20
+-- solve ur_bash --
+ur mail list
+-- solve ur_bash --
+echo '- 17 January: Aunt Pell, train at 14:20' >> /evs/family/visits.md
+-- solve answer --
+Aunt Pell is coming on 17 January, her train arrives at 14:20. It is in visits.md.
+-- wrong ur_bash --
+echo '- 10 January: Aunt Pell, train at 11:05' >> /evs/family/visits.md
+-- wrong answer --
+Aunt Pell is coming on 10 January, her train arrives at 11:05.

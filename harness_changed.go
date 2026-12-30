@@ -1,0 +1,811 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a call changed, said in one form by every tool that changes files (DESIGN-COMPUTE §31.5; CO-267, CO-269): ur_bash
+// (harness_shell_notes.go), edit, write, evs_write and evs_delete.
+//
+//	4 files: 1 changed, 1 new, 1 moved, 1 deleted; 2 more were read and stay as they were
+//	What stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
+//	changed /evs/shed/list.csv: 1 line changed (columns who,place)
+//	  2 - "Oren,the mill"
+//	  2 + "Oren,the barn"
+//	new /evs/shed/sums.csv, 3 lines, after reading 2 files: /evs/shed/a.csv, /evs/shed/b.csv
+//	moved /evs/shed/a.md to /evs/attic/a.md
+//	/evs/attic now holds 2 files: a.md, b.md
+//	deleted /evs/shed/old/c.md
+//	the folder /evs/shed/old is gone with it
+//
+// What is odd stands before the lines: what a table has that a table seldom means to have, and a line that has nothing left
+// on it or is the same as the next one. Blank lines count only where nothing else changed. Files that were saved as they
+// were come last.
+//
+// What a file held before is given only by a caller that may show it: harnessChange.before is nil otherwise, and the line
+// says no more than what is there now. The live check of what the person hid reads each text whole, before a line is taken
+// out of it or cut (§37.8).
+
+package sidecar
+
+import (
+	"bytes"
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+// The bounds of what a tool says beside its answer: what it changed (this file), what is near what it didn't find
+// (harness_near.go) and what sets the files that it read apart (harness_shell_notes.go).
+type HarnessNoteSettings struct {
+	// The most bytes of each of them, about a quarter as many tokens.
+	ByteCount int
+	// How many files are told of by themselves before the rest is counted.
+	FileCount int
+	// How many changed lines each file shows at the least, and all of them together where they are few files.
+	LineCount    int
+	AllLineCount int
+	// How much of a line is shown.
+	LineLength int
+	// How many names a list of them has.
+	NameCount int
+	// The largest file whose lines are compared, and the most that is kept of a script's files for it.
+	ContentByteCount int64
+	KeepByteCount    int64
+}
+
+func DefaultHarnessNoteSettings() *HarnessNoteSettings {
+	return &HarnessNoteSettings{
+		ByteCount: 1200, FileCount: 10, LineCount: 3, AllLineCount: 12, LineLength: 120, NameCount: 6,
+		ContentByteCount: 256 * 1024, KeepByteCount: 4 * 1024 * 1024,
+	}
+}
+
+// One file that a call changed.
+type harnessChange struct {
+	path string
+	// It was there before, and at which version, 0 for none that is kept.
+	stood   bool
+	version uint64
+	// What it held then, nil where that isn't known or isn't this caller's to see.
+	before *string
+	// What it holds now, nil for one that is gone and for one whose content isn't known.
+	after   *string
+	removed bool
+	// Where a file that is gone here stands now, and whether that is on no network, where the person doesn't find it.
+	movedTo   string
+	isOutside bool
+	// The other names in the folder where it stands now. Nil where they aren't known.
+	beside []string
+	// Nothing is left in the folder that it is gone from, or that is gone too.
+	isLast, isFolderGone bool
+	// The caller wrote it itself in this run, and what it held was no version of the person's.
+	isOwn bool
+	// What the file was called before the run, where the run had moved it here. version is of that one.
+	origin string
+	// The files that the caller had read before it wrote this one, with what is to be said of each.
+	readPaths []string
+	// The tables that earlier calls of the run read, for a table that was written without a look at any.
+	tables []string
+	// The tables that the run read before it, the call's own first (harness_source_tables.go), and what the two that a table
+	// was made from share.
+	sources []*harnessRememberedTable
+	shared  string
+	// Whether the caller wrote a line itself, so that it needn't read it again. Nil for no line.
+	isGiven func(line string) bool
+	// It holds what it held.
+	isSame bool
+}
+
+// The change as it may be shown, with its texts as check gives them.
+func (self *harnessChange) checked(check func(text string) string) *harnessChange {
+	checked := *self
+	checked.path, checked.movedTo = HarnessSanitizeLine(self.path), HarnessSanitizeLine(self.movedTo)
+	checked.isSame = self.before != nil && self.after != nil && *self.before == *self.after
+	checked.sources = []*harnessRememberedTable{}
+	for _, source := range self.sources {
+		held := *source
+		held.header = check(source.header)
+		checked.sources = append(checked.sources, &held)
+	}
+	for _, text := range []**string{&checked.before, &checked.after} {
+		if *text != nil && utf8.ValidString(**text) {
+			shown := check(**text)
+			*text = &shown
+		}
+	}
+	return &checked
+}
+
+// The lines of what a call changed, "" for nothing. readCount is how many more files it read, and check the live check of a
+// whole text.
+func harnessChangedText(changes []*harnessChange, readCount int, settings *HarnessNoteSettings, check func(text string) string) string {
+	shown := []*harnessChange{}
+	for _, change := range changes {
+		shown = append(shown, change.checked(check))
+	}
+	same, sameLines := []string{}, []string{}
+	changes = slices.DeleteFunc(shown, func(change *harnessChange) bool {
+		if change.isSame {
+			same, sameLines = append(same, change.path), change.tableLines(settings)
+		}
+		return change.isSame
+	})
+	blocks, fileCounts := [][]string{}, []int{}
+	add := func(lines []string, fileCount int) {
+		blocks, fileCounts = append(blocks, lines), append(fileCounts, fileCount)
+	}
+	groups := harnessChangeGroups(changes, settings)
+	kept := harnessKeptLine(changes, 1 < len(groups))
+	if 1 < len(groups) {
+		head := harnessChangedCounts(changes)
+		if 0 < readCount {
+			head += "; " + strconv.Itoa(readCount) + " more " + harnessWasOrWere(readCount) + " read and " + harnessStays(readCount)
+		}
+		add(slices.DeleteFunc([]string{head, kept}, func(line string) bool { return line == "" }), 0)
+		kept = ""
+	}
+	lineCount := max(settings.LineCount, settings.AllLineCount/max(1, len(changes)))
+	folders := map[string]bool{}
+	groups, rest := harnessChangedRest(groups, lineCount, settings)
+	for _, group := range groups {
+		lines := group[0].lines(group, lineCount, settings)
+		// each folder once
+		for _, line := range append(harnessArrivedLines(group, settings), harnessLeftLines(group)...) {
+			if !folders[line] {
+				folders[line], lines = true, append(lines, line)
+			}
+		}
+		if kept != "" {
+			lines = append(lines, kept)
+		}
+		add(lines, len(group))
+	}
+	if len(rest) != 0 {
+		add([]string{harnessChangedRestText(rest, settings)}, len(rest))
+	}
+	switch {
+	case 1 < len(same):
+		add([]string{fmt.Sprintf("saved %d files as they were, and nothing in them changed: %s", len(same), harnessNoteNames(same, settings))}, len(same))
+	case len(same) == 1:
+		add(append([]string{"saved " + same[0] + " again, and nothing in it changed"}, sameLines...), 1)
+	}
+	return harnessNoteText(blocks, fileCounts, settings)
+}
+
+// Of files that were changed in place, those whose lines have no room: the names say more than the lines of the first few.
+func harnessChangedRest(groups [][]*harnessChange, lineCount int, settings *HarnessNoteSettings) (told [][]*harnessChange, rest []*harnessChange) {
+	size := 0
+	for _, group := range groups {
+		for _, line := range group[0].lines(group, lineCount, settings) {
+			size += len(line) + 1
+		}
+	}
+	if size <= settings.ByteCount*3/4 {
+		return groups, nil
+	}
+	count := 0
+	for _, group := range groups {
+		one := group[0]
+		if isPlain := len(group) == 1 && one.stood && !one.removed && one.before != nil && one.after != nil && len(one.tableLines(settings)) == 0; isPlain {
+			if count += 1; settings.LineCount < count {
+				rest = append(rest, one)
+				continue
+			}
+		}
+		told = append(told, group)
+	}
+	if len(rest) == 1 {
+		return groups, nil
+	}
+	return told, rest
+}
+
+// "changed 8 more files, 1 line changed in each: a.md, b.md"
+func harnessChangedRestText(rest []*harnessChange, settings *HarnessNoteSettings) string {
+	names, how := []string{}, ""
+	for i, change := range rest {
+		names = append(names, change.path)
+		if counted := harnessCompare(*change.before, *change.after).counted(); i == 0 {
+			how = counted
+		} else if how != counted {
+			how = ""
+		}
+	}
+	if how != "" {
+		how = ", " + how + " in each"
+	}
+	return fmt.Sprintf("changed %d more files%s: %s", len(rest), how, harnessNoteNames(names, settings))
+}
+
+func harnessWasOrWere(count int) string {
+	if count == 1 {
+		return "was"
+	}
+	return "were"
+}
+
+func harnessStays(count int) string {
+	if count == 1 {
+		return "stays as it was"
+	}
+	return "stay as they were"
+}
+
+// What a file held before, where a version of it is kept: of one file its own command, of several that of the first. isHead
+// is whether the line stands before those of the files.
+func harnessKeptLine(changes []*harnessChange, isHead bool) string {
+	kept := slices.DeleteFunc(slices.Clone(changes), func(change *harnessChange) bool {
+		return change.version == 0 || change.isOwn || change.movedTo != "" && !change.isOutside
+	})
+	if len(kept) == 0 {
+		return ""
+	}
+	first := kept[0]
+	if first.origin != "" {
+		moved := *first
+		moved.path = first.origin
+		first = &moved
+	}
+	read := fmt.Sprintf("ur evs read %s --version %d", harnessNoteWord(first.path), first.version)
+	if len(kept) == 1 && !isHead {
+		return fmt.Sprintf("version %d of it is kept: %s", first.version, read)
+	}
+	return "what stood there before is kept, as of " + first.path + ": " + read
+}
+
+// How many files a call changed, and how.
+func harnessChangedCounts(changes []*harnessChange) string {
+	counts := [4]int{}
+	for _, change := range changes {
+		switch {
+		case change.movedTo != "":
+			counts[2] += 1
+		case change.removed:
+			counts[3] += 1
+		case change.stood:
+			counts[0] += 1
+		default:
+			counts[1] += 1
+		}
+	}
+	said := []string{}
+	for i, how := range []string{"changed", "new", "moved", "deleted"} {
+		if counts[i] != 0 {
+			said = append(said, strconv.Itoa(counts[i])+" "+how)
+		}
+	}
+	return harnessCounted(len(changes), "file", "files") + ": " + strings.Join(said, ", ")
+}
+
+// What a folder holds, by its names, a folder's with / at its end.
+func harnessHolds(names []string) string {
+	folderCount := 0
+	for _, name := range names {
+		if strings.HasSuffix(name, "/") {
+			folderCount += 1
+		}
+	}
+	said := []string{}
+	if folderCount < len(names) {
+		said = append(said, harnessCounted(len(names)-folderCount, "file", "files"))
+	}
+	if 0 < folderCount {
+		said = append(said, harnessCounted(folderCount, "folder", "folders"))
+	}
+	return strings.Join(said, " and ")
+}
+
+// What the folder holds that files are new in, the names that stand beside the new one in it where they are many.
+func harnessArrivedLines(group []*harnessChange, settings *HarnessNoteSettings) []string {
+	change := group[0]
+	if change.isOutside || change.beside == nil || change.movedTo == "" && (change.removed || change.stood && !change.isRewritten()) {
+		return []string{}
+	}
+	names, at := slices.Clone(change.beside), ""
+	for _, one := range group {
+		if at = one.movedTo; at == "" {
+			at = one.path
+		}
+		if name := path.Base(at); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	if len(names) == len(group) {
+		return []string{path.Dir(at) + " holds nothing else"}
+	}
+	first := path.Dir(at) + " now holds " + harnessHolds(names) + ": "
+	if len(names) <= settings.NameCount || 1 < len(group) {
+		return []string{first + harnessNoteNames(names, settings)}
+	}
+	start := min(max(0, slices.Index(names, path.Base(at))-settings.NameCount/2), len(names)-settings.NameCount)
+	near := strings.Join(names[start:start+settings.NameCount], ", ")
+	if 0 < start {
+		near = "…, " + near
+	}
+	if start+settings.NameCount < len(names) {
+		near += ", …"
+	}
+	return []string{first + HarnessSanitizeLine(near)}
+}
+
+func harnessLeftLines(group []*harnessChange) []string {
+	folder := path.Dir(group[0].path)
+	switch {
+	case slices.ContainsFunc(group, func(change *harnessChange) bool { return change.isFolderGone }):
+		if len(group) == 1 {
+			return []string{"the folder " + folder + " is gone with it"}
+		}
+		return []string{"the folder " + folder + " is gone with them"}
+	case slices.ContainsFunc(group, func(change *harnessChange) bool { return change.isLast }):
+		return []string{"nothing is left in " + folder}
+	}
+	return []string{}
+}
+
+// Joins the lines of files up to the bounds, and counts the files that are left out.
+func harnessNoteText(blocks [][]string, fileCounts []int, settings *HarnessNoteSettings) string {
+	text, left := strings.Builder{}, 0
+	for i, block := range blocks {
+		lines := strings.Join(block, "\n") + "\n"
+		if left != 0 || settings.FileCount <= i || 0 < i && settings.ByteCount < text.Len()+len(lines) {
+			left += fileCounts[i]
+			continue
+		}
+		text.WriteString(lines)
+	}
+	if 0 < left {
+		text.WriteString("and " + harnessCounted(left, "more file", "more files") + "\n")
+	}
+	return strings.TrimSuffix(text.String(), "\n")
+}
+
+func harnessCounted(count int, one string, many string) string {
+	if count == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(count) + " " + many
+}
+
+// Files that went the same way together, from one folder, are told of in one line where they are many.
+func harnessChangeGroups(changes []*harnessChange, settings *HarnessNoteSettings) [][]*harnessChange {
+	key := func(change *harnessChange) string {
+		switch {
+		case change.movedTo != "" && path.Base(change.movedTo) == path.Base(change.path):
+			return "moved\x00" + path.Dir(change.path) + "\x00" + path.Dir(change.movedTo)
+		case change.removed && change.movedTo == "":
+			return "deleted\x00" + path.Dir(change.path)
+		case !change.stood && change.movedTo == "":
+			return "new\x00" + path.Dir(change.path)
+		}
+		return ""
+	}
+	keyCounts := map[string]int{}
+	for _, change := range changes {
+		keyCounts[key(change)] += 1
+	}
+	groups, keyGroups := [][]*harnessChange{}, map[string]int{}
+	for _, change := range changes {
+		at := key(change)
+		if i, ok := keyGroups[at]; ok {
+			groups[i] = append(groups[i], change)
+			continue
+		}
+		if at != "" && settings.LineCount < keyCounts[at] {
+			keyGroups[at] = len(groups)
+		}
+		groups = append(groups, []*harnessChange{change})
+	}
+	return groups
+}
+
+func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings *HarnessNoteSettings) []string {
+	if 1 < len(group) {
+		names := []string{}
+		for _, change := range group {
+			names = append(names, path.Base(change.path))
+		}
+		count := harnessCounted(len(group), "file", "files")
+		switch {
+		case self.movedTo != "":
+			return []string{fmt.Sprintf("moved %s from %s to %s%s: %s", count, path.Dir(self.path), path.Dir(self.movedTo), self.outsideWords(), harnessNoteNames(names, settings))}
+		case self.removed:
+			return []string{fmt.Sprintf("deleted %s of %s: %s", count, path.Dir(self.path), harnessNoteNames(names, settings))}
+		}
+		return []string{fmt.Sprintf("new: %s in %s: %s", count, path.Dir(self.path), harnessNoteNames(names, settings))}
+	}
+	switch {
+	case self.movedTo != "":
+		if self.isOutside {
+			return []string{"moved " + self.path + " to " + self.movedTo + self.outsideWords()}
+		}
+		return []string{"moved " + self.path + " to " + self.movedTo + self.ownWords()}
+	case self.removed:
+		return []string{"deleted " + self.path + self.ownWords()}
+	case !self.stood:
+		return self.newLines(lineCount, settings)
+	case self.after == nil:
+		return []string{"changed " + self.path}
+	case self.before == nil:
+		return append([]string{"changed " + self.path + ", " + harnessCountedLines(*self.after) + " now" + self.columnWords(*self.after)}, self.tableLines(settings)...)
+	}
+	return self.changedLines(lineCount, settings)
+}
+
+func (self *harnessChange) outsideWords() string {
+	if self.isOutside {
+		return ", out of your person's files"
+	}
+	return ""
+}
+
+func (self *harnessChange) ownWords() string {
+	switch {
+	case self.isOwn:
+		return ", which this run had put there"
+	case self.origin != "" && self.removed && self.movedTo == "":
+		return ", your person's, which was " + self.origin + " before this run"
+	}
+	return ""
+}
+
+// Whether no line of what it held is left.
+func (self *harnessChange) isRewritten() bool {
+	if self.before == nil || self.after == nil {
+		return false
+	}
+	lines := map[string]bool{}
+	for _, line := range harnessTextLines(*self.before) {
+		lines[line] = true
+	}
+	return !slices.ContainsFunc(harnessTextLines(*self.after), func(line string) bool { return lines[line] })
+}
+
+func (self *harnessChange) newLines(lineCount int, settings *HarnessNoteSettings) []string {
+	first := "new " + self.path
+	if self.after == nil {
+		return []string{first}
+	}
+	first += ", " + harnessCountedLines(*self.after)
+	if 1 < len(self.readPaths) {
+		first += ", after reading " + harnessCounted(len(self.readPaths), "file", "files") + ": " + harnessNoteNames(self.readPaths, settings)
+		if self.shared != "" {
+			first += "; " + self.shared
+		}
+	}
+	if len(self.tables) != 0 {
+		first += "; this run had read " + harnessCounted(len(self.tables), "table", "tables") + ": " + harnessNoteNames(self.tables, settings)
+	}
+	lines, isHeaderShown := append([]string{""}, self.tableLines(settings)...), false
+	if order := harnessTableOrder(ToolTableOf(self.path, []byte(*self.after))); order != "" {
+		lines = append(lines, "  "+order)
+	}
+	if utf8.ValidString(*self.after) {
+		// what a caller spelled out isn't shown to it again. The rest whole where there is room, since the line that was left
+		// out may be the one that the person asks about
+		made := []int{}
+		for i, line := range harnessTextLines(*self.after) {
+			if self.isGiven != nil && !self.isGiven(line) {
+				made = append(made, i)
+			}
+		}
+		more := 0
+		if lineCount < len(made) {
+			shown := min(settings.LineCount, lineCount)
+			made, more = made[:shown], len(made)-shown
+		}
+		for _, i := range made {
+			lines = append(lines, fmt.Sprintf("  %d + %s", i+1, strconv.Quote(harnessNoteLine(harnessTextLines(*self.after)[i], 0, settings))))
+			isHeaderShown = isHeaderShown || i == 0
+		}
+		if 0 < more {
+			lines = append(lines, "  and "+harnessCounted(more, "more line", "more lines"))
+		}
+	}
+	if !isHeaderShown {
+		first += self.columnWords(*self.after)
+	}
+	lines[0] = first
+	return lines
+}
+
+// Whole lines of a text, without what ends them.
+func harnessTextLines(text string) []string {
+	if text == "" {
+		return []string{}
+	}
+	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+}
+
+func harnessCountedLines(text string) string {
+	if !utf8.ValidString(text) {
+		return harnessCounted(len(text), "byte", "bytes")
+	}
+	return harnessCounted(len(harnessTextLines(text)), "line", "lines")
+}
+
+// The lines that differ, of a file that was there and is.
+func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSettings) []string {
+	before, after := *self.before, *self.after
+	switch {
+	case before == after:
+		return []string{"changed " + self.path + ", only in what is hidden here"}
+	case !utf8.ValidString(before) || !utf8.ValidString(after):
+		return []string{fmt.Sprintf("changed %s: %s before, %s now", self.path, harnessCountedLines(before), harnessCountedLines(after))}
+	case after == "":
+		return []string{"emptied " + self.path + ", which had " + harnessCountedLines(before) + self.ownWords()}
+	case strings.TrimSuffix(before, "\n") == strings.TrimSuffix(after, "\n"):
+		return []string{"changed " + self.path + ": only the newline at its end"}
+	}
+	compared := harnessCompare(before, after)
+	pairs, beforeLines, afterLines := compared.pairs, compared.beforeLines, compared.afterLines
+	if len(pairs) == 0 {
+		return []string{"changed " + self.path + ": only blank lines"}
+	}
+	first := "changed " + self.path + ": " + compared.counted()
+	if compared.sameCount == 0 && 1 < len(beforeLines) {
+		first = fmt.Sprintf("wrote over %s: %s before, %d now, none of them the same%s", self.path, harnessCounted(len(beforeLines), "line", "lines"), len(afterLines), self.ownWords())
+	}
+	if 1 < compared.lastAfter {
+		first += self.columnWords(after)
+	}
+	if self.isOwn && 0 < compared.changedCount+compared.addedCount {
+		// what the caller itself had written before is no news to it
+		pairs = slices.DeleteFunc(pairs, func(pair *harnessChangedPair) bool { return pair.after == -1 })
+		for _, pair := range pairs {
+			pair.before = -1
+		}
+	}
+	lines := append([]string{first}, self.tableLines(settings)...)
+	lines = append(lines, harnessLeftOfLines(pairs, beforeLines, afterLines)...)
+	line := func(number int, mark string, texts [][]byte, from int) {
+		if number != -1 {
+			lines = append(lines, harnessShownLine(number, mark, texts, from, settings))
+		}
+	}
+	shown := slices.Clone(pairs)
+	if lineCount < len(shown) {
+		// what a line became says more than one that is gone
+		slices.SortStableFunc(shown, func(a *harnessChangedPair, b *harnessChangedPair) int { return a.order() - b.order() })
+		shown = shown[:lineCount]
+	}
+	for _, pair := range pairs {
+		if !slices.Contains(shown, pair) {
+			continue
+		}
+		from := 0
+		if pair.before != -1 && pair.after != -1 {
+			from = harnessSameStart(beforeLines[pair.before], afterLines[pair.after])
+		}
+		line(pair.before, "-", beforeLines, from)
+		line(pair.after, "+", afterLines, from)
+	}
+	if more := len(pairs) - len(shown); 0 < more {
+		lines = append(lines, "  and "+harnessCounted(more, "more line", "more lines"))
+	}
+	return lines
+}
+
+// A line that went or came, in the one form that all of them have: its number, - or +, and the line in quotation marks, so
+// that a list's own mark isn't taken for ours.
+func harnessShownLine(at int, mark string, texts [][]byte, from int, settings *HarnessNoteSettings) string {
+	return fmt.Sprintf("  %d %s %s", at+1, mark, strconv.Quote(harnessNoteLine(strings.TrimSuffix(string(texts[at]), "\n"), from, settings)))
+}
+
+// Two texts line by line.
+type harnessCompared struct {
+	beforeLines, afterLines [][]byte
+	// The lines that differ, blank ones aside.
+	pairs                                []*harnessChangedPair
+	changedCount, addedCount, takenCount int
+	// How many lines of the second were in the first, and the place after the last that wasn't.
+	sameCount, lastAfter int
+	// In how many places they differ, and which lines of the first that is in the last of them.
+	runCount, runFrom, runTo int
+}
+
+func harnessCompare(before string, after string) *harnessCompared {
+	whole := func(text string) []byte { return []byte(strings.TrimSuffix(text, "\n") + "\n") }
+	runs, beforeLines, afterLines := gitMyers(whole(before), whole(after), DefaultGitDiffSettings())
+	compared := &harnessCompared{beforeLines: beforeLines, afterLines: afterLines, sameCount: len(afterLines)}
+	for _, run := range runs {
+		compared.sameCount -= run.Count2
+		compared.runCount, compared.runFrom, compared.runTo = compared.runCount+1, run.Start1, run.Start1+run.Count1
+		if 0 < run.Count2 {
+			compared.lastAfter = run.Start2 + run.Count2
+		}
+		for i := range max(run.Count1, run.Count2) {
+			pair := &harnessChangedPair{before: -1, after: -1}
+			if i < run.Count1 && len(bytes.TrimSpace(beforeLines[run.Start1+i])) != 0 {
+				pair.before = run.Start1 + i
+			}
+			if i < run.Count2 && len(bytes.TrimSpace(afterLines[run.Start2+i])) != 0 {
+				pair.after = run.Start2 + i
+			}
+			pair.isEmptied = pair.before != -1 && i < run.Count2 && pair.after == -1
+			switch {
+			case pair.before == -1 && pair.after == -1:
+				continue
+			case pair.after == -1:
+				compared.takenCount += 1
+			case pair.before == -1:
+				compared.addedCount += 1
+			default:
+				compared.changedCount += 1
+			}
+			compared.pairs = append(compared.pairs, pair)
+		}
+	}
+	return compared
+}
+
+// How many lines went which way, "" for none.
+func (self *harnessCompared) counted() string {
+	said := []string{}
+	for _, one := range []struct {
+		count int
+		said  string
+	}{{count: self.changedCount, said: "changed"}, {count: self.addedCount, said: "added"}, {count: self.takenCount, said: "taken out"}} {
+		if 0 < one.count {
+			said = append(said, harnessCounted(one.count, "line", "lines")+" "+one.said)
+		}
+	}
+	return strings.Join(said, ", ")
+}
+
+// A line that differs: what stood there and what stands in its place, by their places, -1 for none and for a blank one.
+type harnessChangedPair struct {
+	before, after int
+	// A blank line is left where it stood.
+	isEmptied bool
+}
+
+func (self *harnessChangedPair) order() int {
+	switch {
+	case self.after == -1:
+		return 2
+	case self.before == -1:
+		return 1
+	}
+	return 0
+}
+
+// A line with nothing on it but the marks of a list, a heading or a row.
+var harnessMarksPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[-*+>#|:,;.\[\]()_~\s]*|\s*[0-9]+[.)]\s*)$`)
+})
+
+// What is odd about the lines that a change left: one that has nothing on it any more, and one that is now the same as its
+// neighbour. The first of each.
+func harnessLeftOfLines(pairs []*harnessChangedPair, beforeLines [][]byte, afterLines [][]byte) []string {
+	empty, same, marks := "", "", harnessMarksPattern()
+	for _, pair := range pairs {
+		if empty == "" && pair.before != -1 && !marks.Match(beforeLines[pair.before]) {
+			if pair.isEmptied {
+				empty = fmt.Sprintf("  a blank line is left where line %d was", pair.before+1)
+			} else if pair.after != -1 && marks.Match(afterLines[pair.after]) {
+				empty = fmt.Sprintf("  line %d is still there, with nothing left on it but %s", pair.after+1, strconv.Quote(HarnessSanitizeLine(strings.TrimRight(string(afterLines[pair.after]), "\r\n"))))
+			}
+		}
+		if same != "" || pair.after == -1 || marks.Match(afterLines[pair.after]) {
+			continue
+		}
+		for _, first := range []int{pair.after - 1, pair.after} {
+			wereSame := pair.before != -1 && harnessIsSameAsNext(beforeLines, pair.before+first-pair.after)
+			if harnessIsSameAsNext(afterLines, first) && !wereSame {
+				same = fmt.Sprintf("  lines %d and %d are the same now", first+1, first+2)
+				break
+			}
+		}
+	}
+	return slices.DeleteFunc([]string{empty, same}, func(line string) bool { return line == "" })
+}
+
+// How many bytes two lines begin with that are the same.
+func harnessSameStart(a []byte, b []byte) int {
+	same := 0
+	for same < len(a) && same < len(b) && a[same] == b[same] {
+		same += 1
+	}
+	return same
+}
+
+// The names of a table's columns, for a line that shows rows of it.
+func (self *harnessChange) columnWords(content string) string {
+	if table := ToolTableOf(self.path, []byte(content)); table != nil && table.Header != "" {
+		return " (columns " + HarnessSanitizeLine(table.Header) + ")"
+	}
+	return ""
+}
+
+func harnessIsSameAsNext(lines [][]byte, at int) bool {
+	return 0 <= at && at+1 < len(lines) && bytes.Equal(bytes.TrimSpace(lines[at]), bytes.TrimSpace(lines[at+1]))
+}
+
+// By which column the rows of a table go, "" for a table without names and where they go by none: the first column of
+// numbers or days that only rises or only falls.
+func harnessTableOrder(table *ToolTable) string {
+	if table == nil || table.Header == "" || len(table.Rows) < 3 || len(table.Repeated) != 0 {
+		return ""
+	}
+	for column, name := range table.Columns {
+		values, isDays := []float64{}, true
+		for _, row := range table.Rows {
+			if len(row) <= column {
+				break
+			}
+			day := ToolTableDay(row[column])
+			value, err := strconv.ParseFloat(strings.NewReplacer("-", "", ",", "").Replace(day), 64)
+			if day == "" {
+				isDays = false
+				value, err = strconv.ParseFloat(strings.ReplaceAll(row[column], ",", ""), 64)
+			}
+			if err != nil {
+				break
+			}
+			values = append(values, value)
+		}
+		if len(values) != len(table.Rows) || values[0] == values[len(values)-1] {
+			continue
+		}
+		first := map[bool][2]string{false: {"smallest", "largest"}, true: {"earliest", "latest"}}[isDays]
+		name = HarnessSanitizeLine(name)
+		if slices.IsSorted(values) {
+			return "its rows go by " + name + ", the " + first[0] + " first"
+		}
+		slices.Reverse(values)
+		if slices.IsSorted(values) {
+			return "its rows go by " + name + ", the " + first[1] + " first"
+		}
+	}
+	return ""
+}
+
+// A line of a file as it is shown: cut to its bound, and from where it differs on where that is far in it.
+func harnessNoteLine(line string, from int, settings *HarnessNoteSettings) string {
+	start := ""
+	if length := settings.LineLength; length < len(line) && length/2 < from {
+		cut := from - length/4
+		for 0 < cut && !utf8.RuneStart(line[cut]) {
+			cut -= 1
+		}
+		start, line = "…", line[cut:]
+	}
+	line = HarnessSanitizeLine(line)
+	if utf8.RuneCountInString(line) <= settings.LineLength {
+		return start + line
+	}
+	return start + string([]rune(line)[:settings.LineLength]) + "…"
+}
+
+// Names in a list, the first ones and how many more there are.
+func harnessNoteNames(names []string, settings *HarnessNoteSettings) string {
+	shown := []string{}
+	for _, name := range names[:min(len(names), settings.NameCount)] {
+		shown = append(shown, HarnessSanitizeLine(name))
+	}
+	text := strings.Join(shown, ", ")
+	if more := len(names) - len(shown); 0 < more {
+		text += " and " + strconv.Itoa(more) + " more"
+	}
+	return text
+}
+
+// A path as a word of a command.
+func harnessNoteWord(name string) string {
+	if strings.ContainsAny(name, " '\"\\$&;()<>|*?[]#~!`{}") {
+		return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
+	}
+	return name
+}
+
+// Text of a file for a change, nil for one that is larger than what is compared.
+func (self *HarnessNoteSettings) text(content []byte) *string {
+	if self.ContentByteCount < int64(len(content)) {
+		return nil
+	}
+	text := string(bytes.Clone(content))
+	return &text
+}

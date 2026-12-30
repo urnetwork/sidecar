@@ -193,8 +193,13 @@ type harnessAgent struct {
 	written harnessWritten
 	// /tmp of its scripts where that isn't the workspace, as its shell keeps it (harness_shell.go), nil before the first.
 	shellFiles any
-	cacheBurst *harnessCacheBurst
-	lease      *harnessSessionLease
+	// Whether it started on a model that runs on this device (harness_local_text.go).
+	onDevice bool
+	// What its run did so far, for what its calls say (harness_run_memory.go), under stateLock.
+	runDone      *harnessRunMemory
+	runDoneRunId Id
+	cacheBurst   *harnessCacheBurst
+	lease        *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
 	warmHead *harnessCacheHead
 	// Open while an answer still comes, closed once the head its call leaves is kept or given up.
@@ -719,12 +724,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		controls.Jobs = HarnessSwitchOff
 	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings.localFor(resolution.Entry).parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
 	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	toolSet.localText(self.settings, resolution.Entry)
 	if err := self.addMentor(ctx, spec, resolution, toolSet, harnessStrengthSkillText(strength, skillText)); err != nil {
 		return nil, err
 	}
@@ -862,6 +868,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	agent.template = start.template
+	agent.onDevice = resolution.Entry.Kind == InferCatalogKindLocal
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
@@ -950,6 +957,9 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
 	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	if continuation != nil {
+		sections = append(sections, harnessLocalTextCleared(continuation.Systems, sections)...)
+	}
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiSystemToolRuns(sections, harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -1121,7 +1131,7 @@ func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 		message.Field(harnessTurnMeterMember) != nil || message.Details() != nil) {
 		entry = entry.Clone()
 		if meter := message.TurnMeter(); meter != nil {
-			meterBytes = 1 + len(meter.Text())
+			meterBytes = 1 + len(meter.ModelText())
 		}
 		message.object.remove(harnessResponseUsageMember)
 		message.object.remove(harnessTurnMeterMember)
@@ -1295,7 +1305,7 @@ type harnessQueued struct {
 	answers *harnessAgentWaitTarget
 	// the child on another host whose end this item tells
 	remote harnessRemoteReference
-	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
+	// the questions text says nobody answered, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
 	// never ran.
@@ -1309,6 +1319,8 @@ type harnessQueued struct {
 	followUp bool
 	// a person typed it, as the caller that verified it said, so it needs no other prompt to be answered
 	typed bool
+	// what the Harness itself tells the agent (steerOwn)
+	note bool
 	// came after agent_settled, so how the settled run ended doesn't hold it back
 	late bool
 	// a prompt's own, kept while a run settles
@@ -1790,7 +1802,7 @@ func (self *harnessAgent) Steer(text string) {
 // Queues what the Harness itself tells the agent for after the current turn. Trusted, and still not the person's word: it
 // is no request of theirs and frees nothing that waits for them.
 func (self *harnessAgent) steerOwn(text string) {
-	self.queueText(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true)
+	self.queueItem(context.Background(), HarnessRunOrigin(self.run.Id(), self.id, false), text, true, true)
 }
 
 // Queues text for when no work remains, as trusted as the person's. See Steer.
@@ -1829,6 +1841,11 @@ func (self *harnessAgent) sendText(ctx context.Context, origin *HarnessOrigin, t
 
 // Queues text until the agent's next read of the queue, however long that is.
 func (self *harnessAgent) queueText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) error {
+	return self.queueItem(ctx, origin, text, steer, false)
+}
+
+// queueText, for a text that is the Harness's own note where note says so.
+func (self *harnessAgent) queueItem(ctx context.Context, origin *HarnessOrigin, text string, steer bool, note bool) error {
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
@@ -1838,7 +1855,9 @@ func (self *harnessAgent) queueText(ctx context.Context, origin *HarnessOrigin, 
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.queueWithLock(self.queuedTextWithLock(origin, text), steer)
+		item := self.queuedTextWithLock(origin, text)
+		item.note = note
+		self.queueWithLock(item, steer)
 	}()
 	self.emitQueues()
 	self.heardPerson(origin)

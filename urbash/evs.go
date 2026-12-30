@@ -27,6 +27,8 @@ type Evs interface {
 	// A file's newest version, with its size where that is wanted, or a folder's.
 	Stat(ctx context.Context, place *Place, sized bool) (*Version, error)
 	Read(ctx context.Context, place *Place, out io.Writer) (*Version, error)
+	// The same of a version that may be an older one. One that never was is fs.ErrNotExist.
+	ReadVersion(ctx context.Context, place *Place, version uint64, out io.Writer) error
 	// Saves changes of one repository with one signed push, all of them or none, and answers each one's new version.
 	Save(ctx context.Context, repo *Repo, changes []*Change) ([]*Version, error)
 	// Asks the person whether a script may replace or remove so many files. Nil is a yes.

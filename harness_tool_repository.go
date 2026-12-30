@@ -62,8 +62,6 @@ type harnessAskedRequest struct {
 type harnessRepositoriesAsked struct {
 	stateLock sync.Mutex
 	asked     map[string]bool
-	// The names whose wait the run's last message was held against (harness_repository_waits.go).
-	told map[string]bool
 }
 
 // Whether the run may ask for this one: it did before, or asked for fewer than limit.
@@ -82,19 +80,6 @@ func (self *harnessRepositoriesAsked) admits(create *RepositoryCreate, limit int
 	}
 	self.asked[key] = true
 	return true
-}
-
-// Notes that a last message was held against the wait for name, and answers whether one was before.
-func (self *harnessRepositoriesAsked) tell(name string) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	key := gitRepositoryKey(name)
-	was := self.told[key]
-	if self.told == nil {
-		self.told = map[string]bool{}
-	}
-	self.told[key] = true
-	return was
 }
 
 // The approvals that say what this device's sessions asked for.

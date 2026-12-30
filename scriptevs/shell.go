@@ -43,6 +43,10 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		defer files.Close()
 		temporary = files
 	}
+	folders, ok := script.Folders.(*urbash.MadeFolders)
+	if !ok {
+		folders = &urbash.MadeFolders{}
+	}
 	stdout, stderr := &ends{most: script.OutputByteCount}, &ends{most: script.OutputByteCount}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -62,7 +66,12 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 		}
 		_, _ = io.WriteString(call.Stdout, answer.Stdout)
 		if answer.Stderr != "" {
-			fmt.Fprintf(call.Stderr, "ur %s: %s\n", words[0], strings.TrimSuffix(answer.Stderr, "\n"))
+			said := strings.TrimSuffix(answer.Stderr, "\n")
+			if name := "ur " + words[0]; !strings.HasPrefix(said, name+": ") && !strings.HasPrefix(said, name+" ") {
+				// an error that has the command's name already
+				said = name + ": " + strings.TrimPrefix(said, words[0]+": ")
+			}
+			fmt.Fprintln(call.Stderr, said)
 		}
 		return answer.Status
 	}
@@ -74,7 +83,12 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			}
 		}
 	}
+	var watch bash.Watch
+	if script.Watch != nil {
+		watch = scriptWatch{watch: script.Watch}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
+		Watch: watch, Say: script.Say, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
@@ -84,14 +98,18 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say: func(text string) { fmt.Fprintf(stderr, "[sidecar] %s\n", text) },
+			Say: func(text string) {
+				if script.Say != nil {
+					script.Say(text)
+				}
+			},
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
-	end := &sidecar.HarnessScriptEnd{Temporary: kept, TimedOut: errors.Is(err, bash.ErrTimeout)}
+	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		end.Crash = crash.Report
 	}
@@ -105,6 +123,37 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	}
 	end.Stdout, end.Stderr = stdout.String(), stderr.String()
 	return end, err
+}
+
+// Tells the Harness what a script's commands look for and move.
+type scriptWatch struct {
+	watch sidecar.HarnessScriptWatch
+}
+
+func (self scriptWatch) Search(search *bash.Search) bash.SearchWatch {
+	heard := self.watch.Search(&sidecar.HarnessScriptSearch{Patterns: search.Patterns, Fixed: search.Fixed, Names: search.Names, PlainBars: search.PlainBars, Places: search.Places})
+	if heard == nil {
+		return nil
+	}
+	return heard
+}
+
+func (self scriptWatch) Moved(from string, to string) { self.watch.Moved(from, to) }
+
+func (self scriptWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.watch.Replaced(name, number, line, start, end)
+}
+
+func (self scriptWatch) Unchanged(name string, commands string) { self.watch.Unchanged(name, commands) }
+
+func (self scriptWatch) Skipped(ranCount int, count int) { self.watch.Skipped(ranCount, count) }
+
+func (self scriptWatch) Unclosed(mark string, line int, text string) {
+	self.watch.Unclosed(mark, line, text)
+}
+
+func (self scriptWatch) Failed(command string, names []string, reason string) {
+	self.watch.Failed(command, names, reason)
 }
 
 func contains(names []string, name string) bool {

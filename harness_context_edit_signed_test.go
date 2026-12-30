@@ -195,7 +195,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 		if call.Policy != measured || call.Name != harnessStrengthTestWeakModel || call.Entry.HarnessStrength != HarnessStrengthWeak ||
 			r.RunId == nil || *r.RunId != runId || r.AgentId == nil || *r.AgentId != agentId ||
 			r.Budget == nil || r.Budget.Id != budget.Id || r.Budget.Kind != InferBudgetHarness ||
-			system != agent.(*harnessAgent).saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText ||
+			system != testHarnessSystem(agent.(*harnessAgent), harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText) ||
 			!slices.Equal(declared, names) || !reflect.DeepEqual(r.Tools, calls[0].Request.Tools) {
 			t.Fatalf("wrong signed selection or declarations on request %d", i+1)
 		}
@@ -330,7 +330,7 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 		}
 		last, prior := next[len(next)-1], next[len(next)-2]
 		if last.Role != InferRoleTool || last.ToolCallId != ids[i] || len(last.Parts) != 2 ||
-			last.Parts[0].Text != texts[i] || last.Parts[1].Text != "\n"+msg.TurnMeter().Text() ||
+			last.Parts[0].Text != texts[i] || last.Parts[1].Text != "\n"+msg.TurnMeter().ModelText() ||
 			prior.Role != InferRoleAssistant || len(prior.ToolCalls) != 1 || prior.ToolCalls[0].Id != ids[i] || prior.ToolCalls[0].Name != names[i] {
 			t.Fatal("the next admitted request changed the signed tool pair")
 		}

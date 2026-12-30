@@ -95,6 +95,8 @@ type SearchToolSettings struct {
 	// HitFieldTextMaxByteCount). Positive.
 	SnippetMaxByteCount int
 	FieldMaxByteCount   int
+	// What a search in vain looks up beside it, nil for nothing.
+	Near *SearchNearSettings
 }
 
 // The defaults, the only source of their values but the wire's. A fresh value each call.
@@ -102,7 +104,7 @@ func DefaultSearchToolSettings() *SearchToolSettings {
 	wire := DefaultSearchWireSettings()
 	return &SearchToolSettings{
 		HitCount: 20, HitMaxCount: 100, GroupCount: 10, GroupMaxCount: 50, Wait: 2 * time.Second, WaitMax: 25 * time.Second,
-		OpenHitCount: 4096, RestartCount: 3, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
+		OpenHitCount: 4096, RestartCount: 3, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount, Near: DefaultSearchNearSettings(),
 	}
 }
 
@@ -333,6 +335,8 @@ type SearchToolResult struct {
 	Coverage []*SearchToolCoverage `json:"coverage"`
 	Counts   SearchToolCounts      `json:"counts"`
 	Status   SearchToolStatus      `json:"status"`
+	// What is near where nothing was found (search_near.go).
+	Near string `json:"near,omitempty"`
 	// A local MCP search alone binds its delivered identifiers to the original session (QD-2160).
 	delivery *searchMcpDelivery
 }
@@ -525,6 +529,8 @@ type SearchToolEnv struct {
 	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
 	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
 	SignInMail func(ctx context.Context) HarnessSignInMail
+	// What a search in vain looks up beside it; nil says nothing of what is near.
+	Near *SearchNearEnv
 	// The whole answer is refused where Secret holds of any of it, as MCP does. Secret takes most document ids for a
 	// token, so a hit leaves out such an id that no proof vouches for (QD-2160).
 	ScreenedWhole bool
@@ -989,9 +995,13 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if env == nil || args == nil {
 		return nil, ErrSearchToolArguments
 	}
-	return searchToolAnew(ctx, self, args.Cursor, func(started time.Time) (*SearchToolResult, error) {
+	result, err := searchToolAnew(ctx, self, args.Cursor, func(started time.Time) (*SearchToolResult, error) {
 		return self.search(ctx, env, args, started)
 	})
+	if err == nil {
+		self.addNear(ctx, env, args, result)
+	}
+	return result, err
 }
 
 // One search of a call that started at started.

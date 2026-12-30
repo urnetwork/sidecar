@@ -14,7 +14,7 @@ import (
 // commit and push, with no clone and no other path.
 func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 	run := sidecar.RunCopiesScriptForTest(t)
-	const told = "[sidecar] /evs/boat is a Git repository, so its changes stay on this device until git commit and git push"
+	const told = "\n[sidecar] /evs/boat is a Git repository: its changes stay on this device until git -C /evs/boat add -A, git -C /evs/boat commit -m \"...\" and git -C /evs/boat push\n"
 	for _, step := range []struct {
 		script  string
 		version uint64
@@ -22,20 +22,30 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		never   string
 	}{
 		{script: `cd /evs/boat && sed -i 's/wick/glass/' src/lamp.txt && git commit -am "Glass" && git push`, version: 3,
-			says: []string{`"exit_code":0`, "1 file changed, 1 insertion(+), 1 deletion(-)", "main -> main", told}},
+			says: []string{"1 file changed, 1 insertion(+), 1 deletion(-)", "main -> main", told}},
 		{script: `cd /evs/boat/src; printf 'oak\n' > new.txt; git add new.txt; git status -s; git commit -qm Oak; git push; git log --oneline | wc -l`, version: 4,
-			says: []string{`"exit_code":0`, "A  new.txt", "main -> main", "4\\n"}, never: "[main"},
+			says: []string{"A  new.txt", "main -> main", "4\n"}, never: "[main"},
 		{script: `mkdir -p /evs/boat/docs && cp /evs/boat/README.md /evs/boat/docs/first.md && cd /evs/boat && git add -A && git commit -m Docs && git push -u origin main`, version: 5,
-			says: []string{`"exit_code":0`, "create mode 100644 docs/first.md", "main -> main"}, never: told},
+			says: []string{"create mode 100644 docs/first.md", "main -> main"}, never: told},
 		{script: `cd /evs/boat; grep -c glass src/lamp.txt; cat docs/first.md; git status -s; git diff HEAD~3 --stat | tail -1`, version: 5,
-			says: []string{`"exit_code":0`, "1\\nRead me first.\\n 3 files changed"}},
+			says: []string{"1\nRead me first.\n 3 files changed"}},
+		// what we say of git is no output of its own: no script takes it for some, and no reader for a program's
+		{script: `cd /evs/boat; [ -z "$(git add README.md 2>&1; git status -s 2>&1)" ] && echo clean`, version: 5,
+			says: []string{"clean\n[sidecar] Nothing was added: README.md is as it was."}},
+		// the call that puts a file back gives its very bytes, without a newline at its end and with those that end its lines
+		{script: `cp /evs/house/list.csv /tmp/was.csv; sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv; grep -c Dock /evs/house/list.csv`, version: 5,
+			says: []string{"1\n[sidecar] The place held another number", `[sidecar]   to put the file back: ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv`}},
+		{script: `ur evs read /evs/house/list.csv --version 3 > /evs/house/list.csv; cmp /tmp/was.csv /evs/house/list.csv && echo the same`, version: 5, says: []string{"the same\n"}},
 		// each file of a repository of files is saved as it is written, so the same words end well there too
 		{script: `cd /evs/house && printf 'due\n' > rent.md && git add -A && git commit -m Rent && git push && echo all`, version: 5,
-			says: []string{`"exit_code":0`, `all\n`, "/evs/house saves each file as it is written, so nothing is left to push"}},
+			says: []string{"all\n", "\n[sidecar] /evs/house saves each file as it is written, so nothing is left to push"}},
 	} {
 		answer, version := run(step.script)
 		if version != step.version {
 			t.Errorf("%s: boat stands at version %d, not %d: %s", step.script, version, step.version, answer)
+		}
+		if strings.Contains(answer, "> [sidecar]") || strings.Contains(answer, "[sidecar] exit 1") {
+			t.Errorf("%s: %s", step.script, answer)
 		}
 		for _, want := range step.says {
 			if !strings.Contains(answer, want) {

@@ -1831,7 +1831,7 @@ ok   example.dev/api/backoff   1.270s</pre></div>
 <figcaption><b><span class="id">T32</span>A question: answered</b>Answered from this phone or another of the person's devices, the card keeps the question and shows the choice, and the run goes on at once with what the answer changed. Needs you clears and the dot pulses again. The answer is the person's own words, kept in the record with the question.<span class="src">CO-65 · COMPUTE §33.5 (the answer, trusted; <span class="mono">question_answered</span>), §24.4 (the record)</span></figcaption>
 </figure>
 
-<!-- T32 a question: decided for you -->
+<!-- T32 a question: nobody answered -->
 <figure class="shot">
 <div class="phone"><div class="screen">
   <div class="sb"></div>
@@ -1851,13 +1851,13 @@ ok   example.dev/api/backoff   1.270s</pre></div>
       <div class="h"><svg class="i"><use href="#i-ask"/></svg>deps-update asked<span class="htag"><svg class="i"><use href="#i-chip"/></svg>enclave build1</span></div>
       <div class="qh">Major update</div>
       <div class="qq">quarry.sh/log has a new major version, v2, which changes its API. Move to it in this PR?</div>
-      <div class="got"><svg class="i"><use href="#i-check"/></svg>Not in this PR<span class="chip k">Decided for you</span></div>
-      <div class="f">No one was attending this scheduled run, so it took the recommended choice and went on.</div>
+      <div class="got"><svg class="i"><use href="#i-ask"/></svg>Nothing was decided<span class="chip k">Nobody answered</span></div>
+      <div class="f">No one was attending this scheduled run, so it left the major update alone and went on with the rest.</div>
     </div>
     <div class="say">Updated 6 modules and opened PR #418. I can move quarry.sh/log to v2 in its own PR.</div>
     <ul class="ticks" style="margin-top:2px">
       <li class="ok"><svg class="i"><use href="#i-checkc"/></svg>Checked: tests pass</li>
-      <li class="dc"><svg class="i"><use href="#i-ask"/></svg>Decided for you: Major update: Not in this PR</li>
+      <li class="dc"><svg class="i"><use href="#i-ask"/></svg>Nobody answered, so nothing was decided: Major update</li>
     </ul>
     <div class="meta"><span class="tee ap"><svg class="i"><use href="#i-chip"/></svg>Chutes · AP: provider trusted</span><span>this run $0.03</span></div>
   </div>
@@ -1865,7 +1865,7 @@ ok   example.dev/api/backoff   1.270s</pre></div>
   <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to deps-update</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">T32</span>A question: decided for you</b>A run no one attends, here a scheduled program's, takes the recommended choice at once and goes on. The card says Decided for you with that choice, and the run's result lists it beside its check, so the person sees what was chosen for them. A program can be set to wait for the person instead.<span class="src">CO-65 · COMPUTE §33.5 (alone: "Decided for you: &lt;question&gt;: &lt;choice&gt;"), §31.7 (the check), §33.10 (the final message) · DESIGN-UI Amplifiers ("Understands your goal")</span></figcaption>
+<figcaption><b><span class="id">T32</span>A question: nobody answered</b>In a run no one attends, here a scheduled program's, a question decides nothing: no choice is taken, the run does what its prompt asks, leaves what goes beyond it, and goes on. The card says that nobody answered, and the run's result lists the open question beside its check. A program can be set to wait for the person instead.<span class="src">CO-65 · COMPUTE §33.5 (alone: "Nobody answered, so nothing was decided: &lt;question&gt;"), §31.7 (the check), §33.10 (the final message) · DESIGN-UI Amplifiers ("Understands your goal")</span></figcaption>
 </figure>
 
 <!-- T33 what I understood: collapsed -->

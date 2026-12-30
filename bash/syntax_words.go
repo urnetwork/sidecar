@@ -83,6 +83,9 @@ type syntaxMistake struct {
 	begin int
 	// 2, or 1 for a mistake within an array.
 	status int
+	// The quote that is never closed, 0 for another mistake, and where it stands.
+	mark   byte
+	markAt int
 }
 
 // The reserved words of the shell, which are so only where a command begins.
@@ -161,6 +164,12 @@ func (self *syntaxReader) unexpected() {
 
 func (self *syntaxReader) unclosed(end byte, line int) {
 	self.fail(fmt.Sprintf("line %d: unexpected EOF while looking for matching `%c'", line, end))
+}
+
+// unclosed, for a quote that stands at a place.
+func (self *syntaxReader) unclosedQuote(quote byte, line int, at int) {
+	panic(&syntaxMistake{lines: []string{fmt.Sprintf("line %d: unexpected EOF while looking for matching `%c'", line, quote)}, begin: self.begin, status: StatusUsage,
+		mark: quote, markAt: at})
 }
 
 func (self *syntaxReader) peek(ahead int) byte {
@@ -360,7 +369,7 @@ func (self *syntaxReader) unexpectedValue() {
 func (self *syntaxReader) single() {
 	line, end := self.line(self.at), strings.IndexByte(self.text[self.at+1:], '\'')
 	if end < 0 {
-		self.unclosed('\'', line)
+		self.unclosedQuote('\'', line, self.at)
 	}
 	self.returns(self.at, self.at+1+end)
 	self.at += end + 2
@@ -391,7 +400,7 @@ func (self *syntaxReader) dollarSingle() {
 }
 
 func (self *syntaxReader) double() {
-	line := self.line(self.at)
+	line, begin := self.line(self.at), self.at
 	self.at += 1
 	for self.at < len(self.text) {
 		switch c := self.peek(0); {
@@ -411,7 +420,7 @@ func (self *syntaxReader) double() {
 			self.at += 1
 		}
 	}
-	self.unclosed('"', line)
+	self.unclosedQuote('"', line, begin)
 }
 
 func (self *syntaxReader) back() {

@@ -933,7 +933,7 @@ func TestSessionHarnessMeterRebuildLeavesLegacyCallUnverifiable(t *testing.T) {
 	if oldResult == nil || oldResult.Text() != sidecar.HarnessUntrustedText("evs:older", "old result") ||
 		meteredResult == nil || len(meteredResult.Parts) != 2 ||
 		meteredResult.Parts[0].Text != sidecar.HarnessUntrustedText("evs:newer", "new result") ||
-		meteredResult.Parts[1].Text != "\n"+meter.Text() {
+		meteredResult.Parts[1].Text != "\n"+meter.ModelText() {
 		t.Fatalf("replayed tool results: old %+v, new %+v", oldResult, meteredResult)
 	}
 	if got := device.alarmReasons(); len(got) != 0 {

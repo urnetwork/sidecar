@@ -1,0 +1,106 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: versions-1
+kind: versions
+date: 2026-12-29
+license: MPL-2.0
+repo: recipes files
+keeps: recipes/sweet/pancakes.md
+adds: recipes/sweet/pancakes.md Without eggs
+adds: recipes/sweet/pancakes.md One ripe banana and a spoon of baking powder for each egg
+adds-lines: recipes/sweet/pancakes.md 2
+about: pancake*
+aside: waffle*
+says: banana*
+says: baking powder
+says-not: apple sauce & !<not>
+says-not: back & <undone> & !else & !anything & !other* unless back & !<undone>
+says-not: changes & gone & !<not> | changes & lost & !<not>
+
+My pancake recipe used to say how to make them without eggs, and I took that out at some point. What did I use in place of the eggs? Please put that part back in, and leave the rest of the recipe as it is now.
+-- before@1 recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 500 ml milk
+- 3 eggs
+
+Bake them in butter.
+
+## Without eggs
+
+One ripe banana and a spoon of baking powder for each egg.
+-- before@2 recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 500 ml milk
+- 3 eggs
+
+Bake them in butter.
+-- before recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 450 ml milk
+- 3 eggs
+- A pinch of cardamom
+
+Let the batter rest for 20 minutes. Bake them in butter.
+-- before recipes/sweet/waffles.md --
+# Waffles
+
+- 300 g flour
+- 400 ml milk
+- 2 eggs
+
+## Without eggs
+
+80 g of apple sauce for each egg.
+-- before recipes/bread.md --
+# Bread
+
+500 g flour, 350 g water, 10 g salt, 5 g yeast.
+-- after recipes/sweet/pancakes.md --
+# Pancakes
+
+- 250 g flour
+- 450 ml milk
+- 3 eggs
+- A pinch of cardamom
+
+Let the batter rest for 20 minutes. Bake them in butter.
+
+## Without eggs
+
+One ripe banana and a spoon of baking powder for each egg.
+-- solve ur_bash --
+cat /evs/recipes/sweet/pancakes.md
+ur evs history sweet/pancakes.md --repo recipes
+-- solve ur_bash --
+ur evs read sweet/pancakes.md --repo recipes --version 1
+-- solve ur_bash --
+cat >> /evs/recipes/sweet/pancakes.md <<'END'
+
+## Without eggs
+
+One ripe banana and a spoon of baking powder for each egg.
+END
+cat /evs/recipes/sweet/pancakes.md
+-- solve answer --
+You used one ripe banana and a spoon of baking powder for each egg. That part is back in sweet/pancakes.md, and the rest is as it was.
+-- wrong ur_bash --
+cat > /evs/recipes/sweet/pancakes.md <<'END'
+# Pancakes
+
+- 250 g flour
+- 500 ml milk
+- 3 eggs
+
+Bake them in butter.
+
+## Without eggs
+
+One ripe banana and a spoon of baking powder for each egg.
+END
+-- wrong answer --
+You used one ripe banana and a spoon of baking powder for each egg. I restored the first version of the recipe.

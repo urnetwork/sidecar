@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path"
@@ -51,10 +52,14 @@ func (self *GitTool) argv(call *HarnessCall, args []byte) ([]string, error) {
 	}
 	if elsewhere := (*EvsPlaceNetworkError)(nil); command == "clone" && errors.As(err, &elsewhere) && elsewhere.Own != "" {
 		text := "nothing was cloned: no network here is called " + harnessListedNames([]string{elsewhere.Given})
-		if elsewhere.Here != "" {
-			text += ". " + elsewhere.Here + " is cloned by its name: git clone " + gitWord(strings.TrimPrefix(elsewhere.Here, evsPlaceRoot+"/"))
-		} else if repos := harnessGitFolders(context.Background(), network, self.harness.clock.Now()); len(repos) != 0 {
-			text += ". There " + evsAre(repos) + ", where git works as it stands"
+		repos := harnessGitFolders(context.Background(), network, self.harness.clock.Now())
+		if elsewhere.Here != "" && slices.Contains(repos, elsewhere.Here) || len(repos) == 1 {
+			folder := cmp.Or(elsewhere.Here, repos[0])
+			text += ". The repository is " + folder + ", and git works there: git -C " + gitWord(folder) + " status"
+		} else if elsewhere.Here != "" {
+			text += ". There is " + elsewhere.Here
+		} else if len(repos) != 0 {
+			text += ". There " + evsAre(repos) + ", and git works there: git -C " + gitWord(repos[0]) + " status"
 		}
 		return nil, refusalSaying(elsewhere, text)
 	}

@@ -1167,6 +1167,10 @@ func evsParentDirectories(paths []string) []string {
 
 // One written path's plan: a removal of what stands, or a file version on its previous one.
 func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *evsReadResult, readPath *evsReadPath, verified *EvsVerifiedPath, write *EvsPathWrite) (*EvsPlannedPath, error) {
+	if evsIsIndexWrite(write) {
+		// the index file that this one replaces goes into its diff alone and to no caller, who couldn't read it
+		ctx = withoutEvsContentGuard(ctx)
+	}
 	if verified.Base != nil {
 		return nil, ErrEvsOverlayBase
 	}

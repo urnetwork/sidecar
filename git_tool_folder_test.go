@@ -36,7 +36,7 @@ func (self *gitTestToolWorld) answer(folder string, argv ...string) (string, err
 	if err != nil {
 		return "", err
 	}
-	return result.Text + result.diagnostics, nil
+	return result.Text + result.diagnostics + result.said, nil
 }
 
 func (self *gitTestToolWorld) result(folder string, argv ...string) (*HarnessToolResult, error) {
@@ -70,7 +70,7 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 			t.Errorf("git -C %s status: %q, %v", folder, text, err)
 		}
 	}
-	if text, err := world.answer("/evs/lantern", "add", "-A"); err != nil || text != "[sidecar] Nothing was added: nothing has changed\n" {
+	if text, err := world.answer("/evs/lantern", "add", "-A"); err != nil || text != "[sidecar] Nothing was added: no file in /evs/lantern has changed.\n" {
 		t.Errorf("git add from /evs/lantern: %q, %v", text, err)
 	}
 	for _, one := range []struct {
@@ -79,10 +79,8 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 	}{
 		{folder: "/evs/lantern/src", words: "fatal: cannot change to '/evs/lantern/src': No such file or directory"},
 		{folder: "/evs/lantern@draft", sentinel: errGitToolRef, words: "git switch"},
-		{folder: "/evs", sentinel: errGitToolWhichWorktree, words: "fatal: not a git repository. Your clone is /tmp/lamp, and your person's Git repository is /evs/lantern: git -C /tmp/lamp commit"},
+		{folder: "/evs", sentinel: errGitToolWhichWorktree, words: "fatal: not a git repository. Your clone is /tmp/lamp, and your person's Git repository is /evs/lantern: git -C /tmp/lamp commit -m Initial"},
 		{folder: "/evs/zebra", sentinel: ErrRepoNameUnknown, words: "no repository has this name or id"},
-		// which of the two is meant only the call can say
-		{folder: "/tmp", sentinel: errGitToolWhichWorktree, words: "fatal: not a git repository. Your clone is lamp"},
 	} {
 		text, err := world.answer(one.folder, "commit", "-m", "Initial")
 		if err == nil || one.sentinel != nil && !errors.Is(err, one.sentinel) || !strings.Contains(err.Error(), one.words) {
@@ -98,9 +96,13 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 	if text, err := world.answer("/tmp/lamp", "commit", "-m", "first"); err != nil || !strings.Contains(text, "(root-commit)") {
 		t.Errorf("git commit from the clone: %q, %v", text, err)
 	}
+	if text, err := world.answer("/evs/lantern", "commit", "-m", "none"); err != nil || !strings.HasSuffix(text, "[sidecar] Nothing was committed: no file in /evs/lantern has changed.\n") {
+		t.Errorf("a commit of nothing: %q, %v", text, err)
+	}
 }
 
-// Where the run has no copy of its own, the one clone of the workspace is the repository that a command without a folder means.
+// Where the run has one worktree, a clone or a working copy, a command without a folder means it, and of several the only one
+// with changes that nobody else has. Else the answer has the whole call for one that has some.
 func TestGitRunsInTheOneClone(t *testing.T) {
 	world, network := newGitTestFolderWorld(t)
 	world.clone(network, "lantern", "lamp")
@@ -111,8 +113,19 @@ func TestGitRunsInTheOneClone(t *testing.T) {
 		}
 	}
 	world.clone(network, "lantern", "second")
-	if text, err := world.answer("", "status"); !errors.Is(err, errGitToolWhichWorktree) || !strings.Contains(err.Error(), "Your clones are lamp and second") {
-		t.Errorf("git status beside two clones: %q, %v", text, err)
+	if text, err := world.answer("", "status", "-s"); err != nil || !strings.HasPrefix(text, "?? a.txt\n[sidecar] in lamp\n") {
+		t.Errorf("git status beside an untouched clone: %q, %v", text, err)
+	}
+	if text, err := world.answer("", "-C", "/evs/lantern", "status", "-s"); err != nil || !strings.Contains(text, "holds 1 changed file") {
+		t.Errorf("git status in the working copy: %q, %v", text, err)
+	}
+	if text, err := world.answer("", "add", "a.txt"); err != nil || text != "[sidecar] in lamp\n" {
+		t.Errorf("git add beside an untouched working copy: %q, %v", text, err)
+	}
+	world.write("second/b.txt", "two\n")
+	if text, err := world.answer("", "commit", "-m", "both of them"); !errors.Is(err, errGitToolWhichWorktree) || !strings.Contains(err.Error(), "Your clones are lamp and second") ||
+		!strings.HasSuffix(err.Error(), "git -C lamp commit -m 'both of them'") {
+		t.Errorf("git commit beside two changed clones: %q, %v", text, err)
 	}
 }
 

@@ -31,6 +31,8 @@ func newHarnessRunBudgetWeakWorld(t *testing.T) (*harnessStrengthTestWorld, *har
 	if settings.WeakMaxTurnCount != 1000 {
 		t.Fatalf("the default weak backstop is %d, not Q-HARN-32's 1,000", settings.WeakMaxTurnCount)
 	}
+	// the calls are counted, and a guard's last message would be one more
+	settings.EndFactsCount, settings.GuardAnswerCount = 0, 0
 	settings.MaxTurnCount = harnessRunBudgetWeakTestStrongCap
 	settings.WeakMaxTurnCount = harnessRunBudgetWeakTestBackstop
 	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})

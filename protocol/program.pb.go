@@ -45,7 +45,7 @@ type ProgramBody struct {
 	DeadlineSeconds        uint64                 `protobuf:"varint,19,opt,name=deadline_seconds,json=deadlineSeconds,proto3" json:"deadline_seconds,omitempty"`                        // QD-2046, from a program run's start
 	ItemDeadlineSeconds    uint64                 `protobuf:"varint,20,opt,name=item_deadline_seconds,json=itemDeadlineSeconds,proto3" json:"item_deadline_seconds,omitempty"`          // QD-2046, per item of an open-ended program
 	TemplateHealthJson     []byte                 `protobuf:"bytes,21,opt,name=template_health_json,json=templateHealthJson,proto3" json:"template_health_json,omitempty"`              // QD-2093, sealed check history for kind 4 alone
-	QuestionTimeoutSeconds uint64                 `protobuf:"varint,22,opt,name=question_timeout_seconds,json=questionTimeoutSeconds,proto3" json:"question_timeout_seconds,omitempty"` // K-95, how long an attended run's question waits before its recommended choice stands
+	QuestionTimeoutSeconds uint64                 `protobuf:"varint,22,opt,name=question_timeout_seconds,json=questionTimeoutSeconds,proto3" json:"question_timeout_seconds,omitempty"` // K-95, how long an attended run's question waits before the run goes on with nothing decided
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }

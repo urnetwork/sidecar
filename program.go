@@ -53,8 +53,8 @@ type Program struct {
 	Deadline time.Duration `json:"-"`
 	// An open-ended program's bound from each individual arrival.
 	ItemDeadline time.Duration `json:"-"`
-	// How long a question of an attended run waits for the person before the recommended choice stands (§33.5, K-95), for
-	// the entry agent and every agent the run launches. Zero waits for the answer.
+	// How long a question of an attended run waits for the person before the run goes on with nothing decided (§33.5,
+	// K-95), for the entry agent and every agent the run launches. Zero waits for the answer.
 	QuestionTimeout time.Duration `json:"-"`
 	Trusted         bool
 	Favorite        bool

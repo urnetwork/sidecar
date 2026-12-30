@@ -602,6 +602,9 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 		return nil, err
 	}
 	out.Coverage = coverage
+	if args.Near && len(out.Files) == 0 {
+		out.Near = nearFileNames(ctx, args, DefaultFileFindSettings(), now, sets)
+	}
 	return out, nil
 }
 
@@ -683,6 +686,9 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 	out, err := self.findFiles(ctx, args, repos, self.fileNow(), args.Untrusted == "include", true)
 	if err != nil {
 		return nil, err
+	}
+	if matcher([]byte(out.Near)) {
+		out.Near = ""
 	}
 	for _, match := range slices.Concat(out.Files, out.Deleted) {
 		if matcher([]byte(match.Path)) || matcher([]byte(match.Why)) {

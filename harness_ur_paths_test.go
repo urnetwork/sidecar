@@ -320,3 +320,43 @@ func TestHarnessUrAgentsCommandsTakeWhatTheirToolsRequire(t *testing.T) {
 		t.Errorf("ur agents close %s calls with %s, %v", thread, args, err)
 	}
 }
+
+// ur calc is a script of one command, whose words reach it as they were given.
+func TestHarnessUrCalcIsAScript(t *testing.T) {
+	commands := harnessUrCommands()
+	calc := commands[slices.IndexFunc(commands, func(command harnessUrCommand) bool { return command.name == "calc" })]
+	shape, ok := readHarnessToolSchemaJSON(harnessShellSchema)
+	if !ok {
+		t.Fatal("the shell's own schema does not read")
+	}
+	table := "who,n\nOren's,3\n"
+	for _, row := range []struct {
+		line  string
+		stdin *string
+		want  string
+	}{
+		{line: `ur calc 'sum(n)' /evs/lamps/a.csv --by who`, want: "ur calc 'sum(n)' '/evs/lamps/a.csv' '--by' 'who'"},
+		{line: `calc "2 * (3 + 4)"`, want: "ur calc '2 * (3 + 4)'"},
+		{line: `ur calc 'sum(n)'`, stdin: &table, want: "printf %s 'who,n\nOren'\\''s,3\n' | ur calc 'sum(n)'"},
+	} {
+		words, err := harnessUrWords(row.line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := calc.arguments(t.Context(), nil, words[1:], row.stdin, compileHarnessToolSchema(shape).taking(calc.tool), 256)
+		var got struct {
+			Command string `json:"command"`
+		}
+		if err != nil || json.Unmarshal(args, &got) != nil || got.Command != row.want {
+			t.Errorf("%s: %s, %v, want %s", row.line, args, err, row.want)
+		}
+	}
+	undo := commands[slices.IndexFunc(commands, func(command harnessUrCommand) bool { return command.name == "evs undo" })]
+	args, err := undo.arguments(t.Context(), nil, []string{"/evs/lamps/a b.md", "--version", "3"}, nil, compileHarnessToolSchema(shape).taking(undo.tool), 256)
+	if err != nil || !strings.Contains(string(args), `"ur evs undo '/evs/lamps/a b.md' '--version' '3'"`) {
+		t.Errorf("undo: %s, %v", args, err)
+	}
+	if text := harnessWeakSkill("Scripts run in ur_bash."); strings.Contains(text, "calc") {
+		t.Errorf("the shell's name became %q", text)
+	}
+}

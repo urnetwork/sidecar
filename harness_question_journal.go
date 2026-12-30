@@ -357,9 +357,9 @@ func newHarnessQuestionJournal(openRuns HarnessOpenRuns, settings *HarnessSettin
 }
 
 // The most calls one prompt document holds: the larger of the two strengths' caps, so a prompt
-// asked at either strength reads back.
+// asked at either strength reads back, once for those that nobody was there for and once for the person who came later.
 func (self *harnessQuestionJournal) recordCount() int {
-	return max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
+	return 2 * max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
 }
 
 // The most bytes one prompt document takes, written or read.
@@ -469,16 +469,23 @@ func (self *harnessQuestionRecord) validResolution() bool {
 			return false
 		}
 		checked, err := checkHarnessQuestionAnswers(request.Questions, answer.Answers)
-		return request.Attended && err == nil && len(answer.Decisions) == 0 && reflect.DeepEqual(checked, answer.Answers)
+		return request.Attended && err == nil && len(answer.Unanswered)+len(answer.Decisions) == 0 && reflect.DeepEqual(checked, answer.Answers)
 	case HarnessQuestionUnattended:
-		return !request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
+		return !request.Attended && request.wentUnanswered(answer)
 	case HarnessQuestionWithdrawn:
-		return request.Attended && validHarnessQuestionText(answer.Why, 300, false) && len(answer.Answers) == 0 && len(answer.Decisions) == 0
-	case HarnessQuestionTimeout, HarnessQuestionCanceled:
-		return request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
+		return request.Attended && validHarnessQuestionText(answer.Why, 300, false) && len(answer.Answers)+len(answer.Unanswered)+len(answer.Decisions) == 0
+	case HarnessQuestionTimeout:
+		return request.Attended && request.wentUnanswered(answer)
+	case HarnessQuestionCanceled:
+		return request.Attended && reflect.DeepEqual(answer, request.resolution(answer.At, answer.Source))
 	default:
 		return false
 	}
+}
+
+// Whether answer is what this release records where nobody answered, or what an earlier one did.
+func (self *HarnessQuestionRequest) wentUnanswered(answer *HarnessQuestionResolution) bool {
+	return reflect.DeepEqual(answer, self.unanswered(answer.At, answer.Source)) || reflect.DeepEqual(answer, self.recommend(answer.At, answer.Source))
 }
 
 // Commits a complete replacement of the prompt's question document. A document
@@ -522,11 +529,11 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	defer unlock()
 	identity := harnessQuestionEntryOf(ctx, self.harness.journal, runId, turn.id)
 	if !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
-		return nil, nil, ErrHarnessQuestionInvalid
+		return nil, nil, harnessNotAsked(fmt.Errorf("%w: the call has no id that the record can keep", ErrHarnessQuestionInvalid))
 	}
 	prompt, err := self.journal.load(runId, turn.prompt)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the questions did not read: %w", err)
+		return nil, nil, harnessNotAsked(fmt.Errorf("the questions did not read: %w", err))
 	}
 	var record *harnessQuestionRecord
 	for i := range prompt.Records {
@@ -542,18 +549,19 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 		}
 	}
 	if record == nil {
-		if len(prompt.Records) >= turn.limit(self.harness.settings) {
-			return nil, nil, ErrHarnessQuestionCap
+		attended := call.Attached() || 0 < turn.waits
+		if err := turn.limited(self.harness.settings, prompt.Records, attended); err != nil {
+			return nil, nil, err
 		}
 		now := self.harness.clock.Now().UTC()
 		record = &harnessQuestionRecord{Turn: identity, TurnCount: turn.turnCount, CallId: call.ToolCallId(),
 			Request: HarnessQuestionRequest{
 				Id: NewId(), AgentId: call.AgentId(), RunId: runId, Questions: questions,
-				AskedAt: now, Attended: call.Attached() || 0 < turn.waits, Tainted: call.Run().Tainted(),
+				AskedAt: now, Attended: attended, Tainted: call.Run().Tainted(),
 			},
 		}
 		if !record.Request.Attended {
-			record.Resolution = record.Request.recommend(now, HarnessQuestionUnattended)
+			record.Resolution = record.Request.unanswered(now, HarnessQuestionUnattended)
 		} else if timeout := turn.timeout(self.harness.settings); timeout > 0 {
 			record.Request.Deadline = now.Add(timeout)
 		}
@@ -598,15 +606,14 @@ func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQ
 	if late {
 		source = HarnessQuestionTimeout
 	}
-	var answer *HarnessQuestionResolution
-	if source == HarnessQuestionPerson {
-		answer = wait.request.resolution(now, source)
+	answer := wait.request.resolution(now, source)
+	switch source {
+	case HarnessQuestionPerson:
 		answer.Answers = answers
-	} else if source == HarnessQuestionWithdrawn {
-		answer = wait.request.resolution(now, source)
+	case HarnessQuestionWithdrawn:
 		answer.Why = why
-	} else {
-		answer = wait.request.recommend(now, source)
+	case HarnessQuestionTimeout:
+		answer = wait.request.unanswered(now, source)
 	}
 	answer, settled, err := self.commitResolution(wait, answer)
 	if err != nil {

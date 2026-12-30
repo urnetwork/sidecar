@@ -62,10 +62,14 @@ func init() {
 		new  func(harness *Harness) HarnessTool
 	}{
 		{name: "read", new: func(harness *Harness) HarnessTool {
-			return &harnessReadTool{settings: harness.settings, documents: harness.documents}
+			return &harnessReadTool{settings: harness.settings, documents: harness.documents, takesPlaces: harness.takesPlaces()}
 		}},
-		{name: "write", new: func(harness *Harness) HarnessTool { return &harnessWriteTool{documents: harness.documents} }},
-		{name: "edit", new: func(harness *Harness) HarnessTool { return &harnessEditTool{documents: harness.documents} }},
+		{name: "write", new: func(harness *Harness) HarnessTool {
+			return &harnessWriteTool{documents: harness.documents, takesPlaces: harness.takesPlaces()}
+		}},
+		{name: "edit", new: func(harness *Harness) HarnessTool {
+			return &harnessEditTool{documents: harness.documents, takesPlaces: harness.takesPlaces()}
+		}},
 		{name: "ls", new: func(harness *Harness) HarnessTool { return &harnessLsTool{settings: harness.settings} }},
 	} {
 		construct := tool.new
@@ -81,6 +85,19 @@ func init() {
 			},
 		})
 	}
+}
+
+// Whether the file tools take the network's files by /evs, which an enclave's don't.
+func (self *Harness) takesPlaces() bool {
+	return self.network != nil && self.profile() == HarnessProfileLocal
+}
+
+// A file tool's arguments, which say that it takes the network's files where it does.
+func harnessFileSchema(schema string, takesPlaces bool) []byte {
+	if takesPlaces {
+		schema = strings.Replace(schema, ", relative to your workspace\"", ": in your workspace, or /evs/<name>/<file>\"", 1)
+	}
+	return []byte(schema)
 }
 
 // The workspace of the call ctx carries, or an error where it has none: no file tool runs outside one.
@@ -154,8 +171,9 @@ type harnessReadArgs struct {
 
 // Pi's read.
 type harnessReadTool struct {
-	settings  *HarnessSettings
-	documents FileDocuments
+	settings    *HarnessSettings
+	documents   FileDocuments
+	takesPlaces bool
 }
 
 // read.
@@ -170,7 +188,7 @@ func (self *harnessReadTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessReadTool) Schema() []byte {
-	return []byte(harnessReadSchema)
+	return harnessFileSchema(harnessReadSchema, self.takesPlaces)
 }
 
 // Reads run beside each other.
@@ -340,7 +358,10 @@ type harnessWriteArgs struct {
 }
 
 // Pi's write.
-type harnessWriteTool struct{ documents FileDocuments }
+type harnessWriteTool struct {
+	documents   FileDocuments
+	takesPlaces bool
+}
 
 // write.
 func (self *harnessWriteTool) Name() string {
@@ -354,7 +375,7 @@ func (self *harnessWriteTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessWriteTool) Schema() []byte {
-	return []byte(harnessWriteSchema)
+	return harnessFileSchema(harnessWriteSchema, self.takesPlaces)
 }
 
 // Writes run beside each other, each path's in order through the workspace's mutation queue.
@@ -391,6 +412,8 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		return nil, fmt.Errorf("%w: the workspace itself is no file", ErrHarnessWorkspacePath)
 	}
 	note := harnessNewFolderNote(ctx, workspace, held)
+	change := &harnessChange{path: held, sources: harnessTablesRead(ctx)}
+	settings := DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
 		// Classify the file that actually stands at the front of the
 		// write queue. An earlier snapshot may predate another write.
@@ -412,6 +435,13 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 				}
 			}
 		}
+		if change.stood = kind == 3; change.stood {
+			// a document of another kind isn't its text
+			if data, _, err := workspace.ReadFile(held, settings.ContentByteCount); err == nil && string(content) == write.Content {
+				change.before = settings.text(data)
+			}
+		}
+		change.after = settings.text(content)
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
@@ -421,6 +451,11 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	})
 	if err != nil {
 		return nil, err
+	}
+	if change.stood {
+		note += "\n" + harnessChangedText([]*harnessChange{change}, 0, settings, harnessRunOf(ctx).checkedText)
+	} else if lines := change.checked(harnessRunOf(ctx).checkedText).tableLines(settings); 0 < len(lines) {
+		note += "\n" + strings.Join(lines, "\n")
 	}
 	return &HarnessToolResult{Text: "Successfully wrote to " + held + note, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
@@ -504,7 +539,10 @@ func harnessEditDiff(before string, after string) (string, int) {
 }
 
 // Pi's edit.
-type harnessEditTool struct{ documents FileDocuments }
+type harnessEditTool struct {
+	documents   FileDocuments
+	takesPlaces bool
+}
 
 // edit.
 func (self *harnessEditTool) Name() string {
@@ -518,7 +556,7 @@ func (self *harnessEditTool) Description() string {
 
 // Pi's arguments.
 func (self *harnessEditTool) Schema() []byte {
-	return []byte(harnessEditSchema)
+	return harnessFileSchema(harnessEditSchema, self.takesPlaces)
 }
 
 // Edits run beside each other, each path's in order through the workspace's mutation queue.
@@ -616,6 +654,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	// what each text below calls the file
 	edit.Path = held
 	var details []byte
+	changed, settings := "", DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
 		if err != nil {
@@ -632,6 +671,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		workspace.names.localActivity(ctx, callId, held, 3)
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
+		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, 0, settings, harnessRunOf(ctx).checkedText)
 		return nil
 	})
 	if err != nil {
@@ -640,7 +680,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	return &HarnessToolResult{
 		writtenPath: edit.Path,
 		readSo:      edit.readSo,
-		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
+		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.\n%s", len(edit.Edits), edit.Path, changed),
 		Details:     details,
 		Trust:       HarnessToolTrusted,
 	}, nil

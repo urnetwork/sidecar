@@ -3,8 +3,10 @@ package urbash
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"maps"
@@ -28,8 +30,8 @@ import (
 // A file is saved when it is closed, and what one command changes is saved together once it ends (ForCommand). While it is
 // open, and until it is saved, the whole script finds in it what was written so far, as on a disk, and commands that write
 // to one file at the same time lose nothing of each other's. Between Buffer and Sync all of it is held, and the script
-// sees its own changes. EVS takes no new empty folder: one that a script makes is there for the script, and stays once a
-// file is in it.
+// sees its own changes. EVS takes no new empty folder: one that a script makes is there for the scripts of its session
+// (MadeFolders), and stays once a file is in it.
 //
 // Safe for concurrent use.
 type EvsFiles struct {
@@ -62,10 +64,18 @@ type evsState struct {
 	// The version each path was last read or saved at, and how often the script itself has saved it.
 	placeVersions map[placeKey]*Version
 	placeSaves    map[placeKey]*placeSave
+	// The sums of the contents that the script read or saved whole. By them a change that changes nothing, as that of a
+	// sed -i without a match, is known: it is no save, and counts towards no limit.
+	versionSums map[*Version][sha256.Size]byte
 	// The paths that are being saved, each until its channel is closed: two saves of one path wait for each other.
 	placesSaving map[placeKey]chan struct{}
-	// Folders the script made, which EVS has once a file is in them.
+	// Folders that are there for the script, whether EVS has them or not: those that its session made, and those that it
+	// emptied itself.
 	madeFolders map[placeKey]bool
+	// What of them the session's next script finds.
+	sessionFolders *MadeFolders
+	// The names that the script's mkdir made.
+	newFolders []string
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
@@ -94,7 +104,7 @@ type listing struct {
 // stop is called with the reason where the script may not go on.
 func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(err error)) *EvsFiles {
 	return &EvsFiles{evsState: &evsState{evs: evs, settings: settings, now: now, stop: stop,
-		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}}}
+		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, versionSums: map[*Version][sha256.Size]byte{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}, sessionFolders: &MadeFolders{}}}
 }
 
 var _ bash.CommandFiles = (*EvsFiles)(nil)
@@ -120,6 +130,11 @@ func (self *evsState) shownNames(ctx context.Context) (map[string]*Repo, error) 
 		if self.repos == nil {
 			// once, so that a repository is one *Repo for the whole script
 			self.repos = append([]*Repo{}, found...)
+			for _, repo := range self.repos {
+				for _, path := range self.sessionFolders.Paths(repo.Id) {
+					self.madeFolders[placeKey{repo: repo, path: path}] = true
+				}
+			}
 		}
 		repos = self.repos
 		self.stateLock.Unlock()
@@ -265,11 +280,16 @@ func (self *EvsFiles) kind(ctx context.Context, place *Place) (placeKind, error)
 	if change := self.changed(place); self.opened(place) != nil || change != nil && !change.Remove {
 		return kindFile, nil
 	}
-	if self.isMade(place) {
-		return kindFolder, nil
-	}
+	isMade := self.isMade(place)
 	folder, name := path.Split(place.Path)
 	entries, err := self.list(ctx, &Place{Repo: place.Repo, Ref: place.Ref, Path: strings.TrimSuffix(folder, "/")})
+	if isMade {
+		// unless someone put a file in its place since
+		if err == nil && self.changed(place) == nil && entries.nameEntries[name] != nil && !entries.nameEntries[name].Folder {
+			return kindFile, nil
+		}
+		return kindFolder, nil
+	}
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, bash.ErrNotDirectory) {
 		return kindNone, nil
 	}
@@ -613,7 +633,7 @@ func (self *EvsFiles) overlay(place *Place, nameKinds map[string]placeKind) {
 		}
 	}
 	for key := range self.madeFolders {
-		if name, _, ok := child(key.path); ok && key.repo == place.Repo && key.ref == place.Ref {
+		if name, _, ok := child(key.path); ok && key.repo == place.Repo && key.ref == place.Ref && nameKinds[name] == kindNone {
 			nameKinds[name] = kindFolder
 		}
 	}
@@ -732,13 +752,33 @@ func (self *evsState) baseOf(ctx context.Context, place *Place) (base *Version, 
 	return base, saveCount, err
 }
 
-// Notes the version that was read of a path, unless the script saved the path since it had done so saveCount times.
-func (self *evsState) noteVersion(place *Place, version *Version, saveCount int) {
+// Notes the version that was read of a path, and the sum of its content, unless the script saved the path since it had done
+// so saveCount times.
+func (self *evsState) noteVersion(place *Place, version *Version, saveCount int, sum [sha256.Size]byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if save := self.placeSaves[place.key()]; save == nil || save.count == saveCount {
-		self.placeVersions[place.key()] = version
+		self.keepVersionWithLock(place.key(), version)
+		self.versionSums[version] = sum
 	}
+}
+
+func (self *evsState) keepVersionWithLock(key placeKey, version *Version) {
+	delete(self.versionSums, self.placeVersions[key])
+	self.placeVersions[key] = version
+}
+
+// Whether a change leaves its file as it was.
+func (self *evsState) isSameWithLock(change *Change) bool {
+	if change.Remove || change.Base == nil {
+		return false
+	}
+	content := change.Content
+	if change.opened != nil {
+		content = change.opened.content
+	}
+	sum, ok := self.versionSums[change.Base]
+	return ok && sum == sha256.Sum256(content)
 }
 
 func (self *evsState) saveCountOf(place *Place) int {
@@ -768,7 +808,7 @@ func (self *EvsFiles) content(ctx context.Context, place *Place) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	self.noteVersion(place, version, saveCount)
+	self.noteVersion(place, version, saveCount, sha256.Sum256(held.Bytes()))
 	return held.Bytes(), nil
 }
 
@@ -868,7 +908,7 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	reader, writer := io.Pipe()
-	begun := &begunWriter{writer: writer, begun: make(chan struct{})}
+	begun := &begunWriter{writer: writer, begun: make(chan struct{}), sum: sha256.New()}
 	ended, saveCount := make(chan error, 1), self.saveCountOf(place)
 	go func() {
 		err := bash.Guard(ctx, func() error {
@@ -876,7 +916,7 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 			if err != nil {
 				return pathError("read", name, err)
 			}
-			self.noteVersion(place, version, saveCount)
+			self.noteVersion(place, version, saveCount, [sha256.Size]byte(begun.sum.Sum(nil)))
 			return nil
 		})
 		ended <- err
@@ -905,15 +945,17 @@ func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash
 	return made, nil
 }
 
-// Tells when the first bytes come.
+// Tells when the first bytes come, and what all of them add up to.
 type begunWriter struct {
 	writer io.Writer
 	begun  chan struct{}
 	once   sync.Once
+	sum    hash.Hash
 }
 
 func (self *begunWriter) Write(data []byte) (int, error) {
 	self.once.Do(func() { close(self.begun) })
+	self.sum.Write(data)
 	return self.writer.Write(data)
 }
 
@@ -1204,18 +1246,22 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	replaced := 0
-	for repo := range changes.repoChanges {
-		if repo.Git {
-			// git has what was there
-			continue
-		}
-		for _, change := range changes.saved(repo) {
-			if change.Base != nil {
-				replaced += 1
+	replaced := func() (count int) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for repo := range changes.repoChanges {
+			if repo.Git {
+				// git has what was there
+				continue
+			}
+			for _, change := range changes.saved(repo) {
+				if change.Base != nil && !self.isSameWithLock(change) {
+					count += 1
+				}
 			}
 		}
-	}
+		return count
+	}()
 	if err := self.allowReplacing(ctx, replaced); err != nil {
 		return err
 	}
@@ -1244,7 +1290,7 @@ func (self *evsState) saveRepo(ctx context.Context, repo *Repo, shown string, ch
 	defer end()
 	self.stateLock.Lock()
 	for _, change := range changes.changes(repo) {
-		if !self.freshenWithLock(repo, change) {
+		if !self.freshenWithLock(repo, change) || self.isSameWithLock(change) {
 			changes.drop(repo, change)
 		}
 	}
@@ -1316,7 +1362,10 @@ func (self *evsState) noteSaved(repo *Repo, changes []*Change, versions []*Versi
 		if save.count, save.version = save.count+1, nil; !change.Remove && i < len(versions) {
 			save.version = versions[i]
 		}
-		self.placeVersions[key] = save.version
+		self.keepVersionWithLock(key, save.version)
+		if save.version != nil {
+			self.versionSums[save.version] = sha256.Sum256(change.Content)
+		}
 		// the folders on its way are listed again
 		for folder := change.Path; folder != ""; {
 			if folder = path.Dir(folder); folder == "." {
@@ -1348,10 +1397,50 @@ func (self *EvsFiles) Mkdir(ctx context.Context, name string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.madeFolders[place.key()] = true
+	self.sessionFolders.add(place.Repo.Id, place.Path)
+	self.newFolders = append(self.newFolders, name)
 	for _, layer := range self.layersWithLock() {
 		layer.keepFolder(place.Repo, place.Path)
 	}
 	return nil
+}
+
+// The names of the folders that the script made with mkdir and that are still empty, most of them and one more at most. EVS is
+// asked only of those that the script itself put nothing into.
+func (self *EvsFiles) emptyFolders(ctx context.Context, most int) []string {
+	self.stateLock.Lock()
+	filled := map[placeKey]bool{}
+	fill := func(key placeKey) {
+		for key.path = path.Dir(key.path); key.path != "." && !filled[key]; key.path = path.Dir(key.path) {
+			filled[key] = true
+		}
+	}
+	for key := range self.madeFolders {
+		fill(key)
+	}
+	for key, save := range self.placeSaves {
+		if save.version != nil {
+			fill(key)
+		}
+	}
+	made, names := maps.Clone(self.madeFolders), slices.Clone(self.newFolders)
+	self.stateLock.Unlock()
+	empty := []string{}
+	for _, name := range names {
+		place, err := self.place(ctx, name)
+		if err != nil || !made[place.key()] || filled[place.key()] {
+			continue
+		}
+		// once for a folder that was made twice
+		delete(made, place.key())
+		if entries, err := self.ReadDir(ctx, name); err == nil && len(entries) == 0 {
+			empty = append(empty, name)
+		}
+		if most < len(empty) {
+			break
+		}
+	}
+	return empty
 }
 
 func (self *EvsFiles) Remove(ctx context.Context, name string) error {
@@ -1382,6 +1471,7 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 		}
 		self.stateLock.Lock()
 		delete(self.madeFolders, place.key())
+		self.sessionFolders.remove(place.Repo.Id, place.Path)
 		self.stateLock.Unlock()
 		return self.change(ctx, place.Repo, changes...)
 	}
@@ -1496,10 +1586,15 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	}
 	self.stateLock.Lock()
 	for _, folder := range folders {
-		// those without a file are there for the script
+		// those without a file are there for the session
 		delete(self.madeFolders, folder.key())
+		self.sessionFolders.remove(folder.Repo.Id, folder.Path)
 		reached := &Place{Repo: folder.Repo, Path: target.Path + strings.TrimPrefix(folder.Path, source.Path)}
 		self.madeFolders[reached.key()] = true
+		self.sessionFolders.remove(reached.Repo.Id, reached.Path)
+		if !slices.ContainsFunc(paths, func(path string) bool { return strings.HasPrefix(path, folder.Path+"/") }) {
+			self.sessionFolders.add(reached.Repo.Id, reached.Path)
+		}
 		for _, layer := range self.layersWithLock() {
 			layer.keepFolder(reached.Repo, reached.Path)
 		}

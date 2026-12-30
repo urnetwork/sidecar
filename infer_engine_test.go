@@ -173,6 +173,18 @@ func (self *testInferEngineConversation) send(message json.RawMessage, args *inf
 	return self.backend.answer(self, decoded, chunk)
 }
 
+// See inferEngineConversation: the person's texts, a line each, as one message.
+func (self *testInferEngineConversation) joined(turns []*inferEngineMessage) (json.RawMessage, error) {
+	texts := []string{}
+	for _, turn := range turns {
+		if turn.Role != string(InferRoleUser) {
+			return nil, errInferEngineTurnsUnfit
+		}
+		texts = append(texts, turn.Content[0].Text)
+	}
+	return json.Marshal(&inferEngineMessage{Role: string(InferRoleUser), Content: []*inferEngineContentPart{{Type: "text", Text: strings.Join(texts, "\n")}}})
+}
+
 // See inferEngineConversation.
 func (self *testInferEngineConversation) cancel() {
 	self.backend.record("cancel")

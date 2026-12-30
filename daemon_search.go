@@ -134,6 +134,8 @@ type daemonSearchParams struct {
 	Mail     bool   `json:"mail,omitempty"`
 	Network  string `json:"network,omitempty"`
 	Progress bool   `json:"progress,omitempty"`
+	// Whether a search in vain says what is near.
+	Near bool `json:"near,omitempty"`
 }
 
 // search.agents' control params.
@@ -325,6 +327,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 						// a notification past the call's answer is dropped by the session
 						call.Notify(DaemonMethodSearchProgress, progress)
 					}
+				}
+				if params.Near && !params.Mail {
+					env.Near = &SearchNearEnv{Places: call.Sidecar.ReadablePlaces(ctx)}
 				}
 				result, err := tools.Search(ctx, env, &params.SearchToolArgs)
 				if err == nil && call.Hello != nil && call.Hello.Mode == DaemonModeControl {

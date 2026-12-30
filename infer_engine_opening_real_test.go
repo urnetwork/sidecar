@@ -71,6 +71,7 @@ func newTestInferRealOpenings(t *testing.T) *testInferRealOpenings {
 // What an agent was answered.
 type testInferRealTurn struct {
 	text  string
+	calls []*InferToolCall
 	usage *InferUsage
 	err   *InferError
 	first time.Duration
@@ -92,6 +93,8 @@ func (self *testInferRealTurn) OnEvent(eventJson string) {
 			}
 		}
 		self.text += event.Text
+	case InferEventToolCallEnd:
+		self.calls = append(self.calls, event.ToolCall)
 	case InferEventUsage:
 		self.usage = event.Usage
 	case InferEventError:
@@ -217,6 +220,24 @@ func TestLocalEngineRealCopiesAnswerAlike(t *testing.T) {
 	}
 	if len(answers) < 2 {
 		t.Errorf("four runs with the same words got one answer: %v", answers)
+	}
+}
+
+// An agent goes on with its conversation where the person's side has two messages since its last answer: it knows both, and
+// reads nothing a second time.
+func TestLocalEngineRealGoesOnWithTwoTurns(t *testing.T) {
+	engine := newTestInferRealOpenings(t)
+	const count = 600
+	params := engine.params("garden", "heron", count, 32, "Say hello in one short sentence.")
+	first := engine.ask(t, "a first call", params)
+	params = testInferRealNext(params, first.text, "My cat is called Pim.")
+	params.Messages = append(params.Messages, testInferUserMessage("Which animal of mine do you know, and what is its name? Answer in one short sentence."))
+	next := engine.ask(t, "its next, with two messages", params)
+	if held := first.usage.InputTokens + first.usage.OutputTokens; next.usage.CachedTokens < held-1 {
+		t.Errorf("the conversation held %d tokens, and %d were not read again", held, next.usage.CachedTokens)
+	}
+	if text := strings.ToLower(next.text); !strings.Contains(text, "cat") || !strings.Contains(text, "pim") {
+		t.Errorf("the answer to two messages is %q", next.text)
 	}
 }
 

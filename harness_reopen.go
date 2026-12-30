@@ -726,7 +726,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessStrengthToolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	toolSet, err := newHarnessStrengthToolSet(self.settings.localFor(resolution.Entry).parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -747,6 +747,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
+	toolSet.localText(self.settings, resolution.Entry)
 	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, Folder: open.Folder, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	if spec.Mentor != "" {
@@ -827,6 +828,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		systemNodeId:  systemKey,
 		leafNodeId:    leafKey,
 		meter:         harnessRestoreMeter(originals),
+		written:       harnessWritten{reopened: true},
 		filedProgram:  open.FiledProgram || open.PromptProgram,
 
 		strengthPatchSections: strengthSections,
@@ -836,6 +838,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		cutOff:  open.Working && !open.Stopped,
 		stopped: open.Stopped,
 	}
+	agent.onDevice = resolution.Entry.Kind == InferCatalogKindLocal
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
 		agent.nameWorkspace()

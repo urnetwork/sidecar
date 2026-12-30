@@ -99,8 +99,9 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 		clock = sidecar.RealClock{}
 	}
 	session := &urScript{cli: self, network: parsed.network, folder: folder}
+	say := func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) }
 	evs := &scriptevs.Evs{
-		Network: parsed.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
+		Network: parsed.network, Ask: self.confirmScriptChanges, Say: say,
 		Call: func(ctx context.Context, method string, params any, result any) error {
 			return self.callDaemon(ctx, method, params, false, result)
 		},
@@ -117,8 +118,8 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
-		Commands: session.commands(), Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
-		Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
+		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Say: say, Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))

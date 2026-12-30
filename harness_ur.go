@@ -164,6 +164,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		}
 		words = words[1:]
 	}
+	words = harnessUrSameWords(words)
 	if !help || len(words) > 0 {
 		if err := self.urRefusal(ctx, words); err != nil {
 			return nil, err
@@ -300,7 +301,7 @@ func (self *harnessAgent) urHint(ctx context.Context, name string) string {
 		return ""
 	}
 	for _, command := range harnessUrCommands() {
-		if command.tool != name || command.name == "models show" {
+		if command.tool != name || command.name == "models show" || command.isPart {
 			continue
 		}
 		if _, _, allowed := self.urTool(ctx, command); allowed {

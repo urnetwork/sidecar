@@ -77,6 +77,8 @@ type urSearchParams struct {
 	Progress bool   `json:"progress,omitempty"`
 	// The person's own mail alone, for ur mail search.
 	Mail bool `json:"mail,omitempty"`
+	// What is near a search in vain is for a person's eyes: at a terminal, and nothing in a pipe.
+	Near bool `json:"near,omitempty"`
 	// --verify fetch: this command's own, which the search is not asked.
 	fetch bool
 }
@@ -177,7 +179,7 @@ func urSearchUntrusted(cli *urCli, text string) (string, error) {
 // The search's params from its flags.
 func urSearchParamsOf(cli *urCli, options docopt.Opts) (*urSearchParams, string, error) {
 	now := time.Now()
-	params := &urSearchParams{Network: urOptionString(options, "--network")}
+	params := &urSearchParams{Network: urOptionString(options, "--network"), Near: cli.stdoutIsTerminal()}
 	args := &params.SearchToolArgs
 	args.Query = urOptionString(options, "<query>")
 	var err error
@@ -324,8 +326,13 @@ func runUrSearchQuery(ctx context.Context, cli *urCli, options docopt.Opts) erro
 				return urSearchError(err)
 			}
 		}
+		near := result.Near
+		result.Near = ""
 		if err := urSearchWrite(cli.stdout, format, result); err != nil {
 			return urSearchError(err)
+		}
+		for line := range strings.Lines(near) {
+			fmt.Fprintln(cli.stderr, urSearchSafe(strings.TrimSuffix(line, "\n")))
 		}
 		hitCount, groupCount = hitCount+len(result.Hits), groupCount+len(result.Groups)
 		last = result

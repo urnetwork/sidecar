@@ -39,12 +39,13 @@ const (
 	HarnessEventThread HarnessEventType = "thread"
 )
 
-// The strong harness's paragraph, verbatim from DESIGN-COMPUTE §36.10's taught (D-THR-10).
-const harnessThreadsTaught = `Before you finish, account for what you leave. Put every question for the person through ask_person,
-never only in your last message. In your last plan, mark each of the person's asks answered, saying
-where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
-is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
-Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
+// The strong harness's paragraph, verbatim from DESIGN-COMPUTE §36.10's taught (D-THR-10). An agent without thread_file
+// isn't told of it (harness_own_text.go).
+const harnessThreadsTaught = `Before you finish, account for what you leave: file it with thread_file, and say why it's left. In
+your last work_plan, mark each of the person's asks answered, saying where, or file it. Work you leave
+unmerged, a branch, a stash, or changes not committed or not pushed, is finished only if the task asked
+for that. Never merge, push or delete work just to clear the list: the person decides with Finish or
+Drop.`
 
 // No thread store serves this Harness: the thread tools fail closed.
 var ErrHarnessThreadsUnavailable = errors.New("open threads are not available on this device")

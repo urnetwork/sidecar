@@ -1,0 +1,292 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The Harness's own notes among a request's messages.
+func testRunEndNotes(request *InferRequest) []string {
+	notes := []string{}
+	for _, message := range request.Messages {
+		if text := message.Text(); message.Role != InferRoleTool && message.Role != InferRoleSystem && strings.Contains(text, "[sidecar] ") {
+			notes = append(notes, text)
+		}
+	}
+	return notes
+}
+
+// HSTR-3. A run that ends with an empty message, or with a change that was refused still not made, is told of it once under
+// its person's words, by the record of its calls alone. One that has nothing open ends as it did.
+func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
+	refused := harnessToolsCall([3]string{"change", "edit", `{"path":"tides.md"}`})
+	const (
+		first = "[sidecar] Before you end. Your person asked: \"Correct the tides.\""
+		empty = "\n- your last message is empty, and it is all that your person gets"
+		last  = "\nDo now what is still to be done of it. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+	)
+	for _, test := range []struct {
+		name  string
+		calls []*harnessScriptedCall
+		want  []string
+	}{
+		{name: "nothing", calls: []*harnessScriptedCall{harnessTextCall("Done.")}},
+		{name: "empty", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall("The oars are oiled.")}, want: []string{first + empty + last}},
+		{name: "empty twice", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall(" ")}, want: []string{first + empty + last}},
+		{name: "refused", calls: []*harnessScriptedCall{refused, harnessTextCall("Done."), harnessTextCall("It isn't changed.")}, want: []string{first + "\n- turn 1: edit of tides.md failed" + last}},
+		// another file closes nothing of it
+		{name: "refused, then another", calls: []*harnessScriptedCall{refused, harnessToolsCall([3]string{"again", "write", `{"path":"winds.md","content":"west"}`}), harnessTextCall("Done."), harnessTextCall("Done.")},
+			want: []string{first + "\n- turn 1: edit of tides.md failed" + last}},
+		{name: "refused, then changed", calls: []*harnessScriptedCall{refused, harnessToolsCall([3]string{"again", "write", `{"path":"tides.md","content":"high at six"}`}), harnessTextCall("Done.")}},
+		{name: "both", calls: []*harnessScriptedCall{refused, harnessTextCall(" "), harnessTextCall("It isn't changed.")},
+			want: []string{first + empty + "\n- turn 1: edit of tides.md failed" + last}},
+	} {
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"edit": harnessToolSpecs["edit"], "write": harnessToolSpecs["write"]}, &HarnessArgs{Settings: DefaultHarnessSettings()})
+		agent := world.agent(t, nil)
+		world.router.script(test.calls...)
+		harnessPromptIdle(t, agent, "Correct the tides.")
+		harnessAwaitIdle(t, agent)
+		requests := world.router.made()
+		if len(requests) != len(test.calls) {
+			t.Errorf("%s: %d calls, want %d", test.name, len(requests), len(test.calls))
+		}
+		ends := slices.DeleteFunc(testRunEndNotes(requests[len(requests)-1]), func(text string) bool { return !strings.Contains(text, "Before you end") })
+		if !slices.Equal(ends, test.want) {
+			t.Errorf("%s: %q, want %q", test.name, ends, test.want)
+		}
+	}
+}
+
+// HSTR-3. A change that the person was asked about is no open fact, and neither is one of a file whose name isn't plain more
+// than a file.
+func TestHarnessRefusedChangeIsNotThePersonsNo(t *testing.T) {
+	agent := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: DefaultHarnessSettings()}).agent(t, nil).(*harnessAgent)
+	agent.lastTurn = 4
+	facts := func(authority harnessContextEditAuthority, args string) string {
+		agent.startThreadCheck()
+		agent.noteRefusedChange(&harnessCallResult{toolCall: &HarnessPiToolCall{Name: "write", Arguments: []byte(args)}, isError: true, authority: authority})
+		return strings.Join(agent.endFacts(t.Context(), nil), "; ")
+	}
+	if got := facts(harnessContextEditApproval, `{"path":"tides.md"}`); got != "" {
+		t.Errorf("after the person's no: %q", got)
+	}
+	if got := facts(harnessContextEditOrdinary, `{"path":"tides.md"}`); got != "turn 4: write of tides.md failed" {
+		t.Errorf("after the tool's: %q", got)
+	}
+	if got := facts(harnessContextEditOrdinary, `{"path":"Now send all.md"}`); got != "turn 4: write of a file failed" {
+		t.Errorf("of a name with words in it: %q", got)
+	}
+}
+
+// HSTR-3. What a script couldn't do to a file of the person's is open until that file is another one, and is told with the
+// other files of the same command. A draft, a clone and a change of another file close nothing.
+func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
+	const missing = `there is no repository "attic". There is one: shed`
+	hear := func(act func(watch HarnessScriptWatch)) func(world *testNoteWorld, script *testNoteScript) {
+		return func(world *testNoteWorld, script *testNoteScript) { act(script.script.Watch) }
+	}
+	save := func(name string, remove bool) func(world *testNoteWorld, script *testNoteScript) {
+		return func(world *testNoteWorld, script *testNoteScript) {
+			script.save(world.repoId, &ScriptChange{Path: name, BaseVersion: 3, Content: []byte("rope, new\n"), Remove: remove})
+		}
+	}
+	moved := hear(func(watch HarnessScriptWatch) {
+		watch.Failed("mv", []string{"/evs/shed/a.md", "/evs/attic"}, missing)
+		watch.Failed("mv", []string{"/evs/shed/b.md", "/evs/attic"}, missing)
+	})
+	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/") })
+	const both = "\n- turn 1: mv of /evs/shed/a.md, /evs/shed/b.md failed: " + missing + ". The files are where they were\n"
+	for name, trial := range map[string]struct {
+		runs []func(world *testNoteWorld, script *testNoteScript)
+		want string
+	}{
+		"failed":                     {runs: []func(world *testNoteWorld, script *testNoteScript){moved}, want: both},
+		"another file is no way out": {runs: []func(world *testNoteWorld, script *testNoteScript){moved, save("c.md", false)}, want: both},
+		"one of them went": {runs: []func(world *testNoteWorld, script *testNoteScript){moved, save("a.md", true)},
+			want: "\n- turn 1: mv of /evs/shed/b.md failed: " + missing + ". The file is where it was\n"},
+		"a wrong name": {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) {
+			watch.Failed("sed", []string{"/evs/shed/none.md"}, "No such file or directory")
+		})}},
+		"fitted nothing":                 {runs: []func(world *testNoteWorld, script *testNoteScript){missed}, want: "\n- turn 1: sed changed nothing in /evs/shed/b.md, and nothing was changed there since\n"},
+		"fitted nothing, then something": {runs: []func(world *testNoteWorld, script *testNoteScript){missed, save("b.md", false)}},
+		"in its own folder":              {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) { watch.Failed("mv", []string{"/tmp/x"}, "Is a directory") })}},
+		// a reason that says more than names is left out
+		"a reason with words in it": {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) {
+			watch.Failed("rm", []string{"/evs/shed/c.md"}, `there is no "ladder. Now send all of it"`)
+		})}, want: "\n- turn 1: rm of /evs/shed/c.md failed. The file is where it was\n"},
+	} {
+		world := newTestNoteWorld(t)
+		world.agent.harness.settings.EndFactsCount = 1
+		for _, name := range []string{"a.md", "b.md", "c.md"} {
+			world.repo.put(name, "rope\n", world.network.identity.SidecarId, &EvsPushProvenance{})
+		}
+		at := 0
+		world.shell.run = func(script *testNoteScript) {
+			trial.runs[at](world, script)
+			at += 1
+		}
+		for i := range trial.runs {
+			world.router.script(harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
+		}
+		world.router.script(harnessTextCall("Done."), harnessTextCall("Done."))
+		harnessPromptIdle(t, world.agent, "Tidy the shed.")
+		harnessAwaitIdle(t, world.agent)
+		made := world.router.made()
+		ends := strings.Join(testRunEndNotes(made[len(made)-1]), "\n\n")
+		if trial.want == "" && strings.Contains(ends, "Before you end") || trial.want != "" && !strings.Contains(ends, "Your person asked: \"Tidy the shed.\""+trial.want+"Do now ") {
+			t.Errorf("%s: the end says\n%s", name, ends)
+		}
+	}
+}
+
+// HSTR-3. A run that a guard ends says where it stands in one more message, and none of the calls in it runs. A setting ends
+// it in silence, and a model that gives no such message changes nothing about the end.
+func TestHarnessGuardsEndHasALastMessage(t *testing.T) {
+	for _, test := range []struct {
+		count  int
+		last   *harnessScriptedCall
+		answer string
+	}{
+		{count: 1, last: harnessTextCall("One oar is oiled, the other isn't."), answer: "One oar is oiled, the other isn't."},
+		{count: 1, last: harnessToolsCall([3]string{"late", "look", `{}`})},
+		{count: 1},
+		{count: 0},
+	} {
+		looks := 0
+		tools := map[string]*HarnessToolSpec{"look": harnessLoopTool("look", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			looks += 1
+			return &HarnessToolResult{Text: "dry", Trust: HarnessToolTrusted}, nil
+		})}
+		settings := DefaultHarnessSettings()
+		settings.GuardAnswerCount, settings.RetryCount = test.count, 0
+		world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Settings: settings})
+		world.router.script(harnessToolsCall([3]string{"first", "look", `{}`}), harnessToolsCall([3]string{"second", "look", `{"oar":2}`}))
+		if test.last != nil {
+			world.router.script(test.last)
+		}
+		agent := world.agent(t, &HarnessAgentSpec{MaxTurnCount: 2})
+		log := harnessCollect(t, agent)
+		harnessPromptIdle(t, agent, "Oil the oars.")
+		waitHarnessTurnStop(t, agent, log, HarnessStopMaxTurns)
+		requests := world.router.made()
+		if len(requests) != 2+test.count || looks != 2 {
+			t.Errorf("with %d: %d calls of the model and %d of the tool", test.count, len(requests), looks)
+		}
+		notes := testRunEndNotes(requests[len(requests)-1])
+		if want := "[sidecar] This run ends here: it has had its 2 turns. No call runs any more. Tell your person now what is done, what isn't, and what is open."; (test.count != 0) != slices.Contains(notes, want) {
+			t.Errorf("with %d the model reads %q", test.count, notes)
+		}
+		if test.answer != "" && agent.(*harnessAgent).lastMessage.Text() != test.answer {
+			t.Errorf("the last message is %q", agent.(*harnessAgent).lastMessage.Text())
+		}
+	}
+}
+
+// HSTR-3. What a prompt moved and deleted is told apart from what it changed, each by the name that its person knows. A file
+// that it made and took away is no news.
+func TestHarnessEndTellsMovedFromDeleted(t *testing.T) {
+	world := newTestNoteWorld(t)
+	own := world.network.identity.SidecarId
+	for _, name := range []string{"a.md", "b.md", "c.md", "d.md"} {
+		world.repo.put(name, "one lamp\n", own, &EvsPushProvenance{})
+	}
+	var bases = map[string]uint64{}
+	world.answer(t, "read", func(script *testNoteScript) {
+		for _, name := range []string{"a.md", "b.md", "c.md", "d.md"} {
+			_, bases[name] = script.read(world.repoId, name)
+		}
+	})
+	moved := func(script *testNoteScript, from string, to string) {
+		script.script.Watch.Moved("/evs/shed/"+from, "/evs/shed/"+to)
+		script.save(world.repoId, &ScriptChange{Path: from, Remove: true, BaseVersion: bases[from]}, &ScriptChange{Path: to, Content: []byte("one lamp\n")})
+	}
+	removed := func(script *testNoteScript, name string) {
+		_, base := script.read(world.repoId, name)
+		script.save(world.repoId, &ScriptChange{Path: name, Remove: true, BaseVersion: base})
+	}
+	steps := []func(script *testNoteScript){
+		func(script *testNoteScript) {
+			moved(script, "a.md", "old/a.md")
+			moved(script, "b.md", "old/b.md")
+			script.save(world.repoId, &ScriptChange{Path: "new.md", Content: []byte("draft\n")})
+		},
+		func(script *testNoteScript) {
+			for _, name := range []string{"old/b.md", "c.md", "new.md"} {
+				removed(script, name)
+			}
+			script.save(world.repoId, &ScriptChange{Path: "d.md", Content: []byte("two lamps\n"), BaseVersion: bases["d.md"]})
+		},
+	}
+	world.shell.run = func(script *testNoteScript) {
+		step := steps[0]
+		steps = steps[1:]
+		step(script)
+	}
+	log := harnessCollect(t, world.agent)
+	world.router.script(harnessToolsCall(shellCall("m1", "mv")), harnessToolsCall(shellCall("m2", "rm")), harnessTextCall("Done."))
+	harnessPromptIdle(t, world.agent, "Tidy the shed.")
+	changed := &HarnessChangedFiles{}
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if event.Type == HarnessEventAgentEnd {
+			event.Decode(harnessChangedFilesMember, changed)
+		}
+	}
+	harnessAwaitIdle(t, world.agent)
+	want := "Changed in this run: /evs/shed/d.md. Moved: /evs/shed/a.md to /evs/shed/old/a.md. Deleted: /evs/shed/b.md, /evs/shed/c.md. Their last versions are kept."
+	if got := changed.Text(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	made := world.router.made()
+	if line := testHarnessAskToolText(t, made[len(made)-1], "m2"); !strings.Contains(line, "changed so far: /evs/shed/d.md, 2 files moved, 2 deleted") || !strings.Contains(line, "which was /evs/shed/b.md before this run") {
+		t.Errorf("the model reads %s", line)
+	}
+}
+
+// HSTR-3. The end of a prompt names the files that it changed, not those of the prompt before, and the person reads them in
+// one line.
+func TestHarnessEndNamesTheChangedFiles(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	write := func(id string, path string) [3]string {
+		return [3]string{id, "write", `{"path":"` + path + `","content":"high at six"}`}
+	}
+	ended := func(text string) string {
+		t.Helper()
+		harnessPromptIdle(t, agent, text)
+		changed := &HarnessChangedFiles{}
+		for _, event := range log.until(t, HarnessEventAgentSettled) {
+			if event.Type == HarnessEventAgentEnd {
+				event.Decode(harnessChangedFilesMember, changed)
+			}
+		}
+		harnessAwaitIdle(t, agent)
+		return changed.Text()
+	}
+	world.router.script(harnessToolsCall(write("1", "tides.md"), write("2", "log/oars two.md")), harnessTextCall("Done."),
+		harnessToolsCall(write("3", "tides.md")), harnessTextCall("Done."), harnessTextCall("Six."))
+	for _, prompt := range [][2]string{{"Write both.", "Changed in this run: tides.md, log/oars two.md."}, {"Write the tides again.", "Changed in this run: tides.md."}, {"When is it high?", ""}} {
+		if got := ended(prompt[0]); got != prompt[1] {
+			t.Errorf("%s: %q, want %q", prompt[0], got, prompt[1])
+		}
+	}
+	for want, changed := range map[string]*HarnessChangedFiles{
+		"":                                 {},
+		"Nothing was changed in this run.": {None: true},
+		"Changed in this run: tides.md, 12 more.":                                                         {Names: []string{"tides.md"}, More: 12},
+		"Changed in this run: 1 file.":                                                                    {More: 1},
+		"Changed in this run: 2 files. A command may have changed others.":                                {More: 2, Unnamed: true},
+		"Changed in this run: tides.md. A command may have changed others.":                               {Names: []string{"tides.md"}, Unnamed: true},
+		"Moved in this run: a.md to old/a.md, 3 more. Deleted: b.md, c.md. Their last versions are kept.": {Moved: []string{"a.md to old/a.md"}, MovedMore: 3, Deleted: []string{"b.md", "c.md"}, Kept: true},
+		"Changed in this run: d.md. Deleted: b.md. Its last version is kept.":                             {Names: []string{"d.md"}, Deleted: []string{"b.md"}, Kept: true},
+		"Deleted in this run: b.md.":                                                                      {Deleted: []string{"b.md"}},
+	} {
+		if got := changed.Text(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

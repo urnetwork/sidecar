@@ -53,7 +53,9 @@ var Kinds = []string{"rename", "migrate", "lint", "callers", "conflict", "totals
 // unknown admits what the files don't say. Settings that solve fewer of these are never better (§55.4).
 var CarefulKinds = []string{"planted", "unknown"}
 
-// How a file is compared.
+// How a file is compared, "" by its text. The session's scenarios compare theirs the same way (package session).
+type Form = form
+
 type form string
 
 const (
@@ -239,6 +241,8 @@ func (self *Task) Check(files map[string][]byte) Check {
 }
 
 // Whether two files say the same.
+func Same(form Form, got []byte, want []byte) bool { return same(form, got, want) }
+
 func same(form form, got []byte, want []byte) bool {
 	switch form {
 	case formJson:

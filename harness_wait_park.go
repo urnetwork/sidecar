@@ -821,7 +821,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.files = ran.files
 			// what the run's check reads of the write, as of one that never waited
 			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
-			result.text = ran.result.Text
+			result.text = entry.agent.answerText(ctx, call, ran.result)
 			result.note = ran.result.note
 			result.keep = ran.keep
 			result.untrusted = ran.result.Trust == HarnessToolUntrusted
@@ -1155,7 +1155,7 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 
 // A late approval or answer uses the same wake as jobs and children.
 // The idle transition claims a queued result exactly once. person is whether text is the person's own answer, and
-// decisions are what it says was decided for them.
+// decisions are the questions that it says nobody answered.
 func (self *harnessAgent) deliverLater(ctx context.Context, text string, person bool, decisions ...HarnessQuestionDecision) error {
 	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()).workOf(self)
 	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, person: person, decisions: decisions})

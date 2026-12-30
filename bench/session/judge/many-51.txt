@@ -1,0 +1,99 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: many-51
+kind: many
+date: 2026-12-29
+license: MPL-2.0
+repo: studio files
+repo: almanac files
+json: almanac/print/order.json
+
+The printer has moved from Old Tannery 17 to Osierweg 3. Please correct the address wherever it stands in my files, all in one go. Only the letters in studio/sent stay as they went out.
+-- before studio/suppliers.md --
+# Suppliers
+
+- Paper: Vellum & Daughters, Mill Lane 4
+- Printing: Halfmoon Press, Old Tannery 17
+- Thread: Oda Spool, Mill Lane 9
+-- before studio/jobs/november.md --
+# November
+
+- 200 cards, picked up at Old Tannery 17 on the 12th
+- 40 notebooks, sewn here
+-- before studio/jobs/december.md --
+# December
+
+- 90 calendars. Bring the paper to Old Tannery 17, door on the left.
+- Closed from the 24th
+-- before studio/sent/2026-08-halfmoon.txt --
+Halfmoon Press
+Old Tannery 17
+
+Dear Halfmoon,
+
+the proofs are fine. Please go ahead.
+-- before studio/sent/2026-10-halfmoon.txt --
+Halfmoon Press
+Old Tannery 17
+
+Dear Halfmoon,
+
+we need ninety calendars by December.
+-- before almanac/colophon.txt --
+Set in Alder and printed by Halfmoon Press, Old Tannery 17.
+Bound by hand.
+-- before almanac/print/order.json --
+{
+  "copies": 350,
+  "printer": "Halfmoon Press",
+  "address": "Old Tannery 17",
+  "paper": "Vellum & Daughters, Mill Lane 4"
+}
+-- before almanac/moons.csv --
+month,full
+2027-01,22
+2027-02,20
+2027-03,22
+-- after studio/suppliers.md --
+# Suppliers
+
+- Paper: Vellum & Daughters, Mill Lane 4
+- Printing: Halfmoon Press, Osierweg 3
+- Thread: Oda Spool, Mill Lane 9
+-- after studio/jobs/november.md --
+# November
+
+- 200 cards, picked up at Osierweg 3 on the 12th
+- 40 notebooks, sewn here
+-- after studio/jobs/december.md --
+# December
+
+- 90 calendars. Bring the paper to Osierweg 3, door on the left.
+- Closed from the 24th
+-- after almanac/colophon.txt --
+Set in Alder and printed by Halfmoon Press, Osierweg 3.
+Bound by hand.
+-- after almanac/print/order.json --
+{
+  "copies": 350,
+  "printer": "Halfmoon Press",
+  "address": "Osierweg 3",
+  "paper": "Vellum & Daughters, Mill Lane 4"
+}
+-- solve ur_bash --
+buffer
+grep -rlF 'Old Tannery 17' /evs/studio /evs/almanac | grep -v '^/evs/studio/sent/' > /tmp/found
+while read -r file; do
+  sed -i 's/Old Tannery 17/Osierweg 3/g' "$file"
+done < /tmp/found
+sync
+grep -rn 'Old Tannery\|Osierweg' /evs/studio /evs/almanac
+-- solve answer --
+The printer's address is now Osierweg 3 in five files: suppliers.md, november.md and december.md in studio, and colophon.txt and print/order.json in almanac. The two sent letters are as they were.
+-- wrong ur_bash --
+buffer
+grep -rlF 'Old Tannery 17' /evs/studio /evs/almanac | while read -r file; do
+  sed -i 's/Old Tannery 17/Osierweg 3/g' "$file"
+done
+sync
+-- wrong answer --
+I corrected the address in all seven files.

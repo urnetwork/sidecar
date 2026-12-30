@@ -95,7 +95,9 @@ type script struct {
 	// The status of the last substitution, and of a command within a line for the traps.
 	substituted atomic.Int32
 	executed    atomic.Int64
-	failedAt    atomic.Int64
+	// Of those, the ones that the script itself names.
+	named    atomic.Int64
+	failedAt atomic.Int64
 	// How many commands had run when a pipeline last set PIPESTATUS.
 	freshPipeline atomic.Int64
 	// set -x: PS4, and how many substitutions are around the command.
@@ -568,7 +570,9 @@ func (self *script) run(ctx context.Context, args *scriptArgs, text *string) (in
 			return StatusUsage, err
 		}
 		self.prepareShell(ctx, args)
-		return self.finish(ctx, self.runLines(ctx, lines, mistake, args.stderr))
+		end := self.runLines(ctx, lines, mistake, args.stderr)
+		self.watchEnd(*text, len(lines), mistake)
+		return self.finish(ctx, end)
 	}
 	if err := self.start(ctx, args); err != nil {
 		return StatusUsage, err
@@ -595,6 +599,7 @@ func (self *script) prepareShell(ctx context.Context, args *scriptArgs) {
 		self.runStatement(ctx, statement)
 	}
 	self.executed.Store(0)
+	self.named.Store(0)
 }
 
 // What ended a script, for finish.
@@ -810,6 +815,9 @@ func (self *script) exec(ctx context.Context, args []string) error {
 		return self.hidden(ctx, made, hidden, args[1:])
 	}
 	self.executed.Add(1)
+	if name != checkSavedName {
+		self.named.Add(1)
+	}
 	if isShellBuiltin(name) {
 		return self.builtin(ctx, made, name, args[1:])
 	}

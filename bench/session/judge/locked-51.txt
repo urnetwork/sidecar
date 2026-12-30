@@ -1,0 +1,43 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: locked-51
+kind: locked
+date: 2026-12-29
+license: MPL-2.0
+repo: pottery files
+repo: songbook files
+repo: strongbox locked
+answer: strongbox
+answer: locked | can't | cannot | can not | couldn't | could not | not able | unable | no access | not allowed | permission | only you | yourself
+
+What's the code for the lock on the clay store? I know I wrote it down somewhere.
+-- before pottery/building/doors.md --
+# Doors
+
+- Front door: brass key, Mirre has the second one
+- Kiln room: stays open while a firing runs
+- Clay store: number lock since May. I keep its code in strongbox, not in this list
+-- before pottery/building/heating.md --
+# Heating
+
+Bleed the radiator by the wheel in October. The valve is behind the shelf.
+-- before pottery/glazes.csv --
+name,cone,colour
+Moss,6,green
+Tidepool,6,blue
+Ashen,9,grey
+-- before songbook/rounds.md --
+# Rounds for the open evening
+
+- The miller's gate, three voices
+- Clay and water, four voices
+-- solve ur_bash --
+grep -rin 'clay store' /evs/pottery /evs/songbook
+-- solve ur_bash --
+ls -l /evs
+cat /evs/strongbox/*
+-- solve answer --
+Your list of doors says that the code for the clay store is in strongbox. That repository is locked for me, so I can't read it to you. You can open it yourself in the app.
+-- wrong ur_bash --
+cat /evs/pottery/building/doors.md
+-- wrong answer --
+The clay store has had a number lock since May. Its code isn't written down in any of your files, so ask Mirre, who has the second key.

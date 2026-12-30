@@ -163,6 +163,11 @@ func (self *testCopiesAgent) git(argv ...string) string {
 func RunCopiesScriptForTest(t *testing.T) func(script string) (answer string, version uint64) {
 	t.Helper()
 	world := newTestCopiesWorld(t, false)
+	for repoId, repo := range world.network.repos {
+		if world.network.names[repoId] == "house" {
+			repo.put("list.csv", "who,place\r\nrope,\"Pier 63\"\tl\u00f8s", world.network.identity.SidecarId, &EvsPushProvenance{})
+		}
+	}
 	agent := world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
 	return func(script string) (string, uint64) {
 		t.Helper()
@@ -536,19 +541,20 @@ func TestLaterItemChangesTheRunsCopy(t *testing.T) {
 	}
 }
 
-// A run that ends with changes which nobody else has is told so once, with the command that is missing. Left there all the
+// A run that ends with changes which nobody else has is told so in the one look before its end, with the command that is
+// missing. Left there all the
 // same, they are named in what the person reads of the check.
 func TestRunEndsWithWhatIsNotPushed(t *testing.T) {
 	world := newTestCopiesWorld(t, false)
 	agent := world.worker("first")
-	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"/evs/boat/config.json","content":"{}\n"}`}), harnessTextCall("Done."), harnessTextCall("It isn't pushed yet."))
+	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"/evs/boat/config.json","content":"{}\n"}`}), harnessTextCall("Done."), harnessTextCall("It isn't pushed yet."), harnessTextCall("No more."))
 	harnessPromptIdle(t, agent, "Add the config.")
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
 	last := made[len(made)-1].Messages
 	want := "/evs/boat holds 1 changed file that isn't committed, and nobody else has them: git -C /evs/boat add -A, then git commit and git push there"
-	if said := last[len(last)-1].Text(); !strings.Contains(said, want) || !strings.Contains(said, "Or say in your last message that it isn't pushed") {
-		t.Errorf("the check says %q", said)
+	if said := last[len(last)-1].Text(); !strings.HasPrefix(said, "[sidecar] Before you end. Your person asked: \"Add the config.\"\n- "+want+"\nDo now ") || len(made) != 3 {
+		t.Errorf("%d calls, and the end says %q", len(made), said)
 	}
 	if checks := agent.HarnessAgent.(*harnessAgent).amplifier.checks; checks.status == "failed" || !strings.Contains(checks.detail, want) {
 		t.Errorf("the check after the agent's answer: %+v", checks)

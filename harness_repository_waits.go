@@ -2,8 +2,8 @@
 
 // A new repository that an agent asked for (harness_tool_repository.go) and that its person hasn't answered, at the end of
 // the run. The request stays open, and nothing is made. So that nobody takes the work for done, the agent's last message
-// says it in its first line: the answer to the request asks for that, and the final check holds the message to it. The
-// check fails once for it, which gives the agent a turn. After that the check itself says what waits, for the person.
+// says it in its first line: the answer to the request asks for that, and the one look before a run ends names each that the
+// message says nothing of (harness_run_end.go). What is still not said after it stands in the final check, for the person.
 
 package sidecar
 
@@ -60,26 +60,24 @@ func harnessSaysWaiting(message string, name string) bool {
 	return strings.Contains(line, strings.ToLower(name)) && slices.ContainsFunc(harnessWaitsWords, func(word string) bool { return strings.Contains(line, word) })
 }
 
-// The final check with the repositories that wait for the agent's person.
+// The repositories that wait for the agent's person and that message doesn't say so of.
+func (self *harnessAgent) repositoriesUnsaid(message string) []string {
+	return slices.DeleteFunc(self.harness.parked.repositoriesWaiting(self.id), func(name string) bool { return harnessSaysWaiting(message, name) })
+}
+
+// What the look before the run's end tells the agent of them, a line for each.
+func (self *harnessAgent) repositoriesUnsaidFacts(message string) []string {
+	facts := []string{}
+	for _, name := range self.repositoriesUnsaid(message) {
+		facts = append(facts, "the repository "+name+" isn't made: your person was asked for it, and the request is kept. Begin your last message with: "+repositoryWaitsLine(name))
+	}
+	return facts
+}
+
+// The final check with them, for the person.
 func (self *harnessAgent) withWaiting(checks harnessOutcome, message string) harnessOutcome {
-	untold, noted := []string{}, []string{}
-	for _, name := range self.harness.parked.repositoriesWaiting(self.id) {
-		line := "The repository " + name + " isn't made: it waits for a yes"
-		isTold := self.run.repositoriesAsked.tell(name)
-		if harnessSaysWaiting(message, name) {
-			continue
-		}
-		if isTold {
-			noted = append(noted, line)
-		} else {
-			untold = append(untold, line+". Do now what is left of the work and doesn't need it. Then begin your last message with: "+repositoryWaitsLine(name))
-		}
-	}
-	if 0 < len(noted) {
-		checks = checks.noting(strings.Join(noted, "\n"))
-	}
-	if 0 < len(untold) {
-		checks = checks.failing(strings.Join(untold, "\n"))
+	for _, name := range self.repositoriesUnsaid(message) {
+		checks = checks.noting("The repository " + name + " isn't made: it waits for a yes")
 	}
 	return checks
 }

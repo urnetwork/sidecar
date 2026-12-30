@@ -25,6 +25,8 @@ type fakeEvs struct {
 	repos       []*Repo
 	repoFiles   map[string]map[string]*fakeFile
 	repoFolders map[string]map[string]bool
+	// Every version that each file had, by its repository's id and path.
+	versions map[string][]*fakeFile
 	// How long a save takes, before others can see it.
 	saveTime time.Duration
 	// How long an answer is on its way, which has what was there when it was asked for. A file's content takes three times
@@ -78,6 +80,14 @@ func (self *fakeEvs) put(repoId string, name string, content string) {
 	self.makeFoldersWithLock(repoId, name)
 	self.lastPush += 1
 	self.repoFiles[repoId][name] = &fakeFile{content: []byte(content), version: &Version{Number: self.lastPush, PushId: strconv.FormatUint(self.lastPush, 10), ByteCount: int64(len(content)), Time: time.Unix(1700000000, 0)}}
+	self.keepWithLock(repoId, name)
+}
+
+func (self *fakeEvs) keepWithLock(repoId string, name string) {
+	if self.versions == nil {
+		self.versions = map[string][]*fakeFile{}
+	}
+	self.versions[repoId+"/"+name] = append(self.versions[repoId+"/"+name], self.repoFiles[repoId][name])
 }
 
 func (self *fakeEvs) makeFoldersWithLock(repoId string, name string) {
@@ -167,6 +177,19 @@ func (self *fakeEvs) Read(_ context.Context, place *Place, out io.Writer) (*Vers
 	return file.version, err
 }
 
+// Every version of a file is kept.
+func (self *fakeEvs) ReadVersion(_ context.Context, place *Place, version uint64, out io.Writer) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, file := range self.versions[place.Repo.Id+"/"+place.Path] {
+		if file.version.Number == version {
+			_, err := out.Write(file.content)
+			return err
+		}
+	}
+	return fs.ErrNotExist
+}
+
 func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*Version, error) {
 	time.Sleep(self.saveTime)
 	self.stateLock.Lock()
@@ -203,6 +226,7 @@ func (self *fakeEvs) Save(_ context.Context, repo *Repo, changes []*Change) ([]*
 			continue
 		}
 		files[change.Path] = &fakeFile{content: change.Content, version: version}
+		self.keepWithLock(repo.Id, change.Path)
 		self.makeFoldersWithLock(repo.Id, change.Path)
 		said = append(said, change.Path)
 	}
@@ -257,7 +281,10 @@ func TestScriptsOverEvs(t *testing.T) {
 		{script: "echo more >> todo.md; tail -n 2 todo.md", stdout: "fix the gate\nmore\n", pushes: []string{"notes: todo.md"}},
 		{script: "for i in 1 2 3; do echo $i > n$i; done; cat n*; rm n?; ls", stdout: "1\n2\n3\n2026\ntodo.md\n", pushes: []string{"notes: n1", "notes: n2", "notes: n3", "notes: -n1 -n2 -n3"}},
 		{script: "sed -i 's/Ltd/Oy/' 2026/*.md; cat 2026/*", stdout: "Plum Oy again\nPlum Oy\n", pushes: []string{"notes: 2026/june.md 2026/may.md"}},
-		{script: "find . -name '*.md' -exec sed -i 's/Ltd/Oy/' {} \\;; cat 2026/may.md", stdout: "Plum Oy\n", pushes: []string{"notes: 2026/june.md 2026/may.md todo.md"}},
+		{script: "find . -name '*.md' -exec sed -i 's/Ltd/Oy/' {} \\;; cat 2026/may.md", stdout: "Plum Oy\n", pushes: []string{"notes: 2026/june.md 2026/may.md"}},
+		// what stays as it was is no save, by whatever command, and one that is changed and changed back is none either
+		{script: "sed -i 's/Ltd/Oy/' todo.md; cat todo.md > /tmp/t; cp /tmp/t todo.md; tee todo.md < /tmp/t; sed -i.old s/lad/lat/ todo.md; ls", stdout: "oil the lamps\nfix the gate\n2026\ntodo.md\ntodo.md.old\n", pushes: []string{"notes: todo.md.old"}},
+		{script: "buffer; sed -i s/oil/fill/ todo.md; sed -i s/fill/oil/ todo.md; mv 2026/may.md may; mv may 2026/may.md; sync; echo a > a; echo b > a; echo b > a", pushes: []string{"notes: a", "notes: a"}},
 		{script: "rm -r 2026; ls; ls 2026; echo $?", stdout: "todo.md\n2\n", stderr: "ls: cannot access '2026': No such file or directory\n", pushes: []string{"notes: -2026/ -2026/june.md -2026/may.md"}},
 		{script: "mv todo.md done.md; ls; mv 2026 old; find . -type f | sort", stdout: "2026\ndone.md\n./done.md\n./old/june.md\n./old/may.md\n", pushes: []string{"notes: done.md -todo.md", "notes: -2026/ -2026/june.md -2026/may.md old/june.md old/may.md"}},
 		{script: "mkdir -p x/y; ls -d x/y; echo hi > x/y/z; find x | sort; rm x/y/z; ls x/y; rmdir x/y x; ls", stdout: "x/y\nx\nx/y\nx/y/z\n2026\ntodo.md\n", pushes: []string{"notes: x/y/z", "notes: -x/y/z", "notes: -x/ -x/y/"}},
@@ -374,6 +401,7 @@ func TestManyAtOnceAsksThePerson(t *testing.T) {
 		{script: "for f in many/*; do rm $f; done", asked: []int{51}, left: 0},
 		{script: "buffer; for f in many/*; do echo x > $f; done; sync; echo went on > after", refuses: refused, asked: []int{60}, left: 60},
 		{script: "for i in $(seq 70); do echo $i > new$i; done", left: 60},
+		{script: "sed -i s/word/other/ many/*; for f in many/*; do sed -i s/word/other/ $f; done; sed -i s/text/other/ many/10*", left: 50},
 	} {
 		evs := newFakeEvs()
 		for i := range 60 {

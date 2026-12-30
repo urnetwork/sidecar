@@ -37,9 +37,9 @@ func TestGitCloneSaysWhatItDid(t *testing.T) {
 		{name: "the same again", argv: []string{"clone", "lantern"},
 			want: "fatal: destination path 'lantern' already exists and is not an empty directory.\nexit status 128\n[sidecar] lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
 		{name: "again from a script in a folder of the network", folder: "/evs/lantern", argv: []string{"clone", "/evs/lantern"},
-			want: "|fatal: destination path 'lantern' already exists and is not an empty directory.\n[sidecar] /tmp/lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
+			want: "|fatal: destination path 'lantern' already exists and is not an empty directory.\n|[sidecar] /tmp/lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
 		{name: "a script's first", folder: "/tmp", argv: []string{"clone", "lantern", "deep/two"},
-			want: "|Cloning into 'deep/two'...\n[sidecar] deep/two is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
+			want: "|Cloning into 'deep/two'...\n|[sidecar] deep/two is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
 		{name: "a folder with something else", argv: []string{"clone", "lantern", "notes"},
 			want: "fatal: destination path 'notes' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: the folder notes of your workspace holds a.txt, b/. Another folder: git clone lantern notes-3\n"},
 		{name: "the clone of another", argv: []string{"clone", "lantern", "lamp"},
@@ -55,7 +55,7 @@ func TestGitCloneSaysWhatItDid(t *testing.T) {
 			t.Errorf("%s: %v\n%q\nnot %q", step.name, err, answer, step.want)
 		}
 	}
-	if status, err := world.streams("/tmp", "-C", "lantern", "status", "--short"); err != nil || status != "|" {
+	if status, err := world.streams("/tmp", "-C", "lantern", "status", "--short"); err != nil || status != "||" {
 		t.Errorf("a script's git says more than git does: %q, %v", status, err)
 	}
 }
@@ -91,7 +91,7 @@ func TestGitNoteFiles(t *testing.T) {
 	}
 }
 
-// What a call answers, and for a script its standard output and, after a bar, its standard error.
+// What a call answers, and for a script its standard output, its standard error and what we say, with bars between them.
 func (self *gitTestToolWorld) streams(folder string, argv ...string) (string, error) {
 	self.t.Helper()
 	result, err := self.result(folder, argv...)
@@ -99,7 +99,7 @@ func (self *gitTestToolWorld) streams(folder string, argv ...string) (string, er
 		return "", err
 	}
 	if folder != "" {
-		return result.Text + "|" + result.diagnostics, nil
+		return result.Text + "|" + result.diagnostics + "|" + result.said, nil
 	}
 	return result.Text, nil
 }

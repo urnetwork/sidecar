@@ -23,11 +23,13 @@ func DaemonFileFindMethod() *DaemonMethod {
 			Network string `json:"network,omitempty"`
 			From    string `json:"from,omitempty"`
 			Places  bool   `json:"places,omitempty"`
+			// The answer goes to a terminal.
+			Near bool `json:"near,omitempty"`
 		}
 		if err := json.Unmarshal(call.Params, &params); err != nil {
 			return nil, ErrSearchToolArguments
 		}
-		params.FileFindArgs.from, params.FileFindArgs.places = params.From, params.Places
+		params.FileFindArgs.from, params.FileFindArgs.places, params.FileFindArgs.Near = params.From, params.Places, params.Near
 		guard := daemonCallGuard(daemonNoGuard{})
 		if call.daemon != nil {
 			guard = daemonCallGuardOf(call.daemon, call.Hello)

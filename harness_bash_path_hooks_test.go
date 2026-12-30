@@ -201,9 +201,9 @@ const (
 	// started before the writes, so once the test has read them no fork can race the stop's group kill (on darwin a
 	// child forked as its group is killed can outlive it)
 	testHarnessBashSlow       = `sleep 1000 & printf 'partial <out>'; printf 'partial err' >&2; wait`
-	testHarnessBashSlowResult = `{"timed_out":true,"stdout":"partial <out>","stderr":"partial err"}`
+	testHarnessBashSlowResult = "partial <out>\n[sidecar] stopped at its time limit\npartial err"
 	testHarnessBashQuick      = `printf 'quick done'; printf 'warned' >&2; exit 3`
-	testHarnessBashQuickText  = `{"exit_code":3,"timed_out":false,"stdout":"quick done","stderr":"warned"}`
+	testHarnessBashQuickText  = "quick done\n[sidecar] exit 3\nwarned"
 	// bash's schema answers a timeout_s of 0 before bash reads it (DESIGN-COMPUTE §31.5)
 	testHarnessBashRangeText = `Arguments member "timeout_s" must be at least 1.`
 	testHarnessBashAnswer    = "The slow check timed out after its partial output; the quick one exited 3."
@@ -212,7 +212,7 @@ const (
 // The strong model records its plan through work_plan before asking bash to run either command.
 // An enclave agent's model calls bash with timeout_s 1 on a command that writes to both streams and then waits on a
 // child holding them: once both writes are read the test moves the Harness's clock to the limit exactly, and the
-// model reads the output so far marked timed_out. The call returned only once the command's whole group was killed and
+// model reads the output so far and that it was stopped. The call returned only once the command's whole group was killed and
 // every holder of its pipes had exited, since the process's Wait returns only then, so nothing it started outlives it.
 // The model then calls bash on a quick command, which answers its exit code and both streams on time, and a timeout_s
 // of 0, which bash's schema refuses before anything runs. The run reads as the container's, and the agent's first request

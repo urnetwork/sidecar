@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/urnetwork/sidecar/decimal"
 )
 
 // bc as GNU's 1.07 has it: numbers of any length, its language with functions and arrays, and the library of -l. A line is
@@ -28,7 +30,7 @@ func calculate(ctx context.Context, call *Call) int {
 		return call.print("bc, the calculator of ur bash, after GNU's bc 1.07.1\n")
 	}
 	machine := &bcMachine{ctx: ctx, call: call, out: bufio.NewWriterSize(call.Stdout, call.Settings.CopyByteCount), inputBase: 10, outputBase: 10, width: 70, standard: parsed.has("s"),
-		values: map[string]decimal{}, arrays: map[string]*bcArray{}, functions: map[string]*bcFunction{}}
+		values: map[string]decimal.Number{}, arrays: map[string]*bcArray{}, functions: map[string]*bcFunction{}}
 	if text := call.Env("BC_LINE_LENGTH"); text != "" {
 		if width, err := strconv.Atoi(text); err == nil && (width == 0 || 3 <= width) {
 			machine.width = width
@@ -117,7 +119,7 @@ type bcStep struct {
 	// Where it begins and ends, in GNU's bytes.
 	from, to int
 	// A number's value, in the base it was read in last.
-	value decimal
+	value decimal.Number
 	base  int
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
@@ -27,8 +28,18 @@ type Args struct {
 	IsFile bool
 	// The bundled commands by name, each callable with or without `ur` in front, and rg.
 	Commands map[string]bash.Command
+	// ur has evs read and evs history, and so evs undo too.
+	HasUndo bool
+	// Tells a table's header for calc, as sidecar.ToolTableHasHeader. See calc.Args.
+	HasHeader func(rows [][]string) (named bool, told bool)
 	// Says more of a command there is none of.
 	Missing func(name string) string
+	// Hears what the script looks for and moves, nil for nobody.
+	Watch bash.Watch
+	// Hears what we say of its commands beside their own words, nil for nobody.
+	Say func(text string)
+	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
+	Folders *MadeFolders
 	// The person's name in the network and the device's, for whoami and hostname.
 	User string
 	Host string
@@ -67,8 +78,21 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	evsFiles := NewEvsFiles(args.Evs, settings, args.Now, stop)
-	commands := map[string]bash.Command{}
+	if args.Folders != nil {
+		evsFiles.sessionFolders = args.Folders
+	}
+	calc := calcCommand(args.HasHeader)
+	commands := map[string]bash.Command{"calc": calc}
 	for name, command := range args.Commands {
+		if name == "calc" {
+			continue
+		}
+		if name == "ur" {
+			command = withCalc(command, calc)
+		}
+		if args.HasUndo && (name == "ur" || name == "evs") {
+			command = withUndo(name, command, undoCommand(evsFiles))
+		}
 		commands[name] = func(ctx context.Context, call *bash.Call) int {
 			defer evsFiles.Forget()
 			return command(ctx, call)
@@ -95,9 +119,12 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 	}
 	status, err := bash.Run(ctx, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, args.Now),
-		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
+		Dir: dir, Env: args.Env, Name: args.Name, Words: args.Words, IsFile: args.IsFile, Commands: commands, Missing: args.Missing, Watch: args.Watch, Say: args.Say, User: args.User, Host: args.Host, Now: args.Now, Zone: args.Zone,
 		Stdin: args.Stdin, Stdout: args.Stdout, Stderr: stderr,
 	}, script)
+	if status == bash.StatusUsage && err == nil {
+		_, _ = io.WriteString(stderr, calcHint(script))
+	}
 	if dropped := evsFiles.Drop(); 0 < dropped {
 		text := "changes weren't"
 		if dropped == 1 {
@@ -106,5 +133,32 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		fmt.Fprintf(stderr, "bash: the script ended before sync, so %d %s saved\n", dropped, text)
 		status = max(status, 1)
 	}
+	if args.Say != nil && err == nil {
+		if text := emptyFoldersText(evsFiles.emptyFolders(ctx, emptyFolderCount), args.Folders != nil); text != "" {
+			args.Say(text)
+		}
+	}
 	return status, err
+}
+
+// How many empty folders are named to the caller.
+const emptyFolderCount = 3
+
+// How long the empty folders that a script made are there, "" for none.
+func emptyFoldersText(names []string, hasSession bool) string {
+	until := "this script"
+	if hasSession {
+		until = "this session"
+	}
+	switch {
+	case len(names) == 0:
+		return ""
+	case len(names) == 1:
+		return "the folder /evs" + names[0] + " is empty: it is there for " + until + ", and stays once a file is in it"
+	}
+	shown := "/evs" + strings.Join(names[:min(len(names), emptyFolderCount)], ", /evs")
+	if emptyFolderCount < len(names) {
+		shown += " and more"
+	}
+	return "the folders " + shown + " are empty: they are there for " + until + ", and each stays once a file is in it"
 }

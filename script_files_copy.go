@@ -217,7 +217,8 @@ func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (scrip
 
 // What the first change in a repository's working copy is answered with.
 func ScriptUnpushedText(folder string) string {
-	return folder + " is a Git repository, so its changes stay on this device until git commit and git push"
+	git := "git -C " + harnessNoteWord(folder)
+	return folder + " is a Git repository: its changes stay on this device until " + git + " add -A, " + git + " commit -m \"...\" and " + git + " push"
 }
 
 // The made up files of .git before there is a copy, nil for another name.
@@ -283,7 +284,7 @@ func scriptCopyList(copied scriptCopy, name string) (*ScriptListReply, error) {
 
 // A copy's file as a version: its time is all that tells one content from another.
 func scriptCopyVersion(info fs.FileInfo) *ScriptVersion {
-	return &ScriptVersion{Version: uint64(info.ModTime().UnixNano()), ByteCount: info.Size(), TimeMillis: info.ModTime().UnixMilli()}
+	return &ScriptVersion{Version: uint64(info.ModTime().UnixNano()), ByteCount: info.Size(), TimeMillis: info.ModTime().UnixMilli(), Copied: true}
 }
 
 func scriptCopyStat(copied scriptCopy, name string) (*ScriptStatReply, error) {

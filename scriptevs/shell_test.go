@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,10 @@ type testRun struct {
 	answer  func(words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error)
 	git     bool
 	last    any
+	made    sidecar.HarnessScriptFolders
+	watch   *testWatch
+	// What was said beside the output.
+	said []string
 	// Whether a git notes is a working copy by now, and why it can't be made one, "" where it can.
 	copied     bool
 	uncopyable string
@@ -78,9 +83,10 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
-	end, err := shell{}.RunScript(self.t.Context(), &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Workspace: self.workspace,
+	script := &sidecar.HarnessScript{
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Folders: self.made, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
+		Say: func(text string) { self.said = append(self.said, text) },
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
 			self.commands, self.folders = append(self.commands, strings.Join(words, " ")), append(self.folders, sidecar.HarnessScriptFolder(ctx))
 			if self.answer == nil {
@@ -88,9 +94,13 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 			}
 			return self.answer(words, stdin)
 		},
-	})
+	}
+	if self.watch != nil {
+		script.Watch = self.watch
+	}
+	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
-		self.last = end.Temporary
+		self.last, self.made = end.Temporary, end.Folders
 	}
 	return end, err
 }
@@ -162,8 +172,8 @@ func TestShellOutlivesAPanic(t *testing.T) {
 func TestShellGitAndLongOutput(t *testing.T) {
 	run := &testRun{t: t, notesId: sidecar.NewId(), git: true}
 	end, err := run.run(`cat /evs/notes/a.txt; echo x >> /evs/notes/a.txt; echo y > /evs/notes/b.txt`)
-	if err != nil || end.Status != 0 || end.Stdout != "wick\nlamp\n" || end.Stderr != "[sidecar] "+sidecar.ScriptUnpushedText("/evs/notes")+"\n" {
-		t.Errorf("%+v, %v", end, err)
+	if err != nil || end.Status != 0 || end.Stdout != "wick\nlamp\n" || end.Stderr != "" || strings.Join(run.said, "|") != sidecar.ScriptUnpushedText("/evs/notes") {
+		t.Errorf("%+v, %v, said %q", end, err, run.said)
 	}
 	if got := strings.Join(run.saved, ","); got != "a.txt=wick\nlamp\nx\n,b.txt=y\n" {
 		t.Errorf("saved %q", got)
@@ -184,5 +194,116 @@ func TestShellHasRg(t *testing.T) {
 	end, err := run.run(`cat /evs/notes/a.txt | rg -n 'la.p'; rg -l wick /evs/notes; ur rg wick`)
 	if err != nil || end.Stdout != "2:lamp\n/evs/notes/a.txt\nok\n" || strings.Join(run.commands, ",") != "rg wick" {
 		t.Errorf("%+v, %v, commands %v", end, err, run.commands)
+	}
+}
+
+// Hears what a script's commands look for and move.
+type testWatch struct {
+	heard []string
+}
+
+func (self *testWatch) Search(search *sidecar.HarnessScriptSearch) sidecar.HarnessScriptSearchWatch {
+	if search.Names {
+		self.heard = append(self.heard, "names aren't heard")
+		return nil
+	}
+	self.heard = append(self.heard, fmt.Sprintf("search %q in %q", search.Patterns, search.Places))
+	return self
+}
+func (self *testWatch) File(name string) { self.heard = append(self.heard, name) }
+func (self *testWatch) Line(number int, line []byte) {
+	self.heard = append(self.heard, fmt.Sprintf("%d %s", number, line))
+}
+func (self *testWatch) End(found bool) {
+	self.heard = append(self.heard, fmt.Sprintf("found %t", found))
+}
+func (self *testWatch) Moved(from string, to string) {
+	self.heard = append(self.heard, from+" to "+to)
+}
+func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
+	self.heard = append(self.heard, fmt.Sprintf("%s:%d %s for %s", name, number, line[start:end], line))
+}
+func (self *testWatch) Unchanged(name string, commands string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s unchanged by %q", name, commands))
+}
+func (self *testWatch) Skipped(ranCount int, count int) {
+	self.heard = append(self.heard, fmt.Sprintf("%d of %d ran", ranCount, count))
+}
+func (self *testWatch) Failed(command string, names []string, reason string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s of %q failed: %s", command, names, reason))
+}
+func (self *testWatch) Unclosed(mark string, line int, text string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s unclosed on line %d before %q", mark, line, text))
+}
+
+// The Harness hears a script's searches and moves by the names that the network's files have.
+func TestShellIsHeard(t *testing.T) {
+	watch := &testWatch{}
+	run := &testRun{t: t, watch: watch}
+	if _, err := run.run("cd /evs/notes; grep -r torch .; find . -name torch; mv a.txt b.txt; mv b.txt /tmp/c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt to /evs/notes/b.txt"}
+	if len(watch.heard) < len(want) || strings.Join(watch.heard[:len(want)], "\n") != strings.Join(want, "\n") {
+		t.Errorf("heard\n%s", strings.Join(watch.heard, "\n"))
+	}
+}
+
+// The Harness hears what a script replaced, and what didn't happen: a sed that fitted no line, the commands after one that
+// failed and a quotation mark that is never closed.
+func TestShellTellsWhatDidntHappen(t *testing.T) {
+	for script, want := range map[string]string{
+		"sed -i s/lamp/oar/ /evs/notes/a.txt":                       "/evs/notes/a.txt:2 lamp for lamp",
+		"cd /evs/notes; sed -i s/torch/oar/ a.txt":                  `/evs/notes/a.txt unchanged by "s/torch/oar/"`,
+		"echo one && mv /evs/notes/none /tmp/x && echo two":         "2 of 3 ran",
+		"echo 'one\nmv /evs/notes/a.txt /evs/notes/b.txt; echo two": `' unclosed on line 1 before "one"`,
+	} {
+		watch := &testWatch{}
+		run := &testRun{t: t, notesId: sidecar.NewId(), watch: watch}
+		if _, err := run.run(script); err != nil {
+			t.Errorf("%s: %v", script, err)
+		}
+		if got := strings.Join(watch.heard, "\n"); got != want {
+			t.Errorf("%s: heard\n%s\nwant\n%s", script, got, want)
+		}
+	}
+}
+
+// A command's error names the command once, whether its own words do or not.
+func TestShellNamesACommandOnce(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	for said, want := range map[string]string{
+		"mail: it isn't ready":    "ur mail: it isn't ready\n",
+		"it isn't ready":          "ur mail: it isn't ready\n",
+		"ur mail: it isn't ready": "ur mail: it isn't ready\n",
+		"ur mail takes a folder":  "ur mail takes a folder\n",
+	} {
+		run.answer = func([]string, *string) (*sidecar.HarnessScriptAnswer, error) {
+			return &sidecar.HarnessScriptAnswer{Stderr: said, Status: 1}, nil
+		}
+		if end, err := run.run("ur mail list"); err != nil || end.Stderr != want || end.Status != 1 {
+			t.Errorf("%q: %+v, %v", said, end, err)
+		}
+	}
+}
+
+// A folder that one call makes is there for the next one of the run, and for no other run.
+func TestShellKeepsAMadeFolderForTheRun(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	if end, err := run.run(`mkdir /evs/notes/garden_new`); err != nil || end.Status != 0 || end.Stderr != "" {
+		t.Fatalf("mkdir: %+v, %v", end, err)
+	}
+	other := &testRun{t: t, notesId: run.notesId}
+	if end, err := other.run(`ls /evs/notes/garden_new`); err != nil || end.Status == 0 {
+		t.Errorf("another run: %+v, %v", end, err)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/garden_new/plan.md`); err != nil || end.Status != 0 || !strings.Contains(strings.Join(run.saved, ","), "garden_new/plan.md=wick\nlamp\n") {
+		t.Errorf("mv into it: %+v, %v, saved %q", end, err, run.saved)
+	}
+	if end, err := run.run(`mv /evs/notes/a.txt /evs/notes/shed/b.txt; sed -i 's|wick|' /evs/notes/a.txt`); err != nil || end.Status != 1 {
+		t.Errorf("mv into none: %+v, %v", end, err)
+	}
+	if want := []string{"the folder /evs/notes/garden_new is empty: it is there for this session, and stays once a file is in it", "the folder /evs/notes/shed isn't there", "sed: the last | is missing. The form is s|old|new|"}; !slices.Equal(run.said, want) {
+		t.Errorf("said %q", run.said)
 	}
 }

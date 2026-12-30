@@ -22,8 +22,8 @@ func harnessSituationTestTokens(note string) (int64, error) {
 	return int64(len(note)), nil
 }
 
-// The real Harness clock and normalized local profile give the note its time and profile.
-func TestHarnessSituationNoteUsesNativeClockAndProfile(t *testing.T) {
+// The note opens with the Harness's own time, and says that nobody is there to answer only while it is so.
+func TestHarnessSituationNoteSaysTheTimeAndWhetherAnybodyIsThere(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil)
 	world.clock.stateLock.Lock()
@@ -32,9 +32,15 @@ func TestHarnessSituationNoteUsesNativeClockAndProfile(t *testing.T) {
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
 	note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
-	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45\nProfile local"
-	if note != want {
-		t.Fatalf("situation note %q, want %q", note, want)
+	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45"
+	if alone := want + "\nNobody is there to answer now. First do all they asked that needs no answer from them: your last message ends the run."; note != alone {
+		t.Fatalf("situation note %q, want %q", note, alone)
+	}
+	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+	defer detach()
+	snapshot = world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
+	if note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens); note != want {
+		t.Fatalf("with a person there, the note is %q, want %q", note, want)
 	}
 }
 
@@ -76,7 +82,7 @@ func TestHarnessSituationNoteUsesOnlyCurrentDeviceLabel(t *testing.T) {
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agentId, runId)
 	note := snapshot.render(agentId, runId, nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(note, "\nDevice fixture-device") || strings.Contains(note, "fixture-peer") ||
+	if !strings.Contains(note, "\nDevice fixture-device\n") || strings.Contains(note, "fixture-peer") ||
 		strings.Contains(note, ownId.String()) || strings.Contains(note, networkId.String()) {
 		t.Fatalf("unexpected device projection %q", note)
 	}
@@ -155,12 +161,12 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 	}
 	firstSnapshot := world.harness.situationSnapshot(t.Context(), first.Id(), first.Run().Id())
 	firstNote := firstSnapshot.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(firstNote, "\nOpen steps 4\nOpen reported items 6") {
+	if !strings.HasSuffix(firstNote, "\nOpen steps 4\nOpen reported items 6\n"+harnessSituationNobody) {
 		t.Errorf("first run note %q", firstNote)
 	}
 	secondSnapshot := world.harness.situationSnapshot(t.Context(), second.Id(), second.Run().Id())
 	secondNote := secondSnapshot.render(second.Id(), second.Run().Id(), nil, harnessSituationTestTokens)
-	if !strings.HasSuffix(secondNote, "\nOpen steps 1\nOpen reported items 12") {
+	if !strings.HasSuffix(secondNote, "\nOpen steps 1\nOpen reported items 12\n"+harnessSituationNobody) {
 		t.Errorf("second run note %q", secondNote)
 	}
 	for _, text := range []string{
@@ -332,7 +338,7 @@ func TestHarnessSituationNoteRequiresExactTokenBound(t *testing.T) {
 	if snapshot == nil {
 		t.Fatal("missing situation snapshot")
 	}
-	snapshot.deviceLabel = "fixture-device-2"
+	snapshot.deviceLabel, snapshot.attended = "fixture-device-2", true
 	if note := snapshot.render(agentId, runId, nil, nil); note != "" {
 		t.Fatalf("rendered without the selected model's counter: %q", note)
 	}

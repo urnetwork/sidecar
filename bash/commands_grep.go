@@ -43,6 +43,7 @@ type grepper struct {
 	colors *grepColors
 
 	matched, failed, printed bool
+	watched                  *watchedSearch
 }
 
 var grepOptions = optionSpec{usage: 2, short: "EFGPe:f:ivywxcLlm:oqsbHhnTZzA:B:C:ad:D:IrRUV", long: map[string]string{
@@ -239,6 +240,11 @@ func (self *grepper) run(ctx context.Context, matcher string) int {
 		}
 	}
 	self.names = parsed.last("H", "h") == "H" || !self.single && !parsed.has("h", "H")
+	if !self.invert && !self.quiet && self.list != "L" {
+		self.watched = call.watchSearch(&Search{Patterns: patterns, Fixed: matcher == "F", Places: files,
+			PlainBars: (matcher == "" || matcher == "G") && slices.ContainsFunc(patterns, func(pattern string) bool { return strings.Contains(strings.ReplaceAll(pattern, `\|`, ""), "|") })})
+		defer func() { self.watched.end(self.matched) }()
+	}
 	for _, name := range files {
 		err := self.name(ctx, &grepWalk{chosen: chosen, recursive: recursive, implied: implied}, name)
 		if err == errGrepDone {
@@ -650,6 +656,7 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 	if kind == "without-match" && 0 <= input.binaryFrom && self.end != 0 {
 		return nil
 	}
+	self.watched.file(name)
 	before := []grepLine{}
 	number, count, last, left := 0, 0, 0, 0
 	offset := int64(0)
@@ -695,7 +702,7 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 			offset += 1
 		}
 		if (0 <= self.most && self.most <= count) || !self.match(text) {
-			if !prints {
+			if self.watched.line(number, text); !prints {
 				continue
 			}
 			if 0 < left {
@@ -713,6 +720,7 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 		}
 		count += 1
 		self.matched = true
+		self.watched.end(true)
 		if self.quiet {
 			return errGrepDone
 		}

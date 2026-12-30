@@ -577,6 +577,8 @@ type Harness struct {
 	tune            func() HarnessTuneHandler
 	names           func() HarnessNamesHandler
 	network         harnessDesignNetwork
+	// Counts the member's mailbox, nil where there is none (harness_unsearched.go).
+	mailboxOf func(ctx context.Context) (*harnessMailbox, error)
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
 	openRuns       HarnessOpenRuns
@@ -719,6 +721,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.parked = newHarnessParkedCalls(harness)
 	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
 		harness.reviewSettings = member.sidecar.deliveryReviewSettings
+		harness.mailboxOf = harnessMailboxOf(member.sidecar)
 	}
 	harness.threads = newHarnessThreads(harness, args.Threads)
 	if harness.threads != nil {

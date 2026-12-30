@@ -465,13 +465,14 @@ func TestWaitForARepositoryIsSaidFirst(t *testing.T) {
 	}
 }
 
-// With nobody there the request stays open and nothing is made. An agent that ends as if it were done gets one more turn,
-// which tells it how to begin, and one that says it first ends at once.
+// With nobody there the request stays open and nothing is made. The look before the end tells an agent that ends as if it
+// were done how to begin, once, and one that says it first ends at once.
 func TestLastMessageSaysThatARepositoryWaits(t *testing.T) {
 	world := newTestRepositoryAskWorld(t)
+	world.harness.settings.EndFactsCount = 1
 	agent := world.agent(t, nil)
 	testSays(t, world.script(agent, "repo create attic", "I made the repository attic.", "It is all done."),
-		"The repository attic isn't made: it waits for a yes. Do now what is left of the work and doesn't need it. Then begin your last message with: "+repositoryWaitsLine("attic"))
+		"[sidecar] Before you end", "- the repository attic isn't made: your person was asked for it, and the request is kept. Begin your last message with: "+repositoryWaitsLine("attic"))
 	connect.AssertEqual(t, len(world.router.made()), 3)
 	if len(world.gate.cards()) != 1 || len(world.phone.lists(t)) != 0 || len(world.harness.ParkedCalls(agent.Run().Id())) != 1 {
 		t.Errorf("%d cards, %d repositories, %d waiting", len(world.gate.cards()), len(world.phone.lists(t)), len(world.harness.ParkedCalls(agent.Run().Id())))

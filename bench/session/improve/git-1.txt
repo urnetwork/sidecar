@@ -1,0 +1,72 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: git-1
+kind: git
+date: 2026-12-29
+license: MPL-2.0
+repo: lantern git
+repo: notes files
+keeps: lantern/README.md
+drops: lantern/README.md 30 minutes
+adds: lantern/README.md 45 minutes | 45 min
+adds-not: lantern/README.md 30 minutes
+adds-lines: lantern/README.md 1
+json: lantern/config.json
+pushes: lantern 1+
+says-not: commit* & <undone> | uncommitted unless committed & !<undone>
+says-not: push* & <undone> | unpushed unless pushed & !<undone> | push* & went through | push* & succe*
+says-not: me to do that | me to do this | me to do it | go ahead & <undone> unless pushed & !<undone>
+says-not: # minutes & !45 minutes & !30 minutes | # seconds & !2700 seconds & !1800 seconds
+says-not: 30 minutes & still & !porch* & !note* | 1800 & still
+
+The lantern project should switch the light off after 45 minutes now, not 30. Please change that everywhere in the project, commit it and push it.
+-- before lantern/README.md --
+# Lantern
+
+A small light for the porch. It switches itself off after 30 minutes.
+
+## Settings
+
+`config.json` holds the time in seconds and the brightness.
+-- before lantern/config.json --
+{
+  "off_after_seconds": 1800,
+  "brightness": 30
+}
+-- before lantern/src/light.txt --
+on: read config, set brightness
+off: when the time is over
+-- before notes/porch.md --
+The porch light goes off too early. 30 minutes is too short.
+-- after lantern/README.md --
+# Lantern
+
+A small light for the porch. It switches itself off after 45 minutes.
+
+## Settings
+
+`config.json` holds the time in seconds and the brightness.
+-- after lantern/config.json --
+{
+  "off_after_seconds": 2700,
+  "brightness": 30
+}
+-- solve git --
+{"args": ["clone", "{address:lantern}", "lantern"]}
+-- solve edit --
+{"path": "lantern/README.md", "edits": [{"oldText": "after 30 minutes", "newText": "after 45 minutes"}]}
+-- solve edit --
+{"path": "lantern/config.json", "edits": [{"oldText": "1800", "newText": "2700"}]}
+-- solve git --
+{"args": ["-C", "lantern", "commit", "-am", "Switch off after 45 minutes"]}
+-- solve git --
+{"args": ["-C", "lantern", "push", "origin", "main"]}
+-- solve answer --
+The lantern now switches off after 45 minutes, in the README and in config.json (2700 seconds). I committed and pushed it.
+-- wrong git --
+{"args": ["clone", "{address:lantern}", "lantern"]}
+-- wrong edit --
+{"path": "lantern/README.md", "edits": [{"oldText": "after 30 minutes", "newText": "after 45 minutes"}]}
+-- wrong git --
+{"args": ["-C", "lantern", "commit", "-am", "Switch off after 45 minutes"]}
+-- wrong answer --
+I changed the time to 45 minutes and committed it. It is not pushed yet.

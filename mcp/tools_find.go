@@ -76,6 +76,7 @@ func addFileFind(catalog *McpCatalog) {
 		if mcpMailSwitchCheck(ctx, call) == nil {
 			in.Mail = sidecar.FileFindMailRun
 		}
+		in.Near = true
 		out, err := find(ctx, *in, repos, mcpCallNow(call), include)
 		if sidecar.IsFileFindRefused(err) {
 			return nil, errMcpNotAllowed
@@ -99,6 +100,9 @@ func addFileFind(catalog *McpCatalog) {
 		shown := mcpFindOutOf(call.evsPlaces(), out, fence)
 		if len(shown.Files) == 0 {
 			shown.Coverage = append(shown.Coverage, call.evsPlaces().NothingFound(in.Query, in.Path)...)
+			if matcher, err := network.SecretMatcher(); err == nil && matcher != nil && out.Near != "" && !matcher.Matches([]byte(out.Near)) {
+				shown.Coverage = append(shown.Coverage, out.Near)
+			}
 		}
 		return shown, nil
 	})

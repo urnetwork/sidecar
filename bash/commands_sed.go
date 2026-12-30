@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"math"
@@ -88,6 +90,8 @@ type sedParser struct {
 	labels   map[string]int
 	// The text of the last a, i or c, which ended with a backslash.
 	pending *sedCommand
+	// What the caller is told of a mistake beside sed's own words, "" for nothing.
+	advice string
 }
 
 // A { that isn't closed yet, with what a message says of its place.
@@ -150,6 +154,7 @@ func (self *sedParser) until(delimiter int, pattern bool) (text string, ok bool)
 		case c == '[' && pattern && c != delimiter:
 			out.WriteByte('[')
 			if !self.bracket(&out) {
+				self.advice = `sed: a [ is never closed. For the character itself, write \[`
 				return "", false
 			}
 			continue
@@ -621,14 +626,37 @@ func (self *sedParser) translation(command *sedCommand) error {
 	return nil
 }
 
+// Advises on a replacement that has markCount of its three marks.
+func (self *sedParser) adviseMarks(delimiter int, markCount int) {
+	if self.advice != "" {
+		return
+	}
+	mark, missing := "|", "nothing follows the s"
+	if ' ' < delimiter && delimiter < 0x7f {
+		mark = string(rune(delimiter))
+		missing = "the second and the last " + mark + " are missing"
+		if markCount == 2 {
+			missing = "the last " + mark + " is missing"
+		}
+	}
+	form := "s" + mark + "old" + mark + "new" + mark
+	if self.at < len(self.text) {
+		missing += " before the line ends"
+		form += `, with \n for a line break`
+	}
+	self.advice = "sed: " + missing + ". The form is " + form
+}
+
 func (self *sedParser) substitution(command *sedCommand) error {
 	delimiter := self.next()
 	pattern, ok := self.until(delimiter, true)
-	replacement := ""
+	replacement, markCount := "", 1
 	if ok {
+		markCount = 2
 		replacement, ok = self.until(delimiter, false)
 	}
 	if !ok {
+		self.adviseMarks(delimiter, markCount)
 		return self.fail("unterminated `s' command")
 	}
 	folds, lines, counted := false, false, false
@@ -831,7 +859,11 @@ func sed(ctx context.Context, call *Call) int {
 			parser.name = "-e expression #" + strconv.Itoa(expressions)
 		}
 		if err := parser.parse(); err != nil {
-			return call.Fail("%s", err)
+			call.Fail("%s", err)
+			if parser.advice != "" {
+				call.say("%s", parser.advice)
+			}
+			return 1
 		}
 	}
 	if err := parser.finish(); err != nil {
@@ -1007,6 +1039,8 @@ type sedRun struct {
 	separate, inPlace bool
 	suffix            string
 	held              *heldWriter
+	// The sum of what a file held, for a watch that is told of one that stays as it was.
+	given hash.Hash
 
 	inputs []string
 	name   string
@@ -1094,6 +1128,12 @@ func (self *sedRun) read(ctx context.Context) {
 		line, ended, err := self.reader.next()
 		if err == nil {
 			self.ahead = &sedLine{text: line, ended: ended}
+			if self.given != nil {
+				self.given.Write(line)
+				if ended {
+					self.given.Write([]byte{self.end})
+				}
+			}
 			return
 		}
 		switch {
@@ -1118,7 +1158,29 @@ func (self *sedRun) begin() {
 	if self.inPlace {
 		self.held = &heldWriter{left: self.call.Settings.HoldByteCount}
 		self.out = &sedOutput{writer: bufio.NewWriter(self.held), end: self.end}
+		if self.call.shell != nil && self.call.shell.watch != nil {
+			self.given = sha256.New()
+		}
 	}
+}
+
+// The commands as they were given where they only replace, on every line, "" for others.
+func (self *sedRun) replacements() string {
+	given := []string{}
+	for _, command := range self.commands {
+		if command.name != 's' || command.from != nil {
+			return ""
+		}
+		flags := ""
+		if command.folds {
+			flags += "I"
+		}
+		if command.global {
+			flags += "g"
+		}
+		given = append(given, "s/"+command.source+"/"+command.sourceTo+"/"+flags)
+	}
+	return strings.Join(given, "; ")
 }
 
 // Ends a file of its own lines: its result takes its place once the whole of it is there.
@@ -1156,6 +1218,8 @@ func (self *sedRun) finishFile(ctx context.Context) {
 	}
 	if err != nil {
 		self.fail(4, "couldn't write %s: %s", name, errorText(err))
+	} else if sum := sha256.Sum256(held.content); self.given != nil && bytes.Equal(sum[:], self.given.Sum(nil)) {
+		self.call.shell.watch.Unchanged(self.call.Path(name), self.replacements())
 	}
 }
 
@@ -1591,6 +1655,9 @@ func (self *sedRun) substitute(ctx context.Context, command *sedCommand) bool {
 	for i, place := range places {
 		if i+1 < command.occurrence {
 			continue
+		}
+		if self.inPlace && self.call.shell != nil && self.call.shell.watch != nil {
+			self.call.shell.watch.Replaced(self.call.Path(self.name), self.number, self.pattern.text, place[0], place[1])
 		}
 		out = append(out, self.pattern.text[from:place[0]]...)
 		out = command.put(out, self.pattern.text, place, self.call.unicode())

@@ -35,11 +35,15 @@ type GitRunArgs struct {
 	opened func(repository *GitRepository)
 	// Installed only by the local Harness, never by the command parser.
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
+	// Why files may not be removed now, asked by rm before it removes any. nil asks nobody.
+	removes func(repository *GitRepository, paths []string) error
 	// Told what a clone made, and what it wasn't made for. Installed only by the local Harness.
 	cloned func(cloned *gitCloned)
 	// Told of an add that ended well, with its paths from the worktree's top, none for the whole of it. Installed only by the
 	// local Harness.
 	added func(repository *GitRepository, paths []string)
+	// Told of a commit that found nothing to commit. Installed only by the local Harness.
+	idle func(repository *GitRepository, status *GitStatus)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
@@ -528,6 +532,9 @@ func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 	if err != nil {
 		return err
 	}
+	if args.removes != nil {
+		rmArgs.allows = func(paths []string) error { return args.removes(repository, paths) }
+	}
 	removed, err := repository.Rm(ctx, rmArgs)
 	if err != nil {
 		if errors.Is(err, ErrGitRmChanged) {
@@ -608,6 +615,9 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		}
 		out.out(args.statusFromFolder(status).LongLines(repository.objects, settings)...)
 		out.exitCode = 1
+		if args.idle != nil {
+			args.idle(repository, status)
+		}
 		return nil
 	case errors.Is(err, ErrGitCommitEmptyMessage):
 		out.err("Aborting commit due to empty commit message.")

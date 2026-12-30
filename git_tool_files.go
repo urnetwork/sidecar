@@ -92,7 +92,7 @@ func (self *GitTool) filesAnswer(ctx context.Context, call *HarnessCall, repoId 
 	if err != nil {
 		return nil, err
 	}
-	return gitToolAnswer(ctx, 0, stdout, stderr, fmt.Sprintf("[sidecar] %s saves each file as it is written, so nothing is left to %s: %s\n", folder, said[1], held), details, HarnessToolTrusted), nil
+	return gitToolAnswer(ctx, 0, stdout, stderr, fmt.Sprintf("[sidecar] %s saves each file as it is written, so nothing is left to %s: %s\n", folder, said[1], held), "", details, HarnessToolTrusted), nil
 }
 
 // Runs one command that reads on the saves of a repository of files.
@@ -148,5 +148,5 @@ func (self *GitTool) filesHistory(ctx context.Context, call *HarnessCall, repoId
 	if err != nil {
 		return nil, err
 	}
-	return gitToolAnswer(ctx, ran.ExitCode, stdout, stderr, "", details, HarnessToolTrusted), nil
+	return gitToolAnswer(ctx, ran.ExitCode, stdout, stderr, "", "", details, HarnessToolTrusted), nil
 }

@@ -41,6 +41,8 @@ func TestHarnessAmplifierCycleBranchesAndStops(t *testing.T) {
 		})
 	}
 	world := newHarnessTestWorld(t, router, tools, nil)
+	// the loop's own stages, without the backstop of turns that bring nothing, which the notices don't set back
+	world.harness.settings.NoProgressTurnCount = 100
 	for index := range 18 {
 		name := []string{"one", "two"}[index%2]
 		args := []string{"{}", "{ }"}[(index/2)%2]

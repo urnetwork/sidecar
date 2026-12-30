@@ -42,7 +42,9 @@ const (
 // The check's state for one prompt.
 type harnessThreadCheck struct {
 	followUpSent bool
-	asks         []AgentWorkAsk
+	// how often the end of this prompt was told what is open (harness_run_end.go)
+	factsCount int
+	asks       []AgentWorkAsk
 	// the marks the mentor found wrong, by harnessAskKey: the same mark again answers nothing (harness_ask_check.go)
 	refuted map[string]string
 	// the marks the mentor read against a result and let stand, by harnessAskKey
@@ -74,23 +76,32 @@ func (self *harnessAgent) checksThreads() bool {
 	return self.harness.threads != nil && !self.template.isMeasured()
 }
 
-// At the run's natural end: true where it delivered the strong harness's one follow-up, so the run takes another turn.
+// At the run's natural end: true where it delivered the one follow-up, so the run takes another turn. It says what is open
+// by the run's record (harness_run_end.go), and in a strong harness which threads the agent files itself.
 func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*HarnessPiMessage) bool {
 	threads := self.harness.threads
-	if !self.checksThreads() || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return false
+	}
+	facts := self.endFacts(ctx, *newMessages)
+	if !self.checksThreads() {
+		return self.tellRunEnd(ctx, facts, nil, newMessages)
 	}
 	settings := threads.store.Settings()
 	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent && self.filesThreads() {
-		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
-			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
+	if !self.threadCheck.followUpSent && self.threadCheck.factsCount == 0 {
+		var named []string
+		if self.controls.RequireAsks.enabled(!self.weakHarness()) && self.filesThreads() {
+			named = self.threadsUnfiled(checkCtx, gathered)
+		}
+		if self.tellRunEnd(ctx, facts, named, newMessages) {
+			if len(named) != 0 {
 				self.threadCheck.followUpSent = true
 				self.threadCheck.prose = gathered.prose
-				return true
 			}
+			return true
 		}
 	}
 	self.threadCheck.leftOpen = self.threadsFile(checkCtx, gathered)
@@ -375,7 +386,7 @@ func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessT
 			if !self.isOfCopy(finding) {
 				named = append(named, harnessThreadNamed(finding))
 			} else if !self.run.copiesTold.isTold() {
-				// else the check of its work told it already (harness_copies_unpushed.go)
+				// else it stands among the facts (harness_copies_unpushed.go)
 				named = append(named, finding.Title)
 			}
 		}

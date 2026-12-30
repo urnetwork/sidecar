@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// Resolve one canceled call in this run's own sealed registry. Missing evidence never falls back
-// to sending a clipped recommendation from the shared thread label.
+// Resolve one call that was canceled, or that nobody answered in time, in this run's own sealed registry. Missing
+// evidence never falls back to sending a clipped recommendation from the shared thread label.
 func (self *harnessQuestionJournal) stoppedCard(t *Thread, store *ThreadStore) (*HarnessQuestionRequest, error) {
 	if self == nil || t.What != ThreadWhatAsked || t.Source.RunId == nil || t.Source.AgentId == nil || t.Source.Kind != ThreadSourceRun || t.Unverified {
 		return nil, ErrThreadNeedsOwner
@@ -51,7 +51,8 @@ func (self *harnessQuestionJournal) stoppedCard(t *Thread, store *ThreadStore) (
 				if fmt.Sprintf("%s/%d", request.Id, i) != t.Where.Message {
 					continue
 				}
-				if found != nil || record.Resolution == nil || record.Resolution.Source != HarnessQuestionCanceled ||
+				if found != nil || record.Resolution == nil ||
+					record.Resolution.Source != HarnessQuestionCanceled && len(record.Resolution.Unanswered) == 0 ||
 					request.RunId != run || request.AgentId != *t.Source.AgentId ||
 					!store.holds(t.Title, q.Question, settings.TitleMaxCharCount) {
 					return nil, ErrThreadReviewChanged
@@ -74,7 +75,7 @@ func (self *harnessQuestionJournal) stoppedCard(t *Thread, store *ThreadStore) (
 	return found, nil
 }
 
-// Project the selected question as one card. Its original tool call is already canceled. The
+// Project the selected question as one card. Its original tool call is already over. The
 // answer continues the same idle run with a new prompt, never a second resolution of that call.
 func (self *threadDecision) stoppedCard(h *Harness, choice *ThreadChoice) error {
 	if h.questions == nil || self.version.Pending || self.version.Forked {

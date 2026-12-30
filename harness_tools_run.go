@@ -69,6 +69,10 @@ type harnessCallResult struct {
 	builtIn bool
 	// why the call never reached its tool, HarnessRefusedCallTool or HarnessRefusedCallArguments, empty where it did
 	refused string
+	// Its file has no place that it could be written to, so nobody was asked about it.
+	isUnplaced bool
+	// The one member that a call refused for its arguments is right without (harness_repeat.go).
+	leaveOut string
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
 	searchStub []byte
 	// Live notices from this Harness's own Calendar Add.
@@ -181,6 +185,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
 	if err != nil {
+		result.isUnplaced = true
 		result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
 		result.isError = true
 		return result
@@ -283,7 +288,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
-	result.text = ran.result.Text
+	result.text = self.answerText(ctx, call, ran.result)
 	result.details = ran.result.Details
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted
@@ -352,13 +357,21 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 	if admission != nil && allowed {
 		if schema, offered := admission.schemas[call.Name]; offered {
 			reading := harnessReadCall(schema, tool, spec, call, limit)
+			leaveOut := ""
+			if reading.Refusal() != "" {
+				leaveOut = harnessLeaveOut(schema, tool, spec, call, limit)
+			}
 			self.readPlace(ctx, reading)
 			call.reading = reading
 			issue := reading.Refusal()
 			if issue == "" {
 				return nil
 			}
-			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn, refused: HarnessRefusedCallArguments}
+			if spec.Name == HarnessToolAskPerson && !harnessWithdraws(call.Arguments) {
+				issue = harnessQuestionNotAsked + ". " + issue
+			}
+			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn,
+				refused: HarnessRefusedCallArguments, leaveOut: leaveOut}
 		}
 	}
 	issue := self.modelToolChoices(ctx, admission, call.Name)
@@ -699,10 +712,19 @@ func (self *harnessAgent) persistActs(ctx context.Context, results []*harnessCal
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
-	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
+	if result.isError {
+		self.noteRefusedChange(result)
+	} else if result.writtenPath != "" {
+		self.written.wroteHeld(result.writtenPath)
+		self.runMemory(self.run.runId).wroteHeld(result.writtenPath, self.workspace)
+	}
+	changes, isKnown := self.written.changes()
+	self.progress.observe(result, changes, self.harness.settings.ProgressHistoryCount)
+	repeat := self.amplifier.repeats.note(result, self.shownTurn(), changes, isKnown, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()
+		self.tellChanged(ctx, meter)
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	// a result past the model's cap keeps its whole text, and the member names the view the turn sends
@@ -718,6 +740,9 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	messageOf := func(withDetails bool) *HarnessPiMessage {
 		message := result.message(timestampMs, withDetails)
 		message.readResult = result.readResult
+		if repeat != nil {
+			message.object.set(harnessRepeatMember, repeat)
+		}
 		if meter != nil {
 			message.object.set(harnessTurnMeterMember, meter)
 		}
@@ -760,6 +785,9 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
 		if note != nil {
 			shown.object.set(harnessCallReadMember, note)
+		}
+		if repeat != nil {
+			shown.object.set(harnessRepeatMember, repeat)
 		}
 		shown.readResult = result.readResult
 		shown.entryId, shown.entryUntrusted = entry.Id(), result.untrusted

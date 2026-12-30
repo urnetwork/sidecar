@@ -79,7 +79,7 @@ func TestHarnessLargeInitialToolSetJournalsAndRebuilds(t *testing.T) {
 	}
 	// the run's cache salt line comes first (infer_cache_salt.go), then the system text as recorded; the agent's own
 	// instructions open its first message, after the shared head (entry 25 §50.4, D-CACHE-5)
-	if saltLine, text := InferCacheSaltCut(requests[0].Messages[0].Text()); saltLine == "" || text != skillText+"\n\n"+harnessStrongLimits ||
+	if saltLine, text := InferCacheSaltCut(requests[0].Messages[0].Text()); saltLine == "" || text != agent.(*harnessAgent).toolSet.ownText(skillText+"\n\n"+harnessStrongLimits) ||
 		len(requests[0].Messages) < 2 || requests[0].Messages[1].Role != InferRoleUser || requests[0].Messages[1].Text() != instructions {
 		t.Fatal("the original skill and instructions did not reach the model in their places")
 	}
@@ -174,7 +174,7 @@ func TestHarnessSystemMessagesNeedNoBlob(t *testing.T) {
 				tools = append(tools, &HarnessPiTool{Name: fmt.Sprintf("rehearsal_check_%02d", i), Description: strings.Repeat("d", descriptionByteCount),
 					Parameters: json.RawMessage(`{"type":"object"}`)})
 			}
-			sections := harnessStrengthSections(strength, "", harnessThreadsTaught+"\n\n"+skillText, &harnessToolSet{skills: []*HarnessToolSkill{list}}, "", false)
+			sections := harnessStrengthSections(strength, "", harnessThreadsTaught+"\n\n"+skillText, &harnessToolSet{names: []string{harnessToolToolsLoad}, skills: []*HarnessToolSkill{list}}, "", false)
 			entries := harnessPiSystemEntries("", sections, harnessPiSystemToolRuns(sections, tools, settings.SystemToolByteCount), time.UnixMilli(1_700_000_000_000))
 			names := []string{}
 			for i, entry := range entries {

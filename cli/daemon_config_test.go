@@ -88,9 +88,15 @@ func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings fu
 // hosted store, which only Pro and Team networks have; a test that means Community sets it before its first device.
 func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, following bool, timeout time.Duration) *testUrFollowWorld {
 	t.Helper()
+	return newTestUrFollowWorldOn(t, nil, networkCount, settings, following, timeout)
+}
+
+// The same on a Net of netSettings, nil for the defaults.
+func newTestUrFollowWorldOn(t *testing.T, netSettings *sidecartest.NetSettings, networkCount int, settings func() *sidecar.SidecarSettings, following bool, timeout time.Duration) *testUrFollowWorld {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
-	net := sidecartest.NewNet(ctx, nil)
+	net := sidecartest.NewNet(ctx, netSettings)
 	t.Cleanup(net.Close)
 	world := &testUrFollowWorld{t: t, ctx: ctx, net: net, system: newTestTunSystem(), followBuilt: make(chan testUrFollowBuilt, 16)}
 	tier, err := net.AdmissionTier()
