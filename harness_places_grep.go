@@ -36,7 +36,7 @@ func harnessGrepPlace(ctx context.Context, tool *harnessGrepTool, grep *harnessG
 	if err != nil {
 		return nil, err
 	}
-	result, err := (&harnessRgTool{harness: tool.harness, settings: tool.settings, search: defaultHarnessRgSettings()}).Execute(ctx, "", input, nil)
+	result, err := (&harnessRgTool{harness: tool.harness, settings: tool.settings, search: defaultHarnessRgSettings(), near: true}).Execute(ctx, "", input, nil)
 	if err != nil {
 		return nil, err
 	}

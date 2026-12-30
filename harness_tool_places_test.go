@@ -107,8 +107,18 @@ func TestWhatOneHarnessToolAnswersTheOthersTake(t *testing.T) {
 	}
 	// what the tools answer with
 	places := map[string][]string{}
-	for _, text := range call([][3]string{{"repos", HarnessToolEvsRepos, `{}`}, {"list", HarnessToolEvsList, `{"path":"/evs/workshop/letters"}`},
+	for id, text := range call([][3]string{{"repos", HarnessToolEvsRepos, `{}`}, {"list", HarnessToolEvsList, `{"path":"/evs/workshop/letters"}`},
 		{"read", HarnessToolEvsRead, `{"path":"/evs/choir/letters/choir.md"}`}, {"write", HarnessToolEvsWrite, `{"path":"/evs/choir/letters/new.md","content":"one\n","base_version":0}`}}) {
+		if id == "list" || id == "read" {
+			// these are text, and their last line says of which place
+			_, note, _ := strings.Cut(text, "[sidecar] ")
+			place := strings.TrimSuffix(strings.Fields(note + " .")[0], ",")
+			if !strings.HasPrefix(place, "/evs/") {
+				t.Fatalf("%s names no place: %s", id, text)
+			}
+			places["path"], places["repo"] = append(places["path"], place), append(places["repo"], strings.Split(place, "/")[2])
+			continue
+		}
 		envelope := &harnessDesignEnvelope{}
 		if err := json.Unmarshal([]byte(text), envelope); err != nil {
 			t.Fatalf("%v: %s", err, text)

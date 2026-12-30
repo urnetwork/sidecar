@@ -117,9 +117,14 @@ func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
-	return &EvsHistory{Path: args.Path, HeadVersion: 9, Versions: []*EvsHistoryVersion{{Version: file.info.Version,
-		CommitVersion: file.info.CommitVersion, PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId,
-		Time: file.info.Time}}}, nil
+	history := &EvsHistory{Path: args.Path, HeadVersion: 9}
+	versions := append(slices.Clone(self.older[args.Path]), file)
+	slices.Reverse(versions)
+	for _, file := range versions {
+		history.Versions = append(history.Versions, &EvsHistoryVersion{Version: file.info.Version, CommitVersion: file.info.CommitVersion,
+			PushId: file.info.PushId, SignerSidecarId: file.info.SignerSidecarId, Time: file.info.Time})
+	}
+	return history, nil
 }
 
 func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {

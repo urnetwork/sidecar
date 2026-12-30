@@ -737,7 +737,7 @@ func harnessEvsRootList(ctx context.Context, tool *harnessDesignTool, call *Harn
 	out.cut(limit)
 	result := newHarnessDesignResult(call)
 	result.SetSource("evs:repos")
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerFolder)(result.toolResult(network, out, nil))
 }
 
 // evs_list: a directory's children at the newest version, the refused ones omitted.
@@ -805,7 +805,7 @@ func (self *harnessEvsListIn) list(ctx context.Context, tool *harnessDesignTool,
 		out.Entries = append(out.Entries, shown)
 	}
 	out.cut(self.limit)
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerFolder)(result.toolResult(network, out, nil))
 }
 
 // Keeps limit entries at most, and counts the rest.
@@ -876,7 +876,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 		}
 		out.Versions = append(out.Versions, shown)
 	}
-	return result.toolResult(network, out, nil)
+	return harnessPlaceAnswer(harnessAnswerHistory)(result.toolResult(network, out, nil))
 }
 
 // evs_read's file: its repo, path and version as named, or as its hit names them, a file's hit standing alone.
@@ -1180,7 +1180,17 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	details := *out
 	details.Content = ""
 	details.Guidance = ""
-	return result.toolResult(network, out, &details)
+	return harnessPlaceAnswer(harnessAnswerFile)(result.toolResult(network, out, &details))
+}
+
+// A result as the answer of a read of this kind (HarnessToolResult.answerKind).
+func harnessPlaceAnswer(kind string) func(result *HarnessToolResult, err error) (*HarnessToolResult, error) {
+	return func(result *HarnessToolResult, err error) (*HarnessToolResult, error) {
+		if result != nil {
+			result.answerKind = kind
+		}
+		return result, err
+	}
 }
 
 // One evs_write or evs_delete as planned before anything is written: what it reaches, judged by the guard and §8, and

@@ -1,0 +1,189 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a model's own call gives it as text (DESIGN-COMPUTE §61.7): a file or a folder of the network, by evs_read and
+// evs_list or by read and ls, with the file's own lines or the folder's names first and then what we say of it, and a
+// command of bash in an enclave as ur_bash answers one (harness_shell_text.go).
+//
+//	# The shed
+//
+//	- one lamp
+//	[sidecar] /evs/shed/list.md, 3 lines, version 5 of 2026-11-12. Version 4 took out 6 lines, from "Spare lamps:" on. ...
+//
+//	a.md
+//	old/
+//	[sidecar] /evs/shed holds 1 file and 1 folder
+//
+// The details keep the whole answer, and so does what a script, an edit or a program gets, which reads it by its members. An
+// answer that has more to say than this, as that a file waits to be dropped, stays as it is.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Which of them a result is, "" for one whose text is already what the model reads.
+const (
+	harnessAnswerFile    = "file"
+	harnessAnswerFolder  = "folder"
+	harnessAnswerHistory = "history"
+	harnessAnswerCommand = "command"
+)
+
+// A result for the model that called for it, after everything that a result goes through.
+func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, result *HarnessToolResult) string {
+	at := strings.IndexByte(result.Text, '{')
+	if result.answerKind == "" || at < 0 {
+		return result.Text
+	}
+	if result.answerKind == harnessAnswerCommand {
+		out := &harnessBashResult{}
+		if json.Unmarshal([]byte(result.Text[at:]), out) != nil {
+			return result.Text
+		}
+		return result.Text[:at] + out.text()
+	}
+	if result.answerKind == harnessAnswerHistory {
+		if text := self.historyText(ctx, call, result.Text[at:]); text != "" {
+			return result.Text[:at] + text
+		}
+		return result.Text
+	}
+	envelope := &harnessDesignEnvelope{}
+	if json.Unmarshal([]byte(result.Text[at:]), envelope) != nil || envelope.MarkerBroken {
+		return result.Text
+	}
+	text, notes, guidance := "", "", ""
+	if result.answerKind == harnessAnswerFolder {
+		out := &harnessEvsListOut{}
+		if json.Unmarshal(envelope.Data, out) != nil || slices.ContainsFunc(out.Entries, func(entry *harnessEvsEntryOut) bool { return entry.Held }) {
+			return result.Text
+		}
+		text, notes, guidance = out.names(), out.holds(), out.Guidance
+	} else {
+		out := &harnessEvsReadOut{}
+		if json.Unmarshal(envelope.Data, out) != nil || out.Held || out.Encoding != "utf-8" || out.State != "kept" {
+			return result.Text
+		}
+		text, notes, guidance = out.Content, self.fileNotes(ctx, call, out), out.Guidance
+	}
+	parts := []string{}
+	for _, part := range []string{harnessQuoteOwnLines(text), harnessOwnLines(notes)} {
+		if part != "" {
+			parts = append(parts, strings.TrimSuffix(part, "\n"))
+		}
+	}
+	if guidance != "" {
+		parts = append(parts, harnessOwnLinePrefix+" What its repository says to whoever works in it:", harnessQuoteOwnLines(guidance))
+	}
+	return result.Text[:at] + strings.Join(parts, "\n")
+}
+
+// What there is to say of a file that was read: which it is and at what version, and what a script that reads it is told
+// (harness_shell_notes.go).
+func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out *harnessEvsReadOut) string {
+	network, settings := self.harness.network, DefaultHarnessShellNoteSettings()
+	newest := &harnessFileVersion{version: out.Version, time: out.Time}
+	if uint64(len(out.Content)) == out.Size {
+		newest.text = &out.Content
+	}
+	first := harnessVersionText(out.Path, newest)
+	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
+	file, err := places.Place("", out.Path)
+	if err != nil || out.Version == 0 {
+		return first
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.Time)
+	defer cancel()
+	// it takes nothing untrusted, and so nothing of a file whose text is fenced, since what is said here isn't
+	look := newHarnessQuietLook(network, self.harness.clock, &harnessShellGuard{network: network, call: call})
+	read := look.read(ctx, harnessShellPlace{repoId: file.RepoId, ref: file.Ref, path: file.Path}, out.Version)
+	if read == nil {
+		return first
+	}
+	seen := &harnessShellSeen{settings: settings, check: call.run.checkedText, reads: []*harnessShellRead{read}}
+	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: out.Content, agentId: call.AgentId(), memory: self.runMemory(call.run.runId)}
+	files := noter.notes(ctx).files
+	if text := seen.check(string(read.content)); newest.text == nil {
+		newest.text = &text
+		first = harnessVersionText(out.Path, newest)
+	}
+	if matcher, err := network.ResultMatcher(); err != nil || matcher([]byte(files)) {
+		return first
+	}
+	if strings.Contains(files, first) {
+		return files
+	}
+	return strings.TrimSuffix(first+"\n"+files, "\n")
+}
+
+func (self *harnessBashResult) text() string {
+	end, notes := "stopped at its time limit", []string{}
+	if self.ExitCode != nil {
+		end = "exit " + strconv.Itoa(*self.ExitCode)
+	}
+	for _, stream := range []struct {
+		name  string
+		isCut bool
+	}{{"its output", self.StdoutTruncated}, {"what it wrote to standard error", self.StderrTruncated}} {
+		if stream.isCut {
+			notes = append(notes, "Of "+stream.name+" only the first part stands here")
+		}
+	}
+	return (&harnessPrintedText{Stdout: self.Stdout, Stderr: self.Stderr, End: end, IsEndTold: self.ExitCode == nil || *self.ExitCode != 0, Notes: notes}).text()
+}
+
+// The names in a folder, one on a line, a folder's with / at its end.
+func (self *harnessEvsListOut) names() string {
+	lines := []string{}
+	for _, entry := range self.Entries {
+		line := HarnessSanitizeLine(entry.Name)
+		switch entry.Kind {
+		case "file":
+		case "directory", "repo":
+			line += "/"
+		default:
+			line += "  (" + entry.Kind + ")"
+		}
+		if entry.Versioning == EvsVersioningOff {
+			line += "  (its older versions aren't kept)"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (self *harnessEvsListOut) holds() string {
+	name, what := HarnessSanitizeLine(self.Path), ""
+	switch {
+	case self.Path == evsPlaceRoot:
+		what = name + " holds " + harnessCounted(len(self.Entries)+self.More, "repository", "repositories")
+	case len(self.Entries) == 0 && self.More == 0:
+		what = name + " is empty"
+	case self.More != 0:
+		// whether those are files or folders isn't told
+		what = name + " holds " + harnessCounted(len(self.Entries)+self.More, "name", "names")
+	default:
+		names := []string{}
+		for _, entry := range self.Entries {
+			name := entry.Name
+			if entry.Kind == "directory" {
+				name += "/"
+			}
+			names = append(names, name)
+		}
+		what = name + " holds " + harnessHolds(names)
+	}
+	if self.More != 0 {
+		what += fmt.Sprintf(", of which %d aren't shown here", self.More)
+	}
+	if self.Note != "" {
+		what += ". It is " + self.Note
+	}
+	return what
+}
