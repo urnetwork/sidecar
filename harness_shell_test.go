@@ -193,15 +193,10 @@ func TestShellGitFailsAsGitDoes(t *testing.T) {
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
 	answer := func(id string) string { return testHarnessAskToolText(t, made[len(made)-1], id) }
-	ended := struct {
-		ExitCode int    `json:"exit_code"`
-		Stdout   string `json:"stdout"`
-		Stderr   string `json:"stderr"`
-	}{}
-	if text := answer("git"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 1 || ended.Stdout != "" || !strings.Contains(ended.Stderr, "'remote' is not supported") {
+	if text := answer("git"); !strings.HasPrefix(text, "[sidecar] exit 1\n") || !strings.Contains(text, "'remote' is not supported") {
 		t.Errorf("git remote: %s", text)
 	}
-	if text := answer("help"); json.Unmarshal([]byte(text), &ended) != nil || ended.ExitCode != 0 || !strings.Contains(ended.Stdout, "git <subcommand>") {
+	if text := answer("help"); strings.HasPrefix(text, "[sidecar]") || !strings.Contains(text, "git <subcommand>") {
 		t.Errorf("--help: %s", text)
 	}
 }
@@ -316,11 +311,11 @@ func TestShellGitCommitsInNoOtherProject(t *testing.T) {
 	harnessPromptIdle(t, agent, "commit it")
 	harnessAwaitIdle(t, agent)
 	made := world.router.made()
-	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, `"exit_code":1`) || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
+	if text := testHarnessAskToolText(t, made[len(made)-1], "other"); !strings.Contains(text, "[sidecar] exit 1\n") || !strings.Contains(text, "/evs/house is a repository of files, and git doesn't run on it here") || strings.Contains(text, "(root-commit)") {
 		t.Errorf("git from the folder of files: %s", text)
 	}
 	// the first commit there is
-	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); !strings.Contains(text, `"exit_code":0`) || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
+	if text := testHarnessAskToolText(t, made[len(made)-1], "own"); strings.Contains(text, "[sidecar] exit") || !strings.Contains(text, "(root-commit)") || !strings.Contains(text, "first") {
 		t.Errorf("git from the clone's own repository: %s", text)
 	}
 }
