@@ -72,6 +72,11 @@ func newHarnessProgress(changes uint64) harnessProgress {
 	return harnessProgress{changes: changes}
 }
 
+func (self *harnessAgent) newProgress() harnessProgress {
+	changes, _ := self.written.changes()
+	return newHarnessProgress(changes)
+}
+
 // The tool's name, a script's command by its own.
 func (self *harnessCallResult) toolName() string {
 	return cmp.Or(self.commandTool, self.toolCall.Name)

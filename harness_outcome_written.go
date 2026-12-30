@@ -79,11 +79,11 @@ func (self *harnessWritten) wroteHeld(name string) {
 	self.noteChangeWithLock(harnessChange{held: held})
 }
 
-// How many changes the session's calls made so far.
-func (self *harnessWritten) changes() uint64 {
+// How many changes the session's calls made so far, and whether that is all of them.
+func (self *harnessWritten) changes() (count uint64, isKnown bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.changeCount
+	return self.changeCount, !self.unnamed
 }
 
 // The next status line names the files again, for a context that begins without the results which said so.
