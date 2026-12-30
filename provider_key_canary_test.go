@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,6 +21,21 @@ import (
 
 	"google.golang.org/protobuf/encoding/prototext"
 )
+
+// The numbers of a stack's text: arguments, offsets and addresses, whose digits are nobody's letters.
+var testProviderKeyStackNumbers = regexp.MustCompile(`0x[0-9a-f]+`)
+
+// A crash's stacks without what is the program's own: the lines that name a source file, this one's name among them, which
+// has a word of the test's key, and the numbers. What is left has the functions, the labels and any text a stack shows.
+func testProviderKeyStacks(stacks string) string {
+	kept := []string{}
+	for _, line := range strings.Split(stacks, "\n") {
+		if !strings.HasPrefix(line, "\t") {
+			kept = append(kept, testProviderKeyStackNumbers.ReplaceAllString(line, "0x"))
+		}
+	}
+	return strings.Join(kept, "\n")
+}
 
 // OWN-2. The key is in no log, record, error, list, file as the server has it, crash or child's environment, after a
 // connect, a call, a provider's refusal that repeats it whole and shortened, a panic and a removal.
@@ -129,21 +145,22 @@ func TestProviderKeyIsSeenByNobody(t *testing.T) {
 	func() {
 		defer func() {
 			stacks := make([]byte, 1<<20)
-			said["a crash"] = fmt.Sprintf("panic: %v\n%s", recover(), stacks[:runtime.Stack(stacks, true)])
+			said["a crash"] = fmt.Sprintf("panic: %v\n%s", recover(), testProviderKeyStacks(string(stacks[:runtime.Stack(stacks, true)])))
 		}()
 		panic(failed)
 	}()
 	check("after a panic")
 
-	// a removal that can't be finished says so in the log
+	// a removal that can't be finished is told to who asked, and the next change that tries it again says so in the log
 	world.desktop.repos.deleteErr = errors.New("no connection")
 	if err := world.desktop.keys.Remove(t.Context(), "anthropickey", true); err == nil {
 		t.Error("a deletion that failed was answered as done")
 	} else {
 		said["a removal's error"] = testProviderKeyWritten(err)
 	}
-	if len(lines) == 0 {
-		t.Error("nothing was logged, so no line was looked at")
+	world.desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext))
+	if !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "was not deleted") }) {
+		t.Errorf("the removal that waits was not logged, so its line was not looked at: %q", lines)
 	}
 	check("after a removal")
 
