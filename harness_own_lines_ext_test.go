@@ -130,8 +130,9 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 // read.
 func TestAHintIsSharedByEveryTool(t *testing.T) {
 	call := sidecar.RunOwnLinesForTest(t)
-	const short = "/evs/house/plan.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 3 lines, from \"## Winter\" on"
-	const whole = short + ". What each version changed: ur evs history /evs/house/plan.md"
+	const start = "/evs/house/plan.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 3 lines"
+	const whole = start + `: "## Winter", "- drain the tank", "- cover the boat". What each version changed: ur evs history /evs/house/plan.md`
+	const short = start + `, from "## Winter" on`
 	script := func(text string) (string, any) { return sidecar.HarnessToolUrBash, map[string]string{"command": text} }
 	read := func() (string, any) { return "read", map[string]string{"path": "/evs/house/plan.md"} }
 	for i, one := range []struct {

@@ -25,6 +25,8 @@ var errHarnessQuiet = errors.New("what is said beside a result neither taints a 
 // it.
 type harnessQuietGuard struct {
 	*harnessShellGuard
+	// What it opens is counted and compared, and no word of it is said (harnessQuietLook.readOwn).
+	isCounted bool
 }
 
 var _ evsContentGuard = (*harnessQuietGuard)(nil)
@@ -44,7 +46,16 @@ func (self *harnessQuietGuard) admitPath(ctx context.Context, repoId Id, use evs
 	return nil
 }
 
-func (self *harnessQuietGuard) taintContent(context.Context) error { return errHarnessQuiet }
+func (self *harnessQuietGuard) contentTainted() bool {
+	return self.isCounted || self.harnessShellGuard.contentTainted()
+}
+
+func (self *harnessQuietGuard) taintContent(context.Context) error {
+	if self.isCounted {
+		return nil
+	}
+	return errHarnessQuiet
+}
 
 type harnessQuietLook struct {
 	network harnessDesignNetwork
@@ -90,7 +101,26 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 	return read
 }
 
-// The same, and whether it is nil since there is no such version.
+// The same, and a file that this agent wrote itself once its run had read something from outside. Such a text may hold a
+// stranger's words, so it comes with isCounted: its lines are counted and compared, and none of them is said. The run read
+// what is in it, and it has been tainted since. isEdited is whether the run changed the file, which its working copy
+// doesn't say.
+func (self *harnessQuietLook) readOwn(ctx context.Context, place harnessShellPlace, version uint64, isEdited bool) *harnessShellRead {
+	read, call := self.read(ctx, place, version), self.guard.call
+	if read != nil || !call.run.Tainted() {
+		return read
+	}
+	look := *self
+	look.guard = &harnessQuietGuard{harnessShellGuard: self.guard.harnessShellGuard, isCounted: true}
+	read = look.read(ctx, place, version)
+	if read == nil || !(read.agentId != nil && *read.agentId == call.AgentId()) && !(read.version.Copied && isEdited) {
+		return nil
+	}
+	read.isCounted = true
+	return read
+}
+
+// The same as read, and whether it is nil since there is no such version.
 func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShellPlace, version uint64) (read *harnessShellRead, isAbsent bool) {
 	repo, refusal, err := self.files.repoOf(place.repoId, protocol.AclAction_ACL_ACTION_READ)
 	identity := self.network.Identity()
@@ -124,11 +154,26 @@ func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShe
 
 // A version of a file as it may be shown, without its text where that isn't ours to look at here.
 func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
+	return self.versionOf(version, agentId, check, func() (*harnessShellRead, bool) { return self.readOrAbsent(ctx, place, version) })
+}
+
+// The same with the versions that readOwn gives, for whoever quotes no line of one that has isCounted.
+func (self *harnessQuietLook) versionOwn(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
+	return self.versionOf(version, agentId, check, func() (*harnessShellRead, bool) {
+		if read, isAbsent := self.readOrAbsent(ctx, place, version); read != nil || isAbsent {
+			return read, isAbsent
+		}
+		return self.readOwn(ctx, place, version, false), false
+	})
+}
+
+func (self *harnessQuietLook) versionOf(version uint64, agentId Id, check func(text string) string, look func() (*harnessShellRead, bool)) *harnessFileVersion {
 	held := &harnessFileVersion{version: version}
-	read, isAbsent := self.readOrAbsent(ctx, place, version)
+	read, isAbsent := look()
 	if held.isAbsent = isAbsent; read == nil {
 		return held
 	}
+	held.isCounted = read.isCounted
 	text := check(string(read.content))
 	held.text, held.time = &text, ToolMillisText(read.version.TimeMillis)
 	held.isOwn = read.agentId != nil && *read.agentId == agentId
@@ -223,11 +268,10 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 		if plan.standing != nil {
 			read = plan.standing.read
 		} else if plan.baseQueued == nil {
-			read = look.read(ctx, place, plan.base)
+			file := memory.file(change.path)
+			read = look.readOwn(ctx, place, plan.base, file != nil && file.isEdited)
 		}
-		if read != nil {
-			change.before = settings.text(read.content)
-		}
+		change.stoodAs(read, settings, look.guard.call.run.Tainted())
 		change.after = settings.text(plan.content)
 	default:
 		change.after, change.beside = settings.text(plan.content), look.beside(ctx, place)
