@@ -2128,7 +2128,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v134; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v135; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2706,6 +2706,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # address. Written, and in no release.
 # v134, updated 2026-12-30 for a chargeback's review (DESIGN-COMPUTE §9.11), adds no row. compute-2 keeps when a chargeback took a
 # lot's money back, and who of our staff reviewed it, when and under which reference. Written, and in no release.
+# v135, updated 2026-12-30 for the checks against stolen cards, adds no row. api-1 names what they keep in Redis of the start of
+# a card purchase, of a hold and of failed cards, and for how long. The platform has them apart from Sidecar.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2781,10 +2783,10 @@ connect-5:
   owner: §11.14
 api-1:
   service: api
-  store: account, sign-in and payment tables (existing), with network_user_auth_wallet.double_public_key; network_idp_identity
-  sees: user id, verified email or phone, sign-in methods, a sign-in wallet's address and the public half of its double key where its network registered one, IdP identities (idp_id, sub), payment methods and balances, tier, verification state (network_verified, §21.7), cached as 0 or 1 in api-13's {sq_<network_id>}verified for 60 s with a 5 s in-process tier, Pro's two windows (ProCacheTtl, ProLocalCacheTtl); a sign-in that the person allowed for one command of ur at a terminal, listed among their sessions as kind terminal, at most an hour (§5.7); and the plans that a network paid for twice, each with its second subscription and what support decided (payment_reconciliation_event; owner decision 1601)
-  why: sign-in, SSO, billing; the verification gate for public names and internet mail (owner decision 96)
-  ttl: the account's life; IdP identities until removed (§7.11); existing tables also sit in the main dumps about 4 months (ops-2)
+  store: account, sign-in and payment tables (existing), with network_user_auth_wallet.double_public_key; network_idp_identity; Redis, for the checks against stolen cards (existing), the origins of card purchases, the holds on them, the failed cards of each buyer and the declined cards of each checkout
+  sees: user id, verified email or phone, sign-in methods, a sign-in wallet's address and the public half of its double key where its network registered one, IdP identities (idp_id, sub), payment methods and balances, tier, verification state (network_verified, §21.7), cached as 0 or 1 in api-13's {sq_<network_id>}verified for 60 s with a 5 s in-process tier, Pro's two windows (ProCacheTtl, ProLocalCacheTtl); a sign-in that the person allowed for one command of ur at a terminal, listed among their sessions as kind terminal, at most an hour (§5.7); and the plans that a network paid for twice, each with its second subscription and what support decided (payment_reconciliation_event; owner decision 1601); of each start of a purchase by card at Stripe, the network that a signed-in buyer buys for and the keyed hash of the caller's address block (its /29, or /56 for IPv6), under the checkout's id and, the hash alone, under the network's, and the ids of the network's Pro checkouts; after too many failed cards, or one that Stripe blocked, that no purchase by card starts for a network or from an address block, by its keyed hash, or that a Stripe customer, an email, by its keyed hash, or a checkout is held; and the ids and times of Stripe's events of failed cards, per network, Stripe customer, payment or checkout, never a card
+  why: sign-in, SSO, billing; stopping whoever tries stolen cards; the verification gate for public names and internet mail (owner decision 96)
+  ttl: the account's life; IdP identities until removed (§7.11); existing tables also sit in the main dumps about 4 months (ops-2); each origin of a card purchase 48 h after it was last written; a hold 24 h, again from each further burst; failed cards 10 min after the last, a checkout's declined cards 24 h after the last; all of these in ops-3's bundles as other existing keys are
   owner: §7.6
 api-2:
   service: api, dns
@@ -38082,7 +38084,9 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v134, updated 2026-12-30 for a chargeback's review), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 10 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-2, gkm-3, gkm-5, gkm-6, gkm-10, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v135, updated 2026-12-30 for the checks against stolen cards, adds no row. api-1 names what they keep in Redis of the start of
+# a card purchase, of a hold and of failed cards, and for how long. The platform has them apart from Sidecar.
+# Each row gives service, store), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 10 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-2, gkm-3, gkm-5, gkm-6, gkm-10, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
