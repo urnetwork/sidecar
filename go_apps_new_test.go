@@ -193,6 +193,11 @@ func TestGoAppNewSourceReads(t *testing.T) {
 		if parsed, err := parser.ParseFile(token.NewFileSet(), "main.go", source, 0); err != nil || parsed.Name.Name != "main" {
 			t.Errorf("%q: %v", name, err)
 		}
+		// what its comment shows is Go too
+		shown := strings.ReplaceAll(string(source), "\t//\t", "\t")
+		if _, err := parser.ParseFile(token.NewFileSet(), "main.go", shown, 0); err != nil || !strings.Contains(shown, "\n\tin, err := ur.Open(") {
+			t.Errorf("%q: %v in\n%s", name, err, shown)
+		}
 		if mod := string(files[1].content); mod != "module app.example/"+module+"\n\ngo 1.27\n" {
 			t.Errorf("%q has the go.mod %q", name, mod)
 		}

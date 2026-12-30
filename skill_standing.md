@@ -21,7 +21,7 @@
 | their account at a service | `gh`, `curl` with a token | `connections_list`, then `service_call` |
 | a machine in the cloud | `ssh`, `docker run`, `aws` | `enclave_list`, `enclave_create`, `enclave_start`, `enclave_exec`, `enclave_stop`, `enclave_delete` |
 | another model or open session | `claude -p`, `codex exec`, `ollama run` | `harness_models`, `harness_run`; `harness_run_wait` for how an earlier run ended. `ur agents ask` for leave to prompt somebody else's agent. For text that must stay here, don't read it: `ur infer --model=<local name> --file=<file> "<task>"` |
-| a Go app | `go build`, `go run`, `ps`, `kill` | `ur go build`, `ur go run`, `ur go ls`, `ur go log <app>`, `ur go stop <app>`, `ur go run-on <app> <device>`, with no Go installed |
+| a Go app | `go build`, `go run`, `ps`, `kill` | `ur go build`, `ur go run`, `ur go ls`, `ur go log <app>`, `ur go stop <app>`, `ur go run-on <app> <device>`, with no Go installed. In its source, `ur.Open("/evs/<name>/<path>", "r")` opens a file |
 | saved agent programs | `crontab -l` | `ur program ls`, `show`, `favorite`, `notify` |
 | several steps over their files | a clone, or `ssh` and a script | `ur bash '<script>'`: bash with the Unix commands, where `/evs/<name>` is each repository and `/evs/mail` their mail |
 | work with a tool or format you don't know well | guessing | `skill_find`, which finds a guide to it, theirs among them |

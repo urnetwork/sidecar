@@ -441,3 +441,14 @@ func TestUrGoDaemonBuildsWithTheCompilerInsideUr(t *testing.T) {
 		t.Errorf("built %+v, %v", built, err)
 	}
 }
+
+// Nothing else that ur prints says how the source gets at the person's files.
+func TestUrGoHelpShowsHowTheSourceOpensAFile(t *testing.T) {
+	cli, stdout, _ := newTestUrCli("")
+	code := cli.main(t.Context(), []string{"ur", "go", "--help"})
+	for _, want := range []string{"ur go build [<folder>]", `import "github.com/urnetwork/` + `sidecar/ur":`, `ur.Open("/evs/family/visits.csv", "r")`} {
+		if code != urExitOk || !strings.Contains(stdout.String(), want) {
+			t.Errorf("the help: %d, without %q in\n%s", code, want, stdout)
+		}
+	}
+}

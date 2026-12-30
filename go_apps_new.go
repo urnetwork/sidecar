@@ -98,6 +98,26 @@ type goAppNewFile struct {
 	content []byte
 }
 
+// The package that a Go app reaches the network and the person's files by, which comes with the compiler. It is put together
+// here because a release rewrites quoted paths of the root module.
+const goAppBridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
+
+// The first program, with what it prints and the package's path. It says how files are opened, since nothing else in the
+// folder does (§58.5.2).
+const goAppNewMain = `package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(%q)
+
+	// Import %q to open your files in EVS. The first use of each folder asks you.
+	//
+	//	in, err := ur.Open("/evs/<repository>/<path>", "r")
+	//	out, err := ur.Open("notes/today.txt", "w") // in this folder; out.Close() saves it
+}
+`
+
 // What a new Go app starts from, in the order it is written: it needs no module, and asks for nothing when it runs.
 func goAppNewSource(name string, goLine string) []*goAppNewFile {
 	module := strings.Trim(strings.Map(func(c rune) rune {
@@ -113,7 +133,7 @@ func goAppNewSource(name string, goLine string) []*goAppNewFile {
 		module = "app"
 	}
 	return []*goAppNewFile{
-		{name: "main.go", content: fmt.Appendf(nil, "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(%q)\n}\n", "Hello from "+name)},
+		{name: "main.go", content: fmt.Appendf(nil, goAppNewMain, "Hello from "+name, goAppBridgeImportPath)},
 		// a path with a dot, since "time" alone would be Go's own package
 		{name: "go.mod", content: fmt.Appendf(nil, "module app.example/%s\n\ngo %s\n", module, goLine)},
 	}
