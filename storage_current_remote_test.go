@@ -2477,24 +2477,23 @@ func TestStorageExportWaitsForItsOwnStoreToOpenAgain(t *testing.T) {
 			}
 			return made, nil
 		}}
-		opensAgain := func() {
-			reconciled := make(chan struct{})
+		closes := func() {
 			component.stateLock.Lock()
-			component.service, component.reconciled = nil, reconciled
-			component.stateLock.Unlock()
-			time.AfterFunc(50*time.Millisecond, func() {
-				component.stateLock.Lock()
-				defer component.stateLock.Unlock()
-				component.service, component.reconciled = opened, nil
-				close(reconciled)
-			})
+			defer component.stateLock.Unlock()
+			component.service, component.reconciled = nil, make(chan struct{})
+		}
+		opensAgain := func() {
+			component.stateLock.Lock()
+			defer component.stateLock.Unlock()
+			close(component.reconciled)
+			component.service, component.reconciled = opened, nil
 		}
 		if c.closed {
-			opensAgain()
+			closes()
 		} else {
 			component.service = &storageExportTestStoreOwn{export: func() (*StorageExportResult, error) {
 				exports += 1
-				opensAgain()
+				closes()
 				return nil, errCut
 			}}
 		}
@@ -2507,8 +2506,16 @@ func TestStorageExportWaitsForItsOwnStoreToOpenAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := device.StorageExport(t.Context(), folder, nil)
-		if !errors.Is(err, c.want) || c.want == nil && result != made || exports != c.exports {
+		var result *StorageExportResult
+		ended := make(chan error, 1)
+		go func() {
+			var err error
+			result, err = device.StorageExport(t.Context(), folder, nil)
+			ended <- err
+		}()
+		awaitTestParked(t, "the export to wait for the store", "select", "sidecar.(*storageComponent).heldSettled", ended)
+		opensAgain()
+		if err := <-ended; !errors.Is(err, c.want) || c.want == nil && result != made || exports != c.exports {
 			t.Errorf("the export: %+v, %v, asked %d times", result, err, exports)
 		}
 	}

@@ -2212,6 +2212,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CTEST-M13-05 | Claude Code's conformance, hosted search off | [GATE-2](#gate-2) |
 | CTEST-M13-06 | Web search end to end | [TOOL-1](#tool-1) |
 | CTEST-M13-07 | The ur.io page leg under Node, and its browser suite, which is run from Go in a headless Chromium (10.9, decision 3) | [SITE-1](#site-1), [SITE-2](#site-2), [SITE-3](#site-3) |
+| CTEST-M13-08 | Programs end to end: hostile archives, an exported run that Pi opens, an import until Trust, a scheduled run that pauses, a share served from either of two desktops | [PROG-1](#prog-1), [PROG-2](#prog-2) |
 | CTEST-M14-03 | Enclaves end to end | [PAY-3](#pay-3), [ENC-1](#enc-1) |
 | CTEST-M15-01 | The TEE path end to end | [MODEL-4](#model-4) |
 | `TestE2eBlogger` | The blogger: a site on several machines, articles in EVS, caches cleared on a change | [WEB-3](#web-3) |

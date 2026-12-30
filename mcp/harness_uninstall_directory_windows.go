@@ -1,4 +1,4 @@
-//go:build (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
+//go:build !sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension)
 
 package mcp
 
