@@ -399,7 +399,7 @@ func TestMailM8Fs36ForcedRouterMissWakesTheReceiverOnceAtOnce(t *testing.T) {
 	// the receiver registers again, and the hold's next Find takes the session
 	lapsed.Store(false)
 	retryAt := missAt.Add(routerSettings.WakeHoldFindInterval)
-	world.Mail.AwaitTimerAt(retryAt)
+	world.Mail.AwaitDeadlineAt(retryAt)
 	clock.Advance(retryAt.Sub(clock.Now()))
 	select {
 	case err := <-handshake:
