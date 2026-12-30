@@ -261,6 +261,9 @@ func urTeamSeatsError(seats *sidecar.TeamSeatsAnswer) error {
 	return fmt.Errorf("nothing changed: %s", sidecar.ApprovalPrintable(seats.Notice))
 }
 
+// What an Owner or Admin does whose computer somebody else let in: until they agreed to it, it signs nothing for them.
+const urTeamUnconfirmed = ". If somebody else let this computer in and you haven't agreed to it yet, do that first on another device of yours: ur approve lists it there"
+
 // The core's refusals that need other words here than its own.
 func urTeamActError(err error) error {
 	if err == nil {
@@ -270,7 +273,7 @@ func urTeamActError(err error) error {
 		err  error
 		text string
 	}{
-		{err: sidecar.ErrSidecarApprovalAuthority, text: "this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing, and nobody changes their own role"},
+		{err: sidecar.ErrSidecarApprovalAuthority, text: "this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing, and nobody changes their own role" + urTeamUnconfirmed},
 		{err: sidecar.ErrSidecarApprovalChanged, text: "something changed meanwhile, so nothing was signed. Run it again to see it"},
 		{err: sidecar.ErrSidecarAddressDiffers, text: "the access rules and the team's member list name different people for this address, so nothing was signed. Look at who edits the rules"},
 		{err: sidecar.ErrSidecarRoleMember, text: "no such person in this network"},
@@ -369,7 +372,7 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 	case proposal.OwnerFirst:
 		return errors.New("an Owner has to sign it first")
 	case !proposal.MaySign:
-		return errors.New("this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing")
+		return errors.New("this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing" + urTeamUnconfirmed)
 	}
 	if proposal.Seats != nil {
 		return urTeamSeatsError(proposal.Seats)
