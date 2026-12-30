@@ -442,12 +442,12 @@ A journey proves that the call does it. That the app's own screen makes this cal
 | model-providers |  |  | ? app-plans.browser.test.mjs: Escape ends a stop |  |  |
 | weekly-digest |  |  |  |  |  |
 | digest-notice | BotProgramsTests.swift: theWeeksNoticeHasItsCountsAlone | LeftOpenNoticeTest.kt: oneNotificationSaysTheCounts | app-notices.browser.test.mjs: the week's open work is told by two counts until the person opens the list or puts it away | sidecar_programs_test.go: TestSidecarWeeklyNoticeHasItsCountsAlone | SidecarLeftOpenNoticeTest.cpp: SidecarLeftOpenNotice_HasCountsAloneAndIsToldOnceItWasTaken |
-| agent-settings |  |  | app-bot.browser.test.mjs: a deadline is picked from the list that has the one in force, and what a browser has none of is named |  |  |
+| agent-settings |  |  | app-bot.browser.test.mjs: a deadline is picked from the list that has the one in force, and why a browser has no folders is said |  |  |
 | agent-instructions |  | BotAgentInstructionsScreenshotTest.kt: saveNamesWhatWasDrawn | ? app-bot.browser.test.mjs: instructions are saved over the text shown, and a draft outlives a visit to another screen |  |  |
 | agent-mentor |  |  | ? app-amplifiers.browser.test.mjs: a mentor of another company waits for its disclosure, whole, and Back leaves the one in force |  |  |
 | tune | ? TuningTests.swift: aLimitThatIsNoneSaysWhatItHasToBe |  | app-models.browser.test.mjs: a tuning runs on a computer that the person chose, whose name and cost stand over the press that starts it |  | ? SidecarBotTuningTest.cpp: SidecarBotTuningTest |
 | compute-balance |  |  |  |  |  |
-| compute-storage |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList | app-storage-move.test.mjs: for Pro it says what the plan includes and which button to press there, and nothing of a Team | sidecar_storage_move_test.go: TestSidecarStorageMovesForATeam |  |
+| compute-storage |  | ? ShellWiringTest.kt: accountsNewScreensAreInTheAccountGraphBesideItsList |  |  |  |
 | compute-buy | ? ComputePlansTests.swift: whatWasAskedOpensOnceAndOnlySoon |  | ? app-compute-link.browser.test.mjs: a plan |  |  |
 | compute-change-plan | ? ComputeChangeTests.swift: thePlanInForceAndWhatFollowsItAreSaid | ? PlanChangeTest.kt: theYesIsForTheQuestionOnTheScreen |  | ? sidecar_plan_change_test.go: TestSidecarPlanChangeIsAgreedToOnce | ? PlanChangeTest.cpp: PlanChangeTest |
 | paygo |  |  |  |  |  |
