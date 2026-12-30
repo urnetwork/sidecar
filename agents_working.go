@@ -182,7 +182,7 @@ func (self *agentsWorkingWatch) run() {
 			self.stopLocal()
 		}
 		self.subscribing.Wait()
-		self.follow(nil)
+		self.follow(Id{}, nil)
 	}()
 	for self.ctx.Err() == nil {
 		self.readLocal()
@@ -206,6 +206,11 @@ func (self *agentsWorkingWatch) run() {
 func (self *agentsWorkingWatch) mark(parts ...*agentsWorkingPart) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.markWithLock(parts...)
+}
+
+// mark, for a caller that holds the state lock.
+func (self *agentsWorkingWatch) markWithLock(parts ...*agentsWorkingPart) {
 	for _, part := range parts {
 		part.due = true
 	}
@@ -339,7 +344,7 @@ func (self *agentsWorkingWatch) readCards() error {
 	repos := map[Id]AgentsRepoAccess{place.agentsRepoId: place.agentsRepo}
 	if self.repoIds == nil {
 		// what lands from here on is read again
-		self.follow(repos)
+		self.follow(place.agentsRepoId, repos)
 	}
 	read, err := client.ReadAgents(self.ctx, &AgentsReadArgs{})
 	if err != nil {
@@ -365,7 +370,7 @@ func (self *agentsWorkingWatch) readCards() error {
 			repos[repoId] = client.args.Repo(repoId)
 		}
 	}
-	self.follow(repos)
+	self.follow(place.agentsRepoId, repos)
 	if !slices.Equal(self.repoIds, repoIds) {
 		self.repoIds = repoIds
 		self.mark(&self.runsPart)
@@ -438,7 +443,7 @@ func (self *agentsWorkingWatch) readRuns() {
 }
 
 // Subscribes to each of repos and to no other. A change since the subscription was asked for is read once it stands.
-func (self *agentsWorkingWatch) follow(repos map[Id]AgentsRepoAccess) {
+func (self *agentsWorkingWatch) follow(agentsRepoId Id, repos map[Id]AgentsRepoAccess) {
 	ended := []*EvsSubscription{}
 	func() {
 		self.stateLock.Lock()
@@ -461,7 +466,7 @@ func (self *agentsWorkingWatch) follow(repos map[Id]AgentsRepoAccess) {
 			self.subscribing.Add(1)
 			go func() {
 				defer self.subscribing.Done()
-				self.subscribe(repoId, subscriber)
+				self.subscribe(repoId, subscriber, repoId == agentsRepoId)
 			}()
 		}
 	}()
@@ -470,14 +475,19 @@ func (self *agentsWorkingWatch) follow(repos map[Id]AgentsRepoAccess) {
 	}
 }
 
-// Asks for one repo's changes, which can wait for a connection.
-func (self *agentsWorkingWatch) subscribe(repoId Id, subscriber agentsRepoSubscriber) {
+// Asks for one repo's changes, which can wait for a connection. The agents repo alone holds cards and states, whose read
+// takes the files of every agent: of an agent's own repo, and of the Team inbox, the messages are read and nothing else.
+func (self *agentsWorkingWatch) subscribe(repoId Id, subscriber agentsRepoSubscriber, agentsRepo bool) {
+	paths, owed := []string{agentInboxDirectory}, []*agentsWorkingPart{&self.runsPart}
+	if agentsRepo {
+		paths, owed = append(paths, agentCardDirectory, agentStatusDirectory), append(owed, &self.agentsPart)
+	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{
-		Paths: []string{agentCardDirectory, agentStatusDirectory, agentInboxDirectory},
+		Paths: paths,
 		Changes: func(change *EvsRepoChange) {
 			parts := []*agentsWorkingPart{}
 			whole := change.Gap || change.WholeRef
-			if whole || slices.Contains(change.Paths, agentCardDirectory) || slices.Contains(change.Paths, agentStatusDirectory) {
+			if agentsRepo && (whole || slices.Contains(change.Paths, agentCardDirectory) || slices.Contains(change.Paths, agentStatusDirectory)) {
 				parts = append(parts, &self.agentsPart, &self.localPart)
 			}
 			if whole || slices.Contains(change.Paths, agentInboxDirectory) {
@@ -486,26 +496,24 @@ func (self *agentsWorkingWatch) subscribe(repoId Id, subscriber agentsRepoSubscr
 			self.mark(parts...)
 		},
 	})
+	// that it stands, or was refused, and the read it owes are one step: nobody sees the one without the other
+	retryAt := self.args.clock.Now().Add(self.args.settings.RetryMaxInterval)
 	if err != nil || subscription == nil {
 		subscription.Close()
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			delete(self.subscriptions, repoId)
-		}()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.subscriptions, repoId)
 		if self.ctx.Err() == nil {
 			// asked for again with the next read
-			self.retry(&self.agentsPart, self.args.settings.RetryMaxInterval)
-			self.mark()
+			self.agentsPart.at = retryAt
+			self.markWithLock(&self.agentsPart)
 		}
 		return
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.subscriptions[repoId] = subscription
-	}()
-	self.mark(&self.agentsPart, &self.runsPart)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.subscriptions[repoId] = subscription
+	self.markWithLock(owed...)
 }
 
 // The answer at now, from what was read.
