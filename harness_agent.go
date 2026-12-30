@@ -277,7 +277,9 @@ type harnessAgent struct {
 	// Immutable for the lifetime of this run.
 	controls HarnessModelSettings
 	// The fields of controls that are the person's own, nil for none (harness_tuned_settings.go). Immutable too.
-	personal         *HarnessTunedSettings
+	personal *HarnessTunedSettings
+	// How the person's own settings for the model ended, nil where none did (harness_tuned_told.go). Immutable too.
+	tunedEnd         *HarnessTunedEnd
 	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
@@ -858,6 +860,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		personal:         personalFields,
+		tunedEnd:         self.tunedEnd(resolution, snapshot.tuned),
 		deadlineDefaults: deadlineDefaults,
 		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),

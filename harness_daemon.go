@@ -104,6 +104,9 @@ type HarnessAgentParams struct {
 	Instructions string `json:"instructions,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
+	// The caller shows the person now what the reply says of their own settings that ended (HarnessAgentReply.TunedEnd).
+	// Without it the reply says nothing, and the next caller that shows it hears of it.
+	TellTunedEnd bool `json:"tell_tuned_end,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
@@ -130,6 +133,9 @@ type HarnessAgentReply struct {
 	Running         bool                  `json:"running"`
 	// The agent's budget for its run, in nano-USD; 0 for none.
 	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
+	// The person's own settings for the model that no longer count, said once on each device, to a caller that asked with
+	// TellTunedEnd and is the person's (§55.6).
+	TunedEnd *HarnessTunedEnd `json:"tuned_end,omitempty"`
 }
 
 // harness.prompt's params.
@@ -613,7 +619,11 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if params.Watch && call.SessionDone != nil && person(ctx, call) {
 						view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
-					return harnessAgentReplyOf(agent, created)
+					reply := harnessAgentReplyOf(agent, created)
+					if params.TellTunedEnd && person(ctx, call) {
+						reply.TunedEnd = harness.tellTunedEnd(agent)
+					}
+					return reply
 				}
 				var agent HarnessAgent
 				switch {

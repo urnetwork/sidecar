@@ -188,6 +188,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	agent := &sidecar.HarnessAgentReply{}
 	params := &sidecar.HarnessAgentParams{
 		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget, Folder: urHarnessFolder(),
+		TellTunedEnd: view.person && !jsonOut,
 	}
 	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
@@ -212,6 +213,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	view.notice(fmt.Sprintf("%s on %s, run %s. Type to prompt; /help lists the commands.", agent.Name, agent.Model, agent.Run))
+	view.tellTunedEnd()
 	if !view.person {
 		view.notice("no terminal: lines are read from stdin, as an unknown run's, which taints the run")
 	}
@@ -321,6 +323,13 @@ func (self *urHarnessView) notice(text string) {
 		return
 	}
 	fmt.Fprintln(self.cli.stderr, sidecar.HarnessSanitize(text))
+}
+
+// Says that the person's own settings for the model ended, where the agent's opening told so.
+func (self *urHarnessView) tellTunedEnd() {
+	if text := urTunedEndText(self.agent.TunedEnd); text != "" {
+		self.notice(text)
+	}
 }
 
 // Calls a harness method, the person's confirmation on it where the view's input is the person's.
