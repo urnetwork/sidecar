@@ -680,6 +680,57 @@ func TestEvsPrefixRepairPathWritesBackUnderTheDepth(t *testing.T) {
 	}
 }
 
+// A file at the top of the repo is written back as one in a folder is: the root's delta states its row again, whether the
+// breach replaced the file or removed it, and by the path's own repair, by ur evs repair and by a person's own write over
+// the breach alike (DESIGN-DETAILS 9.2.8, 16.2.7).
+func TestEvsPrefixRepairsAFileAtTheTopOfTheRepo(t *testing.T) {
+	const path, good = "notes.md", "Dana's note"
+	repairs := map[string]func(test *evsPrefixWriterTest, judge *evsPrefixJudge) (int, error){
+		"the path's repair": func(test *evsPrefixWriterTest, judge *evsPrefixJudge) (int, error) {
+			result, err := test.writer.repo.RepairPath(t.Context(), nil, path)
+			if err != nil {
+				return 0, err
+			}
+			return result.PushCount, nil
+		},
+		"ur evs repair": func(test *evsPrefixWriterTest, judge *evsPrefixJudge) (int, error) {
+			result, err := test.writer.test.client.RepairPrefix(t.Context(), &EvsPrefixRepairArgs{RepoId: test.writer.world.repoId, ByHand: true})
+			if err != nil {
+				return 0, err
+			}
+			return result.PushCount, nil
+		},
+		"a write over it": func(test *evsPrefixWriterTest, judge *evsPrefixJudge) (int, error) {
+			_, err := test.writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+				Path: path, Content: bytes.NewReader([]byte(good)), IfVersion: evsTestUint64(1),
+			}}})
+			return 1, err
+		},
+	}
+	for name, repair := range repairs {
+		for _, removes := range []bool{false, true} {
+			test := newEvsPrefixWriterTest(t)
+			judge := test.enableRepairs(DefaultAclPrefixSettings())
+			test.mirrorRef()
+			if _, err := test.writer.write(t, path, []byte(good)); err != nil {
+				t.Fatal(err)
+			}
+			if removes {
+				test.journal(judge, EvsPrefixIgnoredRemove, path, test.pushAs(test.held, &evsTestChange{path: path}))
+			} else {
+				test.journal(judge, EvsPrefixIgnoredWrite, path, test.breach(path, []byte("against the rules")))
+			}
+			if pushed, err := repair(test, judge); err != nil || pushed != 1 {
+				t.Errorf("%s, removed %v: %d pushes, %v", name, removes, pushed, err)
+				continue
+			}
+			if content, info, err := test.read(test.ruledReader("reader"), path); err != nil || content != good || info.IgnoredAbove != 0 {
+				t.Errorf("%s, removed %v: reads back %q %+v %v", name, removes, content, info, err)
+			}
+		}
+	}
+}
+
 // The planner's local refusal covers a rekey of a shared git-mode ref (8.2.10 as amended): a path outside the device's
 // prefixes is EVS_PREFIX_RULE before any request.
 func TestEvsPrefixRekeyOfAGitModeRefRefusedBeforeAnyRequest(t *testing.T) {

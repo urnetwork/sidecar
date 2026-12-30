@@ -608,6 +608,12 @@ func (self *EvsPlannedPath) creates() bool {
 	return !self.Remove && self.BaseEntryVersion == 0
 }
 
+// Whether the delta of the path's directory, the root's for a top-level path, states the path's row: a creation's, or a
+// repair's stated again (DESIGN-DETAILS 16.2.7).
+func (self *EvsPlannedPath) statesRow() bool {
+	return !self.Remove && (self.BaseEntryVersion == 0 || self.Repair)
+}
+
 // One link of a new chain: a locator the previous version cites, kept as it stands, or a record this push writes.
 type EvsPlannedLink struct {
 	Kept   *protocol.EvsLocator
@@ -1134,11 +1140,12 @@ func (self *EvsWritePlan) setRef(head *protocol.EvsHeadSummary, refName []byte, 
 	return nil
 }
 
-// Whether the plan's writes change the root's table: a top-level path created or removed, or a top-level directory
-// the plan creates, which a written path below it needs.
+// Whether the plan's writes change the root's table: a top-level path removed, or one whose row the push states, as
+// evsDirectoryChanges asks of every directory; or a top-level directory the plan creates, which a written path below it
+// needs.
 func evsNeedsRoot(planned map[string]*EvsPlannedPath, directories map[string]*evsDirectoryRead) bool {
 	for path, change := range planned {
-		if !strings.Contains(path, "/") && (change.Remove || change.BaseEntryVersion == 0) {
+		if !strings.Contains(path, "/") && (change.Remove || change.statesRow()) {
 			return true
 		}
 	}
