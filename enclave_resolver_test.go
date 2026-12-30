@@ -534,6 +534,64 @@ func (self *testEnclaveResolverConn) RemoteAddr() net.Addr {
 	return net.TCPAddrFromAddrPort(self.address)
 }
 
+// The container gets the overlay's answer to its own question alone: over UDP another question's and a question that comes
+// back are waited past, over TCP another's is a server failure, as is an overlay that isn't reached.
+func TestEnclaveResolverPassesOnNoOtherQuestionsAnswer(t *testing.T) {
+	world := newTestEnclaveResolverWorld(t, WebFetchEnclaveModeAuto)
+	world.stateLock.Lock()
+	world.private = &EnclaveResolverPrivate{Resolver: netip.MustParseAddrPort("192.0.2.53:53"), Zones: []string{"net.example"}}
+	world.stateLock.Unlock()
+	message := testEnclaveResolverQuestion(t, "desk.net.example.", dnsmessage.TypeA, 0)
+	question := dnsmessage.Question{Name: dnsmessage.MustNewName("desk.net.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	answer := func(id uint16, addr string) []byte {
+		reply := &enclaveResolverReply{header: dnsmessage.Header{ID: id, Response: true}, question: &question, limit: enclaveResolverTcpByteCount}
+		return reply.pack(dnsmessage.RCodeSuccess, []netip.Addr{netip.MustParseAddr(addr)}, DefaultEnclaveResolverSettings().AnswerTtl)
+	}
+	reached := true
+	overlays := sync.WaitGroup{}
+	defer overlays.Wait()
+	world.resolver.args.Dial = func(ctx context.Context, network string, address string) (net.Conn, error) {
+		if !reached {
+			return nil, errors.New("no way to the overlay")
+		}
+		near, far := net.Pipe()
+		overlays.Go(func() {
+			defer far.Close()
+			if network == "tcp" {
+				if asked, err := readEnclaveResolverTcp(far, enclaveResolverTcpByteCount); err != nil || !slices.Equal(asked, message) {
+					t.Errorf("the overlay was asked %x over TCP: %v", asked, err)
+				}
+				_ = writeEnclaveResolverTcp(far, answer(4712, "192.0.2.66"))
+				return
+			}
+			asked := make([]byte, enclaveResolverTcpByteCount)
+			if count, err := far.Read(asked); err != nil || !slices.Equal(asked[:count], message) {
+				t.Errorf("the overlay was asked %x over UDP: %v", asked[:count], err)
+			}
+			for _, datagram := range [][]byte{answer(4712, "192.0.2.66"), message, {0x12}, answer(4711, "192.0.2.10")} {
+				if _, err := far.Write(datagram); err != nil {
+					t.Errorf("the resolver stopped before its answer: %v", err)
+				}
+			}
+		})
+		return near, nil
+	}
+	if reply, addrs := testEnclaveResolverAnswer(t, world.resolver.Answer(t.Context(), message, true)); reply.RCode != dnsmessage.RCodeSuccess ||
+		!slices.Equal(addrs, []netip.Addr{netip.MustParseAddr("192.0.2.10")}) {
+		t.Errorf("over UDP the container was answered %v %v", reply.RCode, addrs)
+	}
+	if reply, addrs := testEnclaveResolverAnswer(t, world.resolver.Answer(t.Context(), message, false)); reply.RCode != dnsmessage.RCodeServerFailure || len(addrs) != 0 {
+		t.Errorf("over TCP the container was answered %v %v", reply.RCode, addrs)
+	}
+	reached = false
+	if reply, addrs := testEnclaveResolverAnswer(t, world.resolver.Answer(t.Context(), message, true)); reply.RCode != dnsmessage.RCodeServerFailure || len(addrs) != 0 {
+		t.Errorf("with no way to the overlay the container was answered %v %v", reply.RCode, addrs)
+	}
+	if len(world.looked()) != 0 {
+		t.Errorf("a private name was looked up in public: %v", world.looked())
+	}
+}
+
 // An asker that does not read its answer is let go once the answer waited as long as a question may, and the place it
 // had goes to the next asker.
 func TestEnclaveResolverLetsGoOfAnAskerThatDoesNotRead(t *testing.T) {

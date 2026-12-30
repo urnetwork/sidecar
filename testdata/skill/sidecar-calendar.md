@@ -18,7 +18,10 @@ Use `calendar_update` and `calendar_delete` with each event's uid from `calendar
 one occurrence by its start or ask for the whole series; naming neither changes nothing and answers scope_required.
 
 What waits for the person:
-- In a run that has read nothing untrusted, a write without attendees goes at once.
+- The first change that a session's agents make to a Google calendar waits for the person's yes. A yes to all of it
+  holds for the rest of the session on that account.
+- After that, and on every other calendar, a run that has read nothing untrusted writes at once where an event has no
+  attendees.
 - After reading mail or events, adding, changing or removing events waits for approval, one decision a batch. Over
   MCP every write waits.
 - A write to an event with attendees always waits, since the calendar mails them.

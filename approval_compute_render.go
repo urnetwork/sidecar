@@ -712,8 +712,12 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		return fmt.Sprintf("Unsubscribe from the list at host %s: one POST of List-Unsubscribe=One-Click to %s, through an exit of URnetwork's network, for the message this approval names; the list learns only that its address unsubscribes",
 			self.named("url.host", self.named("host", "")), self.named("url", ""))
 	case SidecarActionCalendarWrite:
-		return fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
+		meaning := fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
 			self.named("calendar_name", ""), self.named("calendar_host", ""))
+		if approvalAsksSessionYes(action) {
+			meaning += ". " + approvalMeaningSentences[ApprovalNoteDoesCalendarSession]
+		}
+		return meaning
 	case SidecarActionServiceWrite:
 		call := action.GetServiceCall()
 		effect := "it changes the person's own data"

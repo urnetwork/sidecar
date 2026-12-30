@@ -38,7 +38,7 @@ const (
 	DirectoryRoleSignatures = "signatures"
 	// they are an Owner, whom no built-in role is given in its place
 	DirectoryRoleOwner = "owner"
-	// another of their groups has a built-in role that comes first
+	// they have a built-in role that comes first, by a person's hand or by another of their groups
 	DirectoryRoleOther = "other_role"
 )
 
@@ -269,10 +269,13 @@ func (self *directoryRolesRead) waits(role *DirectoryRole) bool {
 }
 
 // Whether an earlier built-in role than this one is the member's by another group: Admin, then Billing admin, then
-// Auditor, since a person has one.
+// Auditor, since a person has one. And whether they have one by a person's hand, which this one would take from them.
 func (self *directoryRolesRead) otherBuiltIn(role *DirectoryRole, memberId Id) bool {
 	if role.role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
 		return false
+	}
+	if held := self.state.Member(memberId).GetRole(); held != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held < role.role.BuiltIn {
+		return true
 	}
 	for _, other := range self.roles {
 		if other.role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED || role.role.BuiltIn <= other.role.BuiltIn || other.Group == "" {

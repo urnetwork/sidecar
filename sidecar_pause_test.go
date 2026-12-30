@@ -817,6 +817,50 @@ func TestSidecarForegroundFillReadRequiresItsOriginalGenerationAndAuthority(t *t
 	}
 }
 
+// An app opened cold for one fill spells its member's addresses by the label that the last start kept, before its first
+// pass has read the zone.
+func TestSidecarForegroundFillKnowsTheKeptLabel(t *testing.T) {
+	networkId := testConfigId("network of a cold fill")
+	zone := &DnsZone{NetworkId: networkId, Root: testLabelRoot, Label: "a7q2m9x4k1", Version: 1}
+	core, _, _, block := newTestDnsLabelsSidecar(t, networkId, zone)
+	core.ctx, core.runningGenerationNumber = t.Context(), NewMonitorValue(int64(1))
+	core.leg = &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{client: &EvsClient{args: &EvsClientArgs{}}}}}
+	core.settings.UserRoot = testLabelRoot
+	labels, err := core.NetworkLabels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := labels.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: zone.Label}); err != nil {
+		t.Fatal(err)
+	}
+	grant := &sidecarForegroundWindow{kind: SidecarWindowFill, until: core.clock.Now().Add(time.Hour), ctx: t.Context()}
+	foreground := &sidecarForeground{core: core, windows: map[*sidecarForegroundWindow]struct{}{grant: {}}}
+	run := &mailComponentRun{ctx: t.Context(), env: &SidecarEnv{Identity: &SidecarIdentity{Generation: 1}}}
+	engine := NewAclEngine(Id{}, nil, nil, nil)
+	if err := engine.Install(&AclState{pin: aclTestEnginePin(1, "cold fill")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine}
+	mail := &MailClient{sidecar: core, componentRun: run, clock: core.clock}
+	binding := mail.bindForegroundFill(foreground, grant, run, follower)
+	if binding == nil {
+		t.Fatal("the fill bound no readers")
+	}
+	// the mailcfg reader takes its zone from the binding it is built over
+	reader := &MailConfig{network: binding.Network}
+	if got, _, err := reader.zone(); err != nil || got.Root != testLabelRoot || got.Net != zone.Label {
+		t.Fatalf("the fill's addresses are spelled under %+v: %v", got, err)
+	}
+	if binding.Gate != nil || binding.Api != nil {
+		t.Error("the fill bound more than its readers")
+	}
+	block.stateLock.Lock()
+	defer block.stateLock.Unlock()
+	if block.zoneCount != 0 {
+		t.Errorf("the fill asked for the zone %d times", block.zoneCount)
+	}
+}
+
 // The follower that a member replica opens may begin a Genesis where its host may: an app's, which is a device client's
 // child, for its network or its own island. A full member page's knows that its browser may hold one. No other's does.
 func TestMemberReplicaFollowerBeginsItsHostsGenesis(t *testing.T) {

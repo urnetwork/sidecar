@@ -508,6 +508,27 @@ func TestHumanInputDeviceAsksAgain(t *testing.T) {
 	}
 }
 
+// A dialog that ends because its app or the app's key went is no Cancel (§37.17): the request ends once, as a device that
+// can't ask, and any other end of a dialog is the person's.
+func TestHumanInputDeviceEndIsNoCancel(t *testing.T) {
+	for _, ending := range []error{ErrHumanInputUnavailable, ErrHumanInputNotHere, ErrHumanInputDeclined, errors.New("the dialog closed")} {
+		device, _, request := newTestHumanDevice(t)
+		dialogCount := 0
+		device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+			dialogCount++
+			return nil, ending
+		}
+		wants := ErrHumanInputDeclined
+		if errors.Is(ending, ErrHumanInputUnavailable) {
+			wants = ending
+		}
+		answer, err := (&humanInputAppDevice{humanInputDevice: device}).Prompt(t.Context(), request)
+		if answer != nil || err != wants || dialogCount != 1 {
+			t.Errorf("a dialog that ended with %v, %d times: %v", ending, dialogCount, err)
+		}
+	}
+}
+
 // Only the person's Cancel, the call's end or its deadline ends the tries, and none of them waits for another answer.
 func TestHumanInputDeviceTriesEnd(t *testing.T) {
 	for _, ending := range []string{"cancel", "call", "deadline"} {

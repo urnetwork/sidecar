@@ -407,6 +407,13 @@ type ApprovalEarlierAct struct {
 	approvalId Id
 }
 
+// A yes of the person's that holds for the rest of a session, as an action that asks for one names it to the gate
+// (record_approval_session.go): which earlier requests asked for the same.
+type ApprovalSessionYes interface {
+	// Whether action, which a request of runId asked for, asks for this yes too: of the same session, for the same thing.
+	AsksSame(runId Id, action *protocol.CanonicalAction) bool
+}
+
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
@@ -457,6 +464,9 @@ type SidecarAction struct {
 	// The agent's own words about the action, filed as ApprovalRequest.summary and shown to an approver as
 	// untrusted text, never as the action (D-MCP-17). Empty for none.
 	Summary string
+	// Set for an action that asks for a yes to the rest of its session: the gate files no second request beside one that
+	// waits for the same yes, and answers ErrApprovalSessionYes once it is given. Never authorizes. Nil files one each time.
+	SessionYes ApprovalSessionYes
 	// The component's effect, live and set by the caller, which Authorize runs once its use is reserved, or at
 	// once under a standing grant (plan-MCP-effect-seam). The gate refuses an action without one.
 	Effect SidecarEffect
@@ -649,6 +659,9 @@ var ErrSidecarEffectNotDone = errors.New("the effect did not happen")
 type ApprovalPendingError struct {
 	// The request the decision will name, which a person sees in `ur approve`.
 	ApprovalId Id
+	// The request is another action's of the same session, which waits for the yes that this one needs too
+	// (SidecarAction.SessionYes): its decision spends nothing here, and the action is presented again after it.
+	Shared bool
 }
 
 // Names the request and nothing of the action.

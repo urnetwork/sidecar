@@ -307,3 +307,47 @@ func TestAWokenPhoneSendsNoMail(t *testing.T) {
 		}
 	}
 }
+
+// An app with its own core has no act of its own that enables mail where another device did, so the network's mail
+// being on starts its sender, and mail off for the network stops it. ur's daemon waits for its own enable.
+func TestMailSenderRunsInEveryAppWhereTheNetworkHasMail(t *testing.T) {
+	for _, host := range []struct {
+		name    string
+		profile MailHostProfile
+		app     bool
+		sends   bool
+	}{
+		{name: "Android", profile: MailHostProfileAndroid, sends: true},
+		{name: "iOS", profile: MailHostProfileIos, sends: true},
+		{name: "ur.io's page", profile: MailHostProfilePage, sends: true},
+		{name: "a computer's app", profile: MailHostProfileDaemon, app: true, sends: true},
+		{name: "ur's daemon", profile: MailHostProfileDaemon},
+	} {
+		sender := newTestMailSenderRun(t, &mailComponentIdleProver{entered: make(chan struct{}, 1)}, (&testMailSenderResolvers{}).factory)
+		client, run := sender.client, sender.run
+		client.settings.Profile = host.profile
+		if host.app {
+			client.sidecar.host = &testMailAppHost{SidecarHost: client.sidecar.host}
+		}
+		setTestMailNetworkEnabled(client, true)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); status.Running != host.sends || !host.sends && status.Problem != MailSenderNotEnabledHere {
+			t.Fatalf("%s with the network's mail on: %+v", host.name, status)
+		}
+		setTestMailNetworkEnabled(client, false)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running {
+			t.Fatalf("%s with the network's mail off: %+v", host.name, status)
+		}
+	}
+}
+
+// A computer's app's host: it names a foreground policy, as every app's does, and isn't held to the foreground.
+type testMailAppHost struct {
+	SidecarHost
+}
+
+// See SidecarForegroundHost.
+func (self *testMailAppHost) SidecarForegroundSettings() SidecarForegroundSettings {
+	return SidecarForegroundSettings{}
+}

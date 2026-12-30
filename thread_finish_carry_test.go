@@ -149,6 +149,16 @@ func TestThreadFinishOutlivesItsCaller(t *testing.T) {
 		answered := make(chan error, 1)
 		go func() { answered <- h.ApplyThread(ctx, choice, sheet.Digest, SidecarActConfirmed) }()
 		<-runner.started
+		var carried *threadCarried
+		func() {
+			carries := &h.threads.work.carries
+			carries.stateLock.Lock()
+			defer carries.stateLock.Unlock()
+			carried = carries.held[sheet.Digest]
+		}()
+		if carried == nil {
+			t.Fatal("the Harness carries no work of the confirmed sheet")
+		}
 		leave()
 		if err := <-answered; !errors.Is(err, context.Canceled) {
 			t.Fatalf("the caller that went heard %v", err)
@@ -163,6 +173,11 @@ func TestThreadFinishOutlivesItsCaller(t *testing.T) {
 		}
 		if held, err := store.Get(t.Context(), filed.Thread.Id); err != nil || held.Thread.State != want {
 			t.Errorf("closed %t: the thread is %+v, %v", closes, held, err)
+		}
+		// a caller still there hears why it ended: the Harness closed, and nobody changed the thread
+		<-carried.told
+		if errors.Is(carried.err, ErrHarnessClosed) != closes || (carried.err != nil) != closes {
+			t.Errorf("closed %t: the work ended with %v", closes, carried.err)
 		}
 	}
 }

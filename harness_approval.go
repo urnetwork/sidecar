@@ -87,6 +87,9 @@ type HarnessAuthorizeRequest struct {
 	Template       []byte
 	// The agent's own words about the action, shown to an approver as untrusted text.
 	Summary string
+	// See SidecarAction.SessionYes: with it, Authorize answers ErrApprovalSessionYes once the person said yes for the
+	// session, to another action's request that this one waited on too. The caller then builds the action without asking.
+	SessionYes ApprovalSessionYes
 	// Required: the effect the gate runs.
 	Effect SidecarEffect
 }
@@ -184,6 +187,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	action.Uses = request.Uses
 	action.Template = request.Template
 	action.Summary = request.Summary
+	action.SessionYes = request.SessionYes
 	action.Effect = request.Effect
 
 	// every change of any approval wakes the wait, which reads its own approval again; subscribed before the first
@@ -303,6 +307,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		case ApprovalStatusDenied, ApprovalStatusCancelled, ApprovalStatusExpired:
 			resumeWork()
 			self.emitResolved(approvalId)
+			if pending.Shared && status.State != ApprovalStatusDenied {
+				// nobody answered the request that this action waited on, which was another's: it asks for itself
+				continue
+			}
 			return nil, fmt.Errorf("%w: approval %s is %s", ErrHarnessApprovalRefused, approvalId, status.State)
 		}
 		if status.State != ApprovalStatusPending && (presentedWith == nil || presentedWith.ApprovalId != approvalId ||
@@ -317,7 +325,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
 		// else waits for the approval to move
 		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
-			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, Action: request.Action, facts: request.yesFacts(), NotAfter: status.NotAfter, actVersion: actVersion}
+			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, Action: request.Action, facts: request.yesFacts(), NotAfter: status.NotAfter, actVersion: actVersion, shared: pending.Shared}
 		}
 		setWaiting(true)
 		for moved := false; !moved; {
@@ -344,7 +352,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			if err != nil {
 				return nil, err
 			}
-			if now.State == ApprovalStatusCancelled {
+			if now.State == ApprovalStatusCancelled && !pending.Shared {
 				// taken back, by the call's own agent or an approver: the gate would ask for the same action anew
 				if err := self.callStopped(ctx); err != nil {
 					self.emitLeft(announcedIds)
@@ -504,7 +512,7 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
-			if approvalPersonAlone(render.Kind) {
+			if approvalPersonAlone(render.Kind) || slices.ContainsFunc(render.Meanings, func(note *ApprovalNote) bool { return note.Id == ApprovalNoteDoesCalendarSession }) {
 				pending.Evidence = []string{"device", "presence"}
 			}
 			pending.Text = render.Text()

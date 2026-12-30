@@ -289,6 +289,9 @@ func (self *MailVault) entryForPasskey(ctx context.Context, args *MailPasskeyCre
 	case entry.GetPasskey() != nil && !args.Replace:
 		return nil, 0, ErrMailPasskeyStands
 	}
+	if err := self.checkPasskeySite(ctx, entry, args.RpId); err != nil {
+		return nil, 0, err
+	}
 	return entry, version, nil
 }
 
@@ -369,6 +372,9 @@ func (self *MailVault) passkeyToSign(ctx context.Context, args *MailPasskeyAsser
 	}
 	if passkey.GetRpId() != args.RpId || !mailPasskeySiteHolds(entry, args.RpId) {
 		return nil, ErrMailPasskeyRpMismatch
+	}
+	if err := self.checkPasskeySite(ctx, entry, args.RpId); err != nil {
+		return nil, err
 	}
 	credentialId, err := IdFromBytes(passkey.GetCredentialId())
 	if err != nil {
