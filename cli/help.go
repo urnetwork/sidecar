@@ -148,7 +148,9 @@ func urHelpWord(args []string) (command []string, ok bool) {
 	if root == nil || slices.ContainsFunc(args, func(word string) bool { return strings.HasPrefix(word, "-") }) {
 		return nil, false
 	}
-	if before, rest := root.Match(args[:at]); 0 < len(rest) || before.Takes("help") {
+	// ur harness takes any prompt, but not the one word help, nor that with one of its commands
+	isHarnessHelp := args[0] == "harness" && at == 1 && (len(args) == 2 || len(args) == 3 && urHarnessSubcommands[args[2]] != nil)
+	if before, rest := root.Match(args[:at]); 0 < len(rest) || before.Takes("help") && !isHarnessHelp {
 		return nil, false
 	}
 	return urHelpPath(slices.Delete(slices.Clone(args), at, at+1)), true

@@ -72,6 +72,9 @@ type urCommand struct {
 	// Answers why the arguments past its name are refused, or empty: an option of another command, whose usage line
 	// alone would not say where it belongs. Printed to stderr, and ur exits as for a usage error. Nil refuses nothing.
 	refuses func(args []string) string
+	// Answers the arguments past its name as docopt takes them, and the usage lines that they are of, for a command whose
+	// first word may be any text. Nil takes them as they are, by every line.
+	arrange func(args []string) (arranged []string, usage string)
 	// Runs it with argv as given past its name, docopt's parse and ur's -h left out, answering the exit status: a
 	// command that passes another program's argv on, as ur git does. Set, run is not called.
 	raw func(ctx context.Context, cli *urCli, args []string) int
@@ -236,6 +239,8 @@ type urSettings struct {
 	Signup *urSignupSettings
 	// ur logout's review and tries (cmd_logout.go).
 	Logout *urLogoutSettings
+	// A prompt of ur harness (cmd_harness_prompt.go).
+	HarnessPrompt *urHarnessPromptSettings
 	// The size of the daemon's own log under <state>/log (daemon_log_file.go).
 	DaemonLog *urDaemonLogSettings
 }
@@ -296,6 +301,7 @@ func defaultUrSettings() *urSettings {
 		Doctor:            defaultUrDoctorSettings(),
 		Signup:            defaultUrSignupSettings(),
 		DaemonLog:         defaultUrDaemonLogSettings(),
+		HarnessPrompt:     defaultUrHarnessPromptSettings(),
 	}
 }
 
@@ -320,6 +326,11 @@ type urCli struct {
 	stderr            io.Writer
 	// whether stdin is a terminal, which decides what bare ur does
 	stdinIsTerminal func() bool
+	// Whether stderr is one, which decides whether ur harness says there what its agent does.
+	stderrIsTerminal func() bool
+	// Whether a person typed this command with words among its own, and whether it can ask at the terminal now
+	// (cmd_harness_typed_unix.go).
+	typedHere func(words ...string) (typed bool, foreground bool)
 	// whether stdout is a terminal, which decides whether ur search shows untrusted text and drops control characters
 	// (cmd_search.go)
 	stdoutIsTerminal func() bool
@@ -448,6 +459,8 @@ func newUrCli() *urCli {
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
+	cli.stderrIsTerminal = func() bool { return isTerminal(os.Stderr) }
+	cli.typedHere = urTypedHere
 	return cli
 }
 
@@ -567,12 +580,17 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		}
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
+	given := args
+	if command.arrange != nil {
+		arranged, lines := command.arrange(args[1:])
+		args, usage = append([]string{command.name}, arranged...), lines
+	}
 	options, err := parseUrCommandUsage(parser, usage, args)
-	if err != nil && usage != command.usage {
+	if err != nil && usage != command.usage && command.arrange == nil {
 		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
-		return self.wrongUse(args)
+		return self.wrongUse(given)
 	}
 	code := self.commandExit(command.name, command.run(ctx, self, options))
 	self.sayNewerVersion(ctx, command.name)

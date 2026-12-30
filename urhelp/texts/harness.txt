@@ -1,12 +1,21 @@
-ur harness: talk to an agent, and watch it work
+ur harness: talk to an agent, or give it one prompt and get the answer
 
-Opens the Harness, ur's own agent, full screen, with the last session you left.
-Type what you want done; it asks you before it sends, pays or deletes. A session
-stays open when you leave, and /help lists what you can type. Without a terminal
-it reads lines from standard input, treats them as text it can't trust, and ends
-with status 4 where something waits for a person.
+By itself it opens the Harness, ur's own agent, full screen, in the session you
+left. Say what you want done. It looks things up by itself, and asks you before
+it mails someone new, publishes or pays.
+
+With a prompt it does that and ends. The answer alone goes to standard output.
+What comes by a pipe is material for the prompt, or the prompt where there is no
+other. Questions are asked at your terminal. Without one nothing is approved:
+ur says what waits, and how to go on.
+
+It ends with status 0 when the work is done, 1 when it failed or came to a
+limit, 2 for a wrong use, 4 where something waits for you, and 130 for Ctrl-C.
 
 Options:
+  <prompt>  what you want done, in quotes or as it is; - reads it from standard
+      input
+  -c  what follows is a prompt, also where it reads like a command below
   --agent=<name>  the open session with this name, or a new one so named; ur
       picks a name if left out
   --model=<name>  the model of a new session, such as local-gemma-4-e4b-off; the
@@ -16,9 +25,9 @@ Options:
       build, files, ops or research
   --plan  first show a plan, and start on it once you agree
   --run-budget=<usd>  the most that a new session may spend, in dollars such as
-      2.50; it opens as with --plain
-  --plain  one line after another, not full screen
-  --json   the events as JSON, one a line; what you type is read all the same
+      2.50; without a prompt it opens as with --plain
+  --plain  a session of one line after another, not full screen
+  --json   the events as JSON, one a line, in place of the answer
   --enclave=<name>  a session in this enclave of yours, or a new one there
   --device=<device>  a session on another device of yours, by the device's name
       or id; your computer asks for your unlock first
@@ -27,13 +36,15 @@ Options:
 
 Examples:
   ur harness
-      the last session, or a new one
-  ur harness --agent=garden --task=research
-      the session garden, on the model you picked for research
-  ur harness --plan --model=chutes-qwen3.8-27b-tee-high
-      a new session on that model, which plans first
-  ur harness --device=dana-laptop
-      a session that runs on dana-laptop
+      the last session, or a new one, full screen
+  ur harness "add up what we spent on the garden in May"
+      the answer, from a session of its own
+  cat may.csv | ur harness --agent=garden "add these up"
+      the sum of what is in the file, in the session garden
+  ur harness --agent=garden "what cost the most?"
+      a second prompt in the same session
+  ur harness < question.md
+      the answer to what the file asks
 
 See also:
   ur agents

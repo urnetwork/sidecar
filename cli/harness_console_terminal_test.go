@@ -62,7 +62,8 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		{name: "shell plain alias", args: []string{"--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
 			mode: sidecar.DaemonModeControl, vault: true, instance: "console-fixture", code: urExitFailed},
 		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
-		{name: "explicit redirected input", args: []string{"harness"}, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
+		{name: "no prompt on redirected input", args: []string{"harness"}, code: urExitUsage, diagnosis: "standard input has no prompt"},
+		{name: "a prompt", args: []string{"harness", "add them up"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "explicit redirected output", args: []string{"harness"}, stdinTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "json", args: []string{"harness", "--json"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "conflicting output modes", args: []string{"harness", "--plain", "--json"}, stdinTty: true, stdoutTty: true,
@@ -184,7 +185,7 @@ func TestUrHarnessConsoleRequiresBothOwners(t *testing.T) {
 		if code != urExitOk || acquired != wantAcquired || released != (scenario == "unknown display") {
 			t.Errorf("%s: exit %d, acquired %v, released %v", scenario, code, acquired, released)
 		}
-		if !strings.Contains(stdout.String(), "ur speaks MCP") || strings.Contains(stdout.String(), "\x1b") || stderr.Len() != 0 {
+		if !strings.Contains(stdout.String(), "Start here:") || strings.Contains(stdout.String(), "\x1b") || stderr.Len() != 0 {
 			t.Errorf("%s: stdout %q, stderr %q", scenario, stdout.String(), stderr.String())
 		}
 	}
