@@ -149,7 +149,7 @@ func (self *urCli) scriptArgs(ctx context.Context, place *urScriptPlace) (*urScr
 			return self.callForScript(ctx, method, params, result)
 		},
 		Copy: func(ctx context.Context, repoId sidecar.Id) error {
-			_, err := session.copyOf(ctx, repoId)
+			_, err := session.copyOf(ctx, repoId, true)
 			return err
 		},
 	}

@@ -144,14 +144,22 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 		return nil, err
 	}
 	reply := &ScriptCopyReply{Directory: filepath.Join(self.copies, params.RepoId.String())}
-	if self.isGit(ctx, params.RepoId) {
+	if params.Git || self.isGit(ctx, params.RepoId) || harnessRepoMode(ctx, self.network, params.RepoId) == scriptRefModeGit {
 		copied, err := self.openCopy(ctx, params.RepoId)
 		if err != nil {
 			return nil, err
 		}
-		if reply.Clone = copied == nil; copied != nil {
+		if copied != nil {
 			copied.Close()
+			if self.hasClone(ctx, params.RepoId) {
+				return reply, nil
+			}
+			// the history of when it was one of files, all of it evs's
+			if err := os.RemoveAll(reply.Directory); err != nil {
+				return nil, err
+			}
 		}
+		reply.Clone = true
 		return reply, nil
 	}
 	reply.History = true

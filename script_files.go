@@ -267,7 +267,7 @@ func (self *scriptFiles) repos(ctx context.Context) *ScriptReposReply {
 	for repoId, remote := range self.network.EvsRepoRemotes(kinds) {
 		for _, repo := range reply.Repos {
 			if repo.RepoId == repoId {
-				repo.Git = remote.RefMode == scriptRefModeGit || remote.RefMode == "" && made()[repoId]
+				repo.Git = self.isGitOf(ctx, repoId, remote.RefMode, made)
 			}
 		}
 	}

@@ -52,7 +52,7 @@ func (self *urScript) runGit(ctx context.Context, call *bash.Call, words []strin
 	if !repo.Git && !slices.Contains(urScriptHistoryCommands, command) {
 		return call.Fail("%s", errUrScriptSaved), true
 	}
-	directory, err := self.copyOf(ctx, repo.RepoId)
+	directory, err := self.copyOf(ctx, repo.RepoId, repo.Git)
 	if err != nil {
 		return call.Fail("%s", err), true
 	}
@@ -81,10 +81,10 @@ func (self *urScript) runGit(ctx context.Context, call *bash.Call, words []strin
 	return reply.ExitCode, true
 }
 
-// The folder on this computer where git runs for a repo, made on its first use.
-func (self *urScript) copyOf(ctx context.Context, repoId sidecar.Id) (string, error) {
+// The folder on this computer where git runs for a repo, made on its first use. isGit is for one that git is known to write.
+func (self *urScript) copyOf(ctx context.Context, repoId sidecar.Id, isGit bool) (string, error) {
 	reply := &sidecar.ScriptCopyReply{}
-	if err := self.cli.awaitDaemon(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{Network: self.network, RepoId: repoId}, false, reply); err != nil {
+	if err := self.cli.awaitDaemon(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{Network: self.network, RepoId: repoId, Git: isGit}, false, reply); err != nil {
 		return "", err
 	}
 	if reply.Refusal != nil {

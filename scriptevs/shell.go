@@ -112,7 +112,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
 				reply := &sidecar.ScriptCopyReply{}
-				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId, Git: true}, reply); err != nil {
 					return err
 				}
 				return ErrorOf(reply.Refusal)

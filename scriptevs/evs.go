@@ -40,6 +40,9 @@ type Evs struct {
 	absent     []string
 }
 
+// A Git repository that was refused a change twice, before and after its folder was to be a working copy.
+var errUncopied = errors.New("this is a Git repository, and its working copy can't be opened now, so nothing was changed")
+
 var (
 	_ urbash.Evs          = (*Evs)(nil)
 	_ urbash.AbsentTeller = (*Evs)(nil)
@@ -133,6 +136,8 @@ func ErrorOf(refusal *sidecar.ScriptRefusal) error {
 		err = urbash.ErrChanged
 	case refusal.Text != "":
 		err = errors.New(refusal.Text)
+	case refusal.Kind == sidecar.ScriptUncopied:
+		err = errUncopied
 	default:
 		err = fs.ErrPermission
 	}

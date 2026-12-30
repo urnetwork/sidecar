@@ -63,3 +63,45 @@ func TestAgentsScriptChangesAGitRepositoryInItsFolder(t *testing.T) {
 		}
 	}
 }
+
+// SHL-14. That git writes a repository isn't known at each moment, since a client says it of the newest version alone. A
+// script that finds it unknown changes the repository all the same, whatever looked at it before, and reads the changes of
+// its own run and not what stands on main.
+func TestAgentsScriptChangesAGitRepositoryWhoseModeIsUnknown(t *testing.T) {
+	const change = `sed -i 's/first/twice/' /evs/boat/README.md`
+	run := func(script string) [2]any {
+		return [2]any{sidecar.HarnessToolUrBash, map[string]any{"command": script}}
+	}
+	git := func(words ...string) [2]any { return [2]any{sidecar.HarnessToolGit, map[string]any{"args": words}} }
+	for name, before := range map[string][][2]any{
+		"at once": {},
+		"after looks by the script": {run(`find /evs/boat -type f -name '*lamp*' -exec sed -i 's/first/twice/' {} +`), run(`git -C /evs/boat status`),
+			run(`cat /evs/boat/README.md`), run(`cat /evs/boat/src/lamp.txt`)},
+		"after git's own": {git("status"), git("-C", "/evs/boat", "status")},
+		"after a change":  {run(`sed -i 's/wick/glass/' /evs/boat/src/lamp.txt`)},
+	} {
+		for _, isKnownFirst := range []bool{false, true} {
+			callCount := 0
+			call := sidecar.CallCopiesToolForTest(t, func() bool { return !isKnownFirst || len(before) <= callCount })
+			for _, one := range before {
+				call(one[0].(string), one[1].(map[string]any))
+				callCount += 1
+			}
+			changed, version := call(sidecar.HarnessToolUrBash, map[string]any{"command": change})
+			if version != 2 || strings.Contains(changed, "denied") || !strings.Contains(changed, "[sidecar] changed /evs/boat/README.md: 1 line changed") {
+				t.Errorf("%s, known before %t, at version %d: %s", name, isKnownFirst, version, changed)
+				continue
+			}
+			call("write", map[string]any{"path": "/evs/boat/src/lamp.txt", "content": "oil\nlamp\n"})
+			for script, want := range map[string]string{`cat /evs/boat/README.md`: "Read me twice.", `grep -c oil /evs/boat/src/lamp.txt`: "1\n", `sed -n 1p /evs/boat/src/lamp.txt`: "oil\n",
+				`git -C /evs/boat status -s`: " M README.md\n M src/lamp.txt\n"} {
+				if answer, _ := call(sidecar.HarnessToolUrBash, map[string]any{"command": script}); !strings.HasPrefix(answer, want) {
+					t.Errorf("%s, known before %t: %s says %q", name, isKnownFirst, script, answer)
+				}
+			}
+			if pushed, version := call(sidecar.HarnessToolUrBash, map[string]any{"command": `cd /evs/boat && git commit -qam Oil && git push`}); version != 3 || !strings.Contains(pushed, "main -> main") {
+				t.Errorf("%s, known before %t, at version %d: %s", name, isKnownFirst, version, pushed)
+			}
+		}
+	}
+}

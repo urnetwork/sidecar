@@ -192,6 +192,45 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 	}
 }
 
+// SHL-14. A repository whose mode isn't known now is one that git writes where its folder is a clone, and where a save was
+// refused for it. The history that is kept for one of files says nothing of the kind.
+func TestScriptKnowsAGitRepoByItsClone(t *testing.T) {
+	for name, one := range map[string]struct {
+		stands  map[string]string
+		read    string
+		isClone bool
+	}{
+		"nothing":   {read: "on main\n"},
+		"a clone":   {stands: map[string]string{".git/HEAD": "ref: refs/heads/main\n", "a.txt": "in the clone\n"}, read: "in the clone\n", isClone: true},
+		"a history": {stands: map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/" + scriptHistoryName: "1", "a.txt": "older\n"}, read: "on main\n"},
+	} {
+		network := newHarnessTestNetwork()
+		repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+		repo.put("a.txt", "on main\n", NewId(), &EvsPushProvenance{})
+		files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, unset: map[Id]bool{repoId: true}}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir()}
+		for path, content := range one.stands {
+			held := filepath.Join(files.copies, repoId.String(), filepath.FromSlash(path))
+			if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(held, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read, err := files.read(t.Context(), &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: repoId, Path: "a.txt"}})
+		if err != nil || string(read.Content) != one.read || files.repos(t.Context()).Repos[0].Git != one.isClone {
+			t.Errorf("%s: read %+v, %v", name, read, err)
+		}
+		if way, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: repoId, Git: true}); err != nil || way.Refusal != nil || way.History || way.Clone == one.isClone {
+			t.Errorf("%s: the way after a refused save: %+v, %v", name, way, err)
+		}
+		saved, err := files.save(t.Context(), &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "b.txt", Content: []byte("new\n")}}})
+		if err != nil || saved.Refusal != nil || saved.Copied != one.isClone || (len(repo.written()) == 0) != one.isClone {
+			t.Errorf("%s: a save: %+v, %d pushes, %v", name, saved, len(repo.written()), err)
+		}
+	}
+}
+
 // A copy that git.run marked as holding an untrusted push taints an agent's runs before a byte of it is given.
 func TestScriptCopyKeepsItsMark(t *testing.T) {
 	network := newHarnessTestNetwork()
