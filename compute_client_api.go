@@ -1279,7 +1279,7 @@ func computeOptionalTimeOf(millis *int64) *time.Time {
 // YYYY-MM, UTC.
 func (self *SidecarApi) ComputeStatementLots(ctx context.Context, month string) (json.RawMessage, error) {
 	if !computeMonthValid(month) {
-		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
+		return nil, computeArgsError(computeStatementRoute, "a month is written like 2026-03")
 	}
 	answer := json.RawMessage{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
@@ -1300,7 +1300,7 @@ func (self *SidecarApi) ComputeStatementLots(ctx context.Context, month string) 
 func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*ComputeStatement, error) {
 	settings := self.computeSettings()
 	if !computeMonthValid(month) {
-		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
+		return nil, computeArgsError(computeStatementRoute, "a month is written like 2026-03")
 	}
 	answer := struct {
 		Month      *string                      `json:"month"`

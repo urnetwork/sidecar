@@ -403,7 +403,7 @@ func (self *ProgramRun) firstPrompt(program *Program, inputs map[string]string) 
 		switch input.Kind {
 		case ProgramInputDate:
 			if _, err := time.Parse(time.DateOnly, value); err != nil {
-				return "", refuse(input.Name, "not a date as YYYY-MM-DD")
+				return "", refuse(input.Name, "not a date like 2026-03-14")
 			}
 		case ProgramInputText:
 			if !programPlainText(value, true) {

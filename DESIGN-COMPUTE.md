@@ -12824,6 +12824,9 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   | an id of anything | lower-case, with its dashes: `01a2c0c8-cf40-cc73-c035-5bf388cf31d4` | upper-case, without dashes, a beginning of 8 digits or more where only one thing asked for has it |
   | a time | RFC 3339, to the second, in UTC: `2026-12-29T15:12:00Z` | another zone, a date, milliseconds |
   | a size | bytes, as a number | |
+  | the form of a date, where a text or a refusal explains it | by an example, `2026-03-14` or `2026-03`, never by letters | |
+
+  Letters such as YYYY-MM-DD are no help to the model that we ship: " YYYY" and " yyyy" are two of the 219 words of Gemma 4 E4B's tokenizer, 233 of E2B's, that Google took out on 2026-11-03 because the model never learned them. Our model files are older and have them still.
 
   A member that means the same has the same name in every answer: `repo`, `path`, `id`, `time`, `size`, `version`, `url`. What the record signs, what devices and servers send each other, and what the apps read from the daemon stay as they are: this is what a model or a person reads.
 - **The tool does what it can** (CO-249). A refusal costs the model a turn, and a small model may not find its way back. So a tool puts the form of a call right itself where only one meaning is possible, and goes on: a title too long for its card, a plan's step too long for its line, a repository's name given for its id. Where it can't do the work itself, its answer names the call that does: a path of `/evs` given to a tool of the workspace is answered with `ur_bash`. It never guesses a target, a yes from the person or contents, and never cuts what the person decides by without saying so. Such a limit isn't in the tool's schema, where it would refuse the call first. The call stays in the record as the model made it.
