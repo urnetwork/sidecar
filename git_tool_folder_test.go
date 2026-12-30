@@ -90,7 +90,7 @@ func TestGitRunsInTheFolderThatIsNamed(t *testing.T) {
 	if text, err := world.answer("", "-C", "lamp", "log"); err != nil || !strings.Contains(text, "does not have any commits yet") {
 		t.Errorf("a commit from another folder went into the clone: %q, %v", text, err)
 	}
-	if text, err := world.answer("/tmp/lamp", "add", "-A"); err != nil || text != "" {
+	if text, err := world.answer("/tmp/lamp", "add", "-A"); err != nil || text != "[sidecar] staged 1 file, 1 line: a.txt\n" {
 		t.Errorf("git add from the clone: %q, %v", text, err)
 	}
 	if text, err := world.answer("/tmp/lamp", "commit", "-m", "first"); err != nil || !strings.Contains(text, "(root-commit)") {
@@ -119,7 +119,7 @@ func TestGitRunsInTheOneClone(t *testing.T) {
 	if text, err := world.answer("", "-C", "/evs/lantern", "status", "-s"); err != nil || !strings.Contains(text, "holds 1 changed file") {
 		t.Errorf("git status in the working copy: %q, %v", text, err)
 	}
-	if text, err := world.answer("", "add", "a.txt"); err != nil || text != "[sidecar] in /tmp/lamp\n" {
+	if text, err := world.answer("", "add", "a.txt"); err != nil || text != "[sidecar] in /tmp/lamp\n[sidecar] staged 1 file, 1 line: a.txt\n" {
 		t.Errorf("git add beside an untouched working copy: %q, %v", text, err)
 	}
 	world.write("second/b.txt", "two\n")
