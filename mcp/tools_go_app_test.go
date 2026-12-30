@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -95,6 +96,7 @@ func newTestGoAppEnv(t *testing.T) (*testEvsToolEnv, *testGoAppNetwork) {
 	t.Helper()
 	env := newTestEvsRepoEnv(t)
 	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
+	addEvsTools(catalog)
 	addGoAppTools(catalog)
 	catalog.Install(env.server)
 	network := &testGoAppNetwork{fakeMcpEvsNetwork: env.evs, serves: true}
@@ -181,6 +183,32 @@ func TestGoAppMcpActsInTheSessionsRun(t *testing.T) {
 	<-conn.served
 	if !network.outside[0].Ended() {
 		t.Error("the session's end isn't the run's")
+	}
+}
+
+// Both take a folder by each name of it that the evs tools answer or take.
+func TestGoAppMcpTakesEveryNameOfAFolder(t *testing.T) {
+	env, network := newTestGoAppEnv(t)
+	env.evs.names = map[sidecar.Id]string{env.general: "family"}
+	env.putWith(env.general, "apps/notes/go.mod", "module notes\n", env.tools.identity.SidecarId, testEvsCleanProvenance())
+	conn := env.conn("2025-11-25")
+	list := &mcpEvsListOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_list", map[string]any{"path": "/evs/family/apps/notes"}), list)
+	folders := []map[string]any{{"path": list.Path}, {"repo": list.Repo, "path": "apps/notes"}, {"repo": env.general.String(), "path": "/apps/notes/"},
+		{"path": "ur://plum-home/id:" + env.general.String() + "/apps/notes"}}
+	for _, folder := range folders {
+		testViewData(t, env.callTool(conn, "2025-11-25", sidecar.HarnessToolGoBuild, folder), &mcpGoAppOut{})
+		run := maps.Clone(folder)
+		run["sha256"] = testGoAppSha256
+		testViewData(t, env.callTool(conn, "2025-11-25", sidecar.HarnessToolGoRun, run), &mcpGoAppOut{})
+	}
+	if len(network.asks) != 2*len(folders) {
+		t.Errorf("%d calls reached the Go apps", len(network.asks))
+	}
+	for i, ask := range network.asks {
+		if ask.key != sidecar.GoAppKey(env.general, "apps/notes") {
+			t.Errorf("%v names %q", folders[i/2], ask.key)
+		}
 	}
 }
 

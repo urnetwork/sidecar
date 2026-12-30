@@ -87,11 +87,12 @@ type fileMailName struct {
 }
 
 // Whether a file of this whole path is the one that the mail names. A bare name fits any.
-func (self *fileMailName) fits(full string) bool {
+func (self *fileMailName) fits(set *fileNameSet, inside string) bool {
+	full := set.full(inside)
 	name := strings.TrimPrefix(self.name, "./")
 	switch {
-	case strings.HasPrefix(name, "ur://"):
-		return full == name
+	case isEvsPlaceText(name):
+		return full == name || slices.ContainsFunc(set.otherRoots, func(root string) bool { return root+inside == name })
 	case strings.Contains(name, "/"):
 		return full == name || strings.HasSuffix(full, "/"+name)
 	}
@@ -155,7 +156,7 @@ func attachFileMail(names []*fileMailName, settings *FileFindSettings, sets []*f
 			}
 			for _, name := range named {
 				// a file attached and named in one email is that email's once
-				if name.fits(full) && !slices.Contains(name.found, row) {
+				if name.fits(set, row.file.Path) && !slices.Contains(name.found, row) {
 					name.found = append(name.found, row)
 				}
 			}
@@ -266,7 +267,7 @@ func (self *MailClient) fileMailNames(ctx context.Context, args FileFindArgs, se
 		}
 		for _, name := range row.names {
 			strength := 1
-			if strings.HasPrefix(name, "ur://") {
+			if isEvsPlaceText(name) {
 				strength = 2
 			}
 			names = append(names, &fileMailName{name: name, strength: strength, match: match})

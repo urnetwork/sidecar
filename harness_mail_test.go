@@ -254,7 +254,7 @@ func TestHarnessMailAttachmentsListedOnly(t *testing.T) {
 		t.Fatalf("listed %d, read %d: %+v", message.AttachmentCount, read.AttachmentCount, read.Attachments)
 	}
 	for i, name := range []string{"a.pdf", "b.txt", "c.html"} {
-		if read.Attachments[i].Name != name || read.Attachments[i].ByteCount == 0 || read.Attachments[i].Type == "" {
+		if read.Attachments[i].Name != name || read.Attachments[i].Size == 0 || read.Attachments[i].Type == "" {
 			t.Errorf("attachment %d: %+v", i, read.Attachments[i])
 		}
 	}
@@ -284,7 +284,7 @@ func TestHarnessMailInvitationParsed(t *testing.T) {
 	}
 	found := false
 	for _, attachment := range read.Attachments {
-		if attachment.Name == "agenda.pdf" && 0 < attachment.ByteCount {
+		if attachment.Name == "agenda.pdf" && 0 < attachment.Size {
 			found = true
 		}
 	}
@@ -445,6 +445,17 @@ func TestHarnessMailReadByHit(t *testing.T) {
 	}
 	if _, err := read(`{"hit":"mail","id":"` + id + `"}`); !errors.Is(err, errHarnessHitAlone) {
 		t.Errorf("a hit with an id: %v", err)
+	}
+	// the repository that the list has beside an id may stand with it, and has to be the message's
+	for _, repo := range []string{mail.mailboxId.String(), "id:" + mail.mailboxId.String()} {
+		if result, err := read(`{"id":"` + id + `","repo":"` + repo + `"}`); err != nil || !strings.Contains(testHarnessMailRead(t, result).Text, "The words a search found.") {
+			t.Errorf("a message in %s: %+v, %v", repo, result, err)
+		}
+	}
+	for _, args := range []string{`{"id":"` + id + `","repo":"` + NewId().String() + `"}`, `{"id":"` + id + `","repo":"zebra"}`} {
+		if result, err := read(args); !errors.Is(err, errHarnessMailArgs) || result != nil || err.Error() != "repo takes "+MailTakesRepo {
+			t.Errorf("%s: %+v, %v", args, result, err)
+		}
 	}
 	if _, err := read(`{}`); !errors.Is(err, errHarnessMailArgs) {
 		t.Errorf("neither: %v", err)

@@ -37,7 +37,7 @@ func harnessPrivateSearch(network harnessDesignNetwork, result *SearchToolResult
 			if hit.Doc.Type != "file" {
 				continue
 			}
-			id, err := ParseId(hit.RepoId)
+			id, _, err := hit.Place()
 			if err != nil || id == (Id{}) {
 				return errHarnessSearchUnavailable
 			}

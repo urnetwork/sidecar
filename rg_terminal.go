@@ -22,7 +22,7 @@ func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error
 		return nil, ErrSearchRequest
 	}
 	for _, name := range RgPaths(in) {
-		if strings.HasPrefix(name, "ur://") {
+		if isEvsPlaceText(name) {
 			return nil, nil
 		}
 	}

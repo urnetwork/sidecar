@@ -25,7 +25,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -69,8 +68,8 @@ func DefaultMcpDirectorySettings() *McpDirectorySettings {
 // The tools' refusals, each constant.
 var (
 	errMcpDirectoryNone        = NewMcpError(McpCodeFailedPrecondition, "this network is personal, or its team directory is not made yet: an admin runs ur directory init in their own terminal", false)
-	errMcpDirectoryArguments   = NewMcpError(McpCodeInvalidArguments, "kind is run, worker or repo; member and repo are ids; untrusted is include; view is mine or incoming; cursor is one a page answered", false)
-	errMcpDirectoryTarget      = NewMcpError(McpCodeInvalidArguments, "target is repo:<id>, worker:<sidecar id> with an optional :tcp:<port>, or sock:<name token in hex>; access is deposit, reader or writer for a repo and dial for the rest; expires is an RFC 3339 time ahead; subject is sidecar or member", false)
+	errMcpDirectoryArguments   = NewMcpError(McpCodeInvalidArguments, "kind is run, worker or repo; member is an id; untrusted is include; view is mine or incoming; cursor is one a page answered", false)
+	errMcpDirectoryTarget      = NewMcpError(McpCodeInvalidArguments, "target is repo:<name or id>, worker:<sidecar id> with an optional :tcp:<port>, or sock:<name token in hex>; access is deposit, reader or writer for a repo and dial for the rest; expires is an RFC 3339 time ahead; subject is sidecar or member", false)
 	errMcpDirectoryNoTarget    = NewMcpError(McpCodeFailedPrecondition, "no such target is announced in the directory, or it does not serve what was asked", false)
 	errMcpDirectoryClosed      = NewMcpError(McpCodeFailedPrecondition, "the target takes no requests", false)
 	errMcpDirectoryLimit       = NewMcpError(McpCodeRefused, "a directory request limit is reached: wait for pending requests to be decided", false)
@@ -104,7 +103,7 @@ func mcpDirectoryPage(cursor string, count int, settings *McpDirectorySettings) 
 	if cursor != "" {
 		offset, err := strconv.Atoi(cursor)
 		if err != nil || offset < 0 || count < offset || strconv.Itoa(offset) != cursor {
-			return 0, 0, "", errMcpDirectoryArguments
+			return 0, 0, "", mcpRefusalOfMember(errMcpDirectoryArguments, "cursor", "an earlier page's next_cursor")
 		}
 		first = offset
 	}
@@ -124,7 +123,7 @@ func mcpDirectoryInclude(untrusted string) (bool, error) {
 	case "include":
 		return true, nil
 	}
-	return false, errMcpDirectoryArguments
+	return false, mcpRefusalOfMember(errMcpDirectoryArguments, "untrusted", "include, or is left out")
 }
 
 // Fences each withheld value of a stub.
@@ -159,7 +158,7 @@ type mcpDirectoryCoverageOut struct {
 
 // directory_list's result.
 type mcpDirectoryListOut struct {
-	Announcements []*sidecar.DirectoryStub `json:"announcements"`
+	Announcements []*mcpDirectoryAnnouncementOut `json:"announcements"`
 	// How many text fields the page's stubs do not return.
 	UntrustedWithheld int                     `json:"untrusted_withheld"`
 	Coverage          mcpDirectoryCoverageOut `json:"coverage"`
@@ -178,14 +177,14 @@ type mcpDirectoryRequestsIn struct {
 
 // directory_requests' result.
 type mcpDirectoryRequestsOut struct {
-	Requests          []*sidecar.DirectoryRequestStub `json:"requests"`
-	UntrustedWithheld int                             `json:"untrusted_withheld"`
-	NextCursor        string                          `json:"next_cursor,omitempty"`
+	Requests          []*mcpDirectoryAskedOut `json:"requests"`
+	UntrustedWithheld int                     `json:"untrusted_withheld"`
+	NextCursor        string                  `json:"next_cursor,omitempty"`
 }
 
 // directory_request's arguments.
 type mcpDirectoryRequestIn struct {
-	// repo:<id>, worker:<sidecar id>[:tcp:<port>] or sock:<name token in hex>.
+	// repo:<name or id>, worker:<sidecar id>[:tcp:<port>] or sock:<name token in hex>.
 	Target string `json:"target"`
 	// deposit, reader or writer for a repo; dial for a worker or a socket.
 	Access string `json:"access"`
@@ -203,22 +202,27 @@ type mcpDirectoryRequestOut struct {
 	State      string `json:"state"`
 	RequestId  string `json:"request_id,omitempty"`
 	ApprovalId string `json:"approval_id,omitempty"`
-	// When the request itself lapses, Unix milliseconds.
-	NotAfterMillis int64 `json:"not_after_millis,omitempty"`
+	// When the request itself lapses.
+	NotAfter string `json:"not_after,omitempty"`
 }
 
-// A target and its access as a request names them.
-func mcpDirectoryTarget(target string, access string) (*protocol.RequestTarget, uint32, error) {
+// A target and its access as a request names them. A repository goes by its name too, never by the start of its id, since
+// what is asked for goes to a person.
+func mcpDirectoryTarget(call *McpCall, target string, access string) (*protocol.RequestTarget, uint32, error) {
 	kind, rest, found := strings.Cut(target, ":")
 	if !found || rest == "" {
 		return nil, 0, errMcpDirectoryTarget
 	}
 	switch kind {
 	case "repo":
-		repoId, err := sidecar.ParseId(rest)
+		place, err := call.evsPlaces().PlaceWhole(rest, "")
 		if err != nil {
+			return nil, 0, mcpPlaceError(err)
+		}
+		if place.RepoId == (sidecar.Id{}) || place.Path != "" || place.Ref != "" {
 			return nil, 0, errMcpDirectoryTarget
 		}
+		repoId := place.RepoId
 		role := protocol.RepoGrantRole_REPO_GRANT_ROLE_UNSPECIFIED
 		switch access {
 		case "deposit":
@@ -319,19 +323,19 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		case "repo":
 			filter.Kind = sidecar.DirectoryAnnouncementKindRepo
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "kind", "run, worker or repo")
 		}
 		if in.Member != "" {
-			memberId, err := sidecar.ParseId(in.Member)
+			memberId, err := sidecar.ParseToolId(in.Member)
 			if err != nil {
-				return nil, errMcpDirectoryArguments
+				return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "member", sidecar.ToolTakesId)
 			}
 			filter.MemberId = &memberId
 		}
 		if in.Repo != "" {
-			repoId, err := sidecar.ParseId(in.Repo)
+			repoId, err := mcpEvsRepoId(call, in.Repo)
 			if err != nil {
-				return nil, errMcpDirectoryArguments
+				return nil, mcpRefusalNaming(err, errMcpDirectoryArguments, "repo", "a repository that evs_repos lists")
 			}
 			filter.RepoId = &repoId
 		}
@@ -356,15 +360,15 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		} else {
 			result.Member()
 		}
-		out := &mcpDirectoryListOut{Announcements: []*sidecar.DirectoryStub{}, NextCursor: next}
+		out := &mcpDirectoryListOut{Announcements: []*mcpDirectoryAnnouncementOut{}, NextCursor: next}
 		for _, item := range items[first:end] {
 			stub, err := sidecar.DirectoryStubOf(item, include)
 			if err != nil {
-				return nil, errMcpFailed
+				return nil, errMcpAnswerFailed
 			}
 			mcpDirectoryFence(result, stub.Untrusted)
 			out.UntrustedWithheld += stub.UntrustedWithheld
-			out.Announcements = append(out.Announcements, stub)
+			out.Announcements = append(out.Announcements, mcpDirectoryAnnouncement(call, stub))
 		}
 		if coverage := directory.RefVersions(); coverage != nil {
 			out.Coverage = mcpDirectoryCoverageOut{CardsVersion: coverage.CardsVersion, Sequence: coverage.Sequence, StreamCount: coverage.StreamCount}
@@ -389,7 +393,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		case "incoming":
 			filter.Decidable = true
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "view", "mine or incoming")
 		}
 		switch state := sidecar.DirectoryRequestState(in.State); state {
 		case "":
@@ -397,7 +401,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 			sidecar.DirectoryRequestCancelled, sidecar.DirectoryRequestExpired:
 			filter.States = []sidecar.DirectoryRequestState{state}
 		default:
-			return nil, errMcpDirectoryArguments
+			return nil, mcpRefusalOfMember(errMcpDirectoryArguments, "state", "pending, approved, denied, cancelled or expired")
 		}
 		directory, err := mcpDirectoryOf(call)
 		if err != nil {
@@ -419,18 +423,18 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		} else {
 			result.Member()
 		}
-		out := &mcpDirectoryRequestsOut{Requests: []*sidecar.DirectoryRequestStub{}, NextCursor: next}
+		out := &mcpDirectoryRequestsOut{Requests: []*mcpDirectoryAskedOut{}, NextCursor: next}
 		for _, view := range views[first:end] {
 			stub, err := sidecar.DirectoryRequestStubOf(view, include)
 			if err != nil {
-				return nil, errMcpFailed
+				return nil, errMcpAnswerFailed
 			}
 			mcpDirectoryFence(result, stub.Untrusted)
 			for _, decision := range stub.Decisions {
 				mcpDirectoryFence(result, decision.Untrusted)
 			}
 			out.UntrustedWithheld += stub.UntrustedWithheld
-			out.Requests = append(out.Requests, stub)
+			out.Requests = append(out.Requests, mcpDirectoryAsked(call, stub))
 		}
 		return out, nil
 	})
@@ -441,7 +445,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		Description: "Files an access request to a repo, a worker or a socket of the team directory, for its approvers to decide; outward, so it answers approval_pending until the member endorses it.",
 		Access:      func(call *McpCall, in *mcpDirectoryRequestIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpDirectoryRequestIn, result *McpResult) (*mcpDirectoryRequestOut, error) {
-		target, role, err := mcpDirectoryTarget(in.Target, in.Access)
+		target, role, err := mcpDirectoryTarget(call, in.Target, in.Access)
 		if err != nil {
 			return nil, err
 		}
@@ -462,7 +466,7 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 			return nil, errMcpDirectoryTarget
 		}
 		if in.Expires != "" {
-			expires, err := time.Parse(time.RFC3339, in.Expires)
+			expires, err := sidecar.ParseToolTime(in.Expires, true)
 			if err != nil || !mcpCallNow(call).Before(expires) {
 				return nil, errMcpDirectoryTarget
 			}
@@ -484,6 +488,6 @@ func addDirectoryTools(catalog *McpCatalog, settings *McpDirectorySettings) {
 		if filed == nil {
 			return nil, errMcpFailed
 		}
-		return &mcpDirectoryRequestOut{State: "pending", RequestId: filed.RequestId.String(), NotAfterMillis: filed.NotAfterMillis}, nil
+		return &mcpDirectoryRequestOut{State: "pending", RequestId: filed.RequestId.String(), NotAfter: sidecar.ToolMillisText(filed.NotAfterMillis)}, nil
 	})
 }

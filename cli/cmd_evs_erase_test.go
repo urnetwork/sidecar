@@ -169,11 +169,11 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	for _, want := range []string{
-		"team/plan.md, erasure ", "2026-12-22 10:00:00Z by Laptop: no version is served; the store starts deleting them by 2026-12-23 12:00:00Z",
-		"Tablet (" + tablet.String() + "), last known sync 2026-12-22 09:00:00Z\n",
+		"team/plan.md, erasure ", "2026-12-22T10:00:00Z by Laptop: no version is served; the store starts deleting them by 2026-12-23T12:00:00Z",
+		"Tablet (" + tablet.String() + "), last known sync 2026-12-22T09:00:00Z\n",
 		phone.String() + ", no sync known, access removed: it will not sync again\n",
 		"every device that could read it has read past the erasure since, and UR deletes its copies there as that sync ends\n",
-		" by Laptop: waiting, next try 2026-12-22 11:00:00Z\n  its content is not destroyed yet\n",
+		" by Laptop: waiting, next try 2026-12-22T11:00:00Z\n  its content is not destroyed yet\n",
 		": stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too\n",
 		" by Tablet: stalled; a device of the person who erased it ends it by itself once one is online, as does any other device that may finish it\n",
 		"which devices have synced since is not known now", sidecar.SidecarErasureUnknownCopies,

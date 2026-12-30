@@ -71,6 +71,9 @@ var (
 	ErrSearchToolUnbuilt = errors.New("search: one network at a time here; a person can search all of them with ur search --scope all")
 )
 
+// What repos takes, in every search tool.
+const searchTakesRepos = "repositories that evs_repos lists"
+
 // What a search tool call holds to (§16.10's search in row).
 type SearchToolSettings struct {
 	// Hits a call returns where it names no limit: 20, and at most 100. Positive, the default within the most.
@@ -189,10 +192,16 @@ type SearchToolOpen struct {
 
 // One hit as the tools return it (§16.10's search out row). Untrusted strings sit between §16.6's markers.
 type SearchToolHit struct {
-	HitId   string        `json:"hit_id"`
-	RepoId  string        `json:"repo_id"`
-	Network string        `json:"network"`
-	Ref     string        `json:"ref,omitempty"`
+	HitId string `json:"hit_id"`
+	// The repo and the ref by their ids, for the apps and the terminal. A tool has repo, path and ref_id in their place
+	// (SearchToolEnv.Places).
+	RepoId  string `json:"repo_id,omitempty" tool:"-"`
+	Repo    string `json:"repo,omitempty"`
+	Network string `json:"network"`
+	Ref     string `json:"ref,omitempty" tool:"-"`
+	RefId   string `json:"ref_id,omitempty"`
+	// A file's path, where the hit may show it.
+	Path    string        `json:"path,omitempty"`
 	Doc     SearchToolDoc `json:"doc"`
 	Version uint64        `json:"version"`
 	Time    string        `json:"time"`
@@ -214,6 +223,22 @@ type SearchToolHit struct {
 	// The indexer that served it, by config name; empty for this device.
 	Indexer string          `json:"indexer,omitempty"`
 	Open    *SearchToolOpen `json:"open"`
+	// what repo and ref name
+	repoId, refId Id
+}
+
+// The repo and the ref the hit is in, however it writes them.
+func (self *SearchToolHit) Place() (repoId Id, refId Id, err error) {
+	if self.repoId != (Id{}) {
+		return self.repoId, self.refId, nil
+	}
+	if repoId, err = ParseId(self.RepoId); err != nil {
+		return Id{}, Id{}, err
+	}
+	if self.Ref != "" {
+		refId, err = ParseId(self.Ref)
+	}
+	return repoId, refId, err
 }
 
 // One run a group holds.
@@ -281,8 +306,10 @@ type SearchToolStatus struct {
 
 // One ref's coverage in a result, or one repo or ref left out and why.
 type SearchToolCoverage struct {
-	Network        string `json:"network,omitempty"`
-	RepoId         string `json:"repo_id"`
+	Network string `json:"network,omitempty"`
+	// By its id for the apps and the terminal, and by its name for a tool (SearchToolEnv.Places).
+	RepoId         string `json:"repo_id,omitempty" tool:"-"`
+	Repo           string `json:"repo,omitempty"`
 	RefId          string `json:"ref_id,omitempty"`
 	IndexedThrough uint64 `json:"indexed_through,omitempty"`
 	LatestFrom     string `json:"latest_from,omitempty"`
@@ -296,6 +323,7 @@ type SearchToolCoverage struct {
 	Mail bool `json:"mail,omitempty"`
 	// What was left out of a repo that was searched without its index.
 	LeftOut *SearchLeftOut `json:"left_out,omitempty"`
+	repoId  Id
 }
 
 // search's result.
@@ -336,8 +364,10 @@ type SearchToolProgress struct {
 
 // One repo's status as search_status gives it.
 type SearchToolRepoStatus struct {
-	Network             string `json:"network,omitempty"`
-	RepoId              string `json:"repo_id,omitempty"`
+	Network string `json:"network,omitempty"`
+	// See SearchToolCoverage.
+	RepoId              string `json:"repo_id,omitempty" tool:"-"`
+	Repo                string `json:"repo,omitempty"`
 	IndexOn             bool   `json:"index_on"`
 	FormatSupported     bool   `json:"format_supported"`
 	Policy              string `json:"policy,omitempty"`
@@ -352,9 +382,11 @@ type SearchToolRepoStatus struct {
 // One repo or ref left out of indexed search, with the reason.
 type SearchToolExclusion struct {
 	Network string `json:"network,omitempty"`
-	RepoId  string `json:"repo_id"`
-	RefId   string `json:"ref_id,omitempty"`
-	Reason  string `json:"reason"`
+	// See SearchToolCoverage.
+	RepoId string `json:"repo_id,omitempty" tool:"-"`
+	Repo   string `json:"repo,omitempty"`
+	RefId  string `json:"ref_id,omitempty"`
+	Reason string `json:"reason"`
 }
 
 // search_status' summaries and exclusions.
@@ -471,6 +503,9 @@ type SearchToolEnv struct {
 	// coverage and progress tell of the hits that pass alone (searchVisible).
 	// Nil on any other (Sidecar.AgentSearchVisible).
 	Visible func(context.Context, *SearchHitRef) bool
+	// Reads the repos that the call names, and has the answer name repos, files and ids as every tool does. Nil for the
+	// apps and the terminal, which take and get ids.
+	Places *EvsPlaces
 	// The calling session, whose limits, cursors and hit ids the call takes.
 	Session Id
 	// Taints the call's run, fsynced, before untrusted text joins the result (D-MCP-16); nil refuses include.
@@ -503,20 +538,11 @@ func searchToolTime(at time.Time) string {
 	return at.UTC().Format(time.RFC3339)
 }
 
-// An RFC 3339 argument, zero for "".
-func searchToolParseTime(text string) (time.Time, error) {
-	if text == "" {
-		return time.Time{}, nil
+// The ids of repo arguments, which places reads; nil reads ids alone.
+func searchToolRepoIds(repos []string, places *EvsPlaces) ([]Id, error) {
+	if places != nil {
+		return places.RepoIds(repos)
 	}
-	parsed, err := time.Parse(time.RFC3339, text)
-	if err != nil {
-		return time.Time{}, ErrSearchToolArguments
-	}
-	return parsed, nil
-}
-
-// The ids of repo arguments.
-func searchToolRepoIds(repos []string) ([]Id, error) {
 	repoIds := []Id{}
 	for _, repo := range repos {
 		repoId, err := ParseId(strings.TrimPrefix(repo, "id:"))
@@ -528,13 +554,46 @@ func searchToolRepoIds(repos []string) ([]Id, error) {
 	return repoIds, nil
 }
 
+// The search with its repos by their ids and its path prefix inside the one it names, as the guard judges it, however the
+// call writes them.
+func (self *SearchToolArgs) InPlaces(places *EvsPlaces) (*SearchToolArgs, error) {
+	repoIds, err := places.RepoIds(self.Repos)
+	if err != nil {
+		return nil, err
+	}
+	args := *self
+	if args.Filters != nil && isEvsPlaceText(args.Filters.PathPrefix) {
+		place, err := places.Place("", args.Filters.PathPrefix)
+		if err != nil {
+			return nil, err
+		}
+		if len(repoIds) != 0 && !slices.Contains(repoIds, place.RepoId) || place.Ref != "" && args.Ref != "" && place.Ref != args.Ref {
+			return nil, ErrEvsPlaceTwice
+		}
+		filters := *args.Filters
+		filters.PathPrefix = place.Path
+		args.Filters = &filters
+		if place.RepoId != (Id{}) {
+			repoIds = []Id{place.RepoId}
+		}
+		if place.Ref != "" {
+			args.Ref = place.Ref
+		}
+	}
+	args.Repos = nil
+	for _, repoId := range repoIds {
+		args.Repos = append(args.Repos, repoId.String())
+	}
+	return &args, nil
+}
+
 // args as the engine's request: its partitions, repos, times and §16.10's filters, the member's expanded to its
 // sidecars by the reader's state.
-func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int) (*SearchRequest, error) {
+func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int, places *EvsPlaces) (*SearchRequest, error) {
 	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Regex: args.Regex, Scope: SearchCached, PageSize: pageSize}
 	switch {
 	case args.Latest && args.More:
-		return nil, ErrSearchToolArguments
+		return nil, refusalSaying(ErrSearchToolArguments, "search takes latest or more, not both")
 	case args.Latest:
 		request.Scope = SearchLatest
 	case args.More:
@@ -544,18 +603,21 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 	if request.IncludeSpam, request.IncludeTrash, err = searchToolIncludeMail(args.Include); err != nil {
 		return nil, err
 	}
-	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
-		return nil, err
+	if request.Repos, err = searchToolRepoIds(args.Repos, places); err != nil {
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
-	if args.Ref == string(EvsIndexRefName) || (args.Scope == "repo" || args.Ref != "") && len(request.Repos) == 0 {
-		return nil, ErrSearchToolArguments
+	if args.Ref == string(EvsIndexRefName) {
+		return nil, refusalOfMember(ErrSearchToolArguments, "ref", "a branch's name")
+	}
+	if (args.Scope == "repo" || args.Ref != "") && len(request.Repos) == 0 {
+		return nil, refusalSaying(ErrSearchToolArguments, "scope repo and ref need repos")
 	}
 	if filters := args.Filters; filters != nil {
-		if request.Since, err = searchToolParseTime(filters.Since); err != nil {
-			return nil, err
+		if request.Since, err = ParseToolTime(filters.Since, false); err != nil {
+			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.since", ToolTakesTime)
 		}
-		if request.Until, err = searchToolParseTime(filters.Until); err != nil {
-			return nil, err
+		if request.Until, err = ParseToolTime(filters.Until, true); err != nil {
+			return nil, refusalNaming(ErrSearchToolArguments, err, "filters.until", ToolTakesTime)
 		}
 		add := func(name string, value string) {
 			if value != "" {
@@ -569,20 +631,20 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		if filters.Sidecar != "" {
 			sidecarId, err := ParseId(filters.Sidecar)
 			if err != nil {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.sidecar", ToolTakesId)
 			}
 			add("sidecar", sidecarId.String())
 		}
 		for _, kind := range filters.Kind {
 			if kind == "" {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.kind", "record kinds' names, none of them empty")
 			}
 			add("kind", kind)
 		}
 		if filters.Member != "" {
 			memberId, err := ParseId(filters.Member)
 			if err != nil {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.member", ToolTakesId)
 			}
 			// the member's sidecars, one of which wrote the row; a member the state names no sidecar of matches none
 			request.Filters = append(request.Filters, SearchFieldFilter{Name: "member", Value: memberId.String()})
@@ -594,13 +656,13 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		slices.Sort(names)
 		for _, name := range names {
 			if !slices.Contains([]string{"subject", "from", "to", "title"}, name) || filters.Fields[name] == "" {
-				return nil, ErrSearchToolArguments
+				return nil, refusalOfMember(ErrSearchToolArguments, "filters.fields", "subject, from, to and title, each with its words")
 			}
 			add(name, filters.Fields[name])
 		}
 	}
 	if strings.TrimSpace(request.Text) == "" && !request.hasFilters() {
-		return nil, ErrSearchToolArguments
+		return nil, refusalSaying(ErrSearchToolArguments, "search needs a query, or filters")
 	}
 	return request, nil
 }
@@ -611,7 +673,7 @@ func searchToolCount(value int, defaultCount int, maxCount int) (int, error) {
 		return defaultCount, nil
 	}
 	if value < 1 || maxCount < value {
-		return 0, ErrSearchToolArguments
+		return 0, refusalOfMember(ErrSearchToolArguments, "limit", fmt.Sprintf("1 to %d", maxCount))
 	}
 	return value, nil
 }
@@ -623,7 +685,7 @@ func (self *SearchTools) wait(waitMs *int) (time.Duration, error) {
 	}
 	wait := time.Duration(*waitMs) * time.Millisecond
 	if *waitMs < 0 || self.settings.WaitMax < wait {
-		return 0, ErrSearchToolArguments
+		return 0, refusalOfMember(ErrSearchToolArguments, "wait_ms", fmt.Sprintf("0 to %d", self.settings.WaitMax.Milliseconds()))
 	}
 	return wait, nil
 }
@@ -642,7 +704,7 @@ func searchToolInclude(untrusted string) (bool, error) {
 	case "include":
 		return true, nil
 	}
-	return false, ErrSearchToolArguments
+	return false, refusalOfMember(ErrSearchToolArguments, "untrusted", ToolTakesUntrusted)
 }
 
 // The doc type a hit shows: file, message, entry, run or announcement.
@@ -682,7 +744,8 @@ func searchToolFieldName(field int, registry *IndexFieldRegistry) string {
 }
 
 // A shown hit as the tools return it, its untrusted strings fenced.
-func (self *SearchTools) toolHitOf(session Id, view *SearchHit, reader *SearchTrustReader, fence func(text string) string) *SearchToolHit {
+func (self *SearchTools) toolHitOf(env *SearchToolEnv, view *SearchHit, reader *SearchTrustReader) *SearchToolHit {
+	session, fence, places := env.Session, env.Fence, env.Places
 	untrusted := !view.Withheld && !view.Trust.shown()
 	text := func(value string) string {
 		if untrusted && fence != nil && value != "" {
@@ -705,9 +768,14 @@ func (self *SearchTools) toolHitOf(session Id, view *SearchHit, reader *SearchTr
 		Stub:       view.Withheld,
 		Snippet:    text(view.Snippet),
 		Indexer:    view.By,
+		repoId:     view.Repo, refId: view.Ref,
 	}
 	if view.Ref != (Id{}) {
 		out.Ref = view.Ref.String()
+	}
+	if places != nil {
+		out.RepoId, out.Repo, out.Ref, out.RefId = "", places.Repo(view.Repo), "", out.Ref
+		out.Doc.Key = ToolIdText(view.DocKey)
 	}
 	switch view.State {
 	case SearchVerified:
@@ -736,7 +804,11 @@ func (self *SearchTools) toolHitOf(session Id, view *SearchHit, reader *SearchTr
 		if out.Fields == nil {
 			out.Fields = map[string]string{}
 		}
-		out.Fields[searchToolFieldName(field.Field, registry)] = text(field.Text)
+		name, value := searchToolFieldName(field.Field, registry), field.Text
+		if places != nil && (name == "run_id" || name == "agent_id") {
+			value = ToolIdTextOf(value)
+		}
+		out.Fields[name] = text(value)
 	}
 	if view.Signer != (Id{}) {
 		if out.Fields == nil {
@@ -756,6 +828,10 @@ func (self *SearchTools) toolHitOf(session Id, view *SearchHit, reader *SearchTr
 		if !view.Withheld && !untrusted && view.refName == "" {
 			// a file's own or a member's: evs_read takes its repo, path and version as they are
 			open = map[string]any{"repo": out.RepoId, "path": view.Path, "version": view.Version}
+			if places != nil {
+				out.Path = places.Path(view.Repo, view.Path)
+				open = map[string]any{"path": out.Path, "version": view.Version}
+			}
 		}
 		out.Open = &SearchToolOpen{Tool: "evs_read", Arguments: open}
 	}
@@ -763,7 +839,14 @@ func (self *SearchTools) toolHitOf(session Id, view *SearchHit, reader *SearchTr
 }
 
 // A group as the tools return it.
-func (self *SearchTools) toolGroupOf(session Id, group *SearchGroup, reader *SearchTrustReader, fence func(text string) string) *SearchToolGroup {
+func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, reader *SearchTrustReader) *SearchToolGroup {
+	fence := env.Fence
+	id := func(text string) string {
+		if env.Places != nil {
+			return ToolIdTextOf(text)
+		}
+		return text
+	}
 	untrusted := !group.Trust.shown()
 	text := func(value string) string {
 		if untrusted && fence != nil && value != "" {
@@ -771,8 +854,12 @@ func (self *SearchTools) toolGroupOf(session Id, group *SearchGroup, reader *Sea
 		}
 		return value
 	}
+	key := id(group.Key)
+	if runId, ok := strings.CutPrefix(group.Key, searchGroupRunPrefix); ok {
+		key = searchGroupRunPrefix + id(runId)
+	}
 	out := &SearchToolGroup{
-		Key: group.Key, AgentLabel: text(group.AgentLabel), AgentId: group.AgentId, Trust: string(group.Trust), Stub: group.Stub,
+		Key: key, AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,
 		Active: group.Active, LastActivity: searchToolTime(group.LastActivity), HitCount: group.HitCount,
 	}
 	if group.SidecarId != nil {
@@ -783,15 +870,15 @@ func (self *SearchTools) toolGroupOf(session Id, group *SearchGroup, reader *Sea
 	}
 	for _, run := range group.Runs {
 		out.Runs = append(out.Runs, &SearchToolRun{
-			RunId: run.RunId, Title: text(run.Title), Started: searchToolTime(run.Started), LastActivity: searchToolTime(run.LastActivity),
+			RunId: id(run.RunId), Title: text(run.Title), Started: searchToolTime(run.Started), LastActivity: searchToolTime(run.LastActivity),
 			Ended: searchToolTime(run.Ended),
 		})
 	}
 	for _, claim := range group.Claims {
-		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: claim.ClaimId, Text: text(claim.Text), Expires: searchToolTime(claim.Expires), State: claim.State})
+		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: id(claim.ClaimId), Text: text(claim.Text), Expires: searchToolTime(claim.Expires), State: claim.State})
 	}
 	for index := range group.Top {
-		out.Top = append(out.Top, self.toolHitOf(session, &group.Top[index], reader, fence))
+		out.Top = append(out.Top, self.toolHitOf(env, &group.Top[index], reader))
 	}
 	return out
 }
@@ -865,13 +952,14 @@ func searchToolCountsOf(progress *SearchProgress) SearchToolCounts {
 }
 
 // A search's stream for a call: the cursor's, resumed in the call's session, or a new search of args.
-func (self *SearchTools) stream(ctx context.Context, session Id, args *SearchToolArgs, reader *SearchTrustReader, pageSize int) (*searchEngineStream, string, error) {
+func (self *SearchTools) stream(ctx context.Context, env *SearchToolEnv, args *SearchToolArgs, reader *SearchTrustReader, pageSize int) (*searchEngineStream, string, error) {
+	session := env.Session
 	if args.Cursor != "" {
 		self.engine.cursors.sweep()
 		stream, err := self.engine.cursors.take(session, args.Cursor)
 		return stream, args.Cursor, err
 	}
-	request, err := searchToolRequest(args, reader, pageSize)
+	request, err := searchToolRequest(args, reader, pageSize, env.Places)
 	if err != nil {
 		return nil, "", err
 	}
@@ -916,9 +1004,18 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains([]string{"", "none", "agent", "run", "repo"}, args.GroupBy) || !slices.Contains([]string{"", "time", "path"}, args.Sort) ||
-		!slices.Contains([]string{"", "local", "none"}, args.Verify) || !slices.Contains([]string{"", "repo", "network", "all"}, args.Scope) {
-		return nil, ErrSearchToolArguments
+	for _, choice := range []struct {
+		member, value string
+		takes         []string
+	}{
+		{member: "group_by", value: args.GroupBy, takes: []string{"none", "agent", "run", "repo"}},
+		{member: "sort", value: args.Sort, takes: []string{"time", "path"}},
+		{member: "verify", value: args.Verify, takes: []string{"local", "none"}},
+		{member: "scope", value: args.Scope, takes: []string{"repo", "network", "all"}},
+	} {
+		if choice.value != "" && !slices.Contains(choice.takes, choice.value) {
+			return nil, refusalOfMember(ErrSearchToolArguments, choice.member, strings.Join(choice.takes, ", "))
+		}
 	}
 	if args.Scope == "all" {
 		return nil, ErrSearchToolUnbuilt
@@ -945,7 +1042,7 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	reader, opened := self.reader(), self.engine.clock.Now()
-	stream, token, err := self.stream(self.syncWait(ctx, wait), env.Session, args, reader, count)
+	stream, token, err := self.stream(self.syncWait(ctx, wait), env, args, reader, count)
 	if err != nil {
 		return nil, err
 	}
@@ -1002,15 +1099,15 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	} else {
 		result.Status.NextCursor = token
 	}
-	result.Coverage = searchToolCoverageOf(&progress)
+	result.Coverage = searchToolCoverageOf(&progress, env.Places)
 	if by != SearchGroupByNone {
 		groups := searchGroup(hits, withheld.hits, by, self.networkId, self.engine.clock.Now(), reader, self.engine.groups)
 		for _, group := range groups[:min(len(groups), groupCount)] {
-			result.Groups = append(result.Groups, self.toolGroupOf(env.Session, group, reader, env.Fence))
+			result.Groups = append(result.Groups, self.toolGroupOf(env, group, reader))
 		}
 	} else {
 		for index := range withheld.hits {
-			result.Hits = append(result.Hits, self.toolHitOf(env.Session, &withheld.hits[index], reader, env.Fence))
+			result.Hits = append(result.Hits, self.toolHitOf(env, &withheld.hits[index], reader))
 		}
 	}
 	if stream.scopeEnded() {
@@ -1026,21 +1123,31 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 }
 
 // Formats ref coverage and exclusion reasons together for the tool response.
-func searchToolCoverageOf(progress *SearchProgress) []*SearchToolCoverage {
+func searchToolCoverageOf(progress *SearchProgress, places *EvsPlaces) []*SearchToolCoverage {
 	rows := make([]*SearchToolCoverage, 0, len(progress.Coverage)+len(progress.Excluded))
 	for _, coverage := range progress.Coverage {
 		rows = append(rows, &SearchToolCoverage{
 			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough,
 			Uncovered: searchToolCountedOf(coverage.Uncovered, coverage.UncoveredCounted), LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All,
-			State: coverage.State, LeftOut: coverage.LeftOut,
+			State: coverage.State, LeftOut: coverage.LeftOut, repoId: coverage.RepoId,
 		})
 	}
 	for _, exclusion := range progress.Excluded {
-		row := &SearchToolCoverage{RepoId: exclusion.RepoId.String(), State: exclusion.Reason, Mail: exclusion.Mail}
+		row := &SearchToolCoverage{RepoId: exclusion.RepoId.String(), State: exclusion.Reason, Mail: exclusion.Mail, repoId: exclusion.RepoId}
 		if exclusion.RefId != nil {
 			row.RefId = exclusion.RefId.String()
 		}
 		rows = append(rows, row)
+	}
+	if places != nil {
+		for _, row := range rows {
+			row.RepoId, row.Repo = "", places.Repo(row.repoId)
+			if row.LeftOut != nil {
+				leftOut := *row.LeftOut
+				leftOut.Before, leftOut.BeforeMillis = ToolMillisText(leftOut.BeforeMillis), 0
+				row.LeftOut = &leftOut
+			}
+		}
 	}
 	return rows
 }
@@ -1079,14 +1186,14 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 		Admit: env.Admit, Visible: env.Visible, ExcludeMail: env.ExcludeMail, Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 		More: args.More,
 	}
-	if request.Since, err = searchToolParseTime(args.Since); err != nil {
-		return nil, err
+	if request.Since, err = ParseToolTime(args.Since, false); err != nil {
+		return nil, refusalNaming(ErrSearchToolArguments, err, "since", ToolTakesTime)
 	}
-	if request.Until, err = searchToolParseTime(args.Until); err != nil {
-		return nil, err
+	if request.Until, err = ParseToolTime(args.Until, true); err != nil {
+		return nil, refusalNaming(ErrSearchToolArguments, err, "until", ToolTakesTime)
 	}
-	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
-		return nil, err
+	if request.Repos, err = searchToolRepoIds(args.Repos, env.Places); err != nil {
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
 	agents, err := self.engine.Agents(self.syncWait(ctx, wait), env.Session, self.networkId, request)
 	if err != nil {
@@ -1098,7 +1205,7 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	self.engine.cursors.noteHits(env.Session, agents.cursor, agents.hits, self.settings.OpenHitCount)
 	result := &SearchAgentsToolResult{
-		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress), Complete: agents.Complete, Tainted: agents.Untrusted,
+		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress, env.Places), Complete: agents.Complete, Tainted: agents.Untrusted,
 		Trust: string(agents.Trust),
 		Counts: SearchToolCounts{
 			Confirmed: agents.Counts.Confirmed, Possible: agents.Counts.Possible, Near: agents.Counts.Near, Masked: agents.Counts.Masked,
@@ -1106,7 +1213,7 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 		},
 	}
 	for _, group := range agents.Groups {
-		result.Groups = append(result.Groups, self.toolGroupOf(env.Session, group, reader, env.Fence))
+		result.Groups = append(result.Groups, self.toolGroupOf(env, group, reader))
 	}
 	if err := self.engine.cursors.visit(env.Session, agents.cursor, nil); err != nil {
 		return nil, err
@@ -1123,12 +1230,17 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 // Runs one search_status call: each named repo's status, or every repo's together. A status carries no requester and
 // no query.
 func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolResult, error) {
+	return self.StatusIn(args, nil)
+}
+
+// Status as a tool takes and answers it: see SearchToolEnv.Places.
+func (self *SearchTools) StatusIn(args *SearchStatusToolArgs, places *EvsPlaces) (*SearchStatusToolResult, error) {
 	if args == nil {
 		return nil, ErrSearchToolArguments
 	}
-	repoIds, err := searchToolRepoIds(args.Repos)
+	repoIds, err := searchToolRepoIds(args.Repos, places)
 	if err != nil {
-		return nil, err
+		return nil, refusalNaming(ErrSearchToolArguments, err, "repos", searchTakesRepos)
 	}
 	result := &SearchStatusToolResult{Repos: []*SearchToolRepoStatus{}}
 	read := func(repoId *Id) error {
@@ -1144,12 +1256,18 @@ func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolRe
 		}
 		if repoId != nil {
 			repo.RepoId = repoId.String()
+			if places != nil {
+				repo.RepoId, repo.Repo = "", places.Repo(*repoId)
+			}
 		}
 		result.Repos = append(result.Repos, repo)
 		for _, exclusion := range status.Excluded {
 			row := &SearchToolExclusion{RepoId: exclusion.RepoId.String(), Reason: exclusion.Reason}
 			if exclusion.RefId != nil {
 				row.RefId = exclusion.RefId.String()
+			}
+			if places != nil {
+				row.RepoId, row.Repo = "", places.Repo(exclusion.RepoId)
 			}
 			result.Excluded = append(result.Excluded, row)
 		}

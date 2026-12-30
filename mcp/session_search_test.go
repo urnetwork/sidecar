@@ -104,7 +104,7 @@ func (self *testSessionSearch) Agents(ctx context.Context, env *sidecar.SearchTo
 	return &sidecar.SearchAgentsToolResult{Groups: []*sidecar.SearchToolGroup{}, Complete: true, Trust: "own"}, nil
 }
 
-func (self *testSessionSearch) Status(args *sidecar.SearchStatusToolArgs) (*sidecar.SearchStatusToolResult, error) {
+func (self *testSessionSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error) {
 	return &sidecar.SearchStatusToolResult{Repos: []*sidecar.SearchToolRepoStatus{}}, nil
 }
 

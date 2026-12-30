@@ -42,8 +42,8 @@ func urEvsPath(word string) (name string, network string, ok bool) {
 		return "/evs", network, network != ""
 	}
 	repo, rest, _ := strings.Cut(inner, "/")
-	if _, err := sidecar.ParseId(repo); err == nil && !strings.HasPrefix(repo, "id:") {
-		repo = "id:" + repo
+	if repoId, err := sidecar.ParseToolId(repo); err == nil {
+		repo = "id:" + repoId.String()
 	}
 	return strings.TrimSuffix("/evs/"+repo+"/"+rest, "/"), network, true
 }

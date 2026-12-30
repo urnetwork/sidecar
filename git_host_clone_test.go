@@ -114,7 +114,7 @@ func TestGitHostCloneIntoAFolderBeingCloned(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(device.root, "work", ".git")); err != nil {
 			t.Errorf("the first has begun nothing: %v", err)
 		}
-		if _, _, err := device.clone("work", ""); err != ErrGitCloneTargetNotEmpty {
+		if _, _, err := device.clone("work", ""); err != errGitCloneBusy {
 			t.Errorf("the second came to %v", err)
 		}
 		return nil

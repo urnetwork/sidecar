@@ -274,6 +274,12 @@ func TestScriptsOverEvs(t *testing.T) {
 		{script: "ls -ld /evs/passwords | cut -c1-10; ls /evs/passwords; cat /evs/passwords /evs/passwords/secret; grep -r marker /evs/passwords", stdout: "d---------\n", status: 2,
 			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords: Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
+		{script: "mv todo.md /evs/new/a; cp todo.md /evs/new/b; echo x > /evs/new/c; mkdir /evs/new/d; mkdir -p /evs/new/d/e; ls", stdout: "2026\ntodo.md\n",
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': a repository is made by the person, with ur repo create\n" +
+				"cp: cannot create regular file '/evs/new/b': a repository is made by the person, with ur repo create\n" +
+				"bash: line 1: /evs/new/c: a repository is made by the person, with ur repo create\n" +
+				"mkdir: cannot create directory '/evs/new/d': a repository is made by the person, with ur repo create\n" +
+				"mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
 			stderr: "mkdir: cannot create directory '/evs/new': a repository is made by the person, with ur repo create\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
 				"touch: cannot touch '/evs/x': Permission denied\nmv: cannot move 'todo.md' to '/evs/y': Permission denied\n"},

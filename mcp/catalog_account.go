@@ -93,8 +93,8 @@ func mcpCatalogArguments(request *gomcp.CallToolRequest, into any) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(request.Params.Arguments))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(into) != nil {
-		return errMcpInvalidArguments
+	if err := decoder.Decode(into); err != nil {
+		return mcpArgumentsRefused(sidecar.ToolArgumentsIssue(err, into))
 	}
 	return nil
 }
@@ -144,7 +144,7 @@ func (self *McpServer) disclosureText(ctx context.Context, request *gomcp.CallTo
 		return nil, err
 	}
 	if arguments.Disclosure == "" {
-		return nil, errMcpInvalidArguments
+		return nil, mcpArgumentsRefused(`"disclosure" is a disclosure's id.`)
 	}
 	network, err := self.catalogNetwork(request, arguments.Network)
 	if err != nil {
@@ -187,7 +187,7 @@ func mcpCatalogResult(out any, err error) (*gomcp.CallToolResult, error) {
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
-		return nil, errMcpFailed
+		return nil, errMcpAnswerFailed
 	}
 	return &gomcp.CallToolResult{Content: []gomcp.Content{&gomcp.TextContent{Text: string(encoded)}}, StructuredContent: json.RawMessage(encoded)}, nil
 }

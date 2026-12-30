@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -307,6 +308,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if params.Repos, err = daemonRepoIds(ctx, call.Sidecar, params.Repos); err != nil {
+					return nil, err
+				}
 				if err := matcherOf(call, env); err != nil {
 					return nil, err
 				}
@@ -361,6 +365,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					return nil, err
 				}
 				if err := matcherOf(call, env); err != nil {
+					return nil, err
+				}
+				if params.Repos, err = daemonRepoIds(ctx, call.Sidecar, params.Repos); err != nil {
 					return nil, err
 				}
 				return tools.Agents(ctx, env, &params.SearchAgentsToolArgs)
@@ -423,11 +430,38 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if params.Repos, err = daemonRepoIds(ctx, call.Sidecar, params.Repos); err != nil {
+					return nil, err
+				}
 				return tools.Status(&params.SearchStatusToolArgs)
 			},
 		},
 		daemonSearchVerifyMethod(backends, envOf, matcherOf),
 	}
+}
+
+// The repos that a command names, by their ids: one named otherwise by the reader that the tools have (evs_repo_named.go), an
+// id as it is. None is meant by the start of its id.
+func daemonRepoIds(ctx context.Context, sidecar *Sidecar, repos []string) ([]string, error) {
+	var places *EvsPlaces
+	read := slices.Clone(repos)
+	for i, repo := range repos {
+		if _, err := ParseId(strings.TrimPrefix(repo, repoIdPrefix)); err == nil {
+			continue
+		}
+		if sidecar == nil {
+			return nil, ErrSearchToolArguments
+		}
+		if places == nil {
+			places = sidecar.ReadablePlaces(ctx)
+		}
+		place, err := places.PlaceWhole(repo, "")
+		if err != nil || place.RepoId == (Id{}) || place.Path != "" || place.Ref != "" {
+			return nil, ErrSearchToolArguments
+		}
+		read[i] = place.RepoId.String()
+	}
+	return read, nil
 }
 
 // Names the person's own mail repos in a new search's arguments, and answers what gives the groups among them that

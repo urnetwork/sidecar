@@ -359,8 +359,16 @@ func TestInferEngineTakesTheSaltOff(t *testing.T) {
 	if _, again := inferEngineRequestOf(first); again != mark {
 		t.Errorf("a run's next call is marked %s, not %s", again, mark)
 	}
-	if line, _ := InferCacheSaltCut(mark + "\nhello"); line != "" || mark == "" || strings.Contains(one, strings.Trim(mark, "[]ur:")) {
+	written, isMark := strings.CutPrefix(strings.TrimSuffix(mark, inferEngineRunMarkSuffix), inferEngineRunMarkPrefix)
+	if line, _ := InferCacheSaltCut(mark + "\nhello"); line != "" || !isMark || strings.Contains(one, written) {
 		t.Errorf("the mark %q is a salt's line or shows the salt", mark)
+	}
+	// a model that takes the line for something finds no tool that does: it is no id, no start of one, no path and no address
+	if _, err := ParseToolId(written); err == nil || isEvsPlaceText(mark) || len(mark) > 48 {
+		t.Errorf("the mark %q can be taken for something", mark)
+	}
+	if digits, _ := repoIdStart(written); digits != "" {
+		t.Errorf("the mark %q has digits of an id: %s", mark, digits)
 	}
 	marks := map[string]bool{mark: true}
 	for _, other := range []*InferRequest{request(one), request(salt()), request(salt())} {
@@ -386,7 +394,7 @@ func TestInferEngineTakesTheSaltOff(t *testing.T) {
 
 	backend := &testInferEngineBackend{answer: testInferEngineRecall}
 	world, handle := newTestInferOpeningWorld(t, backend, 1, nil)
-	for _, mark := range []string{"[ur:00000001]", "[ur:00000002]"} {
+	for _, mark := range []string{"(one)", "(two)"} {
 		params := testInferOpeningParams(handle, "agent"+mark, "club", "be brief", "hello")
 		params.RunMark = mark
 		if answer, want := world.answer(t, params), "club: "+mark+"\nbe brief\nhello"; answer != want {

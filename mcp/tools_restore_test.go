@@ -216,7 +216,7 @@ func TestDryRunThenApply(t *testing.T) {
 	env.work.hookedWrite("toolu_2", "new.txt", "created\n")
 	conn := env.conn("2025-06-18")
 	preview := env.data(env.call(conn, "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
-	if preview.Status != "preview" || len(preview.Diff) != 2 || len(preview.PreviewId) != 32 {
+	if preview.Status != "preview" || len(preview.Diff) != 2 || len(preview.PreviewId) != 36 {
 		t.Fatalf("dry run %+v", preview)
 	}
 	if diff := preview.Diff[0]; diff.Path != "committed.txt" || diff.From.Kind != "file" || diff.To.Mode != "100644" ||
@@ -238,7 +238,7 @@ func TestDryRunThenApply(t *testing.T) {
 	}
 	restores := env.writer.restores()
 	if len(restores) != 1 || restores[0].GetRestoredCount() != 2 || !bytes.Equal(restores[0].GetRestoredRunId(), env.runId.Bytes()) ||
-		hex.EncodeToString(restores[0].GetPreviewId()) != preview.PreviewId || len(restores[0].GetApprovalId()) != 0 {
+		sidecar.ToolIdTextOf(hex.EncodeToString(restores[0].GetPreviewId())) != preview.PreviewId || len(restores[0].GetApprovalId()) != 0 {
 		t.Errorf("restore entries %+v", restores)
 	}
 	sunk := env.sink.sunk()
@@ -286,7 +286,7 @@ func TestTaintedRestoreNeedsDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(stored.Action.GetRestoreRunId(), env.runId.Bytes()) || hex.EncodeToString(stored.Action.GetRestorePreviewId()) != preview.PreviewId ||
+	if !bytes.Equal(stored.Action.GetRestoreRunId(), env.runId.Bytes()) || sidecar.ToolIdTextOf(hex.EncodeToString(stored.Action.GetRestorePreviewId())) != preview.PreviewId ||
 		len(stored.Action.GetRestorePaths()) != 0 {
 		t.Errorf("the canonical action %+v", stored.Action)
 	}

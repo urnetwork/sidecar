@@ -72,11 +72,13 @@ func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *
 // The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.
 // Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
 type harnessToolSchema struct {
-	never                bool
-	dateTime             bool
-	types, required      []string
-	properties           map[string]*harnessToolSchema
-	propertyNames        []string
+	never           bool
+	dateTime        bool
+	types, required []string
+	properties      map[string]*harnessToolSchema
+	propertyNames   []string
+	// the properties that the tool takes and doesn't declare (harnessToolTaken), which no refusal names
+	takenNames           []string
 	additional, items    *harnessToolSchema
 	enum                 []harnessToolSchemaChoice
 	bounds               []harnessToolSchemaBound
@@ -320,23 +322,30 @@ func harnessToolSchemaEnum(value any) ([]harnessToolSchemaChoice, bool) {
 }
 
 // Returns a refusal from the trusted declaration and fixed words only. Empty means the tool may check its
-// arguments and act in the ordinary way. Neither validation nor hint construction changes the argument bytes.
+// arguments and act in the ordinary way. Neither validation nor hint construction changes the argument bytes: how a call
+// is read before this check is harness_tool_reading.go's.
 func (self *harnessToolSchema) checkArguments(raw []byte, limit int) string {
 	if self == nil {
-		return "The advertised argument schema is unavailable."
+		return harnessToolSchemaMissing
 	}
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
 	value, ok := readHarnessToolSchemaJSON(raw)
 	if !ok {
-		return "Provide one JSON object as the tool arguments."
+		return harnessToolNotOneObject
 	}
 	if _, ok := value.(map[string]any); !ok {
-		return "Provide one JSON object as the tool arguments."
+		return harnessToolNotOneObject
 	}
 	return self.check(value, "Arguments", limit)
 }
+
+// The refusals that no member is named in.
+const (
+	harnessToolNotOneObject  = "Provide one JSON object as the tool arguments."
+	harnessToolSchemaMissing = "The advertised argument schema is unavailable."
+)
 
 // The first way value breaks the declaration, named for subject, or empty where it fits.
 func (self *harnessToolSchema) check(value any, subject string, limit int) string {
@@ -370,8 +379,8 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 			if self.uniqueItems {
 				seen = make(map[string]bool, len(value))
 			}
-			for _, item := range value {
-				if issue := self.items.check(item, subject+" item", limit); issue != "" {
+			for i, item := range value {
+				if issue := self.items.check(item, harnessToolItemSubject(subject, i, len(value)), limit); issue != "" {
 					return issue
 				}
 				if seen != nil {
@@ -416,6 +425,14 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 	return ""
 }
 
+// An item of a list, by its place where the list has another.
+func harnessToolItemSubject(subject string, index, count int) string {
+	if count < 2 {
+		return subject + " item"
+	}
+	return subject + " item " + strconv.Itoa(index+1)
+}
+
 // Why number is outside the bound, named for subject, or empty where it is within.
 func (self harnessToolSchemaBound) check(number harnessToolSchemaNumber, subject string) string {
 	order := number.compare(self.number)
@@ -448,7 +465,7 @@ func (self *harnessToolSchema) checkObject(object map[string]any, subject string
 			return subject + " needs the required member " + strconv.Quote(name) + "."
 		}
 	}
-	for _, name := range self.propertyNames {
+	for _, name := range slices.Concat(self.propertyNames, self.takenNames) {
 		if value, present := object[name]; present {
 			if issue := self.properties[name].check(value, subject+" member "+strconv.Quote(name), limit); issue != "" {
 				return issue
@@ -459,26 +476,71 @@ func (self *harnessToolSchema) checkObject(object map[string]any, subject string
 		return ""
 	}
 	var extraIssue string
+	var unknown []string
 	for name, value := range object {
 		if _, declared := self.properties[name]; declared {
 			continue
 		}
 		if self.additional.never {
-			if len(self.propertyNames) == 0 {
-				return subject + " accepts no members."
-			}
-			known := make([]string, 0, len(self.propertyNames))
-			for _, name := range self.propertyNames {
-				known = append(known, strconv.Quote(name))
-			}
-			return harnessToolChoicesRefusal(subject+" accepts only ", known, limit)
+			unknown = append(unknown, name)
+			continue
 		}
 		if issue := self.additional.check(value, subject+" additional member", limit); issue != "" &&
 			(extraIssue == "" || issue < extraIssue) {
 			extraIssue = issue
 		}
 	}
+	if len(unknown) != 0 {
+		slices.Sort(unknown)
+		return self.unknownRefusal(unknown, subject, limit)
+	}
 	return extraIssue
+}
+
+// The refusal of an object with members that its declaration doesn't name: those it does, and the nearest of them to one
+// of the unknown, which isn't repeated.
+func (self *harnessToolSchema) unknownRefusal(unknown []string, subject string, limit int) string {
+	if len(self.propertyNames) == 0 {
+		return subject + " accepts no members."
+	}
+	nearest := ""
+	for _, name := range unknown {
+		if nearest = harnessToolNearestName(name, self.propertyNames); nearest != "" {
+			nearest = " Did you mean " + strconv.Quote(nearest) + "?"
+			break
+		}
+	}
+	known := make([]string, 0, len(self.propertyNames))
+	for _, name := range self.propertyNames {
+		known = append(known, strconv.Quote(name))
+	}
+	room := harnessToolRefusalLimit(limit)
+	prefix := subject + " accepts only "
+	if room < 2*len(prefix)+len(nearest) {
+		return harnessToolChoicesRefusal(prefix, known, room)
+	}
+	return harnessToolChoicesRefusal(prefix, known, room-len(nearest)) + nearest
+}
+
+// The declared name that a model most likely meant by an unknown one, empty for none: one that holds it or that it holds,
+// else one a letter or two away.
+func harnessToolNearestName(unknown string, known []string) string {
+	const shortest = 3
+	letters := harnessToolLetters(unknown)
+	if len(letters) < shortest || 64 < len(letters) {
+		return ""
+	}
+	nearest, best := "", max(len(letters)/4, 1)+1
+	for _, name := range known {
+		other := harnessToolLetters(name)
+		if shortest <= len(other) && (strings.Contains(letters, other) || strings.Contains(other, letters)) {
+			return name
+		}
+		if distance := harnessCommandDistance(letters, other); distance < best {
+			nearest, best = name, distance
+		}
+	}
+	return nearest
 }
 
 // Whether value has the JSON type kind; an integer is a number with no fractional part, however it is written.
@@ -532,7 +594,7 @@ func harnessToolSchemaLength(length int, minimum, maximum *int, subject, units s
 		return subject + " must have at least " + count(*minimum) + "."
 	}
 	if maximum != nil && length > *maximum {
-		return subject + " must have at most " + count(*maximum) + "."
+		return subject + " must have at most " + count(*maximum) + ". It has " + strconv.Itoa(length) + "."
 	}
 	return ""
 }

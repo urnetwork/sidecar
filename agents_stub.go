@@ -126,7 +126,7 @@ func agentStubOf(read *AgentRead, writer string, settings *SkillSettings, infer 
 			stub.State, stub.Age = string(status.State), status.Age
 		}
 		if status.Status.RunId != (Id{}) {
-			stub.Run = agentCardIdText(status.Status.RunId)
+			stub.Run = ToolIdText(status.Status.RunId)
 		}
 	}
 	return stub

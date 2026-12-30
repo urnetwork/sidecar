@@ -101,7 +101,7 @@ func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	cursor := out.String()
 	for _, group := range review.Groups {
 		for _, entry := range group.Rows {
-			_, rest, ok := strings.Cut(cursor, entry.Id)
+			_, rest, ok := strings.Cut(cursor, sidecar.ToolIdTextOf(entry.Id))
 			if !ok || !strings.Contains(rest, entry.Title) {
 				t.Fatal("missing or reordered thread", entry.Id, out.String())
 			}

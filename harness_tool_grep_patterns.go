@@ -139,7 +139,7 @@ func harnessGrepWorkspacePath(name string) (string, error) {
 		return "", errors.New("grep: provide a workspace path")
 	case name == "-":
 		return "", errors.New("grep: standard input is unavailable; use ./- for a file named -")
-	case strings.HasPrefix(name, "ur://"):
+	case isEvsPlaceText(name):
 		return "", errors.New("grep: EVS paths require an authorized EVS search")
 	default:
 		return harnessWorkspacePath(name)

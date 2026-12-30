@@ -649,7 +649,7 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 					Goal *string `json:"goal"`
 				}
 				if json.Unmarshal(message.Details(), &receipt) == nil && receipt.Revision != 0 &&
-					json.Unmarshal(call.Arguments, &args) == nil {
+					json.Unmarshal(call.workArguments(DefaultAgentWorkSettings()), &args) == nil {
 					acceptedCallIds[call.Id] = true
 					turnHasPlan = args.Goal != nil
 				}

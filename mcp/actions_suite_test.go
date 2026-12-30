@@ -167,10 +167,10 @@ func TestActionsSecretRepoRefused(t *testing.T) {
 	testViewData(t, keep("evs_repos", env.callTool(conn, actionsSuiteVersion, "evs_repos", map[string]any{})), repos)
 	locked := 0
 	for _, repo := range repos.Repos {
-		if repo.RepoId != env.secret.String() {
+		if repo.Id != env.secret.String() {
 			continue
 		}
-		if locked++; *repo != (mcpEvsRepoOut{RepoId: repo.RepoId, Kind: "secret", Locked: true}) {
+		if locked++; *repo != (mcpEvsRepoOut{Repo: "id:" + repo.Id, Id: repo.Id, Kind: "secret", Locked: true}) {
 			t.Errorf("evs_repos says more of the secret repo than that it is locked: %+v", repo)
 		}
 	}

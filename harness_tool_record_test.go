@@ -205,7 +205,7 @@ func TestHarnessRecordAppendClaimOnAnAnnouncement(t *testing.T) {
 	}
 	out := &harnessRecordAppendOut{}
 	harnessDesignTestEnvelope(t, result, out)
-	want := harnessRecordAppendOut{Log: harnessRecordIdHex(&directoryId), AnnouncementId: harnessRecordIdHex(&announcementId), Version: 3}
+	want := harnessRecordAppendOut{Log: harnessRecordIdText(&directoryId), AnnouncementId: harnessRecordIdText(&announcementId), Version: 3}
 	if *out != want {
 		t.Fatalf("a claim answered %+v, want %+v", *out, want)
 	}

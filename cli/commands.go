@@ -582,6 +582,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if err != nil {
 		return self.wrongUse(given)
 	}
+	if err := self.readRepoOptions(ctx, command.name, options); err != nil {
+		return self.commandExit(command.name, err)
+	}
 	code := self.commandExit(command.name, command.run(ctx, self, options))
 	self.sayNewerVersion(ctx, command.name)
 	return code

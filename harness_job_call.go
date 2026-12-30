@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// The background flag belongs to the loop. A tool still checks its own
-// original argument shape, and the record keeps exactly what the model sent.
+// The background flag belongs to the loop. A tool gets the call as it was read
+// (harness_tool_reading.go), and the record keeps exactly what the model sent.
 
 package sidecar
 
@@ -51,9 +51,18 @@ func harnessJobSchema(tool HarnessTool) []byte {
 	return encoded
 }
 
-// Remove only the reserved boolean before tier checks, key calculation and execution.
+// The arguments as the call was read, and as the model wrote them where nobody read it: a call that the Harness itself
+// makes, and one of a tool that the turn didn't offer.
+func (self *HarnessPiToolCall) readArguments() []byte {
+	if self.reading.of(self.Name, self.Arguments) {
+		return self.reading.args
+	}
+	return self.Arguments
+}
+
+// Remove only the reserved boolean before tier checks, key calculation and execution. What stays is the call as it was read.
 func harnessJobArguments(call *HarnessPiToolCall) ([]byte, bool, error) {
-	args := call.Arguments
+	args := call.readArguments()
 	if !harnessJobEligible(call.Name) || !bytes.Contains(args, []byte("background")) && !bytes.Contains(args, []byte("\\u")) {
 		return args, false, nil
 	}

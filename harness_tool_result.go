@@ -301,7 +301,7 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 	decoder.DisallowUnknownFields()
 	parsed := &harnessResultReadArgs{}
 	if err := decoder.Decode(parsed); err != nil {
-		return nil, fmt.Errorf("%w: %v", errHarnessResultReadArgs, err)
+		return nil, harnessArgumentsRefused(errHarnessResultReadArgs, err, parsed)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, fmt.Errorf("%w: more after the arguments", errHarnessResultReadArgs)

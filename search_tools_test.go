@@ -110,11 +110,11 @@ func testSignInSwitch(mode HarnessSignInMail, reads *int) func(ctx context.Conte
 func testSignInHits(result *SearchToolResult) map[string]*SearchToolHit {
 	hits := map[string]*SearchToolHit{}
 	for _, hit := range result.Hits {
-		hits[hit.Doc.Key] = hit
+		hits[ToolIdDigits(hit.Doc.Key)] = hit
 	}
 	for _, group := range result.Groups {
 		for _, hit := range group.Top {
-			hits[hit.Doc.Key] = hit
+			hits[ToolIdDigits(hit.Doc.Key)] = hit
 		}
 	}
 	return hits
@@ -864,16 +864,23 @@ func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
 			if len(groups) != 1 || groups[0].Stub != hidden {
 				t.Fatalf("by %s: %d groups, want one, hidden %t", by, len(groups), hidden)
 			}
-			group := tools.toolGroupOf(NewId(), &SearchGroup{Key: groups[0].Key, Trust: groups[0].Trust, Stub: groups[0].Stub}, reader, nil)
-			data, err := json.Marshal(group)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if match := matcher.Match(data); match != nil {
-				t.Errorf("by %s: the group's key is taken for a secret (%s): %s", by, match.Class, data)
-			}
-			if !strings.HasPrefix(group.Key, want) || !hidden && group.Key != want || hidden && strings.Contains(group.Key, signer.String()) {
-				t.Errorf("by %s: the group's key is %q, want %q", by, group.Key, want)
+			for _, env := range []*SearchToolEnv{{}, {Places: NewEvsPlaces(&EvsPlacesArgs{})}} {
+				want := want
+				if env.Places != nil && by == SearchGroupByRun {
+					// a tool writes the id as it writes every other
+					want = "run:" + run.String()
+				}
+				group := tools.toolGroupOf(env, &SearchGroup{Key: groups[0].Key, Trust: groups[0].Trust, Stub: groups[0].Stub}, reader)
+				data, err := json.Marshal(group)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if match := matcher.Match(data); match != nil {
+					t.Errorf("by %s: the group's key is taken for a secret (%s): %s", by, match.Class, data)
+				}
+				if !strings.HasPrefix(group.Key, want) || !hidden && group.Key != want || hidden && strings.Contains(group.Key, signer.String()) {
+					t.Errorf("by %s: the group's key is %q, want %q", by, group.Key, want)
+				}
 			}
 		}
 	}

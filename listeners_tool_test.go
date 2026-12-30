@@ -455,6 +455,7 @@ func TestListenersHarnessTool(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		testHarnessAnswer(ListenersToolName, result)
 		return result
 	}
 	local := execute(HarnessProfileLocal, `{}`)

@@ -51,9 +51,10 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 	}
 	var found *sidecar.ScriptRepo
 	for _, repo := range self.known() {
-		id := repo.RepoId.String()
-		start, isOneOf := strings.CutPrefix(name, repo.Name+"~")
-		if repo.Name != name && name != "id:"+id && !(isOneOf && start != "" && strings.HasPrefix(id, start)) {
+		// a name with a / is shown with a - for it
+		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
+		repoId, err := sidecar.ParseToolId(name)
+		if repo.Name != name && !(err == nil && repoId == repo.RepoId) && !(isOneOf && start != "" && strings.HasPrefix(repo.RepoId.String(), start)) {
 			continue
 		}
 		if found != nil {

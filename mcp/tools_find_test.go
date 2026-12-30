@@ -5,6 +5,8 @@ package mcp
 
 import (
 	"context"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,13 +56,20 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	conn := env.conn(version)
 	args := map[string]any{"pattern": "*.md", "path": target}
 	call := func() *testMcpResponse { return env.callTool(conn, version, "evs_find", args) }
-	trusted := &sidecar.FileFindResult{}
+	trusted := &mcpFindOut{}
 	first := testViewData(t, call(), trusted)
-	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != target+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
+	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != "/evs/id:"+env.general.String()+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
 		t.Fatalf("trusted listing %s", first.Data)
 	}
+	// a model names the repository apart, which the schema doesn't say (CO-252)
+	for _, repo := range []string{"id:" + env.general.String(), "/evs/id:" + env.general.String()} {
+		apart := &mcpFindOut{}
+		if testViewData(t, env.callTool(conn, version, "evs_find", map[string]any{"pattern": "*.md", "repo": repo}), apart); len(apart.Files) != 1 || apart.Files[0].Path != trusted.Files[0].Path {
+			t.Errorf("a find in the repository %s: %+v", repo, apart)
+		}
+	}
 	args["untrusted"] = "include"
-	included := &sidecar.FileFindResult{}
+	included := &mcpFindOut{}
 	second := testViewData(t, call(), included)
 	if second.Trust != McpTrustUntrusted || len(included.Files) != 2 || !env.taintedOnDisk(env.runId) {
 		t.Fatalf("tainted listing %s", second.Data)
@@ -73,7 +82,28 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 	env.tools.stateLock.Lock()
 	env.tools.allowed = nil
 	env.tools.stateLock.Unlock()
-	if response := call(); response.Error == nil {
-		t.Fatalf("revoked read returned %s", response.Result)
+	if response := call(); response.Error == nil || response.Error.Message != errMcpNotAllowed.Message {
+		t.Fatalf("a revoked read answers %+v, %s", response.Error, response.Result)
+	}
+}
+
+// The tool's answer has every part that a find of names has, so that one which is added there isn't lost here.
+func TestEvsFindAnswersEveryPart(t *testing.T) {
+	names := func(answer any) []string {
+		held := []string{}
+		for field := range reflect.TypeOf(answer).Fields() {
+			if field.IsExported() {
+				name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+				held = append(held, name)
+			}
+		}
+		return held
+	}
+	if found, told := names(sidecar.FileFindResult{}), names(mcpFindOut{}); !slices.Equal(found, told) {
+		t.Errorf("a find has %v, and the tool answers %v", found, told)
+	}
+	found := &sidecar.FileFindResult{Coverage: []string{"plum: searched"}, Away: &sidecar.FileReposAway{Count: 2, Line: "2 repos not searched"}}
+	if told := mcpFindOutOf(nil, found, func(text string) string { return text }); told.Away != found.Away || !slices.Equal(told.Coverage, found.Coverage) {
+		t.Errorf("the tool answers %+v", told)
 	}
 }

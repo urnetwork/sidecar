@@ -122,6 +122,11 @@ func printUrMailJson(cli *urCli, value any) error {
 	return err
 }
 
+// The time in a list, which agents read too, as every tool writes it.
+func urMailListTime(millis uint64) string {
+	return sidecar.ToolMillisText(urMailMillisOf(millis))
+}
+
 // Milliseconds since the epoch in the person's own time, "" for none.
 func urMailTime(millis uint64) string {
 	if millis == 0 {
@@ -169,7 +174,7 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("no messages\n")
 	}
 	for _, message := range page.Waiting {
-		cli.printf("%s\n", urMailLine(message.Id, urMailTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
+		cli.printf("%s\n", urMailLine(message.Id, urMailListTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
 	}
 	if 0 < len(page.Waiting) || page.WaitingMore {
 		more := ""
@@ -183,7 +188,7 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if !message.Seen {
 			state = "unread"
 		}
-		cli.printf("%s\n", urMailLine(message.Id, urMailTime(message.TimeMillis), state, message.From, message.Subject, message.Address))
+		cli.printf("%s\n", urMailLine(message.Id, urMailListTime(message.TimeMillis), state, message.From, message.Subject, message.Address))
 	}
 	if page.Unreadable != 0 {
 		fmt.Fprintf(cli.stderr, "%d messages could not be read\n", page.Unreadable)
@@ -420,7 +425,7 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 	for _, message := range reply.Messages {
 		at := message.Time
 		if sent, err := time.Parse(time.RFC3339, message.Time); err == nil {
-			at = sent.Local().Format("2006-01-02 15:04")
+			at = sidecar.ToolTimeText(sent)
 		}
 		id := message.Id
 		if id == "" {

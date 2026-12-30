@@ -59,6 +59,13 @@ type fileSpelling struct {
 type FileLinkIndex struct {
 	paths map[string]*fileSpelling
 	bare  map[string]*fileSpelling
+	// how else a path of the network is written, by what it starts with (workspaceNames.remoteRoots)
+	otherRoots map[string]string
+}
+
+// The file of a whole path, nil for none.
+func (self *FileLinkIndex) path(name string) *fileSpelling {
+	return self.paths[fileRemoteName(self.otherRoots, strings.TrimPrefix(name, "./"))]
 }
 
 // Whether a word can be a file's bare name: it has no folder, and an extension after a name.
@@ -213,7 +220,7 @@ func (self *FileLinkIndex) links(words []fileWords, agentId *Id, limit int) []*p
 				return
 			}
 			name, explicit := strings.CutPrefix(written, "@")
-			row := self.paths[strings.TrimPrefix(name, "./")]
+			row := self.path(name)
 			if !call && !explicit && !strings.Contains(name, "/") {
 				if !fileBareName(name) {
 					return
@@ -249,7 +256,7 @@ func (self *FileLinkIndex) links(words []fileWords, agentId *Id, limit int) []*p
 		for _, name := range part.paths {
 			add(name, 0, true)
 		}
-		for _, at := range fileMentionPattern.FindAllStringIndex(part.text, -1) {
+		for _, at := range self.mentions(part.text, settings.FileLinkPathByteCount) {
 			if len(out) >= limit {
 				return out
 			}
@@ -258,6 +265,31 @@ func (self *FileLinkIndex) links(words []fileWords, agentId *Id, limit int) []*p
 		offset += uint64(len(part.text))
 	}
 	return out
+}
+
+// Where text may name a file: each token without a space, and in place of the token that a path of the network starts with
+// the longest name from there on its line that is one of the index's, since those can hold a space.
+func (self *FileLinkIndex) mentions(text string, byteCount int) [][]int {
+	tokens := fileMentionPattern.FindAllStringIndex(text, -1)
+	mentions := [][]int{}
+	for i := 0; i < len(tokens); i++ {
+		at := tokens[i]
+		mentions = append(mentions, at)
+		if !isEvsPlaceText(strings.TrimPrefix(text[at[0]:at[1]], "@")) {
+			continue
+		}
+		last := i
+		for j := i + 1; j < len(tokens) && tokens[j][1]-at[0] <= byteCount && !strings.Contains(text[at[1]:tokens[j][0]], "\n"); j++ {
+			if self.path(strings.TrimPrefix(strings.TrimRight(text[at[0]:tokens[j][1]], ".:"), "@")) != nil {
+				last = j
+			}
+		}
+		if last != i {
+			mentions[len(mentions)-1] = []int{at[0], tokens[last][1]}
+			i = last
+		}
+	}
+	return mentions
 }
 
 // Ingest has already redacted the line or tool call and bounded its bytes.

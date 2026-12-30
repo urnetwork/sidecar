@@ -204,8 +204,8 @@ func TestDirectoryListAnswersStubsUntainted(t *testing.T) {
 		t.Errorf("the filter %+v", filter)
 	}
 	conn := env.conn("2025-11-25")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"kind": "person"}), McpCodeInvalidArguments, "kind is run")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"untrusted": "yes"}), McpCodeInvalidArguments, "untrusted is include")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"kind": "person"}), McpCodeInvalidArguments, "kind takes run, worker or repo")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"untrusted": "yes"}), McpCodeInvalidArguments, "untrusted takes include")
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_list", map[string]any{"cursor": "9"}), McpCodeInvalidArguments, "cursor")
 }
 
@@ -322,7 +322,7 @@ func TestDirectoryRequestsViews(t *testing.T) {
 			t.Fatalf("%s: trust %s, %+v", version, envelope.Trust, out)
 		}
 		stub := out.Requests[0]
-		if stub.RequestId != own.RequestId.String() || stub.State != "denied" || stub.TargetKind != "repo" || stub.Target != env.repoId.String() ||
+		if stub.RequestId != own.RequestId.String() || stub.State != "denied" || stub.TargetKind != "repo" || stub.Target != "id:"+env.repoId.String() ||
 			stub.Access != "reader" || stub.FiledBy != "agent" || stub.Endorsement != "device" || !stub.Mine || stub.Decidable ||
 			len(stub.Decisions) != 1 || stub.Decisions[0].Outcome != "denied" || !stub.Decisions[0].Eligible {
 			t.Errorf("%s: the stub %+v", version, stub)
@@ -338,8 +338,8 @@ func TestDirectoryRequestsViews(t *testing.T) {
 	if len(out.Requests) != 0 {
 		t.Errorf("a state filter lists %+v", out.Requests)
 	}
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "all"}), McpCodeInvalidArguments, "view is mine or incoming")
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "mine", "state": "open"}), McpCodeInvalidArguments, "view is mine or incoming")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "all"}), McpCodeInvalidArguments, "view takes mine or incoming")
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_requests", map[string]any{"view": "mine", "state": "open"}), McpCodeInvalidArguments, "state takes pending, approved, denied")
 	if env.taintedOnDisk(env.runId) {
 		t.Fatal("request stubs tainted the run")
 	}
@@ -388,7 +388,7 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 	env.directory.requestErr, env.directory.filed = nil, &sidecar.DirectoryRequestFiled{RequestId: requestId, NotAfterMillis: 9000}
 	*out = mcpDirectoryRequestOut{}
 	testViewData(t, env.callTool(conn, "2025-11-25", "directory_request", arguments), out)
-	if out.State != "pending" || out.RequestId != requestId.String() || out.ApprovalId != "" || out.NotAfterMillis != 9000 {
+	if out.State != "pending" || out.RequestId != requestId.String() || out.ApprovalId != "" || out.NotAfter != "1970-01-01T00:00:09Z" {
 		t.Fatalf("filed answered %+v", out)
 	}
 	// a worker's port and a member subject
@@ -416,7 +416,6 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 	asked := len(env.directory.asks)
 	for _, bad := range []map[string]any{
 		{"target": "repo:" + env.repoId.String(), "access": "dial"},
-		{"target": "repo:nothing", "access": "reader"},
 		{"target": "worker:" + workerId.String() + ":tcp:0", "access": "dial"},
 		{"target": "worker:" + workerId.String(), "access": "writer"},
 		{"target": "sock:XYZ", "access": "dial"},
@@ -426,6 +425,7 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 	} {
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", bad), McpCodeInvalidArguments, "target is repo")
 	}
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", map[string]any{"target": "repo:nothing", "access": "reader"}), McpCodeInvalidArguments, "no repository has this name or id")
 	if len(env.directory.asks) != asked {
 		t.Error("a bad target reached the directory")
 	}

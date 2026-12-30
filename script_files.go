@@ -42,6 +42,9 @@ const (
 // A repo whose main ref git writes, as EvsRepoRemote names it.
 const scriptRefModeGit = "git"
 
+// One whose files are saved as they are written, named so too.
+const scriptRefModeFile = "file"
+
 // Why a repo can't be changed by a script.
 const ScriptReadOnlyGrant = "this device may read this repository and not change it"
 

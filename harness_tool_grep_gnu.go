@@ -61,13 +61,16 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	var access *RgAccess
 	if self.access != nil || self.harness != nil && self.harness.network != nil {
 		for _, name := range args.Paths {
-			if strings.HasPrefix(name, "ur://") {
+			if isEvsPlaceText(name) {
 				ctx, access, err = self.boundAccess(ctx)
 				if err != nil {
 					return nil, err
 				}
 				search.readByteCount, err = access.readBudget(&rgArgs{})
 				if err != nil {
+					return nil, err
+				}
+				if args.Paths, err = access.expand(args.Paths); err != nil {
 					return nil, err
 				}
 				break
@@ -99,7 +102,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 		patternArgs.IncludeUntrusted = false
 		patternArgs.Paths = nil
 		for _, name := range args.Paths {
-			if strings.HasPrefix(name, "ur://") {
+			if isEvsPlaceText(name) {
 				if _, _, err := access.operand(name); err != nil {
 					return nil, err
 				}
@@ -201,8 +204,8 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	return result, nil
 }
 
-// The files beside the ur:// ones: a terminal's directory, or the run's workspace. An external caller has none, since
-// it may name only ur:// paths.
+// The files beside those of /evs: a terminal's directory, or the run's workspace. An external caller has none, since
+// it may name only those.
 func (self *harnessRgTool) callWorkspace(ctx context.Context) (*harnessWorkspace, error) {
 	if self.local != nil || self.access != nil {
 		return self.local, nil

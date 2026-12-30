@@ -61,6 +61,8 @@ const (
 type HarnessToolResult struct {
 	// The local file actually changed by a native write, edit or patch.
 	writtenPath string
+	// What of the call the tool itself read another way than it was written, each in a few fixed words (harness_tool_read_call.go).
+	readSo []string
 	// A native command writes its untrusted-input witness before releasing
 	// bytes. Count that same input only once.
 	commandTainted *HarnessRun
@@ -688,6 +690,9 @@ func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *Harnes
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
 	result.Text = call.usedBeforeNote() + result.Text
+	if spec.observe != nil {
+		spec.observe(call, args, result)
+	}
 	return &harnessToolCallResult{taintJob: taintJob, result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 
@@ -697,6 +702,9 @@ func harnessToolArgs(args []byte, v any) error {
 		args = []byte("{}")
 	}
 	if err := json.Unmarshal(args, v); err != nil {
+		if issue := ToolArgumentsIssue(err, v); issue != "" {
+			return fmt.Errorf("the arguments do not read: %s", issue)
+		}
 		return fmt.Errorf("the arguments do not read: %w", err)
 	}
 	return nil

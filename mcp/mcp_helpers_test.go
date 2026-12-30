@@ -266,8 +266,11 @@ func newTestMcpServer(daemon McpDaemon, clock sidecar.Clock) *McpServer {
 // One session spoken to line by line over an in-memory pipe, its server's answers read on a goroutine of their own so
 // the server never blocks on a write.
 type testMcpConn struct {
-	t    *testing.T
-	conn net.Conn
+	t *testing.T
+	// what the session is of, for one more of the same
+	server *McpServer
+	hello  *sidecar.DaemonHello
+	conn   net.Conn
 	// one line at a time: a request's goroutine may still be in its Flush when the next line is sent
 	sendLock sync.Mutex
 	writer   *bufio.Writer
@@ -301,6 +304,8 @@ func startTestMcpConn(t *testing.T, server *McpServer, hello *sidecar.DaemonHell
 	ctx, cancel := context.WithCancel(context.Background())
 	conn := &testMcpConn{
 		t:           t,
+		server:      server,
+		hello:       hello,
 		conn:        clientConn,
 		writer:      bufio.NewWriter(clientConn),
 		idResponses: map[string]chan *testMcpResponse{},
@@ -414,7 +419,11 @@ func (self *testMcpConn) await(waiter <-chan *testMcpResponse) *testMcpResponse 
 // Sends a request and waits for its response.
 func (self *testMcpConn) call(method string, params any) *testMcpResponse {
 	self.t.Helper()
-	return self.await(self.start(method, params))
+	response := self.await(self.start(method, params))
+	if method == "tools/call" && response.Error == nil {
+		self.holdAnswer(params, response)
+	}
+	return response
 }
 
 // The legacy handshake at version: initialize, then initialized. Answers initialize's result.
