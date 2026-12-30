@@ -23,14 +23,14 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 		want   string
 	}{
 		{change: testChange("/evs/shed/list.csv", list, strings.ReplaceAll(list, "pine", "ash")),
-			want: "changed /evs/shed/list.csv: 2 lines changed\n  2 - Oren,pine\n  2 + Oren,ash\n  3 - Tamsin,pineapple\n  3 + Tamsin,ashapple" + listKept},
-		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\nthree\n"), want: "changed /evs/shed/a.md: 1 line added\n  3 + three" + kept},
-		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "two\n"), want: "changed /evs/shed/a.md: 1 line taken out\n  1 - one" + kept},
+			want: "changed /evs/shed/list.csv: 2 lines changed\n  2 - \"Oren,pine\"\n  2 + \"Oren,ash\"\n  3 - \"Tamsin,pineapple\"\n  3 + \"Tamsin,ashapple\"" + listKept},
+		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\nthree\n"), want: "changed /evs/shed/a.md: 1 line added\n  3 + \"three\"" + kept},
+		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "two\n"), want: "changed /evs/shed/a.md: 1 line taken out\n  1 - \"one\"" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\n"), want: "saved /evs/shed/a.md again, and nothing in it changed"},
 		{change: testChange("/evs/shed/a.md", "one\ntwo", "one\ntwo\n"), want: "changed /evs/shed/a.md: only the newline at its end" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", ""), want: "emptied /evs/shed/a.md, which had 2 lines" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "three\n"),
-			want: "wrote over /evs/shed/a.md: 2 lines before, 1 now, none of them the same\n  1 - one\n  1 + three\n  2 - two" + kept},
+			want: "wrote over /evs/shed/a.md: 2 lines before, 1 now, none of them the same\n  1 - \"one\"\n  1 + \"three\"\n  2 - \"two\"" + kept},
 		{change: testChange("/evs/shed/a.bin", "\xff\x00", "\xff"), want: "changed /evs/shed/a.bin: 2 bytes before, 1 byte now\nversion 3 of it is kept: ur evs read /evs/shed/a.bin --version 3"},
 		// what stood there isn't the caller's to see
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, after: text("three\n")}, want: "changed /evs/shed/a.md, 1 line now" + kept},
@@ -43,20 +43,20 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 			want: "deleted /evs/shed/a.md, which this run had put there\nthe folder /evs/shed is gone with it"},
 		// what is odd about what is left
 		{change: testChange("/evs/shed/a.md", "- lamp\n- rope\n\n- oar\n", "- lamp\n- \n\n- lamp\n"),
-			want: "changed /evs/shed/a.md: 2 lines changed\n  line 2 is still there, with nothing left on it but \"- \"\n  2 - - rope\n  2 + - \n  4 - - oar\n  4 + - lamp" + kept},
+			want: "changed /evs/shed/a.md: 2 lines changed\n  line 2 is still there, with nothing left on it but \"- \"\n  2 - \"- rope\"\n  2 + \"- \"\n  4 - \"- oar\"\n  4 + \"- lamp\"" + kept},
 		{change: testChange("/evs/shed/a.md", "- lamp\n- rope\n- oar\n", "- lamp\n\n- lamp\n- lamp\n"),
-			want: "changed /evs/shed/a.md: 1 line changed, 1 line added, 1 line taken out\n  a blank line is left where line 2 was\n  lines 3 and 4 are the same now\n  2 - - rope\n  3 - - oar\n  3 + - lamp\n  4 + - lamp" + kept},
-		{change: testChange("/evs/shed/a.md", "rope\nrope\n", "oar\noar\n"), want: "wrote over /evs/shed/a.md: 2 lines before, 2 now, none of them the same\n  1 - rope\n  1 + oar\n  2 - rope\n  2 + oar" + kept},
+			want: "changed /evs/shed/a.md: 1 line changed, 1 line added, 1 line taken out\n  a blank line is left where line 2 was\n  lines 3 and 4 are the same now\n  2 - \"- rope\"\n  3 - \"- oar\"\n  3 + \"- lamp\"\n  4 + \"- lamp\"" + kept},
+		{change: testChange("/evs/shed/a.md", "rope\nrope\n", "oar\noar\n"), want: "wrote over /evs/shed/a.md: 2 lines before, 2 now, none of them the same\n  1 - \"rope\"\n  1 + \"oar\"\n  2 - \"rope\"\n  2 + \"oar\"" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\n\n\ntwo\n"), want: "changed /evs/shed/a.md: only blank lines" + kept},
-		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\n\ntwo\nthree\n"), want: "changed /evs/shed/a.md: 1 line added\n  4 + three" + kept},
+		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\n\ntwo\nthree\n"), want: "changed /evs/shed/a.md: 1 line added\n  4 + \"three\"" + kept},
 		// a draft of its own
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, isOwn: true, before: text("one\ntwo\n"), after: text("one\nthree\n")},
-			want: "changed /evs/shed/a.md: 1 line changed\n  2 + three"},
+			want: "changed /evs/shed/a.md: 1 line changed\n  2 + \"three\""},
 		{change: &harnessChange{path: "/evs/shed/n.csv", after: text("who,sum\nOren,1\n"), isGiven: func(string) bool { return true }}, want: "new /evs/shed/n.csv, 2 lines (columns who,sum)"},
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, removed: true, movedTo: "/tmp/a.md", isOutside: true},
 			want: "moved /evs/shed/a.md to /tmp/a.md, out of your person's files"},
 		{change: &harnessChange{path: "/evs/shed/n.md", after: text("one\ntwo\n"), beside: []string{}, isGiven: func(line string) bool { return line == "one" }},
-			want: "new /evs/shed/n.md, 2 lines\n  2 + two\n/evs/shed holds nothing else"},
+			want: "new /evs/shed/n.md, 2 lines\n  2 + \"two\"\n/evs/shed holds nothing else"},
 		{change: &harnessChange{path: "/evs/shed/n.md", after: text("one\n"), beside: []string{"b.md", "z.md"}, isGiven: func(string) bool { return true }},
 			want: "new /evs/shed/n.md, 1 line\n/evs/shed now holds 3 files: b.md, n.md, z.md"},
 		{change: &harnessChange{path: "/evs/shed/n.csv", after: text("who,sum\nOren,9\nWren,\"1,200\"\nTamsin,1201.5\n"), isGiven: func(string) bool { return true }},
@@ -78,8 +78,8 @@ func TestChangedTextIsCheckedWhole(t *testing.T) {
 		return strings.ReplaceAll(strings.ReplaceAll(text, "first\nsecond\nthird", "[hidden]"), strings.Repeat("k", 300), "[hidden]")
 	}
 	for _, one := range [][3]string{
-		{"a\n", "a\nkey " + strings.Repeat("k", 300) + " end\n", "changed /evs/shed/a.md: 1 line added\n  2 + key [hidden] end"},
-		{"a\nfirst\nsecond\nthird\n", "a\n", "changed /evs/shed/a.md: 1 line taken out\n  2 - [hidden]"},
+		{"a\n", "a\nkey " + strings.Repeat("k", 300) + " end\n", "changed /evs/shed/a.md: 1 line added\n  2 + \"key [hidden] end\""},
+		{"a\nfirst\nsecond\nthird\n", "a\n", "changed /evs/shed/a.md: 1 line taken out\n  2 - \"[hidden]\""},
 		{strings.Repeat("k", 300), "[hidden]", "changed /evs/shed/a.md, only in what is hidden here"},
 	} {
 		if got := harnessChangedText([]*harnessChange{testChange("/evs/shed/a.md", one[0], one[1])}, 0, DefaultHarnessNoteSettings(), check); got != one[2]+"\nversion 3 of it is kept: ur evs read /evs/shed/a.md --version 3" {
@@ -124,8 +124,8 @@ func TestChangedTextOfSeveralFiles(t *testing.T) {
 what stood there before is kept, as of /evs/shed/sums.csv: ur evs read /evs/shed/sums.csv --version 3
 changed /evs/shed/sums.csv: 1 line changed (columns who,sum)
   line 3 holds a header's words, not a row's: who,sum
-  3 - Wren,2
-  3 + who,sum
+  3 - "Wren,2"
+  3 + "who,sum"
 moved /evs/shed/new/a.md to /evs/attic/a.md
 /evs/attic now holds 2 files and 1 folder: a.md, b.md, old/
 moved /evs/shed/new/b.md to /evs/attic/b.md

@@ -175,7 +175,7 @@ func TestShellNotesNeitherTaintNorMark(t *testing.T) {
 		script.read(world.repoId, "in/b.md")
 		script.save(world.repoId, &ScriptChange{Path: "in/b.md", Content: []byte("a stranger's torch\n"), BaseVersion: 3})
 	})
-	if !strings.Contains(result.Changed, "1 - a stranger's lamp") || !strings.HasPrefix(text, HarnessUntrustedBegin) || !strings.HasSuffix(text, HarnessUntrustedEnd) || !run.Tainted() {
+	if !strings.Contains(result.Changed, `1 - "a stranger's lamp"`) || !strings.HasPrefix(text, HarnessUntrustedBegin) || !strings.HasSuffix(text, HarnessUntrustedEnd) || !run.Tainted() {
 		t.Errorf("the model reads %s", text)
 	}
 }
@@ -231,10 +231,10 @@ func TestShellSaysWhatItChanged(t *testing.T) {
 5 files: 1 changed, 1 new, 2 moved, 1 deleted; 2 more were read and stay as they were
 what stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 changed /evs/shed/list.csv: 2 lines changed
-  2 - Orin,pine
-  2 + Orin,ash
-  3 - Tamsin,pineapple
-  3 + Tamsin,ashapple
+  2 - "Orin,pine"
+  2 + "Orin,ash"
+  3 - "Tamsin,pineapple"
+  3 + "Tamsin,ashapple"
 moved /evs/shed/old.md to /evs/shed/attic/old.md
 /evs/shed/attic holds nothing else
 deleted /evs/shed/gone.md
@@ -242,8 +242,8 @@ moved /evs/shed/away.md to /tmp/away.md, out of your person's files
 new /evs/shed/sums.csv, 2 lines, after reading 2 files: /evs/shed/1/a.csv (1 row, 2025-05-04), /evs/shed/2/a.csv (1 row, 2026-05-04)
   its first row isn't a header: Orin,5
   line 2 holds a header's words, not a row's: who,0
-  1 + Orin,5
-  2 + who,0
+  1 + "Orin,5"
+  2 + "who,0"
 /evs/shed now holds 2 files and 3 folders: 1/, 2/, attic/, list.csv, sums.csv`
 	if result.Changed != want {
 		t.Errorf("got\n%s\nwant\n%s", result.Changed, want)
@@ -263,12 +263,15 @@ func TestShellTellsOfAnOlderVersion(t *testing.T) {
 	put("letter.md", version("a stranger's words\n", stranger), version("mine\n", person))
 	many := "line 1\nline 2\nline 3\nline 4\n"
 	put("many.md", version(many, person), version("line 5\n", person))
+	world.repo.put("young.md", "a rag\n", own, person)
 	for _, one := range [][2]string{
 		{"paint.md", `/evs/shed/paint.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 1 line, "- linseed oil". What each version changed: ur evs history /evs/shed/paint.md`},
 		// once in a run
 		{"paint.md", ""},
 		{"list.md", ""},
 		{"letter.md", "/evs/shed/letter.md, 1 line, version 2 of 2026-11-24, and an older one is kept: ur evs history /evs/shed/letter.md"},
+		// a file that came after its repository's first save has no version below its own first
+		{"young.md", ""},
 		{"many.md", `/evs/shed/many.md, 1 line, version 2 of 2026-11-24. It took out 3 lines, from "line 2" on. What each version changed: ur evs history /evs/shed/many.md`},
 	} {
 		text, result := world.answer(t, "cat "+one[0], func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, one[0]) })
@@ -516,7 +519,7 @@ func TestShellSaysWhatItChangedInItsOwnFolder(t *testing.T) {
 			change(script, "boat/.git/HEAD", "x")
 			change(script, "boat/d.md", "tar\n")
 		}, "2 files: 2 new\nnew /tmp/c.md, 2 lines\nnew /tmp/boat/d.md, 1 line\n/tmp is your own folder, which your person doesn't see"},
-		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - twine\n  2 + yarn"},
+		{"a changed one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, "changed /tmp/c.md: 1 line changed\n  2 - \"twine\"\n  2 + \"yarn\""},
 		{"a saved one", func(script *testNoteScript) { change(script, "c.md", "rope\nyarn\n") }, ""},
 		{"a moved one", func(script *testNoteScript) {
 			change(script, "e.md", "rope\nyarn\n")

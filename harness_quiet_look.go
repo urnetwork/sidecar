@@ -85,14 +85,20 @@ func (self *harnessQuietLook) readCopy(ctx context.Context, place harnessShellPl
 // A file at a version, 0 for the newest. Nil for one that may not be shown as the run stands, and for one that is large or
 // away.
 func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace, version uint64) *harnessShellRead {
+	read, _ := self.readOrAbsent(ctx, place, version)
+	return read
+}
+
+// The same, and whether it is nil since there is no such version.
+func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShellPlace, version uint64) (read *harnessShellRead, isAbsent bool) {
 	repo, refusal, err := self.files.repoOf(place.repoId, protocol.AclAction_ACL_ACTION_READ)
 	identity := self.network.Identity()
 	if refusal != nil || err != nil || identity == nil || self.guard.admitPath(ctx, place.repoId, evsContentRead, place.path) != nil {
-		return nil
+		return nil, false
 	}
 	if version == 0 {
 		if read, ok := self.readCopy(withEvsContentGuard(ctx, self.guard), place); ok {
-			return read
+			return read, false
 		}
 	}
 	args := &EvsReadArgs{Path: place.path, Version: version, NoWait: true, Provenance: true, MaxByteCount: self.byteCount}
@@ -102,24 +108,24 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 	content := &bytes.Buffer{}
 	info, err := repo.ReadHead(withEvsContentGuard(ctx, self.guard), args, content)
 	if err != nil || version != 0 && info.Version != version || info.Drop != nil {
-		return nil
+		return nil, errors.Is(err, ErrEvsPathAbsent)
 	}
 	if harnessEvsTrust(info, identity.SidecarId) == harnessDesignTrustUntrusted && !self.guard.contentTainted() ||
 		info.Provenance.MarksLimitedUse() && !self.guard.call.run.LimitedUse() {
-		return nil
+		return nil, false
 	}
-	read := &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
+	read = &harnessShellRead{place: place, version: scriptVersionOf(info), content: content.Bytes()}
 	if info.Provenance != nil {
 		read.agentId = info.Provenance.AgentId
 	}
-	return read
+	return read, false
 }
 
 // A version of a file as it may be shown, without its text where that isn't ours to look at here.
 func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
 	held := &harnessFileVersion{version: version}
-	read := self.read(ctx, place, version)
-	if read == nil {
+	read, isAbsent := self.readOrAbsent(ctx, place, version)
+	if held.isAbsent = isAbsent; read == nil {
 		return held
 	}
 	text := check(string(read.content))

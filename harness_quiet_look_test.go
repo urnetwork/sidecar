@@ -22,7 +22,7 @@ func TestHarnessEvsWriteSaysWhatItChanged(t *testing.T) {
 		name, args, want string
 	}{
 		{HarnessToolEvsWrite, `{"path":"/evs/shed/list.csv","content":"who,oars\nOrin,3\nPell,4\n","base_version":3}`,
-			"changed /evs/shed/list.csv: 1 line changed (columns who,oars)\n  2 - Orin,2\n  2 + Orin,3\nversion 3 of it is kept: ur evs read /evs/shed/list.csv --version 3"},
+			"changed /evs/shed/list.csv: 1 line changed (columns who,oars)\n  2 - \"Orin,2\"\n  2 + \"Orin,3\"\nversion 3 of it is kept: ur evs read /evs/shed/list.csv --version 3"},
 		{HarnessToolEvsWrite, `{"path":"/evs/shed/more.csv","content":"Orin,1\nPell,2\n","base_version":0}`,
 			"new /evs/shed/more.csv, 2 lines\n  its first row isn't a header: Orin,1\n/evs/shed now holds 2 files: list.csv, more.csv"},
 		{HarnessToolEvsDelete, `{"path":"/evs/shed/list.csv","base_version":4}`,

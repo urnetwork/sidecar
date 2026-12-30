@@ -27,6 +27,8 @@ type Args struct {
 	IsFile bool
 	// The bundled commands by name, each callable with or without `ur` in front, and rg.
 	Commands map[string]bash.Command
+	// ur has evs read and evs history, and so evs undo too.
+	HasUndo bool
 	// Tells a table's header for calc, as sidecar.ToolTableHasHeader. See calc.Args.
 	HasHeader func(rows [][]string) (named bool, told bool)
 	// Says more of a command there is none of.
@@ -79,6 +81,9 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		}
 		if name == "ur" {
 			command = withCalc(command, calc)
+		}
+		if args.HasUndo && (name == "ur" || name == "evs") {
+			command = withUndo(name, command, undoCommand(evsFiles))
 		}
 		commands[name] = func(ctx context.Context, call *bash.Call) int {
 			defer evsFiles.Forget()

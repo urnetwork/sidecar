@@ -6,8 +6,8 @@
 //	4 files: 1 changed, 1 new, 1 moved, 1 deleted; 2 more were read and stay as they were
 //	What stood there before is kept, as of /evs/shed/list.csv: ur evs read /evs/shed/list.csv --version 3
 //	changed /evs/shed/list.csv: 1 line changed (columns who,place)
-//	  2 - Oren,the mill
-//	  2 + Oren,the barn
+//	  2 - "Oren,the mill"
+//	  2 + "Oren,the barn"
 //	new /evs/shed/sums.csv, 3 lines, after reading 2 files: /evs/shed/a.csv, /evs/shed/b.csv
 //	moved /evs/shed/a.md to /evs/attic/a.md
 //	/evs/attic now holds 2 files: a.md, b.md
@@ -468,7 +468,7 @@ func (self *harnessChange) newLines(lineCount int, settings *HarnessNoteSettings
 				break
 			}
 			if self.isGiven != nil && !self.isGiven(line) {
-				lines, shown = append(lines, fmt.Sprintf("  %d + %s", i+1, harnessNoteLine(line, 0, settings))), shown+1
+				lines, shown = append(lines, fmt.Sprintf("  %d + %s", i+1, strconv.Quote(harnessNoteLine(line, 0, settings)))), shown+1
 				isHeaderShown = isHeaderShown || i == 0
 			}
 		}
@@ -531,7 +531,7 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 	lines = append(lines, harnessLeftOfLines(pairs, beforeLines, afterLines)...)
 	line := func(number int, mark string, texts [][]byte, from int) {
 		if number != -1 {
-			lines = append(lines, fmt.Sprintf("  %d %s %s", number+1, mark, harnessNoteLine(strings.TrimSuffix(string(texts[number]), "\n"), from, settings)))
+			lines = append(lines, harnessShownLine(number, mark, texts, from, settings))
 		}
 	}
 	shown := slices.Clone(pairs)
@@ -557,6 +557,12 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 	return lines
 }
 
+// A line that went or came, in the one form that all of them have: its number, - or +, and the line in quotation marks, so
+// that a list's own mark isn't taken for ours.
+func harnessShownLine(at int, mark string, texts [][]byte, from int, settings *HarnessNoteSettings) string {
+	return fmt.Sprintf("  %d %s %s", at+1, mark, strconv.Quote(harnessNoteLine(strings.TrimSuffix(string(texts[at]), "\n"), from, settings)))
+}
+
 // Two texts line by line.
 type harnessCompared struct {
 	beforeLines, afterLines [][]byte
@@ -565,6 +571,8 @@ type harnessCompared struct {
 	changedCount, addedCount, takenCount int
 	// How many lines of the second were in the first, and the place after the last that wasn't.
 	sameCount, lastAfter int
+	// In how many places they differ, and which lines of the first that is in the last of them.
+	runCount, runFrom, runTo int
 }
 
 func harnessCompare(before string, after string) *harnessCompared {
@@ -573,6 +581,7 @@ func harnessCompare(before string, after string) *harnessCompared {
 	compared := &harnessCompared{beforeLines: beforeLines, afterLines: afterLines, sameCount: len(afterLines)}
 	for _, run := range runs {
 		compared.sameCount -= run.Count2
+		compared.runCount, compared.runFrom, compared.runTo = compared.runCount+1, run.Start1, run.Start1+run.Count1
 		if 0 < run.Count2 {
 			compared.lastAfter = run.Start2 + run.Count2
 		}

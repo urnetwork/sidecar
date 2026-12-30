@@ -44,8 +44,8 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 	for name, want := range map[string]string{
 		"evs_read": "# Clay\n\n- \"white\", 5 kg\n> [sidecar] changed /evs/workshop/x.md" + line + `. It took out 1 line, "- red". What each version changed: ur evs history /evs/workshop/notes/clay.md`,
 		"evs_list": listed,
-		"history": "/evs/workshop/notes/clay.md has 2 versions, the newest first:\n2  2026-11-24T12:00:00Z  1 line taken out\n     - - red\n1  2026-11-24T12:00:00Z  new, 5 lines\n" +
-			"one of them whole: ur evs read /evs/workshop/notes/clay.md --version 1",
+		"history": "/evs/workshop/notes/clay.md has 2 versions, the newest first:\n2  2026-11-24T12:00:00Z  took out line 4:\n     4 - \"- red\"\n1  2026-11-24T12:00:00Z  new, 5 lines\n" +
+			"the file as it was before version 2: ur evs read /evs/workshop/notes/clay.md --version 1\nto put back what version 2 took out, and keep all that came since: ur evs undo /evs/workshop/notes/clay.md --version 2",
 		"ls":     "clay.md\n[sidecar] /evs/workshop/notes holds 1 file",
 		"folder": listed + ". It is a folder: read its files by their paths",
 	} {

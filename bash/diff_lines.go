@@ -360,3 +360,18 @@ func (self *lineDiffer) settle(side int) {
 		}
 	}
 }
+
+// Lines of one text that are other lines in the next: [From:To] of the first and [FromB:ToB] of the second, one of them
+// maybe empty.
+type LineChange struct {
+	From, To, FromB, ToB int
+}
+
+// What differs between two lists of lines, as diff finds it.
+func LineChanges(ctx context.Context, a []string, b []string) []LineChange {
+	changes := []LineChange{}
+	for _, one := range changesBetween(ctx, a, b, 0, 0, 0, DefaultSettings().DifferenceCost, false) {
+		changes = append(changes, LineChange{From: one.from, To: one.to, FromB: one.fromB, ToB: one.toB})
+	}
+	return changes
+}

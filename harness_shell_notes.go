@@ -233,7 +233,7 @@ func harnessIsTableName(name string) bool {
 }
 
 func (self *harnessShellSeen) noteRead(in *ScriptReadParams, reply *ScriptReadReply) {
-	if self == nil || reply == nil || reply.Version == nil || in.Offset != 0 || scriptIsGitPath(in.Path) {
+	if self == nil || reply == nil || reply.Version == nil || in.Offset != 0 || in.Older != 0 || scriptIsGitPath(in.Path) {
 		return
 	}
 	self.stateLock.Lock()
@@ -1193,6 +1193,9 @@ func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead
 	}
 	for version := read.version.Version - 1; 0 < version && len(versions) <= self.seen.settings.OlderCount; version -= 1 {
 		versions = append(versions, self.look.version(ctx, read.place, version, self.agentId, self.seen.check))
+		if versions[len(versions)-1].isAbsent {
+			break
+		}
 	}
 	return harnessOlderText(name, versions, self.seen.settings.HarnessNoteSettings)
 }

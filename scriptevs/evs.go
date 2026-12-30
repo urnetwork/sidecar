@@ -148,12 +148,25 @@ func (self *Evs) Stat(ctx context.Context, place *urbash.Place, sized bool) (*ur
 	return versionOf(reply.Version), nil
 }
 
+func (self *Evs) ReadVersion(ctx context.Context, place *urbash.Place, version uint64, out io.Writer) error {
+	read, err := self.read(ctx, place, version, out)
+	if err == nil && read.Number != version {
+		// a daemon that is older than this command gives the newest
+		return fs.ErrNotExist
+	}
+	return err
+}
+
 func (self *Evs) Read(ctx context.Context, place *urbash.Place, out io.Writer) (*urbash.Version, error) {
+	return self.read(ctx, place, 0, out)
+}
+
+func (self *Evs) read(ctx context.Context, place *urbash.Place, version uint64, out io.Writer) (*urbash.Version, error) {
 	params, err := self.place(place)
 	if err != nil {
 		return nil, err
 	}
-	read := &sidecar.ScriptReadParams{ScriptPlace: params}
+	read := &sidecar.ScriptReadParams{ScriptPlace: params, Older: version}
 	for {
 		reply := &sidecar.ScriptReadReply{}
 		if err := self.Call(ctx, sidecar.DaemonMethodScriptRead, read, reply); err != nil {

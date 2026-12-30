@@ -137,6 +137,9 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	self.reads = append(self.reads, args)
 	self.readContexts = append(self.readContexts, evsReadContextOf(ctx))
 	file, ok := self.files[args.Path]
+	if ok && args.Version != 0 && file.info.Version != args.Version {
+		file, ok = nil, false
+	}
 	for _, older := range self.older[args.Path] {
 		if args.Version != 0 && older.info.Version == args.Version {
 			file, ok = older, true

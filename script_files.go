@@ -133,6 +133,8 @@ type ScriptReadParams struct {
 	Offset int64 `json:"offset,omitempty"`
 	// The version of the parts before this one, 0 for the first.
 	Version uint64 `json:"version,omitempty"`
+	// The version to read, 0 for the newest.
+	Older uint64 `json:"older,omitempty"`
 }
 
 type ScriptReadReply struct {
@@ -427,13 +429,17 @@ func (self *scriptFiles) read(ctx context.Context, params *ScriptReadParams) (*S
 	}
 	if copied != nil {
 		defer copied.Close()
+		if params.Older != 0 {
+			// git has the older versions of these
+			return &ScriptReadReply{Refusal: &ScriptRefusal{Kind: ScriptAbsent}}, nil
+		}
 		return self.copyRead(copied, params)
 	}
 	if content := self.generatedGit(params.RepoId, params.Path); content != nil {
 		return &ScriptReadReply{Version: &ScriptVersion{ByteCount: int64(len(content))}, Content: content}, nil
 	}
 	args := params.readArgs()
-	args.MaxByteCount = self.settings.FileByteCount
+	args.MaxByteCount, args.Version = self.settings.FileByteCount, params.Older
 	part := &scriptPart{skip: params.Offset, left: self.settings.PartByteCount}
 	info, err := harnessQueuedReads{harnessEvsRepo: repo}.ReadHead(ctx, args, part)
 	if err != nil {

@@ -351,6 +351,11 @@ func TestHarnessUrCalcIsAScript(t *testing.T) {
 			t.Errorf("%s: %s, %v, want %s", row.line, args, err, row.want)
 		}
 	}
+	undo := commands[slices.IndexFunc(commands, func(command harnessUrCommand) bool { return command.name == "evs undo" })]
+	args, err := undo.arguments(t.Context(), nil, []string{"/evs/lamps/a b.md", "--version", "3"}, nil, compileHarnessToolSchema(shape).taking(undo.tool), 256)
+	if err != nil || !strings.Contains(string(args), `"ur evs undo '/evs/lamps/a b.md' '--version' '3'"`) {
+		t.Errorf("undo: %s, %v", args, err)
+	}
 	if text := harnessWeakSkill("Scripts run in ur_bash."); strings.Contains(text, "calc") {
 		t.Errorf("the shell's name became %q", text)
 	}

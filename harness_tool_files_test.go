@@ -118,7 +118,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 		!strings.Contains(err.Error(), "beyond end of file (4 lines total)") {
 		t.Fatalf("read past the end: %v", err)
 	}
-	if got := run("edit", `{"path":"src/app.txt","edits":[{"oldText":"beta","newText":"BETA"}]}`); got != "Successfully replaced 1 block(s) in src/app.txt.\nchanged src/app.txt: 1 line changed\n  2 - beta\n  2 + BETA" {
+	if got := run("edit", `{"path":"src/app.txt","edits":[{"oldText":"beta","newText":"BETA"}]}`); got != "Successfully replaced 1 block(s) in src/app.txt.\nchanged src/app.txt: 1 line changed\n  2 - \"beta\"\n  2 + \"BETA\"" {
 		t.Fatalf("edit: %q", got)
 	}
 	// the legacy form, and an edits array sent as a string
@@ -129,7 +129,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 	}
 	// a file written over says what became of it, and a new table what a table seldom means to have
 	for _, one := range [][2]string{
-		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "Successfully wrote to src/app.txt\nchanged src/app.txt: 1 line taken out\n  3 - GAMMA"},
+		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "Successfully wrote to src/app.txt\nchanged src/app.txt: 1 line taken out\n  3 - \"GAMMA\""},
 		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "Successfully wrote to src/app.txt\nsaved src/app.txt again, and nothing in it changed"},
 		{`{"path":"other/sums.csv","content":"who,sum\nOrin,1\nwho,sum\nPell,2\n"}`, "Successfully wrote to other/sums.csv\n  line 3 holds a header's words, not a row's: who,sum"},
 	} {
