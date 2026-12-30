@@ -53,8 +53,32 @@ type harnessQuietLook struct {
 }
 
 func newHarnessQuietLook(network harnessDesignNetwork, clock Clock, guard *harnessShellGuard) *harnessQuietLook {
-	return &harnessQuietLook{network: network, files: &scriptFiles{network: network, clock: clock, settings: DefaultScriptSettings(), agent: true},
-		guard: &harnessQuietGuard{harnessShellGuard: guard}, byteCount: DefaultHarnessNoteSettings().ContentByteCount}
+	files := &scriptFiles{network: network, clock: clock, settings: DefaultScriptSettings(), agent: true}
+	if call := guard.call; !harnessCopyAway(call) {
+		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
+			copied, err := harnessCopyOf(harnessCallContext(ctx, call), network, repoId)
+			if err != nil || copied == nil {
+				return nil, err
+			}
+			return copied, nil
+		}
+	}
+	return &harnessQuietLook{network: network, files: files, guard: &harnessQuietGuard{harnessShellGuard: guard}, byteCount: DefaultHarnessNoteSettings().ContentByteCount}
+}
+
+// A file as the run's working copy of its repository has it, false where there is none. Nil for one that may not be shown,
+// that isn't there or that is large.
+func (self *harnessQuietLook) readCopy(ctx context.Context, place harnessShellPlace) (read *harnessShellRead, ok bool) {
+	copied, err := self.files.copyFor(ctx, &ScriptPlace{RepoId: place.repoId, Ref: place.ref, Path: place.path})
+	if err != nil || copied == nil {
+		return nil, err != nil
+	}
+	defer copied.Close()
+	reply, err := self.files.copyRead(copied, &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: place.repoId, Path: place.path}})
+	if err != nil || reply.Refusal != nil || int64(len(reply.Content)) != reply.Version.ByteCount || self.byteCount < reply.Version.ByteCount {
+		return nil, true
+	}
+	return &harnessShellRead{place: place, version: reply.Version, content: reply.Content}, true
 }
 
 // A file at a version, 0 for the newest. Nil for one that may not be shown as the run stands, and for one that is large or
@@ -64,6 +88,11 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 	identity := self.network.Identity()
 	if refusal != nil || err != nil || identity == nil || self.guard.admitPath(ctx, place.repoId, evsContentRead, place.path) != nil {
 		return nil
+	}
+	if version == 0 {
+		if read, ok := self.readCopy(withEvsContentGuard(ctx, self.guard), place); ok {
+			return read
+		}
 	}
 	args := &EvsReadArgs{Path: place.path, Version: version, NoWait: true, Provenance: true, MaxByteCount: self.byteCount}
 	if place.ref != "" {

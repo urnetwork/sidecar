@@ -227,6 +227,9 @@ func (self *testWatch) Unchanged(name string, commands string) {
 func (self *testWatch) Skipped(ranCount int, count int) {
 	self.heard = append(self.heard, fmt.Sprintf("%d of %d ran", ranCount, count))
 }
+func (self *testWatch) Failed(command string, names []string, reason string) {
+	self.heard = append(self.heard, fmt.Sprintf("%s of %q failed: %s", command, names, reason))
+}
 func (self *testWatch) Unclosed(mark string, line int, text string) {
 	self.heard = append(self.heard, fmt.Sprintf("%s unclosed on line %d before %q", mark, line, text))
 }

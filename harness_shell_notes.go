@@ -90,6 +90,13 @@ type harnessShellRead struct {
 	agentId *Id
 }
 
+// A change that a command of a script couldn't make. The command is "" for a redirection.
+type harnessShellFailed struct {
+	command string
+	names   []string
+	reason  string
+}
+
 // What sed -i replaced one text by another in: whole words and numbers, or a part of longer ones.
 type harnessShellReplaced struct {
 	text                  string
@@ -141,8 +148,10 @@ type harnessShellSeen struct {
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
-	replaced            []*harnessShellReplaced
-	vain                []*harnessNearSearch
+	// What its commands couldn't change.
+	failed   []*harnessShellFailed
+	replaced []*harnessShellReplaced
+	vain     []*harnessNearSearch
 	// Those that looked in one file alone, whether they found anything or not.
 	single        []*harnessNearSearch
 	searchCount   int
@@ -358,6 +367,14 @@ func (self *harnessShellSeen) Unchanged(name string, commands string) {
 	}
 }
 
+func (self *harnessShellSeen) Failed(command string, names []string, reason string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.failed) < self.settings.SearchCount && len(names) != 0 {
+		self.failed = append(self.failed, &harnessShellFailed{command: command, names: names, reason: reason})
+	}
+}
+
 func (self *harnessShellSeen) Skipped(ranCount int, count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -479,6 +496,8 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	notes := &harnessShellNotes{near: self.near(ctx)}
 	// what isn't there is told by what the run did before
 	files := append(self.gone(), self.holds(ctx)...)
+	// before what the script changed, which closes what it did after all
+	self.failed()
 	changed, own := self.changed(ctx), self.changedInWorkspace()
 	lines := self.seen.undoneWithLock(self.status, self.stderr, own != "")
 	for _, text := range []string{changed, own} {
@@ -798,6 +817,11 @@ func (self *harnessShellNoter) changedInWorkspace() string {
 		return arrived[change]
 	})
 	self.memory.changed(changes)
+	for _, change := range changes {
+		if held, ok := harnessShellPath(self.workspace.workspace, change.path); ok {
+			self.memory.closeCloned(harnessPathInClone(self.workspace.workspace, held))
+		}
+	}
 	lines := []string{}
 	if text := harnessChangedText(changes, 0, self.seen.settings.HarnessNoteSettings, self.seen.check); text != "" {
 		lines = append(lines, text)

@@ -2,18 +2,21 @@
 
 // What the Harness itself has to say at a run's end, to the model and to the person (DESIGN-COMPUTE §36.10).
 //
-//	facts     once a prompt, before a run ends by itself: what is open by the record of its calls, and never a guess at what
-//	          the person wanted. A last message with no word in it, and a change of a file that was refused last, with
-//	          nothing changed since. A change that the person was asked about is no such fact: their no stands
+//	facts     once a prompt, before a run ends by itself: the person's words again, and what is open by the record of its
+//	          calls and by the files as they are now, never a guess at what the person wanted. A last message with no word
+//	          in it; a change that was refused, that failed or that fitted nothing, with that file as it was
+//	          (harness_open_facts.go); work that isn't pushed; and a file for the person that stands in the agent's own
+//	          folder alone. A change that the person was asked about is no such fact: their no stands. A run with nothing
+//	          open pays nothing
 //	guard     a run that a guard ends, its turn cap, a loop or turns that brought nothing, gets one more message to say where
 //	          it stands. None of the calls in it runs. A template's program reports by itself and gets none
-//	person    agent_end names the files that the prompt changed, so its person sees them whatever the model says
+//	person    agent_end names the files that the prompt changed, so its person sees them whatever the model says, and says
+//	          that nothing was changed where a change was tried and none stands
 
 package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -29,11 +32,16 @@ type HarnessChangedFiles struct {
 	More int `json:"more,omitempty"`
 	// A command ran that may have changed files without saying which.
 	Unnamed bool `json:"unnamed,omitempty"`
+	// Nothing was changed, and a change was tried.
+	None bool `json:"none,omitempty"`
 }
 
 // The files in one line, "" for none.
 func (self *HarnessChangedFiles) Text() string {
 	if self == nil || len(self.Names) == 0 && self.More == 0 {
+		if self != nil && self.None {
+			return "Nothing was changed in this run."
+		}
 		return ""
 	}
 	files := []string{}
@@ -60,46 +68,36 @@ func (self *HarnessChangedFiles) Text() string {
 	return text + "."
 }
 
-// The last change of a file that a tool refused.
-type harnessRefusedChange struct {
-	name string
-	turn int
-	// The changes that the session had made by then.
-	changeCount uint64
-}
-
 // Notes a change that its tool refused, with no word of the person's in it.
 func (self *harnessAgent) noteRefusedChange(result *harnessCallResult) {
-	switch result.toolCall.Name {
+	how, until := result.toolCall.Name, harnessOpenUntilChanged
+	switch how {
 	case "write", "edit", HarnessToolEvsWrite:
+	case HarnessToolEvsDelete:
+		until = harnessOpenUntilGone
 	default:
 		return
 	}
-	if result.refused == "" && result.authority != harnessContextEditOrdinary || result.isReceipt {
+	if result.isReceipt || result.refused == "" && !result.isUnplaced && result.authority != harnessContextEditOrdinary {
 		return
 	}
-	args := struct {
-		Path string `json:"path"`
-		Repo string `json:"repo"`
-	}{}
-	if json.Unmarshal(result.toolCall.Arguments, &args) != nil || args.Repo != "" || !self.run.plainName(args.Path) {
-		args.Path = ""
+	var places *EvsPlaces
+	if network := self.harness.network; network != nil {
+		places = harnessPlacesOf(context.Background(), network, self.harness.clock.Now())
 	}
-	self.written.stateLock.Lock()
-	defer self.written.stateLock.Unlock()
-	self.written.refused = &harnessRefusedChange{name: args.Path, turn: self.lastTurn, changeCount: self.written.changeCount}
+	self.runMemory(self.run.runId).failed(&harnessOpenChange{file: harnessRefusedFile(result, places), how: how, until: until})
 }
 
-// Starts a prompt's own record: what was changed and refused under the one before is no part of its end.
+// Starts a prompt's own record: what was changed under the one before is no part of its end.
 func (self *harnessWritten) startPrompt() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.refused, self.prompt, self.isPrompt = nil, nil, nil
+	self.prompt, self.isPrompt, self.promptChangeCount = nil, nil, self.changeCount
 }
 
 // Tells the agent once what is open before its run ends, false where nothing is or where it was told.
-func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, isEmpty bool, named []string, messages *[]*HarnessPiMessage) bool {
-	text := harnessRunEndText(facts, isEmpty, named)
+func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, named []string, messages *[]*HarnessPiMessage) bool {
+	text := harnessRunEndText(self.askedNow(), facts, named)
 	if text == "" || !self.deliverThreadsFollowUp(ctx, text, messages) {
 		return false
 	}
@@ -107,34 +105,63 @@ func (self *harnessAgent) tellRunEnd(ctx context.Context, facts []string, isEmpt
 	return true
 }
 
-// What is open now by the record, each fact in words that follow "Before you end:".
-func (self *harnessAgent) endFacts(messages []*HarnessPiMessage) (facts []string, isEmpty bool) {
+// What is open now by the record of the prompt's calls and by the files as they are, the nearest to what was asked first.
+func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMessage) []string {
 	if self.harness.settings.EndFactsCount <= self.threadCheck.factsCount || self.template.isMeasured() || self.stoppedAtDeadline() {
-		return nil, false
+		return nil
 	}
 	if turnCap := self.turnCap(); 0 < turnCap && turnCap <= self.lastTurn {
 		// no turn is left to answer in, and a run that ended by itself would read as one that its cap ended
-		return nil, false
+		return nil
 	}
+	facts, answer := []string{}, ""
 	at := harnessLastIndex(messages, func(message *HarnessPiMessage) bool { return message.Role() == HarnessPiRoleAssistant })
-	if 0 <= at && strings.TrimSpace(messages[at].Text()) == "" && len(messages[at].ToolCalls()) == 0 {
+	if 0 <= at {
+		answer = messages[at].Text()
+	}
+	if 0 <= at && strings.TrimSpace(answer) == "" && len(messages[at].ToolCalls()) == 0 {
 		reader := "your person gets"
 		if self.parent != nil {
 			reader = "the agent that asked you gets"
 		}
-		facts, isEmpty = append(facts, "your last message is empty, and it is all that "+reader), true
+		facts = append(facts, "your last message is empty, and it is all that "+reader)
 	}
-	written := &self.written
-	written.stateLock.Lock()
-	defer written.stateLock.Unlock()
-	if refused := written.refused; refused != nil && refused.changeCount == written.changeCount && 0 < refused.turn {
-		name := refused.name
-		if name == "" {
-			name = "a file"
-		}
-		facts = append(facts, fmt.Sprintf("your change of %s at turn %d was refused, and nothing was changed since", name, refused.turn))
+	failed, standing := self.openFacts(ctx)
+	facts = append(facts, failed...)
+	if unpushed := self.unpushed(ctx); len(unpushed) != 0 {
+		facts = append(facts, unpushed...)
+		self.run.copiesTold.told()
 	}
-	return facts, isEmpty
+	facts = append(facts, standing...)
+	if names := self.keptToItself(answer); len(names) != 0 {
+		facts = append(facts, "your last message names "+harnessNoteNames(names, DefaultHarnessNoteSettings())+", which stands in your own folder. Your person never sees that one, and nothing of theirs was changed")
+	}
+	if harnessEndFactCount < len(facts) {
+		facts = append(facts[:harnessEndFactCount:harnessEndFactCount], fmt.Sprintf("and %d more", len(facts)-harnessEndFactCount))
+	}
+	return facts
+}
+
+// How many facts a run's end tells.
+const harnessEndFactCount = 5
+
+// The person's own words that the run answers now, cut in the middle where they are many. "" for a run that another agent
+// began.
+func (self *harnessAgent) askedNow() string {
+	if self.parent != nil {
+		return ""
+	}
+	self.stateLock.Lock()
+	text := ""
+	if count := len(self.personMessages); count != 0 {
+		text = self.personMessages[count-1].text
+	}
+	self.stateLock.Unlock()
+	words := []rune(strings.TrimSpace(HarnessSanitizeLine(self.run.checkedText(text))))
+	if most := self.harness.settings.EndAskedCharCount; most < len(words) {
+		words = slices.Concat(words[:most*2/3], []rune(" … "), words[len(words)-most/3:])
+	}
+	return string(words)
 }
 
 // Where the last of items that is one is, -1 for none.
@@ -147,8 +174,9 @@ func harnessLastIndex[T any](items []T, is func(T) bool) int {
 	return -1
 }
 
-// The note before a run's end, "" where nothing is open. named are the threads that the agent files itself (§36.10).
-func harnessRunEndText(facts []string, isEmpty bool, named []string) string {
+// The note before a run's end, "" where nothing is open. asked are the person's words, and named the threads that the agent
+// files itself (§36.10).
+func harnessRunEndText(asked string, facts []string, named []string) string {
 	threads := ""
 	if len(named) != 0 {
 		threads = harnessThreadsFollowUpText(named)
@@ -156,14 +184,12 @@ func harnessRunEndText(facts []string, isEmpty bool, named []string) string {
 	if len(facts) == 0 {
 		return threads
 	}
-	now := "Go on, or say so in your last message."
-	if isEmpty {
-		now = "Say what you did and what is open."
+	text := "[sidecar] Before you end:"
+	if asked != "" {
+		text = "[sidecar] Before you end. Your person asked: \"" + asked + "\""
 	}
-	text := "[sidecar] Before you end: " + facts[0] + ". " + now
-	if len(facts) != 1 {
-		text = "[sidecar] Before you end:\n- " + strings.Join(facts, "\n- ") + "\nGo on, or say what you did and what is open."
-	}
+	text += "\n- " + strings.Join(facts, "\n- ") +
+		"\nDo now what is still to be done of it. Don't work round a refusal. What can't be done goes in your last message, with the reason."
 	if threads != "" {
 		text += "\n" + threads
 	}
@@ -211,12 +237,15 @@ func (self *harnessAgent) lastWords(ctx context.Context, end *harnessRunEnd, mes
 
 // The files that the prompt changed, for its person: the last of them by name. nil for none.
 func (self *harnessAgent) changedInPrompt(ctx context.Context) *HarnessChangedFiles {
-	changed, isUnnamed := func() ([]harnessWrittenChange, bool) {
+	changed, isUnnamed, isUnchanged := func() ([]harnessWrittenChange, bool, bool) {
 		self.written.stateLock.Lock()
 		defer self.written.stateLock.Unlock()
-		return slices.Clone(self.written.prompt), self.written.unnamed
+		return slices.Clone(self.written.prompt), self.written.unnamed, self.written.changeCount == self.written.promptChangeCount
 	}()
 	count := self.harness.settings.EndChangedCount
+	if isUnchanged && !isUnnamed && 0 < count && self.runMemory(self.run.runId).isInVain() {
+		return &HarnessChangedFiles{Names: []string{}, None: true}
+	}
 	if len(changed) == 0 || count <= 0 {
 		return nil
 	}

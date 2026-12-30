@@ -130,6 +130,8 @@ type HarnessSettings struct {
 	AnswerContinuationCount int
 	// How often a prompt's end is told what stands open by the run's own record (harness_run_end.go): 1. Zero never.
 	EndFactsCount int `settings:"zero"`
+	// How much of the person's own words stands before it: 600.
+	EndAskedCharCount int
 	// The messages that a run gets once a guard has ended it, to say where it stands, with none of its calls run: 1. Zero
 	// ends it without a word.
 	GuardAnswerCount int `settings:"zero"`
@@ -608,6 +610,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WeakNoProgressTurnCount:      30,
 		AnswerContinuationCount:      2,
 		EndFactsCount:                1,
+		EndAskedCharCount:            600,
 		GuardAnswerCount:             1,
 		EndChangedCount:              10,
 		CheckAttemptCount:            3,

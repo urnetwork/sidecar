@@ -2,7 +2,9 @@ package bash
 
 import (
 	"io/fs"
+	"regexp"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -47,6 +49,33 @@ type Watch interface {
 	Skipped(ranCount int, count int)
 	// Nothing of the script ran, since the quote or bracket on a line of it is never closed. text is what follows it there.
 	Unclosed(mark string, line int, text string)
+	// What a command that changes files couldn't do, and why, in the words that it printed: names are whole ones, that of
+	// the file and then where it should have gone. command is "" for a redirection. A file that isn't there is no such one.
+	Failed(command string, names []string, reason string)
+}
+
+// The commands that change files and say so where they can't, each with its file between quotes.
+var watchedChanges = map[string]bool{"cp": true, "install": true, "ln": true, "mkdir": true, "mv": true, "rm": true, "rmdir": true, "sed": true, "touch": true, "truncate": true}
+
+// "cannot move 'a.md' to 'old/': Not a directory", "target 'old/': No such file or directory"
+var failedChange = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:cannot ([a-z -]+)|target(?: directory)?|couldn't [a-z ]+) '?([^']+)'?(?: to '([^']+)')?: (.+)$`)
+})
+
+// Tells of a command's message, where it says that a file wasn't changed.
+func (self *Call) watchFailed(text string) {
+	if self.shell == nil || self.shell.watch == nil || !watchedChanges[self.Name] {
+		return
+	}
+	found := failedChange().FindStringSubmatch(text)
+	if found == nil || found[1] == "stat" || found[1] == "access" {
+		return
+	}
+	names := []string{self.Path(found[2])}
+	if found[3] != "" {
+		names = append(names, self.Path(found[3]))
+	}
+	self.shell.watch.Failed(self.Name, names, found[4])
 }
 
 // How many commands a script lists, 0 for one that does more than list them: a loop, a condition, ||, a function, a command

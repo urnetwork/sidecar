@@ -1503,6 +1503,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, err
 	}
 	if copied {
+		call.agent.runMemory(call.Run().runId).changed([]*harnessChange{{path: plan.file, stood: plan.base != 0, removed: plan.remove}})
 		written, err := result.toolResult(network, &harnessEvsWriteOut{Status: harnessEvsUnpushedState, Repo: plan.repo, Path: plan.file}, nil)
 		if err == nil && call.Run().copiesTold.first(plan.repoId) {
 			written.note = ScriptUnpushedText(strings.TrimSuffix(plan.file, "/"+plan.path))

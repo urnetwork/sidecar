@@ -15709,12 +15709,21 @@ strong    in a strong harness a run can't report done with a found thread unfile
           itself (Q-THR-5)
 weak      in a weak harness the Harness files them itself, with no follow-up (Q-HARN-33)
 facts     at both strengths, and for an agent without `thread_file`, the one follow-up also says what is open by
-          the record of the run's own calls (2026-12-30): "[sidecar] Before you end: your last message is
-          empty, and it is all that your person gets. Say what you did and what is open.", and a change of a
-          file that was refused last, with nothing changed since. Each is certain and is one for any task: what
-          a program can't know, such as whether the message names every file, is no fact here, and neither is a
-          change the person said no to. With nothing open there is no message. `EndFactsCount`, 1, turns it
-          off at zero
+          the record of the run's own calls and by the files as they are now (2026-12-30), under the person's own
+          words and at most five of them:
+            [sidecar] Before you end. Your person asked: "Move both lists to attic, and take the oars out of c.md."
+            - turn 5: mv of /evs/boat/a.md failed: there is no repository "attic". The file is where it was
+            - turn 7: sed changed nothing in /evs/boat/c.md, and nothing was changed there since
+            Do now what is still to be done of it. Don't work round a refusal. What can't be done goes in your
+            last message, with the reason.
+          A fact is a change that was refused, that a command of a script couldn't make or that fitted nothing,
+          by its file, until that same file is another one, in the network, in its working copy or in a clone; a
+          last message that is empty; work that isn't pushed; and a file for the person that stands in the
+          agent's own folder alone. Each is certain and is one for any task: what a program can't know, such as
+          whether the message names every file, is no fact here, and neither is a change the person said no to. It
+          names turns, plain names and versions, never a line of a file. With nothing open there is no message.
+          `EndFactsCount`, 1, turns it off at zero. The person reads "Nothing was changed in this run." where a
+          change was tried and none stands
 guard     a run that its turn cap, a loop or turns without progress ended gets one more message, for its report
           alone: "[sidecar] This run ends here: it has had its 30 turns. No call runs any more. Tell your
           person now what is done, what isn't, and what is open." None of its calls runs, it is asked for once

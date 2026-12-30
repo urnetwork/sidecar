@@ -66,7 +66,9 @@ func (self *Call) Path(name string) string {
 
 // Says what went wrong, after the command's name, and answers 1.
 func (self *Call) Fail(format string, values ...any) int {
-	fmt.Fprintf(self.Stderr, "%s: %s\n", self.Name, fmt.Sprintf(format, values...))
+	text := fmt.Sprintf(format, values...)
+	fmt.Fprintf(self.Stderr, "%s: %s\n", self.Name, text)
+	self.watchFailed(text)
 	return 1
 }
 

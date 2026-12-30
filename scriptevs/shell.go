@@ -148,6 +148,10 @@ func (self scriptWatch) Unclosed(mark string, line int, text string) {
 	self.watch.Unclosed(mark, line, text)
 }
 
+func (self scriptWatch) Failed(command string, names []string, reason string) {
+	self.watch.Failed(command, names, reason)
+}
+
 func contains(names []string, name string) bool {
 	for _, one := range names {
 		if one == name {

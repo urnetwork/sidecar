@@ -49,10 +49,10 @@ type harnessWritten struct {
 	lineCount int
 	// The session goes on from its journal, which says nothing of what it changed before.
 	reopened bool
-	// The files that the prompt changed, for its end (harness_run_end.go), and the last change that was refused.
-	prompt   []harnessWrittenChange
-	isPrompt map[harnessWrittenChange]bool
-	refused  *harnessRefusedChange
+	// The files that the prompt changed, for its end (harness_run_end.go), and how many changes there were before it.
+	prompt            []harnessWrittenChange
+	isPrompt          map[harnessWrittenChange]bool
+	promptChangeCount uint64
 	// The words of each command that the session's scripts and its git ran, and how many there are. Past
 	// harnessRanWordCount, or once a tool that isn't sidecar's ran something, no claim of a command is false.
 	ran       [][]string

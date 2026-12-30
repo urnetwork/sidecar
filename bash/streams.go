@@ -381,7 +381,11 @@ func (self *script) openStream(ctx context.Context, handler interp.HandlerContex
 	_, thereErr := self.files.Stat(ctx, name)
 	file, err := self.files.Open(ctx, name, flag)
 	if err != nil {
-		return nil, self.madeError(ctx, name, flag, err)
+		err = self.madeError(ctx, name, flag, err)
+		if writes && self.watch != nil {
+			self.watch.Failed("", []string{name}, errorText(err))
+		}
+		return nil, err
 	}
 	if writes && thereErr != nil && mode != 0o644 {
 		_ = self.files.SetMode(ctx, name, mode)

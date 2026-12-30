@@ -83,9 +83,9 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	if ctx.Err() != nil {
 		return false
 	}
-	facts, isEmpty := self.endFacts(*newMessages)
+	facts := self.endFacts(ctx, *newMessages)
 	if !self.checksThreads() {
-		return self.tellRunEnd(ctx, facts, isEmpty, nil, newMessages)
+		return self.tellRunEnd(ctx, facts, nil, newMessages)
 	}
 	settings := threads.store.Settings()
 	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
@@ -96,7 +96,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 		if self.controls.RequireAsks.enabled(!self.weakHarness()) && self.filesThreads() {
 			named = self.threadsUnfiled(checkCtx, gathered)
 		}
-		if self.tellRunEnd(ctx, facts, isEmpty, named, newMessages) {
+		if self.tellRunEnd(ctx, facts, named, newMessages) {
 			if len(named) != 0 {
 				self.threadCheck.followUpSent = true
 				self.threadCheck.prose = gathered.prose
@@ -386,7 +386,7 @@ func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessT
 			if !self.isOfCopy(finding) {
 				named = append(named, harnessThreadNamed(finding))
 			} else if !self.run.copiesTold.isTold() {
-				// else the check of its work told it already (harness_copies_unpushed.go)
+				// else it stands among the facts (harness_copies_unpushed.go)
 				named = append(named, finding.Title)
 			}
 		}

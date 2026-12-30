@@ -29,6 +29,14 @@ type harnessRunMemory struct {
 	tables    []*harnessRememberedTable
 	said      map[string]bool
 	byteCount int64
+	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
+	// (harness_open_facts.go).
+	open           []*harnessOpenChange
+	standing       []*harnessOpenStanding
+	isTried        bool
+	isPlaceChanged bool
+	// The turn at hand, nil in a memory of no agent's.
+	turn func() int
 }
 
 // A file that the run changed, by the name that every tool shows.
@@ -61,7 +69,7 @@ func (self *harnessAgent) runMemory(runId Id) *harnessRunMemory {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.runDone == nil || self.runDoneRunId != runId {
-		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]bool{}}, runId
+		self.runDone, self.runDoneRunId = &harnessRunMemory{said: map[string]bool{}, turn: self.shownTurn}, runId
 	}
 	return self.runDone
 }
@@ -109,6 +117,7 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, change := range changes {
+		self.closeWithLock(change)
 		self.tables = slices.DeleteFunc(self.tables, func(table *harnessRememberedTable) bool { return table.name == change.path })
 		file := self.fileWithLock(change.path)
 		if file == nil {

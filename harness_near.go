@@ -71,6 +71,9 @@ type HarnessScriptWatch interface {
 	Skipped(ranCount int, count int)
 	// Nothing of the script ran, since a quote on a line of it is never closed. text is what follows it there.
 	Unclosed(mark string, line int, text string)
+	// What a command that changes files couldn't do, by whole names, the file's and where it should have gone, and why. The
+	// command is "" for a redirection.
+	Failed(command string, names []string, reason string)
 }
 
 type HarnessNearSettings struct {
