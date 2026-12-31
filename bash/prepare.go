@@ -567,6 +567,13 @@ func (self *preparer) loop(statement *syntax.Stmt, command *syntax.ForClause) {
 			self.expression(*part)
 			*part = &syntax.BinaryArithm{Op: syntax.Comma, X: &syntax.Word{Parts: []syntax.WordPart{self.mark(made)}}, Y: *part}
 		}
+		// the interpreter ends such a loop at a turn whose last command fails, so each ends well, and the next begins with
+		// what that command answered
+		number := quotedWord(strconv.Itoa(self.addNote(self.note(command))))
+		command.Do = append(append([]*syntax.Stmt{hiddenStep(turnBeginName, number)}, self.statements(command.Do)...), hiddenStep(turnEndName, number))
+		inner := &syntax.Stmt{Position: statement.Position, Cmd: command}
+		statement.Cmd = block(inner, hiddenStep(turnsOverName, number))
+		return
 	}
 	command.Do = self.statements(command.Do)
 }

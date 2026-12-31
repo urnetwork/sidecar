@@ -61,6 +61,10 @@ const (
 	loopTestName = "loop test"
 	loopBodyName = "loop body"
 	loopEndName  = "loop end"
+	// The same for the turns of a loop as for ((…)), which has its condition to itself.
+	turnBeginName = "turn begin"
+	turnEndName   = "turn end"
+	turnsOverName = "turns over"
 	// Tell set -x of a substitution and of what [[ ]] compares.
 	deeperName = "deeper"
 	traceName  = "trace"
@@ -243,6 +247,23 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		self.loopStatuses[words[0]] = status
 		self.noteLock.Unlock()
 		return same
+	case turnBeginName, turnEndName, turnsOverName:
+		self.noteLock.Lock()
+		defer self.noteLock.Unlock()
+		status := self.loopStatuses[words[0]]
+		if name == turnEndName {
+			if self.loopStatuses == nil {
+				self.loopStatuses = map[string]loopStatus{}
+			}
+			self.loopStatuses[words[0]] = loopStatus{last: handler.LastExitStatus, over: true}
+			return nil
+		}
+		// a turn that continue ended answers 0, as break does, and a mistake in the loop's sums what it answers
+		delete(self.loopStatuses, words[0])
+		if handler.LastExitStatus != 0 || !status.over {
+			return same
+		}
+		return statusError(status.last)
 	case mistakeName:
 		self.complain(handler.Stderr, words[0])
 		return interp.ExitStatus(1)
