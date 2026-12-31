@@ -177,7 +177,7 @@ func (self *harnessSupportTool) Execute(ctx context.Context, callId string, args
 	}
 	client, err := self.harness.supportClient()
 	if err != nil {
-		return nil, ErrSupportUnavailable
+		return nil, self.error(err)
 	}
 	return self.call(ctx, self, call, client, args)
 }
@@ -348,17 +348,19 @@ func harnessSupportResult(answer any, trust string) (*HarnessToolResult, error) 
 	return &HarnessToolResult{Text: string(text), Trust: trust}, nil
 }
 
-// A refusal as the tool answers it: its code and what the agent does next, never a message's text; the release's
-// switch off as unavailable; a scan that cannot run as that; and any other error, the device's, as unavailable, logged, so
-// nothing of a message rides an error to the model.
+// A refusal as the tool answers it: its code and what the agent does next, never a message's text; a scan that cannot
+// run as that; and any other error, the device's, as unavailable, so nothing of a message rides an error to the model.
+// Every one but a refusal, which the agent reads itself, leaves one line with its reason in this device's log.
 func (self *harnessSupportTool) error(err error) error {
 	var refusal *SupportRefusalError
 	if errors.As(err, &refusal) {
 		return refusal
 	}
-	if !errors.Is(err, ErrSupportUnavailable) {
-		self.harness.log.Warningf("[harness]%s: %v", self.name, err)
+	reason := err.Error()
+	if errors.Is(err, ErrSupportUnavailable) {
+		reason = supportUnavailableReason(err)
 	}
+	self.harness.log.Warningf("[harness]%s: %s", self.name, reason)
 	if errors.Is(err, ErrSupportUnchecked) {
 		return errHarnessSupportUnchecked
 	}
@@ -368,14 +370,14 @@ func (self *harnessSupportTool) error(err error) error {
 // The network's support client, or why it cannot be reached now.
 func (self *Harness) supportClient() (*SupportClient, error) {
 	if self.support == nil {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("this agent's device has no support client")
 	}
 	client, err := self.support()
 	if err != nil {
 		return nil, err
 	}
 	if client == nil {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("the support client is not open")
 	}
 	return client, nil
 }

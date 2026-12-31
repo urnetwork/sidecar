@@ -500,7 +500,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	}
 	networkId := host.NetworkId()
 	if networkId == nil {
-		return supportWriteOwner{}, ErrSupportUnavailable
+		return supportWriteOwner{}, supportUnavailable("this device is in no network")
 	}
 	attemptCount := max(self.settings.ScopeAttemptCount, 1)
 	for attempt := 1; ; attempt += 1 {
@@ -512,7 +512,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 			return supportWriteOwner{}, err
 		}
 		if attemptCount <= attempt {
-			return supportWriteOwner{}, ErrSupportUnavailable
+			return supportWriteOwner{}, supportUnavailable("another step held the support store throughout")
 		}
 		select {
 		case <-ctx.Done():
@@ -579,7 +579,7 @@ func (self *SupportClient) loadStateFor(ctx context.Context, owner supportWriteO
 		return nil, err
 	}
 	if state.supportDataAuthor != (supportDataAuthor{}) && !owner.accepts(state.supportDataAuthor) {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("the support store holds another member's conversation")
 	}
 	if err := owner.current(ctx); err != nil {
 		return nil, err
