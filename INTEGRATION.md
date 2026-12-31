@@ -7611,35 +7611,37 @@ again.
 *P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
 UI-47, CO-77, CO-89, CO-108*
 
-A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
-bench measures it, then follows a box to the docs.
+A developer opens ur.io/cli, reads what `ur` is and how to install it, and pastes what its install box copies.
 
-The page shows its number as projected (UI-132). It holds back "Zero waits", "No work left behind" and "Secrets stay
-secret", each by a switch of its own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and
-also checks that a point whose switch is off doesn't show.
+The page has the words and the look that the owner approved on 2026-12-29 (mmm's cli-page.js). The nine points, the number and
+"Works with" left it that day. The points and the number stay in the page's claim ledger, held as before, for the page
+that takes them. Each part of the page's words names a claim of that ledger with its evidence, and a claim that isn't
+true yet has a switch, off until it is. This test builds the page twice: with the ledger as it ships, and with every
+switch on.
 
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
-   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
-   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
-   local worker marked "local and free". "Fewer deviations" carries no number.
-2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
-   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
-   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with `ur harness`, `ur bash` and `ur mcp` under
+   it, the tools, and how Codex, Claude Code and Grok call `ur`. The page has no number of what `ur` is worth. What a
+   switch holds back, as `/evs` paths in `ur rg`, is nowhere on it, and is there with the switch on.
+2. The visitor follows the page's link to the docs, once they are published: each command that the page names has a page
+   of its own there.
+3. The ledger's mentor point carries the highest tag the release projects for a combination with a mentor, rounded down,
+   the kind of work named and "projected" beside it, "36× value on file work, projected" with the stack's release; its
+   footnote names the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made
+   of, its local worker marked "local and free". The bench publishes its result for that pair on file work, 17×, though
+   other pairs still project more: the ledger says "17× value on file work", "projected" gone, its footnote saying how it
+   was measured, on how many tasks and rounds.
+4. The visitor pastes the install box into a computer without `ur`: it installs, signs in and sets up.
 
 **Holds**
 
-- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
-  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
-  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
-- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
-  install guide.
-- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
-  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
+- The page has no number of value, speed or share, no "up to", and never calls sidecar audited. The ledger's number comes
+  from the release's projections or the bench's results, a projected one labeled so. "Fewer deviations" carries none,
+  and "Zero waits", "No work left behind" and "Secrets stay secret" wait behind a switch each (DESIGN-UI.md D-UI-105).
+- The install box copies `install.sh` and `ur setup`. Until a release of `ur` is published the page says that the
+  installer refuses.
 
 **Also:** The page in each of the 30 locales.
 
