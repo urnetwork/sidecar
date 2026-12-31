@@ -329,7 +329,7 @@ func (self *mailOnApprovalDaemon) named(ctx context.Context, call *DaemonCall) (
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	action := self.idActions[params.Action]
-	if action == nil || action.sidecar != call.Sidecar || params.Network != call.NetworkId.String() || action.approvalId == (Id{}) {
+	if action == nil || action.sidecar != call.Sidecar || !ToolIdNames(params.Network, call.NetworkId) || action.approvalId == (Id{}) {
 		return nil, nil, ErrMailOnApprovalUnknown
 	}
 	return action, params, nil

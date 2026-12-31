@@ -320,11 +320,10 @@ func (self *evsGitRefRecord) ref() (*EvsGitRef, error) {
 		if text == "" {
 			return nil, nil
 		}
-		decoded, err := hex.DecodeString(text)
-		if err != nil || len(decoded) != 16 {
+		id, err := ParseIdDigits(text)
+		if err != nil {
 			return nil, invalid
 		}
-		id := Id(decoded)
 		return &id, nil
 	}
 	refId, err := idOf(self.RefId)

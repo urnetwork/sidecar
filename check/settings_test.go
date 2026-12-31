@@ -122,6 +122,9 @@ type checkSettings struct {
 	// time.Now", each with the day it was granted and why. An exception that matches nothing fails, so
 	// the list only shrinks.
 	wallClockExceptions map[string]wallClockException
+	// the functions that take an id's text apart themselves (id_rule_test.go), by file and function, as "id.go ParseId",
+	// each with why. An exception that matches nothing fails, so the list only shrinks.
+	idReaderExceptions map[string]idReaderException
 	// the test rules' exceptions (tests_rules_test.go): a real-time wait, keyed "<file> time.<function>",
 	// and test data that is not synthetic, keyed "<file> <address or hostname>", each with the day it
 	// was granted and why. An exception that matches nothing fails, so the lists only shrink.
@@ -315,6 +318,14 @@ func defaultCheckSettings() *checkSettings {
 			// DESIGN-COMPUTE §28.7's support log registry as Go, from support/registry.yml, which check/support_log_test.go
 			// generates
 			"support_log_registry.go": "TestSupportLogRegistryMatchesItsSource",
+		},
+		idReaderExceptions: map[string]idReaderException{
+			"id.go ParseId":                   {why: "the one reader"},
+			"id_http.go ParseId":              {why: "the one reader on the leg that links no connect"},
+			"evs_repo_named.go repoIdStart":   {why: "the start of an id, for a repository among those that the caller can read"},
+			"evs_repo_named.go evsNameStands": {why: "a repository's name that could be taken for an id or its start is no name in a path"},
+			"thread_jj.go threadJjChange":     {why: "jj's id of a change, which is written in the letters k to z and is no id of ours"},
+			"model/compute_projection_interval_transfer.go computeIntervalTransferMarker": {why: "a transfer's generation is a nonce of 16 bytes and no id"},
 		},
 		wallClockExceptions: map[string]wallClockException{
 			"id.go time.Now": {

@@ -123,6 +123,12 @@ func TestThreadWaitingQuestionClosesWithTheAnswer(t *testing.T) {
 		if err != nil || preview.Digest == "" || !slices.Contains(preview.Lines, "Text") || !slices.Contains(preview.Lines, "A short message") {
 			t.Fatalf("the recommended answer shows %+v, %v", preview, err)
 		}
+		// the same preview and digest for the id's other form: what is shown in one is confirmed in the other
+		dashed := *choice
+		dashed.Id = id.String()
+		if other, err := world.harness.PreviewThread(t.Context(), &dashed); err != nil || other.Digest != preview.Digest {
+			t.Fatalf("by the id with dashes %+v, %v", other, err)
+		}
 		if made := len(world.router.made()); made != 2 {
 			t.Fatalf("a preview reached the run: %d model calls", made)
 		}

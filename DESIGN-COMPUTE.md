@@ -12960,7 +12960,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   | a file or folder of the network | `/evs/<name>/<path>`, the path that `ur bash` has; `/evs/<name>@<branch>/<path>` on another branch | the same without its first `/`, the repository and the path apart, the path inside it, the `ur://` address, with `<net>` for the network and a name behind `id:` too |
   | a file of the workspace | its path from the workspace, without `./` | with `./` |
   | an address for git, or for someone outside this network | `ur://<network>/id:<id>`, in the member `url` alone | with the repository's name |
-  | an id of anything | lower-case, with its dashes: `01a2c0c8-cf40-cc73-c035-5bf388cf31d4` | upper-case, without dashes, a beginning of 8 digits or more where only one thing that the caller can read has it |
+  | an id of anything | lower-case, with its dashes: `01a2c0c8-cf40-cc73-c035-5bf388cf31d4` | upper-case, without dashes, a beginning of 8 digits or more where only one thing that the caller can read has it. One reader takes the whole forms everywhere, and two spellings are one id ([owner decision 1740](DESIGN.md#od-1740)) |
   | a time | RFC 3339, to the second, in UTC: `2026-12-29T15:12:00Z` | another zone, a date, milliseconds |
   | a size | bytes, as a number | |
 

@@ -887,6 +887,7 @@ func TestThreadContainerOriginIsTheListedRepository(t *testing.T) {
 		want    bool
 	}{
 		{name: "the network's id, listed by its label", origin: address(network.String(), repo), listed: address("dana", repo), network: network, want: true},
+		{name: "the network's id in 32 digits", origin: address(ToolIdDigits(network.String()), repo), listed: address("dana", repo), network: network, want: true},
 		{name: "the label itself", origin: address("dana", repo), listed: address("dana", repo), network: network, want: true},
 		{name: "a network with no label", origin: address(network.String(), repo), listed: address(network.String(), repo), network: network, want: true},
 		{name: "another label", origin: address("mallory", repo), listed: address("dana", repo), network: network},

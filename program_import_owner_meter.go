@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"maps"
 	"math"
@@ -233,9 +232,8 @@ func (self *BudgetLedger) importHolds(now time.Time, agentId Id, budgets []*Comp
 		if !slices.Contains(hold.Tallies, key) {
 			continue
 		}
-		raw, err := hex.DecodeString(hold.Call)
-		id, parseErr := IdFromBytes(raw)
-		if err != nil || parseErr != nil || id == (Id{}) || hold.Call != hex.EncodeToString(raw) {
+		id, err := ParseIdDigits(hold.Call)
+		if err != nil || id == (Id{}) {
 			return 0, false, ErrBudgetLedgerUnreadable
 		}
 		if prior, ok := held[id]; ok && prior != hold.AmountNanoUsd {

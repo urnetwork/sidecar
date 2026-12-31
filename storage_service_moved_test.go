@@ -51,16 +51,21 @@ func TestStorageUpgradeOldDiskServesNoMovedRepo(t *testing.T) {
 	if asked != 2 {
 		t.Fatalf("asked %d times", asked)
 	}
-	path := "/evs/v1/repos/" + hex.EncodeToString(moved.Bytes())
+	const repos = "/evs/v1/repos/"
+	digits := hex.EncodeToString(moved.Bytes())
+	paths := []string{}
+	for _, text := range []string{digits, strings.ToUpper(digits), moved.String(), strings.ToUpper(moved.String())} {
+		paths = append(paths, repos+text, repos+text+"/refs")
+	}
 	other := sidecar.NewId()
 	for _, caller := range []*sidecar.StoragePeer{peer, own} {
 		client := storageServiceTestClient(world.service, caller)
-		for _, at := range []string{path, path + "/refs"} {
+		for _, at := range paths {
 			if status, _ := storageServiceTestDo(t, client, "GET", at, nil, nil); status != http.StatusConflict {
 				t.Fatalf("%s: %d", at, status)
 			}
 		}
-		if status, _ := storageServiceTestDo(t, client, "GET", "/evs/v1/repos/"+hex.EncodeToString(other.Bytes()), nil, nil); status != http.StatusOK {
+		if status, _ := storageServiceTestDo(t, client, "GET", repos+hex.EncodeToString(other.Bytes()), nil, nil); status != http.StatusOK {
 			t.Fatalf("another repo: %d", status)
 		}
 		for _, audience := range []string{"evs", "gkm"} {

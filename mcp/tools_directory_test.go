@@ -11,6 +11,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -412,6 +413,13 @@ func TestDirectoryRequestAnswersPendingOrApprovalPending(t *testing.T) {
 	} {
 		env.directory.requestErr = refusal.err
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "directory_request", arguments), refusal.code, refusal.part)
+	}
+	// a socket's token of 16 bytes is one token in either form
+	for _, target := range []string{"sock:0123456789abcdeffedcba9876543210", "sock:01234567-89ab-cdef-fedc-ba9876543210"} {
+		env.callTool(conn, "2025-11-25", "directory_request", map[string]any{"target": target, "access": "dial"})
+		if last := env.directory.asks[len(env.directory.asks)-1]; hex.EncodeToString(last.Target.GetSocketToken()) != "0123456789abcdeffedcba9876543210" {
+			t.Errorf("%s asked for %+v", target, last.Target)
+		}
 	}
 	asked := len(env.directory.asks)
 	for _, bad := range []map[string]any{

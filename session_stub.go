@@ -399,11 +399,11 @@ func (self *SessionServedHashes) Sweep() error {
 		if cutoffMillis <= runLastMillis[directory] {
 			continue
 		}
-		if decoded, err := hex.DecodeString(directory); err == nil && len(decoded) == len(Id{}) {
+		if runId, err := ParseIdDigits(directory); err == nil {
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
-				delete(self.runs, Id(decoded))
+				delete(self.runs, runId)
 			}()
 		}
 		for _, name := range names {

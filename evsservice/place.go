@@ -664,7 +664,7 @@ func placeMigration(request *EvsRequest) (evsMigrationPlacement, bool) {
 	}
 	idText, merge := strings.CutPrefix(values[0], "merge-")
 	idText, whole := strings.CutPrefix(idText, "whole-")
-	id, err := parseEvsHexId(idText)
+	id, err := sidecar.ParseId(idText)
 	if err != nil || id == (sidecar.Id{}) || merge != hasGenesis || merge && (whole || len(genesis) != 1) {
 		return refuse()
 	}

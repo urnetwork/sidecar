@@ -297,7 +297,7 @@ func (self *GatewayContainerListener) selection(ctx context.Context, harness str
 // current limits and follows the ordinary inference disclosure gate.
 func (self *GatewayContainerListener) MakeContainerGrant(ctx context.Context, caller *EnclaveContainerCaller, request *EnclaveContainerGrantRequest) (*EnclaveContainerGrant, error) {
 	if !self.accepts(caller) || request == nil || request.Existing && !request.Preview ||
-		request.Network != "" && request.Network != self.networkId.String() {
+		request.Network != "" && !ToolIdNames(request.Network, self.networkId) {
 		return nil, ErrEnclaveContainerCaller
 	}
 	view, names, err := self.selection(ctx, request.Harness, request.Agent)

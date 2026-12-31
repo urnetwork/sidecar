@@ -40,7 +40,7 @@ func HarnessRunsSearchMemberDaemonMethod(underHarness func(context.Context, *Dae
 			params := &HarnessRunsSearchMemberParams{}
 			// the network is the one the app is paired with, never a project's default or the only one hosted
 			if err := harnessDaemonParams(call, params); err != nil || params.Member == (Id{}) || params.Network != call.Network ||
-				params.Network != call.NetworkId.String() || strings.TrimSpace(params.Query) == "" {
+				!ToolIdNames(params.Network, call.NetworkId) || strings.TrimSpace(params.Query) == "" {
 				return nil, errHarnessDaemonParams
 			}
 			result, err := call.Sidecar.searchHostedMemberSessions(ctx, call.NetworkId, params.Member, params.Query)

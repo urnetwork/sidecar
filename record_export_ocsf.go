@@ -116,7 +116,10 @@ func recordExportSafeValue(name string, value any) (any, bool) {
 	case bool, int64, uint64, float64:
 		return typed, true
 	case string:
-		if len(typed) == 2*recordIdByteCount || len(typed) == 2*recordHashByteCount {
+		if isIdDigits(typed) {
+			return typed, true
+		}
+		if len(typed) == 2*recordHashByteCount {
 			if _, err := hex.DecodeString(typed); err == nil && strings.ToLower(typed) == typed {
 				return typed, true
 			}

@@ -131,7 +131,7 @@ func (self AgentThreadId) String() string {
 	return hex.EncodeToString(self[:])
 }
 
-// 16 hex-encoded bytes of field, exactly 32 lowercase hex digits.
+// 16 hex-encoded bytes of field, exactly 32 lowercase hex digits: what a path and a message's signed bytes hold.
 func parseAgentMessageHex16(text string, field string) ([16]byte, error) {
 	var value [16]byte
 	decoded, err := hex.DecodeString(text)
@@ -142,16 +142,22 @@ func parseAgentMessageHex16(text string, field string) ([16]byte, error) {
 	return value, nil
 }
 
-// A message id from its hex.
+// A message id that a caller gives, in either form.
 func ParseAgentMessageId(text string) (AgentMessageId, error) {
-	value, err := parseAgentMessageHex16(text, "id")
-	return AgentMessageId(value), err
+	id, err := ParseId(text)
+	if err != nil {
+		return AgentMessageId{}, fmt.Errorf("%w: id is no id", ErrAgentMessageInvalid)
+	}
+	return AgentMessageId(id), nil
 }
 
-// A thread id from its hex.
+// A thread id that a caller gives, in either form.
 func ParseAgentThreadId(text string) (AgentThreadId, error) {
-	value, err := parseAgentMessageHex16(text, "thread")
-	return AgentThreadId(value), err
+	id, err := ParseId(text)
+	if err != nil {
+		return AgentThreadId{}, fmt.Errorf("%w: thread is no id", ErrAgentMessageInvalid)
+	}
+	return AgentThreadId(id), nil
 }
 
 // The first 16 bytes of SHA-256(domain || 0x00 || part || 0x00 || part ...).
@@ -226,11 +232,11 @@ func ParseAgentMessagePath(path string) (AgentThreadId, AgentMessageId, bool) {
 	if !found {
 		return AgentThreadId{}, AgentMessageId{}, false
 	}
-	thread, err := ParseAgentThreadId(threadText)
+	thread, err := parseAgentMessageHex16(threadText, "thread")
 	if err != nil {
 		return AgentThreadId{}, AgentMessageId{}, false
 	}
-	id, err := ParseAgentMessageId(idText)
+	id, err := parseAgentMessageHex16(idText, "id")
 	if err != nil {
 		return AgentThreadId{}, AgentMessageId{}, false
 	}
@@ -519,10 +525,10 @@ func ParseAgentMessage(data []byte, settings *SkillSettings) (*AgentMessage, err
 	}
 	message := &AgentMessage{Seq: wire.Seq, Kind: AgentMessageKind(wire.Kind), Subject: wire.Subject, Body: wire.Body}
 	var err error
-	if message.Id, err = ParseAgentMessageId(wire.Id); err != nil {
+	if message.Id, err = parseAgentMessageHex16(wire.Id, "id"); err != nil {
 		return nil, err
 	}
-	if message.Thread, err = ParseAgentThreadId(wire.Thread); err != nil {
+	if message.Thread, err = parseAgentMessageHex16(wire.Thread, "thread"); err != nil {
 		return nil, err
 	}
 	if !message.Kind.valid() {

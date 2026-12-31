@@ -108,11 +108,12 @@ func urAgentsTeamList(ctx context.Context, cli *urCli, network string) (*sidecar
 // The one session of a teammate's that text names: its <device>/<session>, or its name where no other has it.
 func urAgentsTeamOne(list *sidecar.TeamAgents, text string) (*sidecar.TeamAgent, error) {
 	named := []*sidecar.TeamAgent{}
+	ref, refErr := sidecar.ParseTeamAgentRef(text)
 	for _, agent := range list.Agents {
 		if agent.Own {
 			continue
 		}
-		if agent.TeamAgentRef.String() == text {
+		if refErr == nil && agent.TeamAgentRef == ref {
 			return agent, nil
 		}
 		if agent.Name == text {

@@ -5,7 +5,6 @@ package computeservice
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"strconv"
@@ -121,15 +120,10 @@ func enclaveDevice(c *ComputeCaller) bool {
 		!c.Tagged() && !c.EnclaveIncarnation && !c.Ephemeral && !c.ReadOnly && !c.DelegationAdmitted && (c.Community || c.Consented)
 }
 
-// The path spelling must match an opaque id exactly.
+// The enclave a path names, in either form of its id's text.
 func enclavePathId(req *ComputeRequest) (sidecar.Id, bool) {
-	raw := req.PathValue("id")
-	data, err := hex.DecodeString(raw)
-	if err != nil || len(data) != len(sidecar.Id{}) {
-		return sidecar.Id{}, false
-	}
-	id := sidecar.Id(data)
-	return id, id != (sidecar.Id{}) && sidecar.EvsKeyId(id) == raw
+	id, err := sidecar.ParseId(req.PathValue("id"))
+	return id, err == nil && id != (sidecar.Id{})
 }
 
 // Strict deterministic protobuf. A discarded field changes the bytes

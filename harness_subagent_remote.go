@@ -234,7 +234,7 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 		if strings.HasPrefix(strings.TrimSpace(on), "enclave:") {
 			looked = "enclaves"
 		}
-		if identity := network.sidecar.currentIdentity(); identity != nil && strings.TrimPrefix(strings.TrimSpace(on), "device:") == identity.SidecarId.String() {
+		if identity := network.sidecar.currentIdentity(); identity != nil && ToolIdNames(strings.TrimPrefix(strings.TrimSpace(on), "device:"), identity.SidecarId) {
 			code = HarnessRemoteSubagentHere
 		} else if code == HarnessRemoteSubagentUnknown && slices.Contains(list.NotBuilt, looked) {
 			// ur daemon has no list of the devices to look for the name in, and the enclaves could not be read now
@@ -274,7 +274,7 @@ func (self *Harness) remoteSubagentTarget(ctx context.Context, on string) (Remot
 func harnessRemoteSubagentNamed(rows []*RemoteHarnessListEntry, on string) (string, string) {
 	on = strings.TrimSpace(on)
 	for _, row := range rows {
-		if row.Id == on || row.Kind == "device" && row.Id == "device:"+on {
+		if ToolKindIdSame(row.Id, on) || row.Kind == "device" && ToolKindIdSame(row.Id, "device:"+on) {
 			return row.Id, ""
 		}
 	}

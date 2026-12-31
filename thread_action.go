@@ -464,7 +464,10 @@ func threadRestorable(t *Thread, now time.Time, settings *ThreadSettings) bool {
 
 // Commit to every displayed word, the reviewed version and the choices. A digest is never a credential.
 func (self *threadDecision) digest(choice *ThreadChoice) (string, error) {
-	body, err := json.Marshal([]any{choice, &self.preview})
+	// the thread's id in one text, whichever way it was given
+	named := *choice
+	named.Id = ToolIdDigits(choice.Id)
+	body, err := json.Marshal([]any{&named, &self.preview})
 	if err != nil {
 		return "", err
 	}

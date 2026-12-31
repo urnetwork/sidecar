@@ -50,6 +50,7 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
 )
 
 // Lua holds numbers as doubles, exact up to here: every amount, cap and time a script takes stays at or below it.
@@ -972,10 +973,9 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		return err
 	}
 	for field := range fieldValues {
-		if len(field) == 2+32 && field[:2] == "s:" {
-			subjectBytes, err := hex.DecodeString(field[2:])
-			if err == nil && len(subjectBytes) == 16 {
-				subjectIds = append(subjectIds, operator.Id(subjectBytes))
+		if text, ok := strings.CutPrefix(field, "s:"); ok {
+			if subjectId, err := sidecar.ParseIdDigits(text); err == nil {
+				subjectIds = append(subjectIds, subjectId)
 			}
 		}
 	}

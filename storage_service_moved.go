@@ -14,7 +14,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,11 +64,8 @@ func (self *StorageService) answerMovedRepo(writer http.ResponseWriter, peer *St
 		return false
 	}
 	idText, _, _ := strings.Cut(rest, "/")
-	idBytes, err := hex.DecodeString(idText)
-	if err != nil {
-		return false
-	}
-	repoId, err := IdFromBytes(idBytes)
+	// as the engine reads it: a text that one of the two alone takes would pass this gate
+	repoId, err := ParseId(idText)
 	if err != nil || !moved[repoId] {
 		return false
 	}

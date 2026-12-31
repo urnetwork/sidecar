@@ -144,12 +144,12 @@ func urMailDeletionsRefused(what string, reply *sidecar.DaemonMailUncheckedReply
 	return &urExitError{code: urExitFailed, err: errors.New(what + ": " + words)}
 }
 
-// The one device that name means: its name, its id or the start of its id, as the list shows it.
+// The one device that name means: its name or its whole id, in either form. The start of an id means none, since the
+// answer deletes for good.
 func urMailDeletionsOf(reviews []*sidecar.MailUncheckedReview, name string) (*sidecar.MailUncheckedReview, error) {
 	matches := []*sidecar.MailUncheckedReview{}
 	for _, review := range reviews {
-		id := review.SidecarId.String()
-		if id == name || id[:8] == name || review.Device != "" && strings.EqualFold(sidecar.HarnessSanitizeLine(review.Device), name) {
+		if sidecar.ToolIdNames(name, review.SidecarId) || review.Device != "" && strings.EqualFold(sidecar.HarnessSanitizeLine(review.Device), name) {
 			matches = append(matches, review)
 		}
 	}
@@ -166,10 +166,10 @@ func urMailDeletionsOf(reviews []*sidecar.MailUncheckedReview, name string) (*si
 	return nil, fmt.Errorf("more than one removed device is called that: name one by its id, %s", strings.Join(ids, " or "))
 }
 
-// review's device as the list and the question name it: its name, with the start of its id where another in the list has
-// the same one, or that alone where it has none.
+// review's device as the list and the question name it: its name, with its id where another in the list has the same one,
+// or that alone where it has none.
 func urMailDeletionsDevice(reviews []*sidecar.MailUncheckedReview, review *sidecar.MailUncheckedReview) string {
-	id := review.SidecarId.String()[:8]
+	id := review.SidecarId.String()
 	name := sidecar.HarnessSanitizeLine(review.Device)
 	if strings.TrimSpace(name) == "" {
 		return id

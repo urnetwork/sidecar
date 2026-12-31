@@ -140,7 +140,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 
 // A take-back shows what it ends and is sent on a yes alone, and says what came of it.
 func TestUrApprovalsTakeBackAsks(t *testing.T) {
-	const id = "program_share:ab12"
+	const id = "program_share:0123456789abcdeffedcba9876543210"
 	asksId := sidecar.NewId()
 	for _, test := range []struct {
 		name string
@@ -158,6 +158,8 @@ func TestUrApprovalsTakeBackAsks(t *testing.T) {
 		says    string
 	}{
 		{name: "yes", answer: "yes", id: id, code: urExitOk, asks: true, sent: true, says: "taken back\n"},
+		{name: "the id with dashes", answer: "yes", id: "program_share:01234567-89AB-CDEF-FEDC-BA9876543210", code: urExitOk, asks: true, sent: true, says: "taken back\n"},
+		{name: "the start of the id", answer: "yes", id: id[:len(id)-24], code: urExitFailed, says: "no lasting approval has this id"},
 		{name: "untold", answer: "yes", id: id, untold: true, code: urExitOk, asks: true, sent: true, says: "your other devices don't show it yet"},
 		{name: "asks once more", answer: "yes", id: id, asksId: &asksId, code: urExitOk, asks: true, sent: true, says: "it stands until you approve this: ur approve " + asksId.String() + "\n"},
 		{name: "no", answer: "n", id: id, code: urExitOk, asks: true, says: "nothing changed"},
@@ -171,6 +173,7 @@ func TestUrApprovalsTakeBackAsks(t *testing.T) {
 	} {
 		deskId, phoneId := sidecar.NewId(), sidecar.NewId()
 		approval := newTestUrLastingShare(deskId, phoneId)
+		approval.Id = id
 		if test.blocked {
 			approval.EndsOn, approval.EndsOnName = &phoneId, "phone"
 		}

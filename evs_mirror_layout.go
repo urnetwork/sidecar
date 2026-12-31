@@ -278,11 +278,16 @@ func ParseEvsMirrorName(name string) (EvsMirrorKey, error) {
 		return value, err == nil
 	}
 	refId := func(text string) (Id, bool) {
-		idBytes, ok := lowerHex(text, 16)
-		if !ok {
-			return Id{}, false
+		id, err := ParseIdDigits(text)
+		return id, err == nil
+	}
+	// a record's or a slot's
+	objectId := func(text string) ([]byte, bool) {
+		id, err := ParseIdDigits(text)
+		if err != nil {
+			return nil, false
 		}
-		return Id(idBytes), true
+		return id.Bytes(), true
 	}
 	var key EvsMirrorKey
 	ok := false
@@ -299,7 +304,7 @@ func ParseEvsMirrorName(name string) (EvsMirrorKey, error) {
 		if len(segments) == 3 {
 			key.Family = EvsMirrorRecords
 			var idOk, numberOk bool
-			key.ObjectId, idOk = lowerHex(segments[1], 16)
+			key.ObjectId, idOk = objectId(segments[1])
 			key.Number, numberOk = number(segments[2])
 			ok = idOk && numberOk
 		}
@@ -311,7 +316,7 @@ func ParseEvsMirrorName(name string) (EvsMirrorKey, error) {
 	case EvsMirrorSlots:
 		if len(segments) == 2 {
 			key.Family = EvsMirrorSlots
-			key.ObjectId, ok = lowerHex(segments[1], 16)
+			key.ObjectId, ok = objectId(segments[1])
 		}
 	case EvsMirrorMapParts:
 		if len(segments) == 5 {
@@ -597,15 +602,15 @@ func evsMirrorRefName(refId Id) string {
 
 // The ref a stored record gives.
 func (self *evsMirrorRefRecord) ref() (*EvsMirrorRef, error) {
-	refIdBytes, err := hex.DecodeString(self.RefId)
-	if err != nil || len(refIdBytes) != 16 {
+	refId, err := ParseIdDigits(self.RefId)
+	if err != nil {
 		return nil, fmt.Errorf("%w: a mirrored ref's id", ErrSidecarStoreFailed)
 	}
 	chainBytes, err := hex.DecodeString(self.Chain)
 	if err != nil || len(chainBytes) != sha256.Size {
 		return nil, fmt.Errorf("%w: a mirrored ref's chain", ErrSidecarStoreFailed)
 	}
-	ref := &EvsMirrorRef{RefId: Id(refIdBytes), Version: self.Version, MirroredAt: time.UnixMilli(self.MirroredAtMs).UTC()}
+	ref := &EvsMirrorRef{RefId: refId, Version: self.Version, MirroredAt: time.UnixMilli(self.MirroredAtMs).UTC()}
 	copy(ref.Chain[:], chainBytes)
 	return ref, nil
 }
@@ -649,11 +654,11 @@ func (self *EvsMirrorStore) Refs() ([]*EvsMirrorRef, error) {
 	}
 	refs := make([]*EvsMirrorRef, 0, len(entries))
 	for _, entry := range entries {
-		refIdBytes, err := hex.DecodeString(strings.TrimPrefix(entry.Name, evsMirrorRefDirectory+"/"))
-		if err != nil || len(refIdBytes) != 16 {
+		refId, err := ParseIdDigits(strings.TrimPrefix(entry.Name, evsMirrorRefDirectory+"/"))
+		if err != nil {
 			continue
 		}
-		ref, ok, err := self.Ref(Id(refIdBytes))
+		ref, ok, err := self.Ref(refId)
 		if err != nil {
 			return nil, err
 		}
@@ -852,11 +857,8 @@ func ParseEvsLocalName(name string) (EvsLocalKey, error) {
 	refused := fmt.Errorf("%w: no local state file is named %q", ErrEvsMirrorObjectInvalid, name)
 	segments := strings.Split(name, "/")
 	refId := func(text string) (Id, bool) {
-		decoded, err := hex.DecodeString(text)
-		if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != text {
-			return Id{}, false
-		}
-		return Id(decoded), true
+		id, err := ParseIdDigits(text)
+		return id, err == nil
 	}
 	var key EvsLocalKey
 	ok := false

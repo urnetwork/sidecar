@@ -159,7 +159,7 @@ func decodeDaemonTeamRead(call *DaemonCall, params any) bool {
 // The verified scope of exactly this enrollment and member, with the member's own role and the pin. A lock held or a head
 // that moved while it was read says ErrMemberTeamScopeBusy, which is no answer about the member.
 func (self *daemonTeamReadParams) capture(ctx context.Context, call *DaemonCall) (*MemberTeamScope, *daemonTeamReadReply, error) {
-	if self.Network != call.NetworkId.String() || self.Network != call.Network || self.SidecarId == (Id{}) ||
+	if !ToolIdNames(self.Network, call.NetworkId) || self.Network != call.Network || self.SidecarId == (Id{}) ||
 		self.Generation <= 0 || self.MemberId == (Id{}) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}

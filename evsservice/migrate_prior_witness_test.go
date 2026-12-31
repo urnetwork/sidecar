@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -491,8 +492,9 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	base := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
 	id := sidecar.EvsKeyId(migrationId)
 	token := fixture.token(admin, repoScope(repoId, "admin"))
-	for range 2 {
-		if result := fixture.serve(http.MethodPut, base+"?migration=whole-"+id, token, nil); result.Code != http.StatusOK {
+	// asked again in the other form it is the same arrival, not a second one
+	for _, text := range []string{id, migrationId.String()} {
+		if result := fixture.serve(http.MethodPut, base+"?migration=whole-"+text, token, nil); result.Code != http.StatusOK {
 			t.Fatalf("reserve the whole arrival: %d %s", result.Code, refusalOf(t, result).GetCode())
 		}
 	}
@@ -515,8 +517,8 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	requireRefusal(t, fixture.serve(http.MethodPost, open, token, nil),
 		http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	forms := sidecar.NewGkmWholeFormsInventory(repoId).Bytes()
-	for range 2 {
-		result := fixture.serve(http.MethodPost, open+"&source_group_forms="+hex.EncodeToString(forms), token, nil)
+	for _, text := range []string{id, migrationId.String()} {
+		result := fixture.serve(http.MethodPost, strings.Replace(open, id, text, 1)+"&source_group_forms="+hex.EncodeToString(forms), token, nil)
 		if result.Code != http.StatusOK {
 			t.Fatalf("bind the frozen zero-floor source: %d %s", result.Code, refusalOf(t, result).GetCode())
 		}

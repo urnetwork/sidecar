@@ -108,7 +108,7 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 	if streamed {
 		var err, idErr error
 		digest, err = hex.DecodeString(query.Get("sha256"))
-		migrationId, idErr = parseGkmHexId(query.Get("migration"))
+		migrationId, idErr = parseGkmRequestId(query.Get("migration"))
 		byteCount := request.Http.ContentLength
 		if query.Has("key") || idErr != nil || migrationId == (sidecar.Id{}) ||
 			err != nil || len(digest) != sha256.Size || byteCount < 0 ||

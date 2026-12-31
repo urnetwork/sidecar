@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1734 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1740 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1649,6 +1649,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1721"></a>1721 | 2026-12-29 | Is `ur tun`’s root helper ever replaced without a password? | No: it comes along where ur’s own update runs as root anyway, and elsewhere the person is asked once more, only when the helper itself must change. Taken by the lead. | §17 |
 | <a id="od-1722"></a>1722 | 2026-12-29 | Does the Windows helper of `ur tun` bring `wintun.dll`? | Yes, the pinned one, once counsel has read its license; until then a person fetches it ([owner decision 222](#od-222)). Taken by the lead. | §17 |
 | <a id="od-1734"></a>1734 | 2026-12-30 | Should a computer ask for its unlock before it opens a teammate's session? | “No unlock (Recommended)”: on a computer that runs `ur daemon`, `ur` and the desktop apps see whether a session works that a teammate allowed ([owner decision 1490](#od-1490)), give it a task and stop it, without the computer's own unlock. The teammate's approval is the limit: that one session, its spending limit and its end. The person's own other devices keep the unlock, and agents' tools stay refused. The link is written into this computer's record (DESIGN-COMPUTE.md §7.10). | §23 |
+| <a id="od-1740"></a>1740 | 2026-12-31 | In which forms is an id taken? | “we are supposed to accept ids in both formats everywhere. we need a standard id parser that accepts both”: as 32 hex digits or with dashes, in either case, wherever one is given, by one reader. Ids are compared as ids, so two spellings are one, in an approval, a removal and a list too. What is written stays: with dashes for people, tools and the API, and 32 digits in records, names in storage and what is signed (DESIGN-COMPUTE.md §31.5). | §16 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -24905,7 +24906,7 @@ async         a call returns by wait_ms, inside 16.4's 30 s, with what has lande
               returns what landed meanwhile
 forms         a repository, a file, an id, a time and a size as every tool writes them (DESIGN-COMPUTE.md 31.5's
               table): repo is its name or id:<id>, path /evs/<repo>/<path>. Each tool here takes them so, and an id,
-              an address or a repo and path apart as well
+              an address or a repo and path apart as well; an id with or without its dashes (owner decision 1740)
 search_status per repo in scope: index state, coverage, cache bytes, last sync and each exclusion's reason; on
               an indexer, also remote serving counters (pages, refusals by code, CPU), never a requester or query
 ```

@@ -27,7 +27,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -412,11 +411,11 @@ func (self *EvsGitSshFront) commandOf(command string) (string, *EvsMounts, *EvsL
 	if !found {
 		return "", nil, nil, false
 	}
-	decoded, err := hex.DecodeString(idText)
-	if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != idText {
+	repoId, err := ParseId(idText)
+	if err != nil {
 		return "", nil, nil, false
 	}
-	mounts, mount, ok := self.find(Id(decoded))
+	mounts, mount, ok := self.find(repoId)
 	return service, mounts, mount, ok
 }
 

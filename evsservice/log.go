@@ -24,7 +24,7 @@ func (self *EvsEngine) serveLog(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	refId, err := parseEvsHexId(query.Get("ref"))
+	refId, err := sidecar.ParseId(query.Get("ref"))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

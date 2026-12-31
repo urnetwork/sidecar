@@ -52,6 +52,24 @@ func ToolIdDigits(text string) string {
 	return hex.EncodeToString(id.Bytes())
 }
 
+// Whether text names id, in either form.
+func ToolIdNames(text string, id Id) bool {
+	named, err := ParseId(text)
+	return err == nil && named == id
+}
+
+// Whether two texts name one id, each in either form. Texts that are no id are the same only when they are equal.
+func ToolIdSame(a string, b string) bool {
+	return ToolIdDigits(a) == ToolIdDigits(b)
+}
+
+// ToolIdSame of two texts <kind>:<id>, of one kind.
+func ToolKindIdSame(a string, b string) bool {
+	kindA, idA, _ := strings.Cut(a, ":")
+	kindB, idB, _ := strings.Cut(b, ":")
+	return kindA == kindB && ToolIdSame(idA, idB)
+}
+
 // A record entry's targets as its grammar has them (RECORD.md section 6.4), where a tool wrote an id with dashes.
 func ToolRecordTargets(targets []string) []string {
 	written := slices.Clone(targets)

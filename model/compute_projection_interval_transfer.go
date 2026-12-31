@@ -11,6 +11,7 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
 )
 
 // A terminal projection for one of the two slots must wait for its transfer owner.
@@ -91,21 +92,21 @@ func computeIntervalTransferMarker(mark string) (*ComputeIntervalTransfer, error
 	if len(parts) != 9 {
 		return nil, malformed
 	}
-	source, sourceErr := hex.DecodeString(parts[1])
-	destination, destinationErr := hex.DecodeString(parts[2])
+	source, sourceErr := sidecar.ParseIdDigits(parts[1])
+	destination, destinationErr := sidecar.ParseIdDigits(parts[2])
 	from, fromErr := strconv.ParseInt(parts[3], 10, 64)
 	to, toErr := strconv.ParseInt(parts[4], 10, 64)
 	hold, holdErr := strconv.ParseInt(parts[5], 10, 64)
 	generation, generationErr := hex.DecodeString(parts[6])
 	opAttribution, opErr := hex.DecodeString(parts[7])
 	chargeAttribution, chargeErr := hex.DecodeString(parts[8])
-	if sourceErr != nil || destinationErr != nil || len(source) != 16 || len(destination) != 16 ||
+	if sourceErr != nil || destinationErr != nil ||
 		fromErr != nil || toErr != nil || holdErr != nil || generationErr != nil || len(generation) != 16 ||
 		opErr != nil || len(opAttribution) != 32 || chargeErr != nil || len(chargeAttribution) != 32 {
 		return nil, malformed
 	}
 	transfer := &ComputeIntervalTransfer{
-		SourceKey: operator.Id(source), DestinationKey: operator.Id(destination),
+		SourceKey: source, DestinationKey: destination,
 		SourceStart: time.UnixMilli(from).UTC(), DestinationStart: time.UnixMilli(to).UTC(), HoldNanoUsd: hold,
 		generation: hex.EncodeToString(generation), queuedRebuild: queuedRebuild,
 		opAttribution: [32]byte(opAttribution), chargeAttribution: [32]byte(chargeAttribution),

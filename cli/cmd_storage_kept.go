@@ -162,7 +162,7 @@ func runUrStorageKept(ctx context.Context, cli *urCli, remove string) error {
 	if err := cli.callDaemon(ctx, urMethodStorageKept, struct{}{}, false, reply); err != nil {
 		return err
 	}
-	i := slices.IndexFunc(reply.Kept, func(kept sidecar.SidecarKeptStorage) bool { return urStorageKeptName(kept) == remove })
+	i := slices.IndexFunc(reply.Kept, func(kept sidecar.SidecarKeptStorage) bool { return sidecar.ToolIdSame(urStorageKeptName(kept), remove) })
 	if i < 0 {
 		return sidecar.ErrSidecarNoKeptStorage
 	}

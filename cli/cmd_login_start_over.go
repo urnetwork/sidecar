@@ -89,7 +89,7 @@ func urStartOverMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 func urLostNetwork(networks []urNetworkStatus, named string) *urNetworkStatus {
 	for i := range networks {
 		network := &networks[i]
-		if named == "" && len(networks) == 1 || named != "" && (named == network.Name || named == network.NetworkId.String()) {
+		if named == "" && len(networks) == 1 || named != "" && (named == network.Name || sidecar.ToolIdNames(named, network.NetworkId)) {
 			if network.Reason == string(sidecar.SidecarReasonKeystoreLost) {
 				return network
 			}

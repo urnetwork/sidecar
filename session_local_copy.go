@@ -131,11 +131,8 @@ func (self sessionCopyKey) blobName(entryId Id) string {
 
 // An id from its 32 hex digits.
 func sessionCopyId(text string) (Id, bool) {
-	content, err := hex.DecodeString(text)
-	if err != nil || len(content) != len(Id{}) {
-		return Id{}, false
-	}
-	return Id(content), true
+	id, err := ParseIdDigits(text)
+	return id, err == nil
 }
 
 // The runs that have a file, found once by listing the directory.

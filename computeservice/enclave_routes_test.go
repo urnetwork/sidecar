@@ -101,6 +101,27 @@ func TestEnclaveBrokerUnprovisioned(t *testing.T) {
 	}
 }
 
+// A path names one enclave in either form of its id, and the zero id and any other text name none.
+func TestEnclavePathNamesAnEnclaveInEachForm(t *testing.T) {
+	id := sidecar.NewEnclaveId()
+	digits := sidecar.EvsKeyId(id)
+	named := func(text string) (sidecar.Id, bool) {
+		request := &http.Request{}
+		request.SetPathValue("id", text)
+		return enclavePathId(&ComputeRequest{Http: request})
+	}
+	for _, text := range []string{digits, strings.ToUpper(digits), id.String(), strings.ToUpper(id.String())} {
+		if got, ok := named(text); !ok || got != id {
+			t.Errorf("%s names %s, %t", text, got, ok)
+		}
+	}
+	for _, text := range []string{"", digits[1:], strings.Replace(id.String(), "-", "_", 1), sidecar.Id{}.String(), strings.Repeat("0", 32)} {
+		if got, ok := named(text); ok {
+			t.Errorf("%q names %s", text, got)
+		}
+	}
+}
+
 func testEnclaveRouteBytes(t *testing.T, msg proto.Message) string {
 	t.Helper()
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)

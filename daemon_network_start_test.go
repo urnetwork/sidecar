@@ -95,7 +95,8 @@ func TestDaemonStartsANetworkForThePersonsApp(t *testing.T) {
 	}
 	shownOnce()
 	minted := testPageMint(world.api.networkId, NewId())
-	reply, err = world.start(minted.ByClientJwt)
+	// the same member in the id's other form
+	reply, err = world.startOn(world.client, &DaemonNetworkStartParams{ExpectedMemberId: ToolIdDigits(world.memberId()), ClientJwt: minted.ByClientJwt}, true)
 	if err != nil || reply.NeedsClient || reply.NetworkStart != string(SidecarNetworkStartAsked) {
 		t.Fatalf("with a client: %+v, %v", reply, err)
 	}

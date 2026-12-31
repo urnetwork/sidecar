@@ -49,6 +49,7 @@ func TestGkmHolderNamesAnotherDeviceWithTheKeys(t *testing.T) {
 	want("its own", world.admin, "", false, nil)
 	want("the one who drew it", asker.gkmTestSidecar, "", true, world.admin.sidecarId.Bytes())
 	want("without the one who drew it", asker.gkmTestSidecar, without, false, nil)
+	want("without that one, its id with dashes", asker.gkmTestSidecar, "?without="+world.admin.sidecarId.String(), false, nil)
 
 	late := world.readerWrap(world.admin, world.key1, reader.sidecarId, reader.xwingPublicKey, sidecar.GkmDeliveryLate, fakeGkmPin(10), fixture.clock.Now())
 	if status := world.postWrap(world.adminToken, 1, gkmTestC8(world.key1), late); status != http.StatusCreated {

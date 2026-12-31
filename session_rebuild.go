@@ -451,15 +451,15 @@ func sessionMailReferenceOf(item []byte) (*SessionMailReference, string, error) 
 	if err := json.Unmarshal(encoded, record); err != nil {
 		return nil, "", fmt.Errorf("%w: a mail reference: %v", ErrSessionNodeInvalid, err)
 	}
-	repoBytes, err := hex.DecodeString(record.RepoId)
-	if err != nil || len(repoBytes) != len(Id{}) {
+	repoId, err := ParseIdDigits(record.RepoId)
+	if err != nil {
 		return nil, "", fmt.Errorf("%w: a mail reference's mailbox", ErrSessionNodeInvalid)
 	}
 	textSha256, err := hex.DecodeString(record.TextSha256)
 	if err != nil || len(textSha256) != sha256.Size {
 		return nil, "", fmt.Errorf("%w: a mail reference's hash of the text read", ErrSessionNodeInvalid)
 	}
-	reference := &SessionMailReference{RepoId: Id(repoBytes), MessageIds: record.MessageIds, Start: record.Start, MaxChars: record.MaxChars,
+	reference := &SessionMailReference{RepoId: repoId, MessageIds: record.MessageIds, Start: record.Start, MaxChars: record.MaxChars,
 		SignInWithheld: record.SignInWithheld}
 	return reference, hex.EncodeToString(textSha256), nil
 }

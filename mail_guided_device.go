@@ -165,7 +165,7 @@ func (self *MailClient) GuidedMailPolicy(ctx context.Context, request *GuidedMai
 	sequence := self.guidedSequence
 	self.stateLock.Unlock()
 
-	if request == nil || request.Network != self.networkId.String() || self.networkId == (Id{}) ||
+	if request == nil || !ToolIdNames(request.Network, self.networkId) || self.networkId == (Id{}) ||
 		!isNetworkLabelRoot(request.Domain) || strings.HasSuffix(request.Domain, ".") || strings.ToLower(request.Domain) != request.Domain {
 		return nil, ErrMailRecordsApproval
 	}

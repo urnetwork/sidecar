@@ -44,7 +44,7 @@ func DaemonRecoveryVaultMethods() []*DaemonMethod {
 				clear(params.Words)
 				return nil, errDaemonRecoveryWords
 			}
-			if params.ExpectedMemberId != "" && call.Sidecar.Enrollment().MemberId != params.ExpectedMemberId {
+			if params.ExpectedMemberId != "" && !ToolIdSame(call.Sidecar.Enrollment().MemberId, params.ExpectedMemberId) {
 				clear(params.Words)
 				return nil, ErrSidecarOtherMember
 			}

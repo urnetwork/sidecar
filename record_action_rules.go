@@ -48,7 +48,6 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -530,11 +529,10 @@ func checkEgressChangeAction(action *protocol.CanonicalAction) error {
 	}
 	for i, dst := range grantDsts {
 		kind, value, _ := strings.Cut(dst, ":")
-		decoded, err := hex.DecodeString(value)
 		switch {
 		case kind != "sidecar" && kind != "tag":
 			return fmt.Errorf("%w: an egress change's exit of kind %q", ErrCanonicalActionInvalid, kind)
-		case err != nil || len(decoded) != recordIdByteCount || strings.ToLower(value) != value:
+		case !isIdDigits(value):
 			return fmt.Errorf("%w: an egress change's exit that is no id in lowercase hex", ErrCanonicalActionInvalid)
 		case kind == "tag" && len(grantDsts) != 1:
 			return fmt.Errorf("%w: an egress change naming a tag beside other exits", ErrCanonicalActionInvalid)

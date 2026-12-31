@@ -49,8 +49,8 @@ type templateGit struct {
 	tree   *templateGitTree
 }
 
-// The repository a person names, by its id as every list shows it. Another spelling would be another repository to the
-// approvals, so there is one.
+// The repository by its id in the one text that planTemplate gives it. Another spelling would be another repository to the
+// approvals.
 func templateRepositoryId(repository string) (Id, error) {
 	id, err := ParseId(repository)
 	if err != nil || id == (Id{}) || id.String() != repository {

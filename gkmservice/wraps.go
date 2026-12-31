@@ -571,6 +571,11 @@ func (self *GkmEngine) serveWrapsRead(request *GkmRequest) {
 	recipient := query.Get("recipient")
 	if recipient == "" {
 		recipient = ownRecipient
+	} else if idText, found := strings.CutPrefix(recipient, "s:"); found {
+		// as the objects' keys have it
+		if recipientId, err := parseGkmRequestId(idText); err == nil {
+			recipient = "s:" + sidecar.EvsKeyId(recipientId)
+		}
 	}
 	covering := request.Sidecar.CoveringDelegationId
 	if recipient != ownRecipient && (len(covering) == 0 || recipient != "d:"+hex.EncodeToString(covering)) {

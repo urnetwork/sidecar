@@ -63,7 +63,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -784,11 +783,7 @@ func (self *GkmGroupClient) keptRepoIds() ([]Id, error) {
 		if !found {
 			continue
 		}
-		idBytes, err := hex.DecodeString(path)
-		if err != nil {
-			continue
-		}
-		if repoId, err := IdFromBytes(idBytes); err == nil {
+		if repoId, err := ParseIdDigits(path); err == nil {
 			kept[repoId] = true
 		}
 	}

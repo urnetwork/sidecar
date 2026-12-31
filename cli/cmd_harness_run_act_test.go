@@ -108,6 +108,13 @@ func TestUrHarnessJobsAndQueued(t *testing.T) {
 			t.Errorf("%s stopped %q and took %q back", test.args, fake.idsOf(t, sidecar.HarnessDaemonMethodJobStop), fake.idsOf(t, sidecar.HarnessDaemonMethodTakeBack))
 		}
 	}
+	id := sidecar.NewId()
+	queued := []*sidecar.HarnessQueuedMessage{{Id: id.String(), Mine: true}}
+	for _, word := range []string{id.String(), sidecar.ToolIdDigits(id.String()), strings.ToUpper(id.String())} {
+		if message, err := urHarnessQueuedOf(queued, word); err != nil || message != queued[0] {
+			t.Errorf("%s names %v, %v", word, message, err)
+		}
+	}
 }
 
 // In the console a message that came back is the draft, the newest of the person's where none is named, and input that is not the person's

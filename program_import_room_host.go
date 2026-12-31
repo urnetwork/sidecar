@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -282,11 +281,7 @@ func (self *BudgetLedger) importRoomHolds() map[Id]uint64 {
 	}
 	holds := map[Id]uint64{}
 	for _, hold := range self.state.Holds {
-		raw, err := hex.DecodeString(hold.Call)
-		if err != nil {
-			return nil
-		}
-		id, err := IdFromBytes(raw)
+		id, err := ParseIdDigits(hold.Call)
 		if err != nil {
 			return nil
 		}

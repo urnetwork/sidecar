@@ -174,7 +174,7 @@ func urAclOptionKindError(option string, kind string) error {
 func urAclRuleOf(access *sidecar.TeamAccess, text string) (*sidecar.TeamAccessRule, error) {
 	var found *sidecar.TeamAccessRule
 	for _, rule := range access.Rules {
-		if rule.RuleId.String() == strings.ToLower(text) {
+		if sidecar.ToolIdNames(text, rule.RuleId) {
 			return rule, nil
 		}
 		if rule.DocumentId == "" || rule.DocumentId != text {

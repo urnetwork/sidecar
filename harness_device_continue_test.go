@@ -22,7 +22,8 @@ func TestHarnessDeviceSelector(t *testing.T) {
 		selector string
 		id       Id
 	}{
-		{selector: "desk", id: a}, {selector: b.String(), id: b}, {selector: "desk "}, {selector: ""}, {selector: "device:" + a.String()}, {selector: "unknown"},
+		{selector: "desk", id: a}, {selector: b.String(), id: b}, {selector: ToolIdDigits(b.String()), id: b}, {selector: strings.ToUpper(a.String()), id: a},
+		{selector: "desk "}, {selector: ""}, {selector: b.String()[:8]}, {selector: "device:" + a.String()}, {selector: "unknown"},
 	} {
 		id, err := harnessChooseDevice(rows, sample.selector)
 		if id != sample.id || (err == nil) != (sample.id != (Id{})) {
@@ -34,8 +35,10 @@ func TestHarnessDeviceSelector(t *testing.T) {
 		t.Fatal("ambiguous name")
 	}
 	second.Name = a.String()
-	if _, err := harnessChooseDevice(rows, a.String()); err == nil {
-		t.Fatal("id and name collision")
+	for _, selector := range []string{a.String(), ToolIdDigits(a.String())} {
+		if _, err := harnessChooseDevice(rows, selector); err == nil {
+			t.Fatal("id and name collision")
+		}
 	}
 	second.Kind = "enclave"
 	if _, err := harnessChooseDevice(rows, b.String()); err == nil {
