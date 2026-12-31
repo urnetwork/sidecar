@@ -23,7 +23,8 @@ import (
 //	named    a word of the command, or of one before it in its pipeline, is the file's name (prepare_read_first.go). One that
 //	         a pattern or a folder brings is none: cat * > all has bash's way, since all itself was hardly meant
 //	ends     with 0, and so does each command before it in the pipeline: f is written. Else it stays as it was, and a line
-//	         says why. A 1 of grep, diff and their like is an answer before a pipe, and so is an end for want of a reader
+//	         says why. A 1 of grep, diff and their like is an answer before a pipe, and so is an end for want of a reader.
+//	         A script that is cut off before its command ends leaves f as it was too
 //	unread   f is written whatever the status, as bash does, where nothing read it after all
 //	changed  f stays as the command itself left it, as sed -i … f > f does, where nothing was printed
 //
@@ -249,6 +250,22 @@ func (self *fileUses) isExpanded(made *reading, name string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return made.nameUses[name].isExpanded
+}
+
+// Says what there is to say of a script that a limit or a fault of ours cut off. A file whose command hadn't ended stays as it
+// was in an agent's session, with what was printed for it gone.
+func (self *shell) sayCutOff(ctx context.Context) {
+	uses := self.files.uses
+	func() {
+		uses.stateLock.Lock()
+		defer uses.stateLock.Unlock()
+		for _, name := range slices.Sorted(maps.Keys(uses.nameReadings)) {
+			if uses.readsFirst != nil && uses.nameReadings[name].nameUses[name].isRead {
+				uses.keptTexts = append(uses.keptTexts, ShownName(name)+" stays as it was: the script was cut off")
+			}
+		}
+	}()
+	self.sayUses(ctx, false)
 }
 
 // Says once, at the end of a script or of a line that a person typed, what there is to say. isSilent says that nothing was

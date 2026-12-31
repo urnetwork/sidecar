@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -116,6 +117,42 @@ func TestAPersonsCommandFindsItsFileEmptied(t *testing.T) {
 		_, _, said := readFirstRun(t, files, false, "printf 'b\\na\\n' > f\n"+one.script)
 		if holds, _, _ := readFirstRun(t, files, false, "cat f"); holds != one.holds || !slices.Equal(said, one.said) {
 			t.Errorf("%s\nholds %q, said %q\nwant  %q, said %q", one.script, holds, said, one.holds, one.said)
+		}
+	}
+}
+
+// SHL-24. A script that a limit or a fault of ours cuts off says what it did with its files, and which stay as they were.
+func TestACutOffScriptSaysWhatItLeft(t *testing.T) {
+	const first, stays = "read /tmp/f before writing it", "/tmp/f stays as it was: the script was cut off"
+	const emptied = "/tmp/f was emptied before sort read it, since > empties its file first: write to another file, then mv that one over it"
+	for _, one := range []struct {
+		isAgent bool
+		script  string
+		status  int
+		holds   string
+		said    []string
+	}{
+		{isAgent: true, script: "{ sort f; crash; } > f", status: StatusCrashed, holds: "b\na\n", said: []string{stays}},
+		{isAgent: true, script: "{ sort f; seq 9999 >&2; } > f", status: StatusLimit, holds: "b\na\n", said: []string{stays}},
+		{isAgent: true, script: "bash -c '{ sort f; crash; } > f'", status: StatusCrashed, holds: "b\na\n", said: []string{stays}},
+		{isAgent: true, script: "sort f > f; crash", status: StatusCrashed, holds: "a\nb\n", said: []string{first}},
+		{isAgent: true, script: "sort f > f; seq 9999", status: StatusLimit, holds: "a\nb\n", said: []string{first}},
+		{isAgent: true, script: "echo x > f; crash", status: StatusCrashed, holds: "x\n"},
+		{script: "sort f > f; crash", status: StatusCrashed, said: []string{emptied}},
+		{script: "sort f > f; seq 9999", status: StatusLimit, said: []string{emptied}},
+	} {
+		files, said := readFirstFiles(t), []string{}
+		readFirstRun(t, files, false, "printf 'b\\na\\n' > f")
+		settings := DefaultSettings()
+		settings.OutputByteCount = 1000
+		args := &Args{Settings: settings, Files: files, Dir: "/tmp", Say: func(text string) { said = append(said, text) },
+			Commands: map[string]Command{"crash": func(context.Context, *Call) int { panic("oar") }}}
+		if one.isAgent {
+			args.ReadsFirst = args.Say
+		}
+		status, err := Run(t.Context(), args, one.script)
+		if holds, _, _ := readFirstRun(t, files, false, "cat f"); err == nil || status != one.status || holds != one.holds || !slices.Equal(said, one.said) {
+			t.Errorf("%s: %d, %v\nholds %q, said %q\nwant  %q, said %q", one.script, status, err, holds, said, one.holds, one.said)
 		}
 	}
 }

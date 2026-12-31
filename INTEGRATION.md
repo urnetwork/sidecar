@@ -23588,7 +23588,7 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 
 **It holds when** — In an agent's session `sort f > f`, `cat f | sort > f` and `sort f | tee f` leave the sorted lines in `f`, with one save and one line that says so. A command that fails leaves the file as it was, and the line names the command and its exit. A file that couldn't be written is named, and the command fails. In a person's shell the file is empty afterwards, as in bash, and a line says why. `>>`, a pattern that the file fits and a file that no word names are as in bash in both. `echo "$(cat f)" > f` keeps the content in both. Where nothing was printed and a command read an empty file, the answer names the file
 
-*In* bash/read_first_test.go: `TestAnAgentsCommandReadsAFileBeforeItWritesIt`, `TestAPersonsCommandFindsItsFileEmptied`, `TestAReadFileThatCannotBeWritten`, `TestAnEmptyFileIsNamedWhereNothingWasPrinted`. *In* urbash/read_first_test.go: `TestAReadFileOfTheNetworkIsSavedOnce`. *In* scriptevs/shell_test.go: `TestShellReadsAFileBeforeItIsWritten`. *In* cli/cmd_bash_here_test.go: `TestUrBashReadsAFileFirstForAnAgent`.
+*In* bash/read_first_test.go: `TestAnAgentsCommandReadsAFileBeforeItWritesIt`, `TestAPersonsCommandFindsItsFileEmptied`, `TestACutOffScriptSaysWhatItLeft`, `TestAReadFileThatCannotBeWritten`, `TestAnEmptyFileIsNamedWhereNothingWasPrinted`. *In* urbash/read_first_test.go: `TestAReadFileOfTheNetworkIsSavedOnce`. *In* scriptevs/shell_test.go: `TestShellReadsAFileBeforeItIsWritten`. *In* cli/cmd_bash_here_test.go: `TestUrBashReadsAFileFirstForAnAgent`.
 
 #### TUN. `ur tun`'s root helper
 

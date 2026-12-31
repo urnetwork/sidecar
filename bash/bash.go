@@ -127,9 +127,11 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		return err
 	})
 	if first := crash.first.Load(); first != nil {
+		shell.sayCutOff(ctx)
 		return StatusCrashed, first
 	}
 	if cause := context.Cause(stopCtx); cause != nil {
+		shell.sayCutOff(ctx)
 		return StatusLimit, cause
 	}
 	shell.sayUses(ctx, budget.left() == settings.OutputByteCount)
