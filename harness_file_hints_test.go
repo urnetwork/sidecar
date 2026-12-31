@@ -202,7 +202,7 @@ func TestASearchOverFewFilesNamesWhatIsGone(t *testing.T) {
 // What a run wrote once it had read a stranger's words is counted and compared for it, and no line of it stands in one of
 // ours: only what its person's own versions have does.
 func TestARunIsToldOfItsOwnFilesAfterAStrangersWords(t *testing.T) {
-	world := newHarnessPlaceWriteTestWorld(t, "read", "write", "edit")
+	world := newHarnessPlaceWriteTestWorld(t)
 	own, person := world.network.identity.SidecarId, &EvsPushProvenance{}
 	const now = "# Kiln\n- red clay, 5 kg\n"
 	world.workshop.putVersions("kiln.md", own, testEvsVersion("# Kiln\n- red clay\n## Glazes\n- ash\n", person), testEvsVersion("# Kiln\n- red clay\n", person), testEvsVersion(now, person))
@@ -226,10 +226,10 @@ func TestARunIsToldOfItsOwnFilesAfterAStrangersWords(t *testing.T) {
 			}
 		}
 	}
-	answer("read", `{"path":"/evs/choir/trip.md"}`)
-	if !world.agent.(*harnessAgent).run.Tainted() {
-		t.Fatal("the run isn't tainted")
+	if text := answer("read", `{"path":"/evs/choir/trip.md"}`); !world.agent.Run().Tainted() {
+		t.Fatalf("the run isn't tainted by %s", text)
 	}
+	is(answer("edit", `{"path":"/evs/choir/trip.md","edits":[{"oldText":"nine","newText":"ten"}]}`), "changed /evs/choir/trip.md, 1 line now\n")
 	is(answer("write", `{"path":"/evs/workshop/kiln.md","content":"# Kiln\n- red clay, 5 kg\n- the bus leaves at nine\n"}`), "changed /evs/workshop/kiln.md: 1 line added")
 	const lost = `/evs/workshop/kiln.md, 3 lines, version 4 of 2026-11-24. Version 2 took out 2 lines`
 	is(answer("read", `{"path":"/evs/workshop/kiln.md"}`), lost+`: "## Glazes", "- ash". What each version changed: ur evs history /evs/workshop/kiln.md`)

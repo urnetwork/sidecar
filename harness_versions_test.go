@@ -71,7 +71,7 @@ func TestOlderTextNamesTheVersionThatTookLinesOut(t *testing.T) {
 	}{
 		{testFileVersions("a\nb\n"), ""},
 		{testFileVersions("a\nb\n", "a\nb\n"), ""},
-		{testFileVersions("a\nb\nc\nd\n", "a\nb\n", "a\ne\n"), start + "3 of 2026-11-03. Version 2 took out 2 lines, from \"c\" on" + end},
+		{testFileVersions("a\nb\nc\nd\n", "a\nb\n", "a\ne\n"), start + "3 of 2026-11-03. Version 2 took out 2 lines: \"c\", \"d\"" + end},
 		{testFileVersions("a\nb\n\nc\n", "a\nb\n"), start + "2 of 2026-11-02. It took out 1 line, \"c\"" + end},
 		// what came back isn't gone
 		{testFileVersions("a\nb\n", "a\n", "a\nb\n"), start + "3 of 2026-11-03, and 2 older ones are kept: ur evs history /evs/shed/a.md"},
