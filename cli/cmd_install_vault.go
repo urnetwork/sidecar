@@ -167,7 +167,8 @@ func urInstallRecordVault(ctx context.Context, cli *urCli, network string) {
 	if err != nil || reply.Problem == "" {
 		return
 	}
-	cli.printf("your vault is not made yet, so recorded sessions wait on this device: %s\n", sidecar.HarnessSanitizeLine(reply.Problem))
+	// the problem is the daemon's own error, which tells a person nothing that they can do
+	cli.printf("your vault is not made yet, so recorded sessions wait on this device. Run ur install again to make it.\n")
 }
 
 // record.vault on a running daemon, asked without starting one: an error where none answers.
