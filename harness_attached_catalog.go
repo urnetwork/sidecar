@@ -48,7 +48,7 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 		}
 		if choice.Disclosure != nil {
 			entry.onPage = choice.Disclosure.OnPage
-			entry.DisclosureLine = choice.Disclosure.Text
+			entry.DisclosureLine = choice.Disclosure.summary
 		}
 		rows = append(rows, entry)
 	}

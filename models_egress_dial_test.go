@@ -112,7 +112,7 @@ func TestModelEgressAwayFailsAfter20sNamingIt(t *testing.T) {
 	start := dialer.clock.Now()
 	_, err := dialer.open(t.Context(), &modelEgressRequest{choice: "exit:home", provider: "engy"})
 	var unavailable *ModelEgressUnavailable
-	if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), "exit:home") || !strings.Contains(err.Error(), "egress_unavailable") || dialer.clock.Now().Sub(start) != 20*time.Second || route.attempts != 20 {
+	if !errors.As(err, &unavailable) || !strings.HasPrefix(err.Error(), "The exit exit:home isn't available now.") || dialer.clock.Now().Sub(start) != 20*time.Second || route.attempts != 20 {
 		t.Fatalf("%v after %v, %d attempts", err, dialer.clock.Now().Sub(start), route.attempts)
 	}
 }

@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"crypto/x509"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,9 +21,17 @@ type ModelEgressUnavailable struct {
 	Choice ModelEgress
 }
 
-// The stable failure code and the person's choice, without the dialer's error.
+// The person's choice, without the dialer's error. The code, egress_unavailable, is the failed call's own, which its
+// reader prints before this.
 func (self *ModelEgressUnavailable) Error() string {
-	return fmt.Sprintf("egress_unavailable: %s is unavailable. Try again or choose this device, URnetwork or another exit.", self.Choice)
+	exit := "The exit " + HarnessSanitizeLine(string(self.Choice))
+	switch self.Choice {
+	case ModelEgressAuto:
+		exit = "URnetwork's automatic exit"
+	case ModelEgressDevice:
+		exit = "This device's own connection"
+	}
+	return exit + " isn't available now. Try again, or choose this device, URnetwork or another exit."
 }
 
 // One admission's route, held unchanged across attempts.
