@@ -186,7 +186,7 @@ func newTestHelper(t *testing.T, kernel *testKernel) *helper {
 // ur's end of a helper's connection, and what serve ended with.
 type testCaller struct {
 	t     *testing.T
-	conn  *net.UnixConn
+	conn  *testSocket
 	ended chan error
 }
 
@@ -210,12 +210,15 @@ func callTestHelper(t *testing.T, helper *helper) *testCaller {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller := &testCaller{t: t, conn: conn, ended: make(chan error, 1)}
+	client, server := testSockets(conn, accepted)
+	caller := &testCaller{t: t, conn: client, ended: make(chan error, 1)}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		defer accepted.Close()
-		caller.ended <- helper.serve(accepted)
+		caller.ended <- helper.serve(server)
 	}()
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { client.Close(); <-stopped })
 	return caller
 }
 
