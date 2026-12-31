@@ -744,6 +744,71 @@ func TestSupportTaggedWriterKeepsItsOwnOutbox(t *testing.T) {
 	}
 }
 
+// Another device or member joining makes a new config state while a message is on its way through this device: the
+// person's page, a queued write and an agent's whole Send, whose look at the model settings leaves time for it, all go on.
+// An entry that takes this device out refuses what was captured before it, with its reason for the log.
+func TestSupportScopeOutlivesConfigEntriesAboutOthers(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, device := net.consentedMember("support member")
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	client := fixture.client
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	joined := 0
+	// posts another member's admission, which must move the state
+	join := func() {
+		before := net.log.State()
+		joined += 1
+		net.admitMember(net.owner, testConfigId("support bystander "+strconv.Itoa(joined)), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		if net.log.State() == before {
+			t.Fatal("the bystander's admission made no new config state")
+		}
+	}
+
+	owner, err := client.captureSupportWriteOwner(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	join()
+	if err := owner.current(t.Context()); err != nil {
+		t.Fatalf("a bystander's admission retired the writer: %v", err)
+	}
+	item := &supportOutboxItem{ClientRef: supportReadingPendingRef, Body: []byte(`{}`), State: supportOutboxPending, Tier: SupportTierHuman}
+	if err := client.storeOutboxItem(t.Context(), owner, item, nil, nil); err != nil {
+		t.Fatalf("the writer's message: %v", err)
+	}
+	fixture.backend.afterStateOpen.Store(&join)
+	if page := fixture.page(t, nil); len(page.Items) != 1 || fixture.backend.afterStateOpen.Load() != nil {
+		t.Fatalf("the page across a bystander's admission: %+v", page)
+	}
+
+	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
+	client.SetSources(sources.all())
+	client.settings.ServiceEnabled = true
+	client.recordedReaders = func(context.Context, string, uint32) (supportReaderPair, error) {
+		join()
+		return supportReaderPair{}, nil
+	}
+	send := func() (*SupportSendResult, error) {
+		return client.Send(t.Context(), &SupportSendArgs{
+			Surface: SupportSurfaceHarness, Sender: &SupportSender{AgentName: "release-bot", Where: "this device"},
+			Run: &SupportRun{RunId: NewId(), ToolCallId: "call_1", MarksKnown: true}, Text: "Synthetic report.", Kind: "bug",
+		})
+	}
+	before := joined
+	if sent, err := send(); err != nil || sent.Outcome != SupportOutcomeQueued || joined == before {
+		t.Fatalf("an agent's message across a bystander's admission: %+v, %v", sent, err)
+	}
+
+	owner, err = client.captureSupportWriteOwner(t.Context())
+	if err != nil || owner.author() != (supportDataAuthor{MemberId: memberId}) {
+		t.Fatalf("the member took %+v, %v", owner.author(), err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportUnavailable) || supportUnavailableReason(err) != "the network no longer admits this device" {
+		t.Fatalf("the removed device's writer: %v, %q", err, supportUnavailableReason(err))
+	}
+}
+
 // An app, ur and ur.io's page set their sidecar no clock, and one whose admission ends, as a quick burner's page or a
 // device let in for a time, reads real time: it writes to support until the admission's end, and is refused after it.
 func TestSupportWriterOfAnAdmissionThatEndsNeedsNoClockOfItsHost(t *testing.T) {

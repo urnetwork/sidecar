@@ -245,6 +245,51 @@ func TestHarnessSupportSendAnswersAtOnce(t *testing.T) {
 	}
 }
 
+// A support tool that cannot be reached tells the agent only that, and leaves one line in the device's log that names the
+// tool and the reason and nothing of the message.
+func TestHarnessSupportFailureLeavesOneLineInTheLog(t *testing.T) {
+	const text = "ur git push fails with exit 7"
+	for _, test := range []struct {
+		name   string
+		reason string
+		client func(support *testSupportWorld) (*SupportClient, error)
+	}{
+		{name: "no client yet", reason: "the support client is not open",
+			client: func(*testSupportWorld) (*SupportClient, error) { return nil, nil }},
+		{name: "a client that cannot open", reason: "its store does not read",
+			client: func(*testSupportWorld) (*SupportClient, error) { return nil, errors.New("its store does not read") }},
+		{name: "the switch off", reason: "the release's switch is off",
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.client.settings.ServiceEnabled = false
+				return support.client, nil
+			}},
+		{name: "model settings that do not read", reason: "the workspace's or the person's model settings do not read",
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
+					_, err := supportAgentFloor(nil, nil)
+					return supportReaderPair{}, err
+				}
+				return support.client, nil
+			}},
+	} {
+		support, log := newTestSupportWorld(t), &capturingApiLogger{}
+		world := &harnessSupportTestWorld{support: support, harnessTestWorld: newHarnessTestWorld(t, nil, harnessSupportTestSpecs(), &HarnessArgs{
+			Log: log, Support: func() (*SupportClient, error) { return test.client(support) },
+		})}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "release-bot"})
+		events := harnessSupportTurn(t, world, agent, harnessCollect(t, agent), "call_1", "support_send", `{"text":"`+text+`","kind":"bug"}`)
+		if failed := harnessToolResultOf(t, events, "call_1"); !failed.IsError() || failed.Text() != ErrSupportUnavailable.Error() {
+			t.Errorf("%s: the agent reads %q", test.name, failed.Text())
+		}
+		log.stateLock.Lock()
+		lines := slices.DeleteFunc(slices.Clone(log.lines), func(line string) bool { return !strings.Contains(line, "support_send") })
+		log.stateLock.Unlock()
+		if want := "[harness]support_send: " + test.reason; !slices.Equal(lines, []string{want}) || strings.Contains(strings.Join(lines, "\n"), text) {
+			t.Errorf("%s: the log says %q, want %q", test.name, lines, want)
+		}
+	}
+}
+
 // A run whose marks do not read counts as marked for support's gate, the closed reading; a run's taint reasons ride
 // with it.
 func TestHarnessSupportRunCountsUnreadMarksAsMarked(t *testing.T) {
