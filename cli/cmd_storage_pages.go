@@ -76,6 +76,8 @@ func urStorageStaysText(reason string) string {
 		return "Only its admin can bring it."
 	case sidecar.StorageStaysReaders:
 		return "You left it here because of who could read it."
+	case sidecar.StorageStaysNewReaders:
+		return "It stays out so that nobody new can read it."
 	case sidecar.StorageStaysRules:
 		return "Your network's rules don't allow it."
 	case sidecar.StorageStaysAccess:
@@ -84,6 +86,10 @@ func urStorageStaysText(reason string) string {
 		return "You left it out."
 	case sidecar.StorageStaysUnfinished:
 		return "Another device never finished it here."
+	case sidecar.StorageStaysGit:
+		return "This version can't bring its git history over yet. It stays where it is."
+	case sidecar.StorageStaysGitFile:
+		return "This version can't bring git history back yet. The git file stays in the export. You can open it with git clone."
 	}
 	return "It can't be combined with the one that's there."
 }

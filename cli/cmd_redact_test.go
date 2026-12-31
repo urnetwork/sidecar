@@ -213,8 +213,8 @@ func TestUrRedactionsShowTheTeamsFlags(t *testing.T) {
 	said := shown()
 	for _, want := range []string{
 		"The Team was told of 2 entries of its record",
-		"Team record entry " + hers.String() + " holds a value that " + member.String() + " redacted, in ContextBody.project. Erase it with ur record erase --log=" + logId.String() + " --entry=" + hers.String() + ".",
-		"Team record entry " + his.String() + " holds a value that " + member.String() + " redacted, in ContextBody.project. An Owner or Admin of the Team can erase it.",
+		"An entry of the Team's record holds a value that a member redacted, in its project. Erase it: ur record erase --log=" + logId.String() + " --entry=" + hers.String() + "\n",
+		"redacted, in its project. An Owner or Admin of the Team can erase it: entry " + his.String() + "\n",
 		"3 more follow once these are erased.",
 	} {
 		if !strings.Contains(said, want) {

@@ -55,7 +55,7 @@ import (
 var errUrUpdateAsRoot = errors.New("Run ur update as yourself. It asks sudo for the steps that need root.")
 
 // What it answers an agent: an update is the person's own act (D-UPD-13, DESIGN §5.8).
-var errUrUpdateUnderHarness = errors.New("ur update installs only at the person's own act, never under a harness process (an agent's shell); ur update --check and --dry-run change nothing and run anywhere")
+var errUrUpdateUnderHarness = errors.New("only a person can install an update, at their own terminal. An agent can run ur update --check and ur update --dry-run, which change nothing")
 
 // ur update's tunables and the places it reads and writes (§45.6, §45.7). The paths are settings so a test lays an
 // install out under a temporary folder; their defaults are §45.6's.
@@ -434,7 +434,8 @@ func (self *urUpdater) update(ctx context.Context, check bool, dryRun bool, roll
 	self.printCheck(result, preview)
 	if check {
 		if result.newer() {
-			return &urExitError{code: urUpdateExitNewer, err: fmt.Errorf("ur %s is out (this is %s)", result.statement.Version, self.host.version)}
+			// printCheck has named both versions
+			return &urExitError{code: urUpdateExitNewer, err: errors.New("a newer version is out")}
 		}
 		return nil
 	}

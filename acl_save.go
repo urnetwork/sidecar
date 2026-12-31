@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -155,6 +156,9 @@ type AclSavePreview struct {
 	RulesRemoved []Id
 	// What a changed programs.share does to the programs already shared (ProgramsShareChange), "" for none.
 	ProgramsShare string
+	// The parts of the compute block that change, by the document's names for them: no rule row and no effect tells of
+	// them. The digest holds them with the document.
+	ComputeChanges []string
 }
 
 // One repo's readers before and after.
@@ -591,6 +595,12 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 	if plan.Preview, err = aclSavePreview(input, policy, rows, previousResolve, resolve); err != nil {
 		return nil, err
 	}
+	heldCompute, err := aclComputeBlockOfHead(input.Head)
+	if err != nil && !errors.Is(err, ErrAclPolicyInvalid) {
+		return nil, err
+	}
+	// of a document that this version doesn't read, every part of the new block counts as changed
+	plan.Preview.ComputeChanges = aclComputeBlockChanges(heldCompute, policy.Compute)
 	for _, label := range slices.Sorted(maps.Keys(scopes)) {
 		scope := scopes[label]
 		kind, id := "tag_scope", scope.TagId
@@ -668,6 +678,67 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	}
 	hash.Write(effects)
 	return [sha256.Size]byte(hash.Sum(nil)), nil
+}
+
+// The parts of a compute block by the names the document writes them under, in AclComputeBlock's order.
+var aclComputeBlockParts = []struct {
+	key  string
+	part func(block *AclComputeBlock) any
+}{
+	{"residency", func(block *AclComputeBlock) any { return block.Residency }},
+	{"anonymous_private", func(block *AclComputeBlock) any { return block.AnonymousPrivate }},
+	{"anonymous_eu", func(block *AclComputeBlock) any { return block.AnonymousEu }},
+	{"tiers", func(block *AclComputeBlock) any { return block.Tiers }},
+	{"assurance_floor", func(block *AclComputeBlock) any { return block.AssuranceFloor }},
+	{"providers", func(block *AclComputeBlock) any { return block.Providers }},
+	{"direct_stopped", func(block *AclComputeBlock) any { return block.DirectStopped }},
+	{"egress", func(block *AclComputeBlock) any { return block.ModelEgress }},
+	{"enclave_assurance_floor", func(block *AclComputeBlock) any { return block.EnclaveAssuranceFloor }},
+	{"budgets", func(block *AclComputeBlock) any { return block.Budgets }},
+	{"enclave_shapes", func(block *AclComputeBlock) any { return block.EnclaveShapes }},
+	{"search", func(block *AclComputeBlock) any { return block.Search }},
+	{"fetch", func(block *AclComputeBlock) any { return block.Fetch }},
+	{"calendar", func(block *AclComputeBlock) any { return block.Calendar }},
+	{"connect", func(block *AclComputeBlock) any { return block.Connect }},
+	{"git", func(block *AclComputeBlock) any { return block.Git }},
+	{"support", func(block *AclComputeBlock) any { return block.Support }},
+	{"approvals", func(block *AclComputeBlock) any { return block.Approvals }},
+	{"disclosures", func(block *AclComputeBlock) any { return block.Disclosures }},
+	{"history", func(block *AclComputeBlock) any { return block.History }},
+	{"programs", func(block *AclComputeBlock) any { return block.Programs }},
+	{"harness", func(block *AclComputeBlock) any { return block.Harness }},
+}
+
+// The parts in which two blocks differ, by the document's names for them. Nil is a policy with no block.
+func aclComputeBlockChanges(before *AclComputeBlock, after *AclComputeBlock) []string {
+	before, after = cmp.Or(before, &AclComputeBlock{}), cmp.Or(after, &AclComputeBlock{})
+	keys := []string{}
+	for _, row := range aclComputeBlockParts {
+		if !reflect.DeepEqual(row.part(before), row.part(after)) {
+			keys = append(keys, row.key)
+		}
+	}
+	return keys
+}
+
+// The compute block head holds, its document's or its block-alone record's; nil for a head with none.
+func aclComputeBlockOfHead(head *ConfigHead) (*AclComputeBlock, error) {
+	document, err := head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return nil, err
+	}
+	if document != nil {
+		policy, err := ParseAclPolicy(document)
+		if err != nil {
+			return nil, err
+		}
+		return policy.Compute, nil
+	}
+	record, err := head.ReadFile(ConfigHeadComputePath)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	return ParseAclComputeRecord(record)
 }
 
 // The preview: readers before and after each repo, ssh rules that open no enclave, resolve rows new or

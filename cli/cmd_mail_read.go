@@ -276,7 +276,7 @@ func runUrMailRead(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	seen := true
 	if err := changeUrMail(ctx, cli, network, []string{message.Id}, sidecar.MailInboxFlags{Seen: &seen}); err != nil {
-		fmt.Fprintf(cli.stderr, "it stays unread: %s\n", err)
+		fmt.Fprintf(cli.stderr, "it stays unread: %s\n", urErrorText(err))
 	}
 	return nil
 }

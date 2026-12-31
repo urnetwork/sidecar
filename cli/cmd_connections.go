@@ -128,7 +128,7 @@ func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	switch {
 	case err != nil && !urDaemonLacksMethod(err):
-		fmt.Fprintf(cli.stderr, "what a removed device could still sign in to was not read: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		fmt.Fprintf(cli.stderr, "what a removed device could still sign in to was not read: %s\n", sidecar.HarnessSanitizeLine(urErrorText(err)))
 	case 0 < len(repoIds):
 		cli.printf("a removed device may still sign in to %d of your services and calendars: ur connections replace lists them\n", len(repoIds))
 	}

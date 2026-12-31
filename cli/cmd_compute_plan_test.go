@@ -247,9 +247,9 @@ func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
 // page, and a card that does not pay.
 func TestUrComputePlanSaysWhyAChangeIsRefused(t *testing.T) {
 	for code, want := range map[string]string{
-		"monthly_on":    "refused: monthly_on: the network is on this plan already, or another member pays for its plan and changes it: nothing was charged\n",
-		"plan_paid":     "refused: plan_paid: a plan was just paid for on another page, so nothing more was charged; look at it with ur compute plan\n",
-		"card_declined": "refused: card_declined: the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again\n",
+		"monthly_on":    "refused: the network is on this plan already, or another member pays for its plan and changes it: nothing was charged\n",
+		"plan_paid":     "refused: a plan was just paid for on another page, so nothing more was charged; look at it with ur compute plan\n",
+		"card_declined": "refused: the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again\n",
 	} {
 		stand := newTestUrComputeStand()
 		stand.replies[sidecar.DaemonMethodComputeCheckout] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: code}}}

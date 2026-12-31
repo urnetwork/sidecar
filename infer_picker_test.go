@@ -334,7 +334,7 @@ func TestInferPickerWarningOnce(t *testing.T) {
 // A picker with no remote model to pick keeps the device's own and says why, for the type and under Show all alike. One
 // usable remote model leaves nothing to say (§6.3).
 func TestInferPickerSaysWhyNoRemoteModel(t *testing.T) {
-	const why = "no remote model meets the assurance floor AP from an allowed provider"
+	const why = "no allowed provider has a model in a TEE"
 	remote := &InferModelsEntry{Name: "chutes-worker-high", Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true, Unavailable: "refused"}
 	listing := &InferModelsListing{Recommended: "local-worker-off", RemoteUnavailable: why, Entries: []*InferModelsEntry{
 		{Name: "local-worker-off", Provider: "local", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal, Signed: true}, remote,
@@ -573,7 +573,7 @@ func TestInferPickerRefusals(t *testing.T) {
 			{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true,
 				Unavailable: "no glob of allow matches it", RefusedBy: ComputeModelRuleAllow},
 			{Name: "chatgpt-gpt-6-luna-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
-				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
+				Unavailable: "your network allows only models in a TEE", RefusedBy: ComputeModelRuleFloor},
 			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
 				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
 			{Name: "chutes-glm-5.2-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Tier: ModelTierLight, Signed: true,

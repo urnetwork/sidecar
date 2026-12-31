@@ -168,6 +168,10 @@ var iosExtensionLegSeams = []*closureSeam{
 		reason: "init sets evs_read.go's evsCacheDestroyed (D-EVS-76; DESIGN 11.11, 11.12): the legs cache no version, as evs_read_offline.go's seam says, so there a verified head has no copy to let go of",
 	},
 	{
+		name:   "bridge_setup_forward.go",
+		reason: "init sets gkm_upkeep.go's sidecarForwardingReaderKey: the legs run no key upkeep of a sidecar's, and the forwarding's setup is the app's own, so there no reader key is asked for",
+	},
+	{
 		name:   "push_core_standing.go",
 		reason: "init sets push_poll.go's sidecarCoreStandingAt (DESIGN 6.8, 7.9): the legs hear of no applied log entry, so there core is asked again at the hourly read",
 	},

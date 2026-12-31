@@ -166,9 +166,9 @@ func (self *ComputeAssurance) Refusal(provider string, label ComputeLabel) strin
 	case floor == "":
 		return "no assurance floor allows a remote model"
 	case !label.Meets(floor) && floor != self.Floor:
-		return fmt.Sprintf("below the assurance floor %s that tee_only sets", floor)
+		return "Not private is off in your model settings"
 	case !label.Meets(floor):
-		return fmt.Sprintf("below the network's assurance floor %s", floor)
+		return computeFloorRefusal(floor)
 	}
 	return computeProvidersRefusal(self.Providers, provider)
 }
@@ -179,7 +179,25 @@ func (self *ComputeAssurance) remoteRefusal() string {
 	if floor == "" {
 		return "no assurance floor allows a remote model"
 	}
-	return fmt.Sprintf("no remote model meets the assurance floor %s from an allowed provider", floor)
+	if where := computeFloorWords[floor]; where != "" {
+		return "no allowed provider has a model " + where
+	}
+	return "no allowed provider has a remote model"
+}
+
+// Where a network's floor lets a model run, as a person reads it.
+var computeFloorWords = map[ComputeLabel]string{
+	ComputeLabelAp: "in a TEE",
+	ComputeLabelA1: "in a TEE that runs none of the provider's own code",
+	ComputeLabelA2: "in a TEE whose holder is known",
+}
+
+// Why a model below the network's floor is refused: what the network does allow.
+func computeFloorRefusal(floor ComputeLabel) string {
+	if where := computeFloorWords[floor]; where != "" {
+		return "your network allows only models " + where
+	}
+	return "your network allows only models on your own devices"
 }
 
 // The lowest label a remote model may carry here: the floor, raised to AP where tee_only is set. Empty for a floor

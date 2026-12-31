@@ -175,13 +175,16 @@ type Skills struct {
 
 // Registers the skills component, with the default settings where the Sidecar has none.
 func init() {
-	registerComputeComponent(skillsComponentName, func(sidecar *Sidecar) (*Skills, error) {
-		settings := sidecar.settings.Skill
-		if settings == nil {
-			settings = DefaultSkillSettings()
-		}
-		return &Skills{network: &skillsSidecar{sidecar: sidecar}, settings: settings, support: sidecar.settings.Support, clock: sidecar.clock}, nil
-	}, nil)
+	registerComputeComponent(skillsComponentName, newSidecarSkills, nil)
+}
+
+// The component's constructor.
+func newSidecarSkills(sidecar *Sidecar) (*Skills, error) {
+	settings := sidecar.settings.Skill
+	if settings == nil {
+		settings = DefaultSkillSettings()
+	}
+	return &Skills{network: &skillsSidecar{sidecar: sidecar}, settings: settings, support: sidecar.settings.Support, clock: sidecar.clock}, nil
 }
 
 // ErrComputeComponentUnavailable before the Sidecar started and after it closed.

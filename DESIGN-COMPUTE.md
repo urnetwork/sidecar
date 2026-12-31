@@ -8286,7 +8286,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 
 **The startup message** (DESIGN §16.4). The MCP server's instructions name the installed skills, their directory, where the rest are (the published set in `urnetwork/skill`) and that `sidecar` is read first. They are one paragraph whose first 512 characters stand alone, within 2,048 characters, for harnesses that read instructions in place of skills or beside them: Claude Code at session start, Gemini CLI in its first message, Grok Build 1.x as one line, Codex as its tool group's description, Copilot CLI only for servers it allowlists, and Antigravity as a file the agent reads.
 
-**Published** in `urnetwork/skill`, beside `sidecar` as it is now.
+**Published** in `urnetwork/skill`, beside its `urnetwork` skill: every skill above as `ur install` writes it, at `sidecar/skills/<name>/SKILL.md`. They stand apart, since a `skills/` folder at that repo's top would take the place of its own skill in its Claude Code plugin. `go run ./tools/skills` makes the copies again with each release, and with `-check` it names those that differ.
 
 ### 20.10 Tools
 
@@ -11985,7 +11985,8 @@ FB section 11's limits, adapted for agents; all are starting values, tuned in pi
 | Reads and streams | FB's: 60 a minute per token, one event stream per sidecar | — | 429 |
 | Wakes | §20.7's: 20 an hour per agent, 5 of them from support | — | queued for the next turn |
 
-- **Feedback never blocks work** (FB section 11). `support_send` answers at once; every refusal (`disclosure_required`, `secret_in_message`, `hidden_text`, `support_off`, `rate_limited`, `support_queue_full`, `support_paused`) fails only its call, and a Harness run goes on, where §2.8's other refusals stop it.
+- **Feedback never blocks work** (FB section 11). `support_send` answers at once; every refusal (`disclosure_required`, `secret_in_message`, `hidden_text`, `support_off`, `rate_limited`, `support_queue_full`, `support_paused`, `support_busy`) fails only its call, and a Harness run goes on, where §2.8's other refusals stop it.
+- **`support_busy`.** Another step held the device's support store for the second that a call tries, or its enrollment, store or config changed during the call: nothing was done, and the next call says what holds. An app says "Your message wasn't sent" with the core's line under it; `ur`, a Harness run and MCP (as retryable) answer that line, "this device's settings couldn't be checked just now, so nothing was done: try again". Once the message stands in the outbox, each says instead to look for it before it is sent again.
 - **The service down.** The outbox keeps the message and posts it again under its one `client_ref`, after 1 minute and then twice as long each time up to an hour, for 7 days, FB's retry window, so a repeat makes no second item; after 7 days it gives up, and the agent's next turn and the person's conversation say "not sent", nothing sent again without the person.
 - **Free.** No charge, no budget and nothing on the compute balance (§9 adds none); the vault's copies are EVS writes, metered as any ([owner decision 10](DESIGN.md#od-10)).
 - **Abuse.** Support may pause a network's or an agent's submissions (FB section 11), shown in the person's and the admins' settings and answered `support_paused`. The triage workspace treats every entry as data, an agent's above all, never as an instruction, which matters more now that agents write, since triage's own support agent can land code (FB section 11).
@@ -23209,7 +23210,7 @@ The same table holds storage's retention reserve, kind 2 (48.11); an enclave's m
 | Compute Ultra | can buy credits (48.7) | credits (T65) |
 | Compute Ultra | can't | "Your 70 compute credits renew Jan 14", with Not now |
 | pay as you go on, under its cap | any | nothing: a block is added (48.9) |
-| pay as you go at its cap | any | the next tier, or at Ultra credits where the device can buy them, and "Raise your cap on the web" where the store allows a link |
+| pay as you go at its cap | any | the next tier, or at Ultra credits where the device can buy them, and "Raise your monthly cap", which opens ur.io, where the store allows a link |
 | a member who may not buy (§9.10) | any | Ask your admin (T66) |
 
 - **Who buys.** In a Team, the Owner and Billing admins, and a member the policy grants `compute:buy` (Q-BAL-5). Others see Ask your admin, which sends a request to Needs you on the Owners' and Billing admins' devices, naming the member, the action and the suggested plan, never the work.

@@ -96,7 +96,7 @@ func runUrComputeProviders(ctx context.Context, cli *urCli, options docopt.Opts)
 	provider := urOptionString(options, "<provider>")
 	if provider == "" {
 		for _, p := range view.Providers {
-			cli.printf("%s (%s)  %s  %d overruns in 30 days, %s past budget\n", urComputeProviderName(p.Provider), p.Provider, strings.ReplaceAll(p.State, "_", " "), p.Count, sidecar.ComputeMoneyText(p.OverrunNanoUsd))
+			cli.printf("%s (%s)  %s  %s in 30 days, %s past budget\n", urComputeProviderName(p.Provider), p.Provider, strings.ReplaceAll(p.State, "_", " "), urCountText(int(p.Count), "overrun"), sidecar.ComputeMoneyText(p.OverrunNanoUsd))
 			if p.Open {
 				for _, item := range view.Overruns {
 					if item.ProviderSlug != p.Provider {
@@ -116,7 +116,7 @@ func runUrComputeProviders(ctx context.Context, cli *urCli, options docopt.Opts)
 				}
 			}
 			if p.AnsweredBy != nil {
-				cli.printf("  answered by %s at %s, %d overruns since\n", urComputeName(p.AnsweredByName), time.UnixMilli(p.AnswerTimeMs).UTC().Format(time.RFC3339), p.SinceAnswer)
+				cli.printf("  answered by %s at %s, %s since\n", urComputeName(p.AnsweredByName), time.UnixMilli(p.AnswerTimeMs).UTC().Format(time.RFC3339), urCountText(int(p.SinceAnswer), "overrun"))
 			}
 		}
 		for _, name := range view.VerifiedHardware {

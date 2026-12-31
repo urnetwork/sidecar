@@ -781,11 +781,16 @@ func (self *enclaveAttempt) health(ctx context.Context) (*protocol.EnclaveReadyR
 	if err != nil {
 		return nil, nil
 	}
+	testHookBarrier("enclave.provision.health.answered", self.target.SidecarId.String())
 	result := &protocol.EnclaveEvidenceResult{}
 	after, ok := link.PeerIdentity(client)
-	if !ok || after == nil || !samePeerIdentity(peer, after) || !enclaveReadCanonical(raw, result) ||
-		!bytes.Equal(result.Bootstrap, self.state.Bootstrap) || !enclaveRoomAnswer(result.Answer, false) ||
-		!proto.Equal(result.Answer.Keys, self.keys) {
+	if !ok || !samePeerIdentity(peer, after) {
+		// its Hello ended or was renewed as it answered, which says nothing of the room: the next look compares whoever
+		// answers then
+		return nil, nil
+	}
+	if !enclaveReadCanonical(raw, result) || !bytes.Equal(result.Bootstrap, self.state.Bootstrap) ||
+		!enclaveRoomAnswer(result.Answer, false) || !proto.Equal(result.Answer.Keys, self.keys) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	report := &protocol.EnclaveReadyReport{Role: self.role}

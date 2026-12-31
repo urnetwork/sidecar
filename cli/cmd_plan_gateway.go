@@ -66,10 +66,10 @@ func runUrPlanGateway(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPlanGateway, args, true, &struct{}{}); err != nil {
 		return err
 	}
-	state := "off"
+	can := "can no longer use"
 	if args.On {
-		state = "on"
+		can = "can now use"
 	}
-	cli.printf("%s access to %s is %s on this device.\n", args.Harness, args.Plan, state)
+	cli.printf("%s %s %s on this device.\n", args.Harness, can, args.Plan)
 	return nil
 }

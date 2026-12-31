@@ -29,7 +29,7 @@ func supportReleaseReaderPairs() []supportReaderPair {
 func supportAgentFloor(network *ComputeNetworkModels, key *HarnessModelsKeyRead) (bool, error) {
 	rule, err := mcpModelReadRule(network, key)
 	if err != nil {
-		return false, ErrSupportUnavailable
+		return false, supportUnavailable("the workspace's or the person's model settings do not read")
 	}
 	return rule != "", nil
 }

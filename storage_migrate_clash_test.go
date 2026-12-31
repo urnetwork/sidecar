@@ -139,6 +139,11 @@ func (self *storageClashTestStore) ServeHTTP(writer http.ResponseWriter, request
 		})
 	case self.evs != nil:
 		self.evs.ServeHTTP(writer, request)
+	case request.Method == http.MethodGet && route == "refs":
+		// a repo with nothing in it
+		body, _ := proto.Marshal(&protocol.EvsRefsReply{Format: 1, All: true})
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
@@ -1642,9 +1647,9 @@ func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
 		!slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, merge, skip}) {
 		t.Fatalf("the two repos named notes: %+v", clash)
 	}
-	// a git ref merges through a device's own mounts alone
-	if clash := storageClashTestClashOf(t, run.migration, code); !slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, skip}) {
-		t.Fatalf("a git repo's choices: %v", clash.Choices)
+	// a git ref merges through a device's own mounts alone, and the clash says that none runs here
+	if clash := storageClashTestClashOf(t, run.migration, code); clash.Reason != SidecarMigrationClashGit || !slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, skip}) {
+		t.Fatalf("a git repo's clash: %q with %v", clash.Reason, clash.Choices)
 	}
 	if len(run.migration.Clashes) != 2 {
 		t.Fatalf("the clashes: %+v", run.migration.Clashes)

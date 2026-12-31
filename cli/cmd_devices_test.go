@@ -600,6 +600,23 @@ func TestRevokeCompromiseTakesSince(t *testing.T) {
 	}
 }
 
+// A plan's line has a device's and a repo's id with dashes (DESIGN-COMPUTE §31.5). A key's stays as --keep-key compares
+// it, and a hash as it is.
+func TestRevokePlanLineIds(t *testing.T) {
+	id, hash := strings.Repeat("ab", 16), strings.Repeat("cd", 32)
+	for _, test := range []struct{ effect, kind, id, want string }{
+		{sidecar.DeviceRevokeEffectPark, sidecar.DeviceRevokeKindDevice, id, sidecar.ToolIdTextOf(id)},
+		{sidecar.DeviceRevokeEffectLose, sidecar.DeviceRevokeKindMoved, id, sidecar.ToolIdTextOf(id)},
+		{sidecar.DeviceRevokeEffectKey, sidecar.DeviceRevokeKindKey, id, id},
+		{sidecar.DeviceRevokeEffectVoid, sidecar.DeviceRevokeKindKey, id, id},
+		{sidecar.DeviceRevokeEffectVoid, "recovery_binding", hash, hash},
+	} {
+		if line := urDeviceRevokeItemLine(&sidecar.DaemonDeviceRevokeItem{Effect: test.effect, Kind: test.kind, Id: test.id}); !strings.HasSuffix(line, " "+test.kind+" "+test.want) {
+			t.Errorf("%s %s reads %q, want %s", test.effect, test.kind, line, test.want)
+		}
+	}
+}
+
 // A plan that voids a member's recovery binding says what the void leaves (QD-1034; owner decision 126): the member
 // has no code, a device of theirs outside the cascade binds a fresh one with ur keychain recovery-rotate, and an
 // admin's admission reads no owner-bound repo until the owner's consented device approves it.
@@ -855,7 +872,7 @@ func TestApproveProposalCosignsOnTheTerminal(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d cosigns", code, len(devices.callsOf(sidecar.DaemonMethodDevicesCosign)))
 	}
 	shown := tty.written.String()
-	if !strings.Contains(shown, "revoke device - "+phoneId.String()+" of member "+memberId.String()+" as an ordinary removal") || !strings.Contains(shown, proposerId) ||
+	if !strings.Contains(shown, "revoke device - "+phoneId.String()+" of member "+memberId.String()+" as an ordinary removal") || !strings.Contains(shown, "signed so far by "+sidecar.ToolIdTextOf(proposerId)+"\n") ||
 		!strings.Contains(shown, "suspended while the proposal waits") || !strings.Contains(shown, "2027-01-15T08:00:00Z") {
 		t.Errorf("the terminal showed %q", shown)
 	}
@@ -909,7 +926,7 @@ func TestApproveRevokeShowsThePlan(t *testing.T) {
 	}
 	shown := tty.written.String()
 	if !strings.Contains(shown, "compromise revocation of device "+subject.String()+" from entry 14") ||
-		!strings.Contains(shown, "device "+hex.EncodeToString(parkedId.Bytes())+", entry 15") {
+		!strings.Contains(shown, "device "+sidecar.ToolIdText(parkedId)+", entry 15") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a device that may sign no revocation is told so before any question
@@ -1120,7 +1137,7 @@ func TestUrApproveProposalRevokesAtK2(t *testing.T) {
 	}
 	world.Settle()
 	if shown := deskTty.written.String(); !strings.Contains(shown, "A proposal to revoke device - "+phone.SidecarId.String()) ||
-		!strings.Contains(shown, hex.EncodeToString(laptop.Device.SidecarId.Bytes())) || !strings.Contains(shown, "suspended while the proposal waits") {
+		!strings.Contains(shown, "signed so far by "+sidecar.ToolIdText(laptop.Device.SidecarId)+"\n") || !strings.Contains(shown, "suspended while the proposal waits") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	if admission.Admitted(phone) || !strings.Contains(deskStdout.String(), "approved at entry") {

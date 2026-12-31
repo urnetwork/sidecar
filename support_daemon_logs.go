@@ -131,7 +131,7 @@ func daemonSupportSentBundle(ctx context.Context, daemon *Daemon, hello *DaemonH
 			return nil, err
 		}
 		if current, ok := daemon.SidecarForNetwork(networkId); !ok || current != running {
-			return nil, ErrSupportUnavailable
+			return nil, supportMoved("the network's sidecar changed meanwhile")
 		}
 		return &DaemonSupportLogsReply{Document: document}, nil
 	}

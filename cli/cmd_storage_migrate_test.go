@@ -302,7 +302,7 @@ func TestUrStorageLinesCarryNoTerminalControlOfAName(t *testing.T) {
 		urIslandPairDeviceText(hostile, holderId))
 	lines = append(append(lines, urStorageWhatMovesLines(migration)...), urStorageProgressLine(migration))
 	for _, reason := range []string{sidecar.SidecarMigrationClashSingleton, sidecar.SidecarMigrationClashDiverged, sidecar.SidecarMigrationClashNoAdmin,
-		sidecar.SidecarMigrationClashMismatch, sidecar.SidecarMigrationClashRefused, sidecar.SidecarMigrationClashNoRoom, ""} {
+		sidecar.SidecarMigrationClashMismatch, sidecar.SidecarMigrationClashRefused, sidecar.SidecarMigrationClashNoRoom, sidecar.SidecarMigrationClashGit, ""} {
 		clash.Reason = reason
 		lines = append(lines, urStorageClashLines(migration, clash)...)
 	}

@@ -185,7 +185,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 func printUrStatusSettings(ctx context.Context, cli *urCli) {
 	reply := &urStatusSettingsReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusSettings, struct{}{}, false, reply); err != nil {
-		cli.printf("settings:   not read: %s\n", err)
+		cli.printf("settings:   not read: %s\n", urErrorText(err))
 		return
 	}
 	printUrSettingsReply(cli, reply)

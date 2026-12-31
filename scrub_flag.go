@@ -21,7 +21,6 @@ package sidecar
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,18 +161,25 @@ func scrubFlagEntryCount(flags map[scrubTeamFlag]bool, member Id) int {
 	return len(entryIds)
 }
 
-// The line a person reads for one flag: the entry and its fields, who redacted a value in it, and who can erase it.
+// The line a person reads for one flag: which part of an entry holds a value that a member redacted, and who can erase
+// the entry. Who can is told the command, and another person the entry's id, to name it to one who can. The member's id
+// stays in the list's own data: it tells a person nothing.
 func (self *RedactionTeamFlag) Text() string {
-	members := []string{}
-	for _, member := range self.MemberIds {
-		members = append(members, member.String())
+	parts := []string{}
+	for _, field := range self.Fields {
+		// ContextBody.project is its project
+		name := field[strings.LastIndex(field, ".")+1:]
+		parts = append(parts, strings.ReplaceAll(name, "_", " "))
 	}
-	act := "An Owner or Admin of the Team can erase it."
+	where := ""
+	if 0 < len(parts) {
+		where = ", in its " + strings.Join(parts, ", ")
+	}
+	act := fmt.Sprintf("An Owner or Admin of the Team can erase it: entry %s", self.EntryId)
 	if self.Erases {
-		act = fmt.Sprintf("Erase it with ur record erase --log=%s --entry=%s.", self.LogId, self.EntryId)
+		act = fmt.Sprintf("Erase it: ur record erase --log=%s --entry=%s", self.LogId, self.EntryId)
 	}
-	return fmt.Sprintf("Team record entry %s holds a value that %s redacted, in %s. %s", self.EntryId,
-		cmp.Or(strings.Join(members, ", "), "a member"), strings.Join(self.Fields, ", "), act)
+	return fmt.Sprintf("An entry of the Team's record holds a value that a member redacted%s. %s", where, act)
 }
 
 // What one device of memberId's is to have been told: a notice's bytes (scrubFlagNoticeFor).

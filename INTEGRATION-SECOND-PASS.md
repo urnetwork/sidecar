@@ -568,7 +568,7 @@ GPLAN-1 to GPLAN-10 were taken out on 2026-12-27: no Google AI plan is offered (
 | [TIER-5](INTEGRATION.md#tier-5) | Credits in $5 steps, at one price, by card | **P0** | M12a | stack (FakeStores); live (Stripe test mode) |
 | [TIER-6](INTEGRATION.md#tier-6) | Credits by crypto: one invoice, credited once | **P0** | M12a | stack (a fake crypto rail) |
 | [TIER-7](INTEGRATION.md#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | **P0** | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
-| [TIER-8](INTEGRATION.md#tier-8) | Every plan includes Pro, and no one pays for Pro twice | **P0** | M12a | stack (FakeStores) |
+| [TIER-8](INTEGRATION.md#tier-8) | Every plan includes Pro, and takes the place of Pro paid by card | **P0** | M12a | stack (FakeStores) |
 | [TIER-9](INTEGRATION.md#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | **P0** | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
 | [TIER-10](INTEGRATION.md#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | **P0** | M14 | stack (FakeEnclaveProvider, a test clock) |
 | [TIER-11](INTEGRATION.md#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | **P0** | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |

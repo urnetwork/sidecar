@@ -258,16 +258,16 @@ func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
 			telemetryNone: "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it"},
 		grokHookHarness: {evidenceEvent: "beforeMCPExecution", versionField: "cursor_version", failClosed: stops,
 			telemetryNone: "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
-			gateway:       "gateway settings not written for this harness: Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models"},
+			gateway:       "gateway settings not written for this harness: Cursor calls other models from its own servers, which can't reach this device, so Cursor keeps its own models"},
 		geminiHookHarness: {failClosed: "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting",
-			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Gemini CLI's, so its model calls are not recorded",
-			gateway:       "gateway settings not written for this harness: a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models"},
+			telemetryNone: "ur doesn't set up Gemini CLI to report its model calls, so they aren't recorded",
+			gateway:       "gateway settings not written for this harness: ur install --gateway sets up Claude Code and Codex only, so Gemini CLI keeps its own models"},
 		agyHookHarness: {failClosed: "fail-closed only while each hook runs: Antigravity documents no fail-closed setting",
-			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
-			gateway:       "gateway settings not written for this harness: DESIGN-COMPUTE §8.3 names no API of Antigravity's for the gateway to serve, so Antigravity keeps its own models"},
+			telemetryNone: "ur doesn't set up Antigravity to report its model calls, so they aren't recorded",
+			gateway:       "gateway settings not written for this harness: ur install --gateway sets up Claude Code and Codex only, so Antigravity keeps its own models"},
 		copilotHookHarness: {failClosed: "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting",
-			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Copilot CLI's, so its model calls are not recorded",
-			gateway:       "gateway settings not written for this harness: DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models"},
+			telemetryNone: "ur doesn't set up Copilot CLI to report its model calls, so they aren't recorded",
+			gateway:       "gateway settings not written for this harness: ur install --gateway sets up Claude Code and Codex only, so Copilot CLI keeps its own models"},
 	}
 	for _, harness := range HookHarnesses() {
 		want, ok := rows[harness]

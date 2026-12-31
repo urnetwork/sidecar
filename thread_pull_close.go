@@ -80,6 +80,14 @@ func (self *threadWorkHost) resolvePullClose(ctx context.Context, scope ThreadPu
 	return action, hex.EncodeToString(sum[:]), nil
 }
 
+// The drop leaves t's pull request as it is. One that its host has closed already is not said to stay open: the thread
+// says that it was closed.
+func (self *threadDecision) notePullOpen(t *Thread) {
+	if !threadPullClosed(t) {
+		self.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
+	}
+}
+
 // Only individual local drops can opt in. A missing grant or an offline host never prevents keeping
 // the pull request open. A selected close instead refuses if the reviewed connection has gone away.
 func (self *threadWorkHost) previewPullClose(ctx context.Context, d *threadDecision, choice *ThreadChoice, place threadArchivePlace) error {
@@ -104,7 +112,7 @@ func (self *threadWorkHost) previewPullClose(ctx context.Context, d *threadDecis
 		if choice.ClosePull {
 			return ErrSidecarApprovalAuthority
 		}
-		d.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
+		d.notePullOpen(t)
 		return nil
 	}
 	d.preview.ClosePullAvailable = true

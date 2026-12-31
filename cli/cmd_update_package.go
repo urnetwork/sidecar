@@ -171,7 +171,15 @@ func (self *urUpdater) packageWayBack(owner *urUpdatePackageOwner) string {
 	if err != nil {
 		return err.Error()
 	}
-	return fmt.Sprintf("This ur came as a %s package: install the previous release's package, which the release notes link, through its manager: sudo %s", owner.manager, urUpdateQuote(self.packageCommand(owner, "./"+example)))
+	return fmt.Sprintf("This ur came as %s package: install the previous release's package, which the release notes link, through its manager: sudo %s", urUpdatePackageKind(owner.manager), urUpdateQuote(self.packageCommand(owner, "./"+example)))
+}
+
+// A kind of package with its article, as a person reads it: a deb, an rpm.
+func urUpdatePackageKind(manager string) string {
+	if manager == urUpdateManagerRpm {
+		return "an " + manager
+	}
+	return "a " + manager
 }
 
 // Updates a package install to result's verified release through its manager (§45.9), or, with dryRun, prints what it

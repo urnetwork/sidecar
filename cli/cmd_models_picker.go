@@ -26,8 +26,7 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 		}
 		return sidecar.HarnessSanitizeLine(strings.Join(parts, " · "))
 	}
-	signed := row.Worker != nil && row.Worker.Signed && (row.Mentor == nil || row.Mentor.Signed)
-	name := urModelsName(row.Name, signed)
+	name := sidecar.HarnessSanitizeLine(row.Name)
 	tag := row.Tag.Display
 	if tag == "" {
 		tag = row.Tag.Status
@@ -41,7 +40,7 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 	}
 	parts = append(parts, row.Price, row.Privacy)
 	if row.Id != row.Name {
-		parts = append(parts, urModelsName(row.Id, signed))
+		parts = append(parts, sidecar.HarnessSanitizeLine(row.Id))
 	}
 	if tag != "" {
 		parts = append(parts, tag)

@@ -5,7 +5,30 @@ package cli
 import (
 	"regexp"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
+
+// Why the person's storage can't be used now, by RecordVaultWaitingReason's answers, in the words that the apps have for
+// each: the word store's storage_being_set_up, storage_finish_first_device, storage_key_other_device,
+// storage_key_no_device, storage_moving and storage_moving_waits_unnamed.
+var urStorageWaitingWords = map[string]string{
+	sidecar.RecordVaultWaitingNotReady:    "Your private storage is still being set up. Try again in a moment.",
+	sidecar.RecordVaultWaitingOtherDevice: "Open URnetwork on the device you set up first. It finishes setting up your private storage.",
+	sidecar.RecordVaultWaitingKey:         "Open URnetwork on another of your devices. It gives this one the key to your private storage.",
+	sidecar.RecordVaultWaitingKeyNoDevice: "No other device of yours is known to hold the key to your private storage. Open your other devices: one of them may still have it.",
+	sidecar.StorageSwitching:              "Your storage is moving. Try again in a moment.",
+	sidecar.StorageSwitchingWaits:         "Your storage is still moving. It continues when the device that holds it is online.",
+}
+
+// err's text for the terminal. Where the person's storage can't be used yet, that alone in the apps' words: what failed
+// for it, as "program versions require a direct journal", is of no use to a person.
+func urErrorText(err error) string {
+	if words, waits := urStorageWaitingWords[sidecar.RecordVaultWaitingReason(err)]; waits {
+		return words
+	}
+	return err.Error()
+}
 
 // A paper's mark: a section (§9.10), or a question's or a decision's number (Q-BAL-13, QD-1772, D-CORE-23, CO-43).
 var urPaperMark = regexp.MustCompile(`(?:C|S)?§§?\s?[0-9]+(?:\.[0-9]+)*|§|\bQ-[A-Z]+-[0-9]+\b|\bQD-[0-9]+\b|\bD-[A-Z]+-[0-9]+\b|\bCO-[0-9]+\b`)
@@ -53,6 +76,6 @@ type urPlainError struct {
 	err error
 }
 
-func (self *urPlainError) Error() string { return urPlainReason(self.err.Error()) }
+func (self *urPlainError) Error() string { return urPlainReason(urErrorText(self.err)) }
 
 func (self *urPlainError) Unwrap() error { return self.err }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -109,10 +110,17 @@ func (self *urCli) runHarnessCommand(ctx context.Context, args []string, usage s
 	return urExitOk
 }
 
+// The repo that a mail command's details name for the record and the apps, in 32 digits.
+var urHarnessDetailsRepo = regexp.MustCompile(`"repo_id":"[0-9a-f]{32}"`)
+
 // Preserve line breaks and strip terminal escapes on every line, regardless of the writer.
 func urPrintHarnessCommand(out io.Writer, reply *sidecar.HarnessCommandReply, wantJson bool) error {
 	if wantJson {
-		var value any = reply.Details
+		// the form that ur writes ids in, in its JSON as in its lines (DESIGN-COMPUTE §31.5); a text's own quotes are escaped
+		var value any = json.RawMessage(urHarnessDetailsRepo.ReplaceAllFunc(reply.Details, func(member []byte) []byte {
+			id := len(member) - 33
+			return []byte(string(member[:id]) + sidecar.ToolIdTextOf(string(member[id:id+32])) + `"`)
+		}))
 		if len(reply.Details) == 0 {
 			value = reply.Text
 		}

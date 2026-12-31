@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,26 @@ func TestHarnessReviewDeviceAction(t *testing.T) {
 	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, stored)})
 	if !render.Whole() || !strings.Contains(render.Text(), "recipient@example.com") || !strings.Contains(render.Text(), "Expected version two") {
 		t.Fatalf("incomplete delivery review: %s", render.Text())
+	}
+	// what the daemon encoded for the reviewer is a person's to read as lines, on the terminal and in the apps
+	approval.Preview = strings.Replace(testReviewMailPreview, `World`, `Result: all tests pass`, 1)
+	read, err := NewDeliveryReviewAction(approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := read.Action.GetDeviceAction().GetLines()
+	if !slices.Equal(lines[1:10], []string{"Action: mail_send", "  alias: agent@example.test",
+		"  recipients: a@example.test, b@example.test", "  The message", `    one\u{202E}`, "    two", "  subject: Release notes", "  text:", "    Hello"}) {
+		t.Errorf("the request's lines read %q", lines)
+	} else if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "Result: ") }); lines[10] != "    Result: all tests pass" || lines[at] != "Result: "+approval.Result {
+		t.Errorf("a line of the mail passes for the result: %q", lines)
+	}
+	if shown := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, read)}); !shown.Whole() {
+		t.Errorf("not all of the request shows:\n%s", shown.Text())
+	}
+	// the terminal's card ends with the signed body as it is, which is no line of the request
+	if text := strings.Join(slices.Concat(lines, testApprovalLinesOfCompute(t, read)), "\n"); strings.Contains(text, `{"`) || strings.Contains(text, `"kind"`) {
+		t.Errorf("the encoded preview shows:\n%s", text)
 	}
 	for _, edit := range []func(*protocol.DeviceActionFields){
 		func(d *protocol.DeviceActionFields) { d.Title = "Approved" },

@@ -226,7 +226,7 @@ func TestRemoteCatalogTeeRowNamesNoOtherHost(t *testing.T) {
 		if err != nil || len(entries) != 1 {
 			t.Fatalf("the catalog has %d entries: %v", len(entries), err)
 		}
-		if usable := entries[0].Unavailable == ""; usable != test.usable || !usable && !strings.Contains(entries[0].Unavailable, "a host the compute policy does not pin") {
+		if usable := entries[0].Unavailable == ""; usable != test.usable || !usable && !strings.Contains(entries[0].Unavailable, "another address than the signed model list names") {
 			t.Errorf("a row at host %q under the transport %+v: %q", test.host, test.transport, entries[0].Unavailable)
 		}
 	}
@@ -336,7 +336,7 @@ func TestRemoteCatalogDirectFieldsFromPolicyOnly(t *testing.T) {
 			model.Targets = append(model.Targets, &protocol.InferCatalogTarget{Method: http.MethodPost, Path: "/v1/elsewhere"})
 		},
 	} {
-		if entry := direct(change); entry.Unavailable == "" || !strings.Contains(entry.Unavailable, "policy") {
+		if entry := direct(change); entry.Unavailable == "" || !strings.Contains(entry.Unavailable, "signed model list") {
 			t.Errorf("a catalog naming %s left the model usable: %q", name, entry.Unavailable)
 		}
 	}

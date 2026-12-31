@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,8 @@ type testUrAgentsDaemon struct {
 	calls     []testUrAgentsCall
 	// fix was stopped
 	isStopped atomic.Bool
+	// the thread of each message, "11" where it is empty, and every other id that the answers have
+	thread string
 }
 
 type testUrAgentsCall struct {
@@ -53,14 +56,14 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 			record(sidecar.DaemonMethodAgentsList, call)
 			return &sidecar.AgentList{Agents: []*sidecar.AgentListEntry{
 				{Name: "fix", Host: "dana-laptop", Model: "local-gemma", State: "working", StatusAge: 60, Activity: "running the tests",
-					Task: "fix the limiter", Deadline: "2026-12-01T10:40:00Z", FirstPass: "3/5", Summary: "## Completed\n- the refill", Trusted: true},
+					Task: "fix the limiter", Deadline: "2026-12-01T10:40:00Z", FirstPass: "3/5", Summary: "## Completed\n- the refill", Trusted: true, AgentRepo: self.thread, Run: self.thread},
 				{Name: "scraper", Stub: &sidecar.AgentListStub{Name: "scraper", Host: "cloud-1", Model: "(withheld)", State: "working", Writer: "cloud-1"}},
 			}, UntrustedWithheld: 1}, nil
 		}},
 		{Name: sidecar.DaemonMethodAgentsSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsSend, call)
 			return &sidecar.DaemonAgentsSendReply{AgentSendToolResult: &sidecar.AgentSendToolResult{
-				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle", RecipientStopped: self.isStopped.Load()}, Person: call.Confirmed}, nil
+				Id: cmp.Or(self.thread, "00"), Thread: cmp.Or(self.thread, "11"), Repo: self.thread, Seq: 1, Kind: "message", To: "fix", RecipientState: "idle", RecipientStopped: self.isStopped.Load()}, Person: call.Confirmed}, nil
 		}},
 		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsRevoke, call)
@@ -68,9 +71,11 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 		}},
 		{Name: sidecar.DaemonMethodAgentsInbox, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsInbox, call)
-			return &sidecar.AgentPersonInbox{Threads: []*sidecar.AgentPersonThread{{Thread: "11", Repo: "22", Messages: []*sidecar.AgentInboxMessage{
-				{Thread: "11", Seq: 1, Kind: "message", From: "person", Trust: "person", To: "fix", Body: "How close?"},
-				{Thread: "11", Seq: 2, Kind: "reply", From: "fix", Trust: "untrusted", To: "me", Body: testUrAgentsUntrusted},
+			thread, repo := cmp.Or(self.thread, "11"), cmp.Or(self.thread, "22")
+			return &sidecar.AgentPersonInbox{Threads: []*sidecar.AgentPersonThread{{Thread: thread, Repo: repo, Messages: []*sidecar.AgentInboxMessage{
+				{Id: self.thread, Thread: thread, Repo: repo, Seq: 1, Kind: "message", From: "person", Trust: "person", To: "fix", Body: "How close?"},
+				{Id: self.thread, Thread: thread, Repo: repo, Seq: 2, Kind: "reply", From: "fix", Trust: "untrusted", To: "me", Body: testUrAgentsUntrusted,
+					Refs: []*sidecar.AgentToolRef{{Repo: repo, Path: "notes.md", Version: 1}}},
 			}}}}, nil
 		}},
 	}
@@ -178,6 +183,58 @@ func TestAgentsSendSaysThatTheAgentWasStopped(t *testing.T) {
 		}
 		if out := stdout.String(); strings.Contains(out, "fix is idle") == isStopped || strings.Contains(out, "fix was stopped, and reads it at its next prompt") != isStopped {
 			t.Fatalf("stopped %t: %q", isStopped, out)
+		}
+	}
+}
+
+// The daemon writes a thread's id in 32 digits, and the person reads it with its dashes, in the question too. The reply
+// goes as it was typed (DESIGN-COMPUTE §31.5).
+func TestAgentsThreadsReadWithDashes(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, false)
+	fake.thread = strings.Repeat("ab", 16)
+	written := sidecar.ToolIdTextOf(fake.thread)
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, args := range [][]string{{"agents", "reply", fake.thread, "Thanks.", "--to=fix"}, {"agents", "inbox"}} {
+		if code := testUrRun(cli, args...); code != urExitOk {
+			t.Fatalf("%q: exit %d: %s", args, code, stderr.String())
+		}
+	}
+	params := &sidecar.DaemonAgentsSendParams{}
+	if sent := fake.callsOf(sidecar.DaemonMethodAgentsSend); len(sent) != 1 || json.Unmarshal(sent[0].params, params) != nil || params.Thread != fake.thread {
+		t.Fatalf("the reply was sent as %+v", sent)
+	}
+	if asked := tty.written.String(); !strings.Contains(asked, "in thread "+written+", as you?") {
+		t.Errorf("the question reads %q", asked)
+	}
+	if out := stdout.String(); !strings.Contains(out, "of thread "+written+" to fix") || !strings.Contains(out, "thread "+written+"\n") || strings.Contains(out, fake.thread) {
+		t.Errorf("the terminal reads %q", out)
+	}
+}
+
+// The JSON of the same commands has each id as the lines have it (DESIGN-COMPUTE §31.5).
+func TestAgentsJsonWritesIdsWithDashes(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, false)
+	fake.thread = strings.Repeat("ab", 16)
+	written := sidecar.ToolIdTextOf(fake.thread)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	for _, test := range []struct {
+		args []string
+		// how many ids the answer has
+		count int
+	}{
+		{args: []string{"agents", "ls", "--json"}, count: 2},
+		{args: []string{"agents", "send", "fix", "How close?", "--json"}, count: 3},
+		{args: []string{"agents", "reply", written, "Thanks.", "--to=fix", "--json"}, count: 3},
+		{args: []string{"agents", "broadcast", "Wrap up.", "--json"}, count: 3},
+		{args: []string{"agents", "inbox", "--json"}, count: 9},
+	} {
+		stdout.Reset()
+		if code := testUrRun(cli, test.args...); code != urExitOk {
+			t.Fatalf("%q: exit %d: %s", test.args, code, stderr.String())
+		}
+		if out := stdout.String(); !json.Valid([]byte(out)) || strings.Count(out, `"`+written+`"`) != test.count || strings.Contains(out, fake.thread) {
+			t.Errorf("%q reads %s", test.args, out)
 		}
 	}
 }

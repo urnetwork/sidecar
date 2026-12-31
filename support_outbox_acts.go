@@ -247,7 +247,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 		approvalId := item.ApprovalId
 		if approvalId == nil {
 			if err := owner.current(ctx); err != nil {
-				return nil, err
+				return nil, supportStoredError(err)
 			}
 			approvalId, err = self.authorize(ctx, item)
 			if supportDeclined(err) {
@@ -255,7 +255,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 				return result, nil
 			}
 			if err != nil {
-				return nil, err
+				return nil, supportStoredError(err)
 			}
 		}
 		if approvalId != nil {
@@ -271,7 +271,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 		state.Waiting[item.ClientRef] = item.Agent
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	self.poke()
 	return result, nil
@@ -296,9 +296,9 @@ func (self *SupportClient) resendLimitRefusal(state *supportState, item *support
 	return nil
 }
 
-// Removes a message not posted from this device, the person's own act (AN-41): its descriptor first, so no pass can
-// post it after, then its attachments, its place among the waiting, and, where no decision spent its kind-27 request,
-// the request, withdrawn by the approver's signed cancel. A post in flight is waited for, until ctx ends; not_found for a message the
+// Removes a message not posted from this device, the person's own act (AN-41): its place among the waiting, then its
+// descriptor, so no pass can post it after, its attachments and, where no decision spent its kind-27 request, the
+// request, withdrawn by the approver's signed cancel. A post in flight is waited for, until ctx ends; not_found for a message the
 // outbox does not hold or has posted. A request that cannot be withdrawn stays on the approver's screen, and its
 // approval spends on no message: the effect finds none (supportOutboxEffect).
 func (self *SupportClient) Discard(ctx context.Context, clientRef string) error {
@@ -327,7 +327,12 @@ func (self *SupportClient) Discard(ctx context.Context, clientRef string) error 
 			case !owner.accepts(stored.supportDataAuthor), stored.State == supportOutboxPosted:
 				return nil, nil, supportRefused(SupportRefusalNotFound)
 			}
-			if err := owner.current(ctx); err != nil {
+			// its place among the waiting goes before it does: a scope that moved leaves both, so nothing was done and the
+			// next try finds the message
+			if err := self.changeStateForWithStoreLock(ctx, owner, func(state *supportState) error {
+				delete(state.Waiting, clientRef)
+				return nil
+			}); err != nil {
 				return nil, nil, err
 			}
 			if err := owner.store.Remove(supportOutboxName(clientRef, ".json")); err != nil {
@@ -356,9 +361,6 @@ func (self *SupportClient) Discard(ctx context.Context, clientRef string) error 
 			owner.store.Remove(supportOutboxName(clientRef, "."+strconv.Itoa(index)))
 		}
 	}()
-	if err := self.dropWaitingFor(ctx, owner, clientRef); err != nil {
-		return err
-	}
 	if item.ApprovalId != nil && item.Approved == "" && 0 < len(item.Canonical) {
 		// a request no decision spent: one awaiting, or given up undecided, which may still be on the approver's screen.
 		// Its withdrawal is best effort: the outbox no longer holds the message, so an approval sends nothing

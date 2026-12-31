@@ -78,6 +78,9 @@ var (
 		"support cannot be reached from this network now; reach support through the app's form", true)
 	errMcpSupportUnchecked = NewMcpError(McpCodeFailedPrecondition,
 		"nothing was sent: the scan that keeps secrets and what your person hides out of a message cannot run now, so tell them", false)
+	errMcpSupportBusy      = NewMcpError(McpCodeUnavailable, sidecar.ErrSupportBusy.Error(), true)
+	errMcpSupportUncertain = NewMcpError(McpCodeUnavailable,
+		"it isn't known yet whether your message is on its way: look with support_list before you send it again", false)
 	errMcpSupportArguments = NewMcpError(McpCodeInvalidArguments,
 		"support_send takes text, and optionally entry (an item's id), kind (bug, feature, question, praise, security, other, review or fix_check), rating (with review, 1 to 5), worked (with fix_check, yes or no), logs, and files: at most 3 paths beneath your worktree, UTF-8 text, PNG or JPEG", false)
 	errMcpSupportNoAgent = NewMcpError(McpCodeRefused,
@@ -230,6 +233,10 @@ func mcpSupportError(err error) error {
 		return NewMcpError(McpCodeRefused, refusal.Error(), refusal.Refusal == sidecar.SupportRefusalRateLimited)
 	case errors.Is(err, sidecar.ErrSupportUnchecked):
 		return errMcpSupportUnchecked
+	case errors.Is(err, sidecar.ErrSupportSendUncertain):
+		return errMcpSupportUncertain
+	case errors.Is(err, sidecar.ErrSupportBusy):
+		return errMcpSupportBusy
 	case errors.Is(err, sidecar.ErrSupportUnavailable):
 		return errMcpSupportUnavailable
 	}

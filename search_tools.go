@@ -743,6 +743,9 @@ func searchToolFieldName(field int, registry *IndexFieldRegistry) string {
 	return strconv.Itoa(field)
 }
 
+// The fields of a hit that hold an id in 32 digits.
+var searchToolIdFields = []string{"run_id", "agent_id"}
+
 // A shown hit as the tools return it, its untrusted strings fenced.
 func (self *SearchTools) toolHitOf(env *SearchToolEnv, view *SearchHit, reader *SearchTrustReader) *SearchToolHit {
 	session, fence, places := env.Session, env.Fence, env.Places
@@ -805,7 +808,7 @@ func (self *SearchTools) toolHitOf(env *SearchToolEnv, view *SearchHit, reader *
 			out.Fields = map[string]string{}
 		}
 		name, value := searchToolFieldName(field.Field, registry), field.Text
-		if places != nil && (name == "run_id" || name == "agent_id") {
+		if places != nil && slices.Contains(searchToolIdFields, name) {
 			value = ToolIdTextOf(value)
 		}
 		out.Fields[name] = text(value)
@@ -841,12 +844,6 @@ func (self *SearchTools) toolHitOf(env *SearchToolEnv, view *SearchHit, reader *
 // A group as the tools return it.
 func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, reader *SearchTrustReader) *SearchToolGroup {
 	fence := env.Fence
-	id := func(text string) string {
-		if env.Places != nil {
-			return ToolIdTextOf(text)
-		}
-		return text
-	}
 	untrusted := !group.Trust.shown()
 	text := func(value string) string {
 		if untrusted && fence != nil && value != "" {
@@ -854,16 +851,8 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 		}
 		return value
 	}
-	key := id(group.Key)
-	if runId, ok := strings.CutPrefix(group.Key, searchGroupRunPrefix); ok {
-		key = searchGroupRunPrefix + id(runId)
-	} else if parts := strings.SplitN(group.Key, "/", 3); len(parts) == 3 {
-		if agentId, ok := strings.CutPrefix(parts[2], searchGroupAgentIdPrefix); ok {
-			key = parts[0] + "/" + parts[1] + "/" + searchGroupAgentIdPrefix + id(agentId)
-		}
-	}
 	out := &SearchToolGroup{
-		Key: key, AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,
+		Key: group.Key, AgentLabel: text(group.AgentLabel), AgentId: group.AgentId, Trust: string(group.Trust), Stub: group.Stub,
 		Active: group.Active, LastActivity: searchToolTime(group.LastActivity), HitCount: group.HitCount,
 	}
 	if group.SidecarId != nil {
@@ -874,17 +863,54 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 	}
 	for _, run := range group.Runs {
 		out.Runs = append(out.Runs, &SearchToolRun{
-			RunId: id(run.RunId), Title: text(run.Title), Started: searchToolTime(run.Started), LastActivity: searchToolTime(run.LastActivity),
+			RunId: run.RunId, Title: text(run.Title), Started: searchToolTime(run.Started), LastActivity: searchToolTime(run.LastActivity),
 			Ended: searchToolTime(run.Ended),
 		})
 	}
 	for _, claim := range group.Claims {
-		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: id(claim.ClaimId), Text: text(claim.Text), Expires: searchToolTime(claim.Expires), State: claim.State})
+		out.Claims = append(out.Claims, &SearchToolClaim{ClaimId: claim.ClaimId, Text: text(claim.Text), Expires: searchToolTime(claim.Expires), State: claim.State})
 	}
 	for index := range group.Top {
 		out.Top = append(out.Top, self.toolHitOf(env, &group.Top[index], reader))
 	}
+	if env.Places != nil {
+		out.WriteToolIds()
+	}
 	return out
+}
+
+// WriteToolIds puts the group's ids, which the index keeps in 32 digits, in the form that a person or a model reads
+// (DESIGN-COMPUTE §31.5).
+func (self *SearchToolGroup) WriteToolIds() {
+	if runId, ok := strings.CutPrefix(self.Key, searchGroupRunPrefix); ok {
+		self.Key = searchGroupRunPrefix + ToolIdTextOf(runId)
+	} else if parts := strings.SplitN(self.Key, "/", 3); len(parts) == 3 {
+		if agentId, ok := strings.CutPrefix(parts[2], searchGroupAgentIdPrefix); ok {
+			self.Key = parts[0] + "/" + parts[1] + "/" + searchGroupAgentIdPrefix + ToolIdTextOf(agentId)
+		}
+	} else {
+		self.Key = ToolIdTextOf(self.Key)
+	}
+	self.AgentId = ToolIdTextOf(self.AgentId)
+	for _, run := range self.Runs {
+		run.RunId = ToolIdTextOf(run.RunId)
+	}
+	for _, claim := range self.Claims {
+		claim.ClaimId = ToolIdTextOf(claim.ClaimId)
+	}
+	for _, hit := range self.Top {
+		hit.WriteToolIds()
+	}
+}
+
+// WriteToolIds is the group's, for one hit.
+func (self *SearchToolHit) WriteToolIds() {
+	self.Doc.Key = ToolIdTextOf(self.Doc.Key)
+	for _, name := range searchToolIdFields {
+		if value, ok := self.Fields[name]; ok {
+			self.Fields[name] = ToolIdTextOf(value)
+		}
+	}
 }
 
 // Whether env's switch shows sign-in mail whole: asked once, at the first call (the file header's sign-in row).

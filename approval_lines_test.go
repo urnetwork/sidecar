@@ -279,35 +279,6 @@ func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	return renders
 }
 
-// One line as a test reads it: its id or name, its marks and its values by kind.
-func testApprovalLineText(line *ApprovalLine) string {
-	text := line.Id
-	if text == "" {
-		text = "(" + line.Name + ")"
-	}
-	if line.Entry != 0 {
-		text += " " + strconv.Itoa(line.Entry)
-	}
-	if line.Outside {
-		text += " outside"
-	}
-	if line.Support {
-		text += " support"
-	}
-	for _, value := range line.Values {
-		text += " | " + value.Kind + " "
-		switch value.Kind {
-		case ApprovalValueWord:
-			text += value.Id
-		case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount, ApprovalValueSize:
-			text += strconv.FormatInt(value.Number, 10) + value.Text
-		default:
-			text += value.Text
-		}
-	}
-	return text
-}
-
 // Whether a sentence of what page's action does says the field of that name, which has no line then.
 func testApprovalFieldMeant(page *ApprovalPage, name string) bool {
 	ids := map[string][]string{"took_tainted": {ApprovalNoteDoesInternetAfter}, "require_default_egress": {ApprovalNoteDoesInternetKept},
@@ -532,17 +503,6 @@ func testApprovalAttachedTask(t *testing.T) *StoredCanonicalAction {
 		t.Fatal(err)
 	}
 	return stored
-}
-
-// The lines of a compute render of stored by its request's own fields, with nothing the page adds of the request itself.
-func testApprovalLinesOfCompute(t *testing.T, stored *StoredCanonicalAction) []string {
-	t.Helper()
-	render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, stored)})
-	lines := []string{}
-	for _, line := range render.Lines {
-		lines = append(lines, testApprovalLineText(line))
-	}
-	return lines
 }
 
 // What leaves the device as an app draws it: where to, how, the whole of it as somebody's words, why it asks, and what

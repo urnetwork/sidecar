@@ -205,11 +205,11 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 	if !local {
 		switch {
 		case self.unsupportedResidency:
-			return refuse(ComputeModelRuleFloor, "residency requires a current supported projection")
+			return refuse(ComputeModelRuleFloor, "this device can't check your network's rule for where models may run yet")
 		case self.residency && label == ComputeLabelNone:
-			return refuse(ComputeModelRuleFloor, "residency requires a verified holder")
+			return refuse(ComputeModelRuleFloor, "the rule for where models may run needs a TEE, and this model has none")
 		case !label.Meets(self.floor):
-			return refuse(ComputeModelRuleFloor, fmt.Sprintf("below the network's assurance floor %s", self.floor))
+			return refuse(ComputeModelRuleFloor, computeFloorRefusal(self.floor))
 		case computeProvidersRefusal(self.providers, parsed.Provider) != "":
 			return refuse(ComputeModelRuleProvider, computeProvidersRefusal(self.providers, parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):

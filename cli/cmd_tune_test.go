@@ -113,7 +113,7 @@ func TestUrTune(t *testing.T) {
 			if warned && !params.SecretConfirmed {
 				return &sidecar.SupportSendAnswer{Refusal: string(sidecar.SupportRefusalSecretWarned), Detail: "a password"}
 			}
-			return &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}
+			return &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued, ClientRef: strings.Repeat("ab", 16)}}
 		},
 	})
 	run := func(want int, answers []string, args ...string) string {
@@ -229,7 +229,8 @@ func TestUrTune(t *testing.T) {
 		{args: []string{"go", id.String()}, answers: []string{"y"}, read: &tuning.View{}, want: view},
 		{args: []string{"status"}, read: &tuning.StatusView{}, want: listed},
 		{args: []string{"show", id.String()}, read: &tuning.StatusView{}, want: listed},
-		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}},
+		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued,
+			ClientRef: "abababab-abab-abab-abab-abababababab"}}},
 	} {
 		out := run(urExitOk, step.answers, append(step.args, "--json")...)
 		if err := jsonUnmarshalStrict([]byte(out), step.read); err != nil {
@@ -279,7 +280,7 @@ func TestUrTunedLine(t *testing.T) {
 	row := &sidecar.HarnessTunedView{Model: "engy-glm-5.2", HarnessTunedRow: &sidecar.HarnessTunedRow{MeasuredOn: "2026-12-24",
 		Settings: sidecar.HarnessTunedSettings{Effort: sidecar.InferEffortMedium, Guards: sidecar.HarnessSwitchOff, ParseGates: sidecar.HarnessSwitchOn}}}
 	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{{Name: "engy-glm-5.2-high", Signed: true, Tuned: row}}}
-	if lines := urModelsListingLines(listing); !slices.Contains(lines, "    yours, tuned 2026-12-24: effort=medium, guards=off, parse_gates=on. Go back: ur tune back engy-glm-5.2") {
+	if lines := urModelsListingLines(listing); !slices.Contains(lines, "    yours, tuned 2026-12-24: effort: medium, stop when it repeats itself: off, refuse edits that break a file: on. Go back: ur tune back engy-glm-5.2") {
 		t.Fatalf("%q", lines)
 	}
 	row.Stale = sidecar.HarnessTunedStaleRelease

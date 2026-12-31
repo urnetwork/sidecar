@@ -33,7 +33,7 @@ tests and other documents name.
   use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
   person would. It maps every use case to its tests. All 613 have their test (5.2).
 - **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
-  ([owner decision 1588](DESIGN.md#od-1588)). 239 of them are version 0's own. The gates in
+  ([owner decision 1588](DESIGN.md#od-1588)). 253 of them are version 0's own. The gates in
   [10.7](#107-order-cadence-and-gates) name each family, with the few tests that hold only the part they test, and 10.4
   marks each case. No test is waived ([10.9](#109-the-owners-decisions), decision 1).
 - **What has passed.** The front of section 11 has the last pass over the whole schedule. It qualifies nothing. The
@@ -1383,7 +1383,7 @@ parentheses.
 | [TIER-5](#tier-5) | Credits in $5 steps, at one price, by card | P0 | M12a | stack (FakeStores); live (Stripe test mode) |
 | [TIER-6](#tier-6) | Credits by crypto: one invoice, credited once | P0 | M12a | stack (a fake crypto rail) |
 | [TIER-7](#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
-| [TIER-8](#tier-8) | Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | stack (FakeStores) |
+| [TIER-8](#tier-8) | Every plan includes Pro, and takes the place of Pro paid by card | P0 | M12a | stack (FakeStores) |
 | [TIER-9](#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
 | [TIER-10](#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | stack (FakeEnclaveProvider, a test clock) |
 | [TIER-11](#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
@@ -3057,7 +3057,7 @@ version 0's.
   its tests in the column of milestones, which begins with a milestone, as in "M12a", or with "this release". For every
   other test it begins with what the test gates instead: "second pass", "third pass", "before launch", "with the
   feature", "with the new products page" or "with the part it tests".
-- Version 0 ships when its 239 tests have passed: those on `stack` three times in a row, in the full passes that
+- Version 0 ships when its 253 tests have passed: those on `stack` three times in a row, in the full passes that
   `tests/RUN-ALL.md` runs, the others where 10.4 says they run, and each once on each live leg that counts (the point on
   outside parties, below). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
@@ -3068,7 +3068,7 @@ version 0's.
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
-  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 239.
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 253.
 - JJ-13, JJ-14, SKO-2, SKO-3 and SKO-6 to SKO-9 gate the part each tests, and not the release ([owner decision 1353](DESIGN.md#od-1353)).
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
@@ -3080,7 +3080,7 @@ version 0's.
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
-  skills' opening check holds nothing back. The marks and the 239 say which tests version 0 had of its own, and leave out
+  skills' opening check holds nothing back. The marks and the 253 say which tests version 0 had of its own, and leave out
   no other.
 - SITE-8 gates this release. SITE-9 and SITE-10 don't: they gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
@@ -7612,35 +7612,37 @@ again.
 *P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
 UI-47, CO-77, CO-89, CO-108*
 
-A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
-bench measures it, then follows a box to the docs.
+A developer opens ur.io/cli, reads what `ur` is and how to install it, and pastes what its install box copies.
 
-The page shows its number as projected (UI-132). It holds back "Zero waits", "No work left behind" and "Secrets stay
-secret", each by a switch of its own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and
-also checks that a point whose switch is off doesn't show.
+The page has the words and the look that the owner approved on 2026-12-29 (mmm's cli-page.js). The nine points, the number and
+"Works with" left it that day. The points and the number stay in the page's claim ledger, held as before, for the page
+that takes them. Each part of the page's words names a claim of that ledger with its evidence, and a claim that isn't
+true yet has a switch, off until it is. This test builds the page twice: with the ledger as it ships, and with every
+switch on.
 
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
-   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
-   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
-   local worker marked "local and free". "Fewer deviations" carries no number.
-2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
-   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
-   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with `ur harness`, `ur bash` and `ur mcp` under
+   it, the tools, and how Codex, Claude Code and Grok call `ur`. The page has no number of what `ur` is worth. What a
+   switch holds back, as `/evs` paths in `ur rg`, is nowhere on it, and is there with the switch on.
+2. The visitor follows the page's link to the docs, once they are published: each command that the page names has a page
+   of its own there.
+3. The ledger's mentor point carries the highest tag the release projects for a combination with a mentor, rounded down,
+   the kind of work named and "projected" beside it, "36× value on file work, projected" with the stack's release; its
+   footnote names the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made
+   of, its local worker marked "local and free". The bench publishes its result for that pair on file work, 17×, though
+   other pairs still project more: the ledger says "17× value on file work", "projected" gone, its footnote saying how it
+   was measured, on how many tasks and rounds.
+4. The visitor pastes the install box into a computer without `ur`: it installs, signs in and sets up.
 
 **Holds**
 
-- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
-  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
-  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
-- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
-  install guide.
-- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
-  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
+- The page has no number of value, speed or share, no "up to", and never calls sidecar audited. The ledger's number comes
+  from the release's projections or the bench's results, a projected one labeled so. "Fewer deviations" carries none,
+  and "Zero waits", "No work left behind" and "Secrets stay secret" wait behind a switch each (DESIGN-UI.md D-UI-105).
+- The install box copies `install.sh` and `ur setup`. Until a release of `ur` is published the page says that the
+  installer refuses.
 
 **Also:** The page in each of the 30 locales.
 
@@ -7755,23 +7757,26 @@ network and a Community one.
 
 **Who:** a hosted network, a Community network, a person whose content is canaries, an operator at the legal tool.
 
-1. An operator places a hold, then produces what the request covers, on both networks, and lifts it. A second request
-   asks for content and prospective collection.
+1. An operator places a hold, then produces what the request covers, on both networks. The hold ends at its deadline. A
+   second request asks for content and prospective collection.
 
 **Holds**
 
 - The production equals the metadata list's rows for that network and kind, and holds no key, name, path, message or
   address the list omits. For Community there is no push history or membership of the store.
-- The hold keeps the in-scope records and collects nothing new, the people are told unless an order bars it, and the
-  lift deletes on the clock.
+- The hold keeps the in-scope records and collects nothing new, and nothing shows it to the people (owner decision 184).
+  It ends at its deadline, not when the request is closed, and what it alone kept is then deleted.
+- The network's Owners and Admins hear of the request before anything is produced, unless an order bars it.
 - There is no way in the tools to collect forward, or to add a reader.
 
-**Also:** A hold meets a pending drop, which the app shows as waiting, and an account deletion. An emergency request
-out of hours.
+**Also:** A hold meets a pending drop, which the app shows as it shows any drop, pending and then done, while the bytes
+stay until the hold ends. It meets an account deletion, which goes ahead, and the copies the hold covers stay until then
+too. An emergency request out of hours.
 
 *Uses* sdk: `GetEvs.Drops`; services: api, evs, taskworker, quota; outside: the legal tool.
 
-*In* `user_life_legal_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9, §21.10, the schema guard.
+*In* `user_life_legal_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9 (owner decisions 93, 133, 184), §21.10, the
+schema guard.
 
 <a id="life-4"></a>
 
@@ -16612,8 +16617,8 @@ services: api, evs, compute; outside: FakeEnclaveProvider, stand-in harnesses.
 *P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-40*
 
 An import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are outward kind 24 whatever the
-receiver, each card showing the whole message; another run's message to an import is delivered and its answer comes
-back tainted.
+receiver, each card showing the whole message; another run's message to an import is delivered with no card, and the
+import's answer to it, approved as any message of the import's, comes back tainted.
 
 **Who:** dana (laptop, phone); her import; an agent of hers on the laptop and one in her agents' enclave;
 ScriptedModel behind the import's stand-in harness.
@@ -16622,8 +16627,8 @@ ScriptedModel behind the import's stand-in harness.
    shows the whole message; Dana declines, and nothing is delivered.
 2. It calls `agent_broadcast`: one card for the broadcast, and nothing goes until Dana decides; `agent_launch` asks
    the same way.
-3. Dana's laptop agent sends the import a question: it is delivered, and the import's answer comes back marked
-   tainted.
+3. Dana's laptop agent sends the import a question: it is delivered with no card. The import answers with an
+   `agent_send` of its own, which waits for Dana as any other and, once she approves it, arrives marked tainted.
 4. Dana approves a later `agent_send`: it arrives marked as from the import, tainted.
 
 **Holds**
@@ -19828,7 +19833,8 @@ A local model, a budget and a wait for open holds never open a plan's sheet; a d
 
 - `compute_needed` is raised only for a remote model call, an enclave's start or month, or a search the balance can't
   cover.
-- No agent, MCP tool or gateway caller sees a price or a plan.
+- No agent or MCP tool sees a price or a plan. A gateway caller that has to wait is told only that. One whose call the
+  balance can't cover gets TIER-14's message, which names the fix and Compute Pro and no price (§48.15).
 
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`, `NewHarness`; CLI: `ur compute budget`; services: compute, api,
 push; outside: FakeInferenceProvider.
@@ -19926,23 +19932,24 @@ storefronts.
 
 <a id="tier-8"></a>
 
-##### TIER-8. Every plan includes Pro, and no one pays for Pro twice
+##### TIER-8. Every plan includes Pro, and takes the place of Pro paid by card
 
 *P0 · M12a · stack (FakeStores) · from CO-122*
 
-A compute plan grants Pro for its period, through Pro's cycle chain; Pro bought elsewhere runs on, and Pro alone
-grants no credits.
+A compute plan grants Pro for its period, through Pro's cycle chain, and replaces Pro paid by card. Pro bought elsewhere
+runs on beside it, a term paid in Monero to its end with no refund. Pro alone grants no credits.
 
 **Who:** dana on Pro yearly by card; sam on Community; ana, whose acme has Team; a network on Pro bought with Monero,
 half its year left.
 
 1. Dana takes Compute Mini through Stripe; Sam takes it in the App Store; ana takes it for acme.
-2. The Monero network takes Compute Pro in Play.
+2. The Monero network takes Compute Pro in Play. Dana pays for a year of Pro on a checkout page she had left open.
 3. A month passes; Sam cancels; his period ends.
 
 **Holds**
 
 - Dana's Pro yearly is replaced with proration; her network keeps Pro's caps with no gap.
+- The year of Pro she paid beside her plan is cancelled and refunded whole, and her plan stays as it was.
 - Sam's network has Pro for Compute Mini's period and loses it at its end; its 10 TiB grant follows the plan's cycle.
 - The Monero term runs to its end beside the plan, with no refund, and the chain's boundaries don't split.
 - acme keeps Team; the plan's Pro changes nothing there.
@@ -20168,7 +20175,7 @@ cap stops them.
 **Who:** dana on Compute Mini, a new payer, its grant $9.38; her phone and ur.io.
 
 1. In the app, Dana looks for pay as you go and reads its state. On ur.io she turns it on with the defaults.
-2. Her agents spend the grant, then on, past $60.
+2. Her agents spend the grant, then on, until a call would take them past $60.
 3. She sets the cap to $40, and spends past it.
 4. Her first invoice fails, finally.
 
@@ -20176,9 +20183,12 @@ cap stops them.
 
 - No block comes before the grant is spent below $5; then one $5 block at each fall below $5, each recorded once as
   metered usage.
-- At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given.
-- Past the $40 cap no block comes, and the next-plan sheet opens with "Raise your cap on the web".
-- The failed invoice suspends pay as you go, reverses its unpaid blocks, and the states follow.
+- At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given, and the call past
+  $60 is refused for the balance.
+- Past the $40 cap no block comes, and the next-plan sheet opens. It also offers to raise the cap, except in a build
+  whose store allows no link.
+- The failed invoice suspends pay as you go at once. Its unpaid blocks are reversed when the failure is final, and the
+  states follow.
 - Only the person's own full sign-in sets pay as you go: on ur.io's page, in an app that isn't a store's build, or with
   `ur compute paygo on`. A store's build never does, and an API key, a device's sign-in, a guest's or a limited one and
   another site's page are refused (owner decision 1478). §9.8's threshold top-up doesn't exist.

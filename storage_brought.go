@@ -25,6 +25,8 @@ const (
 	StorageStaysNotAdmin = "not_admin"
 	// people could read it there who couldn't here, and the person hasn't said yes to that
 	StorageStaysReaders = "readers"
+	// somebody could read it here who couldn't before, or of whom nobody can tell: brought back, it stays out unasked
+	StorageStaysNewReaders = "new_readers"
 	// the network's rules let this device make none of its kind
 	StorageStaysRules = "rules"
 	// it couldn't be put together with the one that is there
@@ -35,6 +37,10 @@ const (
 	StorageStaysLeftOut = "left_out"
 	// another device never finished it here
 	StorageStaysUnfinished = "unfinished"
+	// git's history doesn't come over yet (storageMergeGitCheck; owner decision 1744)
+	StorageStaysGit = "git"
+	// the same of a takeout's, whose git file git clone opens
+	StorageStaysGitFile = "git_file"
 )
 
 // What the bringing waits for (Waits). It goes on by itself.

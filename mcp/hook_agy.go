@@ -49,8 +49,8 @@ func init() {
 			"The optional App companion would keep a background process running to deliver approved tasks to the current conversation. This install leaves it off.\n",
 		// no evidence event until §16.6 names one (harness-plan-evidence-events)
 		toolInputOutput: agyToolInputOutput,
-		telemetryNone:   "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
-		gatewayRefusal:  "DESIGN-COMPUTE §8.3 names no API of Antigravity's for the gateway to serve, so Antigravity keeps its own models",
+		telemetryNone:   "ur doesn't set up Antigravity to report its model calls, so they aren't recorded",
+		gatewayRefusal:  "ur install --gateway sets up Claude Code and Codex only, so Antigravity keeps its own models",
 		failClosedNote:  "fail-closed only while each hook runs: Antigravity documents no fail-closed setting",
 	})
 }

@@ -349,7 +349,7 @@ func (self *templateThreadRuns) closing(held *Thread, atMillis int64) *Thread {
 		}
 		// closed without a merge: the person says that it may go (§36.9's gone)
 		closed.State, closed.WaitsOn, closed.Next = ThreadStateGoneUnmerged, ThreadWaitsOnPerson, "drop it, or bring the work back"
-		closed.Close = &ThreadClose{By: ThreadCloserUnknown, AtMillis: atMillis, Text: "pull request closed without merging"}
+		closed.Close = &ThreadClose{By: ThreadCloserUnknown, AtMillis: atMillis, Text: threadPullClosedText}
 		return closed
 	}
 	return nil
