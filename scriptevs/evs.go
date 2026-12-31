@@ -30,6 +30,8 @@ type Evs struct {
 	Say func(text string)
 	// Asks whether a script may replace or remove as many files as this. An error is a no.
 	Ask func(ctx context.Context, count int) error
+	// Looks at a save before it is made, and says why it isn't. Nil makes each.
+	Look func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal
 
 	stateLock sync.Mutex
 	repos     []*sidecar.ScriptRepo
@@ -39,6 +41,9 @@ type Evs struct {
 	absentLock sync.Mutex
 	absent     []string
 }
+
+// A Git repository that was refused a change twice, before and after its folder was to be a working copy.
+var errUncopied = errors.New("this is a Git repository, and its working copy can't be opened now, so nothing was changed")
 
 var (
 	_ urbash.Evs          = (*Evs)(nil)
@@ -133,6 +138,8 @@ func ErrorOf(refusal *sidecar.ScriptRefusal) error {
 		err = urbash.ErrChanged
 	case refusal.Text != "":
 		err = errors.New(refusal.Text)
+	case refusal.Kind == sidecar.ScriptUncopied:
+		err = errUncopied
 	default:
 		err = fs.ErrPermission
 	}
@@ -245,6 +252,11 @@ func (self *Evs) Save(ctx context.Context, repo *urbash.Repo, changes []*urbash.
 			}
 		}
 		params.Changes = append(params.Changes, saved)
+	}
+	if self.Look != nil {
+		if refusal := self.Look(ctx, params); refusal != nil {
+			return nil, ErrorOf(refusal)
+		}
 	}
 	reply := &sidecar.ScriptSaveReply{}
 	if err := self.Call(ctx, sidecar.DaemonMethodScriptSave, params, reply); err != nil {

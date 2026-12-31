@@ -24,6 +24,8 @@ type testCopiesNetwork struct {
 	boat   harnessEvsRepo
 	// Whether boat was made for Git and holds nothing yet; nil where that isn't asked.
 	isEmpty func() bool
+	// Whether it isn't known now that git writes boat, as while a client doesn't hold its newest version; nil for known.
+	isUnheld func() bool
 }
 
 func (self *testCopiesNetwork) madeForGit(ctx context.Context) map[Id]bool {
@@ -37,6 +39,10 @@ func (self *testCopiesNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) ma
 		if self.isEmpty() {
 			remote.RefMode = ""
 		}
+		remotes[self.boatId] = remote
+	}
+	if remote, ok := remotes[self.boatId]; ok && self.isUnheld != nil && self.isUnheld() {
+		remote.RefMode = ""
 		remotes[self.boatId] = remote
 	}
 	return remotes
@@ -162,16 +168,28 @@ func (self *testCopiesAgent) git(argv ...string) string {
 // script is answered with, and at which version boat then stands.
 func RunCopiesScriptForTest(t *testing.T) func(script string) (answer string, version uint64) {
 	t.Helper()
+	call := CallCopiesToolForTest(t, nil)
+	return func(script string) (string, uint64) {
+		t.Helper()
+		return call(HarnessToolUrBash, map[string]any{"command": script})
+	}
+}
+
+// As RunCopiesScriptForTest for each of such an agent's tools, with whether it isn't known now that git writes boat, nil for
+// known.
+func CallCopiesToolForTest(t *testing.T, isUnheld func() bool) func(tool string, args map[string]any) (answer string, version uint64) {
+	t.Helper()
 	world := newTestCopiesWorld(t, false)
+	world.network.isUnheld = isUnheld
 	for repoId, repo := range world.network.repos {
 		if world.network.names[repoId] == "house" {
 			repo.put("list.csv", "who,place\r\nrope,\"Pier 63\"\tl\u00f8s", world.network.identity.SidecarId, &EvsPushProvenance{})
 		}
 	}
 	agent := world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
-	return func(script string) (string, uint64) {
+	return func(tool string, args map[string]any) (string, uint64) {
 		t.Helper()
-		return agent.call(HarnessToolUrBash, map[string]any{"command": script}), world.version()
+		return agent.call(tool, args), world.version()
 	}
 }
 

@@ -41,10 +41,14 @@ type Call struct {
 	script *script
 	// How many scripts are around the one that calls.
 	depth int
+	// Its words are the caller's own, and no script file's.
+	fromCaller bool
 	// Bash's own command of the name: what stands before its messages, as "bash: line 1: echo: ". "" for the program.
 	builtin string
 	// The last command of a script's words, which takes the script's place.
-	last    bool
+	last bool
+	// See note.
+	reading *readingPlace
 	environ expand.Environ
 	// Where the words that begin with a ".." lead by a link's way, by that beginning.
 	startFolders map[string]string
@@ -134,7 +138,7 @@ func (self *Call) Env(name string) string {
 // Runs another command, as xargs, find -exec, timeout and env do.
 func (self *Call) run(ctx context.Context, args []string, change func(call *Call)) int {
 	call := *self
-	call.Name, call.Args, call.script, call.builtin, call.last = path.Base(args[0]), args[1:], nil, "", false
+	call.Name, call.Args, call.script, call.builtin, call.last, call.reading = path.Base(args[0]), args[1:], nil, "", false, nil
 	if change != nil {
 		change(&call)
 	}

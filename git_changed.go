@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+//go:build !ios_extension && !sidecar_http
 
 // What a git command changed, as lines of ours behind git's own, which stand to the byte (CO-280):
 //

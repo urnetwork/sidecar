@@ -44,6 +44,8 @@ type grepper struct {
 
 	matched, failed, printed bool
 	watched                  *watchedSearch
+	how                      regexArgs
+	inNumbers                *numberSearch
 }
 
 var grepOptions = optionSpec{usage: 2, short: "EFGPe:f:ivywxcLlm:oqsbHhnTZzA:B:C:ad:D:IrRUV", long: map[string]string{
@@ -244,6 +246,10 @@ func (self *grepper) run(ctx context.Context, matcher string) int {
 		self.watched = call.watchSearch(&Search{Patterns: patterns, Fixed: matcher == "F", Places: files,
 			PlainBars: (matcher == "" || matcher == "G") && slices.ContainsFunc(patterns, func(pattern string) bool { return strings.Contains(strings.ReplaceAll(pattern, `\|`, ""), "|") })})
 		defer func() { self.watched.end(self.matched) }()
+		if self.list == "" {
+			self.inNumbers = call.numberSearch(self.how, patterns, files)
+			defer self.inNumbers.end()
+		}
 	}
 	for _, name := range files {
 		err := self.name(ctx, &grepWalk{chosen: chosen, recursive: recursive, implied: implied}, name)
@@ -287,6 +293,7 @@ func (self *grepper) compile(ctx context.Context, patterns []string, matcher str
 	kind := map[string]regexKind{"": regexGrepBasic, "G": regexGrepBasic, "E": regexGrepExtended, "F": regexFixed, "P": regexPerl}[matcher]
 	last := parsed.last("i", "y", "case")
 	args := regexArgs{kind: kind, ignoreCase: last == "i" || last == "y", words: parsed.has("w"), whole: parsed.has("x"), bytes: !call.unicode(), ctx: ctx, settings: call.Settings}
+	self.how = args
 	switch {
 	case kind == regexPerl && len(patterns) != 1:
 		return errors.New("the -P option only supports a single pattern")
@@ -727,6 +734,7 @@ func (self *grepper) file(ctx context.Context, name string, shown string) error 
 		count += 1
 		self.matched = true
 		self.watched.end(true)
+		self.inNumbers.found(text)
 		if self.quiet {
 			return errGrepDone
 		}
@@ -928,7 +936,7 @@ func (self *grepColors) put(out *bufio.Writer, name string, text string) {
 // Whether a file is also what the call writes to, as with grep x a > a.
 func (self *Call) checkOwnOutput(name string) error {
 	output := self.output()
-	if output == nil || output.name == "" {
+	if output == nil || output.isHeld() || output.name == "" {
 		return nil
 	}
 	if input := self.inputName(name); input != "" && input == output.name {

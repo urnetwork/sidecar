@@ -37,8 +37,13 @@ type Args struct {
 	Missing func(name string) string
 	// Hears what the script looks for and moves, nil for nobody.
 	Watch bash.Watch
+	// Set for an agent's session alone, whose own commands replace whole numbers. See bash.Args.
+	Left      func(left *bash.LeftNumber)
+	InNumbers func(lines *bash.NumberLines)
 	// Hears what we say of its commands beside their own words, nil for nobody.
 	Say func(text string)
+	// Set for an agent's session alone, whose commands read a file before they write it. See bash.Args.
+	ReadsFirst func(text string)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
 	// The person's name in the network and the device's, for whoami and hostname.
@@ -191,7 +196,7 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 	}
 	return evsFiles, begin, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, self.Now),
-		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now,
+		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, Watch: self.Watch, Say: self.Say, ReadsFirst: self.ReadsFirst, Left: self.Left, InNumbers: self.InNumbers, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now,
 		ZoneOf: func() *time.Location {
 			zone, _ := ownZone()
 			return zone

@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -277,6 +278,23 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			}
 			return text
 		}},
+		{name: "a number that a replacement left", said: func(t *testing.T, name string) string {
+			left := []*HarnessLeftNumber{{Name: "/evs/shed/" + name, Number: 2, Line: "Pier 63", Text: "Pier 6", Instead: "Dock 93", Command: "sed -i 's/Pier [6]/Dock 9/'"}}
+			return strings.Join(harnessLeftNumbersOf(left, testUnchecked, settings), "\n")
+		}},
+		{name: "a line that a script would lose", said: func(t *testing.T, name string) string {
+			look, texts := &ScriptOddLook{
+				Name: func(context.Context, Id, *ScriptChange) string { return "/evs/shed/" + name },
+				Read: func(context.Context, Id, *ScriptChange) (string, bool) {
+					return "- Tar the hull\n- Mend the net\n", true
+				},
+			}, []string{}
+			for _, now := range []string{"- Mend the net\n- Mend the net\n", "- Buy rope\n- Mend the net\n"} {
+				_, text := look.Of(t.Context(), &ScriptSaveParams{Changes: []*ScriptChange{{Path: "a.md", Content: []byte(now), BaseVersion: 3}}})
+				texts = append(texts, text)
+			}
+			return strings.Join(texts, "\n")
+		}},
 		{name: "a repository that a script didn't find", said: func(t *testing.T, name string) string {
 			world := newTestNoteWorld(t)
 			_, result := world.answer(t, "mv", func(script *testNoteScript) {
@@ -363,6 +381,20 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "edit of nothing", said: tool("edit", `{"path":"NAME/on.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{name: "edit", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{name: "edit without its text", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
+		{name: "edit that adds a line", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"one","newText":"two"}]}`, ".")},
+		{name: "edit that adds where nothing stands", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"four","newText":"two"}]}`, ".")},
+		{name: "edit that adds where a line stands twice", said: func(t *testing.T, name string) string {
+			_, _, err := harnessApplyEdits("one\ntwo\none\n", []*harnessEditReplacement{{After: "one", NewText: "three"}}, name)
+			return err.Error()
+		}},
+		{name: "a heading that a script would take out", said: func(t *testing.T, name string) string {
+			const content = "# Boats\n\nrope\n"
+			form := harnessFormLineOf("/evs/shed/"+name+".md", content, "# Boats")
+			if form == nil {
+				t.Fatal("no heading")
+			}
+			return form.scriptText("/evs/shed/"+name+".md", "oil\n", true, settings)
+		}},
 		{name: "ls", said: tool("ls", `{"path":"."}`, ".")},
 		{name: "ls of a file", said: tool("ls", `{"path":"NAME/in.md"}`, ".")},
 		{name: "ls of nothing", said: tool("ls", `{"path":"NAME"}`, "")},

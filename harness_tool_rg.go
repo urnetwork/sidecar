@@ -60,6 +60,8 @@ type harnessRgTool struct {
 	apart bool
 	// A search that finds nothing says what is near, for a model or at a terminal (harness_rg_near.go).
 	near bool
+	// Pi's call of grep that the search is for, nil for one of rg's own.
+	piGrep *harnessGrepArgs
 	// What the caller of a search over /evs may be shown, nil for the workspace's.
 	nearAccess *RgAccess
 }
@@ -285,8 +287,11 @@ type harnessRgOutput struct {
 	unsearched string
 	// The counts of every file --json printed, or --stats searched, for the summary.
 	json rgPrintJsonStats
-	// What is near a search that found nothing, said after all else.
+	// What is near a search that found nothing, said after all else, or how many lines have its number only as part of a
+	// longer one.
 	near string
+	// The words of the call, for one that is said back.
+	argv []string
 	// What the search says of itself, not rg: the lines of the output that are ours.
 	own []string
 	// The whole output of a search over refs is checked before it is shown (withheld). Only there are lines kept.
@@ -766,7 +771,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 	if self.settings.OutputByteCount <= harnessRgResultFooterBytes {
 		return nil, errHarnessDesignTooLarge
 	}
-	output := harnessRgOutput{remaining: self.settings.OutputByteCount - harnessRgResultFooterBytes, apart: self.apart}
+	output := harnessRgOutput{remaining: self.settings.OutputByteCount - harnessRgResultFooterBytes, apart: self.apart, argv: argv}
 	if err != nil {
 		var invalid *rgArgsError
 		if !errors.As(err, &invalid) || invalid.Kind == rgArgsErrorUsage || invalid.Flag == "" {
@@ -1950,7 +1955,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	var terminal error
 	unsearched := &rgUnsearchedFiles{}
-	near := self.nearOf(ctx, args.Patterns, args.FixedStrings, false, args, &plan)
+	near, numbers := self.nearOf(ctx, args.Patterns, args.FixedStrings, false, args, &plan), self.numbersOf(args.Patterns, args.FixedStrings, args)
 	// Counts a file that was judged without being read among those --json's summary counts as searched.
 	countRuledOut := func(file rgWalkFile, byteCount uint64) {
 		if jsonMode && (args.MaxFileByteCount == nil || file.Explicit || byteCount <= *args.MaxFileByteCount) {
@@ -2170,6 +2175,15 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		} else {
 			printRecord = fileOutput.lineVisitor(hasContext)
 		}
+		if numbers != nil {
+			print := printRecord
+			printRecord = func(record rgPrintLineRecord) rgPrintLineDecision {
+				if record.Kind == rgPrintLineMatch {
+					numbers.found(string(record.contents))
+				}
+				return print(record)
+			}
+		}
 		mayHaveLaterFiles := len(args.Paths) != 1 || !file.Explicit
 		var matched bool
 		warningAt := -1
@@ -2304,6 +2318,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		output.stop = harnessRgIgnoreLimit
 	}
 	self.sayNear(ctx, near, output)
+	self.sayNumbers(numbers, output.argv, output)
 	if compiled != nil && implicitWorkspace && result.Stop == rgWalkComplete && result.FileCount == 0 && output.stop == "" {
 		output.diagnostic(true, "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n"+
 			"Running with --debug will show why files are being skipped.\n")

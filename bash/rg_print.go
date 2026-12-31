@@ -265,7 +265,8 @@ func (self *rgPrinter) print(part *rgPart) {
 		for i, line := range lines {
 			from, to := self.trimmed(text, line[0], line[1])
 			for _, match := range matches {
-				if match[1] <= from || to <= match[0] {
+				// nor is there anything to write of a line's end alone
+				if from == to || match[1] <= from || to <= match[0] || match[0] == match[1] {
 					continue
 				}
 				self.prelude(part, part.offset+int64(match[0]), part.line+int64(i), match[0]+1)

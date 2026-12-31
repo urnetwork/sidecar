@@ -117,7 +117,24 @@ type urScriptPlace struct {
 // Runs a script's text.
 func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
 	session, args := self.scriptArgs(ctx, place)
+	// a script is an agent's or a person's from its start to its end
+	sign, left, isReadFirst, isOdd := self.agentSign(ctx), &sidecar.HarnessLeftNumbers{}, false, false
+	if sign != "" {
+		args.ReadsFirst = func(text string) {
+			args.Say(text)
+			isReadFirst = true
+		}
+		args.Left, args.InNumbers = scriptevs.LeftNumbers(left.Add), scriptevs.InNumbers(args.Say)
+		session.evs.LookForOdd(script, func(text string) {
+			args.Say(text)
+			isOdd = true
+		})
+	}
 	status, err := urbash.Run(ctx, args, script)
+	self.sayLeftNumbers(left, sign, isOdd)
+	if isReadFirst {
+		fmt.Fprintf(self.stderr, "bash: a command reads the file that it writes here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", sign)
+	}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))
 	} else if err != nil && ctx.Err() == nil {
@@ -138,7 +155,7 @@ func (self *urCli) scriptArgs(ctx context.Context, place *urScriptPlace) (*urScr
 			return self.callForScript(ctx, method, params, result)
 		},
 		Copy: func(ctx context.Context, repoId sidecar.Id) error {
-			_, err := session.copyOf(ctx, repoId)
+			_, err := session.copyOf(ctx, repoId, true)
 			return err
 		},
 	}
@@ -162,6 +179,32 @@ func (self *urCli) callForScript(ctx context.Context, method string, params any,
 		return &urPlainError{err: err}
 	}
 	return nil
+}
+
+// By what this command is an agent's, "" for a person's (agent_mark.go).
+func (self *urCli) agentSign(ctx context.Context) string {
+	processes := self.settings.ScriptProcesses
+	if processes == nil {
+		processes = sidecar.SystemProcessTable()
+	}
+	return sidecar.AgentSignOf(ctx, self.getenv, processes, self.pid)
+}
+
+// Says which places the replacements of an agent's script left, and to a person who typed it why that was, or why a change was
+// looked at.
+func (self *urCli) sayLeftNumbers(left *sidecar.HarnessLeftNumbers, sign string, isOdd bool) {
+	texts := left.Texts(func(text string) string { return text }, sidecar.DefaultHarnessNoteSettings())
+	for _, text := range texts {
+		fmt.Fprintf(self.stderr, "bash: %s\n", text)
+	}
+	what := "a change is looked at first"
+	switch {
+	case len(texts) != 0:
+		what = "a number is replaced whole"
+	case !isOdd:
+		return
+	}
+	fmt.Fprintf(self.stderr, "bash: %s here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", what, sign)
 }
 
 // Under <state>/log, the last fault of ur bash itself at this computer's terminals.

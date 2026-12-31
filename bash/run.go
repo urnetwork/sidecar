@@ -23,17 +23,19 @@ import (
 //	~name          environment, which answers for every name, so that no account of the system is looked up
 //	builtins       turned off with enable -n, so that ExecHandlers has them too
 type shell struct {
-	settings *Settings
-	files    *deviceFiles
-	commands map[string]Command
-	missing  func(name string) string
-	watch    Watch
-	say      func(text string)
-	user     string
-	host     string
-	now      func() time.Time
-	zone     func() *time.Location
-	started  time.Time
+	settings  *Settings
+	files     *deviceFiles
+	commands  map[string]Command
+	missing   func(name string) string
+	watch     Watch
+	say       func(text string)
+	left      func(left *LeftNumber)
+	inNumbers func(lines *NumberLines)
+	user      string
+	host      string
+	now       func() time.Time
+	zone      func() *time.Location
+	started   time.Time
 	// What ifconfig shows, nil for nothing.
 	interfaces func(ctx context.Context) ([]*Interface, error)
 	// The number of the first script's process.
@@ -62,7 +64,9 @@ type shell struct {
 // is closed. So each such error is said and noted, and the statement's checkSaved, which prepare adds, fails for it.
 type redirectedFile struct {
 	File
-	name    string
+	name string
+	// As the script names it.
+	shown   string
 	appends bool
 	written atomic.Bool
 	closed  func(err error)
@@ -81,6 +85,12 @@ func (self *redirectedFile) Close() error {
 		self.closed(err)
 	}
 	return err
+}
+
+// Whether the file still has what stood in it, and is written once the command has ended.
+func (self *redirectedFile) isHeld() bool {
+	_, ok := self.File.(*secondFile)
+	return ok
 }
 
 func (self *shell) noteUnsaved(place uint) {
@@ -142,18 +152,19 @@ func absolute(ctx context.Context, name string) string {
 func (self *script) newCall(ctx context.Context, args []string) *Call {
 	handler := interp.HandlerCtx(ctx)
 	call := &Call{
-		Name:     path.Base(args[0]),
-		Args:     args[1:],
-		Dir:      cleanDir(handler.Dir),
-		Files:    self.files,
-		Settings: self.settings,
-		Stdin:    self.realInput(handler.Stdin),
-		Stdout:   plainWriter(handler.Stdout),
-		Stderr:   plainWriter(handler.Stderr),
-		shell:    self.shell,
-		script:   self,
-		depth:    self.depth,
-		environ:  handler.Env,
+		Name:       path.Base(args[0]),
+		Args:       args[1:],
+		Dir:        cleanDir(handler.Dir),
+		Files:      self.files,
+		Settings:   self.settings,
+		Stdin:      self.realInput(handler.Stdin),
+		Stdout:     plainWriter(handler.Stdout),
+		Stderr:     plainWriter(handler.Stderr),
+		shell:      self.shell,
+		script:     self,
+		depth:      self.depth,
+		fromCaller: self.fromCaller,
+		environ:    handler.Env,
 	}
 	if isSubstitution(call.Stdout) {
 		call.Stdout = &nullWatch{script: self, writer: call.Stdout, stderr: call.Stderr}
@@ -290,6 +301,12 @@ func (self *outputBudget) take(count int) int {
 	taken := min(int64(count), self.leftByteCount)
 	self.leftByteCount -= taken
 	return int(taken)
+}
+
+func (self *outputBudget) left() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftByteCount
 }
 
 // Waits for a write that is on its way, and takes no other.

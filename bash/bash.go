@@ -67,6 +67,14 @@ type Args struct {
 	// Hears what we say of a command beside its own words, as which file of two isn't there, nil for nobody. Safe for
 	// concurrent use.
 	Say func(text string)
+	// Set for an agent's session alone: a command reads a file before it writes it, as in awk … f > f, and this hears what
+	// there is to say of that, a line at a time (read_first.go). Nil has bash's way, which empties the file first.
+	ReadsFirst func(text string)
+	// Set for an agent's session alone: its own commands replace whole numbers, and this hears each place that they left as
+	// it was (whole_numbers.go), valid until the call returns. Nil has the real commands. Safe for concurrent use.
+	Left func(left *LeftNumber)
+	// Hears of a search of such a session that found a number also inside longer ones, nil for nobody. Safe for concurrent use.
+	InNumbers func(lines *NumberLines)
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
@@ -110,6 +118,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
 	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
+	script.fromCaller = !args.IsFile
 	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
 	err := Guard(crashCtx, func() (err error) {
 		status, err = script.run(yielding(crashCtx), &scriptArgs{
@@ -123,6 +132,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if cause := context.Cause(stopCtx); cause != nil {
 		return StatusLimit, cause
 	}
+	shell.sayUses(ctx, budget.left() == settings.OutputByteCount)
 	if err != nil {
 		// functions that call each other without an end
 		fmt.Fprintf(stderr, "bash: %s\n", errorText(err))
@@ -137,11 +147,13 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 func newShell(args *Args) *shell {
 	made := &shell{
 		settings:   args.Settings,
-		files:      newDeviceFiles(args.Files, args.Watch),
+		files:      newDeviceFiles(args.Files, args.Watch, args.ReadsFirst),
 		commands:   commandsWith(args.Commands),
 		missing:    args.Missing,
 		watch:      args.Watch,
 		say:        args.Say,
+		left:       args.Left,
+		inNumbers:  args.InNumbers,
 		interfaces: args.Interfaces,
 		user:       cmp.Or(args.User, "user"),
 		host:       cmp.Or(args.Host, "ur"),

@@ -532,12 +532,7 @@ func parseDate(text string, now time.Time, zone *time.Location) (time.Time, erro
 		text = "0"
 	}
 	now = now.In(zone)
-	zones := map[string]int64{}
-	for quarter := range 4 {
-		name, offset := now.AddDate(0, 3*quarter, 0).Zone()
-		zones[strings.ToUpper(name)] = int64(offset / 60)
-	}
-	reader := &dateReader{tokens: dateTokens(text, zones), now: now, year: int64(now.Year()), month: int64(now.Month()), day: int64(now.Day()), hour: int64(now.Hour()), minute: int64(now.Minute()),
+	reader := &dateReader{tokens: dateTokens(text, dateZonesAt(now)), now: now, year: int64(now.Year()), month: int64(now.Month()), day: int64(now.Day()), hour: int64(now.Hour()), minute: int64(now.Minute()),
 		second: int64(now.Second()), nanos: int64(now.Nanosecond())}
 	if reader.isMark(0, '@') {
 		one := reader.peek(1)
@@ -552,6 +547,16 @@ func parseDate(text string, now time.Time, zone *time.Location) (time.Time, erro
 		}
 	}
 	return reader.time(zone)
+}
+
+// The names that a moment's own zone has in the year after it, in minutes east.
+func dateZonesAt(now time.Time) map[string]int64 {
+	zones := map[string]int64{}
+	for quarter := range 4 {
+		name, offset := now.AddDate(0, 3*quarter, 0).Zone()
+		zones[strings.ToUpper(name)] = int64(offset / 60)
+	}
+	return zones
 }
 
 func (self *dateReader) time(zone *time.Location) (time.Time, error) {

@@ -1,10 +1,12 @@
 package scriptevs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -97,26 +99,27 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			return Interfaces(view, nil), nil
 		}
 	}
+	say := func(text string) {
+		if script.Say != nil {
+			script.Say(text)
+		}
+	}
 	ownZone := func() (*time.Location, string) { return time.UTC, "" }
 	if script.Zone != nil {
 		ownZone = func() (*time.Location, string) { return script.Zone.Location, script.Zone.Text() }
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Folders: folders,
+		Watch: watch, Say: script.Say, ReadsFirst: say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
 				reply := &sidecar.ScriptCopyReply{}
-				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId, Git: true}, reply); err != nil {
 					return err
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say: func(text string) {
-				if script.Say != nil {
-					script.Say(text)
-				}
-			},
+			Say: say,
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
@@ -137,6 +140,61 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	}
 	end.Stdout, end.Stderr = stdout.String(), stderr.String()
 	return end, err
+}
+
+// Tells left of the places that the replacements of a script left, nil for nobody, which has the real commands.
+func LeftNumbers(left func(left *sidecar.HarnessLeftNumber)) func(place *bash.LeftNumber) {
+	if left == nil {
+		return nil
+	}
+	return func(place *bash.LeftNumber) {
+		left(&sidecar.HarnessLeftNumber{Name: place.Name, Number: place.Number, Line: string(place.Line), Text: string(place.Line[place.Start:place.End]), Start: place.Start,
+			Instead: string(place.Instead), Command: place.Command})
+	}
+}
+
+// Tells say of the searches of a script that found a number also inside longer ones, nil for nobody.
+func InNumbers(say func(text string)) func(lines *bash.NumberLines) {
+	if say == nil {
+		return nil
+	}
+	return func(lines *bash.NumberLines) {
+		if text := sidecar.HarnessNumberLinesText(lines.Count, lines.LineCount, lines.Command); text != "" {
+			say(text)
+		}
+	}
+}
+
+// Has the changes of a script that an agent wrote looked at before they are saved, and say told what is odd in them
+// (harness_odd_change.go).
+func (self *Evs) LookForOdd(script string, say func(text string)) {
+	repoOf := func(ctx context.Context, repoId sidecar.Id) *urbash.Repo {
+		repos, _ := self.Repos(ctx)
+		for _, repo := range repos {
+			if repo.Id == repoId.String() {
+				return repo
+			}
+		}
+		return &urbash.Repo{Id: repoId.String()}
+	}
+	odd := &sidecar.ScriptOddLook{
+		Script: script,
+		Name: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) string {
+			return path.Join("/evs", cmp.Or(strings.ReplaceAll(repoOf(ctx, repoId).Name, "/", "-"), repoId.String()), change.Path)
+		},
+		Read: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) (string, bool) {
+			before := &strings.Builder{}
+			version, err := self.Read(ctx, &urbash.Place{Repo: repoOf(ctx, repoId), Path: change.Path}, before)
+			return before.String(), err == nil && version.Number == change.BaseVersion
+		},
+	}
+	self.Look = func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal {
+		refusal, text := odd.Of(ctx, params)
+		if text != "" {
+			say(text)
+		}
+		return refusal
+	}
 }
 
 // Tells the Harness what a script's commands look for and move.

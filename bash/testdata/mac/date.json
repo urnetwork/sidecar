@@ -1,0 +1,748 @@
+[
+ {
+  "script": "date -r 1780315384 -v+1d +%F",
+  "real": {
+   "stdout": "2026-06-02\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v-1d",
+  "real": {
+   "stdout": "Sun May 31 12:03:04 UTC 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v +2w '+%F %T'",
+  "real": {
+   "stdout": "2026-06-15 12:03:04\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v +3m +%F",
+  "real": {
+   "stdout": "2026-09-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v-2y +%F",
+  "real": {
+   "stdout": "2024-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+90M '+%F %T'",
+  "real": {
+   "stdout": "2026-06-01 13:33:04\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v-13H '+%F %T'",
+  "real": {
+   "stdout": "2026-05-31 23:03:04\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+100S '+%F %T'",
+  "real": {
+   "stdout": "2026-06-01 12:04:44\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v1d +%F",
+  "real": {
+   "stdout": "2026-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v12m -v24d -v18H -v0M -v0S '+%F %T'",
+  "real": {
+   "stdout": "2026-12-24 18:00:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v2027y +%F; date -r 1780315384 -v27y +%F",
+  "real": {
+   "stdout": "2027-06-01\n2027-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v5w '+%a %F'",
+  "real": {
+   "stdout": "Fri 2026-06-05\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -vmon '+%a %F'; date -r 1780315384 -vsun '+%a %F'; date -r 1780315384 -vsat '+%a %F'",
+  "real": {
+   "stdout": "Mon 2026-06-01\nSun 2026-05-31\nSat 2026-06-06\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+fri '+%a %F'; date -r 1780315384 -v-fri '+%a %F'",
+  "real": {
+   "stdout": "Fri 2026-06-05\nFri 2026-05-29\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+mon '+%a %F'; date -r 1780315384 -v-mon '+%a %F'",
+  "real": {
+   "stdout": "Mon 2026-06-01\nMon 2026-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -vfeb +%F; date -r 1780315384 -v+feb +%F; date -r 1780315384 -v-feb +%F",
+  "real": {
+   "stdout": "2026-02-01\n2027-02-01\n2026-02-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+Friday +%F; date -r 1780315384 -v+TUES +%F; date -r 1780315384 -vDecember +%F",
+  "real": {
+   "stdout": "2026-06-05\n2026-06-02\n2026-12-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v1d -v+1m -v-1d +%F",
+  "real": {
+   "stdout": "2026-06-30\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v1d -v+1m -v-1d -v-fri '+%a %F'",
+  "real": {
+   "stdout": "Fri 2026-06-26\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1d -R",
+  "real": {
+   "stdout": "Tue, 02 Jun 2026 12:03:04 +0000\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1d -Iseconds",
+  "real": {
+   "stdout": "2026-06-02T12:03:04+00:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Asia/Kolkata date -u -r 1780315384 -v0H '+%F %T %Z'",
+  "real": {
+   "stdout": "2026-06-01 00:03:04 UTC\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Asia/Kolkata date -r 1780315384 -v0H '+%F %T %Z'",
+  "real": {
+   "stdout": "2026-06-01 00:33:04 IST\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 +%F",
+  "real": {
+   "stdout": "2026-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 0; date -r -86400 +%F",
+  "real": {
+   "stdout": "Thu Jan  1 00:00:00 UTC 1970\n1969-12-31\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '2026-05-02' +%F",
+  "real": {
+   "stdout": "2026-05-02\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d %H:%M:%S' '2026-05-02 09:30:00' +%s",
+  "real": {
+   "stdout": "1777714200\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -jf '%Y-%m-%d %H:%M:%S' '2026-05-02 09:30:00'",
+  "real": {
+   "stdout": "Sat May  2 09:30:00 UTC 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f %s 1780315384 '+%F %T'",
+  "real": {
+   "stdout": "2026-06-01 12:03:04\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%d %b %Y' '2 May 2026' +%F; date -j -f '%B %d, %Y' 'September 9, 2026' +%F",
+  "real": {
+   "stdout": "2026-05-02\n2026-09-09\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%a %b %d %T %Y' 'Sat May 02 09:30:00 2026' +%FT%T",
+  "real": {
+   "stdout": "2026-05-02T09:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%m/%d/%y' '05/02/26' '+%A, %d %B %Y'",
+  "real": {
+   "stdout": "Saturday, 02 May 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y%m%dT%H%M%SZ' '20260502T093000Z' '+%F %T'",
+  "real": {
+   "stdout": "2026-05-02 09:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%F %R' '2026-05-02 09:30' '+%F %R'; date -j -f '%D %r' '05/02/26 09:30:00 PM' '+%F %T'",
+  "real": {
+   "stdout": "2026-05-02 09:30\n2026-05-02 21:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%I:%M:%S %p %F' '12:05:00 AM 2026-05-02' '+%F %T'",
+  "real": {
+   "stdout": "2026-05-02 00:05:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -j -f '%Y-%m-%dT%H:%M:%S%z' '2026-05-02T09:30:00-0500' '+%F %T %z'",
+  "real": {
+   "stdout": "2026-05-02 16:30:00 +0200\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -j -f '%F %T %Z' '2026-05-02 09:30:00 GMT' '+%F %T %Z'",
+  "real": {
+   "stdout": "2026-05-02 11:30:00 CEST\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y %j' '2026 200' +%F; date -j -f '%Y %U %w' '2026 10 3' +%F; date -j -f '%Y %W %u' '2026 10 3' +%F",
+  "real": {
+   "stdout": "2026-07-19\n2026-03-11\n2026-03-11\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -v+1m -v-1d -f '%F' '2026-05-01' +%F",
+  "real": {
+   "stdout": "2026-05-31\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f %F +%A 2026-05-02; date -j -f %F 2026-05-02 +%A",
+  "real": {
+   "stdout": "Saturday\nSaturday\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j 050209302027 '+%F %T'; date -j 0502093027.15 '+%F %T'; date -j 0930 +%T",
+  "real": {
+   "stdout": "2027-05-02 09:30:00\n2027-05-02 09:30:15\n09:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "echo $((($(date -j -f '%F %T' '2026-12-24 00:00:00' +%s) - $(date -j -f '%F %T' '2026-12-01 00:00:00' +%s)) / 86400))",
+  "real": {
+   "stdout": "23\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "for i in 1 2 3; do date -j -v+${i}m -f %F 2026-01-31 +%F; done",
+  "real": {
+   "stdout": "2026-02-28\n2026-03-31\n2026-04-30\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "[ \"$(date -j +%F)\" = \"$(date +%F)\" ] && echo same; [ \"$(date -v+0d +%F)\" = \"$(date +%F)\" ] && echo same",
+  "real": {
+   "stdout": "same\nsame\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v ''",
+  "real": {
+   "stdout": "",
+   "stderr": ": Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+",
+  "real": {
+   "stdout": "",
+   "stderr": "+: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "[ \"$(date -j -f '' '' +%F)\" = \"$(date +%F)\" ] && echo today",
+  "real": {
+   "stdout": "today\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%F' '' +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``'' using format ``%F''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j ''",
+  "real": {
+   "stdout": "",
+   "stderr": "date: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1x",
+  "real": {
+   "stdout": "",
+   "stderr": "+1x: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v5",
+  "real": {
+   "stdout": "",
+   "stderr": "5: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1.5d",
+  "real": {
+   "stdout": "",
+   "stderr": "+1.5d: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1h; date -r 1780315384 -v+1D; date -r 1780315384 -v+1Y",
+  "real": {
+   "stdout": "",
+   "stderr": "+1h: Cannot apply date adjustment\n+1D: Cannot apply date adjustment\n+1Y: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v32d; date -r 1780315384 -v31d; date -r 1780315384 -v0d",
+  "real": {
+   "stdout": "",
+   "stderr": "32d: Cannot apply date adjustment\n31d: Cannot apply date adjustment\n0d: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v13m; date -r 1780315384 -v0m; date -r 1780315384 -v7w; date -r 1780315384 -v24H; date -r 1780315384 -v60M; date -r 1780315384 -v60S",
+  "real": {
+   "stdout": "",
+   "stderr": "13m: Cannot apply date adjustment\n0m: Cannot apply date adjustment\n7w: Cannot apply date adjustment\n24H: Cannot apply date adjustment\n60M: Cannot apply date adjustment\n60S: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+1d+1m",
+  "real": {
+   "stdout": "",
+   "stderr": "+1d+1m: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+someday",
+  "real": {
+   "stdout": "",
+   "stderr": "+someday: Cannot apply date adjustment\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -v",
+  "real": {
+   "stdout": "",
+   "stderr": "date: option requires an argument -- v\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' 'next week' +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``next week'' using format ``%Y-%m-%d''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '2026-13-01' +%F; date -j -f '%Y-%m-%d' '2026-05-32' +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``2026-13-01'' using format ``%Y-%m-%d''\ndate: illegal time format\nFailed conversion of ``2026-05-32'' using format ``%Y-%m-%d''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '02/05/2026' +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``02/05/2026'' using format ``%Y-%m-%d''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d'",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' +%F",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f",
+  "real": {
+   "stdout": "",
+   "stderr": "date: option requires an argument -- f\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%Q' 5 +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``5'' using format ``%Q''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%H:%M' '25:00' +%T; date -j -f '%I:%M %p' '13:05 PM' +%T",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``25:00'' using format ``%H:%M''\ndate: illegal time format\nFailed conversion of ``13:05 PM'' using format ``%I:%M %p''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j sometime; date -j 123; date -j 9999",
+  "real": {
+   "stdout": "",
+   "stderr": "date: illegal time format\ndate: illegal time format\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1e9; date -r 5.5; date -r oars",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -r 1769860800 -v+1m +%F",
+  "real": {
+   "stdout": "2026-02-28\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1769860800 -v+1m -v+1m +%F; date -r 1769860800 -v+2m +%F",
+  "real": {
+   "stdout": "2026-03-28\n2026-03-31\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1774915200 -v-1m +%F",
+  "real": {
+   "stdout": "2026-02-28\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1798588800 -v+2m +%F",
+  "real": {
+   "stdout": "2027-02-28\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1769860800 -vfeb +%F; date -r 1769860800 -v4m +%F; date -r 1769860800 -v+apr +%F",
+  "real": {
+   "stdout": "2026-02-28\n2026-04-30\n2026-04-30\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1709208000 -v+1y +%F; date -r 1709208000 -v+12m +%F; date -r 1709208000 -v2025y +%F",
+  "real": {
+   "stdout": "2025-03-01\n2025-02-28\n2025-03-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1769860800 -v31d -v+1m +%F; date -r 1769860800 -v+1m -v1d +%F; date -r 1769860800 -v1d -v+1m +%F",
+  "real": {
+   "stdout": "2026-02-28\n2026-02-01\n2026-02-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1798761600 -v+1d +%F; date -r 1767225600 -v-1S '+%F %T'",
+  "real": {
+   "stdout": "2027-01-02\n2025-12-31 23:59:59\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v-6m +%F; date -r 1780315384 -v+7m +%F; date -r 1780315384 -v-18m +%F",
+  "real": {
+   "stdout": "2025-12-01\n2027-01-01\n2024-12-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v0y +%F; date -r 1780315384 -v68y +%F; date -r 1780315384 -v69y +%F",
+  "real": {
+   "stdout": "2000-06-01\n2068-06-01\n1969-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+0d +%F; date -r 1780315384 -v-0m +%F",
+  "real": {
+   "stdout": "2026-06-01\n2026-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -r 1774695600 -v+1d; TZ=Europe/Zurich date -r 1774695600 -v+24H",
+  "real": {
+   "stdout": "Sun Mar 29 12:00:00 CEST 2026\nSun Mar 29 13:00:00 CEST 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -r 1774661400 -v+1d; TZ=Europe/Zurich date -r 1792801800 -v+1d",
+  "real": {
+   "stdout": "Sun Mar 29 03:30:00 CEST 2026\nSun Oct 25 02:30:00 CEST 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -r 1792888200 -v+1H; TZ=Europe/Zurich date -r 1792888200 -v+2H",
+  "real": {
+   "stdout": "Sun Oct 25 02:30:00 CET 2026\nSun Oct 25 03:30:00 CET 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=America/New_York date -r 1772953200 -v2H -v30M",
+  "real": {
+   "stdout": "Sun Mar  8 03:30:00 EDT 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '2026-02-30' +%F",
+  "real": {
+   "stdout": "2026-03-02\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '2026-05-02 10:00' +%F",
+  "real": {
+   "stdout": "2026-05-02\n",
+   "stderr": "Warning: Ignoring 6 extraneous characters in date string ( 10:00)\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d' '20265-05-02' +%F",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``20265-05-02'' using format ``%Y-%m-%d''\ndate: illegal time format\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f '%y' 68 +%Y; date -j -f '%y' 69 +%Y; date -j -f '%C%y' 1926 +%Y",
+  "real": {
+   "stdout": "2068\n1969\n1926\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%d/%m/%Y' ' 2/05/2026' +%F; date -j -f '%Y-%m-%d ' '2026-05-02' +%F",
+  "real": {
+   "stdout": "2026-05-02\n2026-05-02\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%Y-%m-%d%%' '2026-05-02%' +%F",
+  "real": {
+   "stdout": "2026-05-02\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=America/Chicago date -j -f '%F %T' '2026-03-08 02:30:00'; TZ=America/Chicago date -j -f '%F %T' '2026-11-01 01:30:00'",
+  "real": {
+   "stdout": "Sun Mar  8 03:30:00 CDT 2026\nSun Nov  1 01:30:00 CDT 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "touch -t 202611011000 1780315384; date -r 1780315384 +%F; rm 1780315384; date -r 1780315384 +%F",
+  "real": {
+   "stdout": "2026-06-01\n2026-06-01\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "2026-11-01\n2026-06-01\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -j -f '%Y-%m-%dT%H:%M:%S%z' '2026-05-02T09:30:00+01:00' '+%F %T %z'; date -j -f '%FT%T%z' '2026-05-02T09:30:00Z' +%s",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``2026-05-02T09:30:00+01:00'' using format ``%Y-%m-%dT%H:%M:%S%z''\ndate: illegal time format\nFailed conversion of ``2026-05-02T09:30:00Z'' using format ``%FT%T%z''\ndate: illegal time format\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "2026-05-02 10:30:00 +0200\n1777714200\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%F %T %Z' '2026-05-02 09:30:00 PDT' '+%F %T'",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``2026-05-02 09:30:00 PDT'' using format ``%F %T %Z''\ndate: illegal time format\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "2026-05-02 16:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f '%-d.%-m.%Y' '2.5.2026' +%F; date -j -f '%k:%M:%S' ' 9:30:00' +%T; date -j -f '%p %I:%M:%S' 'PM 09:30:00' +%T",
+  "real": {
+   "stdout": "",
+   "stderr": "Failed conversion of ``2.5.2026'' using format ``%-d.%-m.%Y''\ndate: illegal time format\nFailed conversion of `` 9:30:00'' using format ``%k:%M:%S''\ndate: illegal time format\nFailed conversion of ``PM 09:30:00'' using format ``%p %I:%M:%S''\ndate: illegal time format\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "2026-05-02\n09:30:00\n21:30:00\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -r 1780315384 -v+month +%F",
+  "real": {
+   "stdout": "2026-06-01\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "date: +month: Cannot apply date adjustment; -v takes N with y, m, w, d, H, M or S after it, or the name of a day or a month, and + or - before it to move by that\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "date -j -f %s soon +%F; date -j -f %F 2026-05-00 +%F; date -j -f %Y%m%d%H%M 2026050209 +%F",
+  "real": {
+   "stdout": "1970-01-01\n2026-04-30\n2026-05-02\n",
+   "stderr": "Warning: Ignoring 4 extraneous characters in date string (soon)\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "date: illegal time format: 'soon' can't be read by the form '%s'\ndate: illegal time format: '2026-05-00' can't be read by the form '%F'\ndate: illegal time format: '2026050209' can't be read by the form '%Y%m%d%H%M'\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "TZ=Europe/Zurich date -r 1774609200 -v+mon; TZ=Europe/Zurich date -r 1790935200 -v+nov",
+  "real": {
+   "stdout": "Mon Mar 30 13:00:00 CEST 2026\nMon Nov  2 11:00:00 CET 2026\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "Mon Mar 30 12:00:00 CEST 2026\nMon Nov  2 12:00:00 CET 2026\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "date -j -f %j 200 +%m-%d",
+  "real": {
+   "stdout": "12-30\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "07-19\n",
+   "status": 0
+  }
+ }
+]

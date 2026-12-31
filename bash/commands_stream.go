@@ -1427,17 +1427,18 @@ func tee(ctx context.Context, call *Call) int {
 		file   File
 	}
 	targets := []target{{name: "standard output", writer: call.Stdout}}
+	failure := ""
 	closeAll := func() {
 		for _, one := range targets {
 			if one.file != nil {
-				if err := one.file.Close(); err != nil {
+				if err := call.closeRead(ctx, one.file, failure); err != nil {
 					status = call.FailFile(one.name, err)
 				}
 			}
 		}
 	}
 	for _, name := range parsed.operands {
-		file, err := call.openStream(ctx, name, flag)
+		file, err := call.openRead(ctx, name, flag)
 		if err != nil {
 			status = call.FailFile(name, err)
 			if strings.HasPrefix(how, "exit") {
@@ -1445,6 +1446,13 @@ func tee(ctx context.Context, call *Call) int {
 				return status
 			}
 			continue
+		}
+		if _, ok := file.(*secondFile); ok && how == "" {
+			// the whole of it has to come, whoever reads the output
+			how = "warn-nopipe"
+			if output, ok := call.Stdout.(*watchedOutput); ok {
+				output.ignored.Store(true)
+			}
 		}
 		targets = append(targets, target{name: name, writer: file, file: file})
 	}
@@ -1484,6 +1492,7 @@ func tee(ctx context.Context, call *Call) int {
 		}
 		if err != nil {
 			status = call.Fail("read error: %s", errorText(err))
+			failure = endedWith(call.Name, status)
 			break
 		}
 	}

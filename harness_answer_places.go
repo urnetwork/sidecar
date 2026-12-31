@@ -19,11 +19,21 @@ const harnessAskedRepoCount = 6
 
 // The folders of the Git repositories that a call may read, and of those that have no commit yet.
 func harnessGitFolders(ctx context.Context, network harnessDesignNetwork, now time.Time) []string {
-	names, kinds := []string{}, map[Id]protocol.RepoKind{}
-	if network == nil {
-		return names
+	names := []string{}
+	places, gitIds := harnessGitRepoIds(ctx, network, now)
+	for _, repoId := range gitIds {
+		names = append(names, places.Path(repoId, ""))
 	}
-	places := harnessPlacesOf(ctx, network, now)
+	return names
+}
+
+// The same repositories, and the places that name them. One whose writer isn't known is among them.
+func harnessGitRepoIds(ctx context.Context, network harnessDesignNetwork, now time.Time) (places *EvsPlaces, gitIds []Id) {
+	kinds := map[Id]protocol.RepoKind{}
+	if network == nil {
+		return nil, nil
+	}
+	places = harnessPlacesOf(ctx, network, now)
 	repoIds := places.readableIds()
 	for _, repoId := range repoIds {
 		if kind := network.RepoKind(repoId); EvsRepoKindHasRemote(kind) {
@@ -31,7 +41,7 @@ func harnessGitFolders(ctx context.Context, network harnessDesignNetwork, now ti
 		}
 	}
 	if len(kinds) == 0 {
-		return names
+		return places, nil
 	}
 	remotes, askedCount := network.EvsRepoRemotes(kinds), 0
 	for _, repoId := range repoIds {
@@ -41,10 +51,10 @@ func harnessGitFolders(ctx context.Context, network harnessDesignNetwork, now ti
 			mode = harnessRepoMode(ctx, network, repoId)
 		}
 		if mode == scriptRefModeGit || mode == "" && kinds[repoId] == protocol.RepoKind_REPO_KIND_GENERAL {
-			names = append(names, places.Path(repoId, ""))
+			gitIds = append(gitIds, repoId)
 		}
 	}
-	return names
+	return places, gitIds
 }
 
 // A search that found nothing: what it looked at, from which its answer says what else there is.

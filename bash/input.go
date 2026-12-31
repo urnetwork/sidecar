@@ -48,7 +48,7 @@ func (self *Call) checkFolders(ctx context.Context, name string) error {
 // Whether a file is the one that the call writes to, past its own end, so that reading it would only make it longer.
 func (self *Call) isOwnOutput(ctx context.Context, name string) bool {
 	output := self.output()
-	if output == nil || strings.HasPrefix(output.name, deviceFolder+"/") {
+	if output == nil || output.isHeld() || strings.HasPrefix(output.name, deviceFolder+"/") {
 		return false
 	}
 	if name == "-" {

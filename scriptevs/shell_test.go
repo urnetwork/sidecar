@@ -1,6 +1,7 @@
 package scriptevs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,8 +18,10 @@ import (
 
 // A run whose network has the repository notes, one file in it, and the commands that a test gives.
 type testRun struct {
-	t        *testing.T
-	notesId  sidecar.Id
+	t       *testing.T
+	notesId sidecar.Id
+	// What notes' only file, a.txt, holds, "" for "wick\nlamp\n".
+	text     string
 	saved    []string
 	commands []string
 	// The folder that each of them ran from.
@@ -28,6 +31,9 @@ type testRun struct {
 	last    any
 	made    sidecar.HarnessScriptFolders
 	watch   *testWatch
+	// Hears what replacements left, nil for nobody.
+	left      func(left *sidecar.HarnessLeftNumber)
+	inNumbers func(text string)
 	// What was said beside the output.
 	said []string
 	// Whether a git notes is a working copy by now, and why it can't be made one, "" where it can.
@@ -46,7 +52,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 		}
 		return json.Unmarshal(encoded, result)
 	}
-	const text = "wick\nlamp\n"
+	text := cmp.Or(self.text, "wick\nlamp\n")
 	version := &sidecar.ScriptVersion{Version: 3, PushId: self.notesId, ByteCount: int64(len(text)), TimeMillis: 1}
 	switch method {
 	case sidecar.DaemonMethodScriptRepos:
@@ -100,6 +106,7 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	if self.watch != nil {
 		script.Watch = self.watch
 	}
+	script.Left, script.InNumbers = self.left, self.inNumbers
 	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {
 		self.last, self.made = end.Temporary, end.Folders
@@ -139,6 +146,21 @@ func TestShellPipesFilesAndCommands(t *testing.T) {
 	// /tmp is the agent's from one script to the next
 	if end, err := run.run(`cat /tmp/found`); err != nil || end.Stdout != "from Ines\nfrom Plum\n" {
 		t.Errorf("/tmp later: %+v, %v", end, err)
+	}
+}
+
+// SHL-24. The Harness's scripts are an agent's: a command reads the file that it writes, and a file that is empty is named.
+func TestShellReadsAFileBeforeItIsWritten(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	end, err := run.run(`sort /evs/notes/a.txt > /evs/notes/a.txt; printf '2\n1\n' > /tmp/n; sort /tmp/n | tee /tmp/n; : > /tmp/none`)
+	if err != nil || end.Status != 0 || end.Stdout != "1\n2\n" || strings.Join(run.saved, ",") != "a.txt=lamp\nwick\n" {
+		t.Errorf("%+v, %v, saved %q", end, err, run.saved)
+	}
+	if _, err := run.run(`cat /tmp/none`); err != nil {
+		t.Error(err)
+	}
+	if got := strings.Join(run.said, "\n"); got != "read /evs/notes/a.txt and /tmp/n before writing them\n/tmp/none is empty" {
+		t.Errorf("said %s", got)
 	}
 }
 
@@ -293,6 +315,26 @@ func TestShellTellsWhatDidntHappen(t *testing.T) {
 		if got := strings.Join(watch.heard, "\n"); got != want {
 			t.Errorf("%s: heard\n%s\nwant\n%s", script, got, want)
 		}
+	}
+}
+
+// A script of an agent replaces whole numbers in its own commands, and tells the Harness of each place that it left.
+func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
+	watch, left := &testWatch{}, []string{}
+	run := &testRun{t: t, notesId: sidecar.NewId(), text: "oar 41\noar 4\n", watch: watch, left: func(one *sidecar.HarnessLeftNumber) {
+		left = append(left, fmt.Sprintf("%s:%d %q %q at %d, %q: %s", one.Name, one.Number, one.Line, one.Text, one.Start, one.Instead, one.Command))
+	}}
+	_, err := run.run("cd /evs/notes; sed -i 's/oar 4/net 9/' a.txt; echo \"sed -i 's/oar 4/net 9/' a.txt\" > /tmp/p; bash /tmp/p")
+	if want := `/evs/notes/a.txt:1 "oar 41" "oar 4" at 0, "net 91": sed -i 's/oar [4]/net 9/'`; err != nil || strings.Join(left, "\n") != want {
+		t.Errorf("left\n%s\nwant\n%s, %v", strings.Join(left, "\n"), want, err)
+	}
+	run.inNumbers = func(text string) { left = append(left, text) }
+	left = nil
+	if _, err := run.run("printf 'oar 41\\noar 4\\n' > /tmp/a; grep 'oar 4' /tmp/a"); err != nil || strings.Join(left, "\n") != "1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'oar 4' /tmp/a" {
+		t.Errorf("a search: %q, %v", left, err)
+	}
+	if want := []string{"a.txt=oar 41\nnet 9\n", "a.txt=net 91\nnet 9\n"}; !slices.Equal(run.saved, want) {
+		t.Errorf("saved %q", run.saved)
 	}
 }
 

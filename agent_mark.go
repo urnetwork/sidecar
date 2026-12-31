@@ -83,6 +83,18 @@ func AgentMarkOf(getenv func(name string) string) string {
 	return ""
 }
 
+// By what a command is taken for an agent's, in words for the person who may have typed it: a harness's program above it, or
+// its mark. "" for neither.
+func agentSignText(mark string, program string) string {
+	switch {
+	case program != "":
+		return program + " started what this command runs in"
+	case mark != "":
+		return mark + " is set, so an agent started what this command runs in"
+	}
+	return ""
+}
+
 // What Linux calls a node of version 24 or later that gave itself no name, as processBaseName gives it.
 const agentNodeMainThread = "mainthread"
 

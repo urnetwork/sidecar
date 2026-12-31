@@ -76,6 +76,10 @@ type HarnessScript struct {
 	OutputByteCount int
 	// Hears what its commands look for and move.
 	Watch HarnessScriptWatch
+	// Hears each place that a replacement of the agent's own commands left, since its number is part of a longer one there.
+	Left func(left *HarnessLeftNumber)
+	// Hears what is to be said of a search of those commands that found a number also inside longer ones.
+	InNumbers func(text string)
 	// Hears what we say of its changes, which is no part of its output.
 	Say func(text string)
 }
@@ -196,7 +200,14 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		isInstruction: func(repoId Id, path string) bool { return harnessSkillsOwnPath(self.harness.network, repoId, path) }}
 	files.maker = RepoMakerTold
 	files.held = func(ctx context.Context, params *ScriptSaveParams) *ScriptRefusal {
-		return call.agent.heldSave(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, params)
+		look := newHarnessQuietLook(self.harness.network, self.harness.clock, guard)
+		if refusal := call.agent.heldSave(ctx, look, seen, params); refusal != nil {
+			return refusal
+		}
+		if refusal := call.agent.headingSave(ctx, look, seen, params); refusal != nil {
+			return refusal
+		}
+		return call.agent.oddSave(ctx, look, seen, in.Command, params)
 	}
 	if !harnessCopyAway(call) {
 		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
@@ -229,7 +240,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	end, err := self.shell.RunScript(ctx, &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now, Zone: self.harness.timeZone(),
-		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen,
+		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Left: seen.left.Add, InNumbers: seen.noteInNumbers,
 		// one line, whatever a name in it holds
 		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
 		Files: func(ctx context.Context, method string, params any, result any) error {
