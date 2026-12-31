@@ -209,6 +209,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		if refusal := call.agent.headingSave(ctx, look, seen, params); refusal != nil {
 			return refusal
 		}
+		if refusal := call.agent.otherSave(ctx, look, seen, in.Command, params); refusal != nil {
+			return refusal
+		}
 		return call.agent.oddSave(ctx, look, seen, in.Command, params)
 	}
 	if !harnessCopyAway(call) {

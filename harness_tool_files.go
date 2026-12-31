@@ -698,6 +698,9 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 			if err := edit.oddChange(call.agent, held, before, after, false); err != nil {
 				return err
 			}
+			if err := edit.otherValue(call.agent, held, before, after, false); err != nil {
+				return err
+			}
 		}
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
