@@ -57,11 +57,13 @@ func (self supportStoreScope) matches(other supportStoreScope) bool {
 		sameSupportScopeIdentity(self.identity, other.identity)
 }
 
-// Reads a retained bundle of the selected enrolled network through its already open keychain, once.
+// Reads a retained bundle of the selected enrolled network through its already open keychain, once. clientRef is taken in
+// both forms, as SentBundle takes it.
 func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId Id, clientRef string) (*SupportLogBundleDocument, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	clientRef = ToolIdDigits(clientRef)
 	if supportClientRefBytes(clientRef) == nil {
 		return nil, supportRefused(SupportRefusalNotFound)
 	}

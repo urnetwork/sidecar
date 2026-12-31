@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,8 +50,8 @@ type testKernel struct {
 	// whether the interface has its settings, and why it takes none, nil where it does
 	settled   bool
 	unsettled error
-	// how often it was given them
-	settles atomic.Int32
+	// has one for each time it was given them, where a test wants them
+	settles chan struct{}
 	isUp    bool
 }
 
@@ -117,7 +116,9 @@ func (self *testKernel) open() (*os.File, string, int, error) {
 }
 
 func (self *testKernel) settle(index int) error {
-	self.settles.Add(1)
+	if self.settles != nil {
+		self.settles <- struct{}{}
+	}
 	self.settled = self.unsettled == nil
 	return self.unsettled
 }
@@ -468,10 +469,12 @@ func TestLinkHasItsSettingsBeforeItIsUp(t *testing.T) {
 // a set put the tunnel's own on again, which its program may never send.
 func TestLinkGetsItsSettingsOnceMoreByItself(t *testing.T) {
 	helper, kernel := newTestHelper(t, true)
-	helper.settleAgainAfter = time.Millisecond
+	helper.settleAgainAfter, kernel.settles = time.Millisecond, make(chan struct{}, 2)
 	defer callTestHelper(t, helper).open().Close()
-	for begin := time.Now(); kernel.settles.Load() < 2; time.Sleep(time.Millisecond) {
-		if 10*time.Second < time.Since(begin) {
+	for range 2 {
+		select {
+		case <-kernel.settles:
+		case <-time.After(30 * time.Second):
 			t.Fatal("nobody gave them again")
 		}
 	}

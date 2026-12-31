@@ -94,14 +94,16 @@ func TestSupportExportHoldsAnItemsMessagesBundlesAndFiles(t *testing.T) {
 		t.Fatalf("body.json: %s", members[ref+"/body.json"])
 	}
 
-	// one message by its client_ref: no item, its body, bundle and file
-	out.Reset()
-	if err := world.client.Export(t.Context(), &SupportExportArgs{ClientRef: ref}, out); err != nil {
-		t.Fatal(err)
-	}
-	members = testSupportArchive(t, out.Bytes())
-	if _, ok := members["item.json"]; ok || members[ref+"/body.json"] == nil || members[ref+"/files/1-vpn.log"] == nil {
-		t.Fatalf("a message's archive holds %d members", len(members))
+	// one message by its client_ref, also as support_send answered it, with dashes: no item, its body, bundle and file
+	for _, written := range []string{ref, ToolIdTextOf(ref)} {
+		out.Reset()
+		if err := world.client.Export(t.Context(), &SupportExportArgs{ClientRef: written}, out); err != nil {
+			t.Fatalf("%s: %v", written, err)
+		}
+		members = testSupportArchive(t, out.Bytes())
+		if _, ok := members["item.json"]; ok || members[ref+"/body.json"] == nil || members[ref+"/files/1-vpn.log"] == nil {
+			t.Fatalf("%s: a message's archive holds %d members", written, len(members))
+		}
 	}
 
 	// neither: the next bundle alone

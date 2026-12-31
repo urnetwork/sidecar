@@ -140,7 +140,7 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 			return err == nil && slices.Contains(groups, 80)
 		},
 		executable: func() (string, error) {
-			path, err := os.Executable()
+			path, err := urRunningExecutable()
 			if err != nil {
 				return "", err
 			}

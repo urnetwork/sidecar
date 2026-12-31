@@ -113,6 +113,10 @@ func TestHarnessStrengthHasNoFormerName(t *testing.T) {
 			t.Fatal(err)
 		}
 		for path, text := range embedded {
+			if repository.displayPath(path) == "bash/rg_types.txt" {
+				// ripgrep's own name of the Lean language's files, which rg --type takes
+				text = strings.Replace(text, "\nlean: *.lean\n", "\n", 1)
+			}
 			found = append(found, harnessFormerNameFindings(repository.displayPath(path), text)...)
 		}
 		findings, count = append(findings, found...), count+texts+len(embedded)

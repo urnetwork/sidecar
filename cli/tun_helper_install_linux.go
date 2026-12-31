@@ -100,7 +100,7 @@ func newUrTunHelperLinux(account string) (urTunHelperPlace, error) {
 			})
 		},
 		executable: func() (string, error) {
-			path, err := os.Executable()
+			path, err := urRunningExecutable()
 			if err != nil {
 				return "", err
 			}

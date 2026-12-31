@@ -100,7 +100,7 @@ func urTunHelperFolder() string {
 
 // The helper beside this ur.
 func (self *urTunHelperWindows) beside() (string, error) {
-	executable, err := os.Executable()
+	executable, err := urRunningExecutable()
 	if err != nil {
 		return "", err
 	}

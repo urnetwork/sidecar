@@ -2219,8 +2219,10 @@ func (self *SupportClient) Delete(ctx context.Context, entry string) error {
 	return nil
 }
 
-// The bundle a sent message carried, kept 7 days (§28.7), for the person to read whole.
+// The bundle a sent message carried, kept 7 days (§28.7), for the person to read whole. clientRef is taken as support_send
+// answered it, with dashes, and in the 32 digits that the outbox has it in.
 func (self *SupportClient) SentBundle(clientRef string) ([]byte, error) {
+	clientRef = ToolIdDigits(clientRef)
 	item, err := self.outboxItem(clientRef)
 	if err != nil || !item.Logs {
 		return nil, supportRefused(SupportRefusalNotFound)
