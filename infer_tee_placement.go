@@ -148,13 +148,13 @@ func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
 	}
 	if custody != nil {
 		if !self.network.AllowsCustodian(custody.country, custody.eea) || !self.member.AllowsCustodian(custody.country, custody.eea) {
-			return "residency excludes the verified place"
+			return "the rule for where models may run excludes where this machine is"
 		}
 		return ""
 	}
 	switch {
 	case self.network != "" || self.member != "":
-		return "residency requires a verified custodian"
+		return "the rule for where models may run needs a machine that a named company holds"
 	case self.private && self.privateNamedOnly:
 		return "the network keeps private runs from a machine whose holder isn't named"
 	case !self.outsideEuAndUk && !self.anonymousEu && self.unapprovedEu:

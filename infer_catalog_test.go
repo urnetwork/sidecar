@@ -512,7 +512,7 @@ func TestInferCatalogFilter(t *testing.T) {
 		{why: "tee_only", filter: &InferCatalogFilter{Assurance: &ComputeAssurance{
 			Floor: ComputeLabelNone, Providers: []string{"*"}, TeeOnly: true}}, want: []string{"local", "chutes", "parallel"}},
 		{why: "a floor of A1", filter: &InferCatalogFilter{Assurance: &ComputeAssurance{
-			Floor: ComputeLabelA1, Providers: []string{"*"}}}, want: []string{"local", "parallel"}, reason: "A1"},
+			Floor: ComputeLabelA1, Providers: []string{"*"}}}, want: []string{"local", "parallel"}, reason: "none of the provider's own code"},
 		{why: "engy alone", filter: &InferCatalogFilter{Assurance: &ComputeAssurance{
 			Floor: ComputeLabelNone, Providers: []string{"engy"}}}, want: []string{"local", "engy", "parallel"}},
 		{why: "no provider", filter: &InferCatalogFilter{Assurance: &ComputeAssurance{
@@ -568,11 +568,11 @@ func TestInferCatalogLimitListsRefusedModels(t *testing.T) {
 	}{
 		{why: "the default", assurance: DefaultComputeAssurance()},
 		{why: "a floor of AP", assurance: &ComputeAssurance{Floor: ComputeLabelAp, Providers: []string{"*"}},
-			engy: "assurance floor AP"},
+			engy: "only models in a TEE"},
 		{why: "tee_only", assurance: &ComputeAssurance{Floor: ComputeLabelNone, Providers: []string{"*"}, TeeOnly: true},
-			engy: "tee_only"},
+			engy: "Not private is off"},
 		{why: "a floor of A1", assurance: &ComputeAssurance{Floor: ComputeLabelA1, Providers: []string{"*"}},
-			chutes: "assurance floor A1", engy: "assurance floor A1", remote: "A1"},
+			chutes: "none of the provider's own code", engy: "none of the provider's own code", remote: "none of the provider's own code"},
 		{why: "engy alone", assurance: &ComputeAssurance{Floor: ComputeLabelNone, Providers: []string{"engy"}},
 			chutes: "allowed providers"},
 		{why: "the zero assurance", assurance: &ComputeAssurance{},

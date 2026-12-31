@@ -229,7 +229,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		// A TEE row names no host. One that names another than the policy's route, such as the provider's API outside the
 		// TEE, is a broker that would send the calls elsewhere (§6.3).
 		if model.GetHost() != "" && (provider.Transport == nil || model.GetHost() != provider.Transport.Invoke.Host) {
-			return unusable("the broker's catalog names a host the compute policy does not pin, so the model is unusable")
+			return unusable("the server sends it to another address than the signed model list names")
 		}
 		entry.Remote.Profiles = nil
 		for _, profile := range provider.Profiles {
@@ -262,25 +262,25 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
-			return unusable("the compute policy lists no direct provider " + entry.Provider + ", so the model is unusable")
+			return unusable("the signed model list has no provider " + entry.Provider + " outside a TEE")
 		}
 		policyModel := direct.Model(entry.Model)
 		if policyModel == nil || policyModel.ProviderModelId == "" {
-			return unusable("the compute policy does not cover the model, so it is unusable")
+			return unusable("the signed model list doesn't have this model")
 		}
 		// where a call goes is the policy's alone: the catalog's words must be its words
 		if model.GetHost() != "" && model.GetHost() != direct.ApiHost {
-			return unusable("the broker's catalog names a host the compute policy does not pin, so the model is unusable")
+			return unusable("the server sends it to another address than the signed model list names")
 		}
 		if model.GetReceiverHotkey() != "" && model.GetReceiverHotkey() != direct.ReceiverHotkey {
-			return unusable("the broker's catalog names a receiver the compute policy does not pin, so the model is unusable")
+			return unusable("the server pays for it at another address than the signed model list names")
 		}
 		for _, target := range model.GetTargets() {
 			listed := slices.ContainsFunc(direct.Targets, func(policyTarget *ComputePolicyDirectTarget) bool {
 				return policyTarget != nil && policyTarget.Method == target.GetMethod() && policyTarget.Path == target.GetPath()
 			})
 			if !listed {
-				return unusable("the broker's catalog names a target the compute policy does not list, so the model is unusable")
+				return unusable("the server asks for it in a way that the signed model list doesn't have")
 			}
 		}
 		entry.Label = ComputeLabelNone
