@@ -140,8 +140,10 @@ func TestWordsAreSteady(t *testing.T) {
 		"git-remote-ur: the committer is unknown: daemon rpc -32601: method not found\nTo ur://shop": "To ur://shop",
 		"weights 47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=":                                       "weights <hash>",
 		"/authorize?state=a4kee8pq0Zt5vNw1&scope=notes":                                              "/authorize?state=<token>&scope=notes",
+		"dana-notes on sam-laptop, and dana-flaky-test-2":                                            "<your-agent> on <your-laptop>, and <your-agent>",
 		// words that a rule must leave alone
 		"3 of 12 files, 40 MB, version 2026.12.22, ur.io/app": "3 of 12 files, 40 MB, version 2026.12.22, ur.io/app",
+		"the banana-laptop, ana and a same-model list":        "the banana-laptop, ana and a same-model list",
 		"Claude Code: a decade of code":                       "Claude Code: a decade of code",
 	} {
 		if words := example.Words(text); words != want {

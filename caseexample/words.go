@@ -28,6 +28,7 @@ const (
 	idForm   = hexDigit + `{8}(?:-` + hexDigit + `{4}){3}-` + hexDigit + `{12}`
 	// the names that no real host has (RFC 2606, RFC 6761), which are the tests' own
 	testHost   = `(?:[A-Za-z0-9_*-]+\.)+(?:example|test|invalid|localhost)`
+	testPerson = `(?:ana|ben|cleo|dana|sam)`
 	folderRoot = `(?:/tmp|/mnt|/work|/home|/root|/Users|/private|/var/folders|/var/tmp|/run/user)`
 	// a model of the tests' own is named as a real one is, by its seller, itself and how much it thinks
 	modelEffort = `-(?:off|minimal|low|medium|high|xhigh|max)`
@@ -69,6 +70,9 @@ var wordRules = []wordRule{
 	{pattern: atFirstUse(`\[?\b(?:` + hexDigit + `{1,4}:){2,7}(?::?` + hexDigit + `{1,4})?(?:::)?\]?(?::\d+)?`), is: "<address>"},
 	{pattern: atFirstUse(`\blocalhost:\d+`), is: "<address>"},
 	{pattern: atFirstUse(`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`), is: "<code>"},
+	// what the tests' people call their devices and agents
+	{pattern: atFirstUse(`\b` + testPerson + `-(laptop|desktop|phone|tablet)\b`), is: "<your-$1>"},
+	{pattern: atFirstUse(`\b` + testPerson + `-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\b`), is: "<your-agent>"},
 	// a name that a test made its own with a random end
 	{pattern: atFirstUse(`\b[a-z][a-z]*(?:-[a-z]+)*-?(?:\d` + hexDigit + `{7,15}|` + hexDigit + `{12})\b`), is: "<your-network>"},
 }
