@@ -5,7 +5,8 @@
 // fields, refused, so that no surface reads English: when the next message may go, what the scan found and where, the
 // file, the disclosure to read, and, for a refusal by one of State's gates, that gate's reason, State's own code. With
 // the release's switch off the message is refused release_off, State's reason, where the call answered
-// ErrSupportUnavailable before; the detail keeps that error's words. The daemon's support.send and support.report and
+// ErrSupportUnavailable before; the detail keeps that error's words. A message that a held lock kept out of the outbox is
+// refused support_busy, so an app says that it wasn't sent and why. The daemon's support.send and support.report and
 // the sdk's Support().Send answer this one shape (cli/cmd_support_conversation.go, sdk/sidecar_support_conversation.go).
 // A refusal names no matched bytes and no text of the message (support_form.go). Safe for concurrent use.
 
@@ -18,6 +19,9 @@ import (
 
 // The refusal of a message while the release's switch is off (§28.21): State's release_off, as a refusal's code.
 const SupportRefusalReleaseOff SupportRefusal = "release_off"
+
+// The refusal of a message for ErrSupportBusy, whose words are its detail: the same message may go a moment later.
+const SupportRefusalBusy SupportRefusal = "support_busy"
 
 // A refusal's fields (AN-40). Each optional field is present only where the refusal sets it.
 type SupportRefusalView struct {
@@ -47,8 +51,9 @@ type SupportSendAnswer struct {
 	Refused *SupportRefusalView `json:"refused,omitempty"`
 }
 
-// The answer to a Send or a Report of surface's: the result; its refusal; or with the release's switch off,
-// release_off in place of ErrSupportUnavailable. Any other error is the call's own, answered as it is.
+// The answer to a Send or a Report of surface's: the result; its refusal; support_busy in place of ErrSupportBusy; or with
+// the release's switch off, release_off in place of ErrSupportUnavailable. Any other error is the call's own, answered as
+// it is.
 func (self *SupportClient) SendAnswer(surface SupportSurface, result *SupportSendResult, err error) (*SupportSendAnswer, error) {
 	var refusal *SupportRefusalError
 	detail := ""
@@ -57,6 +62,9 @@ func (self *SupportClient) SendAnswer(surface SupportSurface, result *SupportSen
 		return &SupportSendAnswer{Result: result}, nil
 	case errors.As(err, &refusal):
 		detail = refusal.Error()
+	case errors.Is(err, ErrSupportBusy):
+		refusal = supportRefused(SupportRefusalBusy)
+		detail = ErrSupportBusy.Error()
 	case errors.Is(err, ErrSupportUnavailable) && !self.settings.ServiceEnabled:
 		refusal = supportRefused(SupportRefusalReleaseOff)
 		detail = ErrSupportUnavailable.Error()

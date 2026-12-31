@@ -101,6 +101,9 @@ var (
 	// ErrSupportUnchecked, as the agent reads it.
 	errHarnessSupportUnchecked = errors.New("nothing was sent: the scan that keeps secrets and what your person hides out of a " +
 		"message cannot run now, so tell them")
+	// ErrSupportSendUncertain, as the agent reads it.
+	errHarnessSupportUncertain = errors.New("it isn't known yet whether your message is on its way: look with support_list " +
+		"before you send it again")
 )
 
 // Registers the tools and the card.
@@ -349,7 +352,8 @@ func harnessSupportResult(answer any, trust string) (*HarnessToolResult, error) 
 }
 
 // A refusal as the tool answers it: its code and what the agent does next, never a message's text; a scan that cannot
-// run as that; and any other error, the device's, as unavailable, so nothing of a message rides an error to the model.
+// run, a lock another step held and a message whose way isn't known as what they are; and any other error, the device's, as
+// unavailable, so nothing of a message rides an error to the model.
 // Every one but a refusal, which the agent reads itself, leaves one line with its reason in this device's log.
 func (self *harnessSupportTool) error(err error) error {
 	var refusal *SupportRefusalError
@@ -361,8 +365,13 @@ func (self *harnessSupportTool) error(err error) error {
 		reason = supportUnavailableReason(err)
 	}
 	self.harness.log.Warningf("[harness]%s: %s", self.name, reason)
-	if errors.Is(err, ErrSupportUnchecked) {
+	switch {
+	case errors.Is(err, ErrSupportUnchecked):
 		return errHarnessSupportUnchecked
+	case errors.Is(err, ErrSupportSendUncertain):
+		return errHarnessSupportUncertain
+	case errors.Is(err, ErrSupportBusy):
+		return ErrSupportBusy
 	}
 	return ErrSupportUnavailable
 }

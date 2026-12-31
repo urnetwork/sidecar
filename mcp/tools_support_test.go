@@ -108,4 +108,11 @@ func TestSupportSendReadsFilesBeneathTheSessionsWorktree(t *testing.T) {
 	if err := mcpSupportError(fmt.Errorf("%w: %w", sidecar.ErrSupportUnchecked, sidecar.ErrRedactionListUnavailable)); err != errMcpSupportUnchecked {
 		t.Fatalf("a message no list read: %v", err)
 	}
+	// a lock another step holds passes, so the agent tries again; it looks first where its message may be on its way
+	if err := mcpSupportError(sidecar.ErrSupportBusy); err != errMcpSupportBusy || !errMcpSupportBusy.Retryable {
+		t.Fatalf("a held lock: %v", err)
+	}
+	if err := mcpSupportError(sidecar.ErrSupportSendUncertain); err != errMcpSupportUncertain || errMcpSupportUncertain.Retryable {
+		t.Fatalf("a message whose way isn't known: %v", err)
+	}
 }

@@ -251,7 +251,7 @@ func TestSupportSentBundleTriesABusyScopeAgain(t *testing.T) {
 	waits := fixture.clock.waits.Load()
 	document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef)
 	fixture.running.enrollCheckLock.Unlock()
-	if document != nil || !errors.Is(err, ErrSupportUnavailable) || errors.Is(err, errSupportScopeBusy) {
+	if document != nil || !errors.Is(err, ErrSupportBusy) || errors.Is(err, errSupportScopeBusy) {
 		t.Fatalf("a scope held throughout answered %+v, %v", document, err)
 	}
 	if waited := fixture.clock.waits.Load() - waits; waited != supportReadingAttemptCount-1 {
