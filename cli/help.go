@@ -29,12 +29,8 @@ import (
 // Among the first lines of ur -h where nobody has signed in here.
 const urHelpSignIn = "You aren't signed in on this computer yet: ur login does that."
 
-var (
-	urHelpValue  = regexp.MustCompile(`(--[a-z-]+) (<[^>]+>)`)
-	urHelpChoice = regexp.MustCompile(`<[^<>]*\|[^<>]*>`)
-	// Arguments that the word help can't be: ids, numbers, addresses, and names from a list of ours.
-	urHelpNoWord = regexp.MustCompile(`^<(?:(?:[a-z]+[_-])*id|usd|count|n|seats|port|ip|email|url|harness|provider|program)>$`)
-)
+// Arguments that the word help can't be: ids, numbers, addresses, and names from a list of ours.
+var urHelpNoWord = regexp.MustCompile(`^<(?:(?:[a-z]+[_-])*id|usd|count|n|seats|port|ip|email|url|harness|provider|program)>$`)
 
 // Every command of ur, by its first word: those registered, and the ones that agents have in a run, which a terminal
 // takes too.
@@ -97,15 +93,9 @@ func urAgentUsages() map[string]string {
 			words[1]+" "+words[2] != "evs delete" {
 			continue
 		}
-		usages[words[1]] += "  " + urAgentLine(line) + "\n"
+		usages[words[1]] += "  " + urhelp.AgentLine(line) + "\n"
 	}
 	return usages
-}
-
-// An agent's usage line as ur's own are written: a value after =, and a choice of values without |.
-func urAgentLine(line string) string {
-	line = urHelpValue.ReplaceAllString(line, "$1=$2")
-	return urHelpChoice.ReplaceAllStringFunc(line, func(choice string) string { return strings.ReplaceAll(choice, "|", "_or_") })
 }
 
 // The words of the command whose help args, those past ur, ask for: none for ur's own. ok is false where they ask for
@@ -343,18 +333,6 @@ func (self *urCli) printHelp(out io.Writer) {
 // Every command's help as data, which ur-help-data writes for the docs.
 func HelpData() *urhelp.Data {
 	return urhelp.Embedded().Data(urHelpCommands())
-}
-
-// What ur help tells an agent in a run of one of its commands, whose usage there is its own: the command's text, with the
-// options and the examples that fit that.
-func urAgentCommandText(words []string, usage string) string {
-	book := urhelp.Embedded()
-	if book.Text(words) == nil {
-		return ""
-	}
-	command := urhelp.NewCommand(words[0], "  "+urAgentLine(usage), "")
-	inner, _ := command.Match(words)
-	return book.PageForUsage(command, inner)
 }
 
 // Whether the program's own parser takes words, which are those past ur, and why not. Nothing runs.
