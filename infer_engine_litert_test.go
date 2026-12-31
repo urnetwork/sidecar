@@ -406,6 +406,8 @@ type testInferLiteRtAnswers struct {
 	// each message sent, and the longest answer asked for with it, 0 for none
 	sent   []string
 	limits []int32
+	// the earlier turns of each conversation that was opened with some
+	histories []string
 }
 
 // See inferEngineBackend.
@@ -421,6 +423,11 @@ func newTestInferLiteRtAnswers(t *testing.T, answers ...*testInferLiteRtAnswer) 
 	limit := int32(0)
 	texts, finish, stats := [][]byte{}, []byte{}, []byte{}
 	api.engineDelete = func(engine uintptr) {}
+	setMessages := api.conversationConfigSetMessages
+	api.conversationConfigSetMessages = func(config uintptr, messagesJson string) int32 {
+		self.histories = append(self.histories, messagesJson)
+		return setMessages(config, messagesJson)
+	}
 	api.optionalArgsSetMaxOutput = func(args uintptr, maxOutputTokens int32) int32 {
 		limit = maxOutputTokens
 		return inferEngineLiteRtStatusOk
@@ -486,6 +493,8 @@ func TestInferLiteRtCutCallIsNoText(t *testing.T) {
 	// as v0.21.0 gave them for Gemma 4 and Qwen3.5
 	gemma := `<|tool_call>call:write_file{path:<|"|>fruit.txt<|"|>,text:<|"|>Apple: A crisp, sweet`
 	gemmaCall := []string{`write_file {path:"fruit.txt",text:"Apple: A crisp, sweet`}
+	// Bolt writes its calls in Gemma's form, by its own template
+	bolt := `<|tool_call>call:ur_bash{command:<|"|>ur find lamps --limit 5<|"|>,quiet:true,within:[<|"|>notes<|"|>,<|"|>har`
 	qwen := "<tool_call>\n<function=write_file>\n<parameter=path>\nfruit.txt\n</parameter>\n<parameter=text"
 	for _, each := range []struct {
 		name string
@@ -501,6 +510,7 @@ func TestInferLiteRtCutCallIsNoText(t *testing.T) {
 		goesOn bool
 	}{
 		{name: "gemma's call", messages: []string{gemma}, steps: longest, calls: gemmaCall, cut: true},
+		{name: "bolt's call", messages: []string{bolt}, steps: longest, calls: []string{`ur_bash {command:"ur find lamps --limit 5",quiet:true,within:["notes","har`}, cut: true},
 		{name: "qwen3.5's call", messages: []string{qwen}, steps: longest, calls: []string{"write_file <parameter=path>\nfruit.txt\n</parameter>\n<parameter=text"}, cut: true},
 		{name: "a call in JSON", messages: []string{"<tool_call>\n" + `{"name": "write_file", "arguments": {"path": "fru`}, steps: longest, calls: []string{`write_file {"path": "fru`}, cut: true},
 		{name: "a call whose arguments are whole", messages: []string{"<tool_call>\n" + `{"name": "read_file", "arguments": {"path": "fruit.txt"}`}, steps: longest, calls: []string{`read_file {"path": "fruit.txt"`}, cut: true},
@@ -592,14 +602,15 @@ func (self *testInferLiteRtRunRouter) Infer(ctx context.Context, request *InferR
 }
 
 // A run could end on half a tool call that it took for the model's last word. Now nothing of the half runs or is shown, the
-// model is told that the call was too long, and the run goes on with the shorter one that it makes.
+// model is told that the call was too long, and the run goes on with the shorter one that it makes. The half goes back to the
+// model as a call without arguments.
 func TestInferLiteRtCutCallIsAskedForAgain(t *testing.T) {
 	short := `{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"write_file","arguments":{"text":"Apple"}}}]}`
 	// with a drafter the library counts its rounds, which are fewer than the tokens, so the count alone says nothing of the cut
 	const stepCount = 100
 	for name, half := range map[string]string{
-		"gemma": `<|tool_call>call:write_file{text:<|"|>Apple: A crisp, sweet`,
-		"qwen":  "<tool_call>\n<function=write_file>\n<parameter=text>\nApple: A crisp, sweet",
+		"gemma and bolt": `<|tool_call>call:write_file{text:<|"|>Apple: A crisp, sweet`,
+		"qwen":           "<tool_call>\n<function=write_file>\n<parameter=text>\nApple: A crisp, sweet",
 	} {
 		backend := newTestInferLiteRtAnswers(t,
 			&testInferLiteRtAnswer{messages: []string{testInferLiteRtText(t, half)}, finish: "stop", stepCount: stepCount},
@@ -637,6 +648,10 @@ func TestInferLiteRtCutCallIsAskedForAgain(t *testing.T) {
 		}
 		if len(backend.sent) < 3 || !strings.Contains(backend.sent[1], "Shorten or split the tool call") {
 			t.Errorf("%s: the model was sent %q", name, backend.sent)
+		}
+		// as an object, which is all that the models' templates take
+		if !slices.ContainsFunc(backend.histories, func(history string) bool { return strings.Contains(history, `"name":"write_file","arguments":{}`) }) {
+			t.Errorf("%s: the cut call went back in %q", name, backend.histories)
 		}
 		if want := []string{`{"text":"Apple"}`}; !slices.Equal(written, want) {
 			t.Errorf("%s: what ran is %q, want %q", name, written, want)

@@ -231,14 +231,14 @@ func inferEngineDefusedJson(encoded []byte) (json.RawMessage, bool) {
 	return defused, err == nil
 }
 
-// A tool call's arguments as a JSON object, as the engine takes them: the text's JSON where it is some, else the text as
-// a JSON string.
+// A tool call's arguments as a JSON object, as the engine takes them. Where the text is no object, as in a call that was
+// cut, they are none: the models' own templates fail on anything else, and with them every later request of the
+// conversation. The call's result tells the model what was wrong with it.
 func inferEngineArguments(arguments string) json.RawMessage {
-	if defused, ok := inferEngineDefusedJson([]byte(arguments)); ok {
+	if defused, ok := inferEngineDefusedJson([]byte(arguments)); ok && defused[0] == '{' {
 		return defused
 	}
-	quoted, _ := json.Marshal(inferEngineDefused(arguments))
-	return quoted
+	return json.RawMessage("{}")
 }
 
 // message as the engine takes it, toolNames the name of the tool each earlier call named, by its id. An assistant's
