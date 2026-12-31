@@ -211,8 +211,11 @@ func (self *harnessAgent) heldDeletion(names []string, isAll func(folder string)
 	return held
 }
 
-// All that the person said to whoever this agent works for.
+// All that the person said to whoever this agent works for, "" for a call that is no agent's.
 func (self *harnessAgent) personWords() string {
+	if self == nil {
+		return ""
+	}
 	agent := self
 	for agent.parent != nil {
 		agent = agent.parent

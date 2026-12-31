@@ -79,13 +79,10 @@ var harnessNewRepositoryPattern = sync.OnceValue(func() *regexp.Regexp {
 
 // What to do about a repository that isn't there, by those that there are and by the person's words.
 func (self *harnessShellNoter) missingRepository(name string) string {
-	repos, asked := []string{}, ""
+	repos, asked := []string{}, self.asked()
 	repoIds, _ := self.look.repos(self.places)
 	for _, repoId := range repoIds {
 		repos = append(repos, self.places.Path(repoId, ""))
-	}
-	if agent := self.look.guard.call.agent; agent != nil {
-		asked = agent.personWords()
 	}
 	isAsked := harnessNamesPart(strings.ToLower(asked), []string{strings.ToLower(name)}, 0, true) || harnessSaysWords(asked, name) || harnessNewRepositoryPattern().MatchString(asked)
 	shown, near := harnessShownName(path.Join(evsPlaceRoot, name)), slices.DeleteFunc(slices.Clone(repos), func(repo string) bool {

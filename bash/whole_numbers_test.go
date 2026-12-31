@@ -32,6 +32,9 @@ func TestWholeNumbersInAnAgentsReplacements(t *testing.T) {
 		{`sed 's/oar 4/net 9/' a | head -2`, "net 9\nnet 91\n", "net 9\noar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
 		{`echo a | xargs sed -i 's/oar 4/net 9/'; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
 		{`find a -exec sed -i 's/oar 4/net 9/' {} +; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
+		{`find a -type f -print0 | while IFS= read -r -d $'\0' f; do sed -i 's/oar 4/net 9/g' "$f"; done; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/g'`},
+		{`ls a | while read f; do sed -i 's/oar 4/net 9/' "$f"; done; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
+		{`for f in $(grep -l oar a); do sed -i 's/oar 4/net 9/' $f && true; done; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
 		{`bash -c "sed -i 's/oar 4/net 9/' a"; sed -n 2p a`, "net 91\n", "oar 41\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
 		{`sed -i 's/oar 4/net 9/' a; sed -i 's/oar [4]/net 9/' a; sed -n 2p a`, "net 91\n", "net 91\n", `2 "oar 41" as "net 91": sed -i 's/oar [4]/net 9/'`},
 

@@ -606,7 +606,12 @@ func (self *harnessShellNoter) nothing(undone []string) []string {
 		}
 	}
 	if len(left) != 0 {
-		left[0] = "Nothing was changed: " + left[0]
+		// "Left as it was: ..." says it already
+		text := left[0]
+		if _, places, ok := strings.Cut(text, ": "); ok && strings.HasPrefix(text, harnessLeftHead) {
+			text = places
+		}
+		left[0] = "Nothing was changed: " + text
 		return append(left, undone...)
 	}
 	isSaid := slices.ContainsFunc(self.seen.said, func(text string) bool {
@@ -767,6 +772,14 @@ func (self *harnessShellNoter) holds(ctx context.Context) []string {
 		}
 	}
 	return lines
+}
+
+// The person's words, "" where they aren't known.
+func (self *harnessShellNoter) asked() string {
+	if self.look == nil {
+		return ""
+	}
+	return self.look.guard.call.agent.personWords()
 }
 
 func (self *harnessShellNoter) shown(place harnessShellPlace) string {

@@ -7,7 +7,9 @@
 //	sed    s in a command of the agent's own that reads a file, in ur_bash and in an agent's ur bash (bash/whole_numbers.go).
 //	       A script file, a program and a person's session have the real sed
 //	edit   each oldText. One that stands nowhere else is refused, with the lines that it stands in
-//	said   every time, right behind the count of what changed: how many places were left, the first of them, and the call that takes them too
+//	said   every time, right behind the count of what changed: how many places were left, the first of them, and the call that
+//	       takes them too. Where the person's own words have the number as it was looked for, a longer one is another: then it
+//	       is said that it was left, and no call is offered
 //	search of rg and grep shows every line that fits. Where some have the number only as part of a longer one, a line says how
 //	       many, with the call that leaves them out
 //
@@ -78,11 +80,16 @@ func (self *HarnessLeftNumbers) takeName(name string) bool {
 	return was
 }
 
-// What was left, one text for each that was looked for.
+// What was left, one text for each that was looked for, where nothing is known of the person's words.
 func (self *HarnessLeftNumbers) Texts(check func(text string) string, settings *HarnessNoteSettings) []string {
+	return self.textsFor("", check, settings)
+}
+
+// The same under the person's words.
+func (self *HarnessLeftNumbers) textsFor(asked string, check func(text string) string, settings *HarnessNoteSettings) []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return harnessLeftNumbersOf(self.places, check, settings)
+	return harnessLeftNumbersOf(self.places, asked, check, settings)
 }
 
 // Keeps what is to be said of a search, once for each.
@@ -96,11 +103,12 @@ func (self *harnessShellSeen) noteInNumbers(text string) {
 
 // What is said of the places that the script left.
 func (self *harnessShellNoter) leftNumbers() []string {
-	return self.seen.left.Texts(self.seen.check, self.seen.settings.HarnessNoteSettings)
+	return self.seen.left.textsFor(self.asked(), self.seen.check, self.seen.settings.HarnessNoteSettings)
 }
 
-// check answers a text as it may be shown, and another one for a text that may not.
-func harnessLeftNumbersOf(places []*HarnessLeftNumber, check func(text string) string, settings *HarnessNoteSettings) []string {
+// asked are the person's words, "" where they aren't known. check answers a text as it may be shown, and another one for a text
+// that may not.
+func harnessLeftNumbersOf(places []*HarnessLeftNumber, asked string, check func(text string) string, settings *HarnessNoteSettings) []string {
 	texts, textPlaces := []string{}, map[string][]*HarnessLeftNumber{}
 	for _, place := range places {
 		if textPlaces[place.Text] == nil {
@@ -110,9 +118,58 @@ func harnessLeftNumbersOf(places []*HarnessLeftNumber, check func(text string) s
 	}
 	said := []string{}
 	for _, text := range texts {
+		if harnessHasNumber(asked, text) && !slices.ContainsFunc(textPlaces[text], func(place *HarnessLeftNumber) bool { return harnessHasNumber(asked, place.longer()) }) {
+			said = append(said, harnessLeftOtherText(textPlaces[text], check, settings))
+			continue
+		}
 		said = append(said, harnessLeftText(text, textPlaces[text], check, settings))
 	}
 	return said
+}
+
+// Whether a person's words have a text that ends or begins in a number, as that number and no longer one.
+func harnessHasNumber(asked string, text string) bool {
+	asked, text = strings.ToLower(asked), strings.ToLower(text)
+	whole, _ := harnessNumberPlaces(asked, text)
+	return slices.ContainsFunc(whole, func(at int) bool {
+		from, to := harnessWholeAround([]byte(asked), at, at+len(text))
+		return from == at && to == at+len(text)
+	})
+}
+
+// What stands at the place with its whole number, "" for a text of several lines.
+func (self *HarnessLeftNumber) longer() string {
+	if end := self.Start + len(self.Text); end <= len(self.Line) && self.Line[self.Start:end] == self.Text {
+		from, to := harnessNumberAround(self.Line, self.Start, end)
+		return self.Line[from:to]
+	}
+	return ""
+}
+
+const harnessLeftHead = "Left as "
+
+// What is said of places that have another number than the one that the person named. No call is offered for them: nobody asked
+// for one.
+func harnessLeftOtherText(places []*HarnessLeftNumber, check func(text string) string, settings *HarnessNoteSettings) string {
+	place := func(one *HarnessLeftNumber, number string) string {
+		text := fmt.Sprintf("%s:%d", harnessShownName(one.Name), one.Number) + number
+		if longer := one.longer(); longer != "" && check(one.Line) == one.Line {
+			text += map[bool]string{true: "  ", false: ", "}[number == ""] + strconv.Quote(harnessNoteLine(longer, 0, settings))
+		}
+		return text
+	}
+	if len(places) == 1 {
+		return harnessLeftHead + "it was: " + place(places[0], " has another number")
+	}
+	lines := []string{harnessLeftHead + "they were: " + strconv.Itoa(len(places)) + " places have another number:"}
+	for i, one := range places {
+		if i == harnessLeftShownCount {
+			lines = append(lines, "  and "+strconv.Itoa(len(places)-i)+" more")
+			break
+		}
+		lines = append(lines, "  "+place(one, ""))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // What is said of the places that one text left.

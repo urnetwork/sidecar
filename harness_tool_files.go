@@ -707,7 +707,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
 		check := harnessRunOf(ctx).checkedText
-		changed = harnessChangedTextWith(harnessLeftNumbersOf(edit.left, check, settings), []*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after)), edited: edit.said}}, 0, settings, check)
+		changed = harnessChangedTextWith(harnessLeftNumbersOf(edit.left, edit.agent.personWords(), check, settings), []*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after)), edited: edit.said}}, 0, settings, check)
 		changed = edit.said.after(changed, check)
 		return nil
 	})
