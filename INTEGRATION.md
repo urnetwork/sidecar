@@ -33,7 +33,7 @@ tests and other documents name.
   use case of DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a
   person would. It maps every use case to its tests. All 613 have their test (5.2).
 - **What they gate.** The first release waits for the tests of all three passes, since it shows every finished feature
-  ([owner decision 1588](DESIGN.md#od-1588)). 239 of them are version 0's own. The gates in
+  ([owner decision 1588](DESIGN.md#od-1588)). 253 of them are version 0's own. The gates in
   [10.7](#107-order-cadence-and-gates) name each family, with the few tests that hold only the part they test, and 10.4
   marks each case. No test is waived ([10.9](#109-the-owners-decisions), decision 1).
 - **What has passed.** The front of section 11 has the last pass over the whole schedule. It qualifies nothing. The
@@ -3061,7 +3061,7 @@ version 0's.
   its tests in the column of milestones, which begins with a milestone, as in "M12a", or with "this release". For every
   other test it begins with what the test gates instead: "second pass", "third pass", "before launch", "with the
   feature", "with the new products page" or "with the part it tests".
-- Version 0 ships when its 239 tests have passed: those on `stack` three times in a row, in the full passes that
+- Version 0 ships when its 253 tests have passed: those on `stack` three times in a row, in the full passes that
   `tests/RUN-ALL.md` runs, the others where 10.4 says they run, and each once on each live leg that counts (the point on
   outside parties, below). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
@@ -3072,7 +3072,7 @@ version 0's.
   on, and wave 8 orders them.
 - JJ-1 to JJ-12, MANY-1 to MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - SKO-1, SKO-4 and SKO-5 gate the skills' opening check alone. It runs before launch, but its rates hold no release
-  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 239.
+  (DESIGN-COMPUTE's Q-SKO-5), and the three don't count in version 0's 253.
 - JJ-13, JJ-14, SKO-2, SKO-3 and SKO-6 to SKO-9 gate the part each tests, and not the release ([owner decision 1353](DESIGN.md#od-1353)).
 - TUNE-1 to TUNE-18 gate the third pass, and their P0 entries the first build that shows tuning.
 - OWN-1 to OWN-18 gate the third pass, and their P0 entries the first build that shows own keys.
@@ -3084,7 +3084,7 @@ version 0's.
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
-  skills' opening check holds nothing back. The marks and the 239 say which tests version 0 had of its own, and leave out
+  skills' opening check holds nothing back. The marks and the 253 say which tests version 0 had of its own, and leave out
   no other.
 - SITE-8 gates this release. SITE-9 and SITE-10 don't: they gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
