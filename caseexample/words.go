@@ -35,6 +35,8 @@ const (
 
 // Every rule of the steady words.
 var wordRules = []wordRule{
+	// a test's stand-in for the daemon that lacks a question of ur's, which says so in a line of its own
+	{pattern: atFirstUse(`(?m)^.*\bdaemon rpc -32601: method not found.*\n?`), is: ""},
 	{pattern: atFirstUse(folderRoot + `(?:/[^\s/'":,;)]+)*/([^\s/'":,;)]+)`), is: "<folder>/$1"},
 	// a share's link, whose end is its secret
 	{pattern: atFirstUse(`[^\s"']*\bshare/[a-z2-7]{26}#[A-Za-z0-9_-]+`), is: "<share-link>"},
@@ -61,6 +63,7 @@ var wordRules = []wordRule{
 	{pattern: atFirstUse(`\b` + testHost + `(?::\d+)?`), is: "<your-domain>"},
 	{pattern: atFirstUse(`\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?`), is: "<time>"},
 	{pattern: atFirstUse(`\b\d{4}-\d\d-\d\d\b`), is: "<date>"},
+	{pattern: atFirstUse(`\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}, 20\d\d\b`), is: "<date>"},
 	{pattern: atFirstUse(`\b\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?: ?[AP]M)?\b`), is: "<time>"},
 	{pattern: atFirstUse(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(/\d{1,2})?\b`), is: "<address>$1"},
 	{pattern: atFirstUse(`\[?\b(?:` + hexDigit + `{1,4}:){2,7}(?::?` + hexDigit + `{1,4})?(?:::)?\]?(?::\d+)?`), is: "<address>"},
@@ -79,9 +82,17 @@ var (
 	digits    = atFirstUse(`[0-9]`)
 )
 
+// Real companies that a test's list of sellers names, though none of them is open yet. What the test says of them, such as a
+// price or an overrun, is made up, so no page names one. One that opens comes out of this list. The second one that a
+// record has is told apart from the first.
+var (
+	unopenedSellers = []string{"saygm", "hippius", "lium", "engy"}
+	unopenedSeller  = atFirstUse(`(?i)\b(?:` + strings.Join(unopenedSellers, "|") + `)\b`)
+)
+
 // The example with a placeholder more for each name in record that the case made up. They come after its own.
 func (self *Example) withNamesOf(record *Record) *Example {
-	named, placeholders := *self, map[string]string{}
+	named, placeholders, sellers := *self, map[string]string{}, map[string]bool{}
 	add := func(name string, is string) { placeholders[`\b`+regexp.QuoteMeta(name)+`\b`] = is }
 	for _, step := range record.Steps {
 		for _, text := range append([]string{step.Text}, step.Parts...) {
@@ -89,6 +100,9 @@ func (self *Example) withNamesOf(record *Record) *Example {
 				if digits().MatchString(found[1]) {
 					add(found[1], "<your-network>")
 				}
+			}
+			for _, found := range unopenedSeller().FindAllString(text, -1) {
+				sellers[strings.ToLower(found)] = true
 			}
 			for _, found := range madeUpModel().FindAllStringSubmatch(text, -1) {
 				if realModel().MatchString(found[1]) {
@@ -100,6 +114,13 @@ func (self *Example) withNamesOf(record *Record) *Example {
 				}
 				placeholders[`\b`+regexp.QuoteMeta(found[1])+`(?:`+modelEffort+`)?\b`] = is
 			}
+		}
+	}
+	is := "<provider>"
+	for _, seller := range unopenedSellers {
+		if sellers[seller] {
+			placeholders[`(?i)\b`+seller+`\b`] = is
+			is = "<other-provider>"
 		}
 	}
 	named.Placeholders = slices.Clone(self.Placeholders)
@@ -167,6 +188,7 @@ var refusedForms = []struct {
 	{name: "an address", pattern: atFirstUse(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)},
 	{name: "an id", pattern: atFirstUse(`\b` + idForm + `\b|\b` + hexDigit + `{24,}\b`)},
 	{name: "text of the test's own", pattern: testsOwnText},
+	{name: "a seller that isn't open", pattern: unopenedSeller},
 }
 
 var testsOwnText = atFirstUse(`(?i)\bcanary\b|\bTestE2e[A-Z]|\bfixtures?\b|\bFixture[A-Z]|\bsynthetic\b|SIDECAR_E2E`)

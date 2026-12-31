@@ -57,6 +57,8 @@ func (self *page) text() string {
 	return strings.Join(self.parts, "\n\n") + "\n"
 }
 
+var somePrice = atFirstUse(`\$\d`)
+
 // Makes the files of an example, by name. run is nil where the case has no green run yet, and waits has a sentence for each
 // thing that isn't open yet.
 func Render(example *Example, run *Run, waits []string, rules *Rules) (map[string]string, error) {
@@ -153,7 +155,11 @@ func Render(example *Example, run *Run, waits []string, rules *Rules) (map[strin
 		readme.add("The commands of all steps are in [run.sh](run.sh). Set the values it asks for first.")
 	}
 	readme.add("---")
-	readme.add("URnetwork's test %s does these steps before each release, and this page is made from its run. To change the text, edit `.cases/%s.json`.", example.Case, example.Case)
+	prices := ""
+	if run != nil && somePrice().MatchString(run.text()) {
+		prices = " Prices and amounts in the output are that run's, and yours can differ."
+	}
+	readme.add("URnetwork's test %s does these steps before each release, and this page is made from its run.%s To change the text, edit `.cases/%s.json`.", example.Case, prices, example.Case)
 	files[readmeName] = readme.text()
 
 	for _, name := range slices.Sorted(mapKeys(files)) {
