@@ -104,7 +104,7 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 				say("%s", heading)
 				heading = ""
 			}
-			name, held := role.Key, urAclCountText(len(role.DeviceIds), "device")
+			name, held := role.Key, urCountText(len(role.DeviceIds), "device")
 			if kind.kind != sidecar.TeamAccessRoleTag {
 				held = urAclPeopleText(role.People)
 			}
@@ -113,7 +113,7 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 				name = urTeamRoleText(role.Name)
 			case sidecar.TeamAccessRoleOwn:
 				name = urAclRoleText(role)
-				held += ", " + urAclCountText(len(role.DeviceIds), "device")
+				held += ", " + urCountText(len(role.DeviceIds), "device")
 				if role.Range != "" {
 					held += ", addresses " + role.Range
 				}
@@ -135,10 +135,10 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 		say("To name a second: ur admin members role <member> owner")
 	}
 	if len(access.Tests) != 0 {
-		say("The policy file has %s: ur acl test <file>", urAclCountText(len(access.Tests), "test"))
+		say("The policy file has %s: ur acl test <file>", urCountText(len(access.Tests), "test"))
 	}
 	if len(access.Proposals) != 0 {
-		say("%s for signatures: ur admin changes", urAclCountText(len(access.Proposals), "change")+map[bool]string{true: " waits", false: " wait"}[len(access.Proposals) == 1])
+		say("%s for signatures: ur admin changes", urCountText(len(access.Proposals), "change")+map[bool]string{true: " waits", false: " wait"}[len(access.Proposals) == 1])
 	}
 	return lines
 }
@@ -211,11 +211,20 @@ func urAclDurationText(lengthMs int64) string {
 	return fmt.Sprintf("%dm", length/time.Minute)
 }
 
-func urAclCountText(count int, what string) string {
+// "1 rule" or "3 rules": what is one of them.
+func urCountText(count int, what string) string {
 	if count == 1 {
 		return "1 " + what
 	}
 	return fmt.Sprintf("%d %ss", count, what)
+}
+
+// "1 harness" or "2 harnesses".
+func urHarnessCountText(count int) string {
+	if count == 1 {
+		return "1 harness"
+	}
+	return fmt.Sprintf("%d harnesses", count)
 }
 
 // How many people, and who the first of them are.

@@ -382,7 +382,13 @@ func TestUrAclPushShowsWhomItLetsIn(t *testing.T) {
 	if push("y", "y"); len(target.saved) != 1 {
 		t.Errorf("both yes: %d saves", len(target.saved))
 	}
-	plan.Effects, plan.Warnings, plan.EffectCount = nil, nil, -1
+	// model rules move nobody's access, and are told all the same
+	plan.Effects, plan.Warnings, plan.EffectCount, plan.Preview.ComputeChanges = nil, nil, 0, []string{"tiers", "budgets"}
+	if push("n"); !strings.Contains(stdout.String(), "0 rules added, 0 removed\nRules for models and compute change: tiers, budgets\n") ||
+		!strings.Contains(stdout.String(), "Nobody gains or loses access to devices, files or services now.\n") {
+		t.Errorf("a save of model rules shows\n%s", stdout)
+	}
+	plan.EffectCount, plan.Preview.ComputeChanges = -1, nil
 	if push("n", "y"); len(target.saved) != 0 || strings.Contains(stdout.String(), "Nobody gains or loses") {
 		t.Errorf("no comparison: %d saves, it shows\n%s", len(target.saved), stdout)
 	}
