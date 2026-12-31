@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -371,6 +373,34 @@ func TestHarnessEndNamesTheChangedFiles(t *testing.T) {
 	} {
 		if got := changed.Text(); got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// A checkout in the agent's own folder is known by the .git in it, which the workspace's own look at a path refuses to name. So
+// a change of a repository's file that failed is open no more once the same file was changed in a checkout, and one of a file
+// that only lies in a folder of that name is.
+func TestAChangeInACheckoutClosesTheOneThatFailed(t *testing.T) {
+	world := newTestNoteWorld(t)
+	workspace := world.agent.workspace
+	for _, folder := range []string{"skiff/.git", "skiff/oars", "heap/oars"} {
+		if err := os.MkdirAll(filepath.Join(workspace.HostPath(), folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for held, want := range map[string]string{"skiff/oars/a.md": "oars/a.md", "skiff/b.md": "b.md", "heap/oars/a.md": "", "c.md": ""} {
+		if got := harnessPathInClone(workspace, held); got != want {
+			t.Errorf("%s: %q in its checkout, want %q", held, got, want)
+		}
+	}
+	memory := world.agent.runMemory(NewId())
+	for _, one := range []struct {
+		name      string
+		openCount int
+	}{{"heap/oars/a.md", 1}, {"skiff/b.md", 1}, {"skiff/oars/a.md", 0}} {
+		memory.failed(&harnessOpenChange{file: "/evs/shed/oars/a.md", how: "edit"})
+		if memory.wroteHeld(one.name, workspace); len(memory.open) != one.openCount {
+			t.Errorf("%s was changed: %d changes are open, want %d", one.name, len(memory.open), one.openCount)
 		}
 	}
 }

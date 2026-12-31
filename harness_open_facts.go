@@ -36,6 +36,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -239,11 +240,12 @@ func (self *harnessRunMemory) closeCloned(inRepo string) {
 
 // The path that a file of the workspace has in the clone that it is in, "" for one that is in none.
 func harnessPathInClone(workspace *harnessWorkspace, held string) string {
-	if workspace == nil {
+	if workspace == nil || workspace.usable() != nil {
 		return ""
 	}
 	for folder := path.Dir(held); ; folder = path.Dir(folder) {
-		if _, _, err := workspace.Stat(path.Join(folder, ".git")); err == nil {
+		// not by the workspace's own Stat, which refuses every path with a .git in it
+		if _, err := fs.Stat(workspace.wholeFS(), path.Join(folder, ".git")); err == nil {
 			if folder == "." {
 				return held
 			}

@@ -84,15 +84,24 @@ func TestAScriptsMoveIntoAYearWaits(t *testing.T) {
 		if may != (want == "") || !strings.Contains(text, want) {
 			t.Errorf("%s: may be moved %t\n%s", name, may, text)
 		}
-	}
-	facts := world.agent.openFacts(t.Context(), "I moved the others.")
-	if waits := strings.Join(harnessFactsSaid(facts.waits), "\n"); waits != "/evs/shed/in/d.md wasn't moved, since no year stands in it. Name it" || facts.waits[0].isSaid {
-		t.Errorf("the end: %q", waits)
-	}
-	if wrong := strings.Join(harnessFactsSaid(facts.wrong), "\n"); !strings.Contains(wrong, "/evs/shed/in/b.md is where it was, and its text is of 11 October 2025: mkdir -p /evs/shed/2025 && mv ") {
-		t.Errorf("the end: %q", wrong)
-	}
-	if facts := world.agent.openFacts(t.Context(), "d.md has no date, so it is where it was."); len(facts.waits) != 1 || !facts.waits[0].isSaid {
-		t.Errorf("named by now: %+v", facts.waits)
+		facts := world.agent.openFacts(t.Context(), "I moved the others.")
+		waits, wrong := strings.Join(harnessFactsSaid(facts.waits), "\n"), strings.Join(harnessFactsSaid(facts.wrong), "\n")
+		switch name {
+		case "d.md":
+			if waits != "/evs/shed/in/d.md wasn't moved, since no year stands in it. Name it" || facts.waits[0].isSaid || wrong != "" {
+				t.Errorf("the end of %s: waits %q, open %q", name, waits, wrong)
+			}
+			if facts := world.agent.openFacts(t.Context(), "d.md has no date, so it is where it was."); len(facts.waits) != 1 || !facts.waits[0].isSaid {
+				t.Errorf("named by now: %+v", facts.waits)
+			}
+		case "b.md":
+			if waits != "" || !strings.HasPrefix(wrong, "/evs/shed/in/b.md is where it was, and its text is of 11 October 2025: mkdir -p /evs/shed/2025 && mv ") {
+				t.Errorf("the end of %s: waits %q, open %q", name, waits, wrong)
+			}
+		default:
+			if waits != "" || wrong != "" {
+				t.Errorf("the end of %s: waits %q, open %q", name, waits, wrong)
+			}
+		}
 	}
 }
