@@ -79,7 +79,7 @@ func TestBilledOutsideFollowsTheNewestAnswer(t *testing.T) {
 	}
 	models := device.computeNetworkModels(view)
 	models.Residency = `"custodian"`
-	if reason := inferTeePlacementOf(models, nil).refusal(nil); !strings.Contains(reason, "residency") {
+	if reason := inferTeePlacementOf(models, nil).refusal(nil); !strings.Contains(reason, "the rule for where models may run") {
 		t.Fatalf("where the network is billed overrode its residency: %q", reason)
 	}
 	// a yes that is not asked again ends
