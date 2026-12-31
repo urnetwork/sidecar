@@ -47,7 +47,7 @@ func testLastLooksAt(t *testing.T, world *testNoteWorld, asked string, calls []*
 // HSTR-3. What an answer said is wrong with a file that the run wrote is told once more at its end while it is so: a row of
 // names among a table's values. A line of a list that got the words of the one beside it may have been meant, and is told as
 // that. What was so before the run isn't, nor what is right as it is: a table that is to have no header, two lines alike that
-// are both new, and those of a program.
+// are both new, and those of a program. It is the same for a run that read a stranger's words first.
 func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
 	const (
 		counted = "- line 1 of /evs/shed/sums.csv is the header of a file that you read, counted as a row, and it has no header of its own"
@@ -76,24 +76,34 @@ func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
 		"an item once more":         {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- rope\n- tar\n- tar\n"}, want: []string{strings.Replace(twice, "2 and 3", "3 and 4", 1)}},
 		"a line of a program twice": {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- tar\n- tar\n# Shed\n# Shed\n"}, want: []string{}},
 	} {
-		world := newTestNoteWorld(t)
-		own := world.network.identity.SidecarId
-		world.repo.put("paid.csv", "day,who,sum\n2025-05-04,Orin,5\n2025-05-09,Wren,4\n", own, &EvsPushProvenance{})
-		base := uint64(0)
-		if trial.file == "list.md" {
-			world.repo.put("list.md", "# Shed\n- lamp\n- rope\n- tar\n- tar\n", own, &EvsPushProvenance{})
-			base = 3
-		}
-		calls, runs := []*harnessScriptedCall{}, []func(script *testNoteScript){}
-		for i, text := range trial.texts {
-			calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
-			runs = append(runs, write(world, trial.file, base, text))
-			if base += 1; base < 3 {
-				base = 4
+		for _, isTainted := range []bool{false, true} {
+			world := newTestNoteWorld(t)
+			own := world.network.identity.SidecarId
+			world.repo.put("paid.csv", "day,who,sum\n2025-05-04,Orin,5\n2025-05-09,Wren,4\n", own, &EvsPushProvenance{})
+			world.repo.put("in/a.md", "a stranger's words\n", NewId(), &EvsPushProvenance{Tainted: true})
+			base := uint64(0)
+			if trial.file == "list.md" {
+				world.repo.put("list.md", "# Shed\n- lamp\n- rope\n- tar\n- tar\n", own, &EvsPushProvenance{})
+				base = 3
 			}
-		}
-		if got := testLastLooks(t, world, append(calls, harnessTextCall("Done."), harnessTextCall("Done.")), runs...); !slices.Equal(got, trial.want) {
-			t.Errorf("%s: %q, want %q", name, got, trial.want)
+			calls, runs := []*harnessScriptedCall{}, []func(script *testNoteScript){}
+			if isTainted {
+				calls = append(calls, harnessToolsCall(shellCall("first", "a script")))
+				runs = append(runs, func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, "in/a.md") })
+			}
+			for i, text := range trial.texts {
+				calls = append(calls, harnessToolsCall(shellCall(strings.Repeat("s", i+1), "a script")))
+				runs = append(runs, write(world, trial.file, base, text))
+				if base += 1; base < 3 {
+					base = 4
+				}
+			}
+			if got := testLastLooks(t, world, append(calls, harnessTextCall("Done."), harnessTextCall("Done.")), runs...); !slices.Equal(got, trial.want) {
+				t.Errorf("%s, after a stranger's words %v: %q, want %q", name, isTainted, got, trial.want)
+			}
+			if world.agent.run.Tainted() != isTainted {
+				t.Errorf("%s: the run is tainted: %v", name, !isTainted)
+			}
 		}
 	}
 }

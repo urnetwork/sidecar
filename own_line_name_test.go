@@ -294,6 +294,29 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 			versions := []*harnessFileVersion{{version: 4, time: "2026-05-04T09:30Z", text: &after}, {version: 2, time: "2026-05-03T09:30Z", text: &before}}
 			return harnessHistoryText("/evs/shed/"+name, versions, 1, settings) + "\n" + testOlderText("/evs/shed/"+name, versions, settings)
 		}},
+		{name: "what an older version still has", said: func(t *testing.T, name string) string {
+			versions := []*harnessFileVersion{}
+			for i, text := range []string{"one\n", "one\ntwo\n"} {
+				versions = append(versions, &harnessFileVersion{version: uint64(2 - i), time: "2026-11-24T12:00:00Z", text: &text})
+			}
+			said := harnessOlderTextOf("/evs/shed/"+name, versions, settings)
+			return strings.Join([]string{said.text, said.short, said.still}, "\n")
+		}},
+		{name: "a changed file whose lines are only counted", said: changed(func(at string) *harnessChange {
+			before := testChange(at, "one\ntwo\n", "one\nthree\n")
+			before.countedBefore, before.before, before.isCounted = before.before, nil, true
+			return before
+		})},
+		{name: "a file written over whose lines are only counted", said: changed(func(at string) *harnessChange {
+			before := testChange(at, "one\ntwo\n", "three\n")
+			before.countedBefore, before.before, before.isCounted = before.before, nil, true
+			return before
+		})},
+		{name: "a table without the header that a stranger's has", said: func(t *testing.T, name string) string {
+			after := "Orin,5\nWren,4\n"
+			return harnessChangedText([]*harnessChange{{path: "/evs/shed/sums.csv", after: &after,
+				sources: []*harnessRememberedTable{{name: "/evs/shed/" + name + ".csv", header: "who,sum", isCounted: true}}}}, 0, settings, testUnchecked)
+		}},
 		{name: "the names in a folder", said: func(t *testing.T, name string) string { return listed(name).names() }},
 		{name: "what a folder holds", said: func(t *testing.T, name string) string { return listed(name).holds() }},
 		{name: "a saved file", said: func(t *testing.T, name string) string {

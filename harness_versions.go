@@ -42,6 +42,8 @@ type harnessFileVersion struct {
 	text *string
 	// The run wrote it itself.
 	isOwn bool
+	// Its text may hold a stranger's words: it is compared, and no line of it is said.
+	isCounted bool
 }
 
 // Whether two versions after each other can be compared.
@@ -200,6 +202,8 @@ type harnessOlderText struct {
 	text string
 	// The same for a run that was told it before, "" for nothing.
 	short string
+	// The same beside a change that left them out, "" for no lines.
+	still string
 	// The version that took lines out, 0 where it is only that older ones are kept, and those lines.
 	lostVersion uint64
 	lines       []string
@@ -220,6 +224,32 @@ func (self *harnessOlderText) isIn(versions []*harnessFileVersion, number uint64
 	}
 	return !slices.ContainsFunc(self.lines, func(line string) bool { return !standing[line] })
 }
+
+// The lines that a version took out, as many as there are and which: a few short ones whole, else the first, as short has it
+// always. Of a text that isn't to be quoted only their number.
+func harnessGoneWords(gone []string, isCounted bool, settings *HarnessNoteSettings) (whole string, short string) {
+	count := harnessCounted(len(gone), "line", "lines")
+	if isCounted || len(gone) == 0 {
+		return count, count
+	}
+	quoted, isShort := []string{}, len(gone) <= harnessGoneLineCount
+	for _, line := range gone[:min(len(gone), harnessGoneLineCount)] {
+		quoted, isShort = append(quoted, strconv.Quote(harnessNoteLine(line, 0, settings))), isShort && utf8.RuneCountInString(line) <= harnessGoneLineLength
+	}
+	if short = count + ", " + quoted[0]; 1 < len(gone) {
+		short = count + ", from " + quoted[0] + " on"
+	}
+	if isShort && 1 < len(gone) {
+		return count + ": " + strings.Join(quoted, ", "), short
+	}
+	return short, short
+}
+
+// How many lines that went are shown whole, and how long each may be.
+const (
+	harnessGoneLineCount  = 3
+	harnessGoneLineLength = 80
+)
 
 // What to say of the older versions of a file that was read, the read one first: which version took lines out that aren't in
 // it any more, or that there are older ones, nil for nothing.
@@ -261,12 +291,10 @@ func harnessOlderTextOf(name string, versions []*harnessFileVersion, settings *H
 		if i == 0 {
 			which = "It"
 		}
-		line := strconv.Quote(harnessNoteLine(gone[0], 0, settings))
-		if 1 < len(gone) {
-			line = "from " + line + " on"
-		}
-		taken := fmt.Sprintf("%s. %s took out %s, %s", first, which, harnessCounted(len(gone), "line", "lines"), line)
-		return &harnessOlderText{text: taken + ". What each version changed: " + history, short: taken + ": " + history, lostVersion: version.version, lines: gone}
+		whole, short := harnessGoneWords(gone, before.isCounted, settings)
+		return &harnessOlderText{text: fmt.Sprintf("%s. %s took out %s. What each version changed: %s", first, which, whole, history),
+			short: fmt.Sprintf("%s. %s took out %s: %s", first, which, short, history), lostVersion: version.version, lines: gone,
+			still: fmt.Sprintf("version %d took out %s, and %s back: %s", version.version, short, map[bool]string{true: "it isn't", false: "they aren't"}[len(gone) == 1], history)}
 	}
 	if newest.isOwn || isAll && isSame {
 		return nil
