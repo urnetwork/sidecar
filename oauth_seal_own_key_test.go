@@ -72,7 +72,7 @@ func newTestDeviceSealComingKey(t *testing.T) *testDeviceSealComingKey {
 		t.Fatalf("the first pass sent the key %d times and gkm took %d", tried, taken)
 	}
 	host := &testDeviceSealComingKeyHost{testDeviceSealDevice: device,
-		testDeviceSealSidecarKeys: testDeviceSealSidecarKeys{&deviceSealSidecarHost{sidecar: sidecar}}}
+		testDeviceSealSidecarKeys: testDeviceSealSidecarKeys{deviceSealSidecarHost: &deviceSealSidecarHost{sidecar: sidecar}}}
 	sealer, err := newDeviceSealer(&deviceSealerArgs{Host: host, Clock: world.clock})
 	if err != nil {
 		t.Fatal(err)
