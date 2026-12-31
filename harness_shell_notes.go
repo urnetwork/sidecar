@@ -1149,7 +1149,7 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 			return ""
 		})
 		if text != "" {
-			texts, self.isInVain = append(texts, text), true
+			texts, self.isInVain = append(texts, text), self.isInVain || !search.isAnswered()
 		}
 	}
 	return strings.Join(texts, "\n")
