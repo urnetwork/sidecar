@@ -1469,9 +1469,9 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		return
 	}
 	if receiver == nil {
-		// the start waits on the service's answer to its first listen: a status read meanwhile says so, and not why the
-		// pass before this one started none
-		self.setReceiverStatus(run, MailClientReceiverStatus{Running: true, Problem: "its first listen is not answered yet"})
+		// the start waits on the service's answer to its first listen: a status read meanwhile says so, and that nothing is
+		// wrong, and not why the pass before this one started none
+		self.setReceiverStatus(run, MailClientReceiverStatus{Running: true, Starting: true, Problem: "its first listen is not answered yet"})
 		var err error
 		receiver, err = self.startReceiver(run, binding)
 		if err != nil {

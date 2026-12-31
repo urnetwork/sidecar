@@ -165,10 +165,10 @@ func TestMailReceiverStatusWhileItsFirstListenWaits(t *testing.T) {
 	world.enable()
 	world.client.passReceive(run, binding)
 	receivers.publisher.awaitCount(1)
-	if !waiting.Running || waiting.Listening || waiting.Problem != "its first listen is not answered yet" {
+	if !waiting.Running || !waiting.Starting || waiting.Listening || waiting.Problem != "its first listen is not answered yet" {
 		t.Errorf("while the first listen waited, the status was %+v", waiting)
 	}
-	if after := status(); !after.Running || after.Problem == waiting.Problem || after.OlderTlsSessionCount != 0 {
+	if after := status(); !after.Running || after.Starting || after.Problem == waiting.Problem || after.OlderTlsSessionCount != 0 {
 		t.Errorf("after the first listen, the status is %+v", after)
 	}
 	// a sender's session without the post-quantum key exchange is counted there, one with it is not

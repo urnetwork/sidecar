@@ -296,8 +296,8 @@ type MailClientReceiverStatus struct {
 	// This device is not one to receive now: mail is off or received elsewhere, policy lets others, or the app is not
 	// open. Problem says which, and nothing is wrong with the device.
 	NotReceiver bool
-	// The component runs and has nothing to work on yet, as right after its keychain opened. Problem names it, and nothing
-	// is wrong.
+	// The component runs and has nothing to work on yet, as right after its keychain opened, or its first listen is not
+	// answered yet. Problem names it, and nothing is wrong.
 	Starting bool
 	// Why the receiver does not run or serve, empty when it does. Names no host or key (I-13).
 	Problem string
