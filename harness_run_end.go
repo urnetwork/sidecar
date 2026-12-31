@@ -6,7 +6,8 @@
 //	          calls and by the files as they are now, never a guess at what the person wanted. A last message with no word
 //	          in it; a change that was refused, that failed or that fitted nothing, with that file as it was, and a text
 //	          that was replaced and still stands where they asked for it (harness_open_facts.go); work that isn't pushed;
-//	          and a file for the person that stands in the agent's own folder alone. A change that the person was asked
+//	          a file for the person that stands in the agent's own folder alone (harness_own_folder_left.go); and a table
+//	          of ur calc's that isn't in its file (harness_calc_table.go). A change that the person was asked
 //	          about is no such fact: their no stands. A run with nothing open pays nothing. One that was told in the middle
 //	          of its work, since its message had no word in it, is told once more at its end, of what is new since
 //	order     one, and at the end, with the calls above it. No sentence lets the work go: a model that was told that it may
@@ -209,9 +210,7 @@ func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMes
 		}
 		self.run.copiesTold.told()
 	}
-	if names := self.keptToItself(answer); len(names) != 0 {
-		facts = append(facts, &harnessEndFact{text: "your last message names " + harnessNoteNames(names, DefaultHarnessNoteSettings()) + ", which stands in your own folder. Your person never sees that one, and nothing of theirs was changed"})
-	}
+	facts = append(facts, self.keptToItself(ctx, answer, open.wrong)...)
 	told := &harnessEndFacts{changed: open.changed}
 	// at the most so many are left to tell
 	room := harnessEndFactCount

@@ -15916,8 +15916,10 @@ facts     at both strengths, and for an agent without `thread_file`, the one fol
           out of another file
           A fact is a change that was refused, that a command of a script couldn't make or that fitted nothing,
           by its file, until that same file is another one, in the network, in its working copy or in a clone; a
-          last message that is empty; work that isn't pushed; and a file for the person that stands in the
-          agent's own folder alone. Each is a fact and is one for any task: what a program can't know, such as
+          last message that is empty; work that isn't pushed; a file for the person that stands in the
+          agent's own folder alone, known by what the run wrote there and not by how the message spells it, with
+          the cp that puts it where they find it; and a table that `ur calc` made whose file isn't there, is empty or
+          holds the rows that it was made of, with the call that writes it (2026-12-31). Each is a fact and is one for any task: what a program can't know, such as
           whether the message names every file, is no fact here, and neither is a change the person said no to. It
           names turns, plain names, versions and the few plain words of a replacement. Where the message comes
           anyway, the lines that the run changed are in it, up to six, as they were and as they are, of files alone
@@ -15931,7 +15933,8 @@ waits     what only the person can do is no work that failed. A repository that 
           there what waits for them: - the repository attic isn't made, so /evs/boat/a.md is where it was. They make it
           with: ur repo create attic". One that was asked for and has no answer yet is another. A last message that
           says so brings no look
-weighed   what the person may have meant just so has no call. It stands between the work and the order, within the
+weighed   what the person may have meant just so has no call, but for a file with other values than the table that
+          `ur calc` made for it. It stands between the work and the order, within the
           same six, or alone:
             How it stands now:
             - the text that you replaced at turn 3 still stands in /evs/boat/log.md:14
@@ -27266,6 +27269,8 @@ Only what a model is shown is changed. A pipe, a script, a program, a terminal a
 | `changed` | the script saved, moved or deleted something, made a folder or a link or set a mode, under `/evs` or in its own `/tmp`, or was there to and didn't (CO-280). It comes first of the three | the lines of §31.5, of the files as they stood before the script and stand after it, whatever it did between, `/evs` and `/tmp` counted together. Of `/tmp`, once a run, that the person doesn't see it |
 | `near` | a `grep`, `rg` or `find` of the script found nothing | what this run did to it, or else where it looked, what is nearest and how near. Two such searches at most |
 | `files` | files of the same name or the same columns were read or listed, a line of a table was printed without its columns, a file read has older versions, or folders alone were printed | a line for each |
+
+A table that `ur calc` showed and that stands in no file ends its answer with the call that writes it: the same one with `>` and the file, once for each table. That file is a `.csv` that the person's words name, or that the run was to write, where one alone fits and it isn't the person's own from before; else the line says how it is done and names none. A small model had the right table on its screen and wrote the rows that it was made of into the file (2026-12-30).
 
 Nothing is said twice. `ur calc` over several files says on standard error how many rows and which days each has, so `files` leaves those out and says only what is left: the columns, and whether a row stands in both.
 

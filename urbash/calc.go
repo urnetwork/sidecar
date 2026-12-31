@@ -18,10 +18,10 @@ import (
 )
 
 // calc in a script (package calc; CO-270): over the script's own files, with what is piped to it as a table. It is there as
-// calc and as ur calc. zoneText says whose the zone is of a script that names none.
-func calcCommand(hasHeader func(rows [][]string) (named bool, told bool), zoneText func() string) bash.Command {
+// calc and as ur calc. zoneText says whose the zone is of a script that names none, and printed hears of its tables.
+func calcCommand(hasHeader func(rows [][]string) (named bool, told bool), zoneText func() string, printed func(table *calc.Printed)) bash.Command {
 	return func(ctx context.Context, call *bash.Call) int {
-		args := &calc.Args{Words: call.Args, Files: &CalcFiles{Files: call.Files, Path: call.Path}, Stdout: call.Stdout, Stderr: call.Stderr, HasHeader: hasHeader, Now: call.Now}
+		args := &calc.Args{Words: call.Args, Files: &CalcFiles{Files: call.Files, Path: call.Path}, Stdout: call.Stdout, Stderr: call.Stderr, HasHeader: hasHeader, Now: call.Now, Printed: printed}
 		if call.Env("TZ") == "" {
 			args.ZoneText = zoneText
 		}

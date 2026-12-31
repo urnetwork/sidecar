@@ -16,6 +16,8 @@ type options struct {
 	// How many words the expression was.
 	wordCount int
 	files     []string
+	// The word that each of them was named by.
+	fileWords map[string]string
 	by        []string
 	as        string
 	where     string
@@ -29,7 +31,7 @@ var tableEndings = []string{".csv", ".tsv", ".tab", ".txt", ".md", ".json", ".js
 const optionsText = "options: --by <columns> --where <condition> --as <name> --header --no-header --separator <, ; tab none> --decimal <. or ,> --json"
 
 func (self *run) read(ctx context.Context) (*options, error) {
-	made := &options{form: tableForm{hasHeader: self.args.HasHeader}}
+	made := &options{fileWords: map[string]string{}, form: tableForm{hasHeader: self.args.HasHeader}}
 	words, asFile := []string{}, false
 	given := self.args.Words
 	for i := 0; i < len(given); i++ {
@@ -108,7 +110,7 @@ func (self *run) read(ctx context.Context) (*options, error) {
 		if slices.Contains(made.files, name) {
 			return nil, refuse("%s is named twice", name)
 		}
-		made.files = append(made.files, name)
+		made.files, made.fileWords[name] = append(made.files, name), word
 	}
 	made.wordCount = len(parts)
 	made.expression = strings.TrimSpace(expressionOf(parts))

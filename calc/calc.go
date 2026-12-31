@@ -62,6 +62,8 @@ type Args struct {
 	// That zone as a sentence has it, with whose it is: "America/Chicago, the network's time zone". Nil, or "", for its name
 	// alone.
 	ZoneText func() string
+	// Hears of a table that was written to Stdout (printed.go), nil for nobody.
+	Printed func(table *Printed)
 	// What the answers call it, "ur calc" for "".
 	Name string
 	// Nil for the defaults.
@@ -90,6 +92,8 @@ type run struct {
 	sheet    *sheet
 	// The files that were read, "" for the standard input.
 	names []string
+	// The standard input was read as a table.
+	isPiped bool
 }
 
 // Says why there is no answer, with what there is instead.
@@ -233,6 +237,8 @@ func (self *run) open(ctx context.Context, names []string) error {
 			}
 			defer file.Close()
 			reader, shown = file, name
+		} else {
+			self.isPiped = true
 		}
 		data := []byte{}
 		if reader != nil {

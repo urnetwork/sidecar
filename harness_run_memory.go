@@ -43,6 +43,9 @@ type harnessRunMemory struct {
 	isPlaceChanged bool
 	// The files that the prompt wrote.
 	written map[string]bool
+	// The tables that ur calc made for it, and the files that it looked for in vain before the first (harness_calc_table.go).
+	calcTables  []*harnessCalcTable
+	soughtNames map[string]bool
 	// The texts of several words that the prompt replaced, each with the files that it did so in (harness_replaced.go).
 	replaced map[string]*harnessReplacedIn
 	// The first repository that the person's words want and that wasn't there (harness_absent.go), "" for none.

@@ -306,6 +306,7 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 	if _, err := io.WriteString(self.args.Stdout, strings.Join(lines, "")); err != nil {
 		return err
 	}
+	self.tellPrinted(made, lines)
 	name := cmp.Or(self.args.Name, "ur calc")
 	for _, note := range notes {
 		fmt.Fprintf(self.args.Stderr, "%s: %s\n", name, note)
