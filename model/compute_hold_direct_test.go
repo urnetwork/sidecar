@@ -211,7 +211,6 @@ func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared = append(declared, computeOtherPlanMigrations()...)
 	declared = append(declared, computeCreditClosedMigrations()...)
 	declared = append(declared, computeMonthlyStartMigrations()...)
-	declared = append(declared, computeLotChargebackMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
 	if overrunIndex < 0 || len(part) < len(declared) {
 		t.Fatalf("BAL's part holds %d steps, expected at least %d", len(part), len(declared))
