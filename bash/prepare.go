@@ -291,7 +291,7 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	if self.missing != "" {
 		return statement, nil
 	}
-	alone := self.isAlone(statement)
+	alone := self.isAlone(statement) && !(self.uses.pipes && statement.Background && self.mayEndShell(statement))
 	outer := self.steps
 	self.steps = nil
 	defer func() { self.steps = outer }()
@@ -359,7 +359,12 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	if statement.Background && !alone {
 		inner := *statement
 		inner.Background, inner.Semicolon = false, syntax.Pos{}
-		statement.Cmd, statement.Redirs, statement.Negated = block(self.inside([]*syntax.Stmt{&inner}, false)...), nil, false
+		list := self.inside([]*syntax.Stmt{&inner}, false)
+		if self.uses.pipes {
+			// it may end after the pipeline's element that it is in
+			list = append([]*syntax.Stmt{hiddenStep(elementBeginName)}, list...)
+		}
+		statement.Cmd, statement.Redirs, statement.Negated = block(list...), nil, false
 	}
 	return statement, self.steps
 }
@@ -713,12 +718,14 @@ func (self *preparer) binary(statement *syntax.Stmt, command *syntax.BinaryCmd) 
 		place := []*syntax.Word{quotedWord(strconv.Itoa(number)), quotedWord(strconv.Itoa(count))}
 		count += 1
 		element = self.element(element)
+		begin := hiddenStep(elementBeginName, place...)
 		if _, ok := element.Cmd.(*syntax.CallExpr); ok && !element.Negated {
 			// whether it fails or not, and without ending the shell of set -e before that
 			passed := &syntax.Stmt{Position: element.Position, Cmd: &syntax.BinaryCmd{Op: syntax.AndStmt, X: element, Y: hiddenCall(elementName, place...)}}
-			return &syntax.Stmt{Position: element.Position, Cmd: &syntax.BinaryCmd{Op: syntax.OrStmt, X: passed, Y: hiddenCall(elementName, place...)}}
+			either := &syntax.Stmt{Position: element.Position, Cmd: &syntax.BinaryCmd{Op: syntax.OrStmt, X: passed, Y: hiddenCall(elementName, place...)}}
+			return &syntax.Stmt{Position: element.Position, Cmd: block(begin, either)}
 		}
-		return &syntax.Stmt{Position: element.Position, Cmd: block(element, hiddenStep(elementName, place...))}
+		return &syntax.Stmt{Position: element.Position, Cmd: block(begin, element, hiddenStep(elementName, place...))}
 	}
 	change = func(command *syntax.BinaryCmd) {
 		if inner, ok := command.X.Cmd.(*syntax.BinaryCmd); ok && (inner.Op == syntax.Pipe || inner.Op == syntax.PipeAll) && len(command.X.Redirs) == 0 {

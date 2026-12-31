@@ -120,16 +120,10 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		self.sayTimes(handler, took, words[1] == "p")
 		return same
 	case elementName:
-		self.noteLock.Lock()
-		if self.pipeStatuses == nil {
-			self.pipeStatuses = map[string]map[int]int{}
-		}
-		if self.pipeStatuses[words[0]] == nil {
-			self.pipeStatuses[words[0]] = map[int]int{}
-		}
-		at, _ := strconv.Atoi(words[1])
-		self.pipeStatuses[words[0]][at] = handler.LastExitStatus
-		self.noteLock.Unlock()
+		self.keepElement(words[0]+" "+words[1], handler.LastExitStatus)
+		return same
+	case elementBeginName:
+		self.assign(ctx, shellElementName, strings.Join(words, " "))
 		return same
 	case keepStatusName:
 		if handler.LastExitStatus != 0 || handler.Env.Get(shellKeptName).String() != "" {
@@ -154,7 +148,7 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		for at := range count {
 			status, ok := statuses[at]
 			if !ok {
-				// set -e or a signal ended it
+				// set -e ended it
 				status = 1
 			}
 			list = append(list, strconv.Itoa(status))
@@ -332,6 +326,21 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		return self.declare(ctx, handler, made, words[0], words[1:])
 	}
 	return nil
+}
+
+// Keeps the status of a pipeline's element, by its note and its place.
+func (self *script) keepElement(place string, status int) {
+	number, at, _ := strings.Cut(place, " ")
+	self.noteLock.Lock()
+	defer self.noteLock.Unlock()
+	if self.pipeStatuses == nil {
+		self.pipeStatuses = map[string]map[int]int{}
+	}
+	if self.pipeStatuses[number] == nil {
+		self.pipeStatuses[number] = map[int]int{}
+	}
+	element, _ := strconv.Atoi(at)
+	self.pipeStatuses[number][element] = status
 }
 
 func (self *script) isFreshPipeline() bool { return self.freshPipeline.Load() == self.executed.Load() }

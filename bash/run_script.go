@@ -90,6 +90,8 @@ type script struct {
 	current atomic.Pointer[note]
 	// An expansion failed that ends the shell, whose status is then 127 for the words of a command.
 	unset atomic.Bool
+	// A shell of it ended at a pipe that nobody read.
+	endedUnread atomic.Bool
 	// return was refused, since nothing is around it to return from.
 	refused atomic.Bool
 	// A trap runs, within which none runs. trapStatus is one more than what it ended the shell with, 0 for not.

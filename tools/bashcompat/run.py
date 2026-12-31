@@ -48,7 +48,8 @@ def run(script, seconds, user):
         done = subprocess.run(["bash", "-c", script, "bash"], cwd="/evs/plum" if user else "/", env=environment, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds, **options)
     except subprocess.TimeoutExpired:
         return b"", b"the case took too long\n", 124
-    return done.stdout, done.stderr, done.returncode
+    # a signal that ended it has a number below 0 here, and one above 128 for a shell
+    return done.stdout, done.stderr, done.returncode if 0 <= done.returncode else 128 - done.returncode
 
 
 def empty():

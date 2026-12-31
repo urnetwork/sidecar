@@ -12,8 +12,9 @@ import (
 )
 
 // declare and its like, where they only ask, or where bash has an option that the interpreter doesn't know.
-func (self *script) declare(ctx context.Context, handler interp.HandlerContext, made *note, variant string, words []string) error {
+func (self *script) declare(ctx context.Context, handler interp.HandlerContext, made *note, variant string, words []string) (err error) {
 	call := &builtinCall{script: self, ctx: ctx, handler: handler, made: made, name: variant, words: words}
+	defer func() { err = call.finish(err) }()
 	flags := ""
 	for 0 < len(words) {
 		word := words[0]

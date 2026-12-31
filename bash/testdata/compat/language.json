@@ -2223,6 +2223,13 @@
   }
  },
  {
+  "script": "for ((;;)); do echo $((i++)); done | head -n 3; echo ${PIPESTATUS[@]}; f() { for ((;;)); do echo x || echo never; done; }; f | sed -n '2{p;q}'; echo ${PIPESTATUS[@]}",
+  "real": {
+   "stdout": "0\n1\n2\n141 0\nx\n141 0\n",
+   "status": 0
+  }
+ },
+ {
   "script": "f() { echo \"hi $1 of $#\"; }; f a b; function g { echo g; }; g; function h() { echo h; }; h",
   "real": {
    "stdout": "hi a of 2\ng\nh\n",
@@ -3492,6 +3499,36 @@
   }
  },
  {
+  "script": "yes | head -n 2; echo ${PIPESTATUS[@]}; { while :; do echo x; done; echo never >&2; } | cat | head -n 1; echo ${PIPESTATUS[@]}",
+  "real": {
+   "stdout": "y\ny\n141 0\nx\n141 141 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while :; do cd /missing; done 2>&1 | head -n 1; echo ${PIPESTATUS[@]}; { exit 3; } | (exit 4) | cat; echo ${PIPESTATUS[@]}",
+  "real": {
+   "stdout": "bash: line 1: cd: /missing: No such file or directory\n141 0\n3 4 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(trap 'echo bye $? >&2' EXIT; while :; do echo x; done) | head -n 1; echo ${PIPESTATUS[@]}",
+  "real": {
+   "stdout": "x\n141 0\n",
+   "stderr": "bye 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(trap '' PIPE; while echo x; do :; done; echo after >&2) | head -n 1; (trap 'echo got >&2' PIPE; while echo y; do :; done; echo after >&2) | head -n 1",
+  "real": {
+   "stdout": "x\ny\n",
+   "stderr": "bash: line 1: echo: write error: Broken pipe\nafter\nbash: line 1: echo: write error: Broken pipe\ngot\nafter\n",
+   "status": 0
+  }
+ },
+ {
   "script": "x=5; echo '$x' \"$x\" \\$x \"\\$x\" '\"' \"'\" \\' \\\"",
   "real": {
    "stdout": "$x 5 $x $x \" ' ' \"\n",
@@ -4534,10 +4571,25 @@
   }
  },
  {
+  "script": "while :; do echo x; done > >(head -n 2); echo never",
+  "real": {
+   "stdout": "x\nx\n",
+   "status": 141
+  }
+ },
+ {
   "script": "exec 3> >(cat) 4< <(echo a; echo b); read x <&4; read y <&4; echo $y $x >&3; echo end >&2",
   "real": {
    "stdout": "b a\n",
    "stderr": "end\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "(while :; do echo x; done > >(head -n 1)); echo $? >&2",
+  "real": {
+   "stdout": "x\n",
+   "stderr": "141\n",
    "status": 0
   }
  },
@@ -6908,9 +6960,31 @@
   }
  },
  {
+  "script": "while :; do echo x; done | head -n 3; echo $?",
+  "real": {
+   "stdout": "x\nx\nx\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -o pipefail; until false; do echo x; done | head -n 1; echo $?; set -e; while :; do echo y; done | head -n 1; echo never",
+  "real": {
+   "stdout": "x\n141\ny\n",
+   "status": 141
+  }
+ },
+ {
   "script": "set -e; while [ \"$n\" != xx ]; do n=x$n; [ $n = x ] && echo $n; done; echo $?; until [ \"$n\" = x ]; do n=${n%x}; [ $n = xx ] && echo $n; done; echo $?",
   "real": {
    "stdout": "x\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "while :; do printf '%s\\n' a b; done | while read x; do echo $x; break; done; echo ${PIPESTATUS[@]}; { (while :; do pwd; done); echo $? >&2; } | head -n 1",
+  "real": {
+   "stdout": "a\n141 0\n/evs/plum\n",
+   "stderr": "141\n",
    "status": 0
   }
  }

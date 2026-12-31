@@ -26,6 +26,8 @@ type builtinCall struct {
 	made    *note
 	name    string
 	words   []string
+	// Something that it wrote went to a pipe without a reader (unread_pipe.go).
+	isUnread bool
 }
 
 var shellBuiltins map[string]func(call *builtinCall) error
@@ -55,14 +57,14 @@ func (self *script) builtin(ctx context.Context, made *note, name string, words 
 	if command := builtinPrograms[name]; command != nil {
 		if name == "printf" && 0 < len(words) && strings.HasPrefix(words[0], "-v") {
 			call := &builtinCall{script: self, ctx: ctx, handler: interp.HandlerCtx(ctx), made: made, name: name, words: words}
-			return call.printInto()
+			return call.finish(call.printInto())
 		}
 		call := self.newCall(ctx, append([]string{name}, words...))
 		call.builtin = made.before() + name + ": "
-		return self.runPlain(ctx, call, command)
+		return self.runPlain(ctx, made, call, command)
 	}
 	call := &builtinCall{script: self, ctx: ctx, handler: interp.HandlerCtx(ctx), made: made, name: name, words: words}
-	return shellBuiltins[name](call)
+	return call.finish(shellBuiltins[name](call))
 }
 
 // printf -v name.
@@ -90,12 +92,18 @@ func (self *builtinCall) printInto() error {
 }
 
 // Runs a builtin that touches no file.
-func (self *script) runPlain(ctx context.Context, call *Call, command Command) error {
+func (self *script) runPlain(ctx context.Context, made *note, call *Call, command Command) error {
+	stdout := call.Stdout
+	output, said := &watchedOutput{writer: call.Stdout, stop: func() {}}, &watchedOutput{writer: call.Stderr, stop: func() {}}
+	call.Stdout, call.Stderr = output, said
 	status := command(ctx, call)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if closed, ok := call.Stdout.(*closedStream); ok && call.Name != "test" && call.Name != "[" && call.Name != "true" && call.Name != "false" && closed.wasTried() {
+	if output.isBroken() || said.isBroken() {
+		return self.endUnread(ctx, interp.HandlerCtx(ctx), made, call.Name)
+	}
+	if closed, ok := stdout.(*closedStream); ok && call.Name != "test" && call.Name != "[" && call.Name != "true" && call.Name != "false" && closed.wasTried() {
 		fmt.Fprintf(call.Stderr, "%swrite error: %s\n", call.builtin, errBadStream)
 		status = 1
 	}
@@ -103,7 +111,7 @@ func (self *script) runPlain(ctx context.Context, call *Call, command Command) e
 }
 
 func (self *builtinCall) print(format string, values ...any) {
-	fmt.Fprintf(plainWriter(self.handler.Stdout), format, values...)
+	self.write(self.handler.Stdout, fmt.Sprintf(format, values...))
 }
 
 // Says what is wrong after the builtin's name, and fails.
@@ -183,7 +191,10 @@ func optionValue(given []option, name string, otherwise string) string {
 }
 
 func (self *builtinCall) passOn() error {
-	return self.native(self.ctx, append([]string{self.name}, self.words...)...)
+	err := self.native(self.ctx, append([]string{self.name}, self.words...)...)
+	// the interpreter writes this itself and tells of no failure
+	self.isUnread = self.name == "help" && isReaderGone(plainWriter(self.handler.Stdout))
+	return err
 }
 
 func (*builtinCall) nothing() error { return nil }
@@ -245,7 +256,7 @@ func (self *builtinCall) end(status int) error {
 		}
 	}
 	self.substituted.Store(int32(status))
-	return self.native(self.ctx, "exit", strconv.Itoa(status))
+	return self.leave(self.ctx, self.handler, status)
 }
 
 func (self *builtinCall) leaveFunction() error {
@@ -674,7 +685,7 @@ func (self *builtinCall) exec() error {
 	if err != nil && !errors.As(err, &status) {
 		return err
 	}
-	return self.native(self.ctx, "exit", strconv.Itoa(int(status)))
+	return self.leave(self.ctx, self.handler, int(status))
 }
 
 func (self *builtinCall) changeFolder() error {
@@ -1559,7 +1570,7 @@ func (self *builtinCall) signal(name string, number int) error {
 	}
 	self.killed.Store(int32(128 + number))
 	self.quietly(self.ctx, "unset "+shellTrapName+"EXIT")
-	return self.native(self.ctx, "exit", strconv.Itoa(128+number))
+	return self.leave(self.ctx, self.handler, 128+number)
 }
 
 // Where getopts is within a word such as -ab.

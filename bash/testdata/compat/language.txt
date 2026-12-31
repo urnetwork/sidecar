@@ -338,6 +338,7 @@ corner: select x in red green; do echo "$x $REPLY"; break; done <<< 2
 corner: for i in {1..3}; do echo $i > /tmp/n$i; done; cat /tmp/n*; for i in 1 2; do sleep 0 & done; wait; echo $?
 corner: for in in in; do echo $in; done; for do in do done; do echo $do; done
 corner: false; for x in 1; do echo $?; done; for x in a b; do case $x in a) continue;; esac; echo $x; done; for x in a b; do if [ $x = b ]; then break; fi; echo $x; done; echo $x
+corner: for ((;;)); do echo $((i++)); done | head -n 3; echo ${PIPESTATUS[@]}; f() { for ((;;)); do echo x || echo never; done; }; f | sed -n '2{p;q}'; echo ${PIPESTATUS[@]}
 
 ## functions
 normal: f() { echo "hi $1 of $#"; }; f a b; function g { echo g; }; g; function h() { echo h; }; h
@@ -645,6 +646,10 @@ corner: { time true; } 2> /dev/null; echo x; x=$( { time true; } 2>&1 ); echo "$
 corner: exec 3>&2 2> /tmp/e; time false; echo $?; time -- echo c > /tmp/o; cat /tmp/o; exec 2>&3; tr 0-9 N < /tmp/e; rm /tmp/e
 corner: seq 50000 | { sh -c true; wc -l; }; seq 50000 > n; { sh -c true; bash -c "head -n 1"; wc -l; } < n; rm n
 corner: seq 4 | { read a; bash -c 'read b; echo $b'; cat; }
+normal: yes | head -n 2; echo ${PIPESTATUS[@]}; { while :; do echo x; done; echo never >&2; } | cat | head -n 1; echo ${PIPESTATUS[@]}
+corner: while :; do cd /missing; done 2>&1 | head -n 1; echo ${PIPESTATUS[@]}; { exit 3; } | (exit 4) | cat; echo ${PIPESTATUS[@]}
+corner: (trap 'echo bye $? >&2' EXIT; while :; do echo x; done) | head -n 1; echo ${PIPESTATUS[@]}
+corner: (trap '' PIPE; while echo x; do :; done; echo after >&2) | head -n 1; (trap 'echo got >&2' PIPE; while echo y; do :; done; echo after >&2) | head -n 1
 
 ## quoting
 normal: x=5; echo '$x' "$x" \$x "\$x" '"' "'" \' \"
@@ -789,7 +794,9 @@ corner: echo one > r; rm r; echo two > r; cat r; rm r; ls r
 corner: { echo first; cat r; echo second; } > r; cat r; wc -l < r
 normal: exec > >(tr a-z A-Z); echo one; for x in a b; do echo $x; done; exit 3
 normal: { echo one; echo two; } > >(sort -r); seq 4 | tee >(wc -l >&2) > /dev/null
+error: while :; do echo x; done > >(head -n 2); echo never
 corner: exec 3> >(cat) 4< <(echo a; echo b); read x <&4; read y <&4; echo $y $x >&3; echo end >&2
+corner: (while :; do echo x; done > >(head -n 1)); echo $? >&2
 
 ## set
 normal: set -e; echo one; false; echo never
@@ -1147,4 +1154,7 @@ corner: exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; re
 corner: while IFS= read -r line || [ -n "$line" ]; do echo "[$line]"; done < noend.txt
 corner: while read x; do echo "got $x"; sh -c "echo in"; done < nums.txt
 corner: while read x; do echo "got $x"; sh -c 'read y; echo "in $y"'; done < nums.txt
+normal: while :; do echo x; done | head -n 3; echo $?
+error: set -o pipefail; until false; do echo x; done | head -n 1; echo $?; set -e; while :; do echo y; done | head -n 1; echo never
 corner: set -e; while [ "$n" != xx ]; do n=x$n; [ $n = x ] && echo $n; done; echo $?; until [ "$n" = x ]; do n=${n%x}; [ $n = xx ] && echo $n; done; echo $?
+corner: while :; do printf '%s\n' a b; done | while read x; do echo $x; break; done; echo ${PIPESTATUS[@]}; { (while :; do pwd; done); echo $? >&2; } | head -n 1

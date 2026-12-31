@@ -69,6 +69,7 @@ func (self *Session) Run(ctx context.Context, text string) (status int, left boo
 		return self.ends(ctx, StatusUsage), false, nil
 	}
 	leftByteCount := self.budget.left()
+	script.endedUnread.Store(false)
 	end, ends := script.runText(yielding(ctx), text, self.line, &scriptEnd{status: self.status})
 	self.line += uint(strings.Count(text, "\n"))
 	self.left = ends && script.runner.Exited()
@@ -93,6 +94,10 @@ func (self *Session) Run(ctx context.Context, text string) (status int, left boo
 		// ${x?} and set -u end a script, and only the command that is typed
 		self.left = false
 		return self.ends(ctx, 1), false, nil
+	case self.left && end.status == StatusPipe && script.endedUnread.Load():
+		// a write to a pipe without a reader ends a script, and only the command that is typed
+		self.left = false
+		return self.ends(ctx, StatusPipe), false, nil
 	case script.takeUnsaved() && end.status == 0:
 		return self.ends(ctx, 1), false, nil
 	}
