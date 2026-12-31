@@ -556,7 +556,7 @@ var testCompatRules = []struct {
 		stdout, stderr := testCompatWithout(ours.Stdout, testCompatMakes()), testCompatWithout(ours.Stderr, testCompatMakes())
 		ours.Stdout, ours.Stderr = testCompatLines(want.Stdout, stdout, same), testCompatLines(want.Stderr, stderr, same)
 	}},
-	{why: "the shell says what is missing or still empty, after the command's own words", settle: func(_ string, _ *compat.Answer, ours *compat.Answer) {
+	{why: "the shell says what is missing, emptied or still empty, after the command's own words", settle: func(_ string, _ *compat.Answer, ours *compat.Answer) {
 		ours.Stderr = testCompatWithout(ours.Stderr, testCompatBeside())
 	}},
 	{why: "it offers to report a command that is missing", settle: func(_ string, _ *compat.Answer, ours *compat.Answer) {
@@ -582,7 +582,7 @@ var (
 	testCompatMail       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|[\s/])mail/?$`) })
 	testCompatNumber     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d+`) })
 	testCompatBeside     = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^bash: (?:the folders? .*/evs/.* (?:is empty: it is|are empty: they are) there for this script, .*|.*/.* isn't there|ur repo create .* makes the repository .*|sed: .*(?:\. The form is s.*|write \\\[))$`)
+		return regexp.MustCompile(`^bash: (?:the folders? .*/evs/.* (?:is empty: it is|are empty: they are) there for this script, .*|.*/.* isn't there|ur repo create .* makes the repository .*|.*/.* was emptied before .* read it, since .*|sed: .*(?:\. The form is s.*|write \\\[))$`)
 	})
 	testCompatRepository = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?:there is no repository|a repository is removed by the person) [^\n]*`)
