@@ -99,8 +99,18 @@ func (self *memberSearchSource) sharedMailJoin() *MailSearchJoin {
 	return join
 }
 
-// The whole table of the mailbox and its referenced groups, or no view until a background or mail sync has read it.
+// The whole table of the mailbox and its referenced groups, for a search that starts now: no view until a background or
+// mail sync has read it, or once it is past its age.
 func (self *memberSearchSource) heldMail(repo Id) func() bool {
+	join := self.mailJoin()
+	if join == nil || !join.fresh() {
+		return nil
+	}
+	return self.standingMail(repo)
+}
+
+// The same table for a search that has started, whose cursor outlives the table's age.
+func (self *memberSearchSource) standingMail(repo Id) func() bool {
 	join := self.mailJoin()
 	if join == nil {
 		return nil
@@ -112,11 +122,11 @@ func (self *memberSearchSource) heldMail(repo Id) func() bool {
 	return func() bool { return self.mailJoin() == join && held() }
 }
 
-// A cursor's immutable binding to the mailbox table that admitted its repo.
+// A cursor's immutable binding to the mailbox table that admitted its repo: a landed write and a sync that reads another
+// table end it, and the table's age and a sync that reads the same do not (QD-1718).
 func (join *MailSearchJoin) pinRepo(repo Id) func() bool {
 	join.stateLock.Lock()
-	current := join.synced && !join.stale && join.clock.Now().Sub(join.syncedAt) < join.settings.RefreshInterval &&
-		(join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
+	current := join.synced && !join.stale && (join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
 	revision := join.revision
 	join.stateLock.Unlock()
 	if !current {
@@ -125,7 +135,7 @@ func (join *MailSearchJoin) pinRepo(repo Id) func() bool {
 	return func() bool {
 		join.stateLock.Lock()
 		defer join.stateLock.Unlock()
-		return join.revision == revision && join.synced && !join.stale && join.clock.Now().Sub(join.syncedAt) < join.settings.RefreshInterval
+		return join.revision == revision && join.synced && !join.stale
 	}
 }
 
@@ -137,7 +147,7 @@ func (join *MailSearchJoin) names(repo Id) bool {
 }
 
 // What a remote search of this member's mail is served under: the last whole table names repo. Its age does not count,
-// as it does for a local search: the requester joins its own flags and erasures to each hit
+// as it does where a local search starts: the requester joins its own flags and erasures to each hit
 // (search_member_requester_rows.go), a query never makes this device read, and an indexer nobody searches on would
 // otherwise refuse all but the seconds after each resync.
 func (self *memberSearchSource) servedMail(repo Id) func() bool {
@@ -167,10 +177,11 @@ func (self *memberSearchSource) seatedMailbox(repo *SearchScopeRepo) bool {
 	return err == nil && state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo.RepoId, self.host.running.clock.Now().UnixMilli())
 }
 
-// Search joins only the current bound member's flags and reads them from RAM.
+// Search joins only the current bound member's flags and reads them from RAM. The table's age does not count: a search
+// under way past it would take spam and trash for unknown, and show them.
 func (self *memberSearchSource) MailFlags(ctx context.Context, repo Id, month MailYearMonth, message Id) (*SearchMailFlags, bool, error) {
 	join := self.mailJoin()
-	if join == nil || !join.fresh() {
+	if join == nil || !join.stands() {
 		return nil, false, nil
 	}
 	return join.MailFlags(ctx, repo, month, message)
@@ -222,11 +233,11 @@ func searchRepoHoldsMail(state *ConfigState, repo Id) bool {
 }
 
 // Reads the member's mail table again beside a new search whose scope may hold mail, as MailClient.Search does before
-// each of its own: past MailSearchSettings.RefreshInterval the table joins no hit, and the mailbox would stay out of
-// every search until the next resync. The read is of the whole table and names nothing of the query (I-19). The search
-// waits for it, within its one wait, since a person who searches everything looks for mail too. One that names no mail
-// repo waits for no read older than that: with the store out of reach the read waits for it, and each search typed
-// meanwhile would stand as long again. The read itself outlasts the search, for the next one.
+// each of its own: past MailSearchSettings.RefreshInterval the table admits no new search, and the mailbox would stay
+// out of every one until the next resync. The read is of the whole table and names nothing of the query (I-19). The
+// search waits for it, within its one wait, since a person who searches everything looks for mail too. One that names
+// no mail repo waits for no read older than that: with the store out of reach the read waits for it, and each search
+// typed meanwhile would stand as long again. The read itself outlasts the search, for the next one.
 func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
 	source, ok := self.args.Scope.(*memberSearchSource)
 	if !ok {
