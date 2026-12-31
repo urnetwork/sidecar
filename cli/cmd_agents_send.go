@@ -126,7 +126,7 @@ func runUrAgentsReply(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	thread := urOptionString(options, "<thread>")
 	params := &sidecar.DaemonAgentsSendParams{Network: urOptionString(options, "--network"), Thread: thread,
 		To: urOptionString(options, "--to"), Body: urOptionString(options, "<text>")}
-	return urAgentsSendConfirmed(ctx, cli, options, params, "in thread "+thread)
+	return urAgentsSendConfirmed(ctx, cli, options, params, "in thread "+sidecar.ToolIdTextOf(thread))
 }
 
 // Shows the message on /dev/tty and sends it confirmed on a yes, unconfirmed where no terminal answers (see the file
@@ -152,6 +152,9 @@ func urAgentsSendConfirmed(ctx context.Context, cli *urCli, options docopt.Opts,
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		if sent := reply.AgentSendToolResult; sent != nil {
+			urWriteIds(&sent.Id, &sent.Thread, &sent.Repo)
+		}
 		encoded, err := urSearchJson(reply)
 		if err != nil {
 			return err
@@ -166,7 +169,7 @@ func urAgentsSendConfirmed(ctx context.Context, cli *urCli, options docopt.Opts,
 	if !reply.Person {
 		as = "as your harness run's agent, which its readers take as untrusted"
 	}
-	line := fmt.Sprintf("sent %s %d of thread %s to %s, %s", reply.Kind, reply.Seq, reply.Thread, reply.To, as)
+	line := fmt.Sprintf("sent %s %d of thread %s to %s, %s", reply.Kind, reply.Seq, sidecar.ToolIdTextOf(reply.Thread), reply.To, as)
 	switch {
 	case reply.RecipientStopped:
 		// no message starts a turn of it, the person's own neither (owner decision 1477)
@@ -191,6 +194,15 @@ func runUrAgentsInbox(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		for _, thread := range inbox.Threads {
+			urWriteIds(&thread.Thread, &thread.Repo)
+			for _, message := range thread.Messages {
+				urWriteIds(&message.Id, &message.Thread, &message.Repo)
+				for _, ref := range message.Refs {
+					urWriteIds(&ref.Repo)
+				}
+			}
+		}
 		encoded, err := urSearchJson(inbox)
 		if err != nil {
 			return err
@@ -206,7 +218,7 @@ func runUrAgentsInbox(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if 0 < i {
 			cli.printf("\n")
 		}
-		head := "thread " + thread.Thread
+		head := "thread " + sidecar.ToolIdTextOf(thread.Thread)
 		if thread.ToAll {
 			head += "  to every agent"
 		}

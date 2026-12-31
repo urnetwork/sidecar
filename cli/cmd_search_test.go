@@ -283,6 +283,57 @@ func TestUrSearchIncludeTaintsByTheCallersPid(t *testing.T) {
 	}
 }
 
+// The daemon answers the apps with a run's, an agent's, a claim's and a document's id in 32 digits, beside a device's
+// with dashes. ur writes each with dashes, in every format (DESIGN-COMPUTE §31.5).
+func TestUrSearchWritesIdsWithDashes(t *testing.T) {
+	run, agent, claim, document := strings.Repeat("1a", 16), strings.Repeat("2b", 16), strings.Repeat("3c", 16), strings.Repeat("4d", 16)
+	hit := func() *sidecar.SearchToolHit {
+		hit := testUrSearchResult().Hits[0]
+		hit.Doc.Key, hit.Fields = document, map[string]string{"title": "The plan", "run_id": run, "agent_id": agent}
+		return hit
+	}
+	groups := func() []*sidecar.SearchToolGroup {
+		groups := []*sidecar.SearchToolGroup{}
+		for _, key := range []string{"run:" + run, "net/sidecar/id:" + agent, "net/sidecar/limiter-fix"} {
+			groups = append(groups, &sidecar.SearchToolGroup{
+				Key: key, AgentId: agent, Trust: "member", Runs: []*sidecar.SearchToolRun{{RunId: run}},
+				Claims: []*sidecar.SearchToolClaim{{ClaimId: claim, Text: "wall/", State: "active"}}, Top: []*sidecar.SearchToolHit{hit()},
+			})
+		}
+		return groups
+	}
+	for _, format := range []string{"text", "json", "jsonl", "ids"} {
+		fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+		found := testUrSearchResult()
+		found.Hits, found.Groups = []*sidecar.SearchToolHit{hit()}, groups()
+		fake.results = []*sidecar.SearchToolResult{found}
+		fake.agents.Groups = groups()
+		for _, args := range [][]string{{"agents", "rate limiter"}, {"search", "rotate keys"}} {
+			stdout.Reset()
+			if code := testUrRun(cli, append(args, "--format="+format)...); code != urExitOk {
+				t.Fatalf("%q as %s: exit %d: %s", args, format, code, stderr.String())
+			}
+			out := stdout.String()
+			for _, id := range []string{run, agent, claim, document} {
+				if strings.Contains(out, id) {
+					t.Errorf("%q as %s writes %s without its dashes: %s", args, format, id, out)
+				}
+			}
+			if args[0] == "agents" && !strings.Contains(out, sidecar.ToolIdTextOf(run)) {
+				t.Errorf("%q as %s names no run: %s", args, format, out)
+			}
+			if format == "json" {
+				for _, want := range []string{`"key":"run:` + sidecar.ToolIdTextOf(run) + `"`, `"key":"net/sidecar/id:` + sidecar.ToolIdTextOf(agent) + `"`,
+					`"key":"net/sidecar/limiter-fix"`, sidecar.ToolIdTextOf(claim), sidecar.ToolIdTextOf(document)} {
+					if !strings.Contains(strings.ReplaceAll(out, `": "`, `":"`), want) {
+						t.Errorf("%q writes no %s: %s", args, want, out)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Terminal output drops C0 and C1 controls and bidi controls; json keeps every character, escaping those.
 func TestUrSearchDropsControlCharacters(t *testing.T) {
 	_, cli, stdout, stderr := testUrSearchWorld(t, true)

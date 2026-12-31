@@ -94,7 +94,7 @@ func runUrCalendarProposed(ctx context.Context, cli *urCli, options docopt.Opts)
 		if err := answer(sidecar.CalendarOfferDeclined); err != nil {
 			return err
 		}
-		cli.printf("not added: ur calendar proposed %s %d --undo takes that back\n", runId, number)
+		cli.printf("not added: ur calendar proposed %s %d --undo takes that back\n", sidecar.ToolIdTextOf(runId), number)
 		return nil
 	case urOptionBool(options, "--undo"):
 		if err := answer(""); err != nil {

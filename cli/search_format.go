@@ -98,6 +98,14 @@ func urSearchJson(value any) ([]byte, error) {
 	return escaped.Bytes(), nil
 }
 
+// Puts ids that the daemon's answer has as text in 32 digits, for the apps, in the form that ur writes in its JSON as in
+// its lines (DESIGN-COMPUTE §31.5). A text that is no such id stays.
+func urWriteIds(ids ...*string) {
+	for _, id := range ids {
+		*id = sidecar.ToolIdTextOf(*id)
+	}
+}
+
 // The mark a hit's match takes.
 func urSearchMark(match string) string {
 	switch match {

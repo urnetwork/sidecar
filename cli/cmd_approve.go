@@ -973,7 +973,11 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	urPrintRevokeLoses(tty, proposal.Loses, urRevokeLosesProposed)
 	urPrintInboxNote(tty, proposal.Items)
 	urPrintMovedRepoNote(tty, proposal.Items)
-	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
+	signers := []string{}
+	for _, signer := range proposal.Signers {
+		signers = append(signers, sidecar.ToolIdTextOf(signer))
+	}
+	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(signers, ", "))
 	if proposal.Suspended {
 		fmt.Fprintln(tty, "  the device is suspended while the proposal waits")
 	}

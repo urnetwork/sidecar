@@ -125,7 +125,7 @@ func TestUrRunTakesAToolsId(t *testing.T) {
 		"runs.steer":  {true},
 		"runs.stop":   {true},
 	}}
-	cli, out, _ := testUrModelsCli(t, stand, "yes", "yes", "yes", "yes")
+	cli, out, tty := testUrModelsCli(t, stand, "yes", "yes", "yes", "yes")
 	for _, args := range [][]string{
 		{"ur", "run", "--model=opus 5.5", "the task"}, {"ur", "run", "show", strings.ToUpper(written)}, {"ur", "run", "steer", written, "next"}, {"ur", "run", "stop", written},
 	} {
@@ -133,8 +133,14 @@ func TestUrRunTakesAToolsId(t *testing.T) {
 			t.Fatalf("%q: %s", args, out.stderr)
 		}
 	}
-	if shown := out.stdout.String(); !strings.HasPrefix(shown, "run "+id+"\n") || strings.Count(shown, "the report") != 2 {
+	shown := out.stdout.String()
+	if named, _, _ := strings.Cut(strings.TrimPrefix(shown, "run "), "\n"); named != written || strings.Count(shown, written+"  finished") != 2 ||
+		strings.Contains(shown, id) || strings.Count(shown, "the report") != 2 {
 		t.Fatalf("the run reads %q", shown)
+	}
+	if asked := tty.written.String(); !strings.Contains(asked, "Send steer to run "+written+"?") || !strings.Contains(asked, "Stop or withdraw run "+written+"?") ||
+		strings.Contains(asked, id) {
+		t.Fatalf("the questions read %q", asked)
 	}
 	names, _, params := stand.recorded()
 	if !slices.Equal(names, []string{"runs.offers", "runs.start", "runs.list", "runs.list", "runs.steer", "runs.stop"}) {
@@ -147,6 +153,23 @@ func TestUrRunTakesAToolsId(t *testing.T) {
 	}
 	if cli.main(t.Context(), []string{"ur", "run", "show", written[:8]}) == urExitOk {
 		t.Error("the start of an id was taken for the whole")
+	}
+}
+
+// The cards' JSON has the ids as the lines have them, with dashes (DESIGN-COMPUTE §31.5).
+func TestUrRunListsIdsWithDashes(t *testing.T) {
+	id, prompt := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	stand := &testUrModelsStand{replies: map[string][]any{"runs.list": {[]any{
+		map[string]any{"id": id, "state": "waiting", "prompt": map[string]any{"id": prompt, "text": "allow?"}}, map[string]any{"id": id, "state": "finished"},
+	}}}}
+	cli, out, _ := testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "run", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.stderr)
+	}
+	cards := []*sidecar.DaemonRunCard{}
+	if err := json.Unmarshal([]byte(out.stdout.String()), &cards); err != nil || len(cards) != 2 || cards[0].Id != sidecar.ToolIdTextOf(id) ||
+		cards[0].Prompt == nil || cards[0].Prompt.Id != sidecar.ToolIdTextOf(prompt) || cards[1].Id != cards[0].Id {
+		t.Fatalf("the cards read %s, %v", out.stdout, err)
 	}
 }
 
@@ -171,5 +194,10 @@ func TestUrRunPromptAtSession(t *testing.T) {
 	card.Prompt.Relayed = true
 	if text := urRunSummary(card); !strings.Contains(text, "Prompt prompt-id") || strings.Contains(text, "waits for your answer") {
 		t.Fatalf("a relayed prompt reads %q", text)
+	}
+	// the card's ids are in 32 digits, and the person reads both with their dashes (DESIGN-COMPUTE §31.5)
+	card.Id, card.Prompt.Id = strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	if text := urRunSummary(card); !strings.HasPrefix(text, sidecar.ToolIdTextOf(card.Id)+"  waiting") || !strings.Contains(text, "Prompt "+sidecar.ToolIdTextOf(card.Prompt.Id)) {
+		t.Fatalf("a prompt's ids read %q", text)
 	}
 }

@@ -41,6 +41,14 @@ func TestUrHarnessCommandGrammarAndText(t *testing.T) {
 	if err := urPrintHarnessCommand(&out, reply, true); err != nil || out.String() != "{\"count\":2}\n" {
 		t.Fatalf("details %q %v", out.String(), err)
 	}
+	// the mailbox's id has dashes as every id that ur writes, and a message's text keeps its words
+	digits := strings.Repeat("ab", 16)
+	reply.Details = json.RawMessage(`{"mail_reference":{"repo_id":"` + digits + `"},"text":"\"repo_id\":\"` + digits + `\""}`)
+	out.Reset()
+	if err := urPrintHarnessCommand(&out, reply, true); err != nil ||
+		out.String() != `{"mail_reference":{"repo_id":"`+sidecar.ToolIdTextOf(digits)+`"},"text":"\"repo_id\":\"`+digits+`\""}`+"\n" {
+		t.Fatalf("details %q %v", out.String(), err)
+	}
 }
 
 // Help is local even for an unbound run command, and usage errors never open the daemon.

@@ -489,6 +489,9 @@ func runUrTuneSend(ctx context.Context, cli *urCli, params *tuning.Params, out s
 		return errors.New(answer.Detail)
 	}
 	if asJson {
+		if answer.Result != nil {
+			urWriteIds(&answer.Result.ClientRef)
+		}
 		return urTuneJson(cli, answer)
 	}
 	cli.printf("Queued. It goes out as soon as URnetwork's support can be reached. Thank you.\n")
