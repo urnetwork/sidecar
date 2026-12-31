@@ -120,7 +120,7 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		if issue := harnessQuestionTextIssue("why", withdraw.Why, 300, false); issue != "" {
 			return nil, fmt.Errorf("%w%s", ErrHarnessQuestionInvalid, issue)
 		}
-		return self.harness.questions.withdraw(call, withdraw.Id, withdraw.Why)
+		return self.harness.questions.withdraw(ctx, call, withdraw.Id, withdraw.Why)
 	}
 	questions, err := decodeHarnessQuestions(args)
 	if err != nil {

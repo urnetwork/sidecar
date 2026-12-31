@@ -6,11 +6,13 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -29,8 +31,14 @@ type harnessQuestionThreadWorld struct {
 func newHarnessQuestionThreadWorld(t *testing.T) *harnessQuestionThreadWorld {
 	t.Helper()
 	store, _ := newThreadTestStore(nil)
+	return newHarnessQuestionThreadWorldOn(t, store, store)
+}
+
+// newHarnessQuestionThreadWorld's, whose Harness reaches store through reached.
+func newHarnessQuestionThreadWorldOn(t *testing.T, store *ThreadStore, reached HarnessThreads) *harnessQuestionThreadWorld {
+	t.Helper()
 	world := &harnessQuestionThreadWorld{store: store, closed: make(chan *ThreadVersion, 8),
-		harnessTestWorld: newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Threads: store})}
+		harnessTestWorld: newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Threads: reached})}
 	t.Cleanup(store.AddListener(func(version *ThreadVersion) {
 		if !version.Thread.State.Counted() {
 			world.closed <- version
@@ -257,9 +265,26 @@ func TestThreadWaitingQuestionAnsweredLateKeepsTheOriginalTests(t *testing.T) {
 	}
 }
 
-// The agent settles the question itself later: its thread closes as withdrawn, with why.
+// A thread store whose close takes as long as anything else has to do.
+type harnessLastCloseThreads struct {
+	HarnessThreads
+}
+
+// Closes once every other goroutine of the bubble waits.
+func (self *harnessLastCloseThreads) Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error) {
+	synctest.Wait()
+	return self.HarnessThreads.Close(ctx, id, state, close, source)
+}
+
+// The agent settles the question itself later: its thread closes as withdrawn, with why. The run's end listed the
+// question as one that waits for the person where the close was slower than the run's last words.
 func TestThreadWaitingQuestionClosesWhenWithdrawn(t *testing.T) {
-	world := newHarnessQuestionThreadWorld(t)
+	synctest.Test(t, testThreadWaitingQuestionWithdrawn)
+}
+
+func testThreadWaitingQuestionWithdrawn(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessQuestionThreadWorldOn(t, store, &harnessLastCloseThreads{HarnessThreads: store})
 	withdraw, err := json.Marshal(map[string]string{"withdraw": world.card.Id.String(), "why": "The file is what the ticket names."})
 	if err != nil {
 		t.Fatal(err)
