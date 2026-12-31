@@ -325,6 +325,30 @@ func (self *SidecarSettings) pendingBindingRetryInterval() time.Duration {
 	return self.PendingBindingRetryInterval
 }
 
+// Whether the keychain holds a binding that an enrollment left unfinished, one that does not decode too. False where it
+// does not read: the run loop reads the identity in it next, which says why.
+func pendingBindingKept(secrets SidecarSecrets) bool {
+	encoded, err := secrets.Get(sidecarPendingBindingName)
+	clear(encoded)
+	return err == nil
+}
+
+// Wakes the run loop once enrollLock is free, whose holder kept a pass from judging the pending binding. The loop never
+// waits for it itself: a logout or an enrollment holds it across its requests, and may wait for the loop's next pass. One
+// wait serves each pass that meets a holder until its wake, which comes after its own moment with the lock too.
+func (self *Sidecar) wakeOnceEnrollmentIsFree() {
+	if !self.enrollmentAwaited.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		if recordLockContext(self.ctx, &self.enrollLock) == nil {
+			self.enrollLock.Unlock()
+		}
+		self.enrollmentAwaited.Store(false)
+		self.wake()
+	}()
+}
+
 // Whether the device goes on as before a binding that the run loop's try did not finish, err saying why: where api refused
 // the binding for good, so that nothing is pending any more, and where it refuses the candidate's client and still names
 // the committed binding as the newest. What it said of that last stands until it says otherwise, so a device that ran

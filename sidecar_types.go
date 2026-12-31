@@ -189,6 +189,8 @@ type Sidecar struct {
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
 	pendingBindingRetry sidecarRetryLoop
+	// Something waits for enrollLock to be free, to wake the run loop then (wakeOnceEnrollmentIsFree).
+	enrollmentAwaited atomic.Bool
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// This device's own statements by the entry api answered, which its log may not show yet (identity_pending.go).

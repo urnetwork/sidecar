@@ -213,12 +213,14 @@ func (self *Sidecar) run() {
 			return
 		}
 		self.reconciledInstanceState.Set("")
-		self.reconcile(instanceState)
-		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState})
+		bindingWaits := self.reconcile(instanceState)
+		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState, bindingWaits: bindingWaits})
 		if instanceState == SidecarInstanceOpen {
 			self.resumeHarnessStores()
 		}
-		self.reconciledInstanceState.Set(instanceState)
+		if !bindingWaits {
+			self.reconciledInstanceState.Set(instanceState)
+		}
 		select {
 		case <-self.ctx.Done():
 			return
@@ -237,6 +239,8 @@ func (self *Sidecar) run() {
 type sidecarPass struct {
 	wakeCount     uint64
 	instanceState SidecarInstanceState
+	// It could not judge a pending binding (reconcileOpen), so the loop has not settled: another pass follows by itself.
+	bindingWaits bool
 }
 
 // Waits until the run loop has acted on everything it was told and on the instance as it is now. A Sidecar starts
@@ -301,8 +305,9 @@ func (self *Sidecar) alarmHostCredentialStores() {
 	}
 }
 
-// Moves the lifecycle to match the instance's state and the network's keychain. Runs on the run loop only.
-func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
+// Moves the lifecycle to match the instance's state and the network's keychain. bindingWaits is reconcileOpen's. Runs on
+// the run loop only.
+func (self *Sidecar) reconcile(instanceState SidecarInstanceState) (bindingWaits bool) {
 	previousState := func() SidecarInstanceState {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -317,7 +322,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	case SidecarInstanceOpen:
 		// a store component serves before the first generation, so an island serves its Sidecar offline
 		self.reconcileStoreOpen()
-		self.reconcileOpen()
+		bindingWaits = self.reconcileOpen()
 	case SidecarInstanceLost:
 		// D-CORE-15: only the pass, a recovery code or the person's confirmation goes on from here
 		self.stopGeneration()
@@ -336,6 +341,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	if instanceState != SidecarInstanceOpen {
 		self.reconcileStoreLocked()
 	}
+	return bindingWaits
 }
 
 // A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).

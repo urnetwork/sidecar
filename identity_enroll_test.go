@@ -405,6 +405,15 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 // Starts the device again on its files with settings and transport, nil for the world's api.
 func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
 	t.Helper()
+	self.startAgainLocked(t, settings, transport)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startAgain up to the unlock of the keychain, which the caller makes.
+func (self *testEnrollWorld) startAgainLocked(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
+	t.Helper()
 	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -415,9 +424,6 @@ func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings,
 		transport = self.api
 	}
 	self.sidecar.sidecarApi.setTransport(transport)
-	if err := self.instance.Unlock(testPass); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // An enrollment with a plain auth key.
