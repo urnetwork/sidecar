@@ -49,6 +49,8 @@ type awkFiles struct {
 	openCount           int
 	// The program is told where files begin and end, and a line keeps its carriage return.
 	marks, keepsReturns bool
+	// The header that a count of lines doesn't leave out, nil for a program that counts none (counted_header.go).
+	header *countedHeader
 	// The number of the line that is read.
 	record func() int
 	// The last file that couldn't be written.
@@ -114,6 +116,10 @@ func (self *awkFiles) Open(name string) (fs.File, error) {
 	if err == nil || strings.HasPrefix(name, deviceFolder+"/") {
 		file, err = self.call.openStream(self.ctx, name, readOnly)
 	}
+	input := io.Reader(file)
+	if isInput {
+		input = self.header.reader(name, file)
+	}
 	if err != nil {
 		if isInput && self.marks {
 			self.mainError = errorText(err)
@@ -124,7 +130,7 @@ func (self *awkFiles) Open(name string) (fs.File, error) {
 		}
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	return &awkFile{File: file, info: info, reader: self.wrap(file, isInput)}, nil
+	return &awkFile{File: file, info: info, reader: self.wrap(input, isInput)}, nil
 }
 
 func (self *awkFiles) Create(name string) (io.WriteCloser, error) { return self.write(name, writeNew) }
@@ -334,6 +340,8 @@ func awk(ctx context.Context, call *Call) int {
 	if err := errors.Join(source.read()); err != nil {
 		return say(systemCause(err))
 	}
+	files.header = source.countedHeader()
+	defer files.header.tell()
 	if err := source.rewrite(); err != nil {
 		return say(err)
 	}
@@ -344,7 +352,7 @@ func awk(ctx context.Context, call *Call) int {
 		// the commands that it runs read it too
 		call.Stdin = &sharedInput{reader: call.Stdin}
 	}
-	config.Stdin = files.wrap(call.Stdin, true)
+	config.Stdin = files.wrap(files.header.reader("-", call.Stdin), true)
 	config.FileSystem = files
 	config.Exec = func(ctx context.Context, line string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (int, error) {
 		inner := *call

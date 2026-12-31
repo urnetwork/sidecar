@@ -98,6 +98,7 @@ func (self *Call) FailFiles(folder string, err error) int {
 	for _, err := range errs {
 		if file := (*fs.PathError)(nil); errors.As(err, &file) {
 			self.FailFile(path.Join(folder, file.Path), err)
+			self.watchUnsaved(path.Join(folder, file.Path), err)
 		} else {
 			self.Fail("%s", errorText(err))
 		}
