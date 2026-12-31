@@ -131,10 +131,12 @@ type SearchGroup struct {
 
 // What begins the key of a group by run, and of one that no hit names. An answer to an agent is read for secrets, and the
 // hex digits of a run's id or of a hash, alone in a field named "key", read as one (record_redact_entropy.go), so each says
-// what it is. A repo's key is its id as a UUID, which never reads as one.
+// what it is. A repo's key is its id as a UUID, which never reads as one. An agent that no label names is in its group's key
+// by its id, after the network and the sidecar.
 const (
-	searchGroupRunPrefix    = "run:"
-	searchGroupHiddenPrefix = "hidden:"
+	searchGroupRunPrefix     = "run:"
+	searchGroupHiddenPrefix  = "hidden:"
+	searchGroupAgentIdPrefix = "id:"
 )
 
 // The key a hit groups under by, and whether it groups at all.
@@ -149,7 +151,7 @@ func searchGroupKey(hit *SearchHit, by SearchGroupBy, networkId Id) (string, boo
 		agent := searchHitField(hit, searchFieldAgentLabel)
 		if agent == "" {
 			if agentId := searchHitField(hit, searchFieldAgentId); agentId != "" {
-				agent = "id:" + agentId
+				agent = searchGroupAgentIdPrefix + agentId
 			}
 		}
 		if hit.Signer == (Id{}) && agent == "" {

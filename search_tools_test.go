@@ -888,3 +888,28 @@ func TestSearchGroupKeysReadAsNoSecret(t *testing.T) {
 		t.Error("a run's id alone reads as no secret any more, so this test shows nothing")
 	}
 }
+
+// The ids in a group's key are written as every tool writes one, also a run's and an agent's that stand behind a word. A
+// label stays as it is, and so do the keys that ur's own search on the device takes.
+func TestAGroupsKeyHasItsIdsInTheOneForm(t *testing.T) {
+	network, sidecarId, id := NewId(), NewId(), NewId()
+	digits, agent := ToolIdDigits(id.String()), network.String()+"/"+sidecarId.String()+"/"
+	tools, places := &SearchTools{}, &SearchToolEnv{Places: NewEvsPlaces(&EvsPlacesArgs{NetworkId: network})}
+	for key, want := range map[string]string{
+		id.String():                      id.String(),
+		searchGroupRunPrefix + digits:    searchGroupRunPrefix + id.String(),
+		agent + "id:" + digits:           agent + "id:" + id.String(),
+		agent + "scout":                  agent + "scout",
+		agent + "notes/id:" + digits:     agent + "notes/id:" + digits,
+		searchGroupHiddenPrefix + digits: searchGroupHiddenPrefix + digits,
+		agent:                            agent,
+	} {
+		group := &SearchGroup{Key: key, Trust: SearchTrustOwn}
+		if out := tools.toolGroupOf(places, group, nil); out.Key != want {
+			t.Errorf("the key %s is written %s, not %s", key, out.Key, want)
+		}
+		if out := tools.toolGroupOf(&SearchToolEnv{}, group, nil); out.Key != key {
+			t.Errorf("the key %s is written %s on the device", key, out.Key)
+		}
+	}
+}
