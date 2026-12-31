@@ -112,7 +112,7 @@ func TestUrHarnessWorkPollRendersPlanAndTerminal(t *testing.T) {
 		Events: []json.RawMessage{testUrHarnessWorkEvent(t, fake.agent.Agent, 7, cleared)}}
 	wait()
 	output := stdout.String()
-	for _, line := range []string{"Work reported by the agent", "about 10 min left", "Stopped at", "Work · No goal"} {
+	for _, line := range []string{"Work reported by the agent", "about 10 min left", "Stopped at", "Work · Goal cleared"} {
 		if strings.Count(output, line) != 1 {
 			t.Errorf("expected one %q in %q", line, output)
 		}
@@ -128,21 +128,21 @@ func TestUrHarnessWorkClearShowsMeasuredActivity(t *testing.T) {
 		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, NeedsYou: 1},
 	}
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
-	working := "Work · Working · Needs you (1) · No goal"
+	working := "Work · Working · Needs you (1) · Goal cleared"
 	stdout.awaitContains(t, working)
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
 		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWaiting, NeedsYou: 1}}
-	waiting := "Work · Waiting · Needs you (1) · No goal"
+	waiting := "Work · Waiting · Needs you (1) · Goal cleared"
 	stdout.awaitContains(t, waiting)
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
 		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle}}
-	idle := "Work · Idle · No goal"
+	idle := "Work · Idle · Goal cleared"
 	stdout.awaitContains(t, idle)
 	fake.queue(1, true)
 	wait()
 	output := stdout.String()
 	after := -1
-	for _, line := range []string{working, waiting, idle, "Work · No goal"} {
+	for _, line := range []string{working, waiting, idle, "Work · Goal cleared"} {
 		line += "\n"
 		at := strings.Index(output, line)
 		if at <= after || strings.Count(output, line) != 1 {
@@ -294,8 +294,8 @@ func TestUrHarnessWorkCloseRecoversMissingClear(t *testing.T) {
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Gap: true, Closed: true}
 	wait()
 	output := stdout.String()
-	clearAt, closedAt := strings.Index(output, "Work · No goal"), strings.Index(output, "the run is closed")
-	if clearAt < 0 || closedAt <= clearAt || strings.Count(output, "No goal") != 1 {
+	clearAt, closedAt := strings.Index(output, "Work · Goal cleared"), strings.Index(output, "the run is closed")
+	if clearAt < 0 || closedAt <= clearAt || strings.Count(output, "Goal cleared") != 1 {
 		t.Fatalf("close did not render one clear before closing the view: %q", output)
 	}
 }
@@ -332,7 +332,7 @@ func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
 		stdout.awaitContains(t, "Waiting for the final work update.")
 		fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Closed: true}
 		wait()
-		if output := stdout.String(); strings.Contains(output, "No goal") || !strings.Contains(output, "the run is closed") {
+		if output := stdout.String(); strings.Contains(output, "Goal cleared") || !strings.Contains(output, "the run is closed") {
 			t.Fatalf("%s: an unavailable clear changed the closed view: %q", test.name, output)
 		}
 	}
@@ -364,7 +364,7 @@ func testUrHarnessWorkCloseGap(t *testing.T, mode string) {
 	want := "Stopped at 1 of 2 steps"
 	if mode != "missing" {
 		newer := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
-		want = "Work · No goal"
+		want = "Work · Goal cleared"
 		if mode == "replaced" {
 			replacement := *terminal.Work
 			replacement.GoalRevision, replacement.Revision, replacement.Goal = 3, 3, "New plan"
@@ -411,7 +411,7 @@ func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessClos
 		tty.lines <- "/quit"
 	}
 	wait()
-	if output := stdout.String(); strings.Contains(output, "Waiting for the final work update.") || strings.Contains(output, "No goal") {
+	if output := stdout.String(); strings.Contains(output, "Waiting for the final work update.") || strings.Contains(output, "Goal cleared") {
 		t.Fatalf("a close without a matching work run rendered final work: %q", output)
 	}
 }
@@ -592,7 +592,7 @@ func TestUrHarnessParallelStatus(t *testing.T) {
 		{On: "an earlier write", DurationMs: 59999},
 	}
 	view := &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, RunningCount: 3, NeedsYou: 1, Waits: waits}
-	line := urHarnessWorkStatus(view, nil)
+	line := urHarnessWorkStatus(view, nil, false)
 	if !strings.Contains(line, "Working · 1 waiting on you · 3 running · waiting on your approval to push · 4 min") ||
 		strings.Contains(line, "earlier write") {
 		t.Fatal(line)

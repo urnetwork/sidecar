@@ -528,7 +528,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22, SKL-24 and SKL-25, and `ur bash` (§61) and the help of
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-25, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-24. All are the
 repository's own Go tests too.
 
@@ -1620,6 +1620,7 @@ parentheses.
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
 | [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
+| [SKL-23](#skl-23) | A run without a plan shows what it did, in numbers | P1 | third pass, on M13a | package tests |
 | [SKL-24](#skl-24) | The network's time zone | P1 | third pass, on M13a | package tests |
 | [SKL-25](#skl-25) | An edit adds a line | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
@@ -2057,6 +2058,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
 | CO-278 | A change is looked at before it is made, for agents alone | [SHL-23](#shl-23) |
 | CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
+| CO-289 | A run without a plan shows what it did so far, in plain numbers | [SKL-23](#skl-23) |
 | CO-292 | An agent adds a line and a heading stays, it writes the file that its command reads, and changes a Git repository whatever looked at it before | [SKL-25](#skl-25), [SHL-14](#shl-14), [SHL-24](#shl-24) |
 
 **DESIGN-UI, the owner's statements.**
@@ -3094,7 +3096,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-22, SKL-24, SKL-25 and SHL-1 to SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-25 and SHL-1 to SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23326,6 +23328,16 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 **It holds when** — Every tool of the Harness that can change something, and every command of `ur bash`, begins what we say of a call with what it changed, counted, or with that nothing was changed. It holds for files, folders, links, modes and times, under `/evs` and in the run's own `/tmp`, for redirections, for commands behind `find`, `xargs`, `env` or a `sh -c`, for `ur evs write` in a script, and for each command of git that writes. A script that never came to its change says so. A command that only reads says nothing of changes. What waited for the person, or was refused, isn't told as done. A file in a folder that the person gave is told in the same words, and that one of theirs stood there isn't. A new tool or command that is on no list of the test fails it. A person's own `ur bash` prints what the real commands print, to the byte
 
 *In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`. *In* harness_tool_folder_test.go: `TestGivenFolderChangesAreTold`.
+
+<a id="skl-23"></a>
+
+##### SKL-23. A run without a plan shows what it did, in numbers
+
+*P1 · third pass, on M13a · package tests · from CO-289; §34.12*
+
+**It holds when** — A scripted run that reads one file twice, writes one, reads five in a loop of `ur_bash` and makes a call that is refused counts six files read, one written and each of its calls, with no word from its model. An approval counts as waiting while a call waits for it, and then as given or refused by the person's decision alone. A sub-agent's counts are in those of its lead, a file that both read once. After a command of a shell that isn't sidecar's the run has no count of files. A file is open from a script's opening to its closing, however the script ends. The status carries the numbers and no name; one of an older writer, or of a later version, reads as one without counts and is otherwise whole. A run that is opened again goes on from its numbers. A terminal says the counts in one line, leaves out what is nothing, and never says "No goal"
+
+*In* harness_run_counts_ext_test.go: `TestARunCountsWhatItDid`. *In* harness_run_counts_test.go, cli/harness_run_counts_test.go: all. *In* urbash/opened_test.go: `TestTheShellSaysWhichFilesAreOpen`.
 
 <a id="skl-24"></a>
 

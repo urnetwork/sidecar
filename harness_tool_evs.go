@@ -1185,6 +1185,7 @@ func (self *harnessEvsReadIn) read(ctx context.Context, tool *harnessDesignTool,
 	if info.Queued == nil {
 		harnessEvsActivity(ctx, call, network, ref.RepoId, ref.RefName, ref.Path, info.Version, 2)
 	}
+	call.runCounts().read(harnessWrittenChange{place: EvsPlace{RepoId: ref.RepoId, Ref: ref.RefName, Path: ref.Path}})
 	out.Content = text
 	out.Guidance, err = result.guidance(ctx, network, repo, ref.RepoId, ref.RefName)
 	if err != nil {
@@ -1485,8 +1486,11 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	copied := false
 	defer func() {
+		place := EvsPlace{RepoId: plan.repoId, Path: plan.path}
 		if err == nil && !copied {
-			call.wrotePlace(EvsPlace{RepoId: plan.repoId, Path: plan.path}, int64(len(plan.content)), plan.remove)
+			call.wrotePlace(place, int64(len(plan.content)), plan.remove)
+		} else if err == nil && !plan.remove {
+			call.runCounts().wrote(harnessWrittenChange{place: place})
 		}
 	}()
 	result := newHarnessDesignResult(call)

@@ -68,6 +68,8 @@ type HarnessLinkWork struct {
 	Seq uint64
 	// The agent works now.
 	Running bool
+	// What the run did up to its last settled turn that an event told, nil for none.
+	Counts *AgentWorkCounts
 }
 
 // See the file header.
@@ -85,8 +87,9 @@ type HarnessLinkLog struct {
 	entries  []harnessLinkEntry
 	// the entry named last, empty for none
 	leafId string
-	// what the events say of the plan
-	work HarnessLinkWork
+	// what the events say of the plan, and of what the run did
+	work   HarnessLinkWork
+	counts *AgentWorkCounts
 	// the thread that started last did so in the middle of something
 	isBroken bool
 	// how often the thread was to start again, and how often that was as it last started
@@ -119,7 +122,7 @@ func (self *HarnessLinkLog) Begin(start uint64) {
 	}
 	self.view.beginAt(self.agentId, start)
 	if self.begun {
-		self.meetings, self.entries, self.leafId, self.work = nil, nil, "", HarnessLinkWork{}
+		self.meetings, self.entries, self.leafId, self.work, self.counts = nil, nil, "", HarnessLinkWork{}, nil
 		self.restartWithLock()
 	}
 	self.begun = true
@@ -162,6 +165,10 @@ func (self *HarnessLinkLog) Add(event *HarnessEvent) {
 		// one that doesn't read leaves the plan unknown rather than the one before it
 		update := event.WorkUpdate()
 		self.work = HarnessLinkWork{Update: update, IsKnown: update != nil, Seq: event.Seq}
+	case HarnessEventUsage:
+		if meter := event.TurnMeter(); meter != nil && meter.Counts != nil {
+			self.counts = meter.Counts
+		}
 	}
 	entryId := ""
 	if event.Decode("entry", &entryId) && entryId != "" {
@@ -251,7 +258,7 @@ func (self *HarnessLinkLog) Work() *HarnessLinkWork {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	work := self.work
-	work.Running = self.running
+	work.Running, work.Counts = self.running, self.counts.copy()
 	return &work
 }
 

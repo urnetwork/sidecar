@@ -91,6 +91,8 @@ type AgentListEntry struct {
 	// When the run is due and how far its first pass is (AgentStatus), "" for a run with no deadline.
 	Deadline  string `json:"deadline,omitempty"`
 	FirstPass string `json:"first_pass,omitempty"`
+	// What its run did so far, nil beside a plan, where its device doesn't say, and in a model's list.
+	Counts *AgentWorkCounts `json:"counts,omitempty"`
 	// What the run's own check found when it last ended.
 	Check      *AgentStatusCheck `json:"check,omitempty"`
 	Summary    string            `json:"summary,omitempty"`
@@ -184,6 +186,9 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
 		}
+		if status.Status.Work == nil {
+			entry.Counts = status.Status.Counts.copy()
+		}
 		if !status.Status.Deadline.IsZero() {
 			entry.Deadline, entry.FirstPass = agentCardTimeText(status.Status.Deadline), status.Status.FirstPass
 		}
@@ -256,6 +261,10 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 		}
 		entry := agentListEntryOf(agent, now)
 		entry.Here = self.worksHere(agent.Card.Card)
+		if args.ForModel {
+			// numbers for the person's views: no other agent needs them
+			entry.Counts = nil
+		}
 		list.Agents = append(list.Agents, entry)
 	}
 	return list, nil

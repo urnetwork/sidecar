@@ -335,6 +335,10 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 			t.Fatal("the next admitted request changed the signed tool pair")
 		}
 	}
+	// the meter's counts say how many approvals the run was given, and not that this slot had one (CO-289)
+	meter := messages[0].TurnMeter()
+	meter.Counts = nil
+	messages[0].object.set(harnessTurnMeterMember, meter)
 	result, err := json.Marshal(messages[0])
 	if err != nil {
 		t.Fatal(err)

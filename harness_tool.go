@@ -495,6 +495,9 @@ type harnessToolCallResult struct {
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
 	call.setReading(true)
 	ran, err := harnessExecuteToolCall(ctx, call, spec, tool, args, update)
+	if err == nil && harnessHidesFiles[spec.Name] {
+		call.runCounts().hide()
+	}
 	ran, err = call.withoutPrivate(ctx, ran, err)
 	if read := call.setReading(false); !read {
 		return ran, err
