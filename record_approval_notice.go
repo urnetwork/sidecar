@@ -119,7 +119,10 @@ func approvalNoticePrefix() string {
 func approvalNoticeIdOf(path string) (Id, bool) {
 	name, ok := strings.CutPrefix(path, approvalNoticePrefix())
 	id, err := ParseIdDigits(name)
-	return id, ok && err == nil
+	if !ok || err != nil {
+		return Id{}, false
+	}
+	return id, true
 }
 
 // One notice version as the vault holds it.

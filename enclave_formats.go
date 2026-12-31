@@ -175,7 +175,10 @@ func EnclaveTagName(enclaveId Id) string {
 func ParseEnclaveTagName(name string) (Id, bool) {
 	digits, found := strings.CutPrefix(name, enclaveTagNamePrefix)
 	enclaveId, err := ParseIdDigits(digits)
-	return enclaveId, found && err == nil
+	if !found || err != nil {
+		return Id{}, false
+	}
+	return enclaveId, true
 }
 
 // B's bytes for args, in deterministic protobuf, the one encoding ParseEnclaveBootstrap reads, refusing args outside

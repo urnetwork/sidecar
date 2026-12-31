@@ -98,7 +98,10 @@ func cloudStackEntryId(entry *EvsListEntry) (Id, bool) {
 	}
 	name, found := strings.CutSuffix(string(entry.Name), ".json")
 	id, err := ParseIdDigits(name)
-	return id, found && err == nil && id != (Id{})
+	if !found || err != nil || id == (Id{}) {
+		return Id{}, false
+	}
+	return id, true
 }
 
 // A name no release writes is passed over: whoever wrote it must not hide the servers beside it.

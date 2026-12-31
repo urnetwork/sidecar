@@ -214,7 +214,10 @@ func aclImplicitTagMarkClaims(table *protocol.ConfigAtomTable, claimed func(tagI
 func aclImplicitTagEnclaveId(name string) (Id, bool) {
 	digits, found := strings.CutPrefix(name, "enclave-")
 	enclaveId, err := ParseIdDigits(digits)
-	return enclaveId, found && err == nil
+	if !found || err != nil {
+		return Id{}, false
+	}
+	return enclaveId, true
 }
 
 // The tags file as the head the input came from holds it, which only a flagged head's implicit tag owners read

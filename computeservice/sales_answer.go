@@ -271,7 +271,10 @@ func computeSalesQuestionNetwork(key string) (sidecar.Id, bool) {
 	}
 	raw, ok = strings.CutSuffix(raw, computeSalesQuestionSuffix)
 	networkId, err := sidecar.ParseIdDigits(raw)
-	return networkId, ok && err == nil && networkId != (sidecar.Id{})
+	if !ok || err != nil || networkId == (sidecar.Id{}) {
+		return sidecar.Id{}, false
+	}
+	return networkId, true
 }
 
 // Notes the network a key event asks for, on the subscriber's goroutine. A question missed while the subscription was
