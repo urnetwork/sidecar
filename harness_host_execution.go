@@ -240,7 +240,8 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	// The person waits on the agent they asked, so what its turn does goes on
 	// where heat pauses everything else (§35.19).
 	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, waiting: self.agent.parent == nil,
-		quick: self.job == nil || !self.job.background, on: HarnessWait{CallId: self.toolCallId}}
+		quick: self.job == nil || !self.job.background || self.job.briefly, long: self.job != nil && self.job.background,
+		on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
 	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
