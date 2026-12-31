@@ -124,28 +124,27 @@ func TestASessionClaimsInAVaultThatIsBeingFinished(t *testing.T) {
 		{name: "a session whose claim must be proved, as a page's", acquire: (*harnessSessionClaims).acquire},
 		{name: "the person's own on a device", acquire: (*harnessSessionClaims).acquireOwn},
 	} {
-		t.Run(start.name, func(t *testing.T) {
-			runId := NewId()
-			writer, claims, _ := testSessionClaimPair(t, runId)
-			store := newTestKeyingStore(writer.server)
-			writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: store})
-			unfinished := errors.New("the vault's making ended")
-			claims.makeVault = func(ctx context.Context) error { return unfinished }
-			if lease, err := start.acquire(claims, t.Context(), runId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || !errors.Is(err, unfinished) {
-				t.Errorf("a start in a vault that nobody finishes claimed %v: %v", lease, err)
-			}
-			asked := 0
-			claims.makeVault = func(ctx context.Context) error {
-				asked += 1
-				store.activate()
-				return nil
-			}
-			lease, err := start.acquire(claims, t.Context(), runId)
-			if err != nil || lease == nil || asked != 1 {
-				t.Fatalf("a start in a vault being finished claimed %v after asking for it %d times: %v", lease, asked, err)
-			}
-			lease.release()
-		})
+		t.Log(start.name)
+		runId := NewId()
+		writer, claims, _ := testSessionClaimPair(t, runId)
+		store := newTestKeyingStore(writer.server)
+		writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: store})
+		unfinished := errors.New("the vault's making ended")
+		claims.makeVault = func(ctx context.Context) error { return unfinished }
+		if lease, err := start.acquire(claims, t.Context(), runId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || !errors.Is(err, unfinished) {
+			t.Errorf("a start in a vault that nobody finishes claimed %v: %v", lease, err)
+		}
+		asked := 0
+		claims.makeVault = func(ctx context.Context) error {
+			asked += 1
+			store.activate()
+			return nil
+		}
+		lease, err := start.acquire(claims, t.Context(), runId)
+		if err != nil || lease == nil || asked != 1 {
+			t.Fatalf("a start in a vault being finished claimed %v after asking for it %d times: %v", lease, asked, err)
+		}
+		lease.release()
 	}
 }
 

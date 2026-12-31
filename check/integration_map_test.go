@@ -58,7 +58,7 @@ var integrationStandaloneCaseIds = []string{
 }
 
 // The cases §10.1 identifies as process, umbrella, marketing or outside the designs still need rows.
-var integrationNonTestCaseIds = []string{"CO-13", "CO-14", "CO-44", "UI-5", "UI-18", "UI-19", "UI-22"}
+var integrationNonTestCaseIds = []string{"CO-13", "CO-14", "CO-44", "UI-5", "UI-18", "UI-19", "UI-22", "UI-38", "UI-39", "UI-42"}
 
 var (
 	integrationScenarioPartPattern  = regexp.MustCompile(`\bS[0-9]+[a-z]\b`)

@@ -180,17 +180,16 @@ func evsMovedCatchUpWorlds() map[string]func(t *testing.T) *evsMovedCatchUpWorld
 // The catch-up asks for the EvsMoved once, takes the moved history by it, and goes on past it by this store's log.
 func TestEvsCatchUpOfAMovedRefAsksForItsEvsMoved(t *testing.T) {
 	for name, newWorld := range evsMovedCatchUpWorlds() {
-		t.Run(name, func(t *testing.T) {
-			world := newWorld(t)
-			world.site.serve(world.moved(t, world.admin, world.commits[2].chain, nil))
-			world.requireCaughtUp(t, "up to the store's head", 4)
-			if boundary := world.phone.client.MovedBoundary(world.repoId, world.refId); boundary == nil || boundary.Version != 3 {
-				t.Errorf("the boundary kept is %+v", boundary)
-			}
-			if count := world.site.reads(); count != 1 {
-				t.Errorf("the head was read %d times, want once", count)
-			}
-		})
+		t.Log(name)
+		world := newWorld(t)
+		world.site.serve(world.moved(t, world.admin, world.commits[2].chain, nil))
+		world.requireCaughtUp(t, "up to the store's head", 4)
+		if boundary := world.phone.client.MovedBoundary(world.repoId, world.refId); boundary == nil || boundary.Version != 3 {
+			t.Errorf("the boundary kept is %+v", boundary)
+		}
+		if count := world.site.reads(); count != 1 {
+			t.Errorf("the head was read %d times, want once", count)
+		}
 	}
 }
 
@@ -212,18 +211,17 @@ func TestEvsCatchUpOfAnotherLogsStatementsStillAlarms(t *testing.T) {
 		"a pin off the chain": SidecarEvsAlarmTamper, "a signer admitted later": SidecarEvsAlarmTamper, "pins that fall": SidecarEvsAlarmVersionRule,
 	}
 	for name, newWorld := range evsMovedCatchUpWorlds() {
-		t.Run(name, func(t *testing.T) {
-			world := newWorld(t)
-			world.requireAlarmed(t, "none served", 4, kinds[name])
+		t.Log(name)
+		world := newWorld(t)
+		world.requireAlarmed(t, "none served", 4, kinds[name])
 
-			world = newWorld(t)
-			world.site.serve(world.moved(t, newEvsTestSigner("not an admin"), world.commits[2].chain, nil))
-			world.requireAlarmed(t, "one that no admin signed", 4, kinds[name])
+		world = newWorld(t)
+		world.site.serve(world.moved(t, newEvsTestSigner("not an admin"), world.commits[2].chain, nil))
+		world.requireAlarmed(t, "one that no admin signed", 4, kinds[name])
 
-			world = newWorld(t)
-			world.site.serve(world.moved(t, world.admin, sha256.Sum256([]byte("another history")), nil))
-			world.requireAlarmed(t, "one over another history", 4, SidecarEvsAlarmTamper)
-		})
+		world = newWorld(t)
+		world.site.serve(world.moved(t, world.admin, sha256.Sum256([]byte("another history")), nil))
+		world.requireAlarmed(t, "one over another history", 4, SidecarEvsAlarmTamper)
 	}
 }
 
@@ -231,18 +229,17 @@ func TestEvsCatchUpOfAnotherLogsStatementsStillAlarms(t *testing.T) {
 // nobody accused, and the next exchange catches up.
 func TestEvsCatchUpWithTheAskUnansweredAccusesNobody(t *testing.T) {
 	for name, newWorld := range evsMovedCatchUpWorlds() {
-		t.Run(name, func(t *testing.T) {
-			world := newWorld(t)
-			world.site.serve(world.moved(t, world.admin, world.commits[2].chain, nil))
-			world.site.setSilent(true)
-			if result, err := world.catchUp(t, 4); result != HeadCheckCatchUpUnserved || err == nil {
-				t.Errorf("with no answer: %v: %v", result, err)
-			}
-			world.requirePin(t, "with no answer", 1)
-			evsTestRequireNoAlarm(t, "with no answer", world.phone)
-			world.site.setSilent(false)
-			world.requireCaughtUp(t, "once it answers", 4)
-		})
+		t.Log(name)
+		world := newWorld(t)
+		world.site.serve(world.moved(t, world.admin, world.commits[2].chain, nil))
+		world.site.setSilent(true)
+		if result, err := world.catchUp(t, 4); result != HeadCheckCatchUpUnserved || err == nil {
+			t.Errorf("with no answer: %v: %v", result, err)
+		}
+		world.requirePin(t, "with no answer", 1)
+		evsTestRequireNoAlarm(t, "with no answer", world.phone)
+		world.site.setSilent(false)
+		world.requireCaughtUp(t, "once it answers", 4)
 	}
 }
 

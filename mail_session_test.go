@@ -996,43 +996,42 @@ func TestMailSessionBdatAndAResetMidTransfer(t *testing.T) {
 func TestMailSessionEndingInsideTheLastChunkDepositsNothing(t *testing.T) {
 	message := testMailSessionMessage("cut")
 	for _, sentByteCount := range []int{0, len(message) / 2, len(message) - 1} {
-		t.Run(fmt.Sprintf("after %d of %d bytes", sentByteCount, len(message)), func(t *testing.T) {
-			world := newMailSessionTestServer(t, newMailReceiverTestWorld(t, nil), nil)
-			ended := make(chan struct{}, 2)
-			world.newReceiver(func(receiverArgs *MailReceiverArgs) {
-				receiverArgs.Serve = func(ctx context.Context, stream *MailReceiverStream) {
-					world.server.Serve(ctx, stream)
-					ended <- struct{}{}
-				}
-			})
-			world.startServing()
-			lastChunk := func(sent []byte) *mailSessionTestSender {
-				sender := world.open(testMailSessionIngress(t))
-				sender.envelope(testMailSessionAlice)
-				if err := sender.text.PrintfLine("BDAT %d LAST", len(message)); err != nil {
-					t.Fatal(err)
-				}
-				if 0 < len(sent) {
-					if _, err := sender.conn.Write(sent); err != nil {
-						t.Fatal(err)
-					}
-				}
-				return sender
-			}
-
-			lastChunk(message[:sentByteCount]).conn.Close()
-			<-ended
-			for _, deposit := range world.takenDeposits() {
-				t.Fatalf("a message cut after %d of its %d bytes was deposited, %d bytes of it", sentByteCount, len(message), len(deposit.message))
-			}
-
-			if code, reply := lastChunk(message).reply(); code != 250 {
-				t.Fatalf("the sender's retry answered %d %s", code, reply)
-			}
-			if deposits := world.takenDeposits(); len(deposits) != 1 || !bytes.Equal(deposits[0].message, message) {
-				t.Fatalf("the sender's retry left %d deposits, not the whole message once", len(deposits))
+		t.Logf("after %d of %d bytes", sentByteCount, len(message))
+		world := newMailSessionTestServer(t, newMailReceiverTestWorld(t, nil), nil)
+		ended := make(chan struct{}, 2)
+		world.newReceiver(func(receiverArgs *MailReceiverArgs) {
+			receiverArgs.Serve = func(ctx context.Context, stream *MailReceiverStream) {
+				world.server.Serve(ctx, stream)
+				ended <- struct{}{}
 			}
 		})
+		world.startServing()
+		lastChunk := func(sent []byte) *mailSessionTestSender {
+			sender := world.open(testMailSessionIngress(t))
+			sender.envelope(testMailSessionAlice)
+			if err := sender.text.PrintfLine("BDAT %d LAST", len(message)); err != nil {
+				t.Fatal(err)
+			}
+			if 0 < len(sent) {
+				if _, err := sender.conn.Write(sent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return sender
+		}
+
+		lastChunk(message[:sentByteCount]).conn.Close()
+		<-ended
+		for _, deposit := range world.takenDeposits() {
+			t.Fatalf("a message cut after %d of its %d bytes was deposited, %d bytes of it", sentByteCount, len(message), len(deposit.message))
+		}
+
+		if code, reply := lastChunk(message).reply(); code != 250 {
+			t.Fatalf("the sender's retry answered %d %s", code, reply)
+		}
+		if deposits := world.takenDeposits(); len(deposits) != 1 || !bytes.Equal(deposits[0].message, message) {
+			t.Fatalf("the sender's retry left %d deposits, not the whole message once", len(deposits))
+		}
 	}
 }
 

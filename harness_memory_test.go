@@ -411,26 +411,25 @@ func TestHarnessMemoryWhileTheNetworksConfigMovesOn(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
-			server.know(harnessMemoryPath)
-			member.vault.push(&evsTestChange{path: harnessMemoryPath, content: seeded})
-			world := newHarnessTestWorld(t, nil, nil, nil)
-			agent := world.agent(t, nil).(*harnessAgent)
-			world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
-			stands := testHarnessMemoryStored(t, member.core)
-			// under the act's own first read
-			var moved atomic.Bool
-			member.vault.beforeRead = func(*protocol.EvsReadRequest) {
-				if moved.CompareAndSwap(false, true) {
-					member.config.admitMemberDevice("a new device")
-				}
+		t.Log(name)
+		member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		server.know(harnessMemoryPath)
+		member.vault.push(&evsTestChange{path: harnessMemoryPath, content: seeded})
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
+		stands := testHarnessMemoryStored(t, member.core)
+		// under the act's own first read
+		var moved atomic.Bool
+		member.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if moved.CompareAndSwap(false, true) {
+				member.config.admitMemberDevice("a new device")
 			}
-			act(t, member.core, agent, stands)
-			if !moved.Load() {
-				t.Error("the config never moved on")
-			}
-		})
+		}
+		act(t, member.core, agent, stands)
+		if !moved.Load() {
+			t.Error("the config never moved on")
+		}
 	}
 }
 

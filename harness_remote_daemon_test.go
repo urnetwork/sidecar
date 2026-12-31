@@ -237,46 +237,45 @@ func TestHarnessRemoteDeviceKeyReviewFollowsConfig(t *testing.T) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 		}, want: func(uint64) string { return "SSH device key refused: this device's admission does not stand" }},
 	} {
-		t.Run(change.name, func(t *testing.T) {
-			device, net, client, transport := newTestSshRegistration(t)
-			testSshComponent(t, device)
-			browser := net.admitRemoteHarnessDevice("browser")
+		t.Log(change.name)
+		device, net, client, transport := newTestSshRegistration(t)
+		testSshComponent(t, device)
+		browser := net.admitRemoteHarnessDevice("browser")
+		if err := transport.publish(); err != nil {
+			t.Fatal(err)
+		}
+		checked := net.n
+		client.position = NewMonitorValue(checked)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		if change.post == nil {
+			device.settings.Ssh.ConfigWaitTimeout = time.Millisecond
+		}
+		client.noteHint(checked + 1)
+		var reply *HarnessRemoteReply
+		answered := make(chan error, 1)
+		go func() {
+			var err error
+			reply, err = testHarnessDaemonKeyReview(t, device)
+			answered <- err
+		}()
+		if change.post != nil {
+			testAwaitHarnessKeyWait(t, change.name, "testHarnessDaemonKeyReview", answered)
+			change.post(net, browser)
 			if err := transport.publish(); err != nil {
 				t.Fatal(err)
 			}
-			checked := net.n
-			client.position = NewMonitorValue(checked)
-			client.stopped = NewMonitorValue[*ConfigForkError](nil)
-			if change.post == nil {
-				device.settings.Ssh.ConfigWaitTimeout = time.Millisecond
+			client.position.Set(net.n)
+		}
+		err := <-answered
+		if change.want != nil {
+			if want := change.want(checked); err == nil || err.Error() != want {
+				t.Fatalf("the review gave %v, want the words %q", err, want)
 			}
-			client.noteHint(checked + 1)
-			var reply *HarnessRemoteReply
-			answered := make(chan error, 1)
-			go func() {
-				var err error
-				reply, err = testHarnessDaemonKeyReview(t, device)
-				answered <- err
-			}()
-			if change.post != nil {
-				testAwaitHarnessKeyWait(t, change.name, "testHarnessDaemonKeyReview", answered)
-				change.post(net, browser)
-				if err := transport.publish(); err != nil {
-					t.Fatal(err)
-				}
-				client.position.Set(net.n)
-			}
-			err := <-answered
-			if change.want != nil {
-				if want := change.want(checked); err == nil || err.Error() != want {
-					t.Fatalf("the review gave %v, want the words %q", err, want)
-				}
-			} else if err != nil || reply.Key == nil || reply.Key.Device != device.Identity().SidecarId.String() {
-				t.Fatalf("the review gave %+v and %v", reply, err)
-			}
-			if len(transport.posts) != 0 {
-				t.Fatalf("the review filed %d statements", len(transport.posts))
-			}
-		})
+		} else if err != nil || reply.Key == nil || reply.Key.Device != device.Identity().SidecarId.String() {
+			t.Fatalf("the review gave %+v and %v", reply, err)
+		}
+		if len(transport.posts) != 0 {
+			t.Fatalf("the review filed %d statements", len(transport.posts))
+		}
 	}
 }
