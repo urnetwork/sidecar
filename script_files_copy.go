@@ -36,6 +36,8 @@ const ScriptUncopied = "uncopied"
 
 const (
 	scriptGitName = ".git"
+	// Below a device's state, the copies of each network, of each caller.
+	scriptCopiesName = "scripts"
 	// Beside a history's export: the repo's version it was made at (script_copies_export.go).
 	scriptHistoryName = "ur-version"
 	// Whose copies those of the person's own scripts are, and those of an agent whose run isn't known.

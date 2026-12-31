@@ -131,7 +131,7 @@ func scriptCopiesDirectory(sidecar *Sidecar, networkId Id, caller string) string
 	if directory == "" {
 		return ""
 	}
-	return filepath.Join(directory, "scripts", networkId.String(), caller)
+	return filepath.Join(directory, scriptCopiesName, networkId.String(), caller)
 }
 
 // Makes the way for git in a repo's folder: for a git repo the folder its clone goes in, and for any other the export of

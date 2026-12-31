@@ -17309,8 +17309,8 @@ ur uninstall [<binary>…] [--all] [--yes] [--dry-run] [--project]
           no name: the installs the seals hold, as a checklist (38.13)
 ur doctor [--yes] [--dry-run]
           the computer's install and each instance's setup, checked and fixed (38.16)
-uninstall.sh [--dry-run] [--yes] [--purge]           macOS and Linux (38.14)
-uninstall.ps1 [-DryRun] [-Yes] [-Purge]              Windows
+uninstall.sh [--dry-run] [--yes] [--purge [--delete-working-copies]]   macOS and Linux (38.14)
+uninstall.ps1 [-DryRun] [-Yes] [-Purge [-DeleteWorkingCopies]]         Windows
 ```
 
 `--instance <i>`, which `ur` takes anywhere, names the instance; without it each command acts on the default instance, and `ur doctor` and the scripts on every instance the computer has.
@@ -17716,6 +17716,10 @@ ask       once, on /dev/tty, after the removal's own question: "Also delete ur's
           anything but y, keeps it; not asked where `ur` won't run, since the data then stays (38.14)
 --purge   answers yes: for each instance `ur uninstall-daemon --purge` signs the device out of each network,
           which revokes its client and `sidecar_id`, then deletes `<state>` and the key store's item
+copies    a working copy that a script made for git (§61.2) can hold commits, stashes, changes and files of
+          this device that are nowhere else. `--purge` names each such copy and stops before it asks or
+          removes anything; it goes on only with `--delete-working-copies`, which the scripts take too, as
+          `-DeleteWorkingCopies` on Windows, and hand on. Without it that instance is kept whole and named
 store     a store held only on this device is deleted only after owner decision 816's confirmation on
           /dev/tty, its size named and `ur storage export` offered; no flag skips it, so without a terminal
           that instance is kept whole and named, and the others go on

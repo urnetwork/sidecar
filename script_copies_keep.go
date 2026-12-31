@@ -6,7 +6,8 @@
 // export of a repository's history can always be made again, and goes once it is seen that it holds nothing else.
 //
 // What is only there is a commit, a stash, a changed or new file, and a file that git leaves out by a rule for itself, as a .env
-// with this device's keys. What stands in a folder that is left out whole, as what a build made, can be made again.
+// with this device's keys. What stands in a folder that is left out whole, as what a build made, can be made again. Before all of
+// a device's state is deleted, the same is asked of every copy (ScriptCopiesAlone).
 package sidecar
 
 import (
@@ -64,6 +65,40 @@ func keepScriptCopies(ctx context.Context, sidecar *Sidecar, networkId Id, setti
 		held, err := scriptCopyHeld(ctx, directory)
 		return err == nil && len(held) == 0
 	})
+}
+
+// A script's working copy with what in it is nowhere else, in words.
+type ScriptCopyAlone struct {
+	Directory string
+	Held      []string
+}
+
+// The working copies of scripts below a device's state that hold what is nowhere else, in the order of their folders. What can't
+// be read counts as such.
+func ScriptCopiesAlone(ctx context.Context, stateDirectory string) ([]*ScriptCopyAlone, error) {
+	copies, err := filepath.Glob(filepath.Join(stateDirectory, scriptCopiesName, "*", "*", "*"))
+	if err != nil {
+		return nil, err
+	}
+	alone := []*ScriptCopyAlone{}
+	for _, directory := range copies {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if isScriptCopyLeft(directory) || isScriptCopyEmpty(directory) || isScriptExportAlone(ctx, directory) {
+			continue
+		}
+		held, err := scriptCopyHeld(ctx, directory)
+		if errors.Is(err, ErrGitNoRepository) {
+			held = []string{"files that are in no repository"}
+		} else if err != nil {
+			held = []string{"what can't be read"}
+		}
+		if len(held) != 0 {
+			alone = append(alone, &ScriptCopyAlone{Directory: directory, Held: held})
+		}
+	}
+	return alone, ctx.Err()
 }
 
 // What of a copy is nowhere else, in words, none for one that holds nothing of its own.

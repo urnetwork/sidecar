@@ -72,11 +72,11 @@ func TestOldScriptCopiesGoOnceNothingIsOnlyThere(t *testing.T) {
 
 // A clone that nobody had used for two weeks went although a file of this device was only there: git leaves it out by a rule, and
 // so nothing told of it. Such a file keeps the clone. A folder that is left out whole doesn't, nor does a file that git has all the
-// same.
+// same. Before all of the state is deleted, the copies that hold something are named, with what it is.
 func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
 	const day = 24 * time.Hour
 	state := t.TempDir()
-	base := filepath.Join(state, "scripts", "network")
+	base := filepath.Join(state, scriptCopiesName, "network")
 	origin := filepath.Join(t.TempDir(), "origin")
 	if err := os.MkdirAll(origin, 0o700); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
 		}
 		return strings.Join(words, ", ")
 	}
-	left := []string{}
+	wants, left := []string{}, []string{}
 	for _, one := range []struct {
 		name   string
 		change func(directory string)
@@ -133,8 +133,19 @@ func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", one.name, words, one.want)
 		}
 		if one.want != "" {
-			left = append(left, one.name)
+			wants, left = append(wants, directory+": "+one.want), append(left, one.name)
 		}
+	}
+	named, err := ScriptCopiesAlone(t.Context(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{}
+	for _, copied := range named {
+		texts = append(texts, copied.Directory+": "+strings.Join(copied.Held, ", "))
+	}
+	if !slices.Equal(texts, wants) {
+		t.Errorf("named %q, want %q", texts, wants)
 	}
 	pruneScriptCopies(t.Context(), base, time.Now().Add(day), func(directory string) bool { return held(directory) == "" })
 	entries, err := os.ReadDir(filepath.Join(base, "run"))
