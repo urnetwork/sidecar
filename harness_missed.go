@@ -4,6 +4,7 @@
 // "exit 0", and the change was reported as made.
 //
 //	lines    a pattern with a line end in it, whose parts stand on lines that follow each other: those lines
+//	why      else the line that it fits but for white space, capitals or a sign (harness_missed_why.go)
 //	nearest  else the line that holds the most of its words
 //
 // Of the first file that sed left as it was, and of nothing more than the script itself read.
@@ -26,6 +27,9 @@ var harnessPatternLineEnd = sync.OnceValue(func() *regexp.Regexp { return regexp
 // Adds to what the lines say of a file that sed left as it was what it looked for and nearly found.
 func (self *harnessShellNoter) withMissed(ctx context.Context, lines []string) []string {
 	if len(lines) == 0 || len(self.seen.unchanged) == 0 || !strings.HasPrefix(lines[len(lines)-1], "Nothing was changed: ") {
+		return lines
+	}
+	if self.withMissedWhy(ctx, lines) {
 		return lines
 	}
 	name := self.seen.unchanged[0].name

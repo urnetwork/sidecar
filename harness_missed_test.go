@@ -18,7 +18,6 @@ func TestAReplacementThatFitsNothingSaysWhatIsNear(t *testing.T) {
 		{"length: 20,\\n  colour: 30", " fits s/length: 20,\\n  colour: 30/x/. sed takes one line at a time, and that text stands on 2:\n  2  \"  length: 20,\"\n  3  \"  colour: 30\""},
 		{"length: 20,\\n  colour: 40", " fits s/length: 20,\\n  colour: 40/x/. sed takes one line at a time, and the pattern has a line end in it"},
 		{"the rope is new now", ` fits s/the rope is new now/x/. The nearest is line 4: "- Buy new rope"`},
-		{"- Oil the lamp [new]", ` fits s/- Oil the lamp [new]/x/. The nearest is line 5: "- Oil the lamp [new]"`},
 		{"colur", ` fits s/colur/x/. The nearest is line 3: "  colour: 30"`},
 		// nothing near, and one word of many
 		{"paint", " fits s/paint/x/"},

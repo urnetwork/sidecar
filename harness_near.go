@@ -68,8 +68,8 @@ type HarnessScriptWatch interface {
 	Moved(from string, to string)
 	// A place of a line, valid until the call returns, that sed -i replaced in a file.
 	Replaced(name string, number int, line []byte, start int, end int)
-	// A file that sed -i left as it was, with its replacements as they were given, "" where it did more than that, and all
-	// that it looked for.
+	// A file that sed -i left as it was, with its replacements and its deletions by a pattern as they were given, "" where it
+	// did more than that, and all that it looked for.
 	Unchanged(name string, commands string, patterns []string)
 	// So many commands of a script that only lists them ran, and the others didn't, since one before them failed.
 	Skipped(ranCount int, count int)

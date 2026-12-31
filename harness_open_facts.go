@@ -62,6 +62,8 @@ type harnessOpenChange struct {
 	until    harnessOpenUntil
 	// Nothing in the file is near to what sed looked for.
 	isFar bool
+	// The call that does what that sed was to do, and what it does, "" for none (harness_missed_why.go).
+	what, call string
 	// It was the person's no, a rule's or a right's that is missing, and no other way leads there.
 	isRefused bool
 }
@@ -291,7 +293,7 @@ func (self *harnessShellNoter) failed(ctx context.Context) {
 	}
 	for _, one := range self.seen.unchanged {
 		if isEvsPlaceText(one.name) && !self.hitElsewhere(one.patterns) {
-			self.memory.failed(&harnessOpenChange{file: one.name, how: harnessOpenSed, isFar: self.missedIn(ctx, one) == ""})
+			self.memory.failed(self.missedChange(ctx, one))
 		}
 	}
 }
@@ -371,7 +373,7 @@ func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harness
 			name = change.file
 		}
 		at := slices.IndexFunc(groups, func(one *group) bool {
-			return one.turn == change.turn && one.how == change.how && one.why == change.why && one.until == change.until
+			return one.turn == change.turn && one.how == change.how && one.why == change.why && one.until == change.until && one.call == change.call
 		})
 		if at < 0 {
 			at, groups = len(groups), append(groups, &group{harnessOpenChange: change})
@@ -383,8 +385,7 @@ func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harness
 	for _, one := range groups {
 		names := harnessNoteNames(one.names, DefaultHarnessNoteSettings())
 		if one.how == harnessOpenSed {
-			facts.missed = append(facts.missed, &harnessEndFact{text: fmt.Sprintf("%s %s: your sed at turn %d fitted none of %s lines", names,
-				map[bool]string{true: "is as it was", false: "are as they were"}[len(one.names) == 1], one.turn, map[bool]string{true: "its", false: "their"}[len(one.names) == 1])})
+			facts.missed = append(facts.missed, one.missedFact(one.names, self.run))
 			continue
 		}
 		fact := fmt.Sprintf("turn %d: %s of %s failed", one.turn, one.how, names)
