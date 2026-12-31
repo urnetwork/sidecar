@@ -6633,7 +6633,7 @@ func (self *Sidecar) ModelEgresses() string            // json: the exits this d
                                                         // Models().SetSettings
 func (self *Sidecar) Models() *SidecarModels           // Catalog() json: names, labels, efforts, whether this device
                                                         // fits each local model; Recommended() json (§6.5's defaults);
-                                                        // Picker(json) json: the picker's rows for a task type
+                                                        // Picker(task, showAll) json: the picker's rows for a task type
                                                         // and its filters, each with its tag, gate and detail
                                                         // line, `local` and `free` on local rows and the
                                                         // device's own model's rank, and the recommended rows
@@ -6672,7 +6672,7 @@ func (self *Sidecar) Agents() *SidecarAgents            // List() json; Send(jso
 func (self *Sidecar) Calendar() *SidecarCalendar        // Links() json, never a secret; SetLink(json) error, its
                                                         // secret from the app's secure field; Connect(provider,
                                                         // listener) error, the OAuth forms by a connection (§25); RemoveLink(label) error;
-                                                        // List(json) json; Undo(entryId) error; Reconcile(approvalId,
+                                                        // List(json) json; Reconcile(approvalId,
                                                         // index, applied) error, for an uncertain write (§23)
 func (self *Sidecar) Connections() *SidecarConnections  // Services() json; List() json, never a token;
                                                         // Connect(json, listener) error; AddFeature(label, feature,
@@ -6744,29 +6744,37 @@ func (self *Sidecar) Support() *SidecarSupport          // Conversation(json) js
                                                         // their own act in the app's UI, a switch left out
                                                         // staying as it is; AddListener(...):
                                                         // support_update events (§28.9)
-func (self *Sidecar) Threads() *SidecarThreads          // §36: List(json) json, the open threads and what
+func (self *Sidecar) Threads() *SidecarThreads          // §36: List() json, the open threads and what
                                                         // waits now, grouped as the review shows them,
-                                                        // with the indicator's counts; Preview(idsJson)
+                                                        // with the indicator's counts; Preview(choice)
                                                         // json, what Finish or Drop would do, conflict
-                                                        // checks and what would be lost included;
-                                                        // Finish(json) json and Drop(json) json, the
-                                                        // person's own acts in the app's UI; Restore(id)
-                                                        // json; Folders() json and SetFolders(json) error;
+                                                        // checks and what would be lost included, with a
+                                                        // digest; Finish(choice, digest) error,
+                                                        // Drop(choice, digest) error and Restore(choice,
+                                                        // digest) error, the person's own acts in the app's
+                                                        // UI, each on what the preview showed; Folders()
+                                                        // json, FolderCoverage() json, AddFolder(path) error,
+                                                        // RemoveFolder(path) error; Policies() json,
+                                                        // Revoke(policy) error, SetWeekly(weekly) error,
+                                                        // Acknowledge(notice) error;
                                                         // AddListener(...): thread events (§7.6)
-func (self *Sidecar) Redactions() *SidecarRedactions    // §37: List(json) json, the list's asks and
+func (self *Sidecar) Redactions() *SidecarRedactions    // §37: List() json, the list's asks and
                                                         // decisions with where each value went;
-                                                        // Decide(id, "redact"|"keep") error; Preview(text)
-                                                        // json, the count and a sample of the places
-                                                        // that hold it; Redact(previewId) json; each
-                                                        // the person's own act in the app's UI; Secrets()
-                                                        // json and EraseSecret(name) error;
-                                                        // AddListener(...): redaction events (§7.6)
-func (self *Sidecar) HumanInputs() *SidecarHumanInputs  // §37.15: AddListener(...): human_input requests,
-                                                        // which the app shows in its own dialog;
-                                                        // Submit(id, valueBytes, keep) error, keep "call",
-                                                        // "run" or "save", and Cancel(id) error, the
-                                                        // person's own acts in the app's UI, never an
-                                                        // RPC answer; the value sealed at once
+                                                        // Decide(decisions) json, redact or keep for each;
+                                                        // Preview(value) json, the count and a sample of the
+                                                        // places that hold it; Redact(value) json;
+                                                        // Display(text) json, the text as the list has it
+                                                        // shown; Stores(entryIds) json and
+                                                        // RedactStores(entryIds, storeIds) json; Drop(askId)
+                                                        // json; each act the person's own in the app's UI;
+                                                        // SavedSecrets() json and EraseSavedSecret(shown)
+                                                        // error
+func (self *Sidecar) OpenHumanInputViewController() *SidecarHumanInputViewController
+                                                        // §37.15: the human_input requests, which the app
+                                                        // shows in its own dialog: submit a value, kept for
+                                                        // the call, the run or saved, and cancel, the
+                                                        // person's own acts in the app's UI, never an RPC
+                                                        // answer; the value sealed at once
 func (self *Sidecar) Files() *SidecarFiles              // §39: Find(json) json, files by name and by history,
                                                         // each with why it matched, and the coverage;
                                                         // Card(json) json; Open(json) json, an editing
