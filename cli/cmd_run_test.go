@@ -108,6 +108,47 @@ func TestUrRunSteerAndStop(t *testing.T) {
 	}
 }
 
+// A tool writes a run's id with dashes and a card without. An agent's start is answered in the tool's form, and the id
+// that its answer names is taken by each command (DESIGN-COMPUTE §31.5).
+func TestUrRunTakesAToolsId(t *testing.T) {
+	id := strings.Repeat("ab", 16)
+	written := sidecar.ToolIdTextOf(id)
+	if written == id {
+		t.Fatalf("a tool writes the id as %q", written)
+	}
+	card := map[string]string{"id": id, "state": "finished", "result": "the report"}
+	stand := &testUrModelsStand{replies: map[string][]any{
+		"runs.offers": {[]any{testUrRunOffer()}},
+		"runs.start":  {map[string]string{"run": written}},
+		"runs.list":   {[]any{card}, []any{card}},
+		"runs.steer":  {true},
+		"runs.stop":   {true},
+	}}
+	cli, out, _ := testUrModelsCli(t, stand, "yes", "yes", "yes", "yes")
+	for _, args := range [][]string{
+		{"ur", "run", "--model=opus 5.5", "the task"}, {"ur", "run", "show", strings.ToUpper(written)}, {"ur", "run", "steer", written, "next"}, {"ur", "run", "stop", written},
+	} {
+		if cli.main(t.Context(), args) != urExitOk {
+			t.Fatalf("%q: %s", args, out.stderr)
+		}
+	}
+	if shown := out.stdout.String(); !strings.HasPrefix(shown, "run "+id+"\n") || strings.Count(shown, "the report") != 2 {
+		t.Fatalf("the run reads %q", shown)
+	}
+	names, _, params := stand.recorded()
+	if !slices.Equal(names, []string{"runs.offers", "runs.start", "runs.list", "runs.list", "runs.steer", "runs.stop"}) {
+		t.Fatal(names)
+	}
+	for _, sent := range params[4:] {
+		if !strings.Contains(string(sent), `"run":"`+id+`"`) {
+			t.Errorf("the daemon was sent %s", sent)
+		}
+	}
+	if cli.main(t.Context(), []string{"ur", "run", "show", written[:8]}) == urExitOk {
+		t.Error("the start of an id was taken for the whole")
+	}
+}
+
 // A run that waits for something nobody here can end says what (DESIGN-COMPUTE §34.5).
 func TestUrRunSummaryNamesItsWait(t *testing.T) {
 	card := &sidecar.DaemonRunCard{Id: "run-id", State: "sent", Device: "dana-laptop", Waits: "dana-laptop, which is away"}
