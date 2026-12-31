@@ -1077,7 +1077,11 @@ func (self *EvsFiles) change(ctx context.Context, repo *Repo, changes ...*Change
 	}
 	written := []*openFile{}
 	for _, change := range changes {
-		target.add(repo, change)
+		if target == self.buffer {
+			self.bufferWithLock(repo, change)
+		} else {
+			target.add(repo, change)
+		}
 		self.placeChangeCounts[placeKey{repo: repo, path: change.Path}] += 1
 		if change.opened != nil {
 			written = append(written, change.opened)
@@ -1119,9 +1123,7 @@ func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
 		}
 		for repo := range changes.repoChanges {
 			for _, change := range changes.changes(repo) {
-				if self.freshenWithLock(repo, change) {
-					self.buffer.add(repo, change)
-				}
+				self.bufferWithLock(repo, change)
 			}
 		}
 		return true
@@ -1131,6 +1133,21 @@ func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
 		return nil
 	}
 	return self.save(ctx, changes)
+}
+
+// Puts a change into the buffer, as the file is now and not as it was when the change was made: another command may have
+// written to it since. The buffer has the file open until it is saved, so that whoever opens it meanwhile, sync's own time
+// included, goes on with all that is in it.
+func (self *evsState) bufferWithLock(repo *Repo, change *Change) {
+	if !self.freshenWithLock(repo, change) {
+		return
+	}
+	before := self.buffer.of(repo, change.Path)
+	if opened := change.opened; opened != nil && (before == nil || before.opened != opened) {
+		opened.useCount += 1
+		self.buffer.openFiles = append(self.buffer.openFiles, opened)
+	}
+	self.buffer.add(repo, change)
 }
 
 // Brings a change that is about to be saved to what the script has done since it was made: a file has all that was
@@ -1627,11 +1644,12 @@ func (self *EvsFiles) buffered() (count int, isOpen bool) {
 // Drops what a buffer still holds, and answers how many changes that were.
 func (self *EvsFiles) Drop() int {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.buffer == nil {
+	dropped := self.buffer
+	self.buffer = nil
+	self.stateLock.Unlock()
+	if dropped == nil {
 		return 0
 	}
-	count := self.buffer.count
-	self.buffer = nil
-	return count
+	self.endUses(dropped.openFiles...)
+	return dropped.count
 }

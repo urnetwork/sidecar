@@ -23372,7 +23372,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — Without a buffer, each file is on another device before the script ends. With one, nothing is until `sync`, and then all of it in one push for each repository. A script that ends or fails inside a buffer changes nothing
 
-*In* urbash/evs_fake_test.go: `TestBufferHoldsUntilSync`. *In* daemon_script_test.go: `TestScriptSavesInOnePush`.
+*In* urbash/evs_fake_test.go: `TestBufferHoldsUntilSync`. *In* daemon_script_test.go: `TestScriptSavesInOnePush`. *In* urbash/buffer_append_test.go: `TestALineAddedBesideAnotherStaysInABuffer`, `TestALineAddedAroundASyncLeavesWhatOthersSaved`.
 
 <a id="shl-11"></a>
 
