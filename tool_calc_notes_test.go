@@ -5,26 +5,28 @@ package sidecar
 import (
 	"context"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/calc"
 )
 
-// The files of a script for ur calc.
-type testNoteCalcFiles struct {
-	script *testNoteScript
-	repoId Id
+// ur calc over files, and its status. The package of a command is none that the root imports, in its own tests either, so
+// tool_calc_ext_test.go sets it.
+var CalcForTest func(ctx context.Context, words []string, files *CalcFilesForTest, stdout io.Writer, stderr io.Writer) int
+
+type CalcFilesForTest struct {
+	// Whether a file is there, and for one that isn't those beside it.
+	Find func(word string) (isThere bool, neighbours []string)
+	Read func(name string) string
 }
 
-func (self *testNoteCalcFiles) Find(_ context.Context, word string) (*calc.File, error) {
-	return &calc.File{Name: word, IsThere: strings.HasPrefix(word, "/evs/")}, nil
-}
-
-func (self *testNoteCalcFiles) Open(_ context.Context, name string) (io.ReadCloser, error) {
-	text, _ := self.script.read(self.repoId, strings.TrimPrefix(name, "/evs/shed/"))
-	return io.NopCloser(strings.NewReader(text)), nil
+func testCalc(t *testing.T, ctx context.Context, words []string, files *CalcFilesForTest, stdout io.Writer, stderr io.Writer) int {
+	t.Helper()
+	if CalcForTest == nil {
+		t.Fatal("this program is built without tool_calc_ext_test.go")
+	}
+	return CalcForTest(ctx, words, files, stdout, stderr)
 }
 
 // ur calc says itself how many rows and which days each of several files has, so that no line beside its output says it
@@ -40,8 +42,15 @@ func TestShellLeavesOutWhatCalcSaid(t *testing.T) {
 		world.repo.put("4/a.csv", "day,who,sum\n2026-05-04,Orin,3\n", own, &EvsPushProvenance{})
 		return world.answer(t, "ur calc", func(script *testNoteScript) {
 			stdout, stderr := &strings.Builder{}, &strings.Builder{}
+			files := &CalcFilesForTest{
+				Find: func(word string) (bool, []string) { return strings.HasPrefix(word, "/evs/"), nil },
+				Read: func(name string) string {
+					text, _ := script.read(world.repoId, strings.TrimPrefix(name, "/evs/shed/"))
+					return text
+				},
+			}
 			for _, words := range calls {
-				script.end.Status = calc.Run(script.ctx, &calc.Args{Words: words, Files: &testNoteCalcFiles{script: script, repoId: world.repoId}, Stdout: stdout, Stderr: stderr, HasHeader: ToolTableHasHeader})
+				script.end.Status = testCalc(t, script.ctx, words, files, stdout, stderr)
 			}
 			if script.end.Stdout = stdout.String(); isHeard {
 				script.end.Stderr = stderr.String()
@@ -83,28 +92,19 @@ func TestShellLeavesOutWhatCalcSaid(t *testing.T) {
 	}
 }
 
-// The files of a call of ur calc by their names.
-type testNoteCalcTexts map[string]string
-
-func (self testNoteCalcTexts) Find(_ context.Context, word string) (*calc.File, error) {
-	_, isThere := self[word]
-	found := &calc.File{Name: word, IsThere: isThere}
-	for name := range self {
-		if strings.HasPrefix(word, "/evs/") && !isThere {
-			found.Neighbours = append(found.Neighbours, name)
-		}
-	}
-	return found, nil
-}
-
-func (self testNoteCalcTexts) Open(_ context.Context, name string) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(self[name])), nil
-}
-
-// What a call of ur calc says beside its answer.
-func testCalcSays(t *testing.T, files map[string]string, words ...string) string {
+// What a call of ur calc says beside its answer, of files by their names.
+func testCalcSays(t *testing.T, texts map[string]string, words ...string) string {
 	t.Helper()
 	stderr := &strings.Builder{}
-	calc.Run(t.Context(), &calc.Args{Words: words, Files: testNoteCalcTexts(files), Stdout: io.Discard, Stderr: stderr, HasHeader: ToolTableHasHeader})
+	files := &CalcFilesForTest{
+		Find: func(word string) (isThere bool, neighbours []string) {
+			if _, isThere = texts[word]; !isThere && strings.HasPrefix(word, "/evs/") {
+				neighbours = slices.Collect(maps.Keys(texts))
+			}
+			return isThere, neighbours
+		},
+		Read: func(name string) string { return texts[name] },
+	}
+	testCalc(t, t.Context(), words, files, io.Discard, stderr)
 	return stderr.String()
 }
