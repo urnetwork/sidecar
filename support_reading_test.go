@@ -205,6 +205,31 @@ func newSupportReadingFixtureOnClock(t *testing.T, net *testConfigNet, device te
 	return &supportReadingFixture{backend: backend, enrollment: enrollment, running: running, client: client, config: config, person: device}
 }
 
+// Turns support on for a person who agreed to its notice. The service's calls end inside the test, unanswered, so a pass
+// that a message wakes posts nothing to the host it names.
+func (self *supportReadingFixture) openService() {
+	unreachable := supportReadingEventTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("the test's support service answers nobody")
+	})
+	self.client.service = newSupportService(&http.Client{Transport: unreachable}, self.client.settings)
+	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
+	self.client.SetSources(sources.all())
+	self.client.settings.ServiceEnabled = true
+}
+
+// Holds the config client's lock as a follow of the network's log does, until end. The tries are a device's own
+// meanwhile: the fixture's many each read the config anew.
+func (self *supportReadingFixture) follow() (end func()) {
+	settings := self.client.settings
+	attemptCount := settings.ScopeAttemptCount
+	settings.ScopeAttemptCount = DefaultSupportSettings().ScopeAttemptCount
+	self.config.followLock.Lock()
+	return func() {
+		self.config.followLock.Unlock()
+		settings.ScopeAttemptCount = attemptCount
+	}
+}
+
 // Uses the signed member device's test identity and a freshly generated synthetic client key.
 func supportReadingKeys(t *testing.T, device testConfigDevice) *sidecarIdentityKeys {
 	t.Helper()
@@ -781,9 +806,7 @@ func TestSupportScopeOutlivesConfigEntriesAboutOthers(t *testing.T) {
 		t.Fatalf("the page across a bystander's admission: %+v", page)
 	}
 
-	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
-	client.SetSources(sources.all())
-	client.settings.ServiceEnabled = true
+	fixture.openService()
 	client.recordedReaders = func(context.Context, string, uint32) (supportReaderPair, error) {
 		join()
 		return supportReaderPair{}, nil
@@ -961,9 +984,7 @@ func TestSupportSaysTryAgainWhileAFollowHoldsItsLock(t *testing.T) {
 	fixture := newSupportReadingFixture(t)
 	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
 	client, networkId := fixture.client, fixture.enrollment.networkId
-	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
-	client.SetSources(sources.all())
-	client.settings.ServiceEnabled = true
+	fixture.openService()
 	person := func() (*SupportSendAnswer, error) {
 		result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
 		return client.SendAnswer(SupportSurfacePerson, result, err)
@@ -976,13 +997,13 @@ func TestSupportSaysTryAgainWhileAFollowHoldsItsLock(t *testing.T) {
 		return err
 	}
 
-	fixture.config.followLock.Lock()
+	end := fixture.follow()
 	answer, answerErr := person()
 	agentErr := agent()
 	_, pageErr := fixture.running.SupportPageForNetwork(t.Context(), networkId, nil)
 	markErr := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2)
 	_, outboxErr := client.Outbox(t.Context())
-	fixture.config.followLock.Unlock()
+	end()
 
 	want := `{"refusal":"support_busy","detail":"this device's settings couldn't be checked just now, so nothing was done: try again",` +
 		`"refused":{"code":"support_busy"}}`
@@ -1009,17 +1030,16 @@ func TestSupportHeldLockAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T)
 	fixture := newSupportReadingFixture(t)
 	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
 	client := fixture.client
-	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
-	client.SetSources(sources.all())
-	client.settings.ServiceEnabled = true
-	follow := func() { fixture.config.followLock.Lock() }
+	fixture.openService()
+	var end func()
+	follow := func() { end = fixture.follow() }
 	// the view's change, after the message's own file
 	fixture.backend.afterFileSync.Store(&follow)
 	result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
-	if fixture.backend.afterFileSync.Load() != nil {
+	if end == nil {
 		t.Fatal("the follow never began")
 	}
-	fixture.config.followLock.Unlock()
+	end()
 	if result != nil || !errors.Is(err, ErrSupportSendUncertain) || errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("a message in the outbox: %+v, %v", result, err)
 	}
