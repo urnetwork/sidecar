@@ -1,0 +1,22 @@
+ur licenses: what this ur is made of, and each part's license
+
+ur is made with the work of many others, and their licenses ask that the texts
+come with every copy. By itself this lists each part in a line: its name, its
+version and its license, with ur's own first. It asks nobody and needs no
+sign-in.
+
+Options:
+  <name>  one part, with its whole text; a piece of its name is enough
+  --json  JSON, for a program to read
+
+Examples:
+  ur licenses
+      every part of this ur
+  ur licenses ur
+      ur's own license, and what it says of the work in its source
+  ur licenses gojq
+      the text of github.com/itchyny/gojq
+
+See also:
+  ur release
+  ur disclosures
