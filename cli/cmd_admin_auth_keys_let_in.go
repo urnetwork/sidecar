@@ -85,7 +85,7 @@ func (self *urAuthKeyAsked) check(ctx context.Context, cli *urCli, network strin
 		unknown = "no role of the Team's own is called " + self.role + ", or it has no tag for devices. ur acl role list shows them"
 		self.shown, key = "the role "+self.role, ""
 		for _, role := range access.Roles {
-			if role != nil && role.Kind == sidecar.TeamAccessRoleOwn && (strings.EqualFold(role.Name, self.role) || role.RoleId != nil && role.RoleId.String() == self.role) {
+			if role != nil && role.Kind == sidecar.TeamAccessRoleOwn && (strings.EqualFold(role.Name, self.role) || role.RoleId != nil && sidecar.ToolIdNames(self.role, *role.RoleId)) {
 				key = role.Tag
 			}
 		}

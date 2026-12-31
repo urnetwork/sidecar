@@ -55,7 +55,7 @@ func newTestUrMailDeletions() *testUrMailDeletions {
 	}
 }
 
-// Each removed device has a line: its name, or the start of its id where it has none or shares it. No name acts on the
+// Each removed device has a line: its name, or its id where it has none or shares it. No name acts on the
 // terminal.
 func TestUrMailDeletionsLists(t *testing.T) {
 	deletions := newTestUrMailDeletions()
@@ -68,9 +68,9 @@ func TestUrMailDeletionsLists(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	want := []string{
 		"old-phone: 4 logins (Bank, " + testUrMailHostileShown + " and 2 more) and 1 message",
-		sidecar.Id{0x52}.String()[:8] + ": 7 messages",
-		"tablet (" + sidecar.Id{0x53}.String()[:8] + "): 1 login",
-		"Tablet (" + sidecar.Id{0x54}.String()[:8] + "): 2 logins",
+		sidecar.Id{0x52}.String() + ": 7 messages",
+		"tablet (" + sidecar.Id{0x53}.String() + "): 1 login",
+		"Tablet (" + sidecar.Id{0x54}.String() + "): 2 logins",
 	}
 	if len(lines) != 6 || !strings.Contains(lines[0], "nothing is gone yet") || !slices.Equal(lines[1:5], want) || !strings.Contains(lines[5], "ur mail deletions keep") ||
 		strings.ContainsRune(stdout, '\x1b') {
@@ -109,7 +109,8 @@ func TestUrMailDeletionsAnswerWhatWasShown(t *testing.T) {
 	}
 	cli.openTty = openTty
 	terminal.output()
-	for _, name := range []string{"new-phone", "tablet"} {
+	// the start of an id names none: the answer deletes for good
+	for _, name := range []string{"new-phone", "tablet", sidecar.Id{0x52}.String()[:8]} {
 		if code := testUrRun(cli, "mail", "deletions", "delete", name); code != urExitFailed || len(deletions.answered) != 0 || terminal.tty.written.Len() != 0 {
 			t.Errorf("%s: exit %d, sent %+v, asked %q", name, code, deletions.answered, terminal.tty.written.String())
 		}
@@ -133,7 +134,7 @@ func TestUrMailDeletionsAnswerWhatWasShown(t *testing.T) {
 		says    string
 	}{
 		{"delete", "OLD-phone", sidecar.Id{0x51}, "the phone's", sidecar.MailUncheckedDelete, "deleted for good: 4 logins and 1 message"},
-		{"keep", sidecar.Id{0x52}.String()[:8], sidecar.Id{0x52}, "the nameless one's", sidecar.MailUncheckedKeep, "won't ask about them again"},
+		{"keep", sidecar.ToolIdDigits(sidecar.Id{0x52}.String()), sidecar.Id{0x52}, "the nameless one's", sidecar.MailUncheckedKeep, "won't ask about them again"},
 		{"keep", sidecar.Id{0x54}.String(), sidecar.Id{0x54}, "the second tablet's", sidecar.MailUncheckedKeep, "won't ask about them again"},
 	} {
 		terminal.output()

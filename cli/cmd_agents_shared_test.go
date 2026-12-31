@@ -147,7 +147,8 @@ func TestAgentsAskSaysWhatItAsks(t *testing.T) {
 	shared.cli.stdoutIsTerminal = func() bool { return true }
 
 	began := time.Now()
-	code, asked, printed := shared.run("y", "ask", ref, "--prompt", "--limit=25", "--for=1h", "--reason=to fix the build")
+	digits := strings.ToUpper(strings.ReplaceAll(ref, "-", ""))
+	code, asked, printed := shared.run("y", "ask", digits, "--prompt", "--limit=25", "--for=1h", "--reason=to fix the build")
 	params := &sidecar.DaemonTeamAgentAskParams{}
 	if code != urExitOk || shared.daemon.take(t, params) != sidecar.DaemonMethodTeamAgentAsk {
 		t.Fatalf("exit %d: %s", code, printed)

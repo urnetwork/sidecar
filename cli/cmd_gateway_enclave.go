@@ -31,7 +31,7 @@ func urContainerGatewayGrant(ctx context.Context, call urContainerCall, request 
 	}
 	if !grant.Container || grant.Port <= 0 || grant.Port > 65535 || grant.NetworkId == (sidecar.Id{}) ||
 		grant.Harness != request.Harness || grant.Agent != grant.Harness ||
-		request.Agent != "" && request.Agent != grant.Agent || request.Network != "" && request.Network != grant.NetworkId.String() {
+		request.Agent != "" && request.Agent != grant.Agent || request.Network != "" && !sidecar.ToolIdNames(request.Network, grant.NetworkId) {
 		return nil, sidecar.ErrEnclaveContainerNoGrant
 	}
 	return grant, nil

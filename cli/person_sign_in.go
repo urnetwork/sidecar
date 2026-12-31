@@ -290,7 +290,7 @@ func (self *urPersonSignIn) take(byJwt string) error {
 // Goes on in the network called name, one that the person's own account signs in to, with a sign-in there; the one before
 // ends. "" and the sign-in's own network change nothing.
 func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) error {
-	if name == "" || name == self.networkName || name == self.networkId.String() {
+	if name == "" || name == self.networkName || sidecar.ToolIdNames(name, self.networkId) {
 		return nil
 	}
 	list := &struct {
@@ -303,7 +303,7 @@ func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) e
 		return err
 	}
 	for _, network := range list.Networks {
-		if network == nil || network.NetworkName != name && network.NetworkId.String() != name {
+		if network == nil || network.NetworkName != name && !sidecar.ToolIdNames(name, network.NetworkId) {
 			continue
 		}
 		answer := &struct {

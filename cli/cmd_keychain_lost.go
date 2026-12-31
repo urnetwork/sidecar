@@ -62,7 +62,7 @@ func urLostKeysScope(ctx context.Context, cli *urCli, options docopt.Opts) (scop
 	}
 	lost := slices.DeleteFunc(slices.Clone(status.Networks), func(network urNetworkStatus) bool {
 		// a lost network's name lies sealed with its keys, so --network can name it by id alone
-		return network.Reason != string(sidecar.SidecarReasonKeystoreLost) || scope.Network != "" && scope.Network != network.NetworkId.String()
+		return network.Reason != string(sidecar.SidecarReasonKeystoreLost) || scope.Network != "" && !sidecar.ToolIdNames(scope.Network, network.NetworkId)
 	})
 	switch {
 	case scope.Network != "":
@@ -176,7 +176,7 @@ func urKeptDeviceScope(ctx context.Context, cli *urCli, options docopt.Opts) (sc
 	}
 	kept := slices.DeleteFunc(slices.Clone(status.Networks), func(network urNetworkStatus) bool {
 		// as for a lost network, --network can name it by id alone
-		return len(network.KeptDevices) == 0 || name != "" && name != network.NetworkId.String()
+		return len(network.KeptDevices) == 0 || name != "" && !sidecar.ToolIdNames(name, network.NetworkId)
 	})
 	switch {
 	case len(kept) == 0:

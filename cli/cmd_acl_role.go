@@ -49,7 +49,7 @@ func urAclRoleOf(access *sidecar.TeamAccess, text string) (*sidecar.TeamAccessRo
 	for _, role := range access.Roles {
 		switch role.Kind {
 		case sidecar.TeamAccessRoleOwn:
-			if role.RoleId != nil && role.RoleId.String() == id {
+			if role.RoleId != nil && sidecar.ToolIdNames(id, *role.RoleId) {
 				return role, nil
 			}
 			if urAclLooksLike(role.Name, text) {

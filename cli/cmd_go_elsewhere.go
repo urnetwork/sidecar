@@ -60,7 +60,7 @@ func urGoRunOn(app *sidecar.GoApp, device string) (*sidecar.GoAppRunView, error)
 	}
 	found := []*sidecar.GoAppRunView{}
 	for _, run := range app.Runs {
-		if run.DeviceId.String() == device {
+		if sidecar.ToolIdNames(device, run.DeviceId) {
 			return run, nil
 		}
 		if run.DeviceName == device {
@@ -164,7 +164,7 @@ func (self *urGoDaemonHost) runOn(ctx context.Context, cli *urCli, network strin
 		return nil
 	}
 	found := slices.DeleteFunc(slices.Clone(places.Places), func(place *sidecar.GoAppPlace) bool {
-		return place.DeviceId.String() != device && place.DeviceName != device
+		return !sidecar.ToolIdNames(device, place.DeviceId) && place.DeviceName != device
 	})
 	switch {
 	case len(found) == 0:
