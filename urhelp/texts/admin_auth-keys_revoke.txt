@@ -1,0 +1,14 @@
+ur admin auth-keys revoke: end a key, so that no more devices come with it
+
+Asks for your yes. The devices that came with it stay: ur devices revoke takes
+one out. You sign in on the terminal for this command alone.
+
+Examples:
+  ur admin auth-keys revoke 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      ends that key
+  ur admin auth-keys revoke 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum
+      the same, in your network plum
+
+See also:
+  ur admin auth-keys
+  ur devices revoke

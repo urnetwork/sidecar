@@ -154,18 +154,17 @@ type programImportDay struct {
 
 // Only the authenticated monthly statement can prove a zero. The recent
 // spend card can truncate an active month and has no complete agent total.
-func (self *programImportInstall) applyStatement(charges *ProgramImportCharges, statement *ComputeStatementView, now time.Time) error {
+func (self *programImportInstall) applyStatement(charges *ProgramImportCharges, statement *ComputeStatement, now time.Time) error {
 	if statement == nil || statement.Rows == nil || statement.Month != charges.Period || statement.Month != now.UTC().Format("2006-01") {
 		return ErrProgramImportChanged
 	}
 	today := now.UTC().Format(time.DateOnly)
 	var running, model int64
 	seen := map[programImportDay]bool{}
-	for _, named := range statement.Rows {
-		if named == nil || named.Row == nil {
+	for _, row := range statement.Rows {
+		if row == nil {
 			return ErrProgramImportChanged
 		}
-		row := named.Row
 		enclave := row.EnclaveId != nil && self.enclaveIds[*row.EnclaveId]
 		agent := row.AgentId != nil && *row.AgentId == charges.BillingAgentId
 		if !enclave && !agent {
@@ -375,7 +374,7 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 	if err != nil {
 		return nil, err
 	}
-	statement, err := client.Statement(ctx, charges.Period)
+	statement, err := client.statement(ctx, charges.Period)
 	if err != nil {
 		return nil, err
 	}

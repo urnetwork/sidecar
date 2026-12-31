@@ -1,0 +1,16 @@
+ur directory deny: say no to a request for access
+
+Shows who asks and for what, and asks you. It needs a terminal.
+
+Options:
+  --note=<text>  why, in quotes, for the one who asked
+
+Examples:
+  ur directory deny 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      denies it, after your yes
+  ur directory deny 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --note="Ask Lee first"
+      with a word on why
+
+See also:
+  ur directory requests
+  ur directory approve

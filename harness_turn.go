@@ -193,13 +193,16 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		return
 	}
 	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
+	if input.waiting != nil {
+		self.deliverInboxNote(ctx, input.waiting.note, &newMessages)
+	}
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
-	if input.delivered != nil {
-		input.delivered()
+	if input.waiting != nil {
+		input.waiting.delivered()
 	}
 	input.inbox.take()
 	if err := self.recordStep(ctx, input.step); err != nil {
@@ -223,6 +226,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.recordOutcome(input.decided)
 	seq := self.emitDeliveredMessage(message, &newMessages)
 	input.calendar.publish(ctx, self, input.origin, message, seq)
+	if input.material != "" {
+		if err := self.deliver(ctx, []*harnessQueued{{origin: harnessMaterialOrigin(), text: input.material}}, &newMessages, false); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	approved := self.programWorkApproved
 	declared, err := self.startProgramWork(ctx, &newMessages)
 	if err != nil {
@@ -253,7 +262,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	// a message to the inbox is worth one turn, and not several attempts at once
-	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 && input.delivered == nil && input.inbox == nil {
+	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 && input.material == "" && input.waiting == nil && input.inbox == nil {
 		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -495,6 +504,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.device != (Id{}) {
 		settled.SetField("device", end.device)
 	}
+	if end.stopReason == HarnessStopAgentRefused {
+		self.lease.lateCard().tell()
+	}
 	self.markSettled()
 	if end.stopReason != HarnessStopBackgrounded {
 		self.stateLock.Lock()
@@ -581,6 +593,11 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		self.recordOutcome(item.decided)
 		seq := self.emitDeliveredMessage(message, newMessages)
 		item.calendar.publish(ctx, self, item.origin, message, seq)
+		if item.material != "" {
+			if err := self.deliver(ctx, []*harnessQueued{{origin: harnessMaterialOrigin(), text: item.material}}, newMessages, false); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -695,6 +712,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.overtakePause()
 				turnCount += 1
 				if err := self.tellWorkspace(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+				if err := self.tellCard(ctx, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				self.lastTurn = turnCount
@@ -928,8 +948,11 @@ const harnessStopUnclaimed = "this device's claim on its session ran out, or ano
 
 // The run's end on an abort. One that nobody asked for says why it came: the run's hold on its session is gone.
 func (self *harnessAgent) aborted() *harnessRunEnd {
+	if end := self.cardEnd(); end != nil {
+		return end
+	}
 	end := &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true}
-	if !self.lease.live() {
+	if !self.lease.open() {
 		end.errorMessage = harnessStopUnclaimed
 	}
 	return end
@@ -1496,8 +1519,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 		return nil, nil, err
 	}
-	if receipt != nil && receipt.output != nil && (entry != receipt.outputEntry || entry.Id() != receipt.outputKey) {
-		receipt.output = nil
+	if receipt != nil && (receipt.output != nil || receipt.outputWaits) && (entry != receipt.outputEntry || entry.Id() != receipt.outputKey) {
+		receipt.output, receipt.outputWaits = nil, false
 		receipt.context.OutputNodeIds = nil
 	}
 	self.emitCallEnd(message, resolution.Entry.Kind, receipt, stream.requestId)
@@ -1530,7 +1553,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage, receipt *harne
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name, RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.cardName(), RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
 	// a stopped call's context has ended, and its output is kept all the same
 	ctx := context.Background()
 	if receipt != nil {

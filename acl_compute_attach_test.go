@@ -120,7 +120,7 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		{name: "a document from before the rule", document: string(AclTeamStartDocument())},
 	} {
 		team := newAclTeamWorld(t, c.document)
-		amirSecond := team.world.device("amir second", team.amir)
+		amirSecond, amirStray := team.world.device("amir second", team.amir), team.world.device("amir stray", team.amir)
 		amirAgent := team.world.agent("amir's agent", team.amir, "sidecar")
 		// each device is one its person let in: the first by an invitation, the second by the first
 		for _, row := range team.world.sidecars {
@@ -170,7 +170,7 @@ func TestAclTeamStartLetsPeopleOpenTheirOwnDevices(t *testing.T) {
 		}
 		for _, pair := range [][2]Id{
 			{team.danaFirst, team.amirDevice}, {team.amirDevice, team.danaFirst}, {team.ownerDevice, team.danaFirst},
-			{amirAgent, team.amirDevice}, {team.amirDevice, amirAgent},
+			{amirAgent, team.amirDevice}, {team.amirDevice, amirAgent}, {amirStray, team.amirDevice}, {team.amirDevice, amirStray},
 		} {
 			if allowed(pair[0], pair[1]) {
 				t.Errorf("%s: %s opens %s", c.name, pair[0], pair[1])

@@ -19,13 +19,16 @@ package check
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // The root's compute families by file prefix, §3.3's table: harness_, infer_, attest_, gateway_, compute_, enclave_,
@@ -119,19 +122,20 @@ func TestComputePlacementHoldsPlanFiles(t *testing.T) {
 	wantFindings(t, fixture.open().computePlacementFindings(t), "plan_planted.go:3: the compute file plan_planted.go imports @server@/model")
 }
 
-// What plan sources may name besides: this computer, which a sign-in comes back to, and in plan_views.go the one page that the
-// person opens themselves to see what they used of their ChatGPT plan. Nothing is sent to either company's host.
-var planNamedUrls = map[string][]string{
-	"plan_signin_test.go": {"http://127.0.0.1"},
-	"plan_views.go":       {"https://chatgpt.com"},
-}
+// The pages of the companies that a plan source may name, each by the one file that has it and its whole address: a link that
+// the app shows the person and never calls. What the person used of their ChatGPT plan stands on OpenAI's own page, which the
+// card and Plans link to (DESIGN-COMPUTE §30.9; owner decision 1594). Every host that a plan's calls go to comes from the
+// signed definitions (§30.4) and is named by no source.
+var planCompanyPages = map[string]string{"plan_views.go": "https://chatgpt.com/settings/usage"}
 
-// Until the live check, literal host URLs in plan sources and fixtures use the reserved example domain.
-func TestPlanFilesNameNoVendorHost(t *testing.T) {
-	root := os.DirFS("..")
+var planHostPattern = regexp.MustCompile(`(?i)https?://([a-z0-9.-]+)`)
+
+// Until the live check, literal host URLs in plan sources and fixtures use the reserved example domain, but for
+// planCompanyPages, each once.
+func planHostFindings(root fs.FS) ([]string, error) {
 	files, err := fs.Glob(root, "plan_*.go")
 	if err != nil || len(files) == 0 {
-		t.Fatalf("finding plan sources: %v, %v", files, err)
+		return nil, fmt.Errorf("finding plan sources: %v, %v", files, err)
 	}
 	err = fs.WalkDir(root, "testdata/plan", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -143,26 +147,67 @@ func TestPlanFilesNameNoVendorHost(t *testing.T) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	findings := []string{}
+	for _, file := range files {
+		data, err := fs.ReadFile(root, file)
+		if err != nil {
+			return nil, err
+		}
+		source := string(data)
+		if page := planCompanyPages[file]; page != "" {
+			// the whole literal, so that no other page of the company passes with it
+			source = strings.Replace(source, strconv.Quote(page), "", 1)
+		}
+		for _, match := range planHostPattern.FindAllStringSubmatch(source, -1) {
+			host := strings.TrimSuffix(strings.ToLower(match[1]), ".")
+			if !strings.HasSuffix(host, ".example") {
+				findings = append(findings, findingf("%s names a host outside .example: %s", file, host))
+			}
+		}
+	}
+	return findings, nil
+}
+
+func TestPlanFilesNameNoVendorHost(t *testing.T) {
+	findings, err := planHostFindings(os.DirFS(".."))
+	if err != nil {
 		t.Fatal(err)
 	}
-	hosts := regexp.MustCompile(`(?i)https?://([a-z0-9.-]+)`)
-	for _, file := range files {
-		source, err := fs.ReadFile(root, file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, match := range hosts.FindAllSubmatch(source, -1) {
-			host := strings.TrimSuffix(strings.ToLower(string(match[1])), ".")
-			isNamed := slices.Contains(planNamedUrls[file], string(match[0]))
-			if file == "plan_views.go" {
-				// the usage page alone: another path at that host is no page that a person only opens
-				isNamed = isNamed && strings.Count(string(source), string(match[0])) == strings.Count(string(source), "https://chatgpt.com/settings/usage\"")
-			}
-			if !isNamed && !strings.HasSuffix(host, ".example") {
-				t.Errorf("%s names a host outside .example: %s", file, host)
-			}
-		}
+	failFindings(t, "plan hosts", findings)
+}
+
+// The usage page passes in its own file, once and whole. Any other address of the company's, the same one elsewhere and
+// this computer's own are found, in sources, tests and fixtures alike.
+func TestPlanFilesRuleFindsEveryOtherHost(t *testing.T) {
+	address := planCompanyPages["plan_views.go"]
+	page := "const page = " + strconv.Quote(address) + "\n"
+	file := func(source string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(source)} }
+	findings, err := planHostFindings(fstest.MapFS{
+		"plan_views.go":  file(page + "const api = \"https://api.browser.example/v1\"\n"),
+		"plan_usage.go":  file("package sidecar\n"),
+		"infer_usage.go": file(page),
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	wantFindings(t, findings)
+	findings, err = planHostFindings(fstest.MapFS{
+		"plan_views.go":               file(page + page + "const api = " + strconv.Quote(address+"/api") + "\n"),
+		"plan_page.go":                file(page),
+		"plan_planted_test.go":        file("const redirect = \"http://127.0.0.1:8080/cb\"\n"),
+		"testdata/plan/login/one.txt": file("https://auth.vendor.test/authorize"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFindings(t, findings,
+		"plan_page.go names a host outside .example: chatgpt.com",
+		"plan_planted_test.go names a host outside .example: 127.0.0.1",
+		"plan_views.go names a host outside .example: chatgpt.com",
+		"plan_views.go names a host outside .example: chatgpt.com",
+		"testdata/plan/login/one.txt names a host outside .example: auth.vendor.test")
 }
 
 // No leg compiles this file, so only the syntax rule can see it.

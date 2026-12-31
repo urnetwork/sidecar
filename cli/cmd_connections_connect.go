@@ -188,6 +188,9 @@ func runUrConnectService(ctx context.Context, cli *urCli, options docopt.Opts) e
 	return runUrConnectNew(ctx, cli, network, options)
 }
 
+// What a person does about a service that is not listed: asking had the daemon fetch a newer list where there is one.
+const urConnectNewerList = "if it was added lately, try again in a minute, once ur has fetched the newest list"
+
 // ur connect <service>: the service and its features shown, the person's yes, the sign-in.
 func runUrConnectNew(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
 	serviceId := urOptionString(options, "<service>")
@@ -206,9 +209,9 @@ func runUrConnectNew(ctx context.Context, cli *urCli, network string, options do
 	}
 	if service == nil {
 		if len(ids) == 0 {
-			return fmt.Errorf("the network's policy lets this device connect no service")
+			return fmt.Errorf("the network's policy lets this device connect no service: %s", urConnectNewerList)
 		}
-		return fmt.Errorf("the network's policy lists no service %s for this device: it lists %s", sidecar.HarnessSanitizeLine(serviceId), strings.Join(ids, ", "))
+		return fmt.Errorf("the network's policy lists no service %s for this device: it lists %s: %s", sidecar.HarnessSanitizeLine(serviceId), strings.Join(ids, ", "), urConnectNewerList)
 	}
 	features, err := urConnectFeatures(service, urOptionStrings(options, "--feature"))
 	if err != nil {

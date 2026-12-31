@@ -1,0 +1,21 @@
+ur socket listen: offer a port of this computer under a name
+
+Each connection to the name is passed on to the port, until ur socket drain
+ends it. While nothing answers on the port, the name isn't served. A name that
+starts with tls/ or smtp/ is seen from outside the network, so it waits for an
+approval.
+
+Options:
+  <target>  a port of this computer, or <ip>:<port> of a computer that it reaches
+  --expires=<d>  only for tls/ and smtp/ names: how long the approval lasts, such as
+      36h or 7d; as the network's rules have it if left out
+
+Examples:
+  ur socket listen build/cache 6379
+      port 6379 of this computer
+  ur socket listen printer 192.168.7.20:631
+      a printer in the same home
+
+See also:
+  ur socket dial
+  ur socket drain

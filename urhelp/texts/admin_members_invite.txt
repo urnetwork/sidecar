@@ -1,0 +1,24 @@
+ur admin members invite: invite somebody to the Team
+
+Makes a link for one person and shows it once. Send it to them and to nobody
+else. They open it in the app, or run ur login with it. Their first device then
+waits for this one: ur approve lists it, with a number that you compare with
+them. You agree in your browser.
+
+Options:
+  <email>  their email address
+  --role=<role>
+      member, admin, network-admin, it-admin, billing-admin, auditor or owner;
+      member if left out
+  --expire-days=<days>  how many days the link works; 7 if left out
+
+Examples:
+  ur admin members invite dana@plum.example
+      Dana as a member, within a week
+  ur admin members invite kim@plum.example --role=billing-admin --expire-days=2
+      Kim, for the bills, within two days
+
+See also:
+  ur admin members invites
+  ur login
+  ur approve

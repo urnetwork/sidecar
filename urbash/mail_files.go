@@ -58,6 +58,8 @@ type MailFiles struct {
 	userAddresses map[string]string
 	// Each address's threads by their folders' names, and their messages by their files'.
 	addressThreads map[string]map[string]map[string]*Message
+	// When the first of it was read.
+	readTime time.Time
 }
 
 func NewMailFiles(mail Mail, settings *Settings, now func() time.Time) *MailFiles {
@@ -65,6 +67,17 @@ func NewMailFiles(mail Mail, settings *Settings, now func() time.Time) *MailFile
 }
 
 var _ bash.Files = (*MailFiles)(nil)
+
+// Begins another command of a shell that stays open, which finds the mail that came meanwhile.
+func (self *MailFiles) begin() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.readTime.IsZero() || self.now().Sub(self.readTime) < self.settings.MailAge {
+		return
+	}
+	self.userAddresses, self.readTime = nil, time.Time{}
+	clear(self.addressThreads)
+}
 
 var errMailReadOnly = errors.New("mail is read-only here; the mail command sends, moves and removes it")
 
@@ -161,6 +174,9 @@ func (self *MailFiles) users(ctx context.Context) (map[string]string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.userAddresses = userAddresses
+	if self.readTime.IsZero() {
+		self.readTime = self.now()
+	}
 	return userAddresses, nil
 }
 

@@ -374,6 +374,9 @@ type CalendarCaldavDiscovered struct {
 	Nextcloud bool `json:"nextcloud"`
 	// The exit the save's session left by under auto, which the save records with a new link; nil otherwise.
 	Exit *ServiceExit `json:"-"`
+	// The way its requests left, as the network's policy and the link's choice have it: auto, exits or direct. Empty for
+	// a private name, which goes over the overlay.
+	Egress AclComputeEgress `json:"egress,omitempty"`
 }
 
 // What discovery takes.
@@ -489,6 +492,7 @@ func (self *CalendarTransport) DiscoverCaldav(ctx context.Context, args *Calenda
 	}
 	discovered.Hosts = http.Hosts()
 	discovered.Exit = http.Exit()
+	discovered.Egress = http.Egress()
 	return discovered, nil
 }
 

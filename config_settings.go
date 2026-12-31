@@ -8,7 +8,8 @@
 //	             its base (DESIGN-COMPUTE §16.6; acl_compute_features.go)
 //	head only  team_mail, stale_leaf_days (90), witness_bound_hours (72, refused outside 24-168), directory, and the
 //	             Settings fields mail_strict (off), record_cost (on) and record_required (off), which only devices
-//	             read: a rows-only reader reports them unknown
+//	             read: a rows-only reader reports them unknown; and time_zone (none), which no server is to learn
+//	             (config_time_zone.go)
 //
 // directory is reserved at M2 and ignored (D-PHASE-9), and a head holding VersioningRules applies nothing from it at
 // format 1 and still applies (owner decision 164): nothing here reads either. A full reader holds a base's rows to its
@@ -29,6 +30,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -83,6 +85,9 @@ func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 	if _, known := protocol.DirectLinksMode_name[int32(settings.GetDirectLinks())]; !known {
 		return fmt.Errorf("%w: direct_links %d", ErrConfigRule, settings.GetDirectLinks())
 	}
+	if zone := settings.GetTimeZone(); zone != nil && !configTimeZoneName(zone.GetName()) {
+		return fmt.Errorf("%w: a time_zone that is no name", ErrConfigRule)
+	}
 	if hours := settings.GetWitnessBoundHours(); hours != 0 && (hours < format.WitnessBoundMinHours || format.WitnessBoundMaxHours < hours) {
 		return fmt.Errorf("%w: witness_bound_hours %d outside %d-%d", ErrConfigRule, hours, format.WitnessBoundMinHours, format.WitnessBoundMaxHours)
 	}
@@ -110,6 +115,12 @@ func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 		}
 	}
 	return nil
+}
+
+// Whether a time_zone's name may stand in a head: 1 to 64 printable ASCII bytes with no space. Whether there is such a
+// zone isn't judged, since a newer release may know one that this doesn't, and a refusal would part the readers.
+func configTimeZoneName(name string) bool {
+	return 0 < len(name) && len(name) <= 64 && strings.IndexFunc(name, func(c rune) bool { return c <= ' ' || '~' < c }) < 0
 }
 
 // The settings a head's ServiceSettings compiles to in rows: self_admit, scim_signer, auth_features, go_apps and

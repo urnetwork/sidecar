@@ -21,15 +21,10 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,16 +63,10 @@ func newTestVerifierTeeGpuWorld(t *testing.T, gpuCount int) *testVerifierTeeWorl
 	chutes := newTestChutesWorld(t)
 	tdx := chutes.tdx
 	tdx.provider.Id = testVerifierTeeProvider
-	tdx.provider.Roots[0].Name = "synthtee-vm-root"
 	tdx.profile.Id = testVerifierTeeProfile
 	tdx.profile.GpuModel, tdx.profile.GpuCount = "b200", uint32(gpuCount)
-	encode := func(value string, index int) string {
-		return base64.StdEncoding.EncodeToString([]byte(value + " " + strconv.Itoa(index)))
-	}
-	for index := range gpuCount {
-		chutes.gpus = append(chutes.gpus, &AttestGpuEvidenceItem{Evidence: encode("spdm evidence", index), Certificate: encode("gpu certificate", index)})
-	}
 	nras := newTestNrasWorld(t, gpuCount)
+	chutes.gpus = nras.devices
 	tdx.policy.Roots.NvidiaNras = nras.policy.Roots.NvidiaNras
 	tdx.settings.NrasUrl, tdx.settings.NrasIssuer = testNrasUrl, testNrasUrl
 	server := newTestNrasServer(t, nras)
@@ -150,12 +139,11 @@ func TestVerifierTeeVectorVerifies(t *testing.T) {
 	}
 }
 
-// A machine of one GPU at the policy's floor passes although Chutes' CPU report commits to no GPU report (owner decision
-// 1684), and its result says so for as long as the pass is kept, in the copy a run records too. The CPU's half has no say
-// in it: a profile without GPUs says nothing, and an enclave's scheme refuses the GPU.
-func TestVerifierTeeGpuPassSaysWhatItCannotProve(t *testing.T) {
+// A machine of one GPU at the policy's floor passes, and since the CPU's report covers the GPU's, its result has nothing
+// left to say of where the GPU is, in the pass, in the kept one and in the copy a run records.
+func TestVerifierTeeGpuPassProvesItsPlacement(t *testing.T) {
 	floor := func(profile *ComputePolicyProfile) {
-		profile.GpuTopology, profile.GpuDriverMin = "single", "570.86.15"
+		profile.GpuTopology, profile.GpuDriverMin = "single", "595.112.13"
 		profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.2.1"}}
 	}
 	world := newTestVerifierTeeGpuWorld(t, 1)
@@ -170,17 +158,16 @@ func TestVerifierTeeGpuPassSaysWhatItCannotProve(t *testing.T) {
 	if kept == nil {
 		t.Fatal("no pass kept")
 	}
-	want := "We can’t prove that the GPU is in the same machine as the processor we checked. For that we rely on " + testVerifierTeeProvider + "."
 	for name, result := range map[string]*protocol.AttestationResult{"the pass": pass.Result, "the kept one": kept.Result, "a run's copy": kept.ResultCopy()} {
-		if !result.GetGpuPlacementUnproven() || result.GetGpuTopology() != "single" || !slices.Equal(result.GetGpus(), []string{"b200"}) ||
-			AttestGpuNotesText(AttestGpuNotes(result)) != want {
+		if result.GetGpuDriverUnrepaired() || result.GetGpuTopology() != "single" || !slices.Equal(result.GetGpus(), []string{"b200"}) ||
+			AttestGpuNotes(result) != nil {
 			t.Errorf("%s: %+v", name, result)
 		}
 	}
 
 	for name, edit := range map[string]func(world *testVerifierTeeWorld){
 		"no floor":        func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuDriverMin = "" },
-		"an older driver": func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuDriverMin = "570.86.16" },
+		"an older driver": func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuDriverMin = "595.112.14" },
 		"an unlisted VBIOS": func(world *testVerifierTeeWorld) {
 			world.chutes.tdx.profile.GpuVbiosReleases[0].Version = "97.00.88.00.10"
 		},
@@ -214,8 +201,185 @@ func TestVerifierTeeGpuPassSaysWhatItCannotProve(t *testing.T) {
 	}
 
 	plain, err := newTestVerifierTeeCpuWorld(t).verify()
-	if err != nil || plain.Result.GetGpuPlacementUnproven() || plain.Result.GetGpuTopology() != "" || AttestGpuNotes(plain.Result) != nil {
+	if err != nil || plain.Result.GetGpuDriverUnrepaired() || plain.Result.GetGpuTopology() != "" || AttestGpuNotes(plain.Result) != nil {
 		t.Errorf("a machine without a GPU: %+v, %v", plain, err)
+	}
+}
+
+// The world of a machine with these cards of model and these NVSwitches, whose profile names topology and what
+// newTestNrasDevicesWorld's claims say of its driver and BIOS.
+func newTestVerifierTeeBoardWorld(t *testing.T, model string, topology string, cards []*testDevice, switches []*testDevice) *testVerifierTeeWorld {
+	t.Helper()
+	world := newTestVerifierTeeGpuWorld(t, 1)
+	nras := newTestNrasDevicesWorld(t, model, cards, switches)
+	world.nras, world.server = nras, newTestNrasServer(t, nras)
+	world.chutes.gpus, world.chutes.switches = cards, switches
+	tdx := world.chutes.tdx
+	tdx.policy.Roots.NvidiaNras = nras.policy.Roots.NvidiaNras
+	profile := tdx.profile
+	profile.GpuModel, profile.GpuCount, profile.GpuTopology, profile.GpuDriverMin = model, uint32(len(cards)), topology, "595.112.13"
+	profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.8.0"}}
+	if topology == attestGpuTopologyPpcie {
+		profile.GpuSwitchBiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "96.10.55.00.01", Release: "1.8.0"}}
+	}
+	client, err := NewAttestNrasClient(&AttestNrasClientArgs{Dialer: world.server.dialer, Settings: tdx.settings, Clock: tdx.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.gpus = client
+	return world
+}
+
+// A whole board passes where the signed profile names exactly it: Hopper's eight cards with their four NVSwitches, each
+// judged by NVIDIA too, whose links the person is told are not encrypted; and Blackwell's, in NVIDIA's newer layout and
+// its newer token, with nothing to tell.
+func TestVerifierTeeWholeBoardVerifies(t *testing.T) {
+	cards, switches := newTestBoard(t, 1)
+	world := newTestVerifierTeeBoardWorld(t, "h200", attestGpuTopologyPpcie, cards, switches)
+	pass, err := world.verify()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes := AttestGpuNotesText(AttestGpuNotes(pass.Result)); len(pass.Result.GetGpus()) != 8 || pass.Result.GetGpuTopology() != "ppcie" ||
+		pass.Result.GetGpuDriverUnrepaired() || notes != "This machine’s GPUs talk to each other unencrypted." {
+		t.Fatalf("the board's pass says %q: %+v", notes, pass.Result)
+	}
+	asked := &struct {
+		Nonce    string            `json:"nonce"`
+		Arch     string            `json:"arch"`
+		Version  string            `json:"claims_version"`
+		Evidence []json.RawMessage `json:"evidence_list"`
+	}{}
+	world.server.edit(func(server *testNrasServer) {
+		if err := json.Unmarshal(server.switchesRequested, asked); err != nil {
+			t.Fatal(err)
+		}
+	})
+	gpuNonce := attestChutesGpuNonce(world.chutes.nonce, world.chutes.e2eKey)
+	if asked.Nonce != hex.EncodeToString(gpuNonce[:]) || asked.Arch != "LS10" || asked.Version != "3.0" || len(asked.Evidence) != 4 {
+		t.Fatalf("NVIDIA was asked of the switches: %+v", asked)
+	}
+
+	headed := newTestCards(t, attestChipBlackwellB300, 8)
+	for _, card := range headed {
+		card.headed = true
+	}
+	world = newTestVerifierTeeBoardWorld(t, "b300", attestGpuTopologyMpt, headed, nil)
+	pass, err = world.verify()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pass.Result.GetGpuTopology() != "mpt" || AttestGpuNotes(pass.Result) != nil {
+		t.Fatalf("the Blackwell board's pass: %+v", pass.Result)
+	}
+	requested, _ := world.server.seen()
+	if err := json.Unmarshal(requested, asked); err != nil || asked.Version != "4.0" || asked.Arch != "BLACKWELL" {
+		t.Fatalf("NVIDIA was asked of the cards: %+v, %v", asked, err)
+	}
+}
+
+// A board that is not whole, not one, or not the profile's is refused at the GPU check, whatever flags stand beside its
+// reports (testChutesWorld.entry writes "ppcie" beside each).
+func TestVerifierTeeBoardRefused(t *testing.T) {
+	cards, switches := newTestBoard(t, 1)
+	otherCards, otherSwitches := newTestBoard(t, 2)
+	switchClaims := func(name string, value any) func(world *testVerifierTeeWorld) {
+		return func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.switches[3][name] = value })
+		}
+	}
+	// the last card or switch in place of the board's, with NVIDIA's word for it
+	lastCard := func(card *testDevice) func(world *testVerifierTeeWorld) {
+		return func(world *testVerifierTeeWorld) {
+			world.chutes.gpus = append(slices.Clone(cards[:7]), card)
+			world.server.edit(func(server *testNrasServer) {
+				server.world.gpus[7][attestNrasClaimSerial], server.world.gpus[7][attestNrasClaimChip] = card.serial, card.chip
+			})
+		}
+	}
+	lastSwitch := func(device *testDevice) func(world *testVerifierTeeWorld) {
+		return func(world *testVerifierTeeWorld) {
+			world.chutes.switches = append(slices.Clone(switches[:3]), device)
+			world.server.edit(func(server *testNrasServer) { server.world.switches[3][attestNrasClaimSerial] = device.serial })
+		}
+	}
+	flagAlone, open := cards[7].clone(), switches[3].clone()
+	flagAlone.sign(attestDeviceFieldMode, nil)
+	open.sign(attestDeviceFieldLock, []byte{0})
+	blackwell := newTestDevice(t, attestChipBlackwell, "1650035000077")
+	blackwell.signMode(attestDeviceModePpcie)
+	for _, test := range []struct {
+		name string
+		says string
+		edit func(world *testVerifierTeeWorld)
+	}{
+		{name: "a card missing", says: "7 GPUs", edit: func(world *testVerifierTeeWorld) { world.chutes.gpus = cards[:7] }},
+		{name: "a card twice", says: "twice", edit: lastCard(cards[0])},
+		{name: "a card from another machine", says: "GPU 7 links other", edit: lastCard(otherCards[7])},
+		{name: "a card of another model", says: "different chips", edit: lastCard(blackwell)},
+		{name: "a flag without a signed mode", says: "GPU 7: its report signs no mode", edit: lastCard(flagAlone)},
+		{name: "a switch missing", says: "3 NVSwitches", edit: func(world *testVerifierTeeWorld) { world.chutes.switches = switches[:3] }},
+		{name: "every switch missing", says: "0 NVSwitches", edit: func(world *testVerifierTeeWorld) { world.chutes.switches = nil }},
+		{name: "a switch twice", says: "twice", edit: lastSwitch(switches[0])},
+		{name: "a switch from another machine", says: "NVSwitch 3 links other", edit: lastSwitch(otherSwitches[3])},
+		{name: "a switch that another card can join", says: "NVSwitch 3 is not locked", edit: lastSwitch(open)},
+		{name: "another nonce", says: "another nonce", edit: func(world *testVerifierTeeWorld) { world.chutes.gpuNonce = testDeviceNonce }},
+		{name: "a switch in debug", says: attestNrasClaimDebug, edit: switchClaims(attestNrasClaimDebug, "enabled")},
+		{name: "a switch that measures otherwise", says: attestNrasClaimMeasurements, edit: switchClaims(attestNrasClaimMeasurements, "fail")},
+		{name: "a switch whose signature NVIDIA doesn't confirm", says: "signature-verified", edit: switchClaims("x-nvidia-switch-attestation-report-signature-verified", false)},
+		{name: "NVIDIA's word of another switch", says: "another device than NVSwitch 3", edit: switchClaims(attestNrasClaimSerial, "5")},
+		{name: "an unlisted switch BIOS", says: "NVSwitch's BIOS", edit: switchClaims(attestNrasClaimSwitchVersion, "96.10.55.00.02")},
+		{name: "a switch that NVIDIA leaves out", says: "3 NVSwitch tokens", edit: func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.switches = server.world.switches[:3] })
+		}},
+		{name: "a revoked switch", says: "revoked serial", edit: func(world *testVerifierTeeWorld) {
+			world.chutes.tdx.policy.Revoked.GpuSerials = []string{switches[3].serial}
+		}},
+		{name: "a profile of encrypted links", says: "", edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuTopology = attestGpuTopologyMpt }},
+		{name: "a profile without the switches' BIOS", says: "", edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuSwitchBiosReleases = nil }},
+		{name: "a profile of another card", says: "are not profile", edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuModel = "b200" }},
+		{name: "a profile of a card that isn't reviewed", says: "are not profile", edit: func(world *testVerifierTeeWorld) { world.chutes.tdx.profile.GpuModel = "a100" }},
+	} {
+		world := newTestVerifierTeeBoardWorld(t, "h200", attestGpuTopologyPpcie, cards, switches)
+		test.edit(world)
+		pass, err := world.verify()
+		if pass != nil {
+			t.Errorf("%s passed", test.name)
+			continue
+		}
+		requireAttestChecks(t, err, AttestCheckGpu)
+		if !strings.Contains(err.Error(), test.says) {
+			t.Errorf("%s: %v, want it to say %q", test.name, err, test.says)
+		}
+	}
+
+	// the newer token's own claims, and two layouts in one machine
+	headed := newTestCards(t, attestChipBlackwellB300, 2)
+	for _, card := range headed {
+		card.headed = true
+	}
+	for name, edit := range map[string]func(world *testVerifierTeeWorld){
+		"an old answer about certificates": func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) {
+				server.world.gpus[1]["x-nvidia-gpu-attestation-report-cert-chain"].(map[string]any)[attestNrasClaimOcspFresh] = false
+			})
+		},
+		"a token of another version": func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.gpus[1][attestNrasClaimGpuVersion] = "3.0" })
+		},
+		"two layouts": func(world *testVerifierTeeWorld) {
+			plain := headed[1].clone()
+			plain.headed = false
+			world.chutes.gpus = []*testDevice{headed[0], plain}
+		},
+	} {
+		world := newTestVerifierTeeBoardWorld(t, "b300", attestGpuTopologyMpt, headed, nil)
+		edit(world)
+		if pass, err := world.verify(); pass != nil {
+			t.Errorf("%s passed", name)
+		} else {
+			requireAttestChecks(t, err, AttestCheckGpu)
+		}
 	}
 }
 
@@ -229,10 +393,14 @@ func TestVerifierTeeRequiresGpuFloor(t *testing.T) {
 	tdx := world.chutes.tdx
 	instance := evidence.Instance(world.chutes.instanceId)
 	gpuNonce := attestChutesGpuNonce(world.chutes.nonce, world.chutes.e2eKey)
-	gpus, name, err := verifier.verifyGpus(t.Context(), instance.Gpus, gpuNonce[:], tdx.policy, tdx.profile, tdx.clock.Now())
-	if err != nil || name != "nras" || len(gpus) != 2 || gpus[0].Model != "b200" || gpus[1].Model != "b200" ||
-		gpus[0].Serial != "1650035000000" || gpus[1].Serial != "1650035000001" {
-		t.Fatalf("independent GPU verification %s %v %v", name, gpus, err)
+	verdict, err := verifier.verifyGpus(t.Context(), instance.Gpus, 2, gpuNonce[:], tdx.policy, tdx.profile, tdx.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpus := verdict.gpus
+	if verdict.verifier != "nras" || len(gpus) != 2 || gpus[0].Model != "b200" || gpus[1].Model != "b200" ||
+		gpus[0].Serial != "1650035000000" || gpus[1].Serial != "1650035000001" || gpus[0].topology != "mpt" || gpus[1].topology != "mpt" {
+		t.Fatalf("independent GPU verification %s %v", verdict.verifier, gpus)
 	}
 	requested, _ := world.server.seen()
 	request := map[string]any{}
@@ -474,7 +642,15 @@ func TestVerifierTeeGpuRefused(t *testing.T) {
 		},
 		func(world *testVerifierTeeWorld) { world.chutes.gpus = world.chutes.gpus[:1] },
 		func(world *testVerifierTeeWorld) { world.chutes.gpus = nil },
-		func(world *testVerifierTeeWorld) { world.chutes.gpus, world.chutes.emptyGpus = nil, true },
+		// NVIDIA's word is of another card than the one whose report came, or of another chip
+		func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.gpus[1][attestNrasClaimSerial] = "1650035000009" })
+		},
+		func(world *testVerifierTeeWorld) {
+			world.server.edit(func(server *testNrasServer) { server.world.gpus[1][attestNrasClaimChip] = attestChipHopper })
+		},
+		// the cards answered another session than the quote
+		func(world *testVerifierTeeWorld) { world.chutes.gpuNonce = testDeviceNonce },
 		func(world *testVerifierTeeWorld) { world.gpus = nil },
 	}
 	for _, edit := range edits {
@@ -488,22 +664,19 @@ func TestVerifierTeeGpuRefused(t *testing.T) {
 	}
 }
 
-// Each provider's evidence is checked under its own roots on the one path: evidence whose per-VM certificate chains to
-// one provider's pinned VM root is refused as another provider's at the certificate check, and passes as its own.
+// Each provider's evidence is checked under its own line on the one path: evidence of one provider's image is refused as
+// another provider's at the measurement check, and passes as its own.
 // A provider the policy does not list, or whose entry does not give the scheme, is refused at the policy check.
-func TestVerifierTeeProvidersKeepTheirOwnRoots(t *testing.T) {
+func TestVerifierTeeProvidersKeepTheirOwnLines(t *testing.T) {
 	world := newTestVerifierTeeCpuWorld(t)
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherRoot := newTestChutesPki(t, "synthteeb-vm-root", otherKey, nil, true)
 	other := *world.chutes.tdx.provider
 	other.Id = "synthteeb"
-	other.Roots = []*ComputePolicyProviderRoot{{Name: "synthteeb-vm-root", Sha256: otherRoot.sha256()}}
+	profile := *other.Profiles[0]
+	profile.Id, profile.Mrtd = "synthteeb-1", testAttestMeasured("another image", 48)
+	other.Profiles = []*ComputePolicyProfile{&profile}
 	world.chutes.tdx.policy.Providers = append(world.chutes.tdx.policy.Providers, &other)
-	_, err = world.verifyExpecting(other.Id, world.chutes.instanceId, world.chutes.expected())
-	requireAttestChecks(t, err, AttestCheckCertificate)
+	_, err := world.verifyExpecting(other.Id, world.chutes.instanceId, world.chutes.expected())
+	requireAttestChecks(t, err, AttestTeeCheckMeasurement)
 	if _, err := world.verify(); err != nil {
 		t.Fatalf("the evidence as its own provider's: %v", err)
 	}

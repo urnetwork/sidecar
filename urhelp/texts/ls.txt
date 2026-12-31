@@ -1,0 +1,23 @@
+ur ls: list your repositories, or a folder of one
+
+Takes the options of ls and prints as it does. A folder is named by its address,
+ur://<network>/<repository>/<path>, or as ur bash has it, /evs/<name>/<path>.
+With no folder it lists the repositories. For a folder of this computer use ls
+itself.
+
+Options:
+  <option>  one of ls, such as -l, -a, -R or -t
+  <ur-url-or-/evs-path>  a file or a folder; one network at a time
+
+Examples:
+  ur ls
+      your repositories
+  ur ls -l ur://plum-home/lantern/docs
+      a folder, with sizes and times
+  ur ls -R /evs/house/garden
+      everything below the folder garden
+
+See also:
+  ur cat
+  ur find
+  ur bash

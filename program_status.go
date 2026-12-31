@@ -528,8 +528,8 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()
-			local.billingAgentId, local.subagent, local.cardId = agentId, inner.spec.Asker != nil, inner.statusCardId
-			if billing := inner.run.billingAgentId; billing != nil && *billing != (Id{}) {
+			local.billingAgentId, local.subagent, local.cardId = agentId, inner.spec.Asker != nil, inner.cardId()
+			if billing := inner.run.billedAgentId(); billing != nil && *billing != (Id{}) {
 				local.billingAgentId = *billing
 			}
 			member, _, _ := inner.workMember(at)

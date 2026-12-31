@@ -134,7 +134,7 @@ func (self *SearchTools) addNear(ctx context.Context, env *SearchToolEnv, args *
 	// a session of its own, whose cursors push out none of the caller's
 	session := NewId()
 	defer self.EndSession(session)
-	nearEnv := &SearchToolEnv{Session: session, Visible: env.Visible, Places: env.Near.Places, Secret: env.Secret, ExcludeMail: true,
+	nearEnv := &SearchToolEnv{Session: session, Visible: env.Visible, Places: env.Near.Places, Zone: env.Zone, Secret: env.Secret, ExcludeMail: true,
 		Admit: func(repoId Id, path string) bool {
 			return (env.Near.Repo == nil || env.Near.Repo(repoId)) && (env.Admit == nil || env.Admit(repoId, path))
 		}}
@@ -185,7 +185,7 @@ func (self *SearchTools) addNear(ctx context.Context, env *SearchToolEnv, args *
 		if slices.ContainsFunc(held, func(word string) bool { return each[word].hasMore && !slices.Contains(file.words, word) }) {
 			least = "at least "
 		}
-		line := fmt.Sprintf("  %s  %s%d of %d words: %s", HarnessSanitizeLine(file.name), least, len(file.words), len(words), strings.Join(file.words, ", "))
+		line := fmt.Sprintf("  %s  %s%d of %d words: %s", harnessShownName(file.name), least, len(file.words), len(words), strings.Join(file.words, ", "))
 		if file.isPossible {
 			line += ", by the index alone"
 		}

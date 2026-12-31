@@ -256,9 +256,6 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 // leg links: each new file judged by its path's rules, then every accepted one's items. Nil folds entries alone.
 var directoryFoldFiles func(client *DirectoryClient, fold *DirectoryFold) []*directoryVersion
 
-// Whether repoId's r/ file waits to be judged, set with directoryFoldFiles.
-var directoryRepoFileWaits func(client *DirectoryClient, repoId Id) bool
-
 // Where a Sidecar's directory client keeps the member's claims value (DirectoryClientArgs.RunsConfig), set by
 // directory_runs_config.go, which neither the ios_extension nor the sidecar_http leg links. Nil keeps none.
 var directoryRunsConfigOf func(sidecar *Sidecar) any
@@ -417,7 +414,8 @@ func (self *DirectoryClient) HoldUpkeep(held func() (held bool, changed <-chan s
 	self.upkeepHeld = held
 }
 
-// Whether the sync is held for upkeep now, and a channel that closes when that changes.
+// Whether the client's upkeep is held back now, and a channel that closes as that changes. Never where nothing holds
+// it.
 func (self *DirectoryClient) upkeepWaits() (bool, <-chan struct{}) {
 	held := func() func() (bool, <-chan struct{}) {
 		self.stateLock.Lock()

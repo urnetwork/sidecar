@@ -1,0 +1,33 @@
+ur record export: write a record's entries to a file or a pipe
+
+One line for each entry. A plain export has what stands on the outside of each:
+its kind, time, device, agent and ids. For more than that ur asks for your yes,
+since what leaves can't be taken back. The record says that you exported it. It
+never goes to a network address.
+
+Options:
+  --since=<time>  from then on: 2026-12-01 or 2026-12-01T08:00:00Z
+  --until=<time>  up to then, in the same form
+  --run=<id>      only this run of an agent
+  --kind=<kinds>  only these kinds, with commas between, such as approval,cost
+  --bodies        also what each entry says, after your yes
+  --format=<format>
+      jsonl, or ocsf or otel for security and tracing tools, which also carry
+      what the entries say; jsonl if left out
+  --out=<path>    the file to write, which must not be there yet; standard output
+      if left out
+  --follow        go on adding new entries to --out in the background, after your
+      yes
+
+Examples:
+  ur record export --log=vault --since=2026-12-01 --out=december.jsonl
+      a month of your record
+  ur record export --log=vault --kind=approval --bodies
+      what you approved, with its text
+  ur record export --log=team --format=otel --out=/var/log/ur.jsonl --follow
+      keeps a file up to date for another tool
+
+See also:
+  ur record query
+  ur record disclose
+  ur takeout

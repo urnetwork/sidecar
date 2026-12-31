@@ -63,6 +63,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
 		Suggest: sidecar.suggestedGitPerson,
 		Added:   sidecar.withdrawRepositoryUses,
+		Made:    sidecar.withdrawRepositoryCreates,
 		Gate:    sidecar.openHarnessSave,
 		Changed: func() { sidecar.emitEvent(SidecarEvent{Kind: SidecarEventGitHosts}) },
 		Poke: func() {
@@ -80,6 +81,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		return nil, err
 	}
 	setup.unregisterGates = append(setup.unregisterGates, unregister,
+		sidecar.registerEffectLookup(SidecarActionRepositoryCreate, setup.repositoryCreateLookup, true),
 		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(sidecar.gitHostAccess(setup)), true),
 		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(sidecar.gitHostApproved(setup)), true))
 	return setup, nil

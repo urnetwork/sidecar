@@ -47,11 +47,11 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 
 // The device client's child of `ur` makes the Genesis of its own island as any device does. At api's log, before it knows
 // the store and in a store another device holds, only a device on its own client does: a child waits for its person's ask
-// (StartNetwork).
+// (StartNetwork). A device stays with the store it uses until a move or a join (storageRefreshMoves), so each store is a
+// device's first.
 func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	indexerId := NewId()
 	for _, child := range []bool{false, true} {
-		// each store is a device's first: the store in use follows no later answer of api's by itself
 		for _, c := range []struct {
 			name        string
 			tier        string
@@ -84,9 +84,14 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 			if c.tier != "" {
 				sidecar.setStorageLimits(&QuotaLimits{Tier: c.tier})
 			}
+			ref := sidecar.CurrentStore().Ref()
+			if c.indexer && (ref.Mode != StorageModeNetwork || ref.HolderId == nil || *ref.HolderId != indexerId) ||
+				!c.indexer && c.tier == storageTierCommunity && ref.Mode != StorageModeIsland {
+				t.Fatalf("child %t %s uses %+v", child, c.name, ref)
+			}
 			follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: sidecar, settings: DefaultSidecarConfigFollowerSettings(),
 				log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true, PairedWaits: c.pairedWaits}}
-			if starts := follower.bootstraps(sidecar.CurrentStore().Ref().Mode); starts != c.want {
+			if starts := follower.bootstraps(ref.Mode); starts != c.want {
 				t.Errorf("child %t %s starts the log: %t", child, c.name, starts)
 			}
 		}

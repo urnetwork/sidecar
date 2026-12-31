@@ -54,13 +54,18 @@ func TestEditTakesWholeNumbers(t *testing.T) {
 	}
 	// what may not be shown isn't
 	hide := func(text string) string { return strings.ReplaceAll(text, "63", "[hidden]") }
+	// an edit that adds below the line has nothing of it replaced
+	if left := harnessEditLeft("Pier 63\nPier 6\n", []*harnessEditReplacement{{OldText: "Pier 6", After: "Pier 6", NewText: "Dock 9"}}, "a.md"); len(left) != 0 {
+		t.Errorf("an added line leaves %+v", left[0])
+	}
 	left := harnessEditLeft("Pier 63\nPier 6\n", []*harnessEditReplacement{{OldText: "Pier 6", NewText: "Dock 9"}}, "a.md")
 	if got := strings.Join(harnessLeftNumbersOf(left, hide, DefaultHarnessNoteSettings()), "\n"); got != "1 place was left as it was, since the number in \"Pier 6\" is part of a longer one there:\n  a.md:1\n  if it was meant too, give the whole number" {
 		t.Errorf("a hidden line: %s", got)
 	}
 }
 
-// SHL-23. The answer of a script says first which places its replacements left, and that nothing was changed where that is so.
+// SHL-23. The answer of a script says behind its count which places its replacements left, and first that nothing was changed where
+// that is so.
 // A file that has such a place isn't said to have no line that fits.
 func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
 	world := newTestNoteWorld(t)
@@ -72,7 +77,8 @@ func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
 		leave(script, "/evs/shed/a.md", 2)
 		script.save(world.repoId, &ScriptChange{Path: "a.md", Content: []byte("Dock 9\nPier 63\n"), BaseVersion: 3})
 	})
-	want := `1 place was left as it was, since the number in "Pier 6" is part of a longer one there:
+	want := `changed 1 file, 1 line
+1 place was left as it was, since the number in "Pier 6" is part of a longer one there:
   /evs/shed/a.md:2  "Pier 63"
   if it was meant too, this makes "Dock 93" of it: sed -i 's/Pier [6]/Dock 9/' /evs/shed/a.md
 `
@@ -104,7 +110,7 @@ func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
 	}
 }
 
-// SHL-23. An edit of a file of the network says so as well, first in its answer, and shows nothing of a file that others wrote.
+// SHL-23. An edit of a file of the network says so as well, and shows nothing of a file that others wrote.
 func TestEditOfTheNetworkTellsOfTheNumbersItLeft(t *testing.T) {
 	world := newHarnessPlaceWriteTestWorld(t)
 	for name, tainted := range map[string]bool{"rig.md": false, "theirs.md": true} {

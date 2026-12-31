@@ -110,13 +110,16 @@ func (self *Call) scriptFile(ctx context.Context, name string) (string, error) {
 
 // The command prepare puts after a statement that writes to files: its words are the statement's status and the places
 // of its redirections. It answers that status, or 1 where a file wasn't saved.
-func checkSaved(_ context.Context, call *Call) int {
+func checkSaved(ctx context.Context, call *Call) int {
 	places := []uint{}
 	for _, word := range call.Args[1:] {
 		place, _ := strconv.ParseUint(word, 10, 64)
 		places = append(places, uint(place))
 	}
 	status, _ := strconv.Atoi(call.Args[0])
+	if call.script != nil {
+		call.script.settleRedirections(ctx, status, places...)
+	}
 	if call.shell.takeUnsaved(places...) && status == 0 {
 		return 1
 	}
@@ -235,6 +238,9 @@ func runScript(ctx context.Context, call *Call) int {
 		return call.runInner(ctx, newScript(call.shell, name, call.depth+1, true), &text, words, options)
 	}
 	if len(words) == 0 || readsInput {
+		if call.shell.columns != nil && call.IsTerminal(0) {
+			return call.Fail("this is a shell to type in already; exit leaves it")
+		}
 		inner := newScript(call.shell, name, call.depth+1, false)
 		inner.fromInput = true
 		return call.runInner(ctx, inner, nil, words, options)

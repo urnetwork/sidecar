@@ -936,7 +936,7 @@ func (self *grepColors) put(out *bufio.Writer, name string, text string) {
 // Whether a file is also what the call writes to, as with grep x a > a.
 func (self *Call) checkOwnOutput(name string) error {
 	output := self.output()
-	if output == nil || output.name == "" {
+	if output == nil || output.isHeld() || output.name == "" {
 		return nil
 	}
 	if input := self.inputName(name); input != "" && input == output.name {

@@ -27,8 +27,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -45,7 +47,7 @@ type GoToolchainPin struct {
 	GoVersion string `json:"go_version"`
 	// of its compiler
 	ToolSha256 string `json:"tool_sha256"`
-	// of the ur package's source that its library was compiled from (GoToolchainBridgeSum)
+	// of the source that its library's ur package was compiled from (GoToolchainBridgeSum)
 	BridgeSum string `json:"bridge_sum"`
 	// the pack's
 	ByteCount   int64  `json:"byte_count"`
@@ -74,22 +76,41 @@ func ReleaseGoToolchainPin() *GoToolchainPin {
 	return releaseGoToolchainPin()
 }
 
-// The hash of the ur package's source without its tests, as go.sum has one.
-func GoToolchainBridgeSum(source fs.FS) (string, error) {
-	list := sha256.New()
-	err := fs.WalkDir(source, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return err
-		}
-		content, err := fs.ReadFile(source, name)
+// How a release's source names protocol/wire, whose path has the release's version in it, and how the library does.
+var goToolchainWirePath = &lazyRegexp{expression: `"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`}
+
+// Split, so that a release's rewrite of this repository's import paths leaves it.
+const goToolchainWireLibraryPath = `"github.com/urnetwork/` + `sidecar/ur/wire"`
+
+// The hash of the source that a toolchain's ur package is compiled from, as go.sum has one: the folders ur and
+// protocol/wire without their tests, named and importing each other as in the library, so that every release of the same
+// source has the same. A toolchain's own list names it too (goapp.ToolchainManifest's BridgeSum).
+func GoToolchainBridgeSum(ur fs.FS, wire fs.FS) (string, error) {
+	nameLines := map[string]string{}
+	for _, folder := range []struct {
+		prefix string
+		source fs.FS
+	}{{source: ur}, {prefix: "wire/", source: wire}} {
+		entries, err := fs.ReadDir(folder.source, ".")
 		if err != nil {
-			return err
+			return "", err
 		}
-		fmt.Fprintf(list, "%x  %s\n", sha256.Sum256(content), name)
-		return nil
-	})
-	if err != nil {
-		return "", err
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			content, err := fs.ReadFile(folder.source, entry.Name())
+			if err != nil {
+				return "", err
+			}
+			name := folder.prefix + entry.Name()
+			content = goToolchainWirePath.ReplaceAllLiteral(content, []byte(goToolchainWireLibraryPath))
+			nameLines[name] = fmt.Sprintf("%x  %s\n", sha256.Sum256(content), name)
+		}
+	}
+	list := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(nameLines)) {
+		list.Write([]byte(nameLines[name]))
 	}
 	return "h1:" + base64.StdEncoding.EncodeToString(list.Sum(nil)), nil
 }

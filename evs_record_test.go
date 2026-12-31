@@ -994,7 +994,9 @@ func newEvsTestNameTable(t testing.TB) *evsTestNameTable {
 		if !ok {
 			return nil, nil, EvsToken{}, ErrEvsKeyMissing
 		}
-		return evsTestKeys(t, repoId, generation).manifest, keys.path, parents[epoch], nil
+		// no helper that takes t: a fuzz target opens the table too, and t is then the fuzz test's own
+		manifest, err := NewEvsManifestKey(evsTestRepoKey(repoId, generation))
+		return manifest, keys.path, parents[epoch], err
 	}
 	return built
 }

@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -84,21 +85,20 @@ func TestUrTune(t *testing.T) {
 		Subject: &tuning.Subject{Model: "engy-glm-5.2", Strength: sidecar.HarnessStrengthStrong, Counting: tuning.CountCharged},
 		Result:  &tuning.Result{Verdict: paired.Better, Tuned: &tuning.Side{Arm: tuning.Arm{Effort: sidecar.InferEffortMedium}}}}}
 	file := &tuning.FileView{Name: "tuning-engy-glm-5.2-2026-12-24.json", Text: `{"schema": "ur-tuning-1"}`, Sha256: "ab", Summary: "Better: medium"}
+	estimate := &tuning.EstimateView{Subject: view.Subject, Estimate: &tuning.Estimate{LikelyRuns: 288, MostRuns: 504, LikelyNanoUsd: 15_100_000_000, MostNanoUsd: 26_400_000_000,
+		LikelySeconds: 6480, MostSeconds: 11340, Limit: tuning.Limit{NanoUsd: 23_000_000_000}}}
 	warned := true
 	cli, tty, calls := testUrTuneDaemon(t, map[string]func(params *tuning.Params) any{
 		tuning.MethodModels: func(*tuning.Params) any {
 			return []*tuning.ModelView{{Model: "engy-glm-5.2", Pays: "balance"}, {Model: "local-small", Pays: "computer", Why: "it calls no tools"}}
 		},
-		tuning.MethodEstimate: func(*tuning.Params) any {
-			return &tuning.EstimateView{Subject: view.Subject, Estimate: &tuning.Estimate{LikelyRuns: 288, MostRuns: 504, LikelyNanoUsd: 15_100_000_000, MostNanoUsd: 26_400_000_000,
-				LikelySeconds: 6480, MostSeconds: 11340, Limit: tuning.Limit{NanoUsd: 23_000_000_000}}}
-		},
-		tuning.MethodStart:  func(*tuning.Params) any { return view },
-		tuning.MethodStop:   func(*tuning.Params) any { return view },
-		tuning.MethodGo:     func(*tuning.Params) any { return view },
-		tuning.MethodUse:    func(*tuning.Params) any { return nil },
-		tuning.MethodBack:   func(*tuning.Params) any { return nil },
-		tuning.MethodForget: func(*tuning.Params) any { return nil },
+		tuning.MethodEstimate: func(*tuning.Params) any { return estimate },
+		tuning.MethodStart:    func(*tuning.Params) any { return view },
+		tuning.MethodStop:     func(*tuning.Params) any { return view },
+		tuning.MethodGo:       func(*tuning.Params) any { return view },
+		tuning.MethodUse:      func(*tuning.Params) any { return nil },
+		tuning.MethodBack:     func(*tuning.Params) any { return nil },
+		tuning.MethodForget:   func(*tuning.Params) any { return nil },
 		tuning.MethodStatus: func(*tuning.Params) any {
 			return &tuning.StatusView{Revision: 3, Tunings: []*tuning.View{view}, Summaries: map[string]string{id.String(): "Better: medium"}}
 		},
@@ -213,6 +213,35 @@ func TestUrTune(t *testing.T) {
 		t.Fatalf("sent as JSON: %q", out)
 	}
 	asked(tuning.MethodFile, tuning.MethodSend)
+	// every step that answers something prints it as JSON of its own type, whole, and nothing else
+	models := []*tuning.ModelView{{Model: "engy-glm-5.2", Pays: "balance"}, {Model: "local-small", Pays: "computer", Why: "it calls no tools"}}
+	listed := &tuning.StatusView{Revision: 3, Tunings: []*tuning.View{view}, Summaries: map[string]string{id.String(): "Better: medium"}}
+	for _, step := range []struct {
+		args    []string
+		answers []string
+		read    any
+		want    any
+	}{
+		{args: []string{"models"}, read: &[]*tuning.ModelView{}, want: models},
+		{args: []string{"engy-glm-5.2", "--estimate"}, read: &tuning.EstimateView{}, want: estimate},
+		{args: []string{"engy-glm-5.2"}, answers: []string{"y"}, read: &tuning.View{}, want: view},
+		{args: []string{"stop", id.String()}, read: &tuning.View{}, want: view},
+		{args: []string{"go", id.String()}, answers: []string{"y"}, read: &tuning.View{}, want: view},
+		{args: []string{"status"}, read: &tuning.StatusView{}, want: listed},
+		{args: []string{"show", id.String()}, read: &tuning.StatusView{}, want: listed},
+		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}},
+	} {
+		out := run(urExitOk, step.answers, append(step.args, "--json")...)
+		if err := jsonUnmarshalStrict([]byte(out), step.read); err != nil {
+			t.Fatalf("%q as JSON: %v: %q", step.args, err, out)
+		}
+		read, readErr := json.Marshal(step.read)
+		want, wantErr := json.Marshal(step.want)
+		if readErr != nil || wantErr != nil || !bytes.Equal(read, want) {
+			t.Errorf("%q as JSON says %s, not %s: %v, %v", step.args, read, want, readErr, wantErr)
+		}
+	}
+	calls.take()
 	path := filepath.Join(t.TempDir(), "result.json")
 	run(urExitOk, nil, "send", id.String(), "--out="+path)
 	if data, err := os.ReadFile(path); err != nil || string(data) != file.Text {
@@ -264,5 +293,79 @@ func TestUrTunedLine(t *testing.T) {
 	row.Stale = sidecar.HarnessTunedStaleOther
 	if line := urTunedLine(row); !strings.Contains(line, "last changed by something other than your devices") {
 		t.Fatalf("%q", line)
+	}
+}
+
+// TUNE-14. What ur says once where the person's own settings ended: for which model, that the release's are used, and how to
+// tune again where a tuning would help.
+func TestUrTunedEndText(t *testing.T) {
+	if text := urTunedEndText(nil); text != "" {
+		t.Errorf("none ended: %q", text)
+	}
+	for stale, want := range map[sidecar.HarnessTunedStale]string{
+		sidecar.HarnessTunedStaleModel:   "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleRelease: "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleHarness: "Your settings for engy-glm-5.2 no longer fit this version. The release's settings are used again. Tune again: ur tune engy-glm-5.2",
+		sidecar.HarnessTunedStaleDevice:  "Your settings for engy-glm-5.2 were last changed on a device that can no longer change them. The release's settings are used.",
+		sidecar.HarnessTunedStaleOther:   "Your settings for engy-glm-5.2 were last changed by something other than your devices. The release's settings are used.",
+	} {
+		if text := urTunedEndText(&sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: stale}); text != want {
+			t.Errorf("%s: %q", stale, text)
+		}
+	}
+}
+
+// TUNE-14. A person's line view asks the daemon whether their own settings ended, and shows it once. One with no person at it,
+// or with JSON for a program, doesn't ask, so the news waits for one that shows it.
+func TestUrHarnessTellsThatTunedSettingsEnded(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		args   []string
+		person bool
+		prompt bool
+		tells  bool
+	}{
+		{name: "a person", args: []string{"ur", "harness"}, person: true, tells: true},
+		{name: "a person with JSON", args: []string{"ur", "harness", "--json"}, person: true},
+		{name: "a person's one prompt", args: []string{"ur", "harness", "what is due"}, person: true, prompt: true, tells: true},
+		{name: "a person's one prompt with JSON", args: []string{"ur", "harness", "--json", "what is due"}, person: true, prompt: true},
+		{name: "no terminal", args: []string{"ur", "harness"}, prompt: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := newTestUrHarnessDaemon()
+			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			if test.tells {
+				fake.agent.TunedEnd = &sidecar.HarnessTunedEnd{Model: "engy-glm-5.2", Stale: sidecar.HarnessTunedStaleRelease}
+			}
+			tty := &testUrHarnessTty{lines: make(chan string, 1)}
+			tty.lines <- "/quit"
+			cli.openTty = func() (urTty, error) { return tty, nil }
+			if !test.person {
+				cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+				cli.stdin = strings.NewReader("What is due?\n")
+			}
+			if test.prompt {
+				cli.typedHere = func(words ...string) (typed bool, foreground bool) { return test.person, test.person }
+				cli.stdinIsTerminal = func() bool { return test.person }
+				cli.stderrIsTerminal = func() bool { return test.person }
+				fake.queue(1, false, `{"type":"agent_settled","agent":"`+fake.agent.Agent+`","seq":1,"aborted":false,"stopReason":"ended"}`)
+			}
+			if code := cli.main(t.Context(), test.args); code != urExitOk {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			agents := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
+			params := &sidecar.HarnessAgentParams{}
+			if len(agents) != 1 || json.Unmarshal(agents[0].params, params) != nil || params.TellTunedEnd != test.tells {
+				t.Fatalf("asked with %+v", agents)
+			}
+			want := 0
+			if test.tells {
+				want = 1
+			}
+			if count := strings.Count(stdout.String()+stderr.String(), "Your settings for engy-glm-5.2 no longer fit this version."); count != want {
+				t.Fatalf("said %d times: %q %q", count, stdout, stderr)
+			}
+		})
 	}
 }

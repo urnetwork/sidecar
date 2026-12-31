@@ -4,7 +4,7 @@ package sidecar
 
 // PROTO-M6-02's lane choice (D-PROTO-10): an initiated send asks connect for its stream lane, which a P2P route may
 // carry, only while EnablePeerP2p is on, from a sidecar's dispatcher, to a peer whose Hello verified; a reply keeps
-// its request's lane only while the setting is on; and an edge, the control id and an unverified peer get none.
+// its request's lane only where such a send takes it; and an edge, the control id and an unverified peer get none.
 
 import (
 	"context"
@@ -52,11 +52,21 @@ func TestPeerLaneOnlyForVerifiedSidecarsWhileEnabled(t *testing.T) {
 	}
 
 	key := connect.TransferKey{ForceStream: true, CompanionContract: true, LogicalLane: 3}
-	if reply := a.subprotocol.replyLane(key); !reply.ForceStream || reply.CompanionContract || reply.LogicalLane != 3 {
+	if reply := a.subprotocol.replyLane(b.clientId, key); !reply.ForceStream || reply.CompanionContract || reply.LogicalLane != 3 {
 		t.Errorf("P2P on: the reply rides %+v", reply)
 	}
-	if reply := b.subprotocol.replyLane(key); reply.ForceStream || reply.CompanionContract || reply.LogicalLane != 3 {
-		t.Errorf("P2P off: the reply rides %+v", reply)
+	for name, reply := range map[string]connect.TransferKey{
+		"P2P off":                 b.subprotocol.replyLane(a.clientId, key),
+		"to a peer without Hello": a.subprotocol.replyLane(connect.NewId(), key),
+		"to an edge":              a.subprotocol.replyLane(edge.clientId, key),
+		"an edge's":               edge.subprotocol.replyLane(a.clientId, key),
+	} {
+		if reply.ForceStream || reply.CompanionContract || reply.LogicalLane != 3 {
+			t.Errorf("%s: the reply rides %+v", name, reply)
+		}
+	}
+	if reply := a.subprotocol.replyLane(b.clientId, connect.TransferKey{LogicalLane: 3}); reply.ForceStream {
+		t.Errorf("a request on the relay is answered on %+v", reply)
 	}
 }
 

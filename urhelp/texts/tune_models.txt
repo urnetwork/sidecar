@@ -1,0 +1,14 @@
+ur tune models: which models can be tuned here, and what pays
+
+Lists each model with what pays for its tries, such as your balance, your own
+key or your plan, or why it can't be tuned. A model with settings of yours shows
+them.
+
+Examples:
+  ur tune models
+      the models
+  ur tune models --json
+      the same, for a program
+
+See also:
+  ur tune

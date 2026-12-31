@@ -78,7 +78,7 @@ func (self *testMcpSearch) Agents(ctx context.Context, env *sidecar.SearchToolEn
 	}, nil
 }
 
-func (self *testMcpSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error) {
+func (self *testMcpSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces, zone *sidecar.TimeZone) (*sidecar.SearchStatusToolResult, error) {
 	return &sidecar.SearchStatusToolResult{Repos: []*sidecar.SearchToolRepoStatus{{IndexOn: true, FormatSupported: true, AllCachedByteCount: 1024}}}, nil
 }
 

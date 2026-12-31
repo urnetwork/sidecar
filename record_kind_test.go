@@ -141,6 +141,7 @@ var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 34, name: "git_push", source: "DESIGN-THIRD-PASS.md entry 6, CO-191"},
 	{key: "CanonicalAction.kind", number: 35, name: "assistant_use", source: "owner decision 1597"},
 	{key: "CanonicalAction.kind", number: 36, name: "given_folder_change", source: "DESIGN-COMPUTE.md section 16.3"},
+	{key: "CanonicalAction.kind", number: 37, name: "repository_create", source: "DESIGN-COMPUTE.md section 16.3, CO-276"},
 }
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
@@ -374,7 +375,7 @@ func TestRecordKindNumbersKeepSectionSixOne(t *testing.T) {
 		t.Error("a kind outside 64 to 79 reads as derived")
 	}
 	// A block's unassigned numbers are kinds this build does not know, kept and shown generically.
-	for _, kind := range []RecordKind{11, 15, 31, 45, 47} {
+	for _, kind := range []RecordKind{11, 15, 31, 46, 47} {
 		if kind.Known() || kind.String() != "kind "+strconv.Itoa(int(kind)) {
 			t.Errorf("unassigned kind %d reads %q, known %v", kind, kind, kind.Known())
 		}
@@ -566,6 +567,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionGitPush, name: "SIDECAR_ACTION_KIND_GIT_PUSH"},
 		{kind: SidecarActionAssistantUse, name: "SIDECAR_ACTION_KIND_ASSISTANT_USE"},
 		{kind: SidecarActionGivenFolderChange, name: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE"},
+		{kind: SidecarActionRepositoryCreate, name: "SIDECAR_ACTION_KIND_REPOSITORY_CREATE"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

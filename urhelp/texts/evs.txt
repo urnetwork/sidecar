@@ -1,0 +1,25 @@
+ur evs: a repository's files, versions, rules and safety
+
+evs is where your network keeps its repositories, encrypted so that only its
+devices read them. These commands look after one: its files and their versions,
+who may change what, its search index, and what comes in from git and goes out
+to it. Most take the repository's id. read, list, history, write and the delete
+of one file take the file's address, ur://<network>/<repository>/<path>.
+
+Options:
+  <repo_id>  the repository's id: what follows id: in its address, as ur repo ls
+      shows it
+  --ref=<ref>  the branch, by its name; main if left out
+
+Examples:
+  ur evs ls 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 docs
+      what is in the folder docs
+  ur evs log 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 docs/plan.md
+      the versions of one file, newest first
+  ur evs export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 lantern.git
+      the whole repository as plain git, in the folder lantern.git
+
+See also:
+  ur repo
+  ur ls
+  ur bash

@@ -167,14 +167,21 @@ func TestMergeDocuments(t *testing.T) {
 	if merged, ok := Merge("a.docx", content, theirs.Steps(), contentOf(t, theirs), DefaultLimits()); !ok || !bytes.Equal(merged, contentOf(t, theirs)) {
 		t.Errorf("the same change twice isn't the change")
 	}
-	// two rows beside each other, one changed by each
-	mine, theirs = changed("1. first\n", "1. first thing\n"), changed("deeper\n", "deeper still\n")
-	merged, ok = Merge("a.docx", content, mine.Steps(), contentOf(t, theirs), DefaultLimits())
+	// two rows right under each other, one changed here and one there
+	deeper := changed("  1. deeper\n", "  1. deeper still\n")
+	merged, ok = Merge("a.docx", content, changed("1. first\n", "1. first thing\n").Steps(), contentOf(t, deeper), DefaultLimits())
 	if !ok {
-		t.Fatal("rows beside each other were not merged")
+		t.Fatal("two rows next to each other were not merged")
 	}
-	if got := textOfFile(t, openDocument(t, merged)); got != strings.NewReplacer("1. first\n", "1. first thing\n", "deeper\n", "deeper still\n").Replace(testWordText) {
+	wanted = strings.NewReplacer("1. first\n", "1. first thing\n", "  1. deeper\n", "  1. deeper still\n").Replace(testWordText)
+	if got := textOfFile(t, openDocument(t, merged)); got != wanted {
 		t.Errorf("%s", got)
+	}
+	// both changed the second of them, or one more came between them
+	for _, one := range []string{"1. first thing\n  1. deeper down\n", "1. first thing\n2. another\n  1. deeper\n"} {
+		if _, ok := Merge("a.docx", content, changed("1. first\n  1. deeper\n", one).Steps(), contentOf(t, deeper), DefaultLimits()); ok {
+			t.Errorf("%q was merged with a change of the row under it", one)
+		}
 	}
 }
 

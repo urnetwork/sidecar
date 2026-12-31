@@ -222,7 +222,8 @@ func TestFileDocumentBeside(t *testing.T) {
 	}
 }
 
-// A terminal gets a document's lines to read, no bytes, and why nothing can be typed.
+// A terminal gets a document's lines to read, no bytes, and why nothing can be typed: of a file without any text, that it
+// isn't text.
 func TestFileDocumentForTextAlone(t *testing.T) {
 	store := testDocumentStore("a.xlsx", "PK:one\n")
 	session := store.openDocument()
@@ -230,6 +231,12 @@ func TestFileDocumentForTextAlone(t *testing.T) {
 	result.withoutDocument(session.settings)
 	if result.Text != "one\n" || result.Content != nil || result.Steps != nil || result.Edited != nil || result.ReadOnly == "" {
 		t.Fatalf("it gets %+v", result)
+	}
+	other := testDocumentStore("letter.txt", "Dear Ines\x00\xff").openDocument()
+	result = other.result("opened", other.base, other.base.data)
+	result.withoutDocument(other.settings)
+	if result.Text != "" || result.Content != nil || result.ReadOnly != fileNotUtf8Reason {
+		t.Fatalf("a file without text is %+v", result)
 	}
 	text := testDocumentStore("a.md", "# one\n").openDocument()
 	result = text.result("opened", text.base, text.base.data)

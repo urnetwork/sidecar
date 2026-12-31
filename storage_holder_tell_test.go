@@ -234,8 +234,10 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 	} {
 		func() {
 			defer nameTestCase(t, name)()
-			world, api := newTestReopenCloud(t), c.api
-			api.install(world.admit.sidecar)
+			world := newTestReopenCloud(t)
+			// the world's own servers, which requireOpen reads
+			world.servers = c.api
+			api := &world.servers
 			tagId, posted := EnclaveIdTagAtom(*world.first.EnclaveId), len(world.posted(t))
 			world.cloudRestarts("second")
 			result, err := world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)

@@ -1,0 +1,19 @@
+ur agents asked: requests for sessions, yours and your teammates'
+
+Shows what you asked for and how it stands, and what teammates ask of your
+sessions on this computer, each with its id. ur agents answer decides on a
+teammate's.
+
+Options:
+  --cancel=<request>  take back a request of yours that waits for an answer, by
+      its id; ur asks you first
+
+Examples:
+  ur agents asked
+      every request, with its id
+  ur agents asked --cancel=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes that one back, after your yes
+
+See also:
+  ur agents answer
+  ur agents ask

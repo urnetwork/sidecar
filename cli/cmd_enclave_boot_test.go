@@ -14,14 +14,19 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/docopt/docopt-go"
+	"golang.org/x/sys/unix"
 
 	"github.com/urnetwork/connect"
 
@@ -187,5 +192,26 @@ func TestUrEnclaveBootSettingsAreEgressOnly(t *testing.T) {
 	// a template is installed and checked in its enclave by the same source as the person's devices have
 	if settings.Enclave.Client.Provision == nil {
 		t.Error("an enclave takes no template")
+	}
+}
+
+// The boot bounds Go's memory by the machine's before it reads anything of the host's, so before the daemon starts.
+func TestUrEnclaveBootBoundsGosMemory(t *testing.T) {
+	previous := debug.SetMemoryLimit(math.MaxInt64)
+	defer debug.SetMemoryLimit(previous)
+	t.Setenv("GOMEMLIMIT", "")
+	// the boot takes the process out of dumps, which would keep later tests from their own /proc
+	defer unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0)
+	cli, _, _ := newTestUrCli("")
+	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return nil }
+	if err := runUrEnclaveBoot(t.Context(), cli, docopt.Opts{"--evidence": "nothing"}); err == nil {
+		t.Fatal("the boot took evidence it doesn't know")
+	}
+	machine, err := sidecar.EnclaveMachineMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit, want := debug.SetMemoryLimit(-1), sidecar.DefaultEnclaveMemorySettings().GoLimitByteCount(machine); limit != want {
+		t.Errorf("Go may hold %d bytes of the machine's %d, want %d", limit, machine, want)
 	}
 }

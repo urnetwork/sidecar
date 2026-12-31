@@ -261,12 +261,12 @@ type harnessRecordQueryOut struct {
 }
 
 // The out of row, its body fenced where its text is untrusted; whether it lowers the result's trust to member.
-func harnessRecordRow(result *harnessDesignResult, row *RecordQueryRow) (*harnessRecordRowOut, bool) {
+func harnessRecordRow(result *harnessDesignResult, row *RecordQueryRow, zone *TimeZone) (*harnessRecordRowOut, bool) {
 	out := &harnessRecordRowOut{
 		EntryId:    ToolIdText(row.EntryId),
 		Log:        ToolIdTextOf(row.Log),
 		Kind:       row.Kind.String(),
-		Time:       ToolMillisText(row.TimeMillis),
+		Time:       zone.MillisText(row.TimeMillis),
 		Writer:     ToolIdText(row.WriterSidecarId),
 		AgentId:    harnessRecordIdText(row.AgentId),
 		AgentLabel: row.AgentLabel,
@@ -289,7 +289,7 @@ func harnessRecordRow(result *harnessDesignResult, row *RecordQueryRow) (*harnes
 }
 
 // A page as its out, cut before the row that would take it past byteLimit; a first row past it alone is refused.
-func harnessRecordPageOut(result *harnessDesignResult, page *RecordQueryPage, byteLimit int) (*harnessRecordQueryOut, error) {
+func harnessRecordPageOut(result *harnessDesignResult, page *RecordQueryPage, zone *TimeZone, byteLimit int) (*harnessRecordQueryOut, error) {
 	out := &harnessRecordQueryOut{Rows: []*harnessRecordRowOut{}, NextCursor: page.NextCursor, Stale: page.Stale,
 		UntrustedWithheld: page.WithheldCount}
 	// the envelope and the page's own keys, a cursor as long as any a row gives
@@ -305,7 +305,7 @@ func harnessRecordPageOut(result *harnessDesignResult, page *RecordQueryPage, by
 	byteCount := len(overhead) + len(page.Rows)
 	member := false
 	for i, row := range page.Rows {
-		rowOut, lowers := harnessRecordRow(result, row)
+		rowOut, lowers := harnessRecordRow(result, row, zone)
 		encoded, err := json.Marshal(rowOut)
 		if err != nil {
 			continue
@@ -397,10 +397,10 @@ func harnessRecordQueryCall(ctx context.Context, tool *harnessDesignTool, call *
 	if query.ActionId, err = harnessRecordActionId(in.Action); err != nil {
 		return nil, refusalNaming(errHarnessRecordArgument, err, "action", ToolTakesActionId)
 	}
-	if query.Since, err = ParseToolTime(in.Since, false); err != nil {
+	if query.Since, err = harnessTimeZoneOf(network).Parse(in.Since, false); err != nil {
 		return nil, refusalNaming(errHarnessRecordArgument, err, "since", ToolTakesTime)
 	}
-	if query.Until, err = ParseToolTime(in.Until, true); err != nil {
+	if query.Until, err = harnessTimeZoneOf(network).Parse(in.Until, true); err != nil {
 		return nil, refusalNaming(errHarnessRecordArgument, err, "until", ToolTakesTime)
 	}
 	if query.Untrusted, err = harnessRecordInclude(in.Untrusted); err != nil {
@@ -428,7 +428,7 @@ func harnessRecordQueryCall(ctx context.Context, tool *harnessDesignTool, call *
 		return nil, harnessRecordError(err)
 	}
 	result.SetSource("record:" + page.Log.Name)
-	out, err := harnessRecordPageOut(result, page, network.Mcp().ResultByteCount)
+	out, err := harnessRecordPageOut(result, page, harnessTimeZoneOf(network), network.Mcp().ResultByteCount)
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +492,7 @@ func harnessRecordAppendCall(ctx context.Context, tool *harnessDesignTool, call 
 	if appendArgs.ActionId, err = harnessRecordActionId(in.ActionId); err != nil {
 		return nil, refusalNaming(errHarnessRecordArgument, err, "action_id", ToolTakesActionId)
 	}
-	expires, err := ParseToolTime(in.Expires, true)
+	expires, err := harnessTimeZoneOf(network).Parse(in.Expires, true)
 	if err != nil {
 		return nil, refusalNaming(errHarnessRecordArgument, err, "expires", ToolTakesTime)
 	}
@@ -507,7 +507,11 @@ func harnessRecordAppendCall(ctx context.Context, tool *harnessDesignTool, call 
 	result.SetSource("record:append")
 	out := &harnessRecordAppendOut{Spooled: appended.Spooled, Version: appended.Version, AnnouncementId: harnessRecordIdText(appended.AnnouncementId)}
 	if !appended.Spooled {
-		out.EntryId, out.Log = ToolIdText(appended.EntryId), ToolIdText(appended.LogId)
+		if appended.EntryId != (Id{}) {
+			// a claim or handoff on the run's announcement is no entry
+			out.EntryId = ToolIdText(appended.EntryId)
+		}
+		out.Log = ToolIdText(appended.LogId)
 	}
 	return result.toolResult(network, out, nil)
 }

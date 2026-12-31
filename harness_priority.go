@@ -8,6 +8,7 @@ import (
 	"context"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,11 +51,15 @@ func (self *harnessHostLease) priority() harnessWorkPriority {
 // reads, up to most of a minute on a Mac, so the wait lifts the thread first.
 type harnessPriorityLift struct {
 	stateLock sync.Mutex
-	asked     bool
+	// Somebody waits for the call. The lowered thread reads it without the
+	// lock: what that thread holds, whoever waits for it would wait for too.
+	asked atomic.Bool
 	// The lowered thread while it runs the call, zero otherwise.
 	thread uintptr
 	// Ends the lift of that thread, on the thread itself.
 	settle func()
+	// Lowers the calling thread, nil for harnessInstallPriority.
+	install func(harnessWorkPriority)
 }
 
 // From here on the call runs at the priority of whoever waits for it, also
@@ -62,27 +67,44 @@ type harnessPriorityLift struct {
 func (self *harnessPriorityLift) lift() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.asked = true
+	self.asked.Store(true)
 	if self.thread != 0 && self.settle == nil {
 		self.settle = harnessLiftThread(self.thread)
 	}
 }
 
 // Lowers the calling thread, unless the call is already waited for. The
-// thread is named first, at its own priority and outside the lock.
+// thread is named first, at its own priority, and lowered outside the lock.
 func (self *harnessPriorityLift) enter(priority harnessWorkPriority) {
-	thread := harnessCurrentThread()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.asked {
+	if !self.name(harnessCurrentThread()) {
 		return
 	}
-	harnessInstallPriority(priority)
-	self.thread = thread
+	install := self.install
+	if install == nil {
+		install = harnessInstallPriority
+	}
+	install(priority)
+	// The lowering may have undone a lift that came just before it.
+	if self.asked.Load() {
+		harnessRaiseThread()
+	}
 }
 
-// The call is over and its thread about to exit: no lift may name it now.
+// Names the thread for a lift, unless the call is already waited for.
+func (self *harnessPriorityLift) name(thread uintptr) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.asked.Load() {
+		return false
+	}
+	self.thread = thread
+	return true
+}
+
+// The call is over and its thread about to exit: no lift may name it now. The
+// thread raises itself before it takes the lock.
 func (self *harnessPriorityLift) leave() {
+	harnessRaiseThread()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.thread = 0

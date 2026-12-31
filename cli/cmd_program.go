@@ -81,8 +81,9 @@ func init() {
 	for _, subcommand := range []*urProgramSubcommand{
 		{
 			words: []string{"ls"},
-			usage: "  ur program ls [--running | --scheduled | --favorites] [--search=<text>] [--json] [--network=<net>]",
-			run:   runUrProgramLs,
+			usage: "  ur program ls [--running | --scheduled | --favorites] [--json] [--network=<net>]\n" +
+				"  ur program ls --search=<text> [--json] [--network=<net>]",
+			run: runUrProgramLs,
 		},
 		{
 			words: []string{"show"},
@@ -144,9 +145,6 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	asJson := urOptionBool(options, "--json")
 	search := urOptionString(options, "--search")
 	if urOptionBool(options, "--favorites") {
-		if search != "" {
-			return fmt.Errorf("%w: --search narrows the list's Recent and All, not the saved Favorites", sidecar.ErrProgramInvalid)
-		}
 		return runUrProgramFavorites(ctx, cli, network, asJson)
 	}
 	part := sidecar.ProgramListPart("")
@@ -192,6 +190,9 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		for _, row := range section.rows {
 			cli.printf("  %s\n", urProgramRowText(row))
 			if note := urProgramScheduleNote(row); note != "" {
+				cli.printf("    %s\n", note)
+			}
+			if note := urProgramScheduleOvertaken(row.Schedule); note != "" {
 				cli.printf("    %s\n", note)
 			}
 		}
@@ -670,6 +671,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += ". " + off
 		}
 		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(line))
+		if note := urProgramScheduleOvertaken(page.Schedule); note != "" {
+			cli.printf("  %s\n", note)
+		}
 	}
 	if 0 < len(page.Keep) {
 		cli.printf("%s Keep one of these texts: ur program keep %s <version>\n",

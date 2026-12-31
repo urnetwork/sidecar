@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -16,7 +18,7 @@ import (
 	"github.com/urnetwork/sidecar/urbash"
 )
 
-// The network's files. Not safe for concurrent use, as a script isn't.
+// The network's files.
 type Evs struct {
 	// The network by its name, "" for the only one.
 	Network string
@@ -31,10 +33,38 @@ type Evs struct {
 	// Looks at a save before it is made, and says why it isn't. Nil makes each.
 	Look func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal
 
-	repos []*sidecar.ScriptRepo
+	stateLock sync.Mutex
+	repos     []*sidecar.ScriptRepo
+	// Who makes a repository that the caller misses, and which ones it was told of.
+	maker sidecar.RepoMaker
+	// The commands of a pipe run side by side.
+	absentLock sync.Mutex
+	absent     []string
 }
 
-var _ urbash.Evs = (*Evs)(nil)
+// A Git repository that was refused a change twice, before and after its folder was to be a working copy.
+var errUncopied = errors.New("this is a Git repository, and its working copy can't be opened now, so nothing was changed")
+
+var (
+	_ urbash.Evs          = (*Evs)(nil)
+	_ urbash.AbsentTeller = (*Evs)(nil)
+)
+
+// See urbash.AbsentTeller. What the caller can do about it is said once for each name.
+func (self *Evs) RepoAbsent(name string, repos []string) string {
+	self.stateLock.Lock()
+	maker := self.maker
+	self.stateLock.Unlock()
+	self.absentLock.Lock()
+	defer self.absentLock.Unlock()
+	if !slices.Contains(self.absent, name) {
+		self.absent = append(self.absent, name)
+		if note := sidecar.RepoAbsentNote(name, maker, false); note != "" {
+			self.Say(note)
+		}
+	}
+	return sidecar.RepoAbsentText(name, repos)
+}
 
 func (self *Evs) Confirm(ctx context.Context, count int) error {
 	return self.Ask(ctx, count)
@@ -46,7 +76,7 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 		return nil
 	}
 	var found *sidecar.ScriptRepo
-	for _, repo := range self.repos {
+	for _, repo := range self.known() {
 		// a name with a / is shown with a - for it
 		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
 		repoId, err := sidecar.ParseToolId(name)
@@ -61,16 +91,33 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 	return found
 }
 
+func (self *Evs) known() []*sidecar.ScriptRepo {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.repos
+}
+
+func (self *Evs) keep(repos []*sidecar.ScriptRepo, maker sidecar.RepoMaker) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.repos, self.maker = repos, maker
+}
+
+// Asks for the repositories again when they are next looked for, as a shell that stays open does for each command.
+func (self *Evs) Forget() { self.keep(nil, "") }
+
 func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
-	if self.repos == nil {
+	known := self.known()
+	if known == nil {
 		reply := &sidecar.ScriptReposReply{}
 		if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
 			return nil, err
 		}
-		self.repos = reply.Repos
+		known = reply.Repos
+		self.keep(known, reply.Maker)
 	}
 	repos := []*urbash.Repo{}
-	for _, repo := range self.repos {
+	for _, repo := range known {
 		repos = append(repos, &urbash.Repo{Id: repo.RepoId.String(), Name: repo.Name, Locked: repo.Locked, ReadOnly: repo.ReadOnly, Git: repo.Git})
 	}
 	return repos, nil
@@ -91,6 +138,8 @@ func ErrorOf(refusal *sidecar.ScriptRefusal) error {
 		err = urbash.ErrChanged
 	case refusal.Text != "":
 		err = errors.New(refusal.Text)
+	case refusal.Kind == sidecar.ScriptUncopied:
+		err = errUncopied
 	default:
 		err = fs.ErrPermission
 	}

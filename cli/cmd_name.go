@@ -535,7 +535,7 @@ func urNameReturnHandler(state string, returns chan<- *urNameReturn) http.Handle
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>ur</title><p>Go back to your terminal. You can close this window.</p>`)
+		writeUrReturnPage(w, `<!doctype html><meta charset="utf-8"><title>ur</title><p>Go back to your terminal. You can close this window.</p>`)
 		select {
 		case returns <- back:
 		default:

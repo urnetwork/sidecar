@@ -111,7 +111,7 @@ func TestScriptReposAreNamedAndLocked(t *testing.T) {
 	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{unreadable: true}
 	network.refused[protocol.AclAction_ACL_ACTION_WRITE] = map[Id]bool{readable: true}
 	found := map[Id]*ScriptRepo{}
-	for _, repo := range files.repos().Repos {
+	for _, repo := range files.repos(t.Context()).Repos {
 		found[repo.RepoId] = repo
 	}
 	if len(found) != 3 || found[notes] == nil || found[notes].Name != "notes" || found[notes].Locked || found[readable] == nil || found[readable].ReadOnly != ScriptReadOnlyGrant ||

@@ -1,0 +1,23 @@
+ur evs write: save a file in a repository, from standard input
+
+The new content comes from a file or a pipe. It is saved as a new version, if
+nobody changed the file since the one you name, so that nothing is overwritten
+unseen. In a shared repository, a file that tells agents what to do waits for
+your approval first.
+
+Options:
+  <path>  the file's address, such as ur://plum-home/lantern/docs/plan.md
+  --base-version=<n>  the version the content was made from, as ur evs history
+      shows it; 0 if left out, for a file that isn't there yet
+  < <file>  the new content
+
+Examples:
+  ur evs write ur://plum-home/lantern/docs/new.md < new.md
+      a new file
+  ur evs write ur://plum-home/lantern/docs/plan.md --base-version=4 < plan.md
+      a new version, if version 4 is still the newest
+
+See also:
+  ur evs read
+  ur evs history
+  ur bash

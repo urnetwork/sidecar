@@ -121,6 +121,8 @@ var (
 	// what the call needs of the network has not reached this device yet
 	errMcpKeyWaits = NewMcpError(McpCodeUnavailable, "this device has no key of the repo yet, and waits for another of "+
 		"the network's devices to give it one: send the same call again once the repo has synced", true)
+	errMcpStorageWaits = NewMcpError(McpCodeUnavailable, "the storage that keeps this device's work is not ready yet: send "+
+		"the same call again later, and after a write first read whether it was kept", true)
 	errMcpStartUnread = NewMcpError(McpCodeUnavailable, "this device has not read the network's log to its end since it "+
 		"started, so it writes nothing yet: send the same call again in a moment", true)
 	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and
@@ -208,6 +210,25 @@ func mcpRefusalNaming(err error, refusal *McpError, member string, takes string)
 	return err
 }
 
+// The error with its times in zone.
+func (self *McpError) zoned(zone *sidecar.TimeZone) *McpError {
+	if zone == nil || self.Drop == nil && self.Offline == nil {
+		return self
+	}
+	shown := *self
+	if self.Drop != nil {
+		drop := *self.Drop
+		drop.NotBefore = zone.TimeText(drop.notBefore)
+		shown.Drop = &drop
+	}
+	if self.Offline != nil {
+		offline := *self.Offline
+		offline.Since = zone.TimeText(offline.since)
+		shown.Offline = &offline
+	}
+	return &shown
+}
+
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 	refusal := *errMcpHolderOffline
@@ -215,7 +236,7 @@ func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 		if offline.Moving {
 			refusal = *errMcpRepoMoving
 		}
-		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
+		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since, nil)
 	}
 	return &refusal
 }
@@ -239,20 +260,34 @@ type McpMailReceiver struct {
 	ClientId  string `json:"client_id,omitempty"`
 }
 
+// Whether err says that the person's vault, which keeps what an agent does, is still being made or moved, or that what this
+// device wrote before then still waits to be sealed. Both pass by themselves. A vault whose key no device is known to
+// have does not, and only the person can open it.
+func mcpStorageWaits(err error) bool {
+	switch sidecar.RecordVaultWaitingReason(err) {
+	case sidecar.RecordVaultWaitingKeyNoDevice:
+		return false
+	case "":
+		return errors.Is(err, sidecar.ErrSessionJournalSpooled)
+	}
+	return true
+}
+
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
 func mcpWireError(err error) error {
-	return mcpTierError(err, 0)
+	return mcpTierError(err, 0, nil)
 }
 
-// mcpWireError for a call of a tool of tier, by which a failure that isn't explained says what to do next. 0 for none.
-func mcpTierError(err error, tier McpTier) error {
+// mcpWireError for a call of a tool of tier, by which a failure that isn't explained says what to do next, 0 for none, with
+// its times in the call's zone.
+func mcpTierError(err error, tier McpTier, zone *sidecar.TimeZone) error {
 	if err == nil {
 		return nil
 	}
 	var mcpError *McpError
 	if errors.As(err, &mcpError) {
-		return mcpError.advised(tier).wire()
+		return mcpError.advised(tier).zoned(zone).wire()
 	}
 	var wire *jsonrpc.Error
 	if errors.As(err, &wire) {
@@ -261,7 +296,7 @@ func mcpTierError(err error, tier McpTier) error {
 	}
 	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
 		// any call that met the Community store's holder away, retryable and naming it
-		return mcpHolderOfflineError(offline).wire()
+		return mcpHolderOfflineError(offline).zoned(zone).wire()
 	}
 	if onReceiver, ok := sidecar.MailOnReceiverOf(err); ok {
 		// a mail tool on a Community device that is not paired with the receiver (D-MCP-41)
@@ -291,6 +326,8 @@ func mcpTierError(err error, tier McpTier) error {
 		return errMcpStoreUnanswered.wire()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errMcpCanceled.wire()
+	case mcpStorageWaits(err):
+		return errMcpStorageWaits.wire()
 	case sidecar.StoreUnanswered(err):
 		return errMcpStoreUnanswered.wire()
 	case sidecar.EvsKeyWaits(err):

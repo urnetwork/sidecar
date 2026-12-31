@@ -1,0 +1,18 @@
+ur admin team seats: change how many people the Team has room for
+
+Shows what the change costs and asks for your yes. More seats are there at once.
+Fewer hold from the next bill on, and nothing is paid back. You agree in your
+browser twice, once for the price and once for the change.
+
+Options:
+  <seats>  all the seats that the Team is to have, and not how many more
+
+Examples:
+  ur admin team seats 5
+      the Team has five seats
+  ur admin team seats 5 --device
+      the same, from a server
+
+See also:
+  ur admin team
+  ur admin members

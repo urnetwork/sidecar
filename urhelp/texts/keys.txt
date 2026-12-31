@@ -1,0 +1,21 @@
+ur keys: your fingerprint and SSH keys, and a repository's own keys
+
+A presence key makes ur ask for your fingerprint, face, passcode or security key
+before you approve something on this device. An SSH signing key lets you sign
+statements that others can check. ls shows yours of both kinds. rotate gives one
+repository new keys. An agent can't add, remove or rotate keys.
+
+Options:
+  --network=<network>  one of your networks, by its name or id. Needed only where
+      this computer is in more than one
+
+Examples:
+  ur keys ls
+      your keys, each with its id
+  ur keys add-presence
+      has approvals here ask for your fingerprint or face
+
+See also:
+  ur approve
+  ur keychain
+  ur record attest

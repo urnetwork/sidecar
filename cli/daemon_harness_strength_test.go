@@ -199,6 +199,16 @@ func (self testHarnessStrengthSources) BindingMarks(ctx context.Context, binding
 	return nil, nil
 }
 
+// See sidecar.InferMarkSource. No run here has a mark that would ask for its session.
+func (self testHarnessStrengthSources) RunSession(ctx context.Context, runId sidecar.Id) (sidecar.Id, error) {
+	return sidecar.Id{}, nil
+}
+
+// See sidecar.InferMarkSource.
+func (self testHarnessStrengthSources) BindingLimitedSessions(ctx context.Context, binding *sidecar.InferBinding) ([]sidecar.Id, error) {
+	return nil, nil
+}
+
 // One call the direct path took: its canonical name, and the pin and strength of the selection it was admitted under.
 type testHarnessStrengthDispatch struct {
 	name     string
@@ -795,7 +805,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	admissions := played(admissionFrom, 4)
-	const refused = "\n- turn 1: edit of notes.txt failed\nDo now what is still to be done of it, and put right what went wrong."
+	const refused = "\n- turn 1: write of notes.txt failed\nDo now what is still to be done of it, and put right what went wrong."
 	if messages := admissions[3].Request.Messages; !strings.Contains(messages[len(messages)-1].Text(), refused) {
 		t.Fatalf("before its end the run was told %q", messages[len(messages)-1].Text())
 	}

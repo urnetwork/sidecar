@@ -121,6 +121,9 @@ type indexBuilderArgs struct {
 	padKey func(ctx context.Context) (*indexPadKey, error)
 	// A record log's run cards, nil on every other ref (evs_index_record.go).
 	cards indexBackfillCards
+	// Builds only what no whole build covers yet: of the devices that find one owed at once, the lock's first holder
+	// builds, and the others leave its build and what came after it as they are.
+	once bool
 }
 
 // One index ref's builder.
@@ -154,6 +157,8 @@ const (
 	indexBuildSkipOff
 	// Another builder or roller holds the lock and has not lapsed.
 	indexBuildSkipLocked
+	// A build asked for once finds one that stands (indexBuilderArgs.once).
+	indexBuildSkipBuilt
 )
 
 // What one content ref gave a build.
@@ -231,6 +236,14 @@ func (self *IndexBuilder) Build(ctx context.Context) (*indexBuildOutcome, error)
 	}
 	if root.off() {
 		outcome.skipped = indexBuildSkipOff
+		return outcome, nil
+	}
+	// before the lock, which is taken at this view's version of it: a build that ends after the view was read moves it
+	if self.args.once && !slices.ContainsFunc(self.args.contents, func(content indexContentRef) bool {
+		horizon, _ := indexCoverageRows(root, content.RefId())
+		return horizon == 0
+	}) {
+		outcome.skipped = indexBuildSkipBuilt
 		return outcome, nil
 	}
 	held, err := indexTakeLock(ctx, self.args.store, view, root, self.args.builder, 0, lockTime, self.clock)
@@ -434,10 +447,11 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 		refKey:     self.args.refKey,
 		groupInbox: self.args.groupInbox,
 	}
+	paths = slices.DeleteFunc(paths, func(path string) bool {
+		return indexExcluded(indexPlace{repoKind: view.repoKind, groupInbox: self.args.groupInbox, path: path})
+	})
+	indexReadAhead(content, paths)
 	for _, path := range paths {
-		if indexExcluded(indexPlace{repoKind: view.repoKind, groupInbox: self.args.groupInbox, path: path}) {
-			continue
-		}
 		state, err := content.State(ctx, path, ref.pin)
 		if err != nil {
 			return nil, nil, err

@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -327,6 +328,68 @@ func TestProgramPackWake(t *testing.T) {
 	}
 }
 
+// The import offered to be stopped for another's Start is the one idle the longest of those that may be stopped, also where
+// it moves under the first look at it, as one does whose turn ends or whose device answers it just then. One that never
+// stands still, or that changed for good, is passed over for the next.
+func TestProgramImportOffersTheOneIdleTheLongest(t *testing.T) {
+	type row struct {
+		name     string
+		idle     time.Duration
+		phase    string
+		isTurn   bool
+		isKept   bool
+		isAway   bool
+		refusals []error
+		looks    int
+	}
+	moved := importMoved("what its enclave answers", nil)
+	for name, test := range map[string]struct {
+		rows []*row
+		want string
+	}{
+		"still":         {rows: []*row{{name: "short", idle: time.Minute, looks: 1}, {name: "long", idle: time.Hour, looks: 1}}, want: "long"},
+		"moved once":    {rows: []*row{{name: "long", idle: time.Hour, refusals: []error{moved}, looks: 2}, {name: "short", idle: time.Minute, looks: 1}}, want: "long"},
+		"the only one":  {rows: []*row{{name: "long", idle: time.Hour, refusals: []error{moved, moved}, looks: 3}}, want: "long"},
+		"always moves":  {rows: []*row{{name: "long", idle: time.Hour, refusals: slices.Repeat([]error{moved}, 9), looks: 3}, {name: "short", looks: 1}}, want: "short"},
+		"changed":       {rows: []*row{{name: "long", idle: time.Hour, refusals: []error{ErrProgramImportChanged}, looks: 1}, {name: "short", looks: 1}}, want: "short"},
+		"not to stop":   {rows: []*row{{name: "kept", idle: time.Hour, isKept: true, looks: 1}, {name: "short", looks: 1}}, want: "short"},
+		"none is idle":  {rows: []*row{{name: "turn", isTurn: true, looks: 1}, {name: "off", phase: "stopped", idle: time.Hour, looks: 1}, {name: "away", isAway: true, idle: time.Hour}}},
+		"none that run": {},
+	} {
+		owner := &programImportOwner{member: &Sidecar{clock: fixedClock{at: time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)}},
+			settings: &ProgramSettings{ImportReadTryMaxCount: 3, ImportReadRetryWindow: time.Second}}
+		items, rows, looks := []*ProgramImportProgress{}, map[*ProgramImportProgress]*row{}, map[*row]int{}
+		for _, one := range test.rows {
+			item := &ProgramImportProgress{Reference: &ProgramImportReference{Name: one.name, Enclave: NewId().String()}, installedEntryId: NewId()}
+			if one.isAway {
+				item.installedEntryId = Id{}
+			}
+			items, rows[item] = append(items, item), one
+		}
+		got := owner.oldestIdleOf(t.Context(), items, func(ctx context.Context, receipt *ProgramImportProgress) (*programImportState, *programImportFacts, error) {
+			one := rows[receipt]
+			looks[one]++
+			if looks[one] <= len(one.refusals) {
+				return nil, nil, one.refusals[looks[one]-1]
+			}
+			state := &programImportState{binding: programImportBinding{Phase: cmp.Or(one.phase, "ready")}, canStop: !one.isKept}
+			observed := &programImportObservation{idle: &one.idle}
+			if one.isTurn {
+				observed.idle = nil
+			}
+			return state, &programImportFacts{observation: observed}, nil
+		})
+		if got != test.want {
+			t.Errorf("%s: %q is offered, want %q", name, got, test.want)
+		}
+		for _, one := range test.rows {
+			if looks[one] != one.looks {
+				t.Errorf("%s: %s was looked at %d times, want %d", name, one.name, looks[one], one.looks)
+			}
+		}
+	}
+}
+
 // A Start past the plan's enclaves says so. The offer of the idle import to stop needs one that can be stopped.
 func TestProgramPackWakePastLimit(t *testing.T) {
 	settings, live := testImportLive(t, nil)
@@ -350,6 +413,11 @@ func TestProgramPackWakePastLimit(t *testing.T) {
 	if offer, err = settings.stopFirst(t.Context(), name, name, limit); err != nil || offer.Live.StopFirst == nil ||
 		*offer.Live.StopFirst != (ProgramImportStopFirst{Input: name, Review: stop.Review}) || offer.Live.Log != limit.Error() {
 		t.Fatal(offer, err)
+	}
+	// an import that moved under one look is looked at again, and the offer stands
+	live.moving, settings.ImportReadRetryWait = 1, 0
+	if offer, err = settings.stopFirst(t.Context(), name, name, limit); err != nil || offer.Live.StopFirst == nil || live.moving != 0 {
+		t.Fatal("no offer after an import moved under its read", offer, err)
 	}
 }
 

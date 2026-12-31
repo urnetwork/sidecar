@@ -7,15 +7,17 @@ in the spellings `ur` implements, one section a command, so `ur <command> -h` an
 
 ## ur
 
-Run `ur` on a foreground terminal to open the console on the signed-in daemon.
-`ur harness` opens it too. Use `--agent <name>` or `--model <name>` with
-`ur harness` to choose one. Use `ur --plain` for a line at a time, or
-`ur --help` for commands. Bare `ur` with piped input speaks MCP.
+`ur` by itself prints help. Run `ur harness` on a foreground terminal to open the
+console on the signed-in daemon, with `--agent <name>` or `--model <name>` to
+choose one. Use `ur harness --plain` for a line at a time.
 
-The session starts with **Get more from your AI**. Type `/guide` to see it
-again. Set `console.guide` to `short` in your Harness settings for a one-line
-welcome. The prompt sits above a hint and the pills. A newer verified release
-can put `ur 2026.12.5-1 is out · ur update` in the hint once a day.
+The session starts with **Get more from your AI**, and under it how to work with
+tools: what to ask for, what waits for your yes, where your files are, how to run
+a command yourself and where help is. Type `/guide` to see it again. Set
+`console.guide` to `short` in your Harness settings for a welcome of two lines.
+
+The prompt sits above a hint and the pills. A newer verified release can put
+`ur 2026.12.5-1 is out · ur update` in the hint once a day.
 The hint reads the last check on this device.
 
 | Key | Action |
@@ -26,7 +28,7 @@ The hint reads the last check on this device.
 | Left, Right | Move the cursor or move between pills. |
 | Enter | Send the prompt, steer a running agent, open a pill or choose the selected row. |
 | Ctrl-R | Search your own recorded prompts. Enter copies the selected result to the draft. |
-| Ctrl-D | Leave the run open. The daemon keeps the draft in memory for the next `ur`. |
+| Ctrl-D | Leave the run open. The daemon keeps the draft in memory for the next `ur harness`. |
 | PgUp, PgDn | Scroll the session. |
 | Tab | Complete a unique slash command, @name or local path. |
 | Alt-Enter | Insert a new line. |
@@ -40,6 +42,22 @@ credit. **Needs you** brings back a pending question, disclosure or approval.
 Requests restricted to another device say where to answer them. While work
 is running, choose **Stop** and press Enter on the turn to stop it.
 No keyboard shortcut stops a run.
+
+### A prompt
+
+```text
+ur harness "add up what we spent on the garden in May"
+ur harness -c "ls"                              a prompt that reads like a command
+ur harness < question.md                        the prompt from a file or a pipe
+cat may.csv | ur harness "add these up"         the prompt, and what it is about
+ur harness --agent=garden "and in June?"        a second prompt in that session
+```
+
+It runs the prompt, prints the answer and ends. The answer alone is on stdout, or
+with `--json` the run's events. A question is asked at your terminal. Without one
+nothing is approved: stderr says what waits and how to go on. Exit status: 0 done,
+1 failed or stopped at a limit, 2 a wrong use, 4 something waits for you, 130
+Ctrl-C, which stops the run.
 
 ## ur socket (§9.9)
 
@@ -148,8 +166,9 @@ while the bridge is on (§5.8).
 ```text
 ur tun [--network=<name>]               bring the tun up over the network's bridge, and show what it carries
 ur tun down                             end it, removing its routes
-ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, once, by the
-                                        person's own command. auto is refused until browsers are checked (§22.9)
+ur tun ip [<ip> | auto] [--network=<name>]
+                                        show this host's overlay address and the block, or claim <ip>, or with auto a
+                                        free one, by the person's own command
 ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
                                         give another of the network's devices an address, an admin's
 ```
@@ -173,9 +192,10 @@ ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
   interface.
 - One network's tun an instance: `ur tun` for another network refuses until `ur tun down`. `down` is this file's
   spelling; §17.11 names none.
-- `ip <ip>` must lie in the block's lower /17, outside `<block>.0.0/24`, and not end in .0 or .255 (§17.4); the first
-  claim in the log wins. `ip auto` refuses until the check that no browser leaks an overlay address through WebRTC has
-  passed (QD-424).
+- `ip <ip>` must lie in the block's lower /17, outside `<block>.0.0/24`, and not end in .0 or .255 (§17.4). Of two
+  devices that claim one address the first in the log gets it, and the other's claim is refused. `ip auto` claims a free
+  address after a yes at the terminal, since web pages opened on the computer may see it, and says so again after every
+  claim (owner decision 1616). Nothing claims an address by itself, and no agent can.
 - `ip <ip> --device=<device>` is an admin's assignment (§17.4), confirmed on /dev/tty: the device by its private name, its
   address or its sidecar's id, to an address by the same rules, or with `auto` to a free one, in the range of the
   device's first role where it has one. A device that holds an address where it belongs keeps it, and the command says so.
@@ -930,6 +950,24 @@ ur admin settings --feature=<feature> [--network=<name>]
   ServiceSettings. Tags that changed since they were shown are refused. The seal is for those tags alone, so the
   command asks again where the feature is on.
 
+## ur timezone (DESIGN-COMPUTE §31.5; CO-265)
+
+The one zone that a network's times are shown in, on all of its devices, in its enclaves and for a whole Team.
+
+```text
+ur timezone [--network=<name>]          which one it is, whose, and since when
+ur timezone <name> [--network=<name>]   set it, after a yes on /dev/tty
+```
+
+- A name is taken in any letters and with a space for its `_`: `ur timezone america/new york`. One that is no zone's asks
+  nothing and names the near ones: `there is no such time zone: "Chicago". Did you mean America/Chicago?`
+- An Owner or Admin sets it, on a device of their own. The question says what time it is there now. The daemon refuses a call
+  that a person did not confirm, and one with a harness among its caller's ancestors.
+- Where the network has none, or one that this version of `ur` doesn't know, it says so beside the device's own, which stands
+  in.
+- `ur bash` and `ur calc` at a terminal have the same zone. They ask the daemon only for a script or a formula that shows a
+  time, and take the device's own where it doesn't answer within 10 seconds.
+
 ## ur admin scopes (§7.9, §12.5, §13.8)
 
 A Team scope's first binding, signed by an Owner's or Admin's device into ServiceSettings.team_scopes (QD-1163). §7.9
@@ -1006,7 +1044,7 @@ ur approvals take-back <id> [--network=<net>]         approvals.take_back, after
 daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
 
 - `ur status`: a line `version:` under the network. `ur doctor`: a finding.
-- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- `ur harness`: a line of its own above the pills, read again with the open threads.
 - Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
   reads it. It asks a daemon that runs and starts none.
 

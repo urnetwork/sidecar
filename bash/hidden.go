@@ -102,6 +102,9 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		}
 		self.noteStarts[words[0]] = append(self.noteStarts[words[0]], time.Now())
 		return same
+	case readingName:
+		self.readNames(ctx, words[0], words[1:])
+		return same
 	case timesName:
 		self.noteLock.Lock()
 		starts := self.noteStarts[words[0]]
@@ -481,7 +484,7 @@ func (self *script) runExitTrap(ctx context.Context, handler interp.HandlerConte
 
 func (self *script) enterFunction(ctx context.Context, handler interp.HandlerContext, name string, function *note, caller *note) {
 	names := append([]string{name}, handler.Env.Get("FUNCNAME").List...)
-	if len(names) == 1 && !self.fromWords {
+	if len(names) == 1 && !self.fromWords && !self.fromInput {
 		names = append(names, "main")
 	}
 	lines := append([]string{strconv.Itoa(int(caller.line))}, handler.Env.Get("BASH_LINENO").List...)
@@ -774,6 +777,9 @@ func (self *script) isSet(environ expand.Environ, name string) bool {
 	return variable.IsSet() && subscript == "0"
 }
 
+// Whether a stream of the call's, 0 to 2, is the person's own terminal, and no file or pipe that stands in its place.
+func (self *Call) IsTerminal(number int64) bool { return self.shell.isTerminal(self, number) }
+
 // Whether a script's input or output is a terminal: only where the person's own is given to it.
 func (self *shell) isTerminal(call *Call, number int64) bool {
 	var stream any
@@ -790,6 +796,15 @@ func (self *shell) isTerminal(call *Call, number int64) bool {
 		stream = watched.writer
 	case *watchedErrors:
 		stream = watched.writer
+	}
+	if self.columns != nil {
+		switch inner := stream.(type) {
+		case *budgetWriter:
+			stream = inner.writer
+		case *sharedInput:
+			stream = inner.reader
+		}
+		return number < int64(len(self.terminals)) && 0 <= number && stream != nil && stream == self.terminals[number]
 	}
 	file, ok := stream.(*os.File)
 	if !ok {

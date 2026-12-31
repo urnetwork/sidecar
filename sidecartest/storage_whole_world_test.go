@@ -176,6 +176,9 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				self.handed += 1
 				return nil
 			}
+			access.StillFrees = func(ctx context.Context, repoId sidecar.Id) (bool, error) {
+				return sidecar.StorageStillFrees(ctx, self.destination.cluster, repoId)
+			}
 			access.Arrive = func(ctx context.Context, migrationId sidecar.Id, arrivalId sidecar.Id, repoId sidecar.Id) error {
 				if state := self.repoState(self.source); state != protocol.EvsRepoState_EVS_REPO_MOVING {
 					return fmt.Errorf("the arrival reads a source that is %s", state)
@@ -214,8 +217,15 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 	return engine
 }
 
+// Runs both stores as what the move's direction makes of them.
+func (self *wholeWorld) holdStores() {
+	self.source.heldByADevice(!self.down)
+	self.destination.heldByADevice(self.down)
+}
+
 func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
+	self.holdStores()
 	holderId := self.holderId
 	reason := sidecar.SidecarMigrationUpgrade
 	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: self.log.GenesisSha256()}
@@ -223,7 +233,6 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	if self.down {
 		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
 	}
-	self.source.heldByADevice(!self.down)
 	if _, err := engine.ProposeWhole(self.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  self.migrationId,
 		Reason:       reason,
@@ -589,8 +598,48 @@ func (self *wholeWorld) placeOf(repoId sidecar.Id) *protocol.EvsRepoObject {
 	return repo
 }
 
-// Resumes once the store freed its last copy of the repo. A removal's own request may land some seconds after it was sent,
-// so the store takes nothing until then: the move goes on running, and its next try copies.
+// Runs both passes of store's frees of the copy that it keeps as moved under migrationId, each when it is due
+// (evsservice/shred.go). Nothing of the copy is left after the last one, and only then a repo arrives there whole again.
+func (self *wholeWorld) freeMoved(store *migrateStore, migrationId sidecar.Id) {
+	t := self.t
+	t.Helper()
+	deps := &evsservice.EvsShredDeps{
+		// the forms go in the last pass, as gkm's own shred has it. The groups' keys stay, since the world's one gkm serves
+		// both stores from the cluster of the first
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			if !final {
+				return nil
+			}
+			forms, _, err := store.cluster.List(ctx, "gkm/repo/"+sidecar.EvsKeyId(repoId)+"/", "", 1000)
+			if err != nil {
+				return err
+			}
+			for _, form := range forms {
+				if err := store.cluster.Delete(ctx, form.Key); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	for _, pass := range []struct {
+		after time.Duration
+		final bool
+		want  evsservice.EvsShredOutcome
+	}{
+		{after: time.Minute, want: evsservice.EvsShredFirstPassDone},
+		{after: 11 * time.Minute, final: true, want: evsservice.EvsShredFreed},
+	} {
+		self.clock.Advance(pass.after)
+		outcome, err := evsservice.RunShred(self.ctx, store.host.ServiceHost(), deps, evsservice.EvsShredArgs(self.repoId, migrationId, pass.final))
+		if err != nil || outcome != pass.want {
+			t.Fatalf("the frees of the copy that moved, final %t: %v, %v", pass.final, outcome, err)
+		}
+	}
+}
+
+// Resumes once the store freed its last copy of the repo (freeMoved). A removal's own request may land some seconds after
+// it was sent, so the store takes nothing until then: the move goes on running, and its next try copies.
 func (self *wholeWorld) resumeFreed(engine *sidecar.StorageMigrationEngine) (*sidecar.SidecarMigration, error) {
 	t := self.t
 	t.Helper()
@@ -604,7 +653,8 @@ func (self *wholeWorld) resumeFreed(engine *sidecar.StorageMigrationEngine) (*si
 
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
 // the history it left with and what the other store took since, at the one that held it first. Started before that, the
-// move waits, says why, and goes on when it is started again.
+// move says why it waits and stays running, since its runner tries the step again (storage_home_again.go). The other store
+// is in use until then, with the log, and the move can still be taken back.
 func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world := newWholeWorld(t)
 	engine := world.wholeEngine(nil)
@@ -626,25 +676,25 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	left := world.migrationId
+	left, handed := world.migrationId, world.handed
 	world.source, world.destination, world.down = away, home, true
 	world.migrationId, world.held, world.verified = sidecar.NewId(), nil, map[sidecar.Id]bool{}
 	engine = world.wholeEngine(nil)
 	world.proposeWhole(engine)
 	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
 	// it goes on by itself once the store answers otherwise
-	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationRunning {
+	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration == nil || migration.State != sidecar.SidecarMigrationRunning {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
 	}
-	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
-		// the world's one gkm keeps its groups on this cluster for both stores
-		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-			return nil
-		},
-	}, evsservice.EvsShredArgs(world.repoId, left, false))
-	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
-		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
+	if world.handed != handed || world.repoState(away) != protocol.EvsRepoState_EVS_REPO_ACTIVE || !migration.HomeCancels() {
+		t.Fatalf("while the move waits the log was handed over %d times, the store in use has the repo %s, and the move can be taken back: %t",
+			world.handed-handed, world.repoState(away), migration.HomeCancels())
 	}
+	paths["ledger/e"] = bytes.Repeat([]byte("written while the move waits; "), 20000)
+	if _, err := writer.write("ledger/e", paths["ledger/e"]); err != nil {
+		t.Fatal(err)
+	}
+	world.freeMoved(home, left)
 	migration, err = world.resumeFreed(engine)
 	if err != nil {
 		t.Fatal(err)

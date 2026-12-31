@@ -16,7 +16,7 @@ import (
 // What a member takes, in the words that every tool uses for it.
 const (
 	ToolTakesId        = "an id as a tool wrote it"
-	ToolTakesTime      = "a time with its zone, as 2026-12-29T15:12:00Z"
+	ToolTakesTime      = "a time, as 2026-12-29T09:12:00-06:00, or a day, as 2026-12-29"
 	ToolTakesUntrusted = "withhold or include"
 	ToolTakesActionId  = "an action's id, 64 hexadecimal digits"
 )
@@ -121,7 +121,7 @@ const (
 func harnessListedNames(names []string) string { return harnessNamesSaid(names, strconv.Quote) }
 
 // names in a sentence as they are: "/evs/club, /evs/family and 3 more".
-func harnessPlainNames(names []string) string { return harnessNamesSaid(names, HarnessSanitizeLine) }
+func harnessPlainNames(names []string) string { return harnessNamesSaid(names, harnessShownName) }
 
 // The first of names, each as say writes it, and how many more there are.
 func harnessNamesSaid(names []string, say func(name string) string) string {

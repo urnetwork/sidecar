@@ -264,6 +264,11 @@ type SidecarSettings struct {
 	// The time the Sidecar reads and waits on (clock.go). Nil, the default, is real time; a test
 	// passes sidecartest's FakeClock. connect's own timers stay real (X9).
 	Clock Clock
+	// This device's own time zone, such as America/Chicago, "" where it can't tell. A network without a time zone gets it
+	// from an Owner's device (config_time_zone.go), so a host sets it where that device is a person's: timezone.Device.
+	// An enclave's says UTC, since the zone of the computer it runs on is nobody's. Nil, the default, gives the network
+	// none, and the system's stands in for a network without one.
+	DeviceTimeZone func() string
 	// The process's support log (DESIGN-COMPUTE §28.7; support_log.go), which a host opens once for its process and
 	// every Sidecar it runs writes through: ur daemon's ring, or an app's. Nil, the default, writes nothing.
 	SupportLog SupportLogWriter
@@ -348,7 +353,8 @@ type SidecarTokenRefreshSettings struct {
 	// How long after api refused the credential for good the device keeps asking whether the refusal carries its own
 	// signed removal (§5.6): 2 min, past which it stays signed out with no removal known.
 	RemovalCheckTimeout time.Duration
-	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s.
+	// The wait between two of those questions while api does not answer, or no verified state stands yet: 1 s. It doubles
+	// after each refusal that names no removal, up to 16 s, since the signature may still be on its way.
 	RemovalCheckRetryInterval time.Duration
 }
 
@@ -1112,6 +1118,12 @@ type GkmSettings struct {
 	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
 	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
 	VaultKeyNoDeviceWait time.Duration
+	// How long a repo whose keys here are of another log than the state may be taken for one that a merge is still
+	// bringing, before this device's person is told that it follows the repo no more, whatever gkm answers: 10 min from
+	// the first refusal. A merge names the repo and forms its group right after; between them it asks for the keys for up
+	// to 2 min before it stops paused (KeysRetryTime), and each of its few requests is tried 3 times at 30 s with a wait
+	// of up to 30 s between. One that was cut and goes on later may raise the alarm. Non-positive waits for nothing.
+	OtherLogWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1172,6 +1184,7 @@ func DefaultGkmSettings() *GkmSettings {
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 		VaultKeyNoDeviceWait:         30 * time.Second,
+		OtherLogWait:                 10 * time.Minute,
 	}
 }
 

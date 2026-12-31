@@ -327,13 +327,19 @@ func (self *FakeComputePolicy) Disclosure(id string, version uint32, since time.
 	}
 }
 
+// The driver and the VBIOS that the fake's GPU evidence names, and that the policy asks for. They stand here because a
+// policy is made for the page's build too, which has no evidence to make.
+func fakeTeeGpuVersions() (driver string, vbios string) {
+	return "595.112.13", "97.00.88.00.0f"
+}
+
 // A whole policy at version, signed now on the fake's clock and current PolicyLifetime from then, every line
 // synthetic:
 //
 //	roots        a synthetic SHA-256 for Intel's SGX root, each AMD family's ARK, NVIDIA's device root and NRAS's
 //	tcb          TDX UpToDate alone and a least TCB evaluation data number; SNP's least firmware per family (0x1F,
 //	             0x1E, 0x08, §5.3's) with DEBUG and MIGRATE_MA to be clear; 7 days of collateral per vendor
-//	providers    chutes (AP, TDX, chutes-e2e-v1, its VM root CA, testmodel's chute_id, a GPU profile), and hippius
+//	providers    chutes (AP, TDX, chutes-e2e-v1, testmodel's chute_id and its one GPU, a profile of a B200 with its floors), and hippius
 //	             (AP, TDX and SNP, the three ur-enclave schemes, a TDX profile replaying RTMR3 to a payload root hash,
 //	             listed, and an SNP profile)
 //	direct       engy (api.engy.example, zero retention) and saygm (api.saygm.example, an upstream, an alias), each
@@ -352,12 +358,14 @@ func (self *FakeComputePolicy) NewPolicy(version uint64) *sidecar.ComputePolicy 
 		Cpus:    []string{sidecar.ComputePolicyCpuTdx},
 		Schemes: []string{sidecar.ComputePolicySchemeChutesE2e},
 		Label:   sidecar.ComputeLabelAp,
-		Roots:   []*sidecar.ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: self.hex("provider root chutes", 32)}},
-		Models:  []*sidecar.ComputePolicyModel{{Model: "testmodel", ProviderModelId: self.uuid("chutes testmodel")}},
+		Roots:   []*sidecar.ComputePolicyProviderRoot{},
+		Models:  []*sidecar.ComputePolicyModel{{Model: "testmodel", ProviderModelId: self.uuid("chutes testmodel"), GpuCount: 1}},
 	}
 	chutesProfile := self.TdxProfile("chutes-tdx-computetest-1")
-	chutesProfile.GpuModel = "testgpu"
-	chutesProfile.GpuCount = 1
+	gpuDriver, gpuVbios := fakeTeeGpuVersions()
+	chutesProfile.GpuModel, chutesProfile.GpuCount, chutesProfile.GpuTopology = "b200", 1, "single"
+	chutesProfile.GpuDriverMin = gpuDriver
+	chutesProfile.GpuVbiosReleases = []*sidecar.ComputePolicyGpuVbiosRelease{{Version: gpuVbios, Release: "1.2.1"}}
 	chutes.Profiles = []*sidecar.ComputePolicyProfile{chutesProfile}
 	hippiusTdx := self.TdxProfile("hippius-tdx-computetest-1")
 	hippiusTdx.Rtmr3 = ""
@@ -499,8 +507,36 @@ func fakeFillSlices(value reflect.Value) {
 	}
 }
 
+// Says of each model of Chutes' scheme how many GPUs it uses, which the format asks for on a line with GPUs and refuses on
+// any other: a model that a test put on a line without a count gets as many as the line's first model that has one, and
+// else as the first machine with GPUs has.
+func fakeFillGpuCounts(policy *sidecar.ComputePolicy) {
+	for _, provider := range policy.Providers {
+		count := uint32(0)
+		if provider != nil && slices.Contains(provider.Schemes, sidecar.ComputePolicySchemeChutesE2e) {
+			for _, profile := range provider.Profiles {
+				if count == 0 && profile != nil {
+					count = profile.GpuCount
+				}
+			}
+		}
+		if provider == nil {
+			continue
+		}
+		if index := slices.IndexFunc(provider.Models, func(model *sidecar.ComputePolicyModel) bool { return model != nil && model.GpuCount != 0 }); count != 0 && 0 <= index {
+			count = provider.Models[index].GpuCount
+		}
+		for _, model := range provider.Models {
+			if model != nil && (model.GpuCount == 0 || count == 0) {
+				model.GpuCount = count
+			}
+		}
+	}
+}
+
 // compute-policy.json's bytes for policy: ATTEST's own JSON names, a copy with every nil list written [], since the
-// format refuses null, and the search and services lines as given. Neither the policy nor its lines are changed.
+// format refuses null, with the GPU counts that a test left out (fakeFillGpuCounts), and the search and services lines as
+// given. Neither the policy nor its lines are changed.
 func (self *FakeComputePolicy) Document(policy *sidecar.ComputePolicy) ([]byte, error) {
 	if policy == nil {
 		return nil, fmt.Errorf("%w: no policy", ErrFakePolicyInvalid)
@@ -514,6 +550,7 @@ func (self *FakeComputePolicy) Document(policy *sidecar.ComputePolicy) ([]byte, 
 		return nil, err
 	}
 	fakeFillSlices(reflect.ValueOf(copied))
+	fakeFillGpuCounts(copied)
 	document := &bytes.Buffer{}
 	encoder := json.NewEncoder(document)
 	encoder.SetEscapeHTML(false)

@@ -741,13 +741,20 @@ func TestAnySellerChoosesAgainAfterACanceledTurn(t *testing.T) {
 // Marks the turn that ends while its run chooses.
 type testSellerEnds struct{}
 
-// The record says that the run chose the seller of a call under the switch, and that the person picked any other.
+// The record says that the run chose the seller of a call under the switch, and that the person picked any other,
+// whichever way the switch was turned before.
 func TestAnySellerInTheRecord(t *testing.T) {
 	world := newTestSellerWorld(t, testSellerPair())
-	for provider, choice := range map[string]string{"qtest": "any_verified", "ptest": "picked"} {
-		if provider == "ptest" {
-			world.key.read.Key.AnySeller = nil
-		}
+	for _, test := range []struct {
+		anySeller []string
+		provider  string
+		choice    string
+	}{
+		{anySeller: []string{testSellerPicked}, provider: "qtest", choice: "any_verified"},
+		{provider: "ptest", choice: "picked"},
+		{anySeller: []string{testSellerPicked}, provider: "qtest", choice: "any_verified"},
+	} {
+		world.key.read.Key.AnySeller = test.anySeller
 		agent := world.agent()
 		primary := testSellerResolution(t, world, testSellerPicked)
 		route := agent.turnRoute(t.Context(), testInferRequest(testSellerPicked, ""), primary)
@@ -759,8 +766,8 @@ func TestAnySellerInTheRecord(t *testing.T) {
 		winner.cancel()
 		body, err := InferModelCall(&InferModelCallArgs{Attestation: testInferAttestation(),
 			Call: &InferCall{Entry: winner.observed.entry, Name: winner.observed.name, anySeller: winner.observed.anySeller}})
-		if err != nil || body.GetProvider() != provider || body.GetSellerChoice() != choice {
-			t.Fatalf("the record says %v, %v", body, err)
+		if err != nil || body.GetProvider() != test.provider || body.GetSellerChoice() != test.choice {
+			t.Fatalf("the record says %v, %v. Want %s, %s", body, err, test.provider, test.choice)
 		}
 	}
 }

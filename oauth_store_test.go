@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -279,6 +280,8 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
 		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
 		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
+		{name: "no scope at evs, being deleted", answers: []error{testRepoScopeRefused(errEvsNoServiceToken), deleted}, waits: 1},
+		{name: "no scope at gkm, being deleted", answers: []error{testRepoScopeRefused(errGkmNoServiceToken), deleted}, waits: 1},
 		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
 	} {
 		world, member, _, desktop := newTestConnectionWorld(t)
@@ -289,8 +292,8 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 		}
 		created := len(desktop.repos.created)
 		other := world.newRepo(member)
-		// runs act while the other repo answers in turn, and checks the waits it spent, and the bounds of its own it set
-		beside := func(bounds int, act func() error) error {
+		// runs act while the other repo answers in turn, and checks the waits it spent
+		beside := func(act func() error) error {
 			reads := 0
 			desktop.repos.failReads(func(repoId Id) error {
 				if repoId != other {
@@ -301,34 +304,51 @@ func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 				return answer
 			})
 			defer desktop.repos.failReads(nil)
+			// a listing's waits alone: a save that goes on sets its own bound on the same clock (saveContext)
+			var listWaitCount atomic.Int64
+			world.clock.setOnAfter(func(timeout time.Duration) {
+				if timeout == desktop.store.settings.ListRepoWait {
+					listWaitCount.Add(1)
+				}
+			})
+			defer world.clock.setOnAfter(nil)
 			waited := world.clock.waitCount.Value()
 			done := make(chan error, 1)
 			go func() {
 				done <- act()
 			}()
-			for wait := range c.waits {
-				world.clock.awaitWaitCount(waited + wait + 1)
-				world.clock.Advance(desktop.store.settings.ListRepoWait)
+			var err error
+			ended := false
+			for wait := 0; wait < c.waits && !ended; {
+				waitCount, notify := world.clock.waitCount.Get()
+				if waited+wait < waitCount {
+					world.clock.Advance(desktop.store.settings.ListRepoWait)
+					wait += 1
+					continue
+				}
+				select {
+				case <-notify:
+				case err = <-done:
+					// it gave up with waits left, which the count below says
+					ended = true
+				}
 			}
-			err := <-done
-			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits+bounds {
-				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits+bounds)
+			if !ended {
+				err = <-done
+			}
+			if waitCount := int(listWaitCount.Load()); waitCount != c.waits {
+				t.Fatalf("%s: %d waits, want %d: %v", c.name, waitCount, c.waits, err)
 			}
 			return err
 		}
 
 		listed := 0
-		listErr := beside(0, func() error {
+		listErr := beside(func() error {
 			entries, err := desktop.store.List(t.Context())
 			listed = len(entries)
 			return err
 		})
-		// SaveTimeout's, once the repo is to be made
-		bounds := 1
-		if c.fails {
-			bounds = 0
-		}
-		saveErr := beside(bounds, func() error {
+		saveErr := beside(func() error {
 			_, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "new", []byte("renewal-2")))
 			return err
 		})

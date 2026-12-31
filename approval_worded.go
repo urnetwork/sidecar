@@ -108,10 +108,10 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesStartDevice: true, ApprovalNoteDoesStartEnclave: true,
 	ApprovalNoteDoesAttachedTask: true, ApprovalNoteDoesCallService: true, ApprovalNoteDoesSendReviewed: true,
 	ApprovalNoteDoesSetRecord: true, ApprovalNoteDoesDeleteRecord: true, ApprovalNoteDoesRaiseBudget: true,
-	ApprovalNoteDoesWriteEvents: true, ApprovalNoteDoesInternetOpen: true, ApprovalNoteDoesInternetExits: true,
+	ApprovalNoteDoesWriteEvents: true, ApprovalNoteDoesCalendarSession: true, ApprovalNoteDoesInternetOpen: true, ApprovalNoteDoesInternetExits: true,
 	ApprovalNoteDoesInternetKept: true, ApprovalNoteDoesInternetNone: true, ApprovalNoteDoesInternetChange: true,
 	ApprovalNoteDoesInternetAfter: true, ApprovalNoteDoesShareOut: true, ApprovalNoteDoesShareIn: true,
-	ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeAddresses: true, ApprovalNoteDoesExposePort: true, ApprovalNoteDoesReceiveMail: true,
+	ApprovalNoteDoesReceiveMail:  true,
 	ApprovalNoteDoesManageAgents: true, ApprovalNoteDoesSeeAgent: true, ApprovalNoteDoesPromptAgent: true, ApprovalNoteDoesCreateEnclave: true, ApprovalNoteDoesOwnCloud: true,
 	ApprovalNoteDoesPriceUnknown: true, ApprovalNoteDoesImport: true, ApprovalNoteDoesStraight: true,
 	ApprovalNoteDoesDeleteEnclave: true, ApprovalNoteDoesSupport: true, ApprovalNoteDoesShareProgram: true,
@@ -123,8 +123,10 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesAssistantsOpen: true, ApprovalNoteDoesAssistantsWho: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
+	ApprovalNoteDoesMakeRepository: true, ApprovalNoteDoesRepositoryFiles: true, ApprovalNoteDoesRepositoryGit: true, ApprovalNoteInsteadRepository: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
+	ApprovalNoteDoesExpose: true, ApprovalNoteDoesExposeInternet: true, ApprovalNoteDoesExposeUnnamed: true,
 }
 
 // The labels, a note's field among them.
@@ -184,8 +186,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineAddressRanges: true, ApprovalLineOtherNetwork: true, ApprovalLineExits: true,
 	ApprovalLineSocketName: true, ApprovalLineLocalPort: true, ApprovalLineProtocols: true, ApprovalLineWeight: true,
 	ApprovalLinePublicName: true, ApprovalLinePublicNameAlso: true, ApprovalLinePortProgram: true, ApprovalLineStrangers: true,
-	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true, ApprovalLineSupportRating: true,
-	ApprovalLineSupportWorked: true, ApprovalLineSetupMinutes: true,
+	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true,
 	ApprovalLineLogEvents: true, ApprovalLineLogFrom: true, ApprovalLineLogTo: true, ApprovalLineLogSize: true,
 	ApprovalLineFileType: true, ApprovalLineFileSize: true, ApprovalLineEnclaveFor: true, ApprovalLineIdleStop: true,
 	ApprovalLineImportSource: true, ApprovalLineImportVersion: true, ApprovalLineImportFormats: true,
@@ -194,6 +195,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineImportRepository: true,
 	ApprovalLineAssistant:        true, ApprovalLineAssistantSite: true, ApprovalLineAssistantCode: true, ApprovalLineAssistantReads: true,
 	ApprovalLineAssistantChanges: true, ApprovalLineAssistantDays: true, ApprovalLineAssistantAddress: true,
+	ApprovalLineSetupMinutes: true, ApprovalLineRating: true, ApprovalLineWorked: true,
 }
 
 // The named choices.
@@ -231,7 +233,7 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordQuestion: true, ApprovalWordPraise: true, ApprovalWordSecurity: true, ApprovalWordOtherTopic: true,
 	ApprovalWordReadByPerson: true, ApprovalWordReadByTriage: true, ApprovalWordReadByOwn: true, ApprovalWordTextFile: true,
 	ApprovalWordPicture: true, ApprovalWordRunsAgents: true, ApprovalWordRunsSearch: true,
-	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true,
+	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true, ApprovalWordReview: true, ApprovalWordFixCheck: true,
 }
 
 // The kinds of value.

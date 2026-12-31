@@ -201,7 +201,7 @@ func (self *preparer) isProgram(name string) bool {
 // Changes one redirection, and answers its place where it writes to a file.
 func (self *preparer) redirection(statement *syntax.Stmt, redirect *syntax.Redirect, keeps bool) (place uint, writes bool) {
 	made := self.note(redirect.Word)
-	made.line = redirect.OpPos.Line() + self.line
+	made.line, made.reading = redirect.OpPos.Line()+self.line, self.readings[statement]
 	spec := &streamSpec{kind: 'f', note: self.addNote(made), stream: "1"}
 	if redirect.N != nil {
 		spec.stream = redirect.N.Value

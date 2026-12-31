@@ -115,18 +115,25 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 }
 
 // Bases have passed the pin of an earlier merge's EvsMoved by the time the store moves whole. The store it comes to takes
-// the witness as a reader does, by the word of the first merge's entry, whether its signer still administers the repo or
-// not (decision 1439), and serves it unchanged. One of a signer that is gone and that no entry names is refused, and so is
-// one under another key.
+// the witness as a reader does and serves it unchanged. A log with that merge's entry judges it by the exact content that
+// the entry names (decision 1439), whoever stands. In one without, the witness counts while its signer administers the
+// repo, and one of a signer that does so no more waits for another repo admin's. One under another key is refused.
 func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 	for _, c := range []struct {
-		name                    string
-		stands, unnamed, forged bool
+		name           string
+		stands, forged bool
+		// the log has the merge's entry, and the witness its proof
+		entry, proven bool
+		taken         bool
 	}{
-		{name: "a signer that stands", stands: true},
+		{name: "a signer that stands", stands: true, taken: true},
 		{name: "a signer that is gone"},
-		{name: "a signer that is gone and that no entry names", unnamed: true},
+		{name: "a signer that is gone, its proof beside no entry", proven: true},
 		{name: "another key", stands: true, forged: true},
+		{name: "what the entry names, of a signer that stands", stands: true, entry: true, proven: true, taken: true},
+		{name: "what the entry names, of a signer that is gone", entry: true, proven: true, taken: true},
+		{name: "what the entry names, under another key", stands: true, forged: true, entry: true, proven: true},
+		{name: "no proof beside an entry", stands: true, entry: true},
 	} {
 		func() {
 			world := newMergeArrivalFixture(t)
@@ -136,7 +143,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			first := world.sourceOnlyPush(refId, 0, start)
 			statement, err := sidecar.ParseEvsStatement(first.GetStatement())
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.name+":", err)
 			}
 			key := check.otherKey
 			if c.forged {
@@ -146,18 +153,22 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			cut := sidecar.EvsChainNext(start, sidecar.Id(statement.Push.GetPushId()), statement.Sha256)
 			refs := sidecar.NewEvsMovedRefs(repoId)
 			refs.Add(refId, 1, cut)
-			proof, _ := refs.Proof(refId)
+			var proof *protocol.EvsMerkleProof
+			if c.proven {
+				proof, _ = refs.Proof(refId)
+			}
 			witness, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(key, world.adminId)), &sidecar.EvsMovedArgs{
 				RepoId: repoId, RefId: refId, Version: 1, Chain: cut,
 				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], Auth: pin, RefsProof: proof,
 			})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(c.name+":", err)
 			}
-			brought := world.brought()
-			brought.RefsSha256 = refs.Digest()
-			world.entry.Repos = []sidecar.ConfigHostedMergeRepo{brought}
-			if c.unnamed {
+			if c.entry {
+				brought := world.brought()
+				brought.RefsSha256 = refs.Digest()
+				world.entry.Repos = []sidecar.ConfigHostedMergeRepo{brought}
+			} else {
 				world.entry = nil
 			}
 			admins := []sidecar.Id{check.signerId}
@@ -177,7 +188,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			world.bindWhole(path, 1)
 			body := &protocol.EvsMigrateRequest{Moved: witness}
 			staged := world.call(world.token, http.MethodPost, path+"&prior_witness=stage", body)
-			if c.unnamed || c.forged {
+			if !c.taken {
 				requireRefusal(t, staged, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
 			}
@@ -189,7 +200,7 @@ func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
 			}
 			reply := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
 			if reply.head.GetVersion() != 1 || len(reply.objects) != 1 || !bytes.Equal(reply.objects[0].GetBody(), witness) {
-				t.Fatalf("%s: the moved ref does not serve its witness unchanged", c.name)
+				t.Fatal(c.name + ": the moved ref does not serve its witness unchanged")
 			}
 		}()
 	}
@@ -491,6 +502,10 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	}
 	requireRefusal(t, fixture.serve(http.MethodPut, base+"?migration="+id, token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// it is the repo itself that stands there, so nobody who watches the store hears of another
+	if count := fixture.host.Metrics.Value("urnetwork_evs_alarms_total", "repo_mismatch"); count != 0 {
+		t.Errorf("a place refused for the repo's own arrival raised %v alarms that the store holds another repo", count)
+	}
 	requireRefusal(t, fixture.serve(http.MethodPost, base+"/activate", token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 	replay := base + "/migrate?migration=" + id
@@ -525,15 +540,18 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 	}
 }
 
-// A store that moved away comes back whole into its own tombstone (QD-1559), under another migration alone, once its
-// frees have left nothing of the earlier copy, and keeps the generation floor it moved with.
+// A store that moved away comes back whole into its own tombstone (QD-1559), under another migration alone, and only once
+// its frees are done and nothing of the earlier copy is left: a whole history arrives in an empty place.
 func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin, away, back := testId("returning repo"), testId("returning admin"), testId("the move away"), testId("the move back")
-	token := fixture.token(admin, repoScope(repoId, "admin"))
-	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=whole-"
+	caller := admin
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
+	placeAt := func(query string) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, path+query, fixture.token(caller, repoScope(repoId, "admin")), nil)
+	}
 	place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
-		return fixture.serve(http.MethodPut, path+sidecar.EvsKeyId(migrationId), token, nil)
+		return placeAt("?migration=whole-" + sidecar.EvsKeyId(migrationId))
 	}
 	fixture.activeRepo(repoId, admin)
 	fixture.moveOut(repoId, admin, away, protocol.EvsStoreMode_EVS_STORE_ISLAND)
@@ -543,38 +561,34 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 	if _, err := cluster.PutIfNoneMatch(t.Context(), left, []byte("the earlier copy's head"), nil); err != nil {
 		t.Fatal(err)
 	}
-	requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// it waits for both passes of the frees, begun or not
 	host := fixture.host.ServiceHost()
 	fixture.clock.Advance(evsShredSettleWait)
 	for _, final := range []bool{false, true} {
+		requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, away, final)); err != nil {
-			t.Fatalf("final %t: %v", final, err)
+			t.Fatalf("the frees, final %t: %v", final, err)
 		}
 		if !final {
-			// until the last pass the copy may have stragglers
-			requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+			fixture.clock.Advance(evsShredStragglerWait)
 		}
-		fixture.clock.Advance(evsShredStragglerWait)
-		token = fixture.token(admin, repoScope(repoId, "admin"))
 	}
 	if _, err := cluster.Head(t.Context(), left); !errors.Is(err, sidecar.ErrBlobNotFound) {
-		t.Fatalf("the earlier copy's head after its removal: %v", err)
+		t.Fatalf("the frees left the earlier copy's head: %v", err)
 	}
 	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 	// by another admin of the repo than the device that created it, which alone resumes an ordinary create
-	mover := testId("the move back's driver")
-	token = fixture.token(mover, repoScope(repoId, "admin"))
-	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
-	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
-		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
-	// the call that turns the tombstone waits out a delete that the removal had sent before (place.go's awaitRemovedCopy)
+	caller = testId("the move back's driver")
+	fixture.auth.grant(caller, repoId, sidecar.AclEvsAdmin)
+	requireRefusal(t, placeAt(""), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// the frees ended just now: the call that turns the tombstone waits out a delete of theirs still on its way
 	returned := place(back)
 	requireRefusal(t, returned, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 	if wait := refusalOf(t, returned).GetRetryAfterMs(); int64(wait) != evsShredSettleWait.Milliseconds() {
 		t.Fatalf("the return waits %d ms", wait)
 	}
 	fixture.clock.Advance(evsShredSettleWait)
-	token = fixture.token(mover, repoScope(repoId, "admin"))
 	for range 2 {
 		if result := place(back); result.Code != http.StatusOK {
 			t.Fatalf("the return: %d %s", result.Code, refusalOf(t, result).GetCode())

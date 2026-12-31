@@ -88,13 +88,15 @@ func (self *StorageMigrationStoreClients) catchUpKeys(ctx context.Context, repoI
 	return self.copyHeldKeys(ctx, repoId)
 }
 
-// Stops the config follower and releases the store's client scope once.
+// Stops the config follower, drops what the store's reads keep in memory (evs_read_shared.go) and releases the store's
+// client scope, once.
 func (self *StorageMigrationStoreClients) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
 		self.Config.Close()
 		self.Config.followLock.Lock()
 		self.Config.followLock.Unlock()
+		self.Evs.Close()
 		self.release()
 	})
 }
@@ -106,8 +108,40 @@ type storageMigrationClientScope struct {
 	store     [sha256.Size]byte
 }
 
-// A store's migration clients hold its local state exclusively while open.
+// A store's migration clients hold its local state exclusively while open: a *storageMigrationScopeHold for each scope.
 var storageMigrationClientScopes sync.Map
+
+// One opening's hold of a store's scope.
+type storageMigrationScopeHold struct {
+	// Something of the store is read for a person (ReadKeptRepo), which is over in a moment. Whoever comes next waits for it,
+	// so a move that begins then goes on. The clients of a migration stay for as long as it runs, and nobody waits for them.
+	reads bool
+	// closed as the hold ends
+	ended chan struct{}
+}
+
+// Takes scope until release is called. One that a read holds is waited for, for as long as ctx stands.
+func holdStorageMigrationScope(ctx context.Context, scope storageMigrationClientScope, reads bool) (release func(), err error) {
+	hold := &storageMigrationScopeHold{reads: reads, ended: make(chan struct{})}
+	for {
+		held, taken := storageMigrationClientScopes.LoadOrStore(scope, hold)
+		if !taken {
+			return func() {
+				storageMigrationClientScopes.Delete(scope)
+				close(hold.ended)
+			}, nil
+		}
+		other := held.(*storageMigrationScopeHold)
+		if !other.reads {
+			return nil, fmt.Errorf("%w: the selected store's migration clients are in use", ErrStorageMigrationRunning)
+		}
+		select {
+		case <-other.ended:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // Reads the local identity and the lifecycle that permits using it in one snapshot.
 func (self *Sidecar) storageMigrationIdentity(expected *SidecarIdentity) *SidecarIdentity {
@@ -176,14 +210,14 @@ func (self *Sidecar) openStorageMigrationStoreWith(ctx context.Context, ref Stor
 	if recovery != nil {
 		heldKey = nil
 	}
-	return self.openStorageMigrationHandle(ctx, ref, source, self.StoreHandle(ref), heldKey, recovery)
+	return self.openStorageMigrationHandle(ctx, ref, source, self.StoreHandle(ref), heldKey, recovery, false)
 }
 
 // OpenStorageMigrationStore for the store a merge writes into, whose log is another. A commitment is public to a store,
 // so that log can state one of this device's own under other members: no key is taken from the keychain for it, but for a
 // generation that this device made there itself (GkmGroupClientArgs.OwnKey).
 func (self *Sidecar) OpenStorageMergeDestination(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
-	return self.openStorageMigrationHandle(ctx, ref, false, self.StoreHandle(ref), nil, nil)
+	return self.openStorageMigrationHandle(ctx, ref, false, self.StoreHandle(ref), nil, nil, false)
 }
 
 // OpenStorageMigrationStore for the merge of this device's own store into the hosted store, whose calls the store takes
@@ -200,10 +234,10 @@ func (self *Sidecar) openStorageMergeSource(ctx context.Context, ref StorageStor
 	_, caller := own.current()
 	peer := caller.clone()
 	peer.mover = true
-	return self.openStorageMigrationHandle(ctx, ref, false, NewStorageInProcessStoreHandle(handle.Ref(), own.service, peer), self.GkmHeldKey, nil)
+	return self.openStorageMigrationHandle(ctx, ref, false, NewStorageInProcessStoreHandle(handle.Ref(), own.service, peer), self.GkmHeldKey, nil, false)
 }
 
-// The openers above, over the store's handle. heldKey is GkmGroupClientArgs.HeldKey.
+// The openers above, over the store's handle. heldKey is GkmGroupClientArgs.HeldKey, and reads storageMigrationScopeHold's.
 func (self *Sidecar) openStorageMigrationHandle(
 	ctx context.Context,
 	ref StorageStoreRef,
@@ -211,6 +245,7 @@ func (self *Sidecar) openStorageMigrationHandle(
 	handle *StorageStoreHandle,
 	heldKey func(repoId Id, generation uint64) *EvsRepoKey,
 	recovery *storageImportRecovery,
+	reads bool,
 ) (*StorageMigrationStoreClients, error) {
 	identity := self.storageMigrationIdentity(nil)
 	if identity == nil || self.instance == nil {
@@ -241,10 +276,10 @@ func (self *Sidecar) openStorageMigrationHandle(
 	scope := storageMigrationClientScope{
 		instance: self.instance, networkId: identity.NetworkId, store: storageMigrationScopeDigest(ref),
 	}
-	if _, open := storageMigrationClientScopes.LoadOrStore(scope, struct{}{}); open {
-		return nil, fmt.Errorf("%w: the selected store's migration clients are in use", ErrStorageMigrationRunning)
+	release, err := holdStorageMigrationScope(ctx, scope, reads)
+	if err != nil {
+		return nil, err
 	}
-	release := func() { storageMigrationClientScopes.Delete(scope) }
 	clientCtx, cancel := context.WithCancel(ctx)
 	opened, err := self.openStorageMigrationClients(clientCtx, ref, source, handle, log, initial, identity, genesis, configRepoId, scope.store, heldKey, recovery)
 	if err != nil {
@@ -346,6 +381,12 @@ func (self *Sidecar) openStorageMigrationClients(
 	if err != nil {
 		return nil, err
 	}
+	opened := false
+	defer func() {
+		if !opened {
+			evs.Close()
+		}
+	}()
 	heads, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: evs.Repo(configRepoId)})
 	if err != nil {
 		return nil, err
@@ -392,6 +433,7 @@ func (self *Sidecar) openStorageMigrationClients(
 			return nil, err
 		}
 	}
+	opened = true
 	return clients, nil
 }
 
@@ -439,6 +481,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.Secrets = self.storageMigrationSecrets(identity.NetworkId, scope)
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)
 	groupArgs.OwnRecoveryKey = nil
+	groupArgs.RecoveryOpensChanged = nil
 	groupArgs.AwaitPin = awaitPin
 	holdsState := groupArgs.HoldsState
 	groupArgs.HoldsState = func() bool { return driver.identity() != nil && (holdsState == nil || holdsState()) }

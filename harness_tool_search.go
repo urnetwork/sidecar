@@ -275,6 +275,7 @@ func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDes
 	}
 	return &SearchToolEnv{
 		Visible: visible,
+		Zone:    harnessTimeZoneOf(network),
 		Session: harnessSearchSession(call),
 		Taint:   result.Untrusted,
 		Fence:   result.Fence,

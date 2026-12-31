@@ -24,6 +24,9 @@ func harnessLiftThread(thread uintptr) func() {
 	return func() {}
 }
 
+// Raises the calling thread as far as harnessLiftThread can.
+func harnessRaiseThread() { harnessLiftThread(uintptr(unix.Gettid())) }
+
 // pid zero means the calling thread for IOPRIO_WHO_PROCESS and sched_setattr.
 func harnessInstallPriority(priority harnessWorkPriority) {
 	// IOPRIO_CLASS_IDLE occupies the top three bits.

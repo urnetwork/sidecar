@@ -14,7 +14,8 @@
 //	          tombstone. The holder's own moved answer switches it soonest. It looks itself as well: at a start and a
 //	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
 //	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
-//	          store older than the move knows of none, and takes writes that never reach the hosted store
+//	          store older than the move knows of none, and takes writes that never reach the hosted store. What the device
+//	          had waiting for the held store goes first, as the hosted one has no queue (queueGoesFirst)
 //	withdraw  a tier that falls again takes back the merge of an island whose join to the hosted log never came about
 //
 // An island whose network's hosted log is another store's joins that log and merges into it (storage_join_hosted.go).
@@ -116,7 +117,8 @@ func storageHostedLogClosed(inUse StorageStoreRef, limits *QuotaLimits) bool {
 
 // A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may
 // read and administer it at that state, and what the log takes of a statement by which it joins the admins of one it
-// may not.
+// may not. A deleted one isn't among them: its store refuses every read of it, so it stays there, deleted, until its
+// restore window ends (storageRestorableRepos), and a move neither asks about it nor waits for it.
 func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.Time) ([]*SidecarMigrationRepo, error) {
 	repos, err := storageMigrationReposFrom(state, sidecarId, now)
 	if err != nil {
@@ -129,6 +131,7 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	if configRepoId, ok := acl.ConfigRepoId(); ok {
 		repos = append([]*SidecarMigrationRepo{{RepoId: configRepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG}}, repos...)
 	}
+	repos = slices.DeleteFunc(repos, func(repo *SidecarMigrationRepo) bool { return storageSecondDeleted(acl.Repo(repo.RepoId)) })
 	for _, repo := range repos {
 		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repo.RepoId, AclTokenAudienceEvs, now)
 		if row := acl.Repo(repo.RepoId); row != nil {
@@ -196,7 +199,9 @@ func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarS
 	readCtx, cancel := context.WithTimeout(ctx, least)
 	err := self.followStoreUpgrade(readCtx)
 	cancel()
-	if err != nil && ctx.Err() == nil {
+	if errors.Is(err, errStorageQueueFirst) {
+		self.log.Infof("[storage]the store another device holds moved up and stays in use for now: %s", err)
+	} else if err != nil && ctx.Err() == nil {
 		self.log.Infof("[storage]whether the store another device holds moved up is not known yet: %s", err)
 	}
 	if _, remote = self.remoteStoreBeforeUpgrade(); remote == nil {
@@ -246,6 +251,9 @@ func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
 	}
 	serves, err := self.hostedConfigServed(ctx, held.SignedGenesis)
 	if err != nil || !serves {
+		return err
+	}
+	if err := self.queueGoesFirst(); err != nil {
 		return err
 	}
 	_, err = self.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted})
@@ -350,27 +358,6 @@ func (self *StorageMigrationEngine) withdrawPending(reasons ...SidecarMigrationR
 		}
 	}
 	return nil
-}
-
-// Takes back the move of the storage to this device, which begins on the log's word alone, where arriving says that no run
-// of it has opened the store that it arrives in. One that has may hold the config repo closed at the source: its next run
-// reads what the log says now, opens that again and leaves the move pending, to be taken back then.
-func (self *StorageMigrationEngine) withdrawTake(migrationId Id, arriving func() (bool, error)) error {
-	release, err := self.claimRun(migrationId)
-	if err != nil {
-		return nil
-	}
-	defer release()
-	migration, err := self.Get(migrationId)
-	if err != nil || migration.State == SidecarMigrationDone || migration.LogHandedOver {
-		return nil
-	}
-	if migration.State != SidecarMigrationPending {
-		if began, err := arriving(); err != nil || began {
-			return err
-		}
-	}
-	return self.forget(migrationId)
 }
 
 // Takes back migration where no one started it.

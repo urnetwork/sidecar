@@ -70,14 +70,19 @@ func (self *EvsEngine) serveMovedAgain(request *EvsRequest, signed []byte) bool 
 		return unavailable()
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
-	switch {
-	case errors.Is(err, sidecar.ErrGkmAuthAhead):
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
 		// evs's own log is behind the signer's: the same bytes again shortly
 		return unavailable()
+	}
+	signerId, signerErr := sidecar.EvsMovedSignerId(signed)
+	switch {
+	case signerErr != nil:
+		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	case signerId != request.SidecarId || !sidecar.EvsRepoAdminStands(view, request.RepoId, signerId):
+		// before what the verification found, which refuses an admin that was as it does a wrong statement
+		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	case err != nil || boundary.Auth == nil:
 		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-	case boundary.SignerId != request.SidecarId || !sidecar.EvsRepoAdminStands(view, request.RepoId, boundary.SignerId):
-		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	}
 	key, barrierKey := ReseedKey(request.RepoId, boundary.RefId), barrierRefKey(request.RepoId, boundary.RefId)
 	for attempt := 0; attempt <= self.settings.ReseedStatementRetryCount; attempt += 1 {

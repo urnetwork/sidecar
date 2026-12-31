@@ -77,14 +77,19 @@ var harnessGuestTools = map[string]bool{
 	"enclave_create":     false, "enclave_start": false, "enclave_stop": false, "enclave_delete": false,
 	HarnessToolAgentLaunch: false, HarnessToolAgentPrompt: false, HarnessToolAgentWait: false, HarnessToolAgentStop: false,
 	"harness_continue": false, AgentToolSend: false, AgentToolBroadcast: false,
-	// another maker's harness, whose spending no limit here counts
+	// the person's own connected harnesses: another maker's agent does the work there, on a plan that serves its person alone,
+	// and no limit here counts what it spends
 	"harness_run": false, "harness_run_wait": false, "harness_run_steer": false, "harness_run_stop": false, "harness_models": false,
 	HarnessToolMailList: false, HarnessToolMailRead: false, "mail_send": false, HarnessToolSupportSend: false,
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,
 	HarnessToolComputeBudgetRaise: false,
+	// a program of the agent's own, whose reach no list here counts
+	HarnessToolGoBuild: false, HarnessToolGoRun: false,
 	// the folders of the person's phone
 	HarnessToolFolderList: false, HarnessToolFolderRead: false, HarnessToolFolderWrite: false, HarnessToolFolderDelete: false,
+	// asks the person for a repository of theirs
+	HarnessToolRepoCreate: false,
 }
 
 // The tools that write where others can read it, refused for a guest with ErrHarnessGuestOut. git and jj do by a push.

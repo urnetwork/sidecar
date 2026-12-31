@@ -7,11 +7,12 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // A search that a command of a script begins: grep, rg or find by a name.
@@ -58,6 +59,17 @@ type Watch interface {
 	// What a command that changes files couldn't do, and why, in the words that it printed: names are whole ones, that of
 	// the file and then where it should have gone. command is "" for a redirection. A file that isn't there is no such one.
 	Failed(command string, names []string, reason string)
+	// A command that is there to change files begins, by its name.
+	Changing(command string)
+	// What a command asked of its files, and what came of it.
+	Asked(change *Change)
+	// A file, by its whole name, that a command left as it is where it was called to change it, and why: "isn't there".
+	Kept(name string, reason string)
+	// What the script's words are there to change, whether it ran or not: its commands' names, and "> a.md" for a
+	// redirection. The script is over then.
+	Changes(commands []string)
+	// Folders that the script made and left empty, by their whole names.
+	Empty(names []string)
 }
 
 // The commands that change files and say so where they can't, each with its file between quotes.
@@ -86,13 +98,7 @@ func (self *Call) watchFailed(text string) {
 
 // A name as a line of ours shows it: as it is typed in bash, so that one with a line break or an escape in it stays on its
 // line and says nothing by itself.
-func ShownName(name string) string {
-	quoted, err := syntax.Quote(name, syntax.LangBash)
-	if err != nil {
-		return strconv.Quote(name)
-	}
-	return quoted
-}
+func ShownName(name string) string { return ownline.Word(name) }
 
 // Says of a command what its own words leave out, to the caller alone.
 func (self *Call) say(format string, values ...any) {
@@ -207,6 +213,9 @@ func (self *script) watchEnd(text string, lineCount int, mistake *syntaxMistake)
 	case mistake == nil:
 		if count, ran := listedCount(text), int(self.named.Load()); ran < count {
 			watch.Skipped(ran, count)
+		}
+		if commands := changesOf(text); len(commands) != 0 {
+			watch.Changes(commands)
 		}
 	}
 }

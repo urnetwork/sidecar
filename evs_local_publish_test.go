@@ -1089,6 +1089,78 @@ func TestEvsLocalPublishCitesAMergedFileFromItsSource(t *testing.T) {
 	}
 }
 
+// A file that another branch holds goes with a push as its own content where evs can't take the citation of it
+// (DESIGN-DETAILS 8.2.4's reuse row), so git's push lands and is told nothing of it. That branch's files stand under their
+// older names until evs has copied them, once the repo's keys turned, as when a device was removed: a merge of the branch
+// and a new branch that starts on it cite none of them, and cite as before once the copy is over. And where evs refuses a
+// citation that the plan had read, the push that is built again carries none.
+func TestEvsLocalPublishAFileThatEvsCantTakeByItsCitation(t *testing.T) {
+	big := strings.Repeat("a large file, in a segment\n", 1024)
+	started := map[string]string{"shared.txt": "shared\n", "big.txt": big}
+	merged := map[string]string{"shared.txt": "shared\n", "big.txt": big, "mine.txt": big + "mine\n"}
+	// main, a branch with a file of its own, and the merge of the branch into main
+	open := func(t *testing.T) (*evsTestPublisher, EvsGitOid, EvsGitOid) {
+		publisher := newEvsTestPublisher(t)
+		m1 := publisher.commit(started)
+		if _, err := publisher.publish("main", &m1); err != nil {
+			t.Fatal(err)
+		}
+		f1 := publisher.commit(merged, m1)
+		if _, err := publisher.publish("feature", &f1); err != nil {
+			t.Fatal(err)
+		}
+		return publisher, m1, publisher.commit(merged, m1, f1)
+	}
+	turn := func(publisher *evsTestPublisher, name string) *evsTestWorld {
+		world := publisher.writer.server.worldOf(publisher.ref(name).refId)
+		publisher.writer.gkm.newest = 2
+		world.cutOverTo(2)
+		return world
+	}
+	for _, c := range []struct {
+		name string
+		// what stands in the way of the citation, before the merge is pushed
+		arrange func(publisher *evsTestPublisher)
+		cited   int
+		posts   int
+	}{
+		{name: "nothing", arrange: func(*evsTestPublisher) {}, cited: 1, posts: 1},
+		{name: "the branch's copy has not run", arrange: func(publisher *evsTestPublisher) { turn(publisher, "feature") }, posts: 1},
+		{name: "the branch's copy is over", arrange: func(publisher *evsTestPublisher) { turn(publisher, "feature").copyAll() }, cited: 1, posts: 1},
+		{name: "evs refuses it", arrange: func(publisher *evsTestPublisher) {
+			publisher.writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusConflict,
+				reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE, Recorded: true}}}
+		}, posts: 2},
+	} {
+		t.Log(c.name)
+		publisher, _, merge := open(t)
+		c.arrange(publisher)
+		posted := publisher.posted()
+		result, err := publisher.publish("main", &merge)
+		if err != nil {
+			t.Fatalf("the merge, after %d posts: %v", publisher.posted()-posted, err)
+		}
+		if cited := len(publisher.payload("main", result.Version).ReuseList); cited != c.cited || publisher.posted()-posted != c.posts {
+			t.Errorf("the merge cites %d files after %d posts, want %d after %d", cited, publisher.posted()-posted, c.cited, c.posts)
+		}
+		if read, _, err := publisher.writer.read(t, "mine.txt"); err != nil || string(read) != merged["mine.txt"] {
+			t.Errorf("the merged file on main reads as %d bytes: %v", len(read), err)
+		}
+	}
+	t.Log("a branch that starts while main's copy has not run")
+	publisher, m1, _ := open(t)
+	turn(publisher, "main")
+	posted := publisher.posted()
+	next := publisher.commit(map[string]string{"shared.txt": "shared\n", "big.txt": big + "and more\n"}, m1)
+	created, err := publisher.publish("agent", &next)
+	if err != nil {
+		t.Fatalf("the branch, after %d posts: %v", publisher.posted()-posted, err)
+	}
+	if payload := publisher.payload("agent", created.Version); len(payload.ReuseList) != 0 || payload.Base == nil || publisher.posted()-posted != 1 {
+		t.Errorf("the branch cites %d files on base %v after %d posts", len(payload.ReuseList), payload.Base, publisher.posted()-posted)
+	}
+}
+
 // A file added and removed inside one push is in no net change, so its blob is a history blob.
 func TestEvsLocalPublishAFileAddedAndRemovedInsideAPush(t *testing.T) {
 	publisher := newEvsTestPublisher(t)

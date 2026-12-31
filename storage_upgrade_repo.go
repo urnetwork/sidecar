@@ -57,10 +57,34 @@ func (self *storageUpgradeRun) one(repo *SidecarMigrationRepo) *storageMigration
 // repo/ here, nil for one that the store doesn't hold in use: none, deleted or moved.
 func (self *storageUpgradeRun) homeRepo(ctx context.Context, repoId Id) (*protocol.EvsRepoObject, error) {
 	object, err := self.source.Repo(repoId).object(ctx)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) {
+		return self.homeRepoOnDisk(ctx, repoId)
+	}
 	if storageUpgradeGone(err) {
 		return nil, nil
 	}
 	return object, err
+}
+
+// homeRepo of one that the store's own log gives this device no right to: another member's own, or one that was made with
+// the hosted store since the log went there, which the store here reads on only a while later (followHostedLog). Whether
+// either is in use here is for the disk to say, and no reason to end the move.
+func (self *storageUpgradeRun) homeRepoOnDisk(ctx context.Context, repoId Id) (*protocol.EvsRepoObject, error) {
+	cluster, err := self.held.service.backend.BlobStore().FirstCluster()
+	if err != nil {
+		return nil, err
+	}
+	object, _, err := ReadEvsRepoObject(ctx, cluster, repoId)
+	if errors.Is(err, ErrEvsRepoNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !storageUpgradeInUse(object) && object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING {
+		return nil, nil
+	}
+	return object, nil
 }
 
 // Gives the repo its hidden place, where it has none.
@@ -391,15 +415,5 @@ func (self *storageMigrationRun) dropCopy(repoId Id) error {
 	if err != nil {
 		return err
 	}
-	store := mirror.Store().store
-	entries, err := store.List("")
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := store.Remove(entry.Name); err != nil {
-			return err
-		}
-	}
-	return nil
+	return mirror.Store().Forget()
 }

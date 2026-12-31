@@ -61,47 +61,44 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
 		}, goesOn: true},
 	} {
-		t.Log(name)
-		{
-			take := newStorageTakeTestCopy(t, false)
-			sidecar, otherId, ask := take.device.sidecar, NewId(), take.ask()
-			ask.TakeOverId = storageTakeTestId(0x80)
-			take.designate(take.keeper.sidecarId, otherId)
-			asked := 0
-			sidecar.storageCopies().ask = func(ctx context.Context, sidecarId Id, copyAsk *storageCopyAsk) (*storageCopyAnswer, error) {
-				if sidecarId != otherId || copyAsk.Ask != storageCopyAskPart {
-					t.Errorf("%s was asked for %q", sidecarId, copyAsk.Ask)
-				}
-				asked += 1
-				if answer := sidecar.takePartAnswer(); answer.TakeOverId == nil || *answer.TakeOverId != ask.TakeOverId || answer.TakeOverAlone != (asked == 2) {
-					// the other one would not hear of this one, or not know how far it is
-					t.Errorf("while it asks for time %d, this device says %+v", asked, answer)
-				}
-				if asked == 2 && test.again != nil {
-					return test.again(ask.GenesisSha256)
-				}
-				return test.answer(ask.GenesisSha256)
+		take := newStorageTakeTestCopy(t, false)
+		sidecar, otherId, ask := take.device.sidecar, NewId(), take.ask()
+		ask.TakeOverId = storageTakeTestId(0x80)
+		take.designate(take.keeper.sidecarId, otherId)
+		asked := 0
+		sidecar.storageCopies().ask = func(ctx context.Context, sidecarId Id, copyAsk *storageCopyAsk) (*storageCopyAnswer, error) {
+			if sidecarId != otherId || copyAsk.Ask != storageCopyAskPart {
+				t.Errorf("%s: %s was asked for %q", name, sidecarId, copyAsk.Ask)
 			}
-			if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, ask); err != nil {
-				t.Fatal(err)
+			asked += 1
+			if answer := sidecar.takePartAnswer(); answer.TakeOverId == nil || *answer.TakeOverId != ask.TakeOverId || answer.TakeOverAlone != (asked == 2) {
+				// the other one would not hear of this one, or not know how far it is
+				t.Errorf("%s: while it asks for time %d, this device says %+v", name, asked, answer)
 			}
-			if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
-				t.Fatal(err)
+			if asked == 2 && test.again != nil {
+				return test.again(ask.GenesisSha256)
 			}
-			kept := take.record().Take
-			times := 1
-			if test.goesOn || test.again != nil {
-				times = 2
-			}
-			if asked != times || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakeSecond.Message {
-				t.Fatalf("asked %d times: %+v", asked, kept)
-			}
-			if !test.goesOn && !equalConfigAdoptionPin(take.log().Pin(), take.world.net.statesAt[take.copiedThrough].Pin()) {
-				t.Error("the refused copy's log changed")
-			}
-			if answer := sidecar.takePartAnswer(); test.goesOn && !answer.TakeOverAlone {
-				t.Errorf("past the question it says %+v", answer)
-			}
+			return test.answer(ask.GenesisSha256)
+		}
+		if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, ask); err != nil {
+			t.Fatal(name+":", err)
+		}
+		if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
+			t.Fatal(name+":", err)
+		}
+		kept := take.record().Take
+		times := 1
+		if test.goesOn || test.again != nil {
+			times = 2
+		}
+		if asked != times || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakeSecond.Message {
+			t.Fatalf("%s: asked %d times: %+v", name, asked, kept)
+		}
+		if !test.goesOn && !equalConfigAdoptionPin(take.log().Pin(), take.world.net.statesAt[take.copiedThrough].Pin()) {
+			t.Error(name + ": the refused copy's log changed")
+		}
+		if answer := sidecar.takePartAnswer(); test.goesOn && !answer.TakeOverAlone {
+			t.Errorf("%s: past the question it says %+v", name, answer)
 		}
 	}
 }

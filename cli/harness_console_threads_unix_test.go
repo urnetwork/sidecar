@@ -20,7 +20,7 @@ import (
 // the independent line command. All content, ids and state transitions here are synthetic.
 func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	if path := os.Getenv(testUrHarnessConsoleUnixPty); path != "" {
-		testUrHarnessBareConsoleChild(t, path)
+		testUrConsoleChild(t, path)
 		return
 	}
 	row := func(id, kind, title, folder string) *sidecar.ThreadReviewRow {

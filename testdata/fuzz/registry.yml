@@ -509,6 +509,13 @@ rows:
     targets:
       - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}
 
+  - id: names-in-lines
+    spec: "DESIGN-COMPUTE.md 31.5 (SKL-21): FuzzNameStaysOnItsLine, a name in a line of ours one line whatever it holds, never beginning as ours do, and the same name again where a shell reads it"
+    owner: HARN-M11-05
+    milestone: M16
+    targets:
+      - {name: FuzzNameStaysOnItsLine, package: ownline}
+
   - id: jj-state
     spec: "DESIGN-THIRD-PASS.md 52.5: FuzzThreadJjState, the readers of jj's own files total on anything a hostile repository holds, refusing without a panic, only commit ids, git ref names and change ids of the right shape coming out"
     owner: GIT-M13-02
@@ -545,6 +552,13 @@ rows:
       - {name: FuzzWord, package: filedoc}
       - {name: FuzzPicture, package: filedoc}
       - {name: FuzzPdf, package: filedoc}
+
+  - id: tun-helper
+    spec: "DESIGN.md §17.11.1 (owner decision 1718): FuzzRead, the reader of what ur asks of ur tun's root helper: total on any bytes, refusing without a panic, and what passes its check inside each bound (INTEGRATION.md TUN-1)"
+    owner: BRIDGE-M6-06
+    milestone: M6
+    targets:
+      - {name: FuzzRead, package: tunhelper}
 
   - id: shell-scripts
     spec: "DESIGN-COMPUTE.md 61.5 (INTEGRATION.md SHL-22): FuzzScript and FuzzSplicedScript, random scripts run by ur bash over files in memory, each ending by itself within its limits and by no panic of ours or of the interpreter's"

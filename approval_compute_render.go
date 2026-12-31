@@ -79,8 +79,9 @@ func DefaultApprovalComputeRenderSettings() *ApprovalComputeRenderSettings {
 }
 
 // What renders a disclosure's summary line on this device: CTRUST's registry (CTRUST-M11-01's
-// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a kind-19
-// card, which the line opens (§16.3), then takes no approval. Safe for concurrent use.
+// ComputeDisclosureRegistry.Line), in the person's locale. An error, or no source at all, renders none, and a card that
+// the line opens (§16.3) then takes no approval until the device holds it (ApprovalRender.AwaitsDisclosure). Safe for
+// concurrent use.
 type ApprovalComputeDisclosureLines interface {
 	ApprovalDisclosureLine(id string) (string, error)
 }
@@ -582,6 +583,13 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			return
 		}
 		self.deviceLines(change.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
+	case SidecarActionRepositoryCreate:
+		create, err := parseRepositoryCreate(action.GetDeviceAction())
+		if err != nil {
+			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say which repository it makes")
+			return
+		}
+		self.deviceLines(create.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -711,8 +719,12 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		return fmt.Sprintf("Unsubscribe from the list at host %s: one POST of List-Unsubscribe=One-Click to %s, through an exit of URnetwork's network, for the message this approval names; the list learns only that its address unsubscribes",
 			self.named("url.host", self.named("host", "")), self.named("url", ""))
 	case SidecarActionCalendarWrite:
-		return fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
+		meaning := fmt.Sprintf("Write %d events to calendar %s at %s", len(action.GetCalendarEvents()),
 			self.named("calendar_name", ""), self.named("calendar_host", ""))
+		if approvalAsksSessionYes(action) {
+			meaning += ". " + approvalMeaningSentences[ApprovalNoteDoesCalendarSession]
+		}
+		return meaning
 	case SidecarActionServiceWrite:
 		call := action.GetServiceCall()
 		effect := "it changes the person's own data"
@@ -755,6 +767,8 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		return "Let an assistant outside URnetwork use this computer's tools: " + self.named("device_action.target", "")
 	case SidecarActionGivenFolderChange:
 		return "Change a file in " + self.named("device_action.target", "")
+	case SidecarActionRepositoryCreate:
+		return "Make a new repository named " + self.named("device_action.target", "")
 	case SidecarActionProgramSchedule:
 		if meaning, ok := self.deviceActionMeaning(); ok {
 			return meaning

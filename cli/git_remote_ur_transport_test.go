@@ -76,6 +76,10 @@ func TestMain(m *testing.M) {
 	if aliases != "" || name == urGitRemoteName || name == "ur" {
 		os.Exit(canonicalGitChild(aliases, os.Args))
 	}
+	// a checklist's Enter must install no root helper on the computer that runs the tests
+	urTunHelperPlatform = nil
+	// the zone of a network that has none, so that no answer has this computer's
+	time.Local = time.UTC
 	os.Exit(m.Run())
 }
 

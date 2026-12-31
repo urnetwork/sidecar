@@ -196,7 +196,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments, resolvedCall.reading = spec.Name, args, nil
 	call := self.newLoopCall(run, &resolvedCall)
-	call.leftNumbers = placed.leftNumbers()
+	call.edited, call.leftNumbers = placed.edited(), placed.leftNumbers()
 	if call.ToolName() == HarnessToolSkillRead {
 		call.taught, _ = ctx.Value(harnessTeacherPackKey{}).(HarnessTeacherPack)
 	}
@@ -258,7 +258,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		// a script ended at a command that waits: the command parks, and not the script, which would do its work twice
 		answer := self.harness.parked.park(self, stopped.call, stopped.spec, stopped.tool, stopped.toolCall, stopped.parked)
 		run.registerRead(stopped.text)
-		result.text = stopped.text + answer.text
+		result.text = answer.first + stopped.text + answer.text
 		result.details = answer.details
 		result.isReceipt = true
 		result.untrusted = run.Tainted()
@@ -267,7 +267,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
-		result.text = answer.text
+		result.text = answer.first + answer.text
 		result.details = answer.details
 		result.isReceipt = true
 		return result
@@ -285,15 +285,16 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
 	result.readSo = append(placed.read(), ran.result.readSo...)
-	result.note = ran.result.note
 	ran.result.Details = placed.shown(ran.result.Details)
 	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	if placed != nil && ran.result.answerKind == "" {
 		ran.result.answerKind = harnessAnswerChange
 	}
+	ran.result.tellChange(resolvedCall.Name)
 	result.text = self.answerText(ctx, call, ran.result)
 	result.details = ran.result.Details
+	result.note = ran.result.note
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted
 	result.searchStub = ran.result.SearchStub
@@ -306,7 +307,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCall) *HarnessCall {
 	call := NewHarnessCall(&HarnessCallArgs{
 		Run:        run,
-		AgentName:  self.name,
+		AgentName:  self.cardName(),
 		Profile:    self.profile,
 		ToolCallId: toolCall.Id,
 		ToolName:   toolCall.Name,
@@ -767,7 +768,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		tool.Name = result.commandTool
 	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
-		tool.billingAgentId = self.run.billingAgentId
+		tool.billingAgentId = self.run.billedAgentId()
 	}
 	// The synchronous writer consumes this result once. Discard the
 	// reference even if the journal refused the node.

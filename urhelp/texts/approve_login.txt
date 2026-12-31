@@ -1,0 +1,20 @@
+ur approve login: answer a sign-in that waits on another terminal
+
+A computer without a browser shows a code after ur login --device or an ur admin
+command with --device. Type it here: you sign in, see what is asked, and say yes
+or no.
+
+Options:
+  <code>  the code that the other terminal shows
+  --network=<name>  sign it in to this network of yours, such as a Team; the one
+      you sign in to if left out
+
+Examples:
+  ur approve login KQ7M-2XWD
+      what waits with that code
+  ur approve login KQ7M-2XWD --network=plum-works
+      brings that computer into the Team
+
+See also:
+  ur login
+  ur approve device

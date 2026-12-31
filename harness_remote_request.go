@@ -14,6 +14,9 @@
 //	           answers the same, so nobody is asked until they give in
 //	no_rule    the network's rules let nobody ask this of that device from here,
 //	           or not for so long
+//	by_session it is another person's own device, whose sessions are asked for one
+//	           at a time (AskTeamAgent), so nothing is asked for all of it. An
+//	           agents' enclave is asked for whole
 //	none       nothing is asked, or what was asked or granted is over
 package sidecar
 
@@ -32,12 +35,13 @@ const HarnessRemoteRequestManage = "request_manage"
 
 // Where one request stands.
 const (
-	HarnessManagementWaiting  = "waiting"
-	HarnessManagementApproved = "approved"
-	HarnessManagementGranted  = "granted"
-	HarnessManagementRefused  = "refused"
-	HarnessManagementNoRule   = "no_rule"
-	HarnessManagementNone     = "none"
+	HarnessManagementWaiting   = "waiting"
+	HarnessManagementApproved  = "approved"
+	HarnessManagementGranted   = "granted"
+	HarnessManagementRefused   = "refused"
+	HarnessManagementNoRule    = "no_rule"
+	HarnessManagementBySession = "by_session"
+	HarnessManagementNone      = "none"
 )
 
 // The device asked about and when the management asked for ends. Without an
@@ -81,6 +85,8 @@ type harnessManagementSource struct {
 	// This device's newest request for the target of those that may still stand, nil for none.
 	filed  func() *harnessManagementFiled
 	status func(context.Context, Id) (*ApprovalStatus, error)
+	// Whether the target is another person's device whose sessions are asked for one at a time.
+	bySession func() bool
 	// Files the request of that end, or spends its owner's approval.
 	request func(ctx context.Context, expires time.Time) error
 }
@@ -137,6 +143,11 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 			return harnessManagementNewest(gate.Inbox().filedRequests(SidecarActionAccessRequest, nil, nil), local.device, target, clock.Now(), settings.ManagementRefusalDuration)
 		},
 		status: gate.Inbox().freshStatus,
+		bySession: func() bool {
+			acl, at := rules()
+			target, now := AclSidecarSubject(target), at.UnixMilli()
+			return acl.harnessAskedBySession(target, at) && acl.harnessDeviceMember(target, now) != acl.harnessDeviceMember(AclSidecarSubject(local.device), now)
+		},
 		request: func(ctx context.Context, expires time.Time) error {
 			return self.RequestHarnessManagement(ctx, target, expires)
 		},
@@ -208,6 +219,9 @@ func (self *harnessManagementSource) stand(ctx context.Context, expires time.Tim
 			// one the network took in, and which no longer stands, was taken back by its owner
 			return at(HarnessManagementApproved, filed.expiresMs), nil
 		}
+	}
+	if self.bySession() {
+		return &HarnessManagementRequest{State: HarnessManagementBySession}, nil
 	}
 	if expires.IsZero() {
 		return &HarnessManagementRequest{State: HarnessManagementNone}, nil

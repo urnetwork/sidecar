@@ -313,7 +313,7 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 	if len(result.Cards) > limit {
 		return nil, ErrHarnessRpcMalformed
 	}
-	result.Deleted, result.DeletedCount, result.Away = nil, 0, ""
+	result.Deleted, result.DeletedCount, result.Away = nil, 0, nil
 	if args.Typing && self.settings.CardCount < len(result.Cards) {
 		result.More += len(result.Cards) - self.settings.CardCount
 		result.Cards = result.Cards[:self.settings.CardCount]

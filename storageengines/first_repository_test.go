@@ -138,15 +138,10 @@ func newTestFreeNetworkOn(t *testing.T, planRefresh time.Duration, foreground si
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(instance.Close)
-	running, err := instance.AddSidecarIn(networkId, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	// five times as fast as a person's clock, for the waits between a component's tries: a device put away for minutes is
-	// another test's
-	timeCtx, stopTime := context.WithCancel(ctx)
+	// another test's. It goes on after the test's own context until the device closed, whose store deletes first what falls
+	// due within 70 s of its clock (DESIGN.md 11.13, the purge's row)
+	timeCtx, stopTime := context.WithCancel(context.WithoutCancel(ctx))
 	timeDone := make(chan struct{})
 	go func() {
 		defer close(timeDone)
@@ -162,6 +157,11 @@ func newTestFreeNetworkOn(t *testing.T, planRefresh time.Duration, foreground si
 		stopTime()
 		<-timeDone
 	})
+	t.Cleanup(instance.Close)
+	running, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	world := &testFreeNetwork{t: t, ctx: ctx, net: net, networkId: networkId, running: running}
 
 	// the store opens a moment after the sign-in

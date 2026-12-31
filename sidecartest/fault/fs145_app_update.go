@@ -13,7 +13,8 @@
 //	moved          the next incarnation boots the newest image on a second VM while the first runs on with the disk; then
 //	               the disk moves, the settings go, the first incarnation is revoked and its VM deleted. The enclave
 //	               keeps its id, its label and its designation
-//	the store      the holder of the network's store is moved too, with nobody asked on the phone, and where the next VM's
+//	the store      the holder of the network's store is offered the newer image as any other enclave is: its update waits
+//	               for her sign-in alone, with nobody asked on the phone (owner decision 1620), and where the next VM's
 //	               evidence is refused it runs on with the store on its disk. Or she moves the store home, updates and
 //	               moves it back (DESIGN-COMPUTE §11.11's own-cloud row); a stop of the holder ends nothing
 //
@@ -332,6 +333,13 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 				return err
 			}
 			fs145AppHolds(world, machine, false)
+			if err := fs145AppOffers(ctx, world, "indexer", true, ""); err != nil {
+				return err
+			}
+			// it is refused for her sign-in alone, as any other enclave's update is
+			if err := fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeSignIn, ""); err != nil {
+				return err
+			}
 			before, err := fs145AppHeldOf(world, "indexer")
 			if err != nil {
 				return err

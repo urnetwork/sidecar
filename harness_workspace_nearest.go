@@ -25,7 +25,7 @@ func harnessMissingFile(ctx context.Context, workspace *harnessWorkspace, held s
 
 // Pi's error of a listing or search whose path is not there, with the existing path nearest to it.
 func harnessMissingFolder(ctx context.Context, workspace *harnessWorkspace, name string) error {
-	err := fmt.Errorf("Path not found: %s", name)
+	err := fmt.Errorf("Path not found: %s", harnessShownName(name))
 	held, pathErr := harnessWorkspacePath(name)
 	if errors.Is(pathErr, errHarnessNetworkPath) {
 		return pathErr
@@ -45,7 +45,7 @@ func harnessNearestPath(ctx context.Context, workspace *harnessWorkspace, held s
 	}
 	limit := harnessToolRefusalLimit(settings.ToolRefusalByteCount)
 	if names := harnessNetworkNearest(ctx, workspace, held); len(names) != 0 {
-		if named := fmt.Errorf("%w (in your person's network: %s)", err, strings.Join(names, ", ")); len(named.Error()) <= limit {
+		if named := fmt.Errorf("%w (in your person's network: %s)", err, harnessPlainNames(names)); len(named.Error()) <= limit {
 			err = named
 		}
 	}
@@ -115,7 +115,7 @@ func harnessNewFolderNote(ctx context.Context, workspace *harnessWorkspace, held
 	if len(paths) == 0 {
 		return ""
 	}
-	return ". " + folder + " is a new folder of your workspace, and not your person's " + strings.Join(paths[:min(len(paths), harnessNetworkNearestCount)], " or ")
+	return folder + " is a new folder of your workspace, and not your person's " + strings.Join(paths[:min(len(paths), harnessNetworkNearestCount)], " or ")
 }
 
 // The paths of the network that the session's tools have shown and that end with name.

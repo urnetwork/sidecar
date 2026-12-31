@@ -149,8 +149,8 @@ func TestHarnessDeadlineKeepsAStepWhoseWriteWasRefused(t *testing.T) {
 	for i, each := range []struct{ id, says, meter string }{
 		{id: "broken", says: "unexpected end of JSON input", meter: "first pass 0 of 2 · about 10 min for it"},
 		{id: "claim", says: "Work plan updated.", meter: "first pass 0 of 2 · about 10 min for it"},
-		{id: "mended", says: "Successfully wrote to a.json", meter: "first pass 0 of 2 · about 10 min for it"},
-		{id: "charts", says: "Successfully wrote to b.json", meter: "first pass 1 of 2 · about 3 min for it"},
+		{id: "mended", says: "[sidecar] new a.json", meter: "first pass 0 of 2 · about 10 min for it"},
+		{id: "charts", says: "[sidecar] new b.json", meter: "first pass 1 of 2 · about 3 min for it"},
 	} {
 		if read := testHarnessAskToolText(t, calls[i+2], each.id); !strings.Contains(read, each.says) {
 			t.Errorf("after %q the agent read %q, not %q", each.id, read, each.says)

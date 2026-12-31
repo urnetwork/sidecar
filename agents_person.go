@@ -18,7 +18,9 @@
 //	          lists answer anew then, and so does the trust of its agent's messages told before
 //	baseline  a device's first view takes what stands as seen, telling none of it, so a new phone is not flooded
 //
-// Passes run at most once a SkillSettings.WatchPassMinInterval, and again after WatchRetryWait where one fails.
+// Passes run at most once a SkillSettings.WatchPassMinInterval, and again after WatchRetryWait where one fails. A repo that
+// evs gives no lease of yet is read all the same and asked for again, soon at first and up to WatchRetryWait apart
+// (agentsWatchPause), since no change there would tell the watch; the repos that it hears wait for none of that.
 // An accepted callback whose marker failed leaves an in-memory receipt for this client to retry. Only committed
 // seen records and the committed baseline survive process restart.
 //
@@ -96,10 +98,14 @@ type AgentPersonWatch struct {
 	done   chan struct{}
 
 	// The active count observation and its next deadline, owned by the watch's goroutine.
-	stateStarting     bool
-	stateCheckAt      time.Time
+	stateStarting    bool
+	stateCheckAt     time.Time
+	stateObservation *agentsStateObservation
+
+	// When the agents repo's refused lease is asked for again, zero while it stands, and the pauses between, owned by the
+	// watch's goroutine.
 	stateLeaseRetryAt time.Time
-	stateObservation  *agentsStateObservation
+	stateLeasePause   *agentsWatchPause
 
 	// Successful native control confirmations for the current directory, owned by the watch's goroutine.
 	seenControls agentsPersonSeenControls
@@ -152,7 +158,7 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	}
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{},
-		stateStarting: args.Changed != nil, stateObservation: observation}
+		stateStarting: args.Changed != nil, stateObservation: observation, stateLeasePause: &agentsWatchPause{settings: self.settings}}
 	if args.Admit != nil {
 		if err := args.Admit(watch); err != nil {
 			cancel()
@@ -195,9 +201,10 @@ func (self *AgentPersonWatch) signal() {
 	}
 }
 
-// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait after a failure. No
-// pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so nothing is told to the
-// person's view or recorded seen past the end, and an ended watch asks the clock for nothing.
+// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait after a failure, and one
+// for the leases that the last lacked (agentsWatchPause). No pass starts once the watch has ended, a signal or a pause's
+// end taken as it ended included, so nothing is told to the person's view or recorded seen past the end, and an ended
+// watch asks the clock for nothing.
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
 	defer self.closeSubscriptions()
@@ -212,7 +219,8 @@ func (self *AgentPersonWatch) run() {
 		}
 	}
 	settings := self.client.settings
-	// ends the wait for the read after a pass that went on without a card its store would not give
+	leasePause := &agentsWatchPause{settings: settings}
+	// ends the wait for the read after a pass that went on without a card its store would not give, or a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	for self.wait(self.wake, nil) {
@@ -226,9 +234,12 @@ func (self *AgentPersonWatch) run() {
 		if err == nil {
 			err = self.pass(place)
 		}
+		// a pass that only lacks a lease read all there is
+		var unleased *agentsUnleasedError
+		whole := err == nil || errors.As(err, &unleased)
 		// A failing inbox must still drain the member's repo changes and reconcile the startup snapshot.
 		changed := self.takeChanged()
-		changed = self.noteWithout(started, err == nil) || changed
+		changed = self.noteWithout(started, whole) || changed
 		if self.args.Changed != nil && (self.stateStarting || !leased || changed) && self.ctx.Err() == nil {
 			changed = self.refreshState(place, leased) || changed
 		}
@@ -242,12 +253,14 @@ func (self *AgentPersonWatch) run() {
 		}
 		wait := settings.WatchPassMinInterval
 		var changes <-chan struct{}
-		if err != nil {
+		if !whole {
 			// the next pass tries again, after the retry wait
 			wait = settings.WatchRetryWait
 			if self.args.Changed != nil {
 				changes = self.wake
 			}
+		} else if again := leasePause.after(err); err != nil {
+			stopAgain = self.client.clock.AfterFunc(again, self.signal)
 		} else if 0 < len(self.without) {
 			stopAgain = self.client.clock.AfterFunc(settings.WatchRetryWait, self.signal)
 		}
@@ -260,7 +273,7 @@ func (self *AgentPersonWatch) run() {
 				return
 			}
 		}
-		if err != nil {
+		if !whole {
 			self.signal()
 		}
 	}
@@ -318,12 +331,15 @@ func (self *AgentPersonWatch) leaseState(place *agentsPlace) bool {
 	if !self.stateLeaseRetryAt.IsZero() && self.client.clock.Now().Before(self.stateLeaseRetryAt) {
 		return false
 	}
-	if place != nil && self.lease(place.agentsRepoId, place.agentsRepo, true) {
-		self.stateLeaseRetryAt = time.Time{}
-		return true
+	if place != nil {
+		if leased, _ := self.lease(place.agentsRepoId, place.agentsRepo, true); leased {
+			self.stateLeaseRetryAt = time.Time{}
+			self.stateLeasePause.after(nil)
+			return true
+		}
 	}
 	if self.ctx.Err() == nil {
-		wait := self.client.settings.WatchRetryWait
+		wait := self.stateLeasePause.after(errAgentsPersonStateUnleased)
 		if wait <= 0 {
 			wait = DefaultSkillSettings().WatchRetryWait
 		}
@@ -338,7 +354,11 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace, leased bool) bool
 	var err error
 	if place == nil {
 		place, err = self.client.placeWithRepo()
-		leased = self.leaseState(place)
+		late := !self.stateLeaseRetryAt.IsZero()
+		if leased = self.leaseState(place); leased && late {
+			// nothing told of what came to the repo's inbox before
+			self.signal()
+		}
 	}
 	var observation *agentsStateObservation
 	if err == nil {
@@ -408,17 +428,17 @@ func (self *AgentPersonWatch) tellChanged(changed bool) {
 }
 
 // Leases repoId's paths once, each change signalling the watch, a change to the agents repo's cards, status or
-// summary marking the view changed. Reports whether a local subscription is held.
-func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo bool) bool {
+// summary marking the view changed. Reports whether a local subscription is held, and the error of one that was refused.
+func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo bool) (bool, error) {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return true
+		return true, nil
 	}
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if !ok {
-		return false
+		return false, nil
 	}
 	paths := []string{agentInboxDirectory}
 	if agentsRepo {
@@ -441,19 +461,22 @@ func (self *AgentPersonWatch) lease(repoId Id, repo AgentsRepoAccess, agentsRepo
 	})
 	if err != nil || subscription == nil {
 		subscription.Close()
-		return false
+		return false, err
 	}
 	self.stateLock.Lock()
 	standing := self.subscriptions[repoId] != nil
 	if standing || self.ctx.Err() != nil {
 		self.stateLock.Unlock()
 		subscription.Close()
-		return standing
+		return standing, nil
 	}
 	self.subscriptions[repoId] = subscription
 	self.stateLock.Unlock()
-	return true
+	return true, nil
 }
+
+// The agents repo has no lease, as the pauses before it is asked for again take it.
+var errAgentsPersonStateUnleased = errors.New("agents: no change of the agents repo is heard yet")
 
 var errAgentsPersonSeenOwnerChanged = errors.New("agents: the inbox seen records lost their verified owner")
 
@@ -912,7 +935,8 @@ func (self *AgentPersonWatch) finishBaseline(seen *agentsPersonSeen) error {
 	return self.commitBaselineWithLock(seen.owner, directory)
 }
 
-// An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen.
+// An inbox pass reads every thread of the member's repos. Their new messages are told or, at baseline, marked seen. A repo
+// without a lease is read all the same, and an *agentsUnleasedError says so where nothing else failed.
 func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 	ctx := self.ctx
 	if err := ctx.Err(); err != nil {
@@ -944,7 +968,7 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		return err
 	}
 	person := agentsPersonName(ctx, client)
-	var firstErr error
+	var firstErr, leaseErr error
 	waitingForDelivery := false
 	for _, repoId := range repoIds {
 		repo := client.args.Repo(repoId)
@@ -952,7 +976,9 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 			continue
 		}
 		if self.args.Changed == nil || repoId != place.agentsRepoId {
-			self.lease(repoId, repo, repoId == place.agentsRepoId)
+			if _, err := self.lease(repoId, repo, repoId == place.agentsRepoId); err != nil && leaseErr == nil {
+				leaseErr = &agentsUnleasedError{err: err}
+			}
 		}
 		threads, err := client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
@@ -978,7 +1004,10 @@ func (self *AgentPersonWatch) pass(place *agentsPlace) error {
 		}
 	}
 	if !baselined && firstErr == nil && !waitingForDelivery {
-		return self.finishBaseline(seen)
+		firstErr = self.finishBaseline(seen)
+	}
+	if firstErr == nil {
+		return leaseErr
 	}
 	return firstErr
 }
@@ -1345,7 +1374,7 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 	if err != nil {
 		return nil, agentToolSendError(err)
 	}
-	return agentSendToolResultOf(sent), nil
+	return agentSendToolResultOf(sent, nil), nil
 }
 
 // The person's reply, answer to all or close in args.Thread: the thread found in the member's repos, its recipient

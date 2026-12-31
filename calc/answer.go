@@ -125,7 +125,7 @@ type cellJson struct {
 
 func (self *run) answer(ctx context.Context, text string, statements []*statement) error {
 	facts := newFacts()
-	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now}
+	evaluator := &evaluator{ctx: ctx, text: text, settings: self.settings, sheet: self.sheet, scale: -1, variables: map[string]operand{}, facts: facts, now: self.args.Now, zoneText: self.args.ZoneText}
 	if evaluator.now == nil {
 		evaluator.now = time.Now
 	}
@@ -199,7 +199,7 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 				if by[at].node != nil {
 					title = by[at].title
 				} else if 0 <= by[at].column {
-					title = self.sheet.title(by[at].column)
+					title = self.sheet.heading(by[at].column)
 				}
 				titles = slices.Insert(titles, 0, title)
 			}
@@ -220,7 +220,7 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 						if cell.failure.code == failureUnclear {
 							return cell.failure
 						}
-						addOnce(&made.Notes, fmt.Sprintf("%s: %s", strings.Join(group.keys, ", "), cell.failure.text))
+						addOnce(&made.Notes, fmt.Sprintf("%s: %s", shorten(strings.Join(group.keys, ", "), self.settings), cell.failure.text))
 					}
 					row = append(row, show(cell.value))
 				}
@@ -317,7 +317,7 @@ func (self *run) answer(ctx context.Context, text string, statements []*statemen
 func (self *run) titles() []string {
 	made := []string{}
 	for at := range self.sheet.columns {
-		made = append(made, self.sheet.title(at))
+		made = append(made, self.sheet.heading(at))
 	}
 	return made
 }
@@ -405,7 +405,7 @@ func (self *run) tell(made *answerJson, facts *facts) []string {
 	for _, one := range sheet.tables {
 		first, last := self.days(one)
 		made.Files = append(made.Files, fileJson{Path: one.name, ReadAs: one.format, Header: one.header != nil, Rows: len(one.rows), FirstDay: first, LastDay: last})
-		text := fmt.Sprintf("%s has %s", one.name, counted(len(one.rows), "row"))
+		text := fmt.Sprintf("%s has %s", one.shownName(), counted(len(one.rows), "row"))
 		if first != "" {
 			if text += ", " + first; last != first {
 				text += " to " + last
@@ -485,7 +485,7 @@ func (self *run) totals(facts *facts) []string {
 			case "total", "totals", "grand total", "subtotal", "sum":
 				text := fmt.Sprintf("row %d", row.number)
 				if 1 < len(self.sheet.tables) {
-					text += " of " + row.table.name
+					text += " of " + row.table.shownName()
 				}
 				found = append(found, text+" is "+quoted(cell))
 			}

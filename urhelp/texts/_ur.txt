@@ -1,0 +1,43 @@
+ur: your files, mail, agents and devices on URnetwork, from a terminal
+
+ur harness talks to an agent, or gives it one prompt. ur bash works with your
+files. ur install gives ur to Codex, Claude Code, Grok and others. An agent asks
+you before it mails someone new, publishes or buys.
+
+Start here:
+  harness bash install setup status doctor
+
+Files and code:
+  ls cat find open rg grep search repo git jj mount evs history threads
+  git-host go
+
+Mail and calendar:
+  mail calendar id burner
+
+Agents and models:
+  agents run program approvals approve memory record models infer compute plan
+  provider-key gateway claude skillhub import enclave tune indexer
+
+The web, services and sharing:
+  web-search fetch share socket connect connections disconnect assistants cloud
+
+Network and devices:
+  devices pair listeners ssh tun bridge tls acl directory admin team name
+  timezone
+
+Account and plan:
+  signup login logout account pro support takeout erase
+
+This computer:
+  uninstall update settings storage keychain keys lock unlock secrets
+  redact redactions disclosures install-daemon uninstall-daemon release
+
+What agents, git and apps run themselves:
+  mcp daemon app-daemon hook git-hook git-credential lfs-agent native-host
+  jobs result skills mentor
+
+Options:
+  --instance=<name>
+      another ur on this computer, with a sign-in and keys of its own; the one
+      that UR_INSTANCE names if left out, or else the usual one
+  --version  which ur this is

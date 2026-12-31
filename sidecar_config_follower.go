@@ -161,6 +161,10 @@ type SidecarConfigFollowerSettings struct {
 	AclEngine *AclEngineSettings
 	// K_sock's rotation (§9.4; socket_key_rotate.go); nil is its defaults.
 	SocketKeyRing *SocketKeyRingSettings
+	// How long at most an Owner's device waits before it gives a network without a time zone its own, so that of several
+	// one does: 1 min; and how long before it tries again, 10 min (config_time_zone.go). 0 is the default.
+	TimeZoneDelayMax  time.Duration
+	TimeZoneRetryWait time.Duration
 }
 
 // The values in the settings' comments, first use off.
@@ -172,6 +176,8 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 		AnchorReadTimeout:      60 * time.Second,
 		RepoKeyTimeout:         10 * time.Second,
 		SocketKeyRing:          DefaultSocketKeyRingSettings(),
+		TimeZoneDelayMax:       1 * time.Minute,
+		TimeZoneRetryWait:      10 * time.Minute,
 	}
 }
 
@@ -1487,7 +1493,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		} else {
 			// Only a person's confirmed save selects this writer (ConfigClient.ConfirmedWriter): an ACL save, `ur bridge
 			// block`, and a revocation's own flow re-signing the bridge block (QD-1205) and rotating K_sock, which this
-			// device does later where it was off (socket_key_watch.go). It never registers a general
+			// device does later where it was off (socket_key_watch.go), and the first time zone of a network that has none
+			// (config_time_zone.go). It never registers a general
 			// config writer. What it does unasked is §7.9's fold and state rows alone, since no other writer runs in a
 			// network of apps and daemons: it folds the log, and publishes the base of a head that has none. Both take
 			// in only what is signed already
@@ -1712,6 +1719,9 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())
 	}
 	go self.watchSocketKey(sidecarId, client, aclFollower)
+	if host, ok := any(self).(interface{ watchTimeZone(Id, *ConfigClient) }); ok {
+		go host.watchTimeZone(sidecarId, client)
+	}
 }
 
 // Serializes the signing authority publication with T43's selection changes. The alarm and
@@ -2022,13 +2032,28 @@ func (self *sidecarConfigFollowerProjection) readPage(ctx context.Context, after
 	return projection, err
 }
 
-// Publishes a signed base through the same bound store as the projection reader.
+// Publishes a signed base through the same bound store as the projection reader. A base goes after its network's log as a
+// statement does (Sidecar.postConfigDelta): where the store that was asked says that the log is elsewhere, and this device
+// knows where, the same bytes go there at once.
 func (self *sidecarConfigFollowerProjection) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
-	client, _, err := self.storeLogClient(ctx)
+	client, handle, err := self.storeLogClient(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return client.PublishConfigBase(ctx, base)
+	from := handle.logStore()
+	pin, err := client.PublishConfigBase(ctx, base)
+	if _, moved := StorageMoveClaimOf(err); !moved && !sidecarLogIsElsewhere(err) || ctx.Err() != nil {
+		return pin, err
+	}
+	client, handle, nextErr := self.storeLogClient(ctx)
+	if nextErr != nil || storageSameStore(from, handle.logStore()) {
+		return nil, err
+	}
+	pin, nextErr = client.PublishConfigBase(ctx, base)
+	if sidecarLogIsElsewhere(nextErr) {
+		return nil, err
+	}
+	return pin, nextErr
 }
 
 // api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does

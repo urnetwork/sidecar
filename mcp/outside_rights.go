@@ -105,7 +105,7 @@ var mcpOutsideRights = func() map[string]*mcpOutsideRight {
 		"connections_list": signIn, "service_call": signIn,
 
 		"enclave_create": here, "enclave_delete": here, "enclave_exec": here, "enclave_list": here, "enclave_start": here,
-		"enclave_status": here, "enclave_stop": here, "harness_models": here, "harness_run_stop": here, "harness_run_wait": here,
+		"enclave_status": here, "enclave_stop": here, "go_build": here, "go_run": here, "harness_models": here, "harness_run_stop": here, "harness_run_wait": here,
 		"run_restore": here, "thread_file": here, "threads_list": here, "ur": here,
 
 		"approval_answer": person, "disclosure_ack": person,

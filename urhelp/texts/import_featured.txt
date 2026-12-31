@@ -1,0 +1,18 @@
+ur import featured: skill packs that URnetwork has looked at
+
+One line each: its kind, its name, what it does and what it costs. ur import
+with that name installs one. Its name, harness, parts and access to repositories
+stay as they were looked at; you choose the model, size, network and limits.
+
+Options:
+  --category=<category>  only this kind, as the list names them
+
+Examples:
+  ur import featured
+      all of them
+  ur import featured --json
+      the same for a program
+
+See also:
+  ur import
+  ur skillhub

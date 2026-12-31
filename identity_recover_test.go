@@ -338,6 +338,12 @@ type recoverTestGroups struct {
 	// what each run of the check answered
 	anchorErrs []error
 	repos      []*GkmRecoveryRepo
+	// the binding whose wraps stand in the member's groups, nil for none yet
+	wrapped []byte
+}
+
+func (self *recoverTestGroups) RecoveryCodeOpens(bindingKeySha256 []byte) bool {
+	return self.wrapped != nil && bytes.Equal(self.wrapped, bindingKeySha256)
 }
 
 func (self *recoverTestGroups) FetchRecoveryWraps(ctx context.Context, binding *GkmRecoveryBinding, admitted bool) (int, error) {
@@ -1364,9 +1370,10 @@ func TestAServerThatHidesTheLogOnlyMakesARecoveryWait(t *testing.T) {
 	}
 }
 
-// A server that shows a restarted device no entry at all tells it nothing of its request either, whether the device kept
-// what it read or lost it: it stays out, and the words file nothing over a log that holds no binding of them. A device
-// that kept its newest base's rows has the binding still, so the words file again once the first request's time is over.
+// A server that shows a restarted device no entry at all tells it nothing of its request either: it stays out, and the
+// words file nothing again while the request may still let it in. A device that lost what it read files nothing after that
+// either, over a log that holds no binding of the words. One that kept the log and its newest base's rows (D-EVS-76) goes
+// by them, as one that never stopped: its request's 7 days are over there, so the words ask again, once.
 func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		world := newRecoverTestWorld(t, true)
@@ -1375,7 +1382,7 @@ func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
 			t.Fatal(err)
 		}
-		world.mustRecover(SidecarRecoveryPending)
+		filed := world.mustRecover(SidecarRecoveryPending)
 		projection.publish(world.net)
 		world.mustStayOut("a request that waits", SidecarRecoveryEndNone)
 
@@ -1386,23 +1393,31 @@ func TestAServerThatShowsNoEntryLeavesARecoveryWaiting(t *testing.T) {
 		projection.withhold(1)
 		world.readByClient(projection, store)
 		world.mustStayOut("a log without an entry", SidecarRecoveryEndNone)
-		world.wait(8 * 24 * testConfigHourMs)
-		want := 1
-		if again, err := world.recover(); kept {
-			want = 2
-			if err != nil || again.Phase != SidecarRecoveryPending || again.Ended != SidecarRecoveryEndNone {
-				t.Fatalf("the words over the kept rows: %+v, %v", again, err)
+		words := func(name string, postCount int) (*SidecarRecovery, error) {
+			t.Helper()
+			result, err := world.recover()
+			if posts := world.api.postsSoFar(t); len(posts) != postCount || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
+				t.Fatalf("kept %t: the words over a log without an entry, %s: %d posts", kept, name, len(posts))
 			}
+			return result, err
 		}
-		if posts := world.api.postsSoFar(t); len(posts) != want || world.sidecar.admittedBy(world.joining) || world.sidecar.removedBy(world.joining) {
-			t.Fatalf("kept %t: the words over a log without an entry: %d posts", kept, len(posts))
+		words("while the request may land", 1)
+		world.wait(8 * 24 * testConfigHourMs)
+		postCount := 1
+		if kept {
+			postCount = 2
 		}
+		if again, err := words("once its 7 days are over", postCount); kept && (err != nil || again.Phase != SidecarRecoveryPending || again.Ended != SidecarRecoveryEndNone) {
+			t.Fatalf("the words over the kept rows: %+v, %v", again, err)
+		}
+		words("typed again", postCount)
 
 		projection.withhold(0)
 		if _, err := world.joining.client.ReadUnconfirmedState(world.ctx); err != nil {
 			t.Fatalf("kept %t: the log shown again: %v", kept, err)
 		}
-		if second := world.mustRecover(SidecarRecoveryPending); second.Ended != SidecarRecoveryEndNone || len(world.api.postsSoFar(t)) != 2 {
+		second := world.mustRecover(SidecarRecoveryPending)
+		if second.Ended != SidecarRecoveryEndNone || bytes.Equal(second.StatementId, filed.StatementId) || len(world.api.postsSoFar(t)) != 2 {
 			t.Fatalf("kept %t: the words once the log is shown again: %+v", kept, second)
 		}
 	}

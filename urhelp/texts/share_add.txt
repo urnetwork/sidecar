@@ -1,0 +1,22 @@
+ur share add: make a link that gets one file
+
+Prints the link, which you send to the other person. They get the file on a
+device of the network, with ur share get. The file has to stay as it is and
+where it is: once it changes, the link gets nothing. ur goes on by itself while
+the link works, so this computer has to be on.
+
+Options:
+  <path>  the file, one alone; a folder can't be shared this way
+  --count=<n>  how often it can be got: 1 if left out, 0 for any number of times
+  --expires=<d>  how long it works, such as 36h or 7d, 30 days at most; 24 hours if
+      left out
+
+Examples:
+  ur share add plan.pdf
+      once, within a day
+  ur share add photos.zip --count=5 --expires=7d
+      five times within a week
+
+See also:
+  ur share get
+  ur share rm

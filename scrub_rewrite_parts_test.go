@@ -190,6 +190,121 @@ func TestRedactionRewriteStoppedBetweenPieces(t *testing.T) {
 	}
 }
 
+// Holds the run's page, and each long text of it, to what Open reads of the run.
+func requireSharePage(t *testing.T, when string, record *sidecar.SidecarRecord, view *sidecar.SessionRunView) {
+	t.Helper()
+	reader := record.SessionReader()
+	page, err := reader.Page(t.Context(), &sidecar.SessionPageArgs{RunId: view.RunId})
+	if err != nil {
+		t.Fatalf("%s: %v", when, err)
+	}
+	nodes := map[sidecar.Id]*sidecar.SessionReadNode{}
+	for _, node := range view.Nodes {
+		nodes[node.EntryId] = node
+	}
+	if len(page.Nodes) != len(nodes) || page.HasOlder || page.AwayCount != 0 {
+		t.Fatalf("%s: a page of %d nodes with %d away, not the run's %d", when, len(page.Nodes), page.AwayCount, len(nodes))
+	}
+	for i, node := range page.Nodes {
+		whole := nodes[node.EntryId]
+		if whole == nil || node.Invalid != "" || node.State != whole.State || len(node.Item) == 0 || !bytes.Equal(node.Item, whole.Body.GetItem()) {
+			t.Fatalf("%s: node %d reads %s with %d bytes (%s), not as Open reads it", when, i, node.State, len(node.Item), node.Invalid)
+		}
+		for _, part := range node.Parts {
+			read := []byte{}
+			for int64(len(read)) < int64(part.Size) {
+				piece, err := reader.Part(t.Context(), &sidecar.SessionPartArgs{RunId: view.RunId, SessionPagePosition: node.SessionPagePosition,
+					Pointer: part.Pointer, Offset: int64(len(read))})
+				if err != nil || len(piece.Data) == 0 {
+					t.Fatalf("%s: the part of node %d from byte %d: %v", when, i, len(read), err)
+				}
+				read = append(read, piece.Data...)
+			}
+			if !bytes.Equal(read, whole.PartBytes[part.Pointer]) {
+				t.Fatalf("%s: the part of node %d has %d bytes, not the %d that Open reads", when, i, len(read), len(whole.PartBytes[part.Pointer]))
+			}
+		}
+	}
+}
+
+// A screen that reads a run by the page has the marker where the value stood, and the words beside it, once the rewrite
+// took the value out of the vault: on a device that read the run before and keeps its own copy, and on one that reads it
+// first now. Between the pieces' replacement and their node's, the long text is away and not a fault of the run's writer.
+func TestRedactionRewriteShowsInTheRunsPages(t *testing.T) {
+	const value = "orchard-7f3a9c-north"
+	before, after := strings.Repeat("a large line\n", 1000)+"it says ", "\n"+strings.Repeat("a large line\n", 1000)
+	pieceByteCount := len(before) + len(value)/2
+	session, laptop, recorder, asked := newTestSharePartWorld(t, pieceByteCount, "Read big.txt.")
+	result := recorder.message(asked, testSessionRebuildResult("call_b", "evs_read", before+value+after), "")
+	recorder.message(result, testSessionRebuildUser("Thanks."), "")
+
+	// another device read the run before, whose text it keeps
+	tablet, kept, view := session.openOn(t, recorder.run.RunId)
+	settings, body := sidecar.DefaultSessionSettings(), *sidecar.DefaultRecordBodySettings()
+	body.BlobByteCount = pieceByteCount
+	settings.Body = &body
+	_, store := testSessionPageStore(t)
+	kept.KeepSessionText(store, settings)
+	requireSharePage(t, "before the redaction", kept, view)
+
+	replacements := 0
+	laptop.locks = func(body []byte) bool {
+		header, err := sidecar.ParseStoredRecordHeader(body)
+		if err != nil || sidecar.RecordKind(header.Header.GetKind()) != sidecar.RecordKindRedacted {
+			return false
+		}
+		replacements += 1
+		return replacements == 3
+	}
+	laptop.redact(value)
+	stopped := false
+	for range 4 {
+		if stopped = errors.Is(laptop.attempt(1), sidecar.ErrRedactionVaultUnavailable); stopped {
+			break
+		}
+	}
+	if !stopped || laptop.done() {
+		t.Fatal("no pass stopped between the pieces and their node")
+	}
+	page, err := kept.SessionReader().Page(t.Context(), &sidecar.SessionPageArgs{RunId: recorder.run.RunId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := 0
+	for _, node := range page.Nodes {
+		for _, part := range node.Parts {
+			parts += 1
+			_, err := kept.SessionReader().Part(t.Context(), &sidecar.SessionPartArgs{RunId: recorder.run.RunId, SessionPagePosition: node.SessionPagePosition, Pointer: part.Pointer})
+			if !errors.Is(err, sidecar.ErrSessionPartAway) {
+				t.Fatalf("a part whose pieces are replaced and whose node is not reads %v", err)
+			}
+		}
+	}
+	if parts != 1 {
+		t.Fatalf("the page names %d parts, not 1", parts)
+	}
+	testShareAlarms(t, tablet)
+
+	if err := laptop.attempt(4); err != nil {
+		t.Fatalf("the redaction stands at %+v: %v", laptop.progress(), err)
+	}
+	session.world.requireGone(value, laptop)
+	phone, fresh, view := session.openOn(t, recorder.run.RunId)
+	marked := 0
+	for _, node := range view.Nodes {
+		for _, part := range node.PartBytes {
+			marked += bytes.Count(part, []byte("[REDACTED:"))
+		}
+	}
+	if marked != 1 {
+		t.Fatalf("the run holds %d markers in its parts, not 1", marked)
+	}
+	requireSharePage(t, "on the device that read it before", kept, view)
+	requireSharePage(t, "on a device that reads it now", fresh, view)
+	requireSharePage(t, "on the device that redacted", session.record, view)
+	testShareAlarms(t, tablet, phone, session.device)
+}
+
 // A device whose spool dropped the first piece of a part and sent the second never sends the first: a value in the second
 // goes from it by itself, and neither its redaction nor another waits for what never comes.
 func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
@@ -258,6 +373,30 @@ func TestRedactionRewriteOfAPartWithADroppedPiece(t *testing.T) {
 		if node.Invalid != nil {
 			t.Fatal(node.Invalid)
 		}
+	}
+	// a page's reader is told that the rest of the part is gone, which no later read brings
+	settings, body := sidecar.DefaultSessionSettings(), *sidecar.DefaultRecordBodySettings()
+	body.BlobByteCount = pieceByteCount
+	settings.Body = &body
+	_, store := testSessionPageStore(t)
+	session.record.KeepSessionText(store, settings)
+	pages := session.record.SessionReader()
+	page, err := pages.Page(t.Context(), &sidecar.SessionPageArgs{RunId: runId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := 0
+	for _, node := range page.Nodes {
+		for _, part := range node.Parts {
+			parts += 1
+			if _, err := pages.Part(t.Context(), &sidecar.SessionPartArgs{RunId: runId, SessionPagePosition: node.SessionPagePosition,
+				Pointer: part.Pointer, Offset: pieceByteCount}); !errors.Is(err, sidecar.ErrSessionPartGone) {
+				t.Fatalf("the piece that was rewritten by itself reads %v", err)
+			}
+		}
+	}
+	if parts != 1 {
+		t.Fatalf("the page names %d parts, not 1", parts)
 	}
 	testShareAlarms(t, reading, session.device)
 }

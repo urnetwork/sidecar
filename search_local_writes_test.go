@@ -94,7 +94,7 @@ func TestSearchEngineShowsOwnPushesAndCountsTheRest(t *testing.T) {
 	if !slices.Equal(testHitPaths(hits), []string{"notes/plan.md"}) || hits[0].Version != 2 || progress.Uncovered != 1 {
 		t.Fatalf("the own push: %v, %d not yet searchable", testHitPaths(hits), progress.Uncovered)
 	}
-	if rows := searchToolCoverageOf(&progress, nil); len(rows) != 1 || testUncoveredOf(rows[0]) != 1 {
+	if rows := searchToolCoverageOf(&progress, nil, nil); len(rows) != 1 || testUncoveredOf(rows[0]) != 1 {
 		t.Fatalf("the tool's coverage hides the change it cannot search: %+v", rows)
 	}
 	if hits, _ := world.all(t, &SearchRequest{Text: "rollout"}); !slices.Equal(testHitPaths(hits), []string{"notes/other.md"}) {

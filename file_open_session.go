@@ -83,8 +83,9 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 	}
 	var shared []*fileNameSet
 	var coverage []string
+	var away *FileReposAway
 	if !alone {
-		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{More: query.More}, harnessFindRepos(ctx, network, self.clock)); err != nil {
+		if shared, coverage, away, err = fileRepoSets(ctx, FileFindArgs{More: args.More}, harnessFindRepos(ctx, network, self.clock)); err != nil {
 			return nil, err
 		}
 		folders, partial, err := self.folderSets(ctx, FileFindArgs{})
@@ -142,7 +143,7 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 			}
 		}
 	}
-	result.Coverage = coverage
+	result.Coverage, result.Away = coverage, away
 	if args.Query != "" && !args.NamesOnly && target.agent.run != nil {
 		// the list a person narrows as they type is no find of its own
 		target.agent.run.countFind(ctx, result)
@@ -186,7 +187,7 @@ func (self *Sidecar) fileListLocation(agentId, name string) string {
 		return strings.Join(parts[:4], "/")
 	}
 	if agent := self.fileSessionAgent(agentId); agent != nil && !fileNameRooted(name) {
-		return agent.name
+		return agent.cardName()
 	}
 	return path.Dir(name)
 }
@@ -220,8 +221,8 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 // vault, and then the person's agents directory; "" for an agent none of them knows. A name found is kept, since an agent
 // keeps its own.
 func (self *Sidecar) fileAgentName(ctx context.Context, signer, agentId Id) string {
-	if agent := self.fileSessionAgent(agentId.String()); agent != nil && agent.name != "" {
-		return agent.name
+	if agent := self.fileSessionAgent(agentId.String()); agent != nil && agent.cardName() != "" {
+		return agent.cardName()
 	}
 	active := self.editors()
 	active.stateLock.Lock()

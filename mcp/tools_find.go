@@ -97,7 +97,7 @@ func addFileFind(catalog *McpCatalog) {
 		if include {
 			fence = result.Fence
 		}
-		shown := mcpFindOutOf(call.evsPlaces(), out, fence)
+		shown := mcpFindOutOf(call.evsPlaces(), call.timeZone(), out, fence)
 		if len(shown.Files) == 0 {
 			shown.Coverage = append(shown.Coverage, call.evsPlaces().NothingFound(in.Query, in.Path)...)
 			if matcher, err := network.SecretMatcher(); err == nil && matcher != nil && out.Near != "" && !matcher.Matches([]byte(out.Near)) {

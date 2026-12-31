@@ -1,0 +1,18 @@
+ur support set: choose whether your agents may write to support
+
+ur asks you first, and an agent can't change it. What you leave out stays as it
+is.
+
+Options:
+  --agents=<switch>  on or off: agents may write to support, each message after your
+      yes
+  --agent-logs=<switch>  on or off: they may add this computer's log to a message
+
+Examples:
+  ur support set --agents=off
+      no agent writes to support
+  ur support set --agents=on --agent-logs=off
+      they may write, but without the log
+
+See also:
+  ur support settings

@@ -1,0 +1,19 @@
+ur mail spam model: choose the model that reads new mail for spam
+
+Holds for new mail on all of your devices. A model that runs elsewhere gets the
+sender, the subject and the start of each new message, and is paid from your
+compute balance or your key, so ur says who can read it and asks you first.
+
+Options:
+  <model>  off for the filter alone, device for this device's own model, or a name
+      from the list of ur mail spam
+
+Examples:
+  ur mail spam model device
+      this device's own model; nothing leaves the device
+  ur mail spam model off
+      the filter alone
+
+See also:
+  ur mail spam
+  ur models

@@ -26,6 +26,17 @@ func (self *RecordReader) SearchRevisionForTest(logId Id) (uint64, bool) {
 	return log.searchRevision, true
 }
 
+// The revision that ends the log's open search views, false for a log this reader has not read.
+func (self *RecordReader) SearchViewRevisionForTest(logId Id) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log, ok := self.logs[logId]
+	if !ok {
+		return 0, false
+	}
+	return log.viewRevision, true
+}
+
 // A search view of logId opened as viewSynced opens one: nil for a log this reader has not read, ctx's error where
 // ctx ends first.
 func (self *RecordReader) ViewSyncedForTest(ctx context.Context, logId Id) (*RecordSearchViewForTest, error) {
@@ -36,6 +47,12 @@ func (self *RecordReader) ViewSyncedForTest(ctx context.Context, logId Id) (*Rec
 		}
 	})
 	return seen, err
+}
+
+// Whether a search that has used its wait up, or never had one, opens its views on logId now.
+func (self *RecordReader) SearchedPastTheWaitForTest(ctx context.Context, logId Id) bool {
+	log, _, _ := (&memberSearchSource{record: &SidecarRecord{reader: self}}).wholeLog(ctx, logId)
+	return log != nil
 }
 
 // Notes entryIds as the log's archived entries, as a retention pass does.

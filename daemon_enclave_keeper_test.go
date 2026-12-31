@@ -140,8 +140,8 @@ func TestEnclaveKeeperDaemonStartsAgainWhereNothingStarted(t *testing.T) {
 	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
 	starts := []error{
 		&enclaveStartUnaskedError{cause: ErrEnclaveSettingsUnavailable},
-		&EnclaveCapacityError{},
-		&EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves},
+		&EnclaveCapacityError{refused: &ComputeServiceError{Code: "capacity"}},
+		&EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves, refused: &ComputeServiceError{Code: "rate_limited", Reason: EnclaveLimitReasonEnclaves}},
 		ErrEnclaveLaunchPending,
 	}
 	asked := 0
@@ -266,5 +266,39 @@ func TestEnclaveKeeperDaemonClosesCutOffLaunches(t *testing.T) {
 	live, calls = false, nil
 	if err := lifecycle.Housekeep(ctx); !errors.Is(err, ErrSidecarGateDenied) || len(calls) != 0 {
 		t.Errorf("a pass without its host did %v, %v", calls, err)
+	}
+}
+
+// A start that failed is made again by a later pass, once for each that failed. One whose answer is not known is not,
+// and a start that is under way is no fault of the pass.
+func TestEnclaveKeeperDaemonMakesAFailedStartAgain(t *testing.T) {
+	world, lifecycle, _ := testEnclaveHousekeeping(t)
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	world.facts.ProviderLost, world.facts.Revoked = true, true
+	host := &daemonEnclaveKeeper{}
+	ctx := host.housekeeping(t.Context(), func() bool { return true }, nil)
+	asked, unproven := 0, &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	world.keeper.StartNext = func(context.Context, EnclaveLifecycleTarget, bool) error {
+		asked++
+		if asked == 3 {
+			return ErrEnclaveLaunchPending
+		}
+		world.startFailed(t, EnclaveStartKeeper)
+		// the settings name the incarnation before it, which the source shows as stopped
+		world.facts.View.State, world.facts.ProviderLost = protocol.EnclaveState_ENCLAVE_STATE_STOPPED, false
+		return unproven
+	}
+	for i, want := range []error{unproven, unproven, ErrEnclaveLaunchPending} {
+		if err := lifecycle.Housekeep(ctx); !errors.Is(err, want) || asked != i+1 {
+			t.Fatalf("pass %d: %v, %d starts", i+1, err, asked)
+		}
+	}
+	if err := lifecycle.Housekeep(ctx); !errors.Is(err, ErrEnclaveLaunchPending) || asked != 3 {
+		t.Fatalf("after a start whose answer is not known: %v, %d starts", err, asked)
+	}
+	// the broker holds the newest start and it is on its way
+	world.facts.View.State, world.facts.View.Incarnation = protocol.EnclaveState_ENCLAVE_STATE_CREATING, world.facts.View.Incarnation+2
+	if err := lifecycle.Housekeep(ctx); err != nil || asked != 3 {
+		t.Fatalf("while a start is under way: %v, %d starts", err, asked)
 	}
 }

@@ -36,6 +36,8 @@ var (
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
+	// The store gave no answer to a start's read or write of the agent's card (DESIGN-COMPUTE 7.5), so nothing began.
+	errSessionStartUnanswered = fmt.Errorf("%w: the store gave no answer, and an agent starts only once it does. Try again then", ErrSessionClaimUnavailable)
 	// The session's claim is of another version than the write was made for. Whose that is only a read tells.
 	errSessionClaimMoved = fmt.Errorf("%w: it was written since it was read", ErrSessionClaimUnavailable)
 )
@@ -76,6 +78,16 @@ func (self *sessionClaimError) Is(target error) bool {
 // The underlying cause.
 func (self *sessionClaimError) Unwrap() error {
 	return self.cause
+}
+
+// Why an agent did not start whose registration failed with err. The person reads that their store gave no answer, not
+// which request it was, and whoever starts agents by itself asks again as for a claim. A holder that is away says so
+// itself (EvsHolderOfflineError), and a refusal is the store's answer.
+func sessionStartFailure(err error) error {
+	if _, offline := EvsHolderOfflineOf(err); offline || !StoreUnanswered(err) {
+		return err
+	}
+	return &sessionClaimError{kind: errSessionStartUnanswered, cause: err}
 }
 
 // The signed push identifies the holder independently of these sealed bytes.
@@ -119,6 +131,8 @@ type sessionClaimVault struct {
 	// Only a verified external session uses the attached namespace. The
 	// binding is rechecked independently of this vault's own authority.
 	attached func(context.Context) bool
+	// The runs that the store was told nothing of: a claim is the first word of one (record_untold.go).
+	untold *recordUntoldRuns
 }
 
 // Never let an adapter collide with a native run having the same 16 bytes.
@@ -145,7 +159,7 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	device := record.writer.sidecarId
 	vault := &sessionClaimVault{
 		repo: client.Repo(vaultId), device: device, enrollment: enrollment,
-		swapped: client.http.endpointSwapped(), holderMoved: client.holderChanged,
+		swapped: client.http.endpointSwapped(), holderMoved: client.holderChanged, untold: record.writer.untold,
 		admitted: func(write bool) bool {
 			if self.recordEnrollment() != enrollment || self.EvsClient() != client {
 				return false
@@ -256,20 +270,23 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 	return claim, version, err
 }
 
-// read, and for how long at least the store has taken this network's writes without a break, 0 where it gave no claim or
-// did not say (EvsFileInfo.takesWritesMs).
+// read, and for how long at least the store has taken this network's writes without a break, 0 where it did not say
+// (EvsFileInfo.takesWritesMs).
 func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, uint64, error) {
 	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	if runId == (Id{}) || !self.current(false) || settings.SessionClaimByteCount <= 0 {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
-	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
+	var takesWritesMs uint64
+	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{
+		Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount), takesWritesMs: &takesWritesMs,
+	}, buffer)
 	if !self.current(false) {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && errors.Is(err, ErrEvsPathAbsent) {
-		return nil, 0, 0, nil
+		return nil, 0, takesWritesMs, nil
 	}
 	if ctx.Err() != nil || err != nil {
 		return nil, 0, 0, self.failure(ctx, endpoint, err)
@@ -289,7 +306,23 @@ func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, sett
 	if err != nil || !bytes.Equal(canonical, buffer.data) {
 		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
-	return &claim, info.Version, info.takesWritesMs, nil
+	return &claim, info.Version, takesWritesMs, nil
+}
+
+// What a claim's write that ended with err says, where refusal is the store's answer to it and the read before it said
+// takesWritesMs. A store that is read-only until the network pays keeps each push that it refuses for that, and once it
+// keeps as many as it may it has every push of the vault wait and says no more why (EVS_REFUSAL_WAIT). The read says it
+// still.
+func (self *sessionClaimVault) unpaid(takesWritesMs uint64, refusal error, err error) error {
+	if err == nil || takesWritesMs != 1 || !evsHasPushesWait(refusal) || !self.current(true) {
+		return err
+	}
+	return &sessionClaimError{kind: errSessionClaimStoreReadOnly, cause: refusal}
+}
+
+// Whether the store refused a push only for those it refused before, of which it keeps no more for now.
+func evsHasPushesWait(refusal error) bool {
+	return IsEvsRefusal(refusal, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT)
 }
 
 // Each attempt and each response belong to the selected store. A later
@@ -306,6 +339,9 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	}
 	if !attached {
 		return 0, ErrSessionClaimUnavailable
+	}
+	if err := self.untold.tell(claim.RunId); err != nil {
+		return 0, &sessionClaimError{cause: err}
 	}
 	return self.put(ctx, self.path(claim.RunId), data, &version)
 }
@@ -479,17 +515,17 @@ func (self *harnessSessionClaims) forget(runId Id) {
 
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
-	holder, _, version, err := self.observeClaim(ctx, vault, runId)
-	return holder, version, err
+	holder, read, err := self.observeClaim(ctx, vault, runId)
+	return holder, read.version, err
 }
 
-// The same with the claim as it was read, nil for none.
-func (self *harnessSessionClaims) observeClaim(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaim, uint64, error) {
+// The same with the read itself, which is empty where it failed.
+func (self *harnessSessionClaims) observeClaim(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaimRead, error) {
 	read, err := self.read(ctx, vault, runId)
 	if err != nil {
-		return Id{}, nil, 0, err
+		return Id{}, &sessionClaimRead{}, err
 	}
-	return self.heldBy(vault, runId, read), read.claim, read.version, nil
+	return self.heldBy(vault, runId, read), read, nil
 }
 
 // One fresh read of a claim, nil for none, and what the store said with it.
@@ -744,12 +780,12 @@ func (self *Harness) sessionAvailable() harnessSessionAvailable {
 
 // Who holds a run now, zero for nobody, and its claim as it was read. The wait for a session that is held counts from here on.
 func (self *harnessSessionClaims) holding(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaim, error) {
-	holder, claim, _, err := self.observeClaim(ctx, vault, runId)
+	holder, read, err := self.observeClaim(ctx, vault, runId)
 	if err == nil && holder != (Id{}) {
 		// where it fails the session is held all the same, and the next look tries again
 		_ = self.startWaits(ctx, vault, runId)
 	}
-	return holder, claim, err
+	return holder, read.claim, err
 }
 
 // The device that holds the run now, zero for none, which a refused continue names.

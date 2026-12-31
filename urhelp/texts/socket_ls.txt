@@ -1,0 +1,17 @@
+ur socket ls: the names that your network offers
+
+Shows each name that a device offers now, and marks those that this computer
+offers. A name is readable on your devices alone.
+
+Options:
+  <net>  the network, by its name; the one that ur takes by itself if left out
+
+Examples:
+  ur socket ls
+      the names of your network
+  ur socket ls plum-home
+      those of the network plum-home
+
+See also:
+  ur socket listeners
+  ur socket

@@ -89,27 +89,42 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	if script.Watch != nil {
 		watch = scriptWatch{watch: script.Watch, say: script.Say}
 	}
+	var interfaces func(ctx context.Context) ([]*bash.Interface, error)
+	if script.Tunnel != nil {
+		interfaces = func(ctx context.Context) ([]*bash.Interface, error) {
+			view, err := script.Tunnel(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return Interfaces(view, nil), nil
+		}
+	}
+	say := func(text string) {
+		if script.Say != nil {
+			script.Say(text)
+		}
+	}
+	ownZone := func() (*time.Location, string) { return time.UTC, "" }
+	if script.Zone != nil {
+		ownZone = func() (*time.Location, string) { return script.Zone.Location, script.Zone.Text() }
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
+		Watch: watch, Say: script.Say, ReadsFirst: say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
 				reply := &sidecar.ScriptCopyReply{}
-				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId, Git: true}, reply); err != nil {
 					return err
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say: func(text string) {
-				if script.Say != nil {
-					script.Say(text)
-				}
-			},
+			Say: say,
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},
 		},
-		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
+		Temporary: temporary, Commands: commands, Interfaces: interfaces, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, OwnZone: ownZone, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
@@ -221,6 +236,22 @@ func (self scriptWatch) Unclosed(mark string, line int, text string) {
 func (self scriptWatch) Failed(command string, names []string, reason string) {
 	self.watch.Failed(command, names, reason)
 }
+
+func (self scriptWatch) Changing(command string) { self.watch.Changing(command) }
+
+func (self scriptWatch) Asked(change *bash.Change) {
+	heard := &sidecar.HarnessScriptChange{Kind: string(change.Kind), Name: change.Name, To: change.To, Mode: change.Mode, Err: change.Err}
+	if change.Stood != nil {
+		heard.IsFolder, heard.OldMode = change.Stood.IsDir(), change.Stood.Mode()
+	}
+	self.watch.Asked(heard)
+}
+
+func (self scriptWatch) Kept(name string, reason string) { self.watch.Kept(name, reason) }
+
+func (self scriptWatch) Changes(commands []string) { self.watch.Changes(commands) }
+
+func (self scriptWatch) Empty(names []string) { self.watch.Empty(names) }
 
 func contains(names []string, name string) bool {
 	for _, one := range names {

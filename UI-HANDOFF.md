@@ -75,7 +75,7 @@ The campaigns after the mid-December merge depend on it. Each piece belongs to w
     Localizable.xcstrings, linux/app/po/*.po). windows' Resources.resw is its own owners'.
 - The build's: server's outbound stream in the re-engagement engine, its answer routes and its results (after
   server's main merge); the store key open_source_transparent's source in localizations, and the campaign strings in
-  all 28 locales there; the skill's corrections and its fetch disclosure (once a ROOT/skill checkout exists); and the
+  all 28 locales there; the skill's corrections and its fetch disclosure (once a `skill` folder checkout exists); and the
   MCP `fetch` tool's retirement behind a setting the Bot launch turns off.
 - The owner's: turning on `upload` in mmm/outbound/program.json, since it starts real sends.
 
@@ -153,7 +153,7 @@ checks, the states, the style rules and the sdk each binds; Appendix A.3 has the
 pass's entries 1, 3 and 4 (T25's First pass and Later, cuts and steps running at once; D1's Left open row): build to
 DESIGN-UI.md where they differ. UI-27's screens in ui-app.html (DESIGN-UI.md's Next item 7) and every other list's
 size tiers (Next item 9) are still to draw; the build's 2026-12-04 inventory of other lists' sizes is in
-`.stack/scratch/program-ui-design/list-size-inventory.md`, outside the repos.
+`list-size-inventory.md`, outside the repos.
 
 ### 4.3 Platform rules already decided
 
@@ -329,7 +329,7 @@ These are the build's rules from its brief, word for word, with the one change y
 - "**No production, ever.** Never dial loopback ports 5432, 6432 or 6379-6427: those can be production data tunnels
   (see `server/test-env.sh`). Never run `xops/bin/by-*` scripts, `warpctl` deploys, or `bringyourctl db migrate`
   against anything but the private test stack. Do not change anything on a real host."
-- "**No secrets.** Do not read values under `ROOT/vault` or `ROOT/.tests.yml`, and never print or copy them. Do not
+- "**No secrets.** Do not read values under the `vault` folder or `.tests.yml`, and never print or copy them. Do not
   put a secret, production hostname or real IP in code, tests or fixtures (CODESTYLE's test data rule). Secrets live
   only in vault."
 - "**Guards stay on.** Do not bypass `server/test-env.sh`'s attestation or dial guards, do not set
@@ -466,7 +466,7 @@ Not numbered screens, under Account › Settings: the disclosures list (Disclosu
 
 ## Appendix B: the designer's handoff, 2026-11-26
 
-Kept outside the repos on the build's machine (.stack/briefs/ui/handoff-2026-11-26-design-ui.md); copied here whole, with one private link left out.
+Kept outside the repos on the build's machine (`handoff-2026-11-26-design-ui.md`); copied here whole, with one private link left out.
 
 ### The designer's handoff for DESIGN-UI.md, 2026-11-26 (verbatim, its box-drawn tables rewritten as markdown tables)
 
@@ -628,7 +628,7 @@ UI direction handoff: the apps and ur.io
 
 ## Appendix C: the designer's UI-17 handoff, 2026-11-26
 
-Kept outside the repos on the build's machine (.stack/briefs/ui/handoff-2026-11-26-ui17.md); copied here whole, with one private link left out.
+Kept outside the repos on the build's machine (`handoff-2026-11-26-ui17.md`); copied here whole, with one private link left out.
 
 ### The designer's UI-17 update, 2026-11-26 (verbatim)
 
@@ -678,7 +678,7 @@ on claude.ai was not opened: the orchestrator works from the repository's DESIGN
 
 ## Appendix D: the owner's v1 scope update, 2026-11-26 to 27
 
-Kept outside the repos on the build's machine (.stack/briefs/ui/handoff-2026-11-27-v1-scope.md); copied here whole, with one private link left out.
+Kept outside the repos on the build's machine (`handoff-2026-11-27-v1-scope.md`); copied here whole, with one private link left out.
 
 ### The owner's v1 scope update, 2026-11-26 to 27 (verbatim)
 

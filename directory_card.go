@@ -383,8 +383,6 @@ type directoryFiles struct {
 	judged  map[string]uint64
 	refused map[string]bool
 	alarmed map[directoryFileAlarmKey]bool
-	// the paths whose newest file the last judging could not judge yet
-	waiting map[string]bool
 }
 
 // The files state of fold, which goes with it at a lost read or another directory.
@@ -399,7 +397,6 @@ func (self *DirectoryClient) filesOf(fold *DirectoryFold) *directoryFiles {
 			judged:   map[string]uint64{},
 			refused:  map[string]bool{},
 			alarmed:  map[directoryFileAlarmKey]bool{},
-			waiting:  map[string]bool{},
 		}
 		fold.fileState = files
 	}
@@ -593,18 +590,35 @@ func (self *directoryFiles) supersedesEntry(version *directoryVersion) bool {
 	return true
 }
 
-// Whether the newest file at path waits to be judged: a pin ahead of this copy's state, or nothing yet to judge it by.
-func (self *directoryFiles) waits(path string) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.waiting[path]
-}
-
 // Whether the newest version this copy judged at path was refused: a breach, which its rightful writer repairs.
 func (self *directoryFiles) breached(path string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.refused[path]
+}
+
+// The repos whose r/ file the copy holds in a version not judged yet: its push's pin ahead of the state, or a file that
+// did not open or was not kept.
+func (self *directoryFiles) unjudgedRepos() map[Id]bool {
+	repoIds := map[Id]bool{}
+	for _, file := range self.client.store.filesForFold() {
+		if repoId, ok := directoryRepoPathRepo(file.Path); ok && self.unjudged(file) {
+			repoIds[repoId] = true
+		}
+	}
+	return repoIds
+}
+
+// Whether file, a version the copy holds, nil for none, is not judged yet.
+func (self *directoryFiles) unjudged(file *DirectoryCardFile) bool {
+	if file == nil {
+		return false
+	}
+	// what was accepted before a restart is judged, once it is read
+	self.acceptedAt(file.Path)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.judged[file.Path] < file.PushVersion
 }
 
 // The seq a version at path must rise above: the last accepted there, 0 for none.
@@ -682,7 +696,6 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 	recordAuth := client.recordAuth()
 	nowMillis := client.clock.Now().UnixMilli()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: nowMillis, standingNow: map[Id]DirectoryStanding{}}
-	waiting := map[string]bool{}
 	for _, file := range client.store.filesForFold() {
 		_, card := directoryCardPathSidecar(file.Path)
 		_, repo := directoryRepoPathRepo(file.Path)
@@ -697,11 +710,9 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 		if file.PushVersion <= judgedVersion {
 			continue
 		}
-		path := file.Path
 		file, err := client.store.forJudgement(file)
 		if err != nil {
 			client.log.Warningf("[directory]could not open a staged file: %v", err)
-			waiting[path] = true
 			continue
 		}
 		var judgement directoryFileJudgement
@@ -716,7 +727,6 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 			judgement = self.judgeRepoFile(auth, recordAuth, judge, file)
 		}
 		if judgement.verdict == directoryFilePending {
-			waiting[path] = true
 			continue
 		}
 		if judgement.verdict == directoryFileAccepted {
@@ -741,7 +751,6 @@ func (self *directoryFiles) judge(fold *DirectoryFold) []*directoryVersion {
 	versions := []*directoryVersion{}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.waiting = waiting
 	paths := make([]string, 0, len(self.accepted))
 	for path := range self.accepted {
 		paths = append(paths, path)
@@ -926,10 +935,15 @@ func (self *directoryFiles) judgeCardRemoval(auth DirectoryAuthView, file *Direc
 // The cards ref's file at path as this copy holds it: its version, 0 where the path holds none or a removal, which is
 // what a path CAS write from it names.
 func (self *DirectoryClient) cardPathVersion(path string) uint64 {
-	if file := self.cardPathFile(path); file != nil && !file.Removed {
-		return file.Version
+	return directoryFileCasVersion(self.cardPathFile(path))
+}
+
+// The version a path CAS write over file names, the newest a copy holds at its path: 0 for nil or a removal.
+func directoryFileCasVersion(file *DirectoryCardFile) uint64 {
+	if file == nil || file.Removed {
+		return 0
 	}
-	return 0
+	return file.Version
 }
 
 // The newest version this copy holds at path, a removal among them; nil where it holds none.
@@ -1374,15 +1388,15 @@ func (self *DirectoryClient) putCard(ctx context.Context, items []*protocol.Anno
 	}
 }
 
-// The versions every accepted card and repo file holds, for the fold, judging what is new first; set for every leg
-// that links this file.
+// The versions every accepted card and repo file holds, for the fold, judging what is new first, and the repos whose
+// file is not judged yet, for the repos' upkeep; set for every leg that links this file.
 func init() {
+	directoryRepoFilesUnjudged = func(client *DirectoryClient, fold *DirectoryFold) map[Id]bool {
+		return client.filesOf(fold).unjudgedRepos()
+	}
 	directoryFoldFiles = func(client *DirectoryClient, fold *DirectoryFold) []*directoryVersion {
 		// whatever a sync judges, the loop's next pass repairs (directory_repair.go)
 		client.repairs()
 		return client.filesOf(fold).judge(fold)
-	}
-	directoryRepoFileWaits = func(client *DirectoryClient, repoId Id) bool {
-		return client.files().waits(DirectoryRepoPath(repoId))
 	}
 }

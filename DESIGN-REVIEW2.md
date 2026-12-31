@@ -2,7 +2,7 @@
 
 Review date: **2026-11-04**. Design draft: **2026-11-03**.
 
-Source: [DESIGN.md](/Users/brien/urnetwork/sidecar/DESIGN.md), **9,256 lines**, SHA-256 **12aba8d565bd630e0f8ef6ba2424a9a130d228f9b8f9ee9e99d0fdd1d1b7269c**. All design line references below refer to that exact source.
+Source: [DESIGN.md](DESIGN.md), **9,256 lines**, SHA-256 **12aba8d565bd630e0f8ef6ba2424a9a130d228f9b8f9ee9e99d0fdd1d1b7269c**. All design line references below refer to that exact source.
 
 ## Assessment and method
 
@@ -47,13 +47,13 @@ This is a design review, not a full dependency audit, cryptographic audit, imple
 
 ### F01 — Authenticate native IP principals independently of the contract signer
 
-**Evidence:** [§17.6, L6295–6339](/Users/brien/urnetwork/sidecar/DESIGN.md:6295); §17.5 L6287; §17.9 L6404–6413; §6.4 L2466–2470; Appendix E C13/C18 L8989–8994. Contradicts I-3/I-4/I-5, L1194–1196. **Confidence: high.**
+**Evidence:** [§17.6, L6295–6339](DESIGN.md); §17.5 L6287; §17.9 L6404–6413; §6.4 L2466–2470; Appendix E C13/C18 L8989–8994. Contradicts I-3/I-4/I-5, L1194–1196. **Confidence: high.**
 
 EgressFlow supplies SourceSubject, SourceNetwork, and Sealed. C13 authenticates those claims with the server's contract signer. It does not bind them to a customer-admitted identity or to a customer-signed delegation to the window client's actual transport key. Required encryption proves possession of a transport key; the design expressly recognizes coherent operator key substitution. Hello closes that gap for sidecar streams/RPC, but native IP does not exercise Hello, and foreign shares explicitly use IP without it.
 
 **Failure trace:** a policy allows S to reach H's LAN database and denies G. The operator creates G with operator-held transport keys and a correctly signed contract claiming SourceSubject=S. G opens a genuinely sealed session. H's hook applies S's grant and dials the database; replies are encrypted to G. A forged SourceNetwork similarly selects another network's share aliases. Substituting a target key can intercept a legitimate sender.
 
-Policy verification, C13's HMAC, Required mode, and a consistent platform key history all pass: the adversary controls their asserted transport identity. The existing contract wire format and signer confirm this boundary: [transfer.proto L562–568](/Users/brien/urnetwork/connect/protocol/transfer.proto:562), [connect_controller.go L1095–1118](/Users/brien/urnetwork/server/controller/connect_controller.go:1095), and [transfer_key_history.go L3–27](/Users/brien/urnetwork/connect/transfer_key_history.go:3).
+Policy verification, C13's HMAC, Required mode, and a consistent platform key history all pass: the adversary controls their asserted transport identity. The existing contract wire format and signer confirm this boundary: [transfer.proto L562–568](../connect/protocol/transfer.proto), [connect_controller.go L1095–1118](../server/controller/connect_controller.go), and [transfer_key_history.go L3–27](../connect/transfer_key_history.go).
 
 **Change:** authenticate the native session against customer authority before any upstream flow. Verify scoped delegations binding identity, actual client id/key, network, target and expiry; authenticate target keys too. Share material must carry the foreign authority anchor. Cache an immutable verified principal outside the packet path. Add client_id to the binding at L2197–2203.
 
@@ -61,7 +61,7 @@ Policy verification, C13's HMAC, Required mode, and a consistent platform key hi
 
 ### F02 — Unknown policy state must not select legacy allow-all
 
-**Evidence:** [§17.8, L6369–6371](/Users/brien/urnetwork/sidecar/DESIGN.md:6369); §18.6 L6690–6693; §17.6 L6333–6344; D-SDK-13 L6801; I-10/I-12 L1201–1203. **Confidence: high.**
+**Evidence:** [§17.8, L6369–6371](DESIGN.md); §18.6 L6690–6693; §17.6 L6333–6344; D-SDK-13 L6801; I-10/I-12 L1201–1203. **Confidence: high.**
 
 Before verified state arrives, the detailed bootstrap installs the block deny and refuses other private destinations only where an **unverified** projection says an ACL document exists. D-SDK-13 instead says the device role opens nothing before state. Unknown policy and a verified absence of policy are materially different states.
 
@@ -75,7 +75,7 @@ This remains after F01: S can be a genuine member whose access is restricted. Mo
 
 ### F03 — Commit to the complete effective authorization state
 
-**Evidence:** [§7.9, L2990–3002](/Users/brien/urnetwork/sidecar/DESIGN.md:2990), L3019–3021; HeadCheck §6.5 L2510–2518; §8.8 L3367–3390; BridgeState L6384–6388. Related consumers: GkmCommitHeader L3910–3913, EvsPush L4333 and gate L4452. **Confidence: high.**
+**Evidence:** [§7.9, L2990–3002](DESIGN.md), L3019–3021; HeadCheck §6.5 L2510–2518; §8.8 L3367–3390; BridgeState L6384–6388. Related consumers: GkmCommitHeader L3910–3913, EvsPush L4333 and gate L4452. **Confidence: high.**
 
 Projection bases are hash-chained, but deltas carry base_version, seq and statement, and peers compare only base version/hash plus delta sequence. A count is not a commitment to the operations counted.
 
@@ -91,7 +91,7 @@ Authenticated log consistency similarly needs a content commitment in addition t
 
 ### F04 — Make drop-key freshness verifiable by a non-reader
 
-**Evidence:** [§10.5, L3939–3956](/Users/brien/urnetwork/sidecar/DESIGN.md:3939), especially DropKeyStatement L3950; deposits §11.12 L4501; gate L4452; malicious-server test L7715–7727. **Confidence: high.**
+**Evidence:** [§10.5, L3939–3956](DESIGN.md), especially DropKeyStatement L3950; deposits §11.12 L4501; gate L4452; malicious-server test L7715–7727. **Confidence: high.**
 
 DropKeyStatement signs repo, generation, public key and expiry. It does not sign a reader-set/projection commitment or proof that this generation covers a known removal. Gen_g contains a projection version, but that field is outside the stated drop-key signature. The MLS GroupContext binding cannot help a deposit-only client that lacks reader secrets.
 
@@ -105,7 +105,7 @@ This attack does not withhold the removal from D. An honest-server 412 gate and 
 
 ### F05 — Arbitrary matching peers do not enforce the 24-hour removal bound
 
-**Evidence:** [§2.10, L1219](/Users/brien/urnetwork/sidecar/DESIGN.md:1219); D-TRUST-10 L1257; §7.9 L3021; §6.4 L2472 and defaults L2569–2571; test L7736–7737. **Confidence: high.**
+**Evidence:** [§2.10, L1219](DESIGN.md); D-TRUST-10 L1257; §7.9 L3021; §6.4 L2472 and defaults L2569–2571; test L7736–7737. **Confidence: high.**
 
 The stated shared-group bound depends on obtaining a matching peer witness. Matching establishes consistency with that peer, not freshness relative to the authority able to revoke.
 
@@ -121,7 +121,7 @@ This is independent of F03: perfectly hash-chained stale histories still agree. 
 
 ### F06 — Specify recovery and deposit-only key-retrieval authorization
 
-**Evidence:** [§7.8, L2928](/Users/brien/urnetwork/sidecar/DESIGN.md:2928); RecoveryBind/Projection L2978–2994; §5.9 L2321–2322; §10.6 L3972, L3985; recovery L4074–4077; routes L4191–4197; visible-key fields L690–695. **Confidence: medium-high for the recovery gap; high for the literal scope mismatch.**
+**Evidence:** [§7.8, L2928](DESIGN.md); RecoveryBind/Projection L2978–2994; §5.9 L2321–2322; §10.6 L3972, L3985; recovery L4074–4077; routes L4191–4197; visible-key fields L690–695. **Confidence: medium-high for the recovery gap; high for the literal scope mismatch.**
 
 The code-only recovery flow unwraps RK before obtaining admission. Exchange rejects unadmitted clients, while the wrap route uses ordinary gkm capabilities. The defined RecoveryBind lives inside encrypted config, and the visible registered-key schema specifies presence/SSH keys, not a customer-authenticated recovery-key binding.
 
@@ -137,7 +137,7 @@ HPKE confidentiality does not make an unauthorized route reachable. Account logi
 
 ### F07 — Unknown CAS outcomes cannot trigger destructive cleanup
 
-**Evidence:** [§11.8, L4428–4441](/Users/brien/urnetwork/sidecar/DESIGN.md:4428); retry expectation L7752. **Confidence: high.**
+**Evidence:** [§11.8, L4428–4441](DESIGN.md); retry expectation L7752. **Confidence: high.**
 
 The head CAS is the commit point. Step 7 nevertheless says that on 409 **or any failure**, the engine removes objects written by step 5.
 
@@ -151,7 +151,7 @@ A definite conditional rejection and an unknown transport outcome are different.
 
 ### F08 — Choose Git ref semantics compatible with the committed tree
 
-**Evidence:** [§11.7–11.8, L4358–4433](/Users/brien/urnetwork/sidecar/DESIGN.md:4358); replay L4454; local hook L4487; exact export L4518; D-EVS-8 L4579. **Confidence: high.**
+**Evidence:** [§11.7–11.8, L4358–4433](DESIGN.md); replay L4454; local hook L4487; exact export L4518; D-EVS-8 L4579. **Confidence: high.**
 
 The design combines one EVS push per Git push and preservation of original commit OIDs with automatic rebasing of path-disjoint writes. Those are not generally compatible.
 
@@ -165,7 +165,7 @@ Git commits bind their tree and parents, and ordinary pushes protect ref ancestr
 
 ### F09 — Fence and compose path-epoch migrations
 
-**Evidence:** [§11.6, L4289–4305](/Users/brien/urnetwork/sidecar/DESIGN.md:4289); EvsPathMap L4343–4349; publication L4423–4433; read resolution L4458. **Confidence: high.**
+**Evidence:** [§11.6, L4289–4305](DESIGN.md); EvsPathMap L4343–4349; publication L4423–4433; read resolution L4458. **Confidence: high.**
 
 A million-entry migration can take roughly 17 hours at the stated per-repo rate, but a second member removal must immediately start another path epoch. Reads are described as checking “both” epochs; the map has no committed source-head cut or complete set of source epochs. Worker fencing and map coverage of concurrent changes are unspecified.
 
@@ -179,7 +179,7 @@ Hash verification reports missing data but cannot supply missing migration cover
 
 ### F10 — Serialize segment publication with orphan collection
 
-**Evidence:** [§11.8, L4424–4441](/Users/brien/urnetwork/sidecar/DESIGN.md:4424); §11.13 L4534. **Confidence: high.**
+**Evidence:** [§11.8, L4424–4441](DESIGN.md); §11.13 L4534. **Confidence: high.**
 
 A publisher checks that referenced segments exist and later commits the head. GC decides that old unreferenced segments may be deleted. No protection/fence connects those actions.
 
@@ -193,7 +193,7 @@ A generous grace interval lowers probability; it cannot close this deterministic
 
 ### F11 — Erasure must cover every representation of a message
 
-**Evidence:** [§10.8, L4072](/Users/brien/urnetwork/sidecar/DESIGN.md:4072); drop derivation L3949–3955; slots L4316–4319; deposits/erasure L4501–4503; mailbox layout/ingest L5719–5741. **Confidence: high.**
+**Evidence:** [§10.8, L4072](DESIGN.md); drop derivation L3949–3955; slots L4316–4319; deposits/erasure L4501–4503; mailbox layout/ingest L5719–5741. **Confidence: high.**
 
 Two independently specified representations escape per-message slot deletion.
 
@@ -209,7 +209,7 @@ Eventual CONSUME/compaction cannot establish erasure at slot deletion. Rewriting
 
 ### F12 — Claim a terminal shred state before destroying keys
 
-**Evidence:** [§11.12, L4505–4515](/Users/brien/urnetwork/sidecar/DESIGN.md:4505); repo state L4387–4389; D-EVS-19 L4601. **Confidence: high.**
+**Evidence:** [§11.12, L4505–4515](DESIGN.md); repo state L4387–4389; D-EVS-19 L4601. **Confidence: high.**
 
 The state machine has keying/active/deleted. Restore changes deleted→active; a scheduled or --now worker deletes slots first, then gkm, objects and repo state last. There is no durable conditional transition claiming the deletion before irreversible work.
 
@@ -223,7 +223,7 @@ Keys-first order is appropriate after irrevocable ownership is established; it d
 
 ### F13 — Keep effective custom-domain CAA under customer authority
 
-**Evidence:** [§12.8, L4854–4858](/Users/brien/urnetwork/sidecar/DESIGN.md:4854); §13.8 L5123; EX1 L596; D-DNS-9 L4907; D-TLS-11 L5197; test L5236. **Confidence: high.**
+**Evidence:** [§12.8, L4854–4858](DESIGN.md); §13.8 L5123; EX1 L596; D-DNS-9 L4907; D-TLS-11 L5197; test L5236. **Confidence: high.**
 
 The custom-host workflow uses app.customer.example CNAME app.net.ur.network, a parent customer CAA account pin, and a delegated DNS-01 challenge. That CNAME allows the operator to override the effective CAA lookup.
 
@@ -239,7 +239,7 @@ Tenant API refusal of CAA does not restrain the authoritative-zone operator. CT 
 
 ### F14 — Run restore needs ownership, not just a before/after diff
 
-**Evidence:** [§16.2, L5923](/Users/brien/urnetwork/sidecar/DESIGN.md:5923); capture L6047–6055; restore L6059; D-MCP-8 L6173; M3 exit L7887. **Confidence: high.**
+**Evidence:** [§16.2, L5923](DESIGN.md); capture L6047–6055; restore L6059; D-MCP-8 L6173; M3 exit L7887. **Confidence: high.**
 
 The daemon serves concurrent harness sessions but records workspace changes through run-start and hook-boundary scans. No exclusive workspace lease, isolated worktree or trustworthy mutation attribution is specified.
 
@@ -253,7 +253,7 @@ Hashes authenticate the recorded diff, including its wrong attribution. A previe
 
 ### F15 — Align the module path with the calendar major version
 
-**Evidence:** [§4.7, L1986–2000](/Users/brien/urnetwork/sidecar/DESIGN.md:1986); §4.9 L2014; D-REPO-1 L2043; M0 L2096/L7884. **Confidence: high; synthetic parser failure reproduced.**
+**Evidence:** [§4.7, L1986–2000](DESIGN.md); §4.9 L2014; D-REPO-1 L2043; M0 L2096/L7884. **Confidence: high; synthetic parser failure reproduced.**
 
 The literal go.mod declares github.com/urnetwork/sidecar. The prescribed release is github.com/urnetwork/sidecar/v2026 tagged v2026.M.D-code. These are not one publishable Go-module identity. Sibling replacements can hide the mistake locally; they do not fix tagged consumer resolution.
 
@@ -269,7 +269,7 @@ This was a synthetic fixture, not a sidecar build. [Go's module reference](https
 
 ### F16 — Retain the current ordering frontier when pruning epochs
 
-**Evidence:** [§10.6, L3977–3996](/Users/brien/urnetwork/sidecar/DESIGN.md:3977); KF5 L4062; ack lifetime L974–979; Q-KEYS-11 L4170. **Confidence: high.**
+**Evidence:** [§10.6, L3977–3996](DESIGN.md); KF5 L4062; ack lifetime L974–979; Q-KEYS-11 L4170. **Confidence: high.**
 
 Creating epoch n+1 requires epoch n to exist. Retention deletes old epochs once every recently acking leaf has passed them, but acks expire after 30 days and no current-tip exception is specified.
 
@@ -283,7 +283,7 @@ Generation materialization preserves keys, not the predecessor-existence conditi
 
 ### F17 — Scope notification cursors to the same entity as their counters
 
-**Evidence:** [§6.8, L2644–2662](/Users/brien/urnetwork/sidecar/DESIGN.md:2644); per-ref heads L4390–4396; hints L4462–4464; Appendix D L8800. **Confidence: high.**
+**Evidence:** [§6.8, L2644–2662](DESIGN.md); per-ref heads L4390–4396; hints L4462–4464; Appendix D L8800. **Confidence: high.**
 
 One evs:repo topic has a monotonic version; consumers drop versions already applied. EVS emits the changed ref's independently numbered head version.
 
@@ -297,7 +297,7 @@ Hourly resync does not meet the notification contract or define a valid cursor.
 
 ### F18 — Narrow or repair the post-removal ref-name leakage claim
 
-**Evidence:** [§11.5–11.6, L4281–4285](/Users/brien/urnetwork/sidecar/DESIGN.md:4281); §10.5 L3964. **Confidence: high.**
+**Evidence:** [§11.5–11.6, L4281–4285](DESIGN.md); §10.5 L3964. **Confidence: high.**
 
 The leak bound limits removed-member name guessing to names created before removal, including branch/ref names. K_ref nevertheless derives from RK_1 for the repo's lifetime.
 
@@ -311,7 +311,7 @@ Rotating path tokens does not rotate the separate lifetime ref key.
 
 ### F19 — Define a commit fence for repo gates and deletion
 
-**Evidence:** [§11.8, L4387–4395](/Users/brien/urnetwork/sidecar/DESIGN.md:4387), L4422–4433/L4452; D-EVS-18 L4599; acceptance L7718–7720. **Confidence: high in the missing fence; impact depends on overlap semantics.**
+**Evidence:** [§11.8, L4387–4395](DESIGN.md), L4422–4433/L4452; D-EVS-18 L4599; acceptance L7718–7720. **Confidence: high in the missing fence; impact depends on overlap semantics.**
 
 A push reads/checks repo gate, then commits a different head object. Updating repo gate does not invalidate that head ETag.
 
@@ -325,7 +325,7 @@ This is a concrete gap in the promised 412 enforcement, but **not independently 
 
 ### F20 — Route custom SNI names to their sidecars
 
-**Evidence:** [§13.4, L5006–5013](/Users/brien/urnetwork/sidecar/DESIGN.md:5006); downstream lookup L5054; custom names L4856–4858; W1 L6915. **Confidence: high.**
+**Evidence:** [§13.4, L5006–5013](DESIGN.md); downstream lookup L5054; custom names L4856–4858; W1 L6915. **Confidence: high.**
 
 The shared 443 map sends the platform root to platform HTTPS, *.ur.network to tlsedge, and everything else to platform HTTPS. A browser requesting app.customer.example sends that original SNI even when DNS uses a CNAME into ur.network.
 
@@ -339,7 +339,7 @@ A downstream map cannot correct an upstream dispatch that never reaches it.
 
 ### F21 — Normalize DMARC anomaly evidence to message evaluations
 
-**Evidence:** [§14.7–14.8, L5423–5459](/Users/brien/urnetwork/sidecar/DESIGN.md:5423), especially L5459. **Confidence: high in the unit mismatch.**
+**Evidence:** [§14.7–14.8, L5423–5459](DESIGN.md), especially L5459. **Confidence: high in the unit mismatch.**
 
 SMTP permits one message to up to 100 recipients on one connection. The anomaly rule suspends when aggregate report counts exceed edge connections by 20%+5. DMARC count concerns messages to which policy evaluation applies, not TCP sessions; see [RFC 9990 §3.1.1.8](https://www.rfc-editor.org/rfc/rfc9990.html#section-3.1.1.8). Recipient-level reporting is a real implementation behavior, illustrated by [Mox's SMTP implementation](https://www.xmox.nl/xr/dev/smtpserver/server.go.html).
 
@@ -353,7 +353,7 @@ The ZK proof's one-message/recipient restrictions do not make one connection equ
 
 ### F22 — Keep flow ownership for the complete promised drain
 
-**Evidence:** [§17.5, L6286–6288](/Users/brien/urnetwork/sidecar/DESIGN.md:6286); disposition L6399–6400. Existing timeout context: [connect/ip.go L490–510](/Users/brien/urnetwork/connect/ip.go:490). **Confidence: high.**
+**Evidence:** [§17.5, L6286–6288](DESIGN.md); disposition L6399–6400. Existing timeout context: [connect/ip.go L490–510](../connect/ip.go). **Confidence: high.**
 
 Pins retain pairs seen within 120 seconds, while edits promise existing flows stay on their original link for a default 300-second drain, up to 3,600 seconds. The existing NAT timeout can exceed 120 seconds.
 
@@ -367,23 +367,23 @@ The explicit “TCP cannot change exit mid-flow” rationale requires a lifetime
 
 ### F23 — Separate transport credential loss from authority revocation
 
-**Evidence:** [§18.7, L6700–6702](/Users/brien/urnetwork/sidecar/DESIGN.md:6700); core lifecycle L2151; refresh/revocation L2262–2263; parent loss L2291; identity retention L2248. **Confidence: high.**
+**Evidence:** [§18.7, L6700–6702](DESIGN.md); core lifecycle L2151; refresh/revocation L2262–2263; parent loss L2291; identity retention L2248. **Confidence: high.**
 
 The SDK maps AddAuthLogoutListener's confirmed 401 to terminal Revoked. Core rules instead classify refresh refusal/parent transport loss as Unenrolled while retaining stable identity and admission.
 
 **Failure trace:** an admitted phone is offline past seven-day expiry, or loses its parent transport client. A confirmed child-JWT rejection terminally revokes the sidecar despite no SidecarRevoke. Re-pairing no longer follows the ordinary identity-preserving path. A delayed old-session callback can also affect a new generation.
 
-The existing SDK callback reports JWT rejection, not customer authority; its source warns that the compatibility callback lacks immutable event origin: [api.go L303–355](/Users/brien/urnetwork/sdk/api.go:303).
+The existing SDK callback reports JWT rejection, not customer authority; its source warns that the compatibility callback lacks immutable event origin: [api.go L303–355](../sdk/api.go).
 
 **Change:** map credential rejection to generation-scoped Unenrolled/credential-needed, preserving identity/keys/admission. Only designated authenticated revocation/bind outcomes enter Revoked. Use generation-bearing logout events.
 
-Also explicitly wire the required ClientKey proof into SDK-owned refresh: [api.go L3665–3672](/Users/brien/urnetwork/sdk/api.go:3665) is currently bearer-only. Disabling the core refresher before that integration is defined leaves Q-CORE-4(b) unenforced or breaks refresh.
+Also explicitly wire the required ClientKey proof into SDK-owned refresh: [api.go L3665–3672](../sdk/api.go) is currently bearer-only. Disabling the core refresher before that integration is defined leaves Q-CORE-4(b) unenforced or breaks refresh.
 
 **Acceptance:** expire tokens with an injected clock, re-pair, and retain sidecar_id/key/admission. Repeat parent loss and an old event delivered after new login. Run the real host adapter against proof-enforcing refresh, and verify genuine SidecarRevoke remains terminal.
 
 ### F24 — Render MCP results for the negotiated protocol
 
-**Evidence:** [§16.3–16.4, L5935–5941](/Users/brien/urnetwork/sidecar/DESIGN.md:5935); L6028–6030; D-MCP-1 L6159; conformance L7639. **Confidence: high on large-result incompatibility; ordinary results depend on SDK helper selection.**
+**Evidence:** [§16.3–16.4, L5935–5941](DESIGN.md); L6028–6030; D-MCP-1 L6159; conformance L7639. **Confidence: high on large-result incompatibility; ordinary results depend on SDK helper selection.**
 
 The promised range starts at MCP 2024-11-05, but outside content is required only in structuredContent and results above 256 KiB become resource_link. Those features arrived in 2025-06-18: [legacy result types](https://modelcontextprotocol.io/specification/2024-11-05/server/tools#tool-result), [2025 change list](https://modelcontextprotocol.io/specification/2025-06-18/changelog).
 

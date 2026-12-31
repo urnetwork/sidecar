@@ -28,6 +28,10 @@ type note struct {
 	node syntax.Node
 	// Its command is the last of a command string, which bash then runs in its own place.
 	last bool
+	// A person typed it, and sees which line it is.
+	typed bool
+	// Its command may read the file that it writes, nil for none.
+	reading *readingPlace
 }
 
 // Set in the offset of a position to say that the rest of it is a note's number.
@@ -37,6 +41,13 @@ const notePosition = 1 << 28
 type scriptUsage struct {
 	pipes, traps, names, level, seconds, strict, stops, patterns, fields, aliases, functions, extended, locale bool
 	debug, returns, traces                                                                                     bool
+}
+
+// What a typed script's later lines may ask of its earlier ones, as ${PIPESTATUS[0]} does, or change for a function that
+// is there already, as set -e does. The rest is left to the line that says it: it slows each command or each call of a
+// function, or changes what the interpreter does itself.
+func usageOfTyped() scriptUsage {
+	return scriptUsage{pipes: true, stops: true, patterns: true, aliases: true, extended: true, locale: true, traces: true}
 }
 
 func (self *scriptUsage) read(text string) {
@@ -117,6 +128,8 @@ type preparer struct {
 	final *syntax.Stmt
 	// What has to run before the statement that is changed.
 	steps []*syntax.Stmt
+	// Statements of commands that may read the file they write.
+	readings map[*syntax.Stmt]*readingPlace
 }
 
 func (self *preparer) refuse(position syntax.Pos, text string) {
@@ -126,7 +139,7 @@ func (self *preparer) refuse(position syntax.Pos, text string) {
 }
 
 func (self *preparer) note(node syntax.Node) *note {
-	made := &note{source: self.source, line: node.Pos().Line() + self.line, text: self.textOf(node), node: node}
+	made := &note{source: self.source, line: node.Pos().Line() + self.line, text: self.textOf(node), node: node, typed: self.typed && self.source == self.name}
 	if self.inFunction {
 		made.source = self.functionSource
 	}
@@ -269,6 +282,7 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	outer := self.steps
 	self.steps = nil
 	defer func() { self.steps = outer }()
+	self.reading(statement)
 	switch command := statement.Cmd.(type) {
 	case *syntax.CallExpr:
 		self.call(statement, command)
@@ -430,7 +444,7 @@ func expands(words ...*syntax.Word) bool {
 
 func (self *preparer) call(statement *syntax.Stmt, call *syntax.CallExpr) {
 	made := self.note(call)
-	made.last = statement == self.final && len(statement.Redirs) == 0
+	made.last, made.reading = statement == self.final && len(statement.Redirs) == 0, self.readings[statement]
 	wide := len(call.Args) == 0 || expands(call.Args...)
 	for _, assign := range call.Assigns {
 		self.assign(assign)

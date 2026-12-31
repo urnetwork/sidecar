@@ -346,8 +346,12 @@ func (self *SocketListener) attach(generation *socketGeneration) {
 	}
 	self.holdService()
 	go func() {
-		<-generation.ctx.Done()
-		self.detach(generation.seq, attachment)
+		select {
+		case <-generation.ctx.Done():
+			self.detach(generation.seq, attachment)
+		case <-self.closed:
+			// which has taken it off
+		}
 	}()
 }
 

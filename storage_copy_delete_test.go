@@ -74,60 +74,57 @@ func (self *storageTakeTestCopy) row() *StorageCopy {
 
 func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 	for name, designated := range map[string]bool{"its device is named for a copy": true, "nobody names it": false} {
-		t.Log(name)
-		{
-			take := newStorageTakeTestCopy(t, true)
-			sidecar, keeperId, ctx := take.device.sidecar, take.keeper.sidecarId, t.Context()
-			sidecar.storageCopies().ask = func(context.Context, Id, *storageCopyAsk) (*storageCopyAnswer, error) {
-				return nil, errors.New("away")
-			}
-			if !designated {
-				take.designate()
-			}
-			directory := bytes.Clone(take.record().Own.Directory)
-			remove := func(sidecarId Id) error {
-				return sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &sidecarId}, SidecarActConfirmed, nil)
-			}
-			// one that isn't ahead goes by no such yes
-			if err := remove(keeperId); !errors.Is(err, errStorageCopyKept) {
-				t.Fatalf("a copy like any other: %v", err)
-			}
-			take.becomesAnotherStorages()
-			for look := range 3 {
-				sidecar.storageCopies().setDue(time.Time{}, 0)
-				sidecar.keepStorageCopy(ctx)
-				if own := take.record().Own; own == nil || !bytes.Equal(own.Directory, directory) || take.copyIn(directory) == nil {
-					t.Fatalf("look %d: the copy went: %+v", look, own)
-				}
-			}
-			if row := take.row(); row.State != StorageCopyAhead || !row.CanDelete || row.CanTakeOver || row.CurrentAtMs == 0 {
-				t.Fatalf("its row: %+v", row)
-			}
-			// nobody deletes another device's, and an agent's yes is none
-			if err := remove(take.world.net.owner.sidecarId); !errors.Is(err, errStorageCopyKept) {
-				t.Errorf("another device's copy: %v", err)
-			}
-			if err := sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &keeperId}, SidecarActMcp, nil); err == nil {
-				t.Error("it went without a person's yes")
-			}
-			if take.copyIn(directory) == nil {
-				t.Fatal("a refused yes deleted it")
-			}
-			if err := remove(keeperId); err != nil {
-				t.Fatal(err)
-			}
-			if record := take.record(); record.Own != nil || len(record.Deleted) != 1 {
-				t.Fatalf("after the yes: %+v", record)
-			}
+		take := newStorageTakeTestCopy(t, true)
+		sidecar, keeperId, ctx := take.device.sidecar, take.keeper.sidecarId, t.Context()
+		sidecar.storageCopies().ask = func(context.Context, Id, *storageCopyAsk) (*storageCopyAnswer, error) {
+			return nil, errors.New("away")
+		}
+		if !designated {
+			take.designate()
+		}
+		directory := bytes.Clone(take.record().Own.Directory)
+		remove := func(sidecarId Id) error {
+			return sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &sidecarId}, SidecarActConfirmed, nil)
+		}
+		// one that isn't ahead goes by no such yes
+		if err := remove(keeperId); !errors.Is(err, errStorageCopyKept) {
+			t.Fatalf("%s: a copy like any other: %v", name, err)
+		}
+		take.becomesAnotherStorages()
+		for look := range 3 {
+			sidecar.storageCopies().setDue(time.Time{}, 0)
 			sidecar.keepStorageCopy(ctx)
-			record := take.record()
-			if len(record.Deleted) != 0 || take.copyIn(directory) != nil {
-				t.Errorf("the copy is still there: %+v", record)
+			if own := take.record().Own; own == nil || !bytes.Equal(own.Directory, directory) || take.copyIn(directory) == nil {
+				t.Fatalf("%s: look %d: the copy went: %+v", name, look, own)
 			}
-			// a device that is named for a copy begins one of the storage in use
-			if (record.Own != nil) != designated || designated && (bytes.Equal(record.Own.Directory, directory) || !bytes.Equal(record.Own.GenesisSha256, storageJoinTestGenesis(take.world.net))) {
-				t.Errorf("the next copy: %+v", record.Own)
-			}
+		}
+		if row := take.row(); row.State != StorageCopyAhead || !row.CanDelete || row.CanTakeOver || row.CurrentAtMs == 0 {
+			t.Fatalf("%s: its row: %+v", name, row)
+		}
+		// nobody deletes another device's, and an agent's yes is none
+		if err := remove(take.world.net.owner.sidecarId); !errors.Is(err, errStorageCopyKept) {
+			t.Errorf("%s: another device's copy: %v", name, err)
+		}
+		if err := sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &keeperId}, SidecarActMcp, nil); err == nil {
+			t.Error(name + ": it went without a person's yes")
+		}
+		if take.copyIn(directory) == nil {
+			t.Fatal(name + ": a refused yes deleted it")
+		}
+		if err := remove(keeperId); err != nil {
+			t.Fatal(name+":", err)
+		}
+		if record := take.record(); record.Own != nil || len(record.Deleted) != 1 {
+			t.Fatalf("%s: after the yes: %+v", name, record)
+		}
+		sidecar.keepStorageCopy(ctx)
+		record := take.record()
+		if len(record.Deleted) != 0 || take.copyIn(directory) != nil {
+			t.Errorf("%s: the copy is still there: %+v", name, record)
+		}
+		// a device that is named for a copy begins one of the storage in use
+		if (record.Own != nil) != designated || designated && (bytes.Equal(record.Own.Directory, directory) || !bytes.Equal(record.Own.GenesisSha256, storageJoinTestGenesis(take.world.net))) {
+			t.Errorf("%s: the next copy: %+v", name, record.Own)
 		}
 	}
 }

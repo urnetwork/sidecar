@@ -106,7 +106,7 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 	case MailFolderWordArchive:
 		folder = MailFolderArchive
 	default:
-		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, archive, all or label", ErrMailClientInvalid)
+		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, archive or all", ErrMailClientInvalid)
 	}
 	if (folder == MailFolderLabel) != (label != "") {
 		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)

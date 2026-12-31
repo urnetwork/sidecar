@@ -9,8 +9,9 @@
 //	ur evs index <repo_id> status [--ref=<ref>]...            each root's state, window, files and bytes apart from
 //	                                                          content (EvsRepo.IndexStatus)
 //	ur evs index <repo_id> rebuild [--ref=<ref>] [--companion] the root rebuilt whole from the text under the lock
-//	                                                          (EvsRepo.IndexRebuild): a mailbox's or a group inbox's,
-//	                                                          and any other repo's is refused before the question
+//	                                                          (EvsRepo.IndexRebuild): a mailbox's, a group inbox's or a
+//	                                                          general repo's that has no folder rules, and any other's
+//	                                                          is refused before the question
 //
 // on, off, window and rebuild are Confirm methods: the person answers yes on /dev/tty first, and no MCP or hook
 // session runs them, so MCP never writes settings or turns the index off (D-MCP-17). A person who is no admin of the
@@ -59,7 +60,7 @@ type urEvsIndexParams struct {
 }
 
 // A rebuild of an index that no reader of this device gives the text for.
-var errUrEvsIndexNoRebuild = errors.New("ur evs index rebuild builds a mailbox's or a group inbox's index, and not this one")
+var errUrEvsIndexNoRebuild = errors.New("ur evs index rebuild has no text to build this repository's index from. It has that of a mailbox, a group inbox, and a repository whose folders have no rules")
 
 // What a rebuild takes: the first ref named, or ur/index.
 func (self *urEvsIndexParams) rebuildArgs() *sidecar.EvsIndexRebuildArgs {

@@ -1,0 +1,14 @@
+ur connections show: one connected service, with all that it may do
+
+Shows its account, state, features and rights, how ur reaches it, and since
+when it is connected.
+
+Examples:
+  ur connections show google
+      the connection google
+  ur connections show google --json
+      the same, for a program
+
+See also:
+  ur connections ls
+  ur connect

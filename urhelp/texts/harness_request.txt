@@ -1,0 +1,22 @@
+ur harness request: ask to manage the agents on somebody else's device
+
+Asks the owner of the device to let you see its agents, prompt them and stop
+them. You don't get to read their work or to open files. ur asks you before it
+sends the request. Run the same line again to see the answer: status 1 says that
+you don't have it yet, and once they agree it lists the agents.
+
+Options:
+  --device=<device>  the device's id, which ur harness register-key shows its
+      owner on that device; a name doesn't work here
+  --for=<duration>  how long, such as 30m; 1h if left out
+  --status  only say where a request stands, and send none
+
+Examples:
+  ur harness request --device=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --for=2h
+      asks for two hours, after your yes
+  ur harness request --device=01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --status
+      whether they have answered
+
+See also:
+  ur harness ls
+  ur agents ask

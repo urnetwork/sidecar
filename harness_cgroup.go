@@ -11,6 +11,9 @@ import (
 	"strings"
 )
 
+// The subgroup of its unit that the daemon runs in (cli/unit.go).
+const DaemonCgroup = "daemon"
+
 // Both controllers must be on, and the service's existing limits stay.
 func harnessEngineHigh(controllers, maxBytes string, total int64, margin float64) int64 {
 	names := strings.Fields(controllers)
@@ -40,4 +43,12 @@ func harnessEngineParent(line string) string {
 		return parent
 	}
 	return ""
+}
+
+// Whether the daemon runs in the subgroup that the service manager makes for it (DelegateSubgroup), which it does in a
+// unit delegated to it alone. Only the system's manager marks a delegated cgroup with user.delegate. A person's own,
+// which runs the daemon, leaves theirs without a mark.
+func harnessEngineUnit(line string) bool {
+	unit := harnessEngineParent(line)
+	return path.Base(line) == DaemonCgroup && (strings.HasSuffix(unit, ".service") || strings.HasSuffix(unit, ".scope"))
 }

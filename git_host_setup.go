@@ -113,6 +113,9 @@ type gitHostSetupArgs struct {
 	Suggest func(ctx context.Context) *GitPerson
 	// Hears that the person put the repository of that name on their list themselves; nil for nobody.
 	Added func(ctx context.Context, name string)
+	// Hears that a repository of the person's was made on this device: its name, and the agent's request that it answers
+	// (gitRepositoryName.Request). Nil for nobody.
+	Made func(ctx context.Context, name string, request string)
 	// Hears that this device changed the setup, or that a commit wants the person's name: a page that shows it reads it
 	// again. Nil for nobody. What another device changed isn't heard.
 	Changed func()
@@ -139,6 +142,7 @@ type GitHostSetup struct {
 	network    gitRepositoryNetwork
 	suggest    func(ctx context.Context) *GitPerson
 	added      func(ctx context.Context, name string)
+	made       func(ctx context.Context, name string, request string)
 	changed    func()
 	random     io.Reader
 	gate       func(saving *harnessSaving) (*harnessSaveGate, error)
@@ -167,7 +171,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, changed: args.Changed, random: args.Random, gate: args.Gate, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, made: args.Made, changed: args.Changed, random: args.Random, gate: args.Gate, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()

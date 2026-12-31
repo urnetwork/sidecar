@@ -554,11 +554,11 @@ func TestDirectoryFoldKeepsAFullVersionPastItsErasure(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	owner, repoId := world.announcedRepoOnEntry("design notes")
 	owner.mustSync(t)
-	first, err := owner.client.RevokeRepo(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
+	first, err := owner.client.RevokeRepoOnEntriesForTest(t.Context(), &sidecar.DirectoryRevokeArgs{RepoId: repoId, Confirmed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
+	if _, err := owner.client.AnnounceRepoOnEntryForTest(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	owner.flush(t)

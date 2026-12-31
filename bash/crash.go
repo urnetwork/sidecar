@@ -53,12 +53,17 @@ type runCrash struct {
 
 type runCrashKey struct{}
 
-// Runs a part of a script's work. Where it panics, the script of ctx ends, and the answer is a *CrashError.
+// Runs a part of a script's work. Where it panics, the script of ctx ends, and the answer is a *CrashError. In a shell that
+// a person types into, which is no script's, the panic goes on (Args.Crashed).
 func Guard(ctx context.Context, work func() error) (err error) {
+	run, ok := ctx.Value(runCrashKey{}).(*runCrash)
+	if !ok {
+		return work()
+	}
 	defer func() {
 		if value := recover(); value != nil {
 			crash := newCrashError(value)
-			if run, ok := ctx.Value(runCrashKey{}).(*runCrash); ok && run.first.CompareAndSwap(nil, crash) {
+			if run.first.CompareAndSwap(nil, crash) {
 				run.stop(crash)
 			}
 			err = crash

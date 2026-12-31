@@ -174,6 +174,8 @@ const (
 	HarnessSaveWordShareUsed         = "share_used"
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
+	HarnessSaveWordRefineOn          = "refine_on"
+	HarnessSaveWordRefineOff         = "refine_off"
 	HarnessSaveWordSupportAgents     = "support_agents_on"
 	HarnessSaveWordSupportLogs       = "support_logs_on"
 	HarnessSaveWordSupportReports    = "support_reports_on"
@@ -1315,10 +1317,12 @@ var harnessSaveAudienceWords = map[string]string{
 	TlsPublishAudiencePublic: ApprovalWordEveryone,
 }
 
-// Starts what a request of kind does.
+// Says what a request of kind does. A request is one thing, so the line has no number: the numbers beside it are those of
+// the entries that the request's own page counts.
 func (self *harnessSaveFacts) kind(kind SidecarActionKind) *harnessSaveFacts {
 	name := approvalKindName(kind)
-	return self.part(harnessSaveWordKind+name, strings.ReplaceAll(name, "_", " "))
+	self.word(HarnessSaveFactAct, HarnessSaveFactAct, harnessSaveWordKind+name, strings.ReplaceAll(name, "_", " "))
+	return self
 }
 
 // What a request of this browser's own does, which its person's key approves with no approval page before it: the lines

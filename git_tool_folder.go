@@ -108,7 +108,7 @@ func (self *GitTool) inFolder(call *HarnessCall, argv []string) ([]string, error
 	place, err := places.Place("", rooted)
 	switch {
 	case command == "init" && errors.Is(err, ErrRepoNameUnknown):
-		return nil, ErrGitInitNeedsPerson
+		return nil, gitInitAbsent(call, places, rooted)
 	case err != nil:
 		return nil, err
 	case place.RepoId == Id{}:
@@ -160,7 +160,7 @@ func (self *GitTool) whichWorktree(ctx context.Context, call *HarnessCall, args 
 			which.command = rest[0]
 			words := []string{}
 			for _, word := range rest {
-				words = append(words, gitWord(word))
+				words = append(words, harnessNoteWord(word))
 			}
 			if whole := strings.Join(words, " "); len(whole) <= gitWhichCallLength && !strings.Contains(whole, "\n") {
 				which.command = whole
@@ -209,6 +209,29 @@ func (self *GitTool) oneWorktree(ctx context.Context, workspace *harnessWorkspac
 		return ""
 	}
 	return changed[0]
+}
+
+// The working copy of the only Git repository that the agent reaches, for a call of its own that names no folder: where the run
+// has no worktree yet, the call means that one. "" for none and for more than one, for one that isn't known to be git's, and for
+// a script's git, whose folder is known.
+func (self *GitTool) onlyRepository(ctx context.Context, call *HarnessCall, args []byte) string {
+	workspace := call.Workspace()
+	if self.jj || self.harness == nil || self.harness.network == nil || workspace.inContainer() || HarnessScriptFolder(ctx) != "" {
+		return ""
+	}
+	if len(self.clones(workspace, nil))+len(harnessCopiesOf(workspace)) != 0 {
+		return ""
+	}
+	if argv, err := gitToolArgv(args); err != nil {
+		return ""
+	} else if folder, _ := gitFolderOf(argv); folder != "" {
+		return ""
+	}
+	_, repoIds := harnessGitRepoIds(ctx, self.harness.network, self.harness.clock.Now())
+	if len(repoIds) != 1 || harnessRepoMode(ctx, self.harness.network, repoIds[0]) != scriptRefModeGit {
+		return ""
+	}
+	return harnessCopyFolder(repoIds[0])
 }
 
 // What the run tried to change in a repository of the network and couldn't (harness_open_facts.go), " Your change of a.md at
@@ -277,18 +300,26 @@ func (self *GitTool) remoteOf(workspace *harnessWorkspace, name string) *GitRemo
 
 // What an init is answered with beside git's own words: that a history begun in the workspace is no repository of the
 // person's. A clone's is git_clone_note.go's.
-func (self *GitTool) placeNote(parsed *GitParsedArgs, folder string) string {
+func (self *GitTool) placeNote(call *HarnessCall, parsed *GitParsedArgs, folder string) string {
 	if self.harness == nil || self.harness.network == nil || parsed.Command != "init" || len(gitPositionals(parsed.Args)) != 0 {
 		return ""
 	}
-	return "[sidecar] This is in your workspace alone: your person has no new repository. Only they make one, with " + repoCreateCommand(path.Base(folder)) +
-		". Tell them in your last message\n"
+	name, err := ConfigRepoNameOf(path.Base(folder), nil)
+	if err != nil || name == "." {
+		name = ""
+	}
+	text := "[sidecar] This is in your workspace alone: your person has no new repository. "
+	if call != nil && call.agent != nil && call.agent.repoMaker(context.Background()) == RepoMakerAsked {
+		return text + repoCreateText(name, true) + " asks them for one\n"
+	}
+	return text + "Only they make one, with " + repoCreateText(name, true) + ". Tell them in your last message\n"
 }
 
-// The command that makes a repository called name, "" for any.
-func repoCreateCommand(name string) string {
-	if held, err := ConfigRepoNameOf(name, nil); err == nil && held != "" && name != "." {
-		return "ur repo create " + gitWord(held)
+// The refusal of an init whose repository isn't there: git makes none for the person.
+func gitInitAbsent(call *HarnessCall, places *EvsPlaces, given string) error {
+	name, maker := evsRepoGiven("", given), RepoMakerPerson
+	if call != nil && call.agent != nil {
+		maker = call.agent.repoMaker(context.Background())
 	}
-	return "ur repo create and its name"
+	return repoAbsentRefusal(ErrGitInitNeedsPerson, "made", name, places.readable(), RepoAbsentNote(name, maker, true))
 }

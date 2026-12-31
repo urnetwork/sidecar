@@ -25,6 +25,8 @@ var errHarnessQuiet = errors.New("what is said beside a result neither taints a 
 // it.
 type harnessQuietGuard struct {
 	*harnessShellGuard
+	// What it opens is counted and compared, and no word of it is said (harnessQuietLook.readOwn).
+	isCounted bool
 }
 
 var _ evsContentGuard = (*harnessQuietGuard)(nil)
@@ -44,7 +46,16 @@ func (self *harnessQuietGuard) admitPath(ctx context.Context, repoId Id, use evs
 	return nil
 }
 
-func (self *harnessQuietGuard) taintContent(context.Context) error { return errHarnessQuiet }
+func (self *harnessQuietGuard) contentTainted() bool {
+	return self.isCounted || self.harnessShellGuard.contentTainted()
+}
+
+func (self *harnessQuietGuard) taintContent(context.Context) error {
+	if self.isCounted {
+		return nil
+	}
+	return errHarnessQuiet
+}
 
 type harnessQuietLook struct {
 	network harnessDesignNetwork
@@ -90,7 +101,26 @@ func (self *harnessQuietLook) read(ctx context.Context, place harnessShellPlace,
 	return read
 }
 
-// The same, and whether it is nil since there is no such version.
+// The same, and a file that this agent wrote itself once its run had read something from outside. Such a text may hold a
+// stranger's words, so it comes with isCounted: its lines are counted and compared, and none of them is said. The run read
+// what is in it, and it has been tainted since. isEdited is whether the run changed the file, which its working copy
+// doesn't say.
+func (self *harnessQuietLook) readOwn(ctx context.Context, place harnessShellPlace, version uint64, isEdited bool) *harnessShellRead {
+	read, call := self.read(ctx, place, version), self.guard.call
+	if read != nil || !call.run.Tainted() {
+		return read
+	}
+	look := *self
+	look.guard = &harnessQuietGuard{harnessShellGuard: self.guard.harnessShellGuard, isCounted: true}
+	read = look.read(ctx, place, version)
+	if read == nil || !(read.agentId != nil && *read.agentId == call.AgentId()) && !(read.version.Copied && isEdited) {
+		return nil
+	}
+	read.isCounted = true
+	return read
+}
+
+// The same as read, and whether it is nil since there is no such version.
 func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShellPlace, version uint64) (read *harnessShellRead, isAbsent bool) {
 	repo, refusal, err := self.files.repoOf(place.repoId, protocol.AclAction_ACL_ACTION_READ)
 	identity := self.network.Identity()
@@ -124,13 +154,28 @@ func (self *harnessQuietLook) readOrAbsent(ctx context.Context, place harnessShe
 
 // A version of a file as it may be shown, without its text where that isn't ours to look at here.
 func (self *harnessQuietLook) version(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
+	return self.versionOf(version, agentId, check, func() (*harnessShellRead, bool) { return self.readOrAbsent(ctx, place, version) })
+}
+
+// The same with the versions that readOwn gives, for whoever quotes no line of one that has isCounted.
+func (self *harnessQuietLook) versionOwn(ctx context.Context, place harnessShellPlace, version uint64, agentId Id, check func(text string) string) *harnessFileVersion {
+	return self.versionOf(version, agentId, check, func() (*harnessShellRead, bool) {
+		if read, isAbsent := self.readOrAbsent(ctx, place, version); read != nil || isAbsent {
+			return read, isAbsent
+		}
+		return self.readOwn(ctx, place, version, false), false
+	})
+}
+
+func (self *harnessQuietLook) versionOf(version uint64, agentId Id, check func(text string) string, look func() (*harnessShellRead, bool)) *harnessFileVersion {
 	held := &harnessFileVersion{version: version}
-	read, isAbsent := self.readOrAbsent(ctx, place, version)
+	read, isAbsent := look()
 	if held.isAbsent = isAbsent; read == nil {
 		return held
 	}
+	held.isCounted = read.isCounted
 	text := check(string(read.content))
-	held.text, held.time = &text, ToolMillisText(read.version.TimeMillis)
+	held.text, held.time = &text, harnessTimeZoneOf(self.network).MillisText(read.version.TimeMillis)
 	held.isOwn = read.agentId != nil && *read.agentId == agentId
 	return held
 }
@@ -198,20 +243,21 @@ func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessCh
 			return nil
 		}, isReplaced: func(name string, number int) bool { return name == change.path && changed[number] }}
 	look.search(ctx, text)
-	memory.stands("still\x00"+text, false, harnessStillStands(text, memory.atTurn(), settings))
+	memory.replacedIn(text, []string{change.path}, settings)
 	return look.said(text, check, settings.HarnessNoteSettings)
 }
 
 // What a tool that writes one file of the network says of it, once it is written: "" where it can say nothing.
 func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *harnessEvsWritePlan) string {
-	if plan.baseQueued != nil {
-		return ""
-	}
 	settings := DefaultHarnessShellNoteSettings()
 	ctx, cancel := context.WithTimeout(ctx, settings.Time)
 	defer cancel()
 	place := harnessShellPlace{repoId: plan.repoId, path: plan.path}
-	change := &harnessChange{path: plan.file, stood: plan.base != 0, version: plan.base, removed: plan.remove}
+	edited := look.guard.call.edited
+	change := &harnessChange{path: plan.file, stood: plan.base != 0 || plan.baseQueued != nil, version: plan.base, removed: plan.remove, edited: edited}
+	if plan.standing != nil {
+		change.stood = plan.standing.isThere
+	}
 	memory := (*harnessRunMemory)(nil)
 	if call := look.guard.call; call.agent != nil {
 		memory = call.agent.runMemory(call.run.runId)
@@ -219,9 +265,14 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	switch {
 	case plan.remove:
 	case change.stood:
-		if read := look.read(ctx, place, plan.base); read != nil {
-			change.before = settings.text(read.content)
+		read := (*harnessShellRead)(nil)
+		if plan.standing != nil {
+			read = plan.standing.read
+		} else if plan.baseQueued == nil {
+			file := memory.file(change.path)
+			read = look.readOwn(ctx, place, plan.base, file != nil && file.isEdited)
 		}
+		change.stoodAs(read, settings, look.guard.call.run.Tainted())
 		change.after = settings.text(plan.content)
 	default:
 		change.after, change.beside = settings.text(plan.content), look.beside(ctx, place)
@@ -235,15 +286,16 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	shown.sources = memory.tablesRead()
 	memory.changed([]*harnessChange{change})
 	check := look.guard.call.run.checkedText
-	text := strings.Join(append(harnessLeftNumbersOf(look.guard.call.leftNumbers, check, settings.HarnessNoteSettings),
-		harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, check)), "\n")
+	left := harnessLeftNumbersOf(look.guard.call.leftNumbers, check, settings.HarnessNoteSettings)
+	text := harnessChangedTextWith(left, []*harnessChange{&shown}, 0, settings.HarnessNoteSettings, check)
 	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
 		text += "\n" + stands
 	}
-	if change.stood && !change.removed {
+	if plan.base != 0 && plan.standing == nil && !change.removed {
 		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
 		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
 	}
+	text = edited.after(text, check)
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
 		return ""

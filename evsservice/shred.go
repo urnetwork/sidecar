@@ -33,6 +33,9 @@
 //	         A moved repo can turn arriving again until step 5, so repo/ is read again right before each delete, gkm's
 //	         too, and the run ends stale where it no longer shows the move. The store takes no delete later than
 //	         evsRemovalDeleteWait after that read, and the arrival waits longer than that (place.go).
+//	         Once moved_frees says done no delete is sent, so the arrival waits for nothing where that was written long
+//	         enough ago. A first pass that finds done, queued since something of the repo is left, writes begun again
+//	         before its first delete.
 //	         Step 5 takes the history apart, a repo's heads, log pages and index among it, so it begins with repo/'s
 //	         moved_frees begun, on which no arrival is taken, and the final pass ends with done: a repo that comes back
 //	         finds all of the history or none, and waits for no hold
@@ -355,6 +358,12 @@ func (self *evsShredRun) remove(ctx context.Context) (EvsShredOutcome, error) {
 		}
 		moved = true
 		ctx = sidecar.WithEvsRemovalCheck(ctx, self.movedStill)
+		if object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			// a repo may come back to a done tombstone without a wait, so none stands while anything is deleted
+			if ok, err := self.writeFrees(ctx, protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN); !ok {
+				return EvsShredStale, err
+			}
+		}
 	default:
 		return EvsShredStale, nil
 	}
@@ -475,8 +484,8 @@ func (self *evsShredRun) step(ctx context.Context, name string, do func() error)
 	return true, nil
 }
 
-// The check at each delete of a moved repo's frees: until when one may land, or errShredReturned, at step 5 also where
-// another run has ended the frees meanwhile.
+// The check at each delete of a moved repo's frees: until when one may land, or errShredReturned, also where another run
+// has ended the frees meanwhile.
 func (self *evsShredRun) movedStill(ctx context.Context) (time.Time, error) {
 	readAt := self.clock.Now()
 	object, err := self.reread(ctx)
@@ -484,6 +493,7 @@ func (self *evsShredRun) movedStill(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	if object == nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED ||
+		object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE ||
 		self.freesBegun && object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
 		return time.Time{}, errShredReturned
 	}

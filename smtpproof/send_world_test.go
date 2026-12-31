@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -70,7 +71,8 @@ func (self *testMeasuredProver) Measure(ctx context.Context) (*sidecar.SmtpProve
 }
 
 // The edge's verifier, its check run in this test program under the check's argument, and the greatest number of checks
-// that ran at once.
+// that ran at once. Linux alone has the limits that a check runs under: elsewhere each check says that it didn't happen,
+// and a mail waits for it without end.
 type testCheckingVerifier struct {
 	*smtpproof.Verifier
 	checkCount    atomic.Int64
@@ -80,6 +82,9 @@ type testCheckingVerifier struct {
 
 func newTestCheckingVerifier(t testing.TB, partMaxByteCount int) *testCheckingVerifier {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Fatalf("the edge's check runs on linux, not %s", runtime.GOOS)
+	}
 	path, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

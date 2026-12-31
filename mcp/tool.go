@@ -233,7 +233,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 		if err != nil {
 			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
-			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier))
+			return nil, mcpWithClockSkew(mcpTierError(mcpCheckedError(call, err), spec.Tier, call.timeZone()))
 		}
 		return result, nil
 	}
@@ -581,7 +581,21 @@ func mcpRunTool[In, Out any](
 	}
 
 	meter := &mcpMeter{}
-	out, err := handler(withMcpUses(withMcpCovering(withMcpMeter(ctx, meter), covering), uses), call, in, result)
+	var matcher *sidecar.SecretMatcher
+	out, data, isSecret, err := mcpAnswerAnew(ctx, call, in, func(ctx context.Context) (*Out, []byte, bool, error) {
+		out, err := handler(withMcpUses(withMcpCovering(withMcpMeter(ctx, meter), covering), uses), call, in, result)
+		if err != nil {
+			return out, nil, false, err
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return out, nil, false, errMcpAnswerFailed
+		}
+		if matcher, err = network.SecretMatcher(); err != nil {
+			return out, nil, false, errMcpMatcher
+		}
+		return out, data, matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher), nil
+	})
 	if err != nil {
 		return nil, nil, covering.covered, err
 	}
@@ -592,20 +606,11 @@ func mcpRunTool[In, Out any](
 			return nil, nil, covering.covered, err
 		}
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
-		return nil, nil, covering.covered, errMcpAnswerFailed
-	}
 	envelope, err := result.envelope(json.RawMessage(data), meter.byteCount.Load())
 	if err != nil {
 		return nil, nil, covering.covered, err
 	}
-	matcher, err := network.SecretMatcher()
-	if err != nil {
-		return nil, nil, covering.covered, errMcpMatcher
-	}
-	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
-		matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
+	if isSecret || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()

@@ -9,7 +9,8 @@
 //	list     an agent whose tools hold skill_read gets the set's skills other than the core, each by name and
 //	         description, in one system section after the core's (harnessSkillReadSection), which the tool budget
 //	         counts once, as any tool's skill; sidecar-support's body is read through it like every area's
-//	profile  the core reads as the calling agent's Harness profile renders it (SkillProfileForHarness)
+//	profile  the core reads as the calling agent's Harness profile renders it (SkillProfileForHarness), and for ur skills
+//	         read in a shell as ur install writes it: whoever reads it there runs in another harness
 //	argument only a name, so nothing outside the release's text can be read through it
 
 package sidecar
@@ -148,6 +149,9 @@ func (self *harnessSkillReadTool) Execute(ctx context.Context, _ string, args []
 	skillProfile, err := SkillProfileForHarness(profile, managesEnclaves)
 	if err != nil {
 		return nil, err
+	}
+	if call.Run().terminalCommand() {
+		skillProfile = SkillProfileInstalled
 	}
 	if body, ok := call.taught.skill(input.Name); ok {
 		return &HarnessToolResult{Text: body, Trust: HarnessToolTrusted}, nil

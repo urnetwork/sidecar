@@ -291,6 +291,24 @@ func TestHarnessRenderIsTheWholePaths(t *testing.T) {
 	}
 }
 
+// A consult's call may use no tool: it is sent without the list and its hash names none, before and after a call that
+// offers the tools.
+func TestHarnessRenderOfACallWithoutToolsIsTheWholePaths(t *testing.T) {
+	session := newHarnessRenderTestSessionOn(t, newHarnessRecordTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"read": harnessLoopTool("read", "", HarnessToolTierRead, nil)}))
+	for i := range 3 {
+		args := session.args()
+		args.NoTools = true
+		if request := session.check(t, args); request == nil || request.ToolChoice != "none" || len(request.Tools) != 0 {
+			t.Fatalf("round %d: a call that may use no tool renders as %v", i, request)
+		}
+		if request := session.check(t, session.args()); request == nil || len(request.Tools) == 0 {
+			t.Fatalf("round %d: a turn's call renders without its tools: %v", i, request)
+		}
+		session.message(t, NewHarnessPiUserMessage(fmt.Sprintf("question %d", i), nil, int64(2+i)), nil)
+	}
+}
+
 // Whether the run's last render named an exact context.
 func (self *harnessRenderTestSession) lastExact() bool {
 	state := &self.journal.runs[self.runId].render

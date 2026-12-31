@@ -242,7 +242,7 @@ func (hosted *daemonHostedSearch) page(ctx context.Context, call *DaemonCall, re
 		result.Status.TooBroad = result.Status.TooBroad || progress.TooBroad
 		result.Status.MeteredBytes += progress.FetchedBytes
 		result.Counts.add(searchToolCountsOf(&progress))
-		for _, row := range searchToolCoverageOf(&progress, nil) {
+		for _, row := range searchToolCoverageOf(&progress, nil, nil) {
 			row.Network = hosted.networkIds[i].String()
 			result.Coverage = append(result.Coverage, row)
 		}

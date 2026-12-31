@@ -196,12 +196,12 @@ func TestUrBashHere(t *testing.T) {
 			"bash: the folder /evs/notes/x is empty: it is there for this script, and stays once a file is in it\n"},
 		{args: []string{"ls /evs/mail/sam@plum.example"}, stdout: "20261227-saturday\n"},
 		{args: []string{"echo x > /tmp/made; cat /tmp/made; cat /etc/hosts"}, stdout: "x\n", stderr: "cat: /etc/hosts: No such file or directory\n", code: 1},
-		{args: []string{"share; ur share"}, stderr: "ur share: daemon rpc -32002: shares were asked for\nur share: daemon rpc -32002: shares were asked for\n", code: 1},
+		{args: []string{"share; ur share"}, stderr: "ur share: shares were asked for\nur share: shares were asked for\n", code: 1},
 		{args: []string{"python3 x.py"}, stderr: "bash: line 1: python3: command not found\nur bash starts no program; ur bash --enclave runs one on a machine of yours\n", code: 127},
 		{args: []string{"ur hook"}, stderr: "ur: hook isn't for a script\n", code: 1},
 		{args: []string{"read < ⟦ask:text:Demo⟧"}, stderr: "ur bash: a value that only you type goes to an enclave; use ur bash --enclave\n", code: urExitUsage},
 		{args: []string{"./none.sh"}, stderr: "ur bash: ./none.sh: no such file\n", code: urExitUsage},
-		{args: []string{"--nosuch", "x"}, stderr: "ur bash: no option --nosuch\n\n" + urBashUsage, code: urExitUsage},
+		{args: []string{"--nosuch", "x"}, stderr: "ur bash: no option --nosuch" + testUrBashUsage(), code: urExitUsage},
 	} {
 		daemon, socketPath := startTestScriptDaemon(t)
 		cli, stdout, stderr := newTestUrCli(socketPath)
@@ -210,6 +210,34 @@ func TestUrBashHere(t *testing.T) {
 		code := cli.main(t.Context(), append([]string{"ur", "bash"}, one.args...))
 		if code != one.code || stdout.String() != one.stdout || stderr.String() != one.stderr || len(daemon.saves) != one.saves {
 			t.Errorf("%q\nexit %d, want %d, %d saves, want %d\n got %q\nwant %q\nsaid %q\nwant %q", one.args, code, one.code, len(daemon.saves), one.saves, stdout, one.stdout, stderr, one.stderr)
+		}
+	}
+}
+
+// SHL-24. A script that an agent started reads the file that a command writes, and says by which sign it went. A person's finds
+// it emptied, as in bash, and is told why.
+func TestUrBashReadsAFileFirstForAnAgent(t *testing.T) {
+	const script = "printf 'oar\\nnet\\n' > /tmp/a; sort /tmp/a > /tmp/a; cat /tmp/a"
+	for _, one := range []struct {
+		mark   string
+		stdout string
+		stderr string
+	}{
+		{stderr: "bash: /tmp/a was emptied before sort read it, since > empties its file first: write to another file, then mv that one over it\n"},
+		{mark: "CODEX_THREAD_ID", stdout: "net\noar\n", stderr: "bash: read /tmp/a before writing it\nbash: a command reads the file that it writes here, since CODEX_THREAD_ID is set, so an agent " +
+			"started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself\n"},
+	} {
+		_, socketPath := startTestScriptDaemon(t)
+		cli, stdout, stderr := newTestUrCli(socketPath)
+		cli.settings.ScriptTemporary = t.TempDir()
+		cli.getenv = func(name string) string {
+			if name == one.mark {
+				return "1"
+			}
+			return ""
+		}
+		if code := cli.main(t.Context(), []string{"ur", "bash", script}); code != 0 || stdout.String() != one.stdout || stderr.String() != one.stderr {
+			t.Errorf("%q: exit %d, %q\n%s", one.mark, code, stdout, stderr)
 		}
 	}
 }

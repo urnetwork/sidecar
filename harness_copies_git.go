@@ -226,7 +226,7 @@ func makeHarnessCopy(ctx context.Context, call *HarnessCall, repoId Id) error {
 	}
 	if err := git.makeCopy(ctx, call, repoId); err != nil {
 		places := harnessPlacesOf(ctx, git.harness.network, git.harness.clock.Now())
-		return fmt.Errorf("%s couldn't be copied for your changes: %w", strings.TrimSuffix(places.Path(repoId, ""), "/"), err)
+		return fmt.Errorf("%s couldn't be copied for your changes: %w", harnessShownName(strings.TrimSuffix(places.Path(repoId, ""), "/")), err)
 	}
 	return nil
 }

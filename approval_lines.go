@@ -280,20 +280,15 @@ const (
 	ApprovalLineSupportItem = "support_item"
 	ApprovalLineSupportKind = "support_kind"
 	ApprovalLineReadBy      = "read_by"
-	// The stars that a review gives, and whether a fix that support names works.
-	ApprovalLineSupportRating = "support_rating"
-	ApprovalLineSupportWorked = "support_worked"
-	ApprovalLineLogEvents     = "log_events"
-	ApprovalLineLogFrom       = "log_from"
-	ApprovalLineLogTo         = "log_to"
-	ApprovalLineLogSize       = "log_size"
-	ApprovalLineFileType      = "file_type"
-	ApprovalLineFileSize      = "file_size"
+	ApprovalLineLogEvents   = "log_events"
+	ApprovalLineLogFrom     = "log_from"
+	ApprovalLineLogTo       = "log_to"
+	ApprovalLineLogSize     = "log_size"
+	ApprovalLineFileType    = "file_type"
+	ApprovalLineFileSize    = "file_size"
 	// What a new enclave is for, or the site of a mail category, and after how many minutes without work an enclave stops.
 	ApprovalLineEnclaveFor = "enclave_for"
 	ApprovalLineIdleStop   = "idle_stop"
-	// How many minutes the setup of an import may take.
-	ApprovalLineSetupMinutes = "setup_minutes"
 	// Skills taken from the internet into an enclave: where they are from, which version, what they hold and under which
 	// licence, which parts are on, and the settings they get.
 	ApprovalLineImportSource  = "import_source"
@@ -308,6 +303,20 @@ const (
 	ApprovalLineSetupSites       = "setup_sites"
 	ApprovalLineLaterSites       = "later_sites"
 	ApprovalLineImportRepository = "import_repository"
+	// After how many minutes its setup stops.
+	ApprovalLineSetupMinutes = "setup_minutes"
+	// What an agent that sends a review or the check of a fix says beside its text: 1 to 5, and whether the fix works.
+	ApprovalLineRating = "rating"
+	ApprovalLineWorked = "worked"
+	// An assistant outside URnetwork (assistant_use.go): its name, the site its sign-in returns to, the code the browser
+	// shows too, what it may read, whether it may also change that, after how many days it ends, and the address it uses.
+	ApprovalLineAssistant        = "assistant"
+	ApprovalLineAssistantSite    = "assistant_site"
+	ApprovalLineAssistantCode    = "assistant_code"
+	ApprovalLineAssistantReads   = "assistant_reads"
+	ApprovalLineAssistantChanges = "assistant_changes"
+	ApprovalLineAssistantDays    = "assistant_days"
+	ApprovalLineAssistantAddress = "assistant_address"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -452,6 +461,8 @@ const (
 	ApprovalWordPraise       = "praise"
 	ApprovalWordSecurity     = "security"
 	ApprovalWordOtherTopic   = "other_topic"
+	ApprovalWordReview       = "review"
+	ApprovalWordFixCheck     = "fix_check"
 	ApprovalWordReadByPerson = "read_by_person"
 	ApprovalWordReadByTriage = "read_by_triage"
 	ApprovalWordReadByOwn    = "read_by_own"
@@ -463,6 +474,13 @@ const (
 	ApprovalWordRunsSearch     = "runs_search"
 	ApprovalWordInternetListed = "internet_listed"
 	ApprovalWordAsksLater      = "asks_later"
+	// The parts of a person's data and devices an assistant may read, and whether it may also change them.
+	ApprovalWordAssistantFiles     = "assistant_files"
+	ApprovalWordAssistantMail      = "assistant_mail"
+	ApprovalWordAssistantSessions  = "assistant_sessions"
+	ApprovalWordAssistantNetwork   = "assistant_network"
+	ApprovalWordAssistantReadsOnly = "assistant_reads_only"
+	ApprovalWordAssistantChanges   = "assistant_also_changes"
 )
 
 // How one field stands on the page.
@@ -495,6 +513,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
 	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange,
+	SidecarActionRepositoryCreate,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
@@ -648,8 +667,8 @@ var approvalLineForms = map[string]approvalLineForm{
 	"ImportFields.on":            {id: ApprovalLineTurnedOn},
 	"ImportFields.off":           {id: ApprovalLineTurnedOff},
 	"ImportFields.idle_stop":     {id: ApprovalLineIdleStop, kind: ApprovalValueCount},
-	"ImportFields.setup_minutes": {id: ApprovalLineSetupMinutes, kind: ApprovalValueCount},
 	"ImportFields.budget_month":  {id: ApprovalLineMonthBudget, kind: ApprovalValueAmount},
+	"ImportFields.setup_minutes": {id: ApprovalLineSetupMinutes, kind: ApprovalValueCount},
 	"FeaturedRef.name":           {id: ApprovalLineFeatured},
 	"FeaturedRef.release":        {id: ApprovalLineVersion},
 	"FeaturedRef.sha256":         {support: true},
@@ -700,6 +719,7 @@ var approvalLineForms = map[string]approvalLineForm{
 	"git_push:DeviceActionFields.target":            {id: ApprovalLineRepository},
 	"given_folder_change:DeviceActionFields.target": {id: ApprovalLineFolder},
 	"assistant_use:DeviceActionFields.target":       {id: ApprovalLineAssistant},
+	"repository_create:DeviceActionFields.target":   {id: ApprovalLineRepository},
 
 	// what others may reach: kinds 1 to 5 and 15
 	"CanonicalAction.port": {id: ApprovalLinePort},
@@ -755,11 +775,11 @@ var approvalLineForms = map[string]approvalLineForm{
 	"SupportFields.product": {support: true},
 	"SupportFields.entry":   {id: ApprovalLineSupportItem},
 	"SupportFields.kind": {id: ApprovalLineSupportKind, words: map[uint64]string{1: ApprovalWordBug, 2: ApprovalWordFeature, 3: ApprovalWordQuestion,
-		4: ApprovalWordPraise, 5: ApprovalWordSecurity, 6: ApprovalWordOtherTopic}},
-	"SupportFields.text":   {id: ApprovalLineContent},
-	"SupportFields.rating": {id: ApprovalLineSupportRating, kind: ApprovalValueCount},
-	"SupportFields.worked": {id: ApprovalLineSupportWorked, words: map[uint64]string{uint64(supportWorkedNumberYes): ApprovalWordYes,
+		4: ApprovalWordPraise, 5: ApprovalWordSecurity, 6: ApprovalWordOtherTopic, 7: ApprovalWordReview, 8: ApprovalWordFixCheck}},
+	"SupportFields.rating": {id: ApprovalLineRating, kind: ApprovalValueCount},
+	"SupportFields.worked": {id: ApprovalLineWorked, words: map[uint64]string{uint64(supportWorkedNumberYes): ApprovalWordYes,
 		uint64(supportWorkedNumberNo): ApprovalWordNo}},
+	"SupportFields.text":       {id: ApprovalLineContent},
 	"SupportFields.client_ref": {support: true},
 	"SupportFields.readers": {id: ApprovalLineReadBy, words: map[uint64]string{supportReaderPerson: ApprovalWordReadByPerson,
 		supportReaderTriage: ApprovalWordReadByTriage, supportReaderOwn: ApprovalWordReadByOwn}},

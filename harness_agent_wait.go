@@ -138,7 +138,7 @@ func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, caller *harne
 		out.StopMessage = target.lastError
 	}
 	out.Branches = target.lastBranches
-	out.LeftOpen = harnessThreadsLeftOf(target.lastLeftOpen)
+	out.LeftOpen = harnessThreadsLeftOf(target.lastLeftOpen, caller.harness.timeZone())
 	target.stateLock.Unlock()
 	out.StopReason = stopReason
 	if message != nil {

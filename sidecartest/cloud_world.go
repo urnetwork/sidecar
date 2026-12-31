@@ -380,18 +380,15 @@ func (self *CloudWorld) DropWizard() {
 	self.wizardLock.Lock()
 	defer self.wizardLock.Unlock()
 	self.wizard = nil
-	if self.enclaves != nil {
-		provider, err := sidecar.NewCloudEnclaveProvider(self.enclaves.providerArgs)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		self.enclaves.provider = provider
-	}
 }
 
 // A new wizard on the device (Wizard).
 func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: self.secrets, Now: self.net.Clock().Now, Settings: self.cloudSettings})
+	if err != nil {
+		return nil, err
+	}
+	provider, err := self.newEnclaveProvider()
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +402,7 @@ func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	clock := self.net.Clock()
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
-		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(),
+		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: provider,
 		EnclaveFiles: self.enclaveFiles, EnclaveRecord: self.record.member(self.Host.Device.SidecarId, self.enclaveFiles, clock),
 		Clock: clock, Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {

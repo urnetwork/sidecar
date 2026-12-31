@@ -1,0 +1,22 @@
+ur approvals: what is approved for you, and what you approved for longer
+
+An agent that has read text from outside asks before it sends or changes
+anything. You answer, or a check on this computer does, where you let it. By
+itself this shows which of the two it is, and how much was decided today. ur
+approve answers what waits.
+
+Options:
+  --auto  what the check approved by itself, newest first, with what it read
+  --since=<time>  with --auto: only since then, such as 2026-12-29T15:12:00Z
+
+Examples:
+  ur approvals
+      how approvals are set
+  ur approvals --auto
+      what was approved without you
+  ur approvals lasting
+      what you approved for more than one time
+
+See also:
+  ur approve
+  ur disclosures

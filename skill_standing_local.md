@@ -17,6 +17,7 @@ Your person's files, notes, code and mail are in their own private network. The 
 | read it, count | `cat`, `sed -n 1,80p`, `sort`, `jq` |
 | add up, average, count by group | `ur calc 'sum(price)' /evs/<name>/orders.csv --by customer --as spent` |
 | change it | `sed -i`, or `cat > /evs/<name>/<file>` with a here-document. It is saved at once |
+| add a line to it | the tool `edit` with `newText`, and `after` or `before` a line that stays, or `atEnd` |
 | move or rename it | `mv` |
 | change many files together | `buffer` first, then the changes, then `sync`, all in one script |
 | see older versions of it | `ur evs history /evs/<name>/<file>`, then `ur evs read /evs/<name>/<file> --version <n>` |

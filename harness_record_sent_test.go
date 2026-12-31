@@ -8,6 +8,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"testing"
 
@@ -150,7 +151,8 @@ func TestHarnessRunSentRefusesASpooledEntry(t *testing.T) {
 	}
 }
 
-// Another run's entry recorded while the question is asked is not this run's: it may fail to go, and the answer stands.
+// Another run's entry recorded while the question is asked is not this run's: the answer neither sends it nor waits for it,
+// and it goes once it is asked for itself.
 func TestHarnessRunSentLeavesOutWhatComesAfter(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	harness, run, other := world.harness(), testSessionRun(), testSessionRun()
@@ -159,7 +161,6 @@ func TestHarnessRunSentLeavesOutWhatComesAfter(t *testing.T) {
 	streams.before = func() {
 		pushes += 1
 		if pushes != 1 {
-			world.device.tap.setDown(true)
 			return
 		}
 		if err := harness.ToolResult(other, "b", "", "a later synthetic result"); err != nil {
@@ -170,11 +171,16 @@ func TestHarnessRunSentLeavesOutWhatComesAfter(t *testing.T) {
 	if err := harness.ToolResult(run, "a", "", "a synthetic result"); err != nil {
 		t.Fatal(err)
 	}
-	if err := harness.Sent(t.Context(), run); err != nil || pushes != 2 {
-		t.Errorf("after %d pushes, the second refused: %v", pushes, err)
+	if err := harness.Sent(t.Context(), run); err != nil || pushes != 1 {
+		t.Errorf("after %d pushes, want the run's own: %v", pushes, err)
 	}
+	world.device.tap.setDown(true)
 	if err := harness.Sent(t.Context(), other); !errors.Is(err, sidecar.ErrRecordNotLanded) {
-		t.Errorf("the other run: %v", err)
+		t.Errorf("the other run, which can't be sent: %v", err)
+	}
+	world.device.tap.setDown(false)
+	if err := harness.Sent(t.Context(), other); err != nil || !slices.Equal(world.storedCalls(), []string{"call-a", "call-b"}) {
+		t.Errorf("the other run, sent later: %v, the vault holds %q", err, world.storedCalls())
 	}
 }
 
@@ -209,5 +215,47 @@ func TestHarnessRunSentEndsWithItsCaller(t *testing.T) {
 	}
 	if err := harness.Sent(t.Context(), run); err != nil {
 		t.Error(err)
+	}
+}
+
+// Streams that take nothing while err is set.
+type testUnreachedStreams struct {
+	sidecar.RecordStreams
+	err error
+}
+
+func (self *testUnreachedStreams) Append(ctx context.Context, repoId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
+	if self.err != nil {
+		return nil, self.err
+	}
+	return self.RecordStreams.Append(ctx, repoId, push)
+}
+
+// An app that was killed offline reads its run back from the vault: what it still had of the run is sent first, and with no answer the run
+// is read later, never without its end. What waits of another run holds nothing up.
+func TestHarnessRunSentBeforeItIsReadBack(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	harness, run, other := world.harness(), testSessionRun(), testSessionRun()
+	noRoute := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+	streams := &testUnreachedStreams{RecordStreams: world.device.tap, err: noRoute}
+	world.record.Bind(streams, func() sidecar.RecordAuthView { return world.world.auth.Tip() })
+	if err := harness.ToolResult(other, "b", "", "a synthetic result"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.SendBeforeRead(t.Context(), world.record, run); err != nil {
+		t.Fatal("with another run's entry:", err)
+	}
+	if err := harness.ToolResult(run, "a", "", "a synthetic result"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.SendBeforeRead(t.Context(), world.record, run); !errors.Is(err, noRoute) {
+		t.Fatal("without an answer:", err)
+	}
+	streams.err = nil
+	if err := harness.SendBeforeRead(t.Context(), world.record, run); err != nil {
+		t.Fatal(err)
+	}
+	if calls := world.storedCalls(); !slices.Equal(calls, []string{"call-b", "call-a"}) {
+		t.Errorf("the vault holds %q", calls)
 	}
 }

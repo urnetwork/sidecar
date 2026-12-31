@@ -14,8 +14,10 @@
 //	person    the person's own message to an agent by its name, as the push's signer and sealed provenance show it and
 //	          never its from (agentsPlace.personsOwn), starts a turn of it where it is idle (owner decision 1477):
 //	          AgentDelivery.Person
-//	harness   a Harness's own runs hold a message until their next request, and only the person's own to them by name
-//	          starts one (agents_harness_inbox.go)
+//	prompt    what a run that the person started asks of their agent on another host with agent_prompt starts one too,
+//	          within the wake limits (owner decision 1717; agentsPlace.personsPrompt): AgentDelivery.Prompt
+//	harness   a Harness's own runs hold a message until their next request, and only these two to them by name start one
+//	          (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
 //	          answers every message of each thread its runs have not taken, by the thread and message ids the taken
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
@@ -69,9 +71,9 @@ type AgentInboxDelivery interface {
 // taken itself once a run's journal has it.
 type agentInboxHolder interface {
 	AgentInboxDelivery
-	// Whether message, the person's own or not, is not to be handed now: name's run holds it already, or all of its
-	// kind that it takes at once.
-	Holds(name AgentName, message *AgentMessageRead, person bool) bool
+	// Whether message, which may start a turn (the person's own, or a prompt for them) or not, is not to be handed now:
+	// name's run holds it already, or all of its kind that it takes at once.
+	Holds(name AgentName, message *AgentMessageRead, starts bool) bool
 }
 
 // One message for one agent.
@@ -83,6 +85,16 @@ type AgentDelivery struct {
 	// The person's own act, as this device verified it (agentsPlace.personsOwn): it starts a turn of an idle agent that
 	// it names.
 	Person bool
+	// A prompt that a run the person started sent this agent by its name, as this device verified it
+	// (agentsPlace.personsPrompt): it starts a turn of an idle agent too, within the wake limits, and is not the person's
+	// word.
+	Prompt bool
+	// It says that an approval sent it to this agent, by a tainted run of the member's (agentsPlace.claimsApproval). Where
+	// the person's own yes to it is proven (agents_prompt_approved.go) it starts a turn as Prompt does, tainted from its
+	// start.
+	Claimed bool
+	// The agent's id as its card gives it, which an approval's card names.
+	agentId Id
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
 	// What the run that queues the message takes or releases, nil outside a watch.
@@ -301,10 +313,8 @@ type AgentInboxWatch struct {
 	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
 	held     map[agentInboxReceiptKey]*HarnessWaitRecord
 	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
-	// its alone too: the cards it keeps between its passes, and whether the pass went on without a lease of a repo,
-	// which nothing else would tell it of
-	cards    *agentCardsKept
-	unleased bool
+	// its alone too: the cards it keeps between its passes
+	cards *agentCardsKept
 }
 
 // Keeps key's message as waiting, since the first pass that found it so.
@@ -407,15 +417,16 @@ func (self *AgentInboxWatch) Poke() {
 	self.signal()
 }
 
-// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, WatchRetryWait after a failure. No
-// pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so nothing is handed to
-// an agent or taken past the end, and an ended watch asks the clock for nothing.
+// The watch's rounds: a pass at each signal, at most once a WatchPassMinInterval, later after failures
+// (agentsWatchPause). No pass starts once the watch has ended, a signal or a pause's end taken as it ended included, so
+// nothing is handed to an agent or taken past the end, and an ended watch asks the clock for nothing.
 func (self *AgentInboxWatch) run() {
 	defer close(self.done)
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
-	// ends the wait for the read after a pass that went on without a card its store would not give, or without a lease
+	pause := &agentsWatchPause{settings: self.settings}
+	// ends the wait for the read after a pass that went on without a card its store would not give, or a lease
 	stopAgain := func() bool { return false }
 	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
@@ -438,12 +449,14 @@ func (self *AgentInboxWatch) run() {
 			// a watch that ended as the pass ran asks the clock for nothing
 			return
 		}
-		wait := self.settings.WatchPassMinInterval
-		if err != nil {
-			// the next pass tries again, after the retry wait
-			wait = self.settings.WatchRetryWait
+		wait := pause.after(err)
+		if pause.withoutLease(err, wait) {
+			stopAgain = self.clock.AfterFunc(wait, self.signal)
+			wait = self.settings.WatchPassMinInterval
+		} else if err != nil {
+			// the next pass tries again
 			self.signal()
-		} else if self.unleased || 0 < len(self.client.goneWithout(started)) {
+		} else if 0 < len(self.client.goneWithout(started)) {
 			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
@@ -466,34 +479,81 @@ type agentWatchTarget struct {
 	person  bool
 }
 
-// Leases repoId's inbox/ once (§11.10), each change signalling the watch. A lease that is refused, as a repo's made a
-// moment ago can be, is asked for again: a message there would wake nobody else.
-func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
+// The pause of a watch of the agents' repos before its next pass (AgentInboxWatch, AgentDepositWatch): the least time
+// between two, SkillSettings.WatchPassMinInterval, after a pass that leased and read them all. After one that didn't it is
+// as short at first: the network's log names a new repo a moment before its key stands and evs keeps a lease of it, and
+// no change says when they do. It doubles with each further one, up to WatchRetryWait.
+type agentsWatchPause struct {
+	settings *SkillSettings
+	// the pause after the last pass where that failed, 0 where it did not
+	failed time.Duration
+}
+
+// The pause after a pass that answered err.
+func (self *agentsWatchPause) after(err error) time.Duration {
+	if err == nil {
+		self.failed = 0
+		return self.settings.WatchPassMinInterval
+	}
+	first := self.settings.WatchPassMinInterval
+	if first <= 0 {
+		first = self.settings.WatchRetryWait
+	}
+	self.failed = min(max(2*self.failed, first), self.settings.WatchRetryWait)
+	return self.failed
+}
+
+// Whether a pass that answered err read all it should and only lacks a lease of a repo, for longer than the least time
+// between two passes. The watch hears of every change in the other repos, so its pause doesn't hold those up: evs may refuse
+// the lease for as long as the watch runs, past its limit of leases above all.
+func (self *agentsWatchPause) withoutLease(err error, wait time.Duration) bool {
+	var unleased *agentsUnleasedError
+	return errors.As(err, &unleased) && self.settings.WatchPassMinInterval < wait
+}
+
+// Why a watch has no lease of a repo, as the answer of a pass that failed at nothing else.
+type agentsUnleasedError struct {
+	err error
+}
+
+// See error.
+func (self *agentsUnleasedError) Error() string {
+	return "no change of a repo is heard yet: " + self.err.Error()
+}
+
+// What evs answered.
+func (self *agentsUnleasedError) Unwrap() error {
+	return self.err
+}
+
+// Leases repoId's inbox/ once (§11.10), each change signalling the watch. An error where it could not: the watch hears
+// of no change there until a later pass does.
+func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) error {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
 	if leased {
-		return
+		return nil
 	}
 	subscriber, ok := repo.(agentsRepoSubscriber)
 	if !ok {
-		return
+		return nil
 	}
 	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{
 		Paths:   []string{agentInboxDirectory},
 		Changes: func(change *EvsRepoChange) { self.signal() },
 	})
 	if err != nil {
-		self.unleased = true
-		return
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.subscriptions[repoId] != nil || self.ctx.Err() != nil {
 		subscription.Close()
-		return
+		return nil
 	}
 	self.subscriptions[repoId] = subscription
+	return nil
 }
 
 // The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me. With
@@ -602,7 +662,6 @@ func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, ta
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
 func (self *AgentInboxWatch) pass() error {
 	ctx := self.ctx
-	self.unleased = false
 	place, err := self.client.placeWithRepo()
 	if err != nil {
 		return err
@@ -641,12 +700,15 @@ func (self *AgentInboxWatch) pass() error {
 			}
 		}
 	}()
+	var leaseErr error
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
 		if repo == nil {
 			continue
 		}
-		self.lease(repoId, repo)
+		if err := self.lease(repoId, repo); err != nil && leaseErr == nil {
+			leaseErr = &agentsUnleasedError{err: err}
+		}
 		threads, err := self.client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			if firstErr == nil {
@@ -668,6 +730,9 @@ func (self *AgentInboxWatch) pass() error {
 				firstErr = err
 			}
 		}
+	}
+	if firstErr == nil {
+		return leaseErr
 	}
 	return firstErr
 }
@@ -744,8 +809,13 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		if limited && !person {
 			continue
 		}
+		prompt := place.personsPrompt(message, func() Id {
+			_, repoId := self.client.personRepo(ctx, place, self.client.cardReader(ctx, place))
+			return repoId
+		})
+		claimed := place.claimsApproval(message)
 		holder, isHolder := self.args.Delivery.(agentInboxHolder)
-		if isHolder && holder.Holds(target.name, message, person) {
+		if isHolder && holder.Holds(target.name, message, person || prompt || claimed) {
 			self.hold(key, agentBusyWait(target.name))
 			continue
 		}
@@ -774,7 +844,7 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		}
 		receipt := self.handReceipt(key)
 		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
-			Taints: message.Trust.Taints(), receipt: receipt})
+			Prompt: prompt && wake, Claimed: claimed && wake, agentId: target.card.AgentId, Taints: message.Trust.Taints(), receipt: receipt})
 		if err != nil {
 			receipt.release()
 			return err
@@ -810,6 +880,24 @@ func (self *agentsPlace) personsOwn(message *AgentMessageRead) bool {
 		return false
 	}
 	return message.Message.From.Person && self.attachedSender(message, true)
+}
+
+// Whether message is a prompt that a run the member's person started sent one agent of theirs on another host with
+// agent_prompt (CO-23, owner decision 1717, DESIGN-COMPUTE §7.10). It is held to what this device verified, as personsOwn
+// is: an untainted run of the member's on an untagged consented device signed the push, neither imported nor under limited
+// use. That a person started the run is said by reply_to, which names their me: only the core writes it, as it writes
+// agent_prompt's message for such a run (resolvePrompt), no tool, shell or hook takes one, and nothing else on a device
+// writes under inbox/ (agents_inbox_guard.go). me answers the repo of the person's me, zero for none.
+func (self *agentsPlace) personsPrompt(message *AgentMessageRead, me func() Id) bool {
+	sent := message.Message
+	if sent.Kind != AgentMessageKindMessage && sent.Kind != AgentMessageKindReply || sent.ToAll() || sent.From.Person {
+		return false
+	}
+	if sent.ReplyTo == nil || sent.ReplyTo.MemberId != self.memberId || sent.ReplyTo.RepoId == (Id{}) {
+		return false
+	}
+	return message.Trust != nil && message.Trust.Class == AgentMessageTrustMemberRun && self.attachedSender(message, false) &&
+		sent.ReplyTo.RepoId == me()
 }
 
 // What a reopened run asks of its inboxes.

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The cloud fake's IAM (§22.4, STORAGE-814 T65): a credential acts on its grant's stacks alone, a revoked grant and a
 // missing credential are refused, and every call, answered or refused, is kept with its credential's account and

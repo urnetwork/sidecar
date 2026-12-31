@@ -21,6 +21,8 @@ type testUrSharedDaemon struct {
 	stateLock sync.Mutex
 	calls     []testUrAgentsCall
 	answers   map[string]any
+	// what a call that opens the way to a session is answered with, nil for the method's own answer
+	refusal error
 }
 
 func (self *testUrSharedDaemon) register(daemon *sidecar.Daemon) {
@@ -39,6 +41,9 @@ func (self *testUrSharedDaemon) register(daemon *sidecar.Daemon) {
 			defer self.stateLock.Unlock()
 			if method.confirm {
 				self.calls = append(self.calls, testUrAgentsCall{method: method.name, params: append(json.RawMessage{}, call.Params...), confirmed: call.Confirmed})
+			}
+			if self.refusal != nil && (method.name == sidecar.DaemonMethodTeamAgentUse || method.name == sidecar.DaemonMethodTeamAgentTask) {
+				return nil, self.refusal
 			}
 			return self.answers[method.name], nil
 		}}); err != nil {
@@ -204,6 +209,15 @@ func TestAgentsAnswerDecidesATeammatesRequest(t *testing.T) {
 	if code, _, _ := shared.run("y", "answer", otherId.String(), "--yes"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("a request of another kind was answered here")
 	}
+	// a daemon that couldn't read the requests has none in its answer, which isn't that none waits
+	waiting := shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests]
+	shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests] = &sidecar.DaemonApprovalsAppReply{Items: []*sidecar.DaemonApprovalsAppItem{}, Unread: true}
+	for _, args := range [][]string{{"asked"}, {"answer", approvalId.String(), "--yes"}} {
+		if code, _, printed := shared.run("y", args...); code == urExitOk || !strings.Contains(printed, errUrAgentsTeamUnread.Error()) || shared.daemon.take(t, nil) != "" {
+			t.Errorf("%v while the requests can't be read: exit %d, %s", args, code, printed)
+		}
+	}
+	shared.daemon.answers[sidecar.DaemonMethodApprovalsAppRequests] = waiting
 	// ur approve decides the same request, and says the same before its question
 	for _, command := range []struct {
 		yes []string
@@ -311,6 +325,15 @@ func TestAgentsUse(t *testing.T) {
 	if code, _, _ := shared.run("y", "use", "build", "--stop"); code != urExitOk || shared.daemon.take(t, nil) != sidecar.DaemonMethodTeamAgentStop {
 		t.Error("it wasn't stopped")
 	}
+	// ur daemon opens the way to the session with this computer's unlock, and says why there is none
+	shared.daemon.refusal = &sidecar.HarnessLinkRefusal{Reason: sidecar.HarnessLinkUnlockPrefix + string(sidecar.PersonUnlockUnsupported)}
+	for _, args := range [][]string{{"use", "build"}, {"use", "build", "fix it"}} {
+		if code, _, printed := shared.run("y", args...); code == urExitOk || !strings.Contains(printed, "ur can't ask for this computer's unlock here") {
+			t.Errorf("%v without the unlock: exit %d, %q", args, code, printed)
+		}
+	}
+	shared.daemon.refusal = nil
+	shared.daemon.take(t, nil)
 	// without a terminal to ask on, nothing goes
 	shared.cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
 	if code := testUrRun(shared.cli, "agents", "use", "build", "fix it"); code == urExitOk || shared.daemon.take(t, nil) != "" {

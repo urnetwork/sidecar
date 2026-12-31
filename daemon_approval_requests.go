@@ -119,8 +119,13 @@ type DaemonRequestItem struct {
 	Retired bool `json:"retired,omitempty"`
 	// The person answered it here, and the answer has not gone out yet (SidecarRequestItem.AnswerUnsent)
 	AnswerUnsent bool `json:"answer_unsent,omitempty"`
+	// The line of a disclosure is all that keeps an approval away, and this device asked for the policy that has it: the
+	// requests read again a moment later offer one (ApprovalRender.AwaitsDisclosure)
+	AwaitsDisclosure bool `json:"awaits_disclosure,omitempty"`
 	// The network's rules count no approval from this device, which signs a denial alone
 	Uncounted bool `json:"uncounted,omitempty"`
+	// Channel is presence, and the person has no presence key on this device to approve it with
+	KeyMissing bool `json:"key_missing,omitempty"`
 	// The member's other devices whose approval counts, by name
 	Elsewhere []string `json:"elsewhere,omitempty"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
@@ -294,7 +299,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						Refused:   item.Refused,
 						Channel:   daemonApprovalChannelName(item.Channel),
 						Decisions: item.Decisions,
-						Uncounted: item.Uncounted,
+						Uncounted: item.Uncounted, KeyMissing: item.KeyMissing,
 						Elsewhere: item.Elsewhere,
 						Review:    item.Review,
 						Code:      item.Code,
@@ -314,6 +319,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 							replyItem.Instead = instead.Text
 						}
 						replyItem.TeamAgent = item.TeamAgent
+						replyItem.AwaitsDisclosure = 0 < len(item.Decisions) && !item.Uncounted && item.Render.AwaitsDisclosure()
 					}
 					if item.Calendar != nil {
 						replyItem.EventCount = len(item.Calendar.Events)

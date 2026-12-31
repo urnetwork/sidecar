@@ -511,6 +511,21 @@ func (self *SearchAgentsToolResult) VerifiedSearchDocumentKeys(running *Sidecar,
 	return self != nil && self.delivery.verified(self, running, networkId, sessionId, data, matcher)
 }
 
+// Whether the answer had a proof of its document ids that holds no more, since what its search read changed.
+func (self *SearchToolResult) ProofEnded() bool {
+	return self != nil && self.delivery.ended()
+}
+
+// See SearchToolResult.ProofEnded.
+func (self *SearchAgentsToolResult) ProofEnded() bool {
+	return self != nil && self.delivery.ended()
+}
+
+// Whether what the answer's search read has changed since, so that nothing vouches for its document ids any more.
+func (self *searchMcpDelivery) ended() bool {
+	return self != nil && self.current != nil && !self.current()
+}
+
 // Verifies the complete original result before delivery. Exact credentials are always refused, even when
 // coincident with the entire identifier. Every other token rule still sees every original byte.
 func (self *searchMcpDelivery) verified(result any, running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {

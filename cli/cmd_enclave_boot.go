@@ -15,12 +15,12 @@
 //	--scratch    the VM's scratch disk, formatted under dm-integrity and dm-crypt at each incarnation (the settings' by
 //	             default), or none, a room's, whose disk is the provider's
 //
-// The process first takes itself out of core dumps and other users' ptrace, and puts the transport mark on every socket
-// connect makes (connect.SetEgressMark), which the host firewall's table passes: the evidence route's client dials
-// through connect's strategy, so it carries the mark and resolves off the tun as the daemon does. Then the guest
-// (sidecar.EnclaveGuest) runs §11.7's enclave side: B, the firewall, the scratch volume, the keys, the evidence long
-// poll, the bundle, and the enrollment, into a Sidecar on a memory instance whose keychain never reaches a disk, as an
-// ephemeral daemon's.
+// The process first takes itself out of core dumps and other users' ptrace, bounds Go's memory by the machine's
+// (sidecar.SetEnclaveGoMemoryLimit), and puts the transport mark on every socket connect makes (connect.SetEgressMark),
+// which the host firewall's table passes: the evidence route's client dials through connect's strategy, so it carries
+// the mark and resolves off the tun as the daemon does. Then the guest (sidecar.EnclaveGuest) runs §11.7's enclave
+// side: B, the firewall, the scratch volume, the keys, the evidence long poll, the bundle, and the enrollment, into a
+// Sidecar on a memory instance whose keychain never reaches a disk, as an ephemeral daemon's.
 //
 // What follows enrollment is the daemon's enclave mode's (ENC-M14-15): the overlay address's claim, ur tun up with the
 // incarnation's settings, the SSH host key kept in the daemon, EVIDENCE answered through the guest, and the role's
@@ -115,6 +115,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	enclaveSettings := settings.Enclave
+	sidecar.SetEnclaveGoMemoryLimit(enclaveSettings.Memory, os.Environ(), nil, log)
 	guestSettings := enclaveSettings.Guest
 
 	var launch sidecar.EnclaveLaunchSource
@@ -264,6 +265,8 @@ func urEnclaveBootSettings(cli *urCli, log sidecar.Logger) (*sidecar.SidecarSett
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = true
+	// the computer that it runs on stands wherever its provider has it
+	settings.DeviceTimeZone = func() string { return "UTC" }
 	// its person's templates are installed and checked here, by the same offer as their devices show
 	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	if err := cli.serviceUrls(settings); err != nil {

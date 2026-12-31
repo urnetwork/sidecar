@@ -99,7 +99,10 @@ func TestADaemonHostsADeviceWhoseAdmissionWasRefused(t *testing.T) {
 	if len(statuses) != 1 || statuses[0].NetworkId != net.DefaultNetworkId() {
 		t.Fatalf("the daemon hosts %+v", statuses)
 	}
-	// the pages that say where the device stands say why it waits
+	// the pages that say where the device stands say why it waits, once the run loop has taken up what the enrollment wrote
+	if _, err := device.Sidecar().AwaitIdentity(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if state, err := device.Sidecar().JoinState(ctx); err != nil || !state.KeyRefused || state.LetIn {
 		t.Errorf("a device whose key was refused stands as %+v, %v", state, err)
 	}

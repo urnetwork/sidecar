@@ -96,8 +96,41 @@ func TestRecordSyncOnce(t *testing.T) {
 	step("a right that ended during the check", check, 5, ErrRecordNotReader)
 	auth = world.auth
 	step("the right given back", check, 5, nil)
+	step("a look that must see what this device wrote during the check", withoutRecordSyncOnce(check), 6, nil)
+	step("the check's own after that", check, 6, nil)
 	end()
-	step("the check over", check, 6, nil)
+	step("the check over", check, 7, nil)
+}
+
+// Each view of a template's grant and its guest is one check, over once both answered. A step of it that is a check of
+// its own goes by it, and by another once it is over.
+func TestTemplateGuestLooksOnce(t *testing.T) {
+	target := ProgramTemplateCheckout{Template: "ci-gate"}
+	looks := []*recordSyncOnce{}
+	guest := &programTemplateGuest{target: target, guest: &testTemplateGuest{templateTestRunWork: &templateTestRunWork{}, target: target}}
+	guest.recheck = func(ctx context.Context, _ Id) error {
+		once := recordSyncOnceOf(ctx)
+		step, end := withinRecordSyncOnce(ctx)
+		end()
+		if !once.stands() || recordSyncOnceOf(step) != once {
+			t.Error("a step of a view read for itself")
+		}
+		looks = append(looks, once)
+		return nil
+	}
+	for range 2 {
+		if err := guest.current(t.Context(), Id{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(looks) != 2 || looks[0] == looks[1] || looks[0].stands() || looks[1].stands() {
+		t.Fatalf("two views took %d checks", len(looks))
+	}
+	after, end := withinRecordSyncOnce(context.WithValue(t.Context(), recordSyncOnceKey{}, looks[0]))
+	defer end()
+	if once := recordSyncOnceOf(after); once == looks[0] || !once.stands() {
+		t.Fatal("a check went by one that is over")
+	}
 }
 
 // A view of the network in which nobody reads a log.

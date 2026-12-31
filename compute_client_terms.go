@@ -84,6 +84,9 @@ type ComputeTerms struct {
 	Accepted []*ComputeTermsAcceptance `json:"accepted"`
 	// Whether this caller may accept: an Owner or an Admin on a person's surface.
 	MayAccept bool `json:"may_accept"`
+	// Whether the service asks for the owner's own sign-in here: this caller is a device of a network whose log is on its
+	// own devices, which reads the terms, and only the owner accepts them (D-CACL-9; ComputeTiers.OwnerSignIn).
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 	// Whether the network accepted the web search clause, at any version.
 	SearchAccepted bool `json:"search_accepted"`
 	// Whether it accepted the version published now: no device sends a search before that, one of a network that
@@ -116,8 +119,9 @@ type computeTermsAnswer struct {
 		MemberId     *Id     `json:"member_id"`
 		AcceptTimeMs *int64  `json:"accept_time_ms"`
 	} `json:"accepted"`
-	MayAccept  *bool `json:"may_accept"`
-	SearchOpen bool  `json:"search_open"`
+	MayAccept   *bool `json:"may_accept"`
+	OwnerSignIn bool  `json:"owner_sign_in"`
+	SearchOpen  bool  `json:"search_open"`
 }
 
 // The answer as the client's type, refused whole where it is out of shape.
@@ -128,7 +132,9 @@ func (self *computeTermsAnswer) read(route string, settings *ComputeClientSettin
 	if settings.AnswerMaxRowCount < len(self.Accepted) {
 		return nil, computeReplyError(route, "past %d accepted clauses", settings.AnswerMaxRowCount)
 	}
-	terms := &ComputeTerms{TermsVersion: *self.TermsVersion, Accepted: []*ComputeTermsAcceptance{}, MayAccept: *self.MayAccept}
+	terms := &ComputeTerms{
+		TermsVersion: *self.TermsVersion, Accepted: []*ComputeTermsAcceptance{}, MayAccept: *self.MayAccept, OwnerSignIn: self.OwnerSignIn,
+	}
 	if clause := self.WebSearchClause; clause != nil {
 		if clause.Version == nil || *clause.Version <= 0 || clause.Text == nil || *clause.Text == "" {
 			return nil, computeReplyError(route, "the web search clause lacks its version or text")

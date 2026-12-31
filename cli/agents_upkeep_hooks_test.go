@@ -59,10 +59,14 @@ func newTestAgentsPhoneWith(t *testing.T, change func(settings *sidecar.SidecarS
 	return phone, running
 }
 
-// The app closed and started again, its replica open.
+// The app closed and started again, its replica open. Time passes meanwhile: the close ends what its record still sends
+// and its store still purges by the clock.
 func (self *testPhoneIsland) restarted() *sidecar.Sidecar {
 	self.t.Helper()
-	if err := self.instance.Restart(); err != nil {
+	stop := self.passTime()
+	err := self.instance.Restart()
+	stop()
+	if err != nil {
 		self.t.Fatal(err)
 	}
 	running, _ := self.open()
@@ -134,7 +138,7 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 				cancel()
 			}
 			for isClosing && name == "agents_outbox.flush.before" && !running.Closed() && phone.ctx.Err() == nil {
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 			}
 		}})
 		if !isClosing {
@@ -219,11 +223,11 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return view.Card.IsRetired(), "its card stands"
 	})
-	if view, err := client.Card(phone.ctx, "asker"); err != nil || view.Card.IsRetired() {
-		t.Fatalf("another agent ended with it: %v", err)
+	// longer than the outbox waits for its next try, at passTime's pace: a jump ends the phone's own check of its store under way, and
+	// the store then takes no call until the next check, for longer than a call tries again
+	for next := phone.net.Clock().Now().Add(sidecar.DefaultSkillSettings().OutboxRetryWait); phone.net.Clock().Now().Before(next); {
+		testPassStep(phone.ctx, phone.net.Clock(), 100*time.Millisecond)
 	}
-	// longer than the outbox waits for its next try
-	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().OutboxRetryWait)
 	phone.await("the outbox still holds the ended agent's message", func() (bool, string) {
 		sent, err := client.FlushOutbox(phone.ctx)
 		if err != nil {
@@ -231,13 +235,27 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		}
 		return len(sent) == 0, "it was sent"
 	})
+	phone.await("the other agent's card", func() (bool, string) {
+		view, err := client.Card(phone.ctx, "asker")
+		if err != nil {
+			return false, err.Error()
+		}
+		if view.Card.IsRetired() {
+			t.Fatal("another agent ended with it")
+		}
+		return true, ""
+	})
+	// time passes from here on: a call that the store asks to come again waits for that on this clock
+	stop := phone.passTime()
+	defer stop()
 	if texts, _ := phone.inbox(running, "asker"); len(texts) != 0 {
 		t.Fatalf("an ended agent's messages were sent: %q", texts)
 	}
 	if _, err := client.Send(phone.ctx, &sidecar.AgentSendArgs{From: "fix", To: "asker", Body: "still here"}); err == nil {
 		t.Fatal("an ended agent sent a message")
 	}
-	// the name starts another agent, under another name for now
+	// the name starts another agent, under another name for now. Its repo is asked for again until the store has read the
+	// entry that makes it
 	next, err := client.Register(phone.ctx, &sidecar.AgentRegisterArgs{Name: "fix"})
 	if err != nil {
 		t.Fatal(err)

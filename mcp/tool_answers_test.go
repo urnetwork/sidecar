@@ -30,7 +30,7 @@ var testAnsweringTests = []func(t *testing.T){
 	TestMcpListenersListIncludeTaintsFirst, TestMailMemberMailReadsAsMember, TestMailReadOpensAMailHit, TestMailReadAtEveryVersion, TestMailAliasDeleteAndList,
 	TestAliasCreatedOnceUnderRetry, TestRecipientsIncludeBcc, TestDryRunThenApply, TestSearchToolsValidateAtEveryVersion,
 	TestSkillReadMcpAnswersWithoutANetwork, TestSocketToolsSchemasAtEveryVersion, TestTlsToolsSchemasAtEveryVersion,
-	TestMcpWebSearchUntrustedAndTaints,
+	TestMcpWebSearchUntrustedAndTaints, TestGoAppMcpTakesEveryNameOfAFolder,
 }
 
 // The tools that no made-up data here gives an answer, each with its reason. Those of testAnsweredByHarness answer with a

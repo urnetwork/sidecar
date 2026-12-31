@@ -238,13 +238,14 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
 		35: "SIDECAR_ACTION_KIND_ASSISTANT_USE",
 		36: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE",
+		37: "SIDECAR_ACTION_KIND_REPOSITORY_CREATE",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 37 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 38 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
@@ -280,8 +281,9 @@ func TestApprovalDecisionVersions2Through5Descriptor(t *testing.T) {
 
 // §27.9's AutoVerdict, field for field as its fence writes it.
 func TestAutoVerdictDescriptor(t *testing.T) {
-	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 || AutoRule_AUTO_RULE_UNTRUSTED_TARGET != 19 {
-		t.Error("the attached harness, support floor and untrusted target rules must remain distinct")
+	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 || AutoRule_AUTO_RULE_UNTRUSTED_TARGET != 19 ||
+		AutoRule_AUTO_RULE_FIRST_IN_SESSION != 20 {
+		t.Error("the attached harness, support floor, untrusted target and first change rules must remain distinct")
 	}
 	testComputeMessageFields(t, testRecordProtoPath, "AutoVerdict", 1, protowire.MaxValidNumber, []string{
 		"1 verdict uint32", "2 reason uint32", "3 score uint32", "4 threshold uint32", "5 model string",

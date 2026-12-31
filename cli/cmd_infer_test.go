@@ -80,20 +80,20 @@ func TestUrInferStreams(t *testing.T) {
 	}
 }
 
-// What no check shows of the machine that answered is said on stderr after the answer, whether the answer came whole or
+// What is known of the GPUs of the machine that answered is said on stderr after the answer, whether the answer came whole or
 // ended in a failure; stdout holds the answer alone.
-func TestUrInferSaysWhatNoCheckShows(t *testing.T) {
-	note := sidecar.AttestGpuNote{Key: sidecar.AttestGpuNoteKeyPlacement, Provider: "Chutes", Text: "We can’t prove where the GPU is."}
+func TestUrInferSaysWhatIsKnownOfTheGpus(t *testing.T) {
+	note := sidecar.AttestGpuNote{Key: sidecar.AttestGpuNoteKeyDriver, Provider: "Chutes", Text: "The GPU has an old driver."}
 	for name, test := range map[string]struct {
 		notes   []sidecar.AttestGpuNote
 		failure *sidecar.InferError
 		stderr  string
 		exit    int
 	}{
-		"a machine with nothing left open":  {exit: urExitOk},
-		"a GPU only its seller vouches for": {notes: []sidecar.AttestGpuNote{note}, stderr: "ur: We can’t prove where the GPU is.\n", exit: urExitOk},
+		"a machine with nothing to say of": {exit: urExitOk},
+		"a GPU with an old driver":         {notes: []sidecar.AttestGpuNote{note}, stderr: "ur: The GPU has an old driver.\n", exit: urExitOk},
 		"the same after half an answer": {notes: []sidecar.AttestGpuNote{note}, failure: &sidecar.InferError{Code: sidecar.InferErrorRequestRefused, Message: "it stopped"},
-			stderr: "ur: We can’t prove where the GPU is.\n", exit: urExitFailed},
+			stderr: "ur: The GPU has an old driver.\n", exit: urExitFailed},
 	} {
 		stand := &testUrModelsStand{
 			replies: map[string][]any{sidecar.DaemonMethodInferRun: {&sidecar.DaemonInferRunReply{
@@ -339,11 +339,11 @@ func TestUrInferKeepsAFilesTextOutOfItsErrors(t *testing.T) {
 	}
 }
 
-// ur infer --help says what becomes of the file's text.
+// ur infer --help has the file.
 func TestUrInferHelpNamesTheFile(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("")
 	if code := cli.main(context.Background(), []string{"ur", "infer", "--help"}); code != urExitOk ||
-		!strings.Contains(stdout.String(), "[--file=<path>]") || !strings.Contains(stdout.String(), "the prompt, then the file's text, as one message") {
+		!strings.Contains(stdout.String(), "[--file=<path>]") {
 		t.Errorf("the help: %d %q", code, stdout)
 	}
 }

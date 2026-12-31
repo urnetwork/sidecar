@@ -134,14 +134,15 @@ func (self *harnessHostLease) startObservation() {
 }
 
 // Keep the observed peak while the call is active. Only an isolated
-// invocation can be charged for the whole change in available RAM.
+// invocation can be charged for the whole change in available RAM and in
+// busy cores. What other programs took before it is not its own.
 func (self *harnessHostLease) observeWithLock(sample HarnessHostSample) {
 	if self.started.IsZero() || self.retained {
 		return
 	}
 	if len(self.host.active) == 1 {
 		self.peak = max(self.peak, self.initialFree-sample.Available)
-		self.cpuSum += sample.Load * sample.cores(self.pool.settings)
+		self.cpuSum += self.host.takenWithLock(self.pool.settings)
 		self.cpuSamples++
 	}
 }
@@ -149,8 +150,9 @@ func (self *harnessHostLease) observeWithLock(sample HarnessHostSample) {
 // Measure a kind this host never ran while its first runs go on, once they
 // all ran for a whole interval. The next is then admitted by what these take
 // and not only after they end, which a server or a watcher never does. What
-// they take is what the sample shows less what the measured work is known
-// to. Two such kinds at once can't be told apart and keep their margin.
+// they take is what the sample shows less what other programs and the
+// measured work are known to. Two such kinds at once can't be told apart
+// and keep their margin.
 func (self *HarnessHostPool) observeKindWithLock(host *harnessHost, now time.Time) {
 	var kind string
 	var leases []*harnessHostLease
@@ -183,7 +185,7 @@ func (self *HarnessHostPool) observeKindWithLock(host *harnessHost, now time.Tim
 		return
 	}
 	peak = max(1, peak)
-	cpu := max(0, host.sample.Load*host.sample.cores(self.settings)-load) / float64(count)
+	cpu := max(0, host.takenWithLock(self.settings)-load) / float64(count)
 	self.measureWithLock(host, kind, peak, cpu, false)
 	for _, lease := range leases {
 		lease.memory, lease.cpu = harnessHostIncrease(peak, self.settings.PeakMargin), cpu
@@ -299,6 +301,10 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 				return nil, err
 			}
 			started = true
+			// a call without an agent has no Harness that holds it
+			if self.agent != nil && self.agent.harness.callBegan != nil {
+				self.agent.harness.callBegan(ctx, self.toolName)
+			}
 		}
 		killed := false
 		result, err := func() (*HarnessToolResult, error) {

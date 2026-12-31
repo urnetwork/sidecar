@@ -112,21 +112,6 @@ func testMailListenAction(t *testing.T, subject Id, edit func(action *protocol.C
 	return buildTestAction(t, action)
 }
 
-// ur says of the same request that it is approved here, under the network's own rules: a policy that names no list of proofs takes
-// the unlock, and one that leaves it out sends the person to another device.
-func TestUnlockCountsHereWhereThePolicyTakesIt(t *testing.T) {
-	world := newTestUnlockWorld(t)
-	t.Cleanup(world.sidecar.InstallGate(testStatesGate(world.states)))
-	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "").ApprovalId()
-	if item := world.listed(world.approver, own); item.Channel != ApprovalChannelUnlock || item.Uncounted || !slices.Contains(item.Decisions, SidecarDecisionApprove) {
-		t.Errorf("under a policy that names no list: %+v", item)
-	}
-	world.states.rule.evidence = []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE}
-	if item := world.listed(world.approver, own); item.Channel == ApprovalChannelUnlock || !item.Uncounted || slices.Contains(item.Decisions, SidecarDecisionApprove) {
-		t.Errorf("under a policy that takes another device alone: %+v", item)
-	}
-}
-
 // A person approves what their own agent asked for with one unlock: the app lists the request with the review it gives
 // back and the code the prompt shows, and the approval is one use of one request, on a channel and at a version of its
 // own, signed over the request's stored bytes by this computer. Another computer's request is approved as before.
@@ -307,11 +292,12 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
 	// by why it is asked: TestUnlockTakesARepositoryOfTheListForOneSession
-	SidecarActionGitRepositoryUse: false,
-	SidecarActionGitPush:          true,
-	// the assistant reads from then on (owner decision 1597)
-	SidecarActionAssistantUse:      false,
+	SidecarActionGitRepositoryUse:  false,
+	SidecarActionGitPush:           true,
 	SidecarActionGivenFolderChange: true,
+	// an outside assistant reads through this computer from then on (owner decision 1597)
+	SidecarActionAssistantUse:     false,
+	SidecarActionRepositoryCreate: true,
 }
 
 // A push of updates to one repository, as its request carries it.
@@ -343,6 +329,9 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 		}
 		if kind == SidecarActionGivenFolderChange {
 			action = testGivenFolderAction(t, true).Action
+		}
+		if kind == SidecarActionRepositoryCreate {
+			action = testRepositoryCreateAction(t, true).Action
 		}
 		if act := approvalUnlockAct(action); takes && act == "" {
 			t.Errorf("kind %d has no words for a prompt", kind)
@@ -568,15 +557,60 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 	}
 }
 
+// On a computer whose person has no presence key there, ur's terminal takes the unlock wherever the policy counts one: by
+// name, and where it names no list, whose rows hold the format's three alone. A list that names other channels leaves a
+// denial to give here, and says so.
+func TestTheTerminalTakesAnUnlockThatThePolicyCounts(t *testing.T) {
+	const device, presence = protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
+	world := newTestUnlockWorld(t)
+	governed := &testWhereStates{}
+	// this device filed nothing through its gate, whose inbox so has no request that a decision made here would wake
+	t.Cleanup(world.sidecar.InstallGate(&ApprovalGate{
+		args:  &ApprovalArgs{States: func() (ApprovalStates, error) { return governed, nil }},
+		inbox: &ApprovalInbox{},
+	}))
+	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+	for _, tc := range []struct {
+		name     string
+		evidence []protocol.ApprovalChannel
+		channel  protocol.ApprovalChannel
+		counts   bool
+	}{
+		{name: "no list", evidence: spendAllChannels, channel: ApprovalChannelUnlock, counts: true},
+		{name: "a list with it", evidence: []protocol.ApprovalChannel{device, presence, ApprovalChannelUnlock}, channel: ApprovalChannelUnlock, counts: true},
+		{name: "a key's list", evidence: []protocol.ApprovalChannel{presence}, channel: presence, counts: true},
+		{name: "another device's list", evidence: []protocol.ApprovalChannel{device}, channel: presence},
+	} {
+		world.states.rule.evidence, governed.evidence = tc.evidence, tc.evidence
+		decisions := []string{SidecarDecisionApprove, SidecarDecisionDeny}
+		if !tc.counts {
+			decisions = []string{SidecarDecisionDeny}
+		}
+		if item := world.listed(world.approver, own.ApprovalId()); item.Channel != tc.channel || item.Uncounted == tc.counts || !slices.Equal(item.Decisions, decisions) {
+			t.Errorf("%s: the terminal lists channel %s, uncounted %v, decisions %q; want channel %s, uncounted %v, decisions %q",
+				tc.name, item.Channel, item.Uncounted, item.Decisions, tc.channel, !tc.counts, decisions)
+		}
+	}
+}
+
 // Where the person registered a presence key, ur's terminal keeps asking for that, which counts for more.
 func TestAPresenceKeyKeepsItsPlaceInTheTerminal(t *testing.T) {
 	world := newTestUnlockWorld(t)
 	own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
+	// a rule that takes no unlock leaves the key alone to approve it here, and says where there is none
+	world.states.documentRefuses = true
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || !item.KeyMissing {
+		t.Errorf("with no key and no unlock the terminal lists %+v", item)
+	}
+	world.states.documentRefuses = false
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != ApprovalChannelUnlock || item.KeyMissing {
+		t.Errorf("with no key the terminal lists %+v", item)
+	}
 	addTestPresenceKey(t, world.authority)
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
 	world.authority.stateLock.Unlock()
-	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || item.Review != "" {
+	if item := world.listed(world.approver, own.ApprovalId()); item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE || item.Review != "" || item.KeyMissing {
 		t.Errorf("the terminal lists %+v", item)
 	}
 	if item := world.listed(world.remote, own.ApprovalId()); item.Channel != ApprovalChannelUnlock {
@@ -656,7 +690,7 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 			t.Errorf("%q, want %q", act, want)
 		}
 	}
-	if approvalUnlockLaunchTool != HarnessToolAgentLaunch || approvalUnlockToAll != agentMessageToAll {
+	if approvalUnlockLaunchTool != HarnessToolAgentLaunch || approvalUnlockPromptTool != HarnessToolAgentPrompt || approvalUnlockToAll != agentMessageToAll {
 		t.Error("a send's tool or target has another name now")
 	}
 	for want, send := range map[string]*protocol.CanonicalAction{

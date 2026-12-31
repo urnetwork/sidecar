@@ -41,13 +41,15 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "evs read", usage: "<path> [--version <n>]", tool: "evs_read", positionals: "path"},
 		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
 		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
-		{name: "evs undo", usage: "<path> --version <n> (undoes what that version did, and keeps all that came since)", tool: HarnessToolUrBash, isPart: true},
+		{name: "evs undo", usage: "<path> --version <n> [--line <n>] (undoes what that version did, or one line of it, and keeps all that came since)", tool: HarnessToolUrBash, isPart: true},
 		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
 		{name: "evs delete", usage: "<path> --base-version <n>", tool: "evs_delete", positionals: "path"},
 		{name: "folder list", usage: "[folder] [path]", tool: HarnessToolFolderList, positionals: "folder path"},
 		{name: "folder read", usage: "<folder> <path> [--to <path>]", tool: HarnessToolFolderRead, positionals: "folder path"},
 		{name: "folder write", usage: "<folder> <path> [--from <path>] (contents in stdin)", tool: HarnessToolFolderWrite, positionals: "folder path", input: "content"},
 		{name: "folder delete", usage: "<folder> <path>", tool: HarnessToolFolderDelete, positionals: "folder path"},
+		{name: "go build", usage: "<folder>", tool: HarnessToolGoBuild, positionals: "path"},
+		{name: "go run", usage: "<folder> --sha256 <hash> [--timeout-s <n>]", tool: HarnessToolGoRun, positionals: "path"},
 		{name: "record query", usage: "<log>", tool: "record_query", positionals: "log"},
 		{name: "record append", usage: "<kind> (text in stdin)", tool: "record_append", positionals: "kind", input: "text"},
 		{name: "mail list", usage: "[--unread] [--alias <address>]", tool: HarnessToolMailList},
@@ -55,6 +57,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
+		{name: "repo create", usage: "<name> [--git]", tool: HarnessToolRepoCreate, positionals: "name"},
 		{name: "jj", usage: "<subcommand> [arguments]", tool: HarnessToolJj},
 		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
 		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
@@ -65,12 +68,12 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "agents find", usage: "<task>", tool: AgentToolFind, positionals: "task"},
 		{name: "agents inbox", tool: AgentToolInbox},
 		{name: "agents summary", usage: "<text>", tool: AgentToolSummary, positionals: "text"},
-		{name: "agents register", usage: "[name]", tool: AgentToolRegister, positionals: "name"},
+		{name: "agents register", usage: "[<name>]", tool: AgentToolRegister, positionals: "name"},
 		{name: "agents close", usage: "<thread>", tool: AgentToolClose, positionals: "thread"},
 		{name: "agents wait", usage: "<agent>", tool: HarnessToolAgentWait, positionals: "agent"},
 		{name: "agents stop", usage: "<agent>", tool: HarnessToolAgentStop, positionals: "agent"},
 		{name: "harness ls", usage: "[--enclave <name>] [--live] [--untrusted <withhold|include>]", tool: "harness_list"},
-		{name: "harness models", usage: "[model]", tool: "harness_models", positionals: "model"},
+		{name: "harness models", usage: "[<model>]", tool: "harness_models", positionals: "model"},
 		{name: "harness runs", usage: "[--agent <label or id>] [--size]", tool: harnessToolRuns},
 		{name: "listeners", tool: ListenersToolName},
 		{name: "connections ls", tool: "connections_list"},
@@ -102,6 +105,39 @@ func harnessUrSameWords(words []string) []string {
 // A stable help line that never includes untrusted input.
 func (self harnessUrCommand) help() string {
 	return strings.TrimSpace("ur " + self.name + " " + self.usage)
+}
+
+// Whether word asks for a command's help.
+func harnessAsksHelp(word string) bool {
+	return word == "-h" || word == "--help" || word == "-?" || word == "--?"
+}
+
+// words as ur help's own, where what asks for help stands before a command or after it. After rg and grep, and the commands
+// of git and jj, they answer that themselves.
+func harnessHelpWords(words []string) []string {
+	if 0 < len(words) && harnessAsksHelp(words[0]) {
+		return append([]string{"help"}, words[1:]...)
+	}
+	last := len(words) - 1
+	if last < 0 || !harnessAsksHelp(words[last]) {
+		return words
+	}
+	command := strings.Join(words[:last], " ")
+	if command != "" && (command == "rg" || command == "grep" ||
+		!slices.ContainsFunc(harnessUrCommands(), func(known harnessUrCommand) bool { return known.name == command })) {
+		return words
+	}
+	return append([]string{"help"}, words[:last]...)
+}
+
+// What ur help tells of the one command: its text, or its usage line.
+func (self *Harness) commandText(command harnessUrCommand) string {
+	if self.settings.CommandText != nil {
+		if text := self.settings.CommandText(strings.Fields(command.name), command.help()); text != "" {
+			return strings.TrimRight(text, "\n")
+		}
+	}
+	return command.help()
 }
 
 // Parse a single line into literal words. Quotes group words and backslash escapes a single literal. Refuse
@@ -162,6 +198,16 @@ func harnessUrWords(line string) ([]string, error) {
 	return words, nil
 }
 
+// harnessUrRefusal for this agent: it asks its person for a repository where it has the command for it.
+func (self *harnessAgent) urRefusal(ctx context.Context, words []string) error {
+	if 1 < len(words) && words[0] == "repo" && words[1] == "create" {
+		if _, _, asks := self.commandTool(ctx, harnessUrCommand{tool: HarnessToolRepoCreate}); asks {
+			return nil
+		}
+	}
+	return harnessUrRefusal(words)
+}
+
 // Returns an explicit refusal for a person's command or a typed boundary. Check this before matching a
 // shorter command, so models set cannot be treated as models and no control action can be delegated.
 func harnessUrRefusal(words []string) error {
@@ -174,7 +220,7 @@ func harnessUrRefusal(words []string) error {
 	}
 	switch words[0] {
 	case "approve", "approvals", "secrets", "redact", "redactions", "connect", "provider-key", "install", "setup", "doctor":
-		return errors.New("Only the person can run that command.")
+		return harnessPersonAlone(words[0])
 	case "bash":
 		return errors.New("Use the bash tool in an enclave.")
 	case "ssh":
@@ -184,11 +230,11 @@ func harnessUrRefusal(words []string) error {
 	}
 	switch name {
 	case "repo create":
-		return errors.New("Only your person makes a repository: ask them for it. They press New repository in the app under Storage, or run " +
-			strings.Join(append([]string{"ur"}, words[:min(len(words), 3)]...), " ") + ".")
+		// for an agent that can't ask for one (harnessAgent.urRefusal)
+		return errors.New("nothing was made: " + RepoAbsentNote(strings.Join(words[2:min(len(words), 3)], ""), RepoMakerPerson, slices.Contains(words[2:], "--git")))
 	case "models set", "program share", "settings confirm", "agents revoke",
 		"agents team", "agents ask", "agents asked", "agents answer", "agents answers", "agents use", "agents share", "agents end":
-		return errors.New("Only the person can run that command.")
+		return harnessPersonAlone(name)
 	case "agents send", "agents broadcast", "agents prompt", "agents launch":
 		return fmt.Errorf("Use the agent_%s tool.", words[1])
 	case "service call", "calendar add", "calendar update", "calendar delete", "support send", "harness run", "harness continue", "enclave create", "enclave start", "enclave stop", "enclave delete":

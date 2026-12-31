@@ -15,13 +15,19 @@ var errStoreLate = errors.New("the store did not answer in time")
 
 // Runs ask for at most limit, and says of its error whether the store gave no answer at all.
 func askStore(ctx context.Context, clock Clock, limit time.Duration, ask func(ctx context.Context) error) (isSilent bool, err error) {
+	return askStoreJudged(ctx, clock, limit, ask, storeWasSilent)
+}
+
+// askStore with another judge of the error, asked while operation still says what ended it.
+func askStoreJudged(ctx context.Context, clock Clock, limit time.Duration, ask func(ctx context.Context) error,
+	judge func(operation context.Context, answers *storeAnswers, err error) bool) (judged bool, err error) {
 	operation, cancel := context.WithCancelCause(ctx)
 	defer cancel(context.Canceled)
 	stop := clock.AfterFunc(limit, func() { cancel(errStoreLate) })
 	defer stop()
 	operation, answers := withStoreAnswers(operation)
 	if err := ask(operation); err != nil {
-		return storeWasSilent(operation, answers, err), err
+		return judge(operation, answers, err), err
 	}
 	return false, nil
 }
@@ -80,7 +86,7 @@ func (self *storeSilence) lasts(now time.Time) bool {
 // The context key under which requests note a refusal.
 type storeAnswersKey struct{}
 
-// The first refusal among the requests made under one context.
+// The first refusal among the requests made under one context. One that is final counts before one that only asks to come later.
 type storeAnswers struct {
 	stateLock sync.Mutex
 	refusal   error
@@ -100,9 +106,17 @@ func noteStoreAnswer(ctx context.Context, err error) {
 	}
 	answers.stateLock.Lock()
 	defer answers.stateLock.Unlock()
-	if answers.refusal == nil {
+	if answers.refusal == nil || 0 < storeAsksLater(answers.refusal) && storeAsksLater(err) == 0 {
 		answers.refusal = err
 	}
+}
+
+// How long a store that has too much to do asks to wait, after which the same request goes again; zero for any other answer.
+func storeAsksLater(err error) time.Duration {
+	if refusal, ok := EvsErrorOf(err); ok && refusal.RefusesNothing() {
+		return refusal.RetryAfter
+	}
+	return 0
 }
 
 // The refusal, nil where there was none so far.
@@ -110,6 +124,15 @@ func (self *storeAnswers) refused() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.refusal
+}
+
+// Whether all that the store said so far is to come again after a wait shorter than limit. False for none.
+func (self *storeAnswers) asksLater(limit time.Duration) bool {
+	if self == nil {
+		return false
+	}
+	wait := storeAsksLater(self.refused())
+	return 0 < wait && wait < limit
 }
 
 // A refusal that the caller has an answer to, a version that moved, counts no more.

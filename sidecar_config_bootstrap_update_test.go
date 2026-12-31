@@ -116,6 +116,8 @@ type testFirstSetUp struct {
 	seams   *testBootstrapSeams
 	secrets testFirstDraftSecrets
 	team    bool
+	// this device's own, "" for none
+	timeZone string
 	// the pushes the runs sealed, each once and with the head in it, which evs serves whatever a later run holds beside it
 	sealed []*sidecar.ConfigHeadPush
 }
@@ -159,6 +161,7 @@ func (self *testFirstSetUp) whole(push *sidecar.ConfigHeadPush, genesis *sidecar
 
 func (self *testFirstSetUp) run(publisher sidecar.ConfigBasePublisher) (*sidecar.ConfigBootstrapResult, error) {
 	args := self.seams.args(self.world.owner, publisher)
+	args.TimeZone = self.timeZone
 	prepare, commit := args.First.Prepare, args.First.Commit
 	args.First.Prepare = func(ctx context.Context, key *sidecar.EvsRepoKey, genesis *sidecar.ConfigState, head *sidecar.ConfigHead) (*sidecar.ConfigHeadPush, error) {
 		push, err := prepare(ctx, key, genesis, head)

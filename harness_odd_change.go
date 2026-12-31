@@ -227,7 +227,7 @@ func (self *harnessEditArgs) oddChange(agent *harnessAgent, name string, before 
 	if odd.sameAs != 0 {
 		likely = call(lines([]string{odd.held}), odd.beside)
 	}
-	return refusalSaying(errHarnessOddChange, "Nothing was changed in "+name+": "+odd.reason(isOutside, DefaultHarnessNoteSettings())+
+	return refusalSaying(errHarnessOddChange, "Nothing was changed in "+harnessShownName(name)+": "+odd.reason(isOutside, DefaultHarnessNoteSettings())+
 		"\n"+odd.ways(isOutside, likely, call(lines([]string{odd.held}), lines(odd.now))))
 }
 
@@ -281,10 +281,10 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 				// each in one line of the command, as GNU's sed reads it
 				script += `\` + strings.ReplaceAll(strings.ReplaceAll(strings.Join(lines, "\n"), `\`, `\\`), "\n", `\n`)
 			}
-			return "sed -i '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + harnessNoteWord(HarnessSanitizeLine(name))
+			return "sed -i '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + harnessNoteWord(name)
 		}
 		if self.passes == nil && odd.sameAs == 0 {
-			note := fmt.Sprintf("line %d of %s, %s, was replaced by one that has no word of it", odd.number, HarnessSanitizeLine(name),
+			note := fmt.Sprintf("line %d of %s, %s, was replaced by one that has no word of it", odd.number, harnessShownName(name),
 				strconv.Quote(harnessNoteLine(strings.TrimSpace(odd.held), 0, settings)))
 			if back := sed("i", odd.held); back != "" && odd.isShown(odd.held) {
 				note += ". If it was to stay: " + back
@@ -296,7 +296,7 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 		if odd.sameAs != 0 {
 			likely = sed("d")
 		}
-		text = HarnessSanitizeLine(name) + " wasn't changed: " + odd.reason(false, settings) + "\n" + odd.ways(false, likely, sed("c", odd.now...))
+		text = harnessShownName(name) + " wasn't changed: " + odd.reason(false, settings) + "\n" + odd.ways(false, likely, sed("c", odd.now...))
 		if others := len(params.Changes) - 1; 0 < others {
 			text += "\n" + harnessCounted(others, "other change was", "other changes were") + " to be saved with it, and that wasn't done either"
 		}

@@ -109,8 +109,7 @@ func TestApproverRefusesUnknownVersion(t *testing.T) {
 	// with a request for one agent.
 	if !CanonicalActionVersionKnown(2) || CanonicalActionVersionKnown(11) || CanonicalActionVersionKnown(0) ||
 		!CanonicalActionVersionKnown(1) || !CanonicalActionVersionKnown(3) || !CanonicalActionVersionKnown(4) ||
-		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) ||
-		!CanonicalActionVersionKnown(10) {
+		!CanonicalActionVersionKnown(5) || !CanonicalActionVersionKnown(6) || !CanonicalActionVersionKnown(7) || !CanonicalActionVersionKnown(8) || !CanonicalActionVersionKnown(9) || !CanonicalActionVersionKnown(10) {
 		t.Error("the known set is not {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}")
 	}
 	// version 5 is DESIGN-COMPUTE.md's kinds' and kind 5's, never a dns action's

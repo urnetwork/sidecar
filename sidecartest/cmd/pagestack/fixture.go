@@ -309,7 +309,7 @@ func (self *pagestackFixture) openDevice(device *pagestackDevice, transport http
 			}
 			return device.readerPrivateKey, nil
 		},
-		ReaderKeySha256: func() []byte { return bytes.Clone(device.readerKeySha256) },
+		ReaderKeySha256: func(sidecar.Id) []byte { return bytes.Clone(device.readerKeySha256) },
 		ReaderRepoIds:   func() []sidecar.Id { return []sidecar.Id{self.vaultRepoId} },
 		Clock:           clock,
 	})

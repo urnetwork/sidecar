@@ -204,14 +204,19 @@ type ConnectionEntry struct {
 // This device as a keeper of its member's connections: a consented device of the member its admission names, and for
 // a change one that is not read_only.
 func (self *ConnectionStore) member(change bool) (*deviceSealSelf, Id, error) {
-	me, err := self.sealer.host.self()
+	return self.memberBy(self.sealer, change)
+}
+
+// member, by the host of sealer, which one kind of record may have for itself.
+func (self *ConnectionStore) memberBy(sealer *DeviceSealer, change bool) (*deviceSealSelf, Id, error) {
+	me, err := sealer.host.self()
 	if err != nil {
 		return nil, Id{}, err
 	}
 	if me.MemberId == nil {
 		return nil, Id{}, ErrConnectionRefused
 	}
-	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
+	consented, err := sealer.host.consented(me.SidecarId, *me.MemberId)
 	if err != nil {
 		return nil, Id{}, err
 	}
@@ -253,6 +258,14 @@ func (self *ConnectionStore) List(ctx context.Context) ([]*ConnectionEntry, erro
 func (self *ConnectionStore) listServices(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
 	return listSettledRepos(ctx, self.clock, self.settings.ListRepoWait, self.settings.ListRepoWaitCount, func() ([]*ConnectionEntry, error) {
 		return self.listKind(ctx, memberId, ConnectionKindService)
+	})
+}
+
+// list for what a person does or is shown, read again as listServices is: a repo that another of their devices makes or
+// deletes at that moment is no answer about their connections.
+func (self *ConnectionStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	return listSettledRepos(ctx, self.clock, self.settings.ListRepoWait, self.settings.ListRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.list(ctx, memberId)
 	})
 }
 
@@ -327,7 +340,7 @@ func connectionRepoHoldsNone(err error) bool {
 func connectionRepoUnsettled(err error) bool {
 	return errors.Is(err, ErrGkmNoRepo) || errors.Is(err, ErrGkmKeyMissing) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
-		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
+		(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken)) && sidecarServiceTokenRefusalOf(err).scopeRefused
 }
 
 // What list reads of a person's secret repos, listed again while its error says that one of them is still settling

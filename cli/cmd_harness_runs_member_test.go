@@ -57,8 +57,8 @@ func TestUrHarnessRunsKeepToTheNetworkNamed(t *testing.T) {
 	}
 }
 
-// An agent whose harness runs under one hosted network names another: it expires nothing of that one's, and what it is
-// shown of a run there taints the run it is in (record_run_beside.go).
+// An agent whose harness runs under one hosted network names another: it expires nothing of that one's, exports nothing of
+// it, and what it is shown of a run there taints the run it is in (record_run_beside.go).
 func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	member := newTestUrHarnessMember(t)
 	ctx, cancel := context.WithTimeout(member.world.ctx, urTestTimeout)
@@ -84,17 +84,12 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentRun := func() sidecar.Id {
-		t.Helper()
-		runId := sidecar.NewId()
-		if err := runs.Create(ctx, &sidecar.RunFile{
-			RunId: runId, Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return runId
+	runId := sidecar.NewId()
+	if err := runs.Create(ctx, &sidecar.RunFile{
+		RunId: runId, Harness: "fixture", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	runId := agentRun()
 	refused := sidecar.ErrDaemonMethodPersonOnly.Error()
 	if err := member.cli.callDaemon(ctx, sidecar.HarnessDaemonMethodRunsAutoExpire, autoExpire, true, &struct{}{}); err == nil || !strings.Contains(err.Error(), refused) {
 		t.Errorf("an agent of another hosted network turned the switch: %v", err)

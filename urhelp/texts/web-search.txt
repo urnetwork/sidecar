@@ -1,0 +1,29 @@
+ur web-search: search the web, paid from your compute balance
+
+Asks Brave, or Parallel where you chose that or Brave can't take the search,
+and prints which one answered, with the title, address and passages of each
+page. All queries together are one search and cost once. The first time ur
+shows who can read what you ask, and asks you. A search with an email address
+or a phone number in it goes out only after your yes.
+
+Options:
+  <query>  a short query; up to five, each in quotes
+  --engine=<engine>  brave or parallel, for this search; if left out what ur models
+      set chose, or else Brave first
+  --objective=<text>  one sentence on what you want to know; only Parallel reads it
+  --mode=<mode>  how Parallel searches: fast, turbo (quickest, in English and
+      Japanese alone), basic or advanced (slowest and most thorough); fast if left
+      out
+
+Examples:
+  ur web-search "repot a lemon tree"
+      one search
+  ur web-search "lemon tree yellow leaves" "lemon tree iron" --json
+      two queries in one search, for a program
+  ur web-search --engine=parallel --mode=advanced "heat pump noise limits"
+      a thorough one, with Parallel
+
+See also:
+  ur fetch
+  ur search
+  ur compute

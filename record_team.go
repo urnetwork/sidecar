@@ -310,8 +310,9 @@ func recordKindNamesItsLog(kind RecordKind) bool {
 	// a disclosure is of the log it discloses, and an erasure goes in the eraser's stream of the log it erased
 	// (§16.8's Erasure row)
 	// and a ledger's scope is of the ledger it scopes (section 6.5), a retention policy of the log it governs (section 8)
+	// and a person's answer that shows hidden texts again is of the log that holds them
 	return kind == RecordKindDisclosure || kind == RecordKindErasure || kind == RecordKindLedgerScope ||
-		kind == RecordKindRetention || recordProgramKind(kind)
+		kind == RecordKindRetention || kind == RecordKindShownAgain || recordProgramKind(kind)
 }
 
 // The route of a draft that names its log (RecordDraft.LogId): the team record, by this sidecar's stream or its
@@ -338,10 +339,14 @@ func recordRoutesToLog(auth RecordAuthView, sidecarId Id, kind RecordKind, logId
 			return nil, fmt.Errorf("%w: only an admin of log %s sets its retention", ErrRecordRouteNoLog, logId)
 		}
 	}
+	if kind == RecordKindShownAgain && !recordShowsAgain(auth, logId, sidecarId) {
+		// no reader takes one from anywhere else, so none is filed (record_hidden_answer.go)
+		return nil, fmt.Errorf("%w: a person shows the texts of log %s again from a device that approves and writes its own stream there", ErrRecordRouteNoLog, logId)
+	}
 	if _, directoryId := recordTeamLogs(auth); directoryId != nil && *directoryId == logId {
-		// the directory takes its erasure entries and its retention policy from its admins alone, each in its own
-		// stream there (§16.11's authority row)
-		if (kind != RecordKindErasure && kind != RecordKindRetention) || !auth.Admins(logId, sidecarId) {
+		// the directory takes its erasure entries, its retention policy and its answers from its admins alone, each in
+		// its own stream there (§16.11's authority row)
+		if (kind != RecordKindErasure && kind != RecordKindRetention && kind != RecordKindShownAgain) || !auth.Admins(logId, sidecarId) {
 			return nil, fmt.Errorf("%w: the directory takes no %s from this sidecar", ErrRecordRouteNoLog, kind)
 		}
 		return &recordRoutes{directory: &recordRoute{logId: logId}}, nil

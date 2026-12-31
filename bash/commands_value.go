@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"math/big"
 	"slices"
@@ -44,28 +45,29 @@ var valueCommands = map[string]Command{
 // A command without an option that answers one line and takes no word.
 func says(ask func(shell *shell) string) Command {
 	return func(ctx context.Context, call *Call) int {
-		if status := call.noOperands(1); status != 0 {
+		if status, ends := call.noOperands(1); ends {
 			return status
 		}
 		return call.print("%s\n", ask(call.shell))
 	}
 }
 
-func (self *Call) noOperands(usage int) int {
+// Refuses words after a command that takes none. ends says that the command is done, as after --help.
+func (self *Call) noOperands(usage int) (status int, ends bool) {
 	parsed, status := self.options(optionSpec{usage: usage})
 	if parsed == nil {
-		return status
+		return status, true
 	}
 	if 0 < len(parsed.operands) {
 		self.Fail("extra operand %s", quoteOperand(parsed.operands[0]))
-		return usage
+		return usage, true
 	}
-	return 0
+	return 0, false
 }
 
 // Nobody has logged in at a terminal here.
 func loginName(ctx context.Context, call *Call) int {
-	if status := call.noOperands(1); status != 0 {
+	if status, ends := call.noOperands(1); ends {
 		return status
 	}
 	return call.Fail("no login name")
@@ -522,15 +524,21 @@ func factorsOf(ctx context.Context, number *big.Int) ([]*big.Int, error) {
 }
 
 func date(ctx context.Context, call *Call) int {
-	parsed, status := call.options(optionSpec{short: "d:f:I::r:Rs:u", long: map[string]string{"date=": "d", "file=": "f", "iso-8601?": "I", "reference=": "r", "rfc-email": "R", "rfc-822": "R", "rfc-2822": "R",
+	parsed, status := call.options(optionSpec{short: "d:f:I::jr:Rs:uv:", long: map[string]string{"date=": "d", "file=": "f", "iso-8601?": "I", "reference=": "r", "rfc-email": "R", "rfc-822": "R", "rfc-2822": "R",
 		"rfc-3339=": "rfc", "resolution": "resolution", "set=": "s", "utc": "u", "uct": "u", "universal": "u", "debug": ""}})
 	if parsed == nil {
 		return status
 	}
-	layout := ""
+	layout, changes := "", []*dateChange{}
 	for _, given := range parsed.given {
 		form := ""
 		switch given.name {
+		case "v":
+			change, ok := readDateChange(given.value)
+			if !ok {
+				return call.Fail("%s: Cannot apply date adjustment; -v takes N with y, m, w, d, H, M or S after it, or the name of a day or a month, and + or - before it to move by that", given.value)
+			}
+			changes = append(changes, change)
 		case "I":
 			kind := "date"
 			if given.value != "" {
@@ -562,9 +570,19 @@ func date(ctx context.Context, call *Call) int {
 			from += 1
 		}
 	}
+	// with -j, as on a Mac, an operand is the date to show, by the form that -f gives where there is one
+	isForm, told := parsed.has("j") && parsed.has("f"), []string{}
+	if isForm || parsed.has("j") && from == 0 {
+		told = slices.DeleteFunc(slices.Clone(parsed.operands), func(operand string) bool { return strings.HasPrefix(operand, "+") })
+		parsed.operands = slices.DeleteFunc(parsed.operands, func(operand string) bool { return !strings.HasPrefix(operand, "+") })
+	}
 	switch {
 	case 1 < from:
 		return call.Fail("the options to specify dates for printing are mutually exclusive")
+	case isForm && len(told) == 0:
+		return call.Fail("no date is given for the form %s of -f", quoteOperand(parsed.value("f", "")))
+	case 1 < len(told):
+		return call.Fail("extra operand %s", quoteOperand(told[1]))
 	case from != 0 && parsed.has("s"):
 		return call.Fail("the options to print and set the time may not be used together")
 	case 1 < len(parsed.operands):
@@ -591,13 +609,43 @@ func date(ctx context.Context, call *Call) int {
 	if layout == "" {
 		layout = "%a %b %e %H:%M:%S %Z %Y"
 	}
-	zone := call.zone()
-	if parsed.has("u") {
-		zone = time.UTC
+	zone := time.UTC
+	if !parsed.has("u") {
+		zone = call.zone()
 	}
-	show := func(at time.Time) { call.print("%s\n", formatDate(layout, at.In(zone))) }
+	show := func(at time.Time) {
+		at = at.In(zone)
+		for _, change := range changes {
+			changed, ok := change.apply(at)
+			if !ok {
+				why := "there is no such year"
+				if change.sign == 0 {
+					why = "without + or - before it, it sets that part of the date"
+				}
+				status = call.Fail("%s: Cannot apply date adjustment to %s; %s", change.text, at.Format(time.DateOnly), why)
+				return
+			}
+			at = changed
+		}
+		call.print("%s\n", formatDate(layout, at))
+	}
 	now := call.now().In(zone)
 	switch {
+	case isForm:
+		at, rest, ok := parseDateByForm(told[0], parsed.value("f", ""), now)
+		if !ok {
+			return call.Fail("illegal time format: %s can't be read by the form %s", quoteOperand(told[0]), quoteOperand(parsed.value("f", "")))
+		}
+		if rest != "" {
+			fmt.Fprintf(call.Stderr, "Warning: Ignoring %d extraneous characters in date string (%s)\n", len(rest), rest)
+		}
+		show(at)
+	case len(told) != 0:
+		at, ok := parseMinuteStamp(told[0], now)
+		if !ok {
+			return call.Fail("illegal time format: %s isn't [[[mm]dd]HH]MM[[cc]yy][.SS]; -d reads words, and -f before it gives another form", quoteOperand(told[0]))
+		}
+		show(at)
 	case parsed.has("f"):
 		name := parsed.value("f", "")
 		reader, err := call.openInput(ctx, name)
@@ -627,6 +675,11 @@ func date(ctx context.Context, call *Call) int {
 	case parsed.has("r"):
 		name := parsed.value("r", "")
 		info, err := call.Files.Stat(ctx, call.Path(name))
+		if seconds, isNumber := strconv.ParseInt(name, 10, 64); isNumber == nil && strconv.FormatInt(seconds, 10) == name && errors.Is(err, fs.ErrNotExist) {
+			// on a Mac a number is the seconds since 1970
+			show(time.Unix(seconds, 0))
+			return status
+		}
 		if err != nil {
 			return call.FailFile(name, err)
 		}

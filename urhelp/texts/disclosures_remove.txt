@@ -1,0 +1,18 @@
+ur disclosures remove: take back the yes for the network's servers
+
+Takes out what ur disclosures ack with --network gave: the network's servers and
+cloud machines no longer use what it covers. Your own yes stays. For an Owner or
+Admin, after a yes on the terminal.
+
+Options:
+  --network  always given: it is the network's yes that goes
+
+Examples:
+  ur disclosures remove enclave:cathedral --network
+      the network's servers stop using it
+  ur disclosures remove enclave:cathedral --network --in=plum-home
+      the same, in one of several networks
+
+See also:
+  ur disclosures
+  ur disclosures ack

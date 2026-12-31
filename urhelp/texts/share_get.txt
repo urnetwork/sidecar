@@ -1,0 +1,20 @@
+ur share get: get the file of a link
+
+Checks that the file arrived whole. Where it was cut short, the same command
+goes on from there. It works while the computer that shares the file is on, and
+only on a device of its network.
+
+Options:
+  <link>  the link that ur share add printed
+  -  read the link from a pipe, or type it unseen, so that it stays out of your
+      shell's history
+  <out>  the file to write
+
+Examples:
+  ur share get - plan.pdf
+      asks for the link, and writes plan.pdf
+  pbpaste | ur share get - plan.pdf
+      the link from the clipboard of a Mac
+
+See also:
+  ur share add

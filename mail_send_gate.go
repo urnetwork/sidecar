@@ -91,7 +91,8 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 			}
 			return mailSendMayAsk(plan.binding, plan)(ctx)
 		},
-		asksPerson: content.asksEach,
+		// sent once more: a program's asking for it goes to the person
+		asksPerson: content.asksEach || content.draft != nil && 0 < content.draft.AgainMillis && !personStartsKind(ctx, SidecarActionMail),
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)

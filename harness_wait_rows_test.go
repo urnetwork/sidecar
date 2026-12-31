@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Runs wait as a tool's call of a run, ends it at its deadline, and answers the row the run showed and wait's error.
@@ -194,8 +196,17 @@ func TestHarnessWaitRowsOfALostEnclave(t *testing.T) {
 	if rows := rowsOf(&EnclaveKeeperCard{Indexer: true, Restart: true}, lost); len(rows) != 0 {
 		t.Errorf("an indexer, which has no runs, holds %v", rows)
 	}
-	if rows := rowsOf(&EnclaveKeeperCard{AskPerson: true}, &EnclaveKeeperObservation{LastSeen: seen}); len(rows) != 0 {
-		t.Errorf("an enclave nobody reported lost holds %v", rows)
+	// only a person can start these again too, but nobody reported them lost
+	for _, state := range []protocol.EnclaveState{protocol.EnclaveState_ENCLAVE_STATE_FAILED, protocol.EnclaveState_ENCLAVE_STATE_STOPPED} {
+		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+		world.facts.View.State, world.facts.LastSeen, world.facts.Revoked, world.facts.PinnedHost = state, seen, true, false
+		if state == protocol.EnclaveState_ENCLAVE_STATE_STOPPED {
+			world.facts.Stop, world.facts.BalanceReady = EnclaveStopRecord{Cause: EnclaveStopBalance}, true
+		}
+		card, err := world.keeper.Card(t.Context(), world.enclaveId)
+		if err != nil || len(card.Waits) != 0 || card.AskPerson != (state == protocol.EnclaveState_ENCLAVE_STATE_STOPPED) {
+			t.Errorf("an enclave in state %s that nobody reported lost: %+v, %v", state, card, err)
+		}
 	}
 }
 

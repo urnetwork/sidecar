@@ -1,0 +1,13 @@
+ur support ls: an agent's own matters at support
+
+For an agent in a session: the matters that it wrote about, each with its
+number, how it stands and how many answers it hasn't read, without any text.
+Your own are in ur support.
+
+Examples:
+  ur support ls
+      what this agent wrote to support about
+
+See also:
+  ur support read
+  ur support

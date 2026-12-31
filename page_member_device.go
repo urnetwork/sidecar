@@ -50,16 +50,15 @@ func (self *Sidecar) OpenFullPageMemberReplica(ctx context.Context) (*MemberRepl
 // person may own no other device to save on. An app that holds its own island signed the network's Genesis and is the
 // only device that can write its config; on any other store an app signs what its person confirms in it, a stopped
 // provider or the network's acknowledgment (DESIGN-COMPUTE §15.3, §44.8), where the signed log makes it a config
-// writer. Nil on a page's read-only replica.
+// writer. An app that starts its network is no child while it does (identity_network_start.go), and the config client it
+// opens then stays as it is its app's child again. Nil on a page's read-only replica.
 func (self *MemberReplica) ConfirmedAclConfigRef() ConfigHeadRef {
 	switch {
 	case self.pageConfigWrites:
 		return &memberConfigRef{replica: self, standing: self.pageMemberStanding}
 	case self.running.holdsOwnIsland():
 		return &memberConfigRef{replica: self, standing: self.islandMemberStanding}
-	case self.running.Paired(), self.running.networkStartAsk() != 0:
-		// an app that starts its network runs on the account's client meanwhile, and what opens then stays open once it is
-		// its app's child again (identity_network_start.go)
+	case self.running.Paired(), !self.browserSignIn && self.running.networkStartAsk() != 0:
 		return &memberConfigRef{replica: self, standing: self.appMemberStanding}
 	}
 	return nil

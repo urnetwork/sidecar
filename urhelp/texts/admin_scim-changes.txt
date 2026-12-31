@@ -1,0 +1,15 @@
+ur admin scim-changes: what your company's directory changed in the Team
+
+If your provider adds and removes people by itself, this shows what it did, when
+and to whom. Somebody whom it took out has no access any more, and an admin
+finishes their removal with ur admin members remove. You agree in your browser.
+
+Examples:
+  ur admin scim-changes
+      a page of the changes
+  ur admin scim-changes --device
+      the same, from a server
+
+See also:
+  ur admin scim-token
+  ur admin members remove

@@ -245,23 +245,21 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 }
 
-// The state of a log that has none of this device's own network's pins.
-type storageOtherLogTestView struct {
+// A test log's view on whose chain one pin more stands.
+type ownKeysTestView struct {
 	GkmAuthView
+	stands *bridge.AuthPin
 }
 
-func (self *storageOtherLogTestView) OnChain(pin *bridge.AuthPin) bool {
-	return false
-}
-
-func (self *storageOtherLogTestView) At(pin *bridge.AuthPin) (GkmAuthView, error) {
-	return nil, ErrGkmAuthOffChain
+func (self *ownKeysTestView) OnChain(pin *bridge.AuthPin) bool {
+	return proto.Equal(pin, self.stands) || self.GkmAuthView.OnChain(pin)
 }
 
 // A commitment is public to a store, so a log with another Genesis can state this device's own for the same repo and
-// generation, under its own members. The store a merge writes into takes nothing from this device's keychain, the very
-// statement the key was kept with included; a store of this device's own log takes it for that statement alone; and a
-// merge refuses a destination that looks there.
+// generation, under its own members. The store a merge writes into takes nothing from this device's keychain for what
+// another log states, the very statement the key was kept with included: only for one that this device signed at a pin of
+// the destination's own chain, as a merged repo's first write does (GkmGroupClientArgs.OwnKey). A store of this device's
+// own log takes it for that statement alone; and a merge refuses a destination that looks there.
 func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	signer := newGkmTestSigner("merge destination")
@@ -302,20 +300,30 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 		return gkm.GkmGroupClient
 	}
 	own, destination := open("own", sidecar.GkmHeldKey), open("destination", nil)
+	// neither log's chain has the pin of what this device signed at its own, but for the one that is told to
+	pin := generations[0].Rotate.GetAuth()
+	other := newGkmTestView(t, newAclTestFixture(), nil, pin.GetVersion()+1)
+	if gkmPinStanding(other, pin) == nil {
+		t.Fatal("the destination's log needs a chain of its own")
+	}
+	ownLog := &ownKeysTestView{GkmAuthView: other, stands: pin}
 	for _, c := range []struct {
 		name       string
 		client     *GkmGroupClient
+		state      GkmAuthView
 		generation *GkmGeneration
 		opens      bool
 	}{
-		{name: "the device's own log", client: own, generation: generations[0], opens: true},
-		{name: "its own log with another pin", client: own, generation: otherPin},
-		{name: "its own log with another group", client: own, generation: otherGroup},
-		{name: "the destination", client: destination, generation: otherPin},
-		{name: "the destination with the statement copied whole", client: destination, generation: generations[0]},
+		{name: "the device's own log", client: own, state: ownLog, generation: generations[0], opens: true},
+		{name: "its own log with another pin", client: own, state: ownLog, generation: otherPin},
+		{name: "its own log with another group", client: own, state: ownLog, generation: otherGroup},
+		{name: "the destination", client: destination, state: other, generation: otherPin},
+		{name: "the destination with the statement copied whole", client: destination, state: other, generation: generations[0]},
+		{name: "the destination with what this device signed there", client: destination, state: ownLog, generation: generations[0], opens: true},
+		{name: "the destination with another's statement at that pin", client: destination, state: ownLog, generation: otherGroup},
 	} {
 		groupId := Id(c.generation.Rotate.GetGroupId())
-		key, _, err := c.client.manager(repoId).openGenerationKey(&storageOtherLogTestView{}, groupId, c.generation, nil, gkmTestTime)
+		key, _, err := c.client.manager(repoId).openGenerationKey(c.state, groupId, c.generation, nil, gkmTestTime)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -332,6 +340,42 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	merge.Destination = destination
 	if _, err := NewStorageMigrateVerifiedGkmKeys(merge); err == nil || errors.Is(err, ErrStorageMigrationIncomplete) {
 		t.Errorf("a merge into a store that takes none of them: %v", err)
+	}
+}
+
+// A merge reads files and pushes by its stores' own clients. What those keep in memory, and the watch of the instance's
+// lock that keeps it, end as the merge closes them: HOME-4 (ReposOfOneName) held one for each merge until the app ended.
+func TestAMergesClientsKeepNoReadOnceTheyClose(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.pushTainted(t, &evsTestChange{path: "docs/plan.md", content: []byte("the plan")})
+	reader := world.reader(t, evsTestId("reader"))
+	reader.countReads(world)
+	configCtx, configCancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	released := false
+	clients := &StorageMigrationStoreClients{
+		Evs: reader.client, Config: &ConfigClient{ctx: configCtx, cancel: configCancel}, cancel: cancel, release: func() { released = true },
+	}
+	args := &EvsReadArgs{Path: "docs/plan.md", Provenance: true}
+	if _, _, err := evsTestSharedRead(ctx, clients.Evs.Repo(world.repoId), args); err != nil {
+		t.Fatal(err)
+	}
+	shares := reader.shares()
+	// whether a watch of the instance's lock runs
+	watched := func() bool {
+		shares.stateLock.Lock()
+		defer shares.stateLock.Unlock()
+		return shares.watchCancel != nil
+	}
+	if !watched() || shares.kept.heldByteCount() == 0 {
+		t.Fatal("the fixture needs a read that the client keeps")
+	}
+	clients.Close()
+	if watched() || shares.kept.heldByteCount() != 0 {
+		t.Errorf("the closed clients of a merge still keep %d bytes, the instance's lock watched: %t", shares.kept.heldByteCount(), watched())
+	}
+	if ctx.Err() == nil || configCtx.Err() == nil || !released {
+		t.Errorf("the closed clients go on: %v, %v, released %t", ctx.Err(), configCtx.Err(), released)
 	}
 }
 
@@ -357,6 +401,9 @@ func TestStorageMigrationClientReadsFormat2(t *testing.T) {
 		}
 		if reads := moving.format2Reader() != nil; reads != (maxFormat == EvsRepoFormat2) {
 			t.Errorf("a move's client of settings for format %d reads format 2: %t", maxFormat, reads)
+		}
+		if moving.sharing != nil || current.sharing == nil {
+			t.Errorf("a move's client, which nobody closes, keeps its reads in memory, or the device's own client keeps none")
 		}
 	}
 }

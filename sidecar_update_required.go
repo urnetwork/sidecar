@@ -6,22 +6,28 @@
 package sidecar
 
 // Whether this device's log is held by something this version doesn't know. It is there again after a restart, once the
-// kept log is read, and ends with a version that knows it. False while it isn't known: the line is never a guess. Safe
-// for concurrent use.
+// kept log is read, and ends with a version that knows it, from that version's start. False while it isn't known: the
+// line is never a guess. Safe for concurrent use.
 func (self *Sidecar) UpdateRequired() bool {
 	follower := self.ConfigFollower()
-	return follower != nil && follower.upgradeHold() != nil
+	return follower != nil && follower.UpgradeHold() != nil
 }
 
 // The hold of the follower's log, whether or not it stands: a new device's start may meet one. Nil for none, for a fork
-// and for a re-derivation's wait, which an update doesn't end.
-func (self *SidecarConfigFollower) upgradeHold() *ConfigForkError {
+// and for a re-derivation's wait, which an update doesn't end, and for the hold that the version before this one kept at
+// a feature which this one has: the update is done, and this version's own reading ends that hold. One kept at a word of the
+// policy is no reason either until this version has read there, since the kept log doesn't say which word it was. Safe for
+// concurrent use.
+func (self *SidecarConfigFollower) UpgradeHold() *ConfigForkError {
 	client := self.followingClient()
 	if client == nil {
 		return nil
 	}
 	hold := client.Fork()
 	if !hold.Held() || hold.Rederiving {
+		return nil
+	}
+	if hold.UpgradeRequired&^AuthFeaturesImplemented() == 0 && (!hold.UnknownWord || client.stop() == nil) {
 		return nil
 	}
 	return hold
@@ -33,7 +39,7 @@ func (self *SidecarConfigFollower) upgradeHold() *ConfigForkError {
 func (self *SidecarConfigFollower) tellUpgradeHold(client *ConfigClient) {
 	for {
 		_, changed := client.stopped.Get()
-		if hold := self.upgradeHold(); hold != nil {
+		if hold := self.UpgradeHold(); hold != nil {
 			self.sidecar.emitEvent(authFeatureUpgradeEvent(hold))
 			return
 		}

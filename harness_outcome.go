@@ -390,7 +390,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
 		return false, nil
 	}
-	guard.checks = self.withUnpushed(ctx, self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text()))))
+	guard.checks = self.withWaiting(self.withUnpushed(ctx, self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text())))), message.Text())
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
 		// The edited copy of a test that done names passed. The run ends on

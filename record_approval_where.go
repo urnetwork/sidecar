@@ -56,9 +56,19 @@ func (self *ApprovalApprover) governingEvidence(request *StoredApprovalRequest) 
 	return state, rule.Evidence(), true
 }
 
+// Whether a governing list of evidence counts an approval on channel. The rows of a policy that names no list hold the
+// format's three, which take this computer's unlock with them (approvalUnlockListed); where the document itself names
+// those three, no request is on the unlock's channel (ApprovalApprover.channel).
+func approvalCounts(evidence []protocol.ApprovalChannel, channel protocol.ApprovalChannel) bool {
+	if channel == ApprovalChannelUnlock {
+		return approvalUnlockListed(evidence)
+	}
+	return slices.Contains(evidence, channel)
+}
+
 // ErrApprovalUncounted where the rule that governs request counts no approval on channel.
 func (self *ApprovalApprover) checkCounted(request *StoredApprovalRequest, channel protocol.ApprovalChannel) error {
-	if _, evidence, ok := self.governingEvidence(request); ok && !slices.Contains(evidence, channel) {
+	if _, evidence, ok := self.governingEvidence(request); ok && !approvalCounts(evidence, channel) {
 		return fmt.Errorf("%w: it takes %s", ErrApprovalUncounted, approvalChannelNames(evidence))
 	}
 	return nil
@@ -88,12 +98,7 @@ func (self *ApprovalApprover) readWhere(ctx context.Context, item *SidecarReques
 	if !ok {
 		return
 	}
-	counted := slices.Contains(evidence, item.Channel)
-	if item.Channel == ApprovalChannelUnlock {
-		// a policy that names no list takes one too
-		counted = approvalUnlockListed(evidence)
-	}
-	if item.Uncounted = !counted; item.Uncounted {
+	if item.Uncounted = !approvalCounts(evidence, item.Channel); item.Uncounted {
 		item.Decisions = slices.DeleteFunc(item.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 	}
 	if approvalFilesNamed(request) != nil {

@@ -167,7 +167,9 @@ type HarnessCall struct {
 	guidanceBytes int64
 	// how many of a repository's skills its guidance names
 	guidanceSkillCount int
-	// the places that an edit of a file of the network left, for the answer of its write (harness_whole_numbers.go)
+	// what the answer to an edit of a file of the network says beside its lines (harness_edit_heading.go), and the places that
+	// the edit left (harness_whole_numbers.go)
+	edited      *harnessEditSaid
 	leftNumbers []*HarnessLeftNumber
 	run         *HarnessRun
 	// whom the agent worked for as the call began, nil for whom it works for now (harness_guest_tools.go)
@@ -200,6 +202,8 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// the request it waited for last, nil for none (harness_tool_repository.go)
+	asked *harnessAskedRequest
 	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
 	// presents this one where it would do the same, since no seal repeats its bytes.
 	parkedAction *StoredCanonicalAction
@@ -423,7 +427,7 @@ func (self *HarnessCall) usedBeforeNote() string {
 	if millis == 0 {
 		return ""
 	}
-	at := approvalRecordedTimeText(time.UnixMilli(millis))
+	at := self.timeZone().MillisText(millis)
 	if self.usedNow.Load() {
 		return "Not all done now: one of this call's actions was already done at " + at + " and was not done again.\n"
 	}

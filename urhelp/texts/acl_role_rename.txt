@@ -1,0 +1,13 @@
+ur acl role rename: give a role another name
+
+Only the name changes, after your yes. Its group, tag, addresses and rights
+stay. The built-in roles keep their names.
+
+Examples:
+  ur acl role rename Design Drawing
+      the role Design is called Drawing now
+  ur acl role rename Design "Design and print"
+      a name of several words
+
+See also:
+  ur acl role

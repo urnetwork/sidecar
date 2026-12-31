@@ -11,6 +11,7 @@
 #                         decision 101), T2's FS rows and their 10 explorer seeds (§22.8)
 #     leak                §22.7's self-test under sidecar_leaktest, with -race (make check runs it without)
 #     check               make check: every module's tests again without -race, then check/'s rules
+#     tagged              make tagged-test: the tests that only a build with a tag of its own has (local/tagged.sh)
 #     t3-suites           ../server/sidecar-t3.sh suites: T3's store suites on real stores, when that
 #                         sibling exists, since sidecar never requires server
 #   nightly, the merge phases and then:
@@ -18,6 +19,7 @@
 #     stack               make stack-test: the store suites on §22.4's local stack, which needs Docker
 #     rooms               make rooms-test: the rooms of an evaluation's agents (DESIGN-COMPUTE §41.19) on a
 #                         Linux kernel, which needs Docker
+#     tagged-linux        make tagged-linux-test: the tagged tests that need a Linux kernel, which needs Docker
 #     t3                  ../server/sidecar-t3.sh nightly: T3's FS rows and their 100 explorer seeds
 #   gate, the nightly phases and then, for --gate Mn:
 #     model               the TLC runs of sidecartest/model in gate mode (TEST-M2-08) at Mn, milestone n's
@@ -195,6 +197,7 @@ for module in $modules; do
 done
 phase leak "$here" "$GO" test -race -count=1 -timeout "$TEST_TIMEOUT" -tags sidecar_leaktest ./sidecartest/...
 phase check "$here" "$MAKE" check GO="$GO" TEST_TIMEOUT="$TEST_TIMEOUT"
+phase tagged "$here" "$MAKE" tagged-test GO="$GO" TEST_TIMEOUT="$TEST_TIMEOUT"
 
 server=$here/../server
 if [ -x "$server/sidecar-t3.sh" ]; then
@@ -207,6 +210,7 @@ if [ "$cadence" = nightly ] || [ "$cadence" = gate ]; then
   legs_phase
   phase stack "$here" "$MAKE" stack-test GO="$GO"
   phase rooms "$here" "$MAKE" rooms-test GO="$GO"
+  phase tagged-linux "$here" "$MAKE" tagged-linux-test GO="$GO" TEST_TIMEOUT="$TEST_TIMEOUT"
   if [ -x "$server/sidecar-t3.sh" ]; then
     phase t3 "$server" ./sidecar-t3.sh nightly
   else

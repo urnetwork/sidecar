@@ -58,10 +58,13 @@ func (self *urHarnessAttach) start(ctx context.Context, tty urTty, name, model s
 			return none, err
 		}
 	}
-	instructions, err := ask(fmt.Sprintf("Start agent %+q on model %+q at %s? Say what it should do, or press Enter to leave: ", name, model, self.name))
-	if err != nil {
-		return none, err
+	instructions := self.instructions
+	if instructions == "" {
+		if instructions, err = ask(fmt.Sprintf("Start agent %+q on model %+q at %s? Say what it should do, or press Enter to leave: ", name, model, self.name)); err != nil {
+			return none, err
+		}
 	}
+	self.isStarted = true
 	started, err := self.request(ctx, "launch", &sidecar.HarnessRemoteLaunch{Name: name, Model: model, Instructions: instructions})
 	if err != nil {
 		return none, err

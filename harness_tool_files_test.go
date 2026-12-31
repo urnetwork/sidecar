@@ -105,7 +105,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 		}
 		return text
 	}
-	if got := run("write", `{"path":"src/app.txt","content":"alpha\nbeta\ngamma\n"}`); got != "Successfully wrote to src/app.txt" {
+	if got := run("write", `{"path":"src/app.txt","content":"alpha\nbeta\ngamma\n"}`); got != "[sidecar] new src/app.txt, 3 lines" {
 		t.Fatalf("write: %q", got)
 	}
 	if got := run("read", `{"path":"src/app.txt"}`); got != "alpha\nbeta\ngamma\n" {
@@ -118,7 +118,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 		!strings.Contains(err.Error(), "beyond end of file (4 lines total)") {
 		t.Fatalf("read past the end: %v", err)
 	}
-	if got := run("edit", `{"path":"src/app.txt","edits":[{"oldText":"beta","newText":"BETA"}]}`); got != "Successfully replaced 1 block(s) in src/app.txt.\nchanged src/app.txt: 1 line changed\n  2 - \"beta\"\n  2 + \"BETA\"" {
+	if got := run("edit", `{"path":"src/app.txt","edits":[{"oldText":"beta","newText":"BETA"}]}`); got != "[sidecar] changed src/app.txt: 1 line changed\n  2 - \"beta\"\n  2 + \"BETA\"" {
 		t.Fatalf("edit: %q", got)
 	}
 	// the legacy form, and an edits array sent as a string
@@ -129,9 +129,9 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 	}
 	// a file written over says what became of it, and a new table what a table seldom means to have
 	for _, one := range [][2]string{
-		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "Successfully wrote to src/app.txt\nchanged src/app.txt: 1 line taken out\n  3 - \"GAMMA\""},
-		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "Successfully wrote to src/app.txt\nsaved src/app.txt again, and nothing in it changed"},
-		{`{"path":"other/sums.csv","content":"who,sum\nOrin,1\nwho,sum\nPell,2\n"}`, "Successfully wrote to other/sums.csv\n  line 3 is the header once more, counted as a row: \"who,sum\""},
+		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "[sidecar] changed src/app.txt: 1 line taken out\n  3 - \"GAMMA\""},
+		{`{"path":"src/app.txt","content":"ALPHA\nBETA\n"}`, "[sidecar] Nothing was changed: src/app.txt was saved again as it was"},
+		{`{"path":"other/sums.csv","content":"who,sum\nOrin,1\nwho,sum\nPell,2\n"}`, "[sidecar] new other/sums.csv, 4 lines (columns who,sum)\n  line 3 is the header once more, counted as a row: \"who,sum\""},
 	} {
 		if got := run("write", one[0]); got != one[1] {
 			t.Errorf("%s: %q", one[0], got)

@@ -1,0 +1,436 @@
+[
+ {
+  "script": "ifconfig",
+  "real": {
+   "stdout": "lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\n        inet 127.0.0.1  netmask 255.0.0.0\n        inet6 ::1  prefixlen 128  scopeid 0x10<host>\n        loop  txqueuelen 1000  (Local Loopback)\n        RX packets 0  bytes 0 (0.0 B)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 0  bytes 0 (0.0 B)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -s",
+  "real": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\nlo              65536        0      0      0 0             0      0      0      0 LRU\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\nur-main          1280     5120      0      0 0          3001      0      0      0 MOPRU\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig ur-main",
+  "real": {
+   "stdout": "",
+   "stderr": "ur-main: error fetching interface information: Device not found\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -s ur-main",
+  "real": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\n",
+   "stderr": "ur-main: error fetching interface information: Device not found\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\nur-main          1280     5120      0      0 0          3001      0      0      0 MOPRU\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig ur-main inet",
+  "real": {
+   "stdout": "",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "ur-main: flags=4305<UP,POINTOPOINT,RUNNING,NOARP,MULTICAST>  mtu 1280\n        inet 100.72.3.7  netmask 255.255.0.0  destination 100.72.3.7\n        RX packets 5120  bytes 4193280 (3.9 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 3001  bytes 412009 (402.3 KiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n        tunnel up  since 2026-12-29T15:00:00Z\n        bridge enforcing_doc: the network's rules are in force, with an access list that says who reaches what\n        network plum-home  0193f1a2-0000-0000-0000-000000000001\n        block 100.72.0.0/16\n        ipv6 none: the network's addresses are IPv4, and IPv6 traffic is refused, as no exit carries it, and programs fall back to IPv4\n        resolver 100.72.0.53  zones plum-home.example 72.100.in-addr.arpa  names 2\n        route 100.72.0.0/16\n        egress exits  default egress on  route local on\n        default via lantern\n        device lantern  100.72.1.9  exit  link up  round trip 24 ms  last used 2026-12-29T15:12:00Z  direct or by relay\n\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -s | head -n 1",
+  "real": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -v -s | wc -l",
+  "real": {
+   "stdout": "2\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig > /dev/null; echo $?",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -v > /dev/null && echo shown",
+  "real": {
+   "stdout": "shown\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | grep -c '^[^ ].*: flags=[0-9]*<UP,.*>  mtu [0-9]*$'",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | grep -o ' [RT]X errors .*'",
+  "real": {
+   "stdout": " RX errors 0  dropped 0  overruns 0  frame 0\n TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | awk '/inet /{print $1, $3}'",
+  "real": {
+   "stdout": "inet netmask\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | sed -n 's/^        \\(.\\)X packets [0-9]*  bytes [0-9]* ([0-9]*\\.[0-9] [KMG]*i*B)$/\\1/p'",
+  "real": {
+   "stdout": "R\nT\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | tail -n 1 | wc -c",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig ''",
+  "real": {
+   "stdout": "",
+   "stderr": ": error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig nosuch 2> /dev/null | wc -c",
+  "real": {
+   "stdout": "0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig < /dev/null > /dev/null",
+  "real": {
+   "stdout": "",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig | grep nosuch",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig nosuch",
+  "real": {
+   "stdout": "",
+   "stderr": "nosuch: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -a nosuch",
+  "real": {
+   "stdout": "",
+   "stderr": "nosuch: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -s nosuch",
+  "real": {
+   "stdout": "Iface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\n",
+   "stderr": "nosuch: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -v nosuch",
+  "real": {
+   "stdout": "",
+   "stderr": "nosuch: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig a-name-that-is-longer-than-an-interfaces",
+  "real": {
+   "stdout": "",
+   "stderr": "a-name-that-is-: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig nosuch up",
+  "real": {
+   "stdout": "",
+   "stderr": "nosuch: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  }
+ },
+ {
+  "script": "ifconfig nosuch down",
+  "real": {
+   "stdout": "",
+   "stderr": "nosuch: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  }
+ },
+ {
+  "script": "ifconfig nosuch 100.64.1.2",
+  "real": {
+   "stdout": "",
+   "stderr": "SIOCSIFADDR: Operation not permitted\nnosuch: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  }
+ },
+ {
+  "script": "ifconfig -z",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `-z' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -as",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `-as' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `-' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig --",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `--' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig --all",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `--all' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -a --no-such-option nosuch",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `--no-such-option' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig -s -z",
+  "real": {
+   "stdout": "",
+   "stderr": "ifconfig: option `-z' not recognised.\nifconfig: `--help' gives usage information.\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig nosuch || echo none",
+  "real": {
+   "stdout": "none\n",
+   "stderr": "nosuch: error fetching interface information: Device not found\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig > dir",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: dir: Is a directory\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig lo",
+  "real": {
+   "stdout": "lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\n        inet 127.0.0.1  netmask 255.0.0.0\n        inet6 ::1  prefixlen 128  scopeid 0x10<host>\n        loop  txqueuelen 1000  (Local Loopback)\n        RX packets 0  bytes 0 (0.0 B)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 0  bytes 0 (0.0 B)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "lo: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig lo up",
+  "real": {
+   "stdout": "",
+   "stderr": "SIOCSIFFLAGS: Operation not permitted\n",
+   "status": 255
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "lo: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  }
+ },
+ {
+  "script": "ifconfig ur-main up",
+  "real": {
+   "stdout": "",
+   "stderr": "ur-main: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "ifconfig: nothing changed. To bring the tunnel up, a person runs ur tun\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig ur-main down",
+  "real": {
+   "stdout": "",
+   "stderr": "ur-main: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "ifconfig: nothing changed. To take the tunnel down, a person runs ur tun down\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig ur-main 100.64.1.2",
+  "real": {
+   "stdout": "",
+   "stderr": "SIOCSIFADDR: Operation not permitted\nur-main: ERROR while getting interface flags: No such device\n",
+   "status": 255
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "ifconfig: nothing changed. To claim an address, a person runs ur tun ip 100.64.1.2\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig ur-main mtu 1400",
+  "real": {
+   "stdout": "",
+   "stderr": "SIOCSIFMTU: Operation not permitted\n",
+   "status": 1
+  },
+  "ours": {
+   "stdout": "",
+   "stderr": "ifconfig: nothing changed. A person changes the tunnel with ur tun, ur tun down and ur tun ip\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig --help 2> /dev/null | head -n 1",
+  "real": {
+   "stdout": "Usage:\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -h > /dev/null 2>&1; echo $?; ifconfig '-?' > /dev/null 2>&1; echo $?; ifconfig -help > /dev/null 2>&1; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig --version > /dev/null; echo $?; ifconfig -V > /dev/null; echo $?; ifconfig -version > /dev/null; echo $?",
+  "real": {
+   "stdout": "0\n0\n0\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig --version",
+  "real": {
+   "stdout": "net-tools 2.10\n",
+   "status": 0
+  },
+  "ours": {
+   "stdout": "ifconfig (ur bash), as in net-tools 2.10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -z --help 2>&1 | head -n 1",
+  "real": {
+   "stdout": "ifconfig: option `-z' not recognised.\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig -s nosuch 2> /dev/null | wc -l",
+  "real": {
+   "stdout": "1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "ifconfig nosuch > /tmp/out 2>&1; cat /tmp/out",
+  "real": {
+   "stdout": "nosuch: error fetching interface information: Device not found\n",
+   "status": 0,
+   "changes": [
+    "file 08b96d0b26db585b /tmp/out"
+   ]
+  }
+ },
+ {
+  "script": "ifconfig NOSUCH; ifconfig nosuch:1",
+  "real": {
+   "stdout": "",
+   "stderr": "NOSUCH: error fetching interface information: Device not found\nnosuch:1: error fetching interface information: Device not found\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "ifconfig < missing.txt",
+  "real": {
+   "stdout": "",
+   "stderr": "bash: line 1: missing.txt: No such file or directory\n",
+   "status": 1
+  }
+ }
+]

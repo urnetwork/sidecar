@@ -95,11 +95,9 @@ func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 				}
 				objects := publisher.writer.world.otherRef(EvsLfsRefName)
 				objects.mode = protocol.EvsRefMode_EVS_REF_FILE
-				evsPrefixTestSealName(t, objects, string(EvsLfsRefName))
 			}
 			index := source.writer.world.otherRef(EvsIndexRefName)
 			index.mode = protocol.EvsRefMode_EVS_REF_FILE
-			evsPrefixTestSealName(t, index, string(EvsIndexRefName))
 			storageMergeIndexTestPush(index)
 			if row.held {
 				if _, err := NewEvsLfsStore(source.writer.repo).Put(t.Context(), oid, int64(len(content)), bytes.NewReader(content)); err != nil {
@@ -163,7 +161,6 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 				}
 				objects := writer.world.otherRef(EvsLfsRefName)
 				objects.mode = protocol.EvsRefMode_EVS_REF_FILE
-				evsPrefixTestSealName(t, objects, string(EvsLfsRefName))
 				setWindow(writer, 14)
 				if writer == test.destination {
 					version, _ := objects.head()
@@ -174,7 +171,6 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 			}
 			index := test.source.world.otherRef(EvsIndexRefName)
 			index.mode = protocol.EvsRefMode_EVS_REF_FILE
-			evsPrefixTestSealName(t, index, string(EvsIndexRefName))
 			storageMergeIndexTestPush(index)
 			setWindow(test.source, 30)
 			if _, err := NewEvsLfsStore(test.source.repo).Put(t.Context(), oid, int64(len(content)), bytes.NewReader(content)); err != nil {

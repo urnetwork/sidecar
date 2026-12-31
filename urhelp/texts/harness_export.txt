@@ -1,0 +1,18 @@
+ur harness export: a run as a session file that Pi opens
+
+Writes the run as JSON lines, with every step and what the model saw. Mail
+addresses and phone numbers in it are replaced by codes. ur asks you first, as a
+copy that has left can't be called back, and your record says that it was made.
+
+Options:
+  --out=<path>  a new file to write; to standard output if left out
+
+Examples:
+  ur harness export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --out=garden.jsonl
+      the run in the file garden.jsonl, after your yes
+  ur harness export 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 | gzip > garden.gz
+      the same through a pipe
+
+See also:
+  ur harness runs
+  ur harness continue

@@ -99,15 +99,19 @@ type ServiceComponent struct {
 	policy        func() (*ComputePolicyView, error)
 	// See ServiceComponentArgs.PolicyInstalling.
 	policyInstalling func() bool
-	disclosures      *ConnectDisclosureCheck
-	definitions      func() (ServiceDefinitionSource, error)
-	secrets          func() (*SecretMatcher, error)
-	secretMatch      *SecretMatchSettings
-	entries          ServiceEffectEntries
-	safety           *SafetySettings
-	clock            Clock
-	log              Logger
-	rates            *serviceRates
+	// The zone that an answer's time is in, nil for UTC.
+	zone        func() *TimeZone
+	disclosures *ConnectDisclosureCheck
+	definitions func() (ServiceDefinitionSource, error)
+	secrets     func() (*SecretMatcher, error)
+	secretMatch *SecretMatchSettings
+	entries     ServiceEffectEntries
+	safety      *SafetySettings
+	clock       Clock
+	log         Logger
+	rates       *serviceRates
+	// what a git host answered to this device's own reads
+	held *serviceHeldAnswers
 	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
@@ -141,6 +145,7 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 	return &ServiceComponent{
 		humanInput:       args.HumanInput,
 		settings:         settings,
+		held:             newServiceHeldAnswers(settings),
 		store:            args.Store,
 		client:           args.Client,
 		policy:           args.Policy,
@@ -380,6 +385,7 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 	}
 	// The owner-bound repository is a compute component. Its lookup
 	// cannot succeed until the Sidecar has published the entire set.
+	component.zone = sidecar.TimeZone
 	component.humanProvider = sidecar.humanInputProvider
 	component.humanRefusal = sidecar.humanInputRefusal
 	component.unregisterLookup = sidecar.RegisterEffectLookup(SidecarActionServiceWrite, component.Lookup)

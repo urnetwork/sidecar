@@ -1,0 +1,24 @@
+ur open: open a file in your editor, by its path or by a few words
+
+Words find files as ur find does; where more than one fits, you choose from a
+list. It opens in the editor that VISUAL or EDITOR names, or else in one that ur
+has. What you save goes back to the repository or the folder. A picture or an
+archive is exported to a file instead. It needs a terminal.
+
+Options:
+  <words>  a path here, an address such as ur://plum-home/lantern/README.md, or
+      words from its name or about it
+  --host=<host>  a file on another device or enclave whose agent you are
+      watching from here: device:<id> or enclave:<name>
+
+Examples:
+  ur open README.md
+      the file in this folder, or else the ones with that name
+  ur open ur://plum-home/house/garden/plan.md
+      a file of a repository
+  ur open plumber invoice
+      what fits these words, to choose from
+
+See also:
+  ur find
+  ur cat

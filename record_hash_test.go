@@ -650,7 +650,7 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 			},
 			err: ErrRecordStoredInvalid,
 		},
-		"action version 9": {
+		"action version 11": {
 			change: func(request *protocol.ApprovalRequest) {
 				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01), 6 with §13.17's v1 (QD-1510) and 7
 				// with BR5 (QD-1867). Versions 8 to 10 are the requested Harness grant's, a mail category's and a request for

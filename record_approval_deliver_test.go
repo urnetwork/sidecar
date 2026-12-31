@@ -366,7 +366,7 @@ func TestApproverDeliversItsCancel(t *testing.T) {
 	}
 	world.keys.err = errApprovalDeliveryKey
 	another := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
-	if err := world.approver.Decide(t.Context(), another.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: another.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), another.ApprovalId(), testShownDenial(another), SidecarActConfirmed, nil); err != nil {
 		t.Errorf("a denial whose requester has no key yet: %v", err)
 	}
 	if world.decisionCount() != 1 || len(world.delivered()) != 1 {
@@ -421,7 +421,7 @@ func TestAnswerWaitsForItsDeliveryUpToATimeout(t *testing.T) {
 			if cancel {
 				answered <- world.approver.Cancel(ctx, request.ApprovalId(), SidecarActConfirmed)
 			} else {
-				answered <- world.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
+				answered <- world.approver.Decide(ctx, request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil)
 			}
 		}()
 		<-silent.asked
@@ -464,7 +464,7 @@ func TestOwedApprovalDeliveryIsFiledAgain(t *testing.T) {
 	deny := func(address string) *StoredApprovalRequest {
 		t.Helper()
 		request := world.put(world.requesterId, testApproverDnsSet(t, address), "")
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil); err != nil {
 			t.Fatal(err)
 		}
 		return request
@@ -532,7 +532,7 @@ func TestOwedApprovalDeliveryOutlastsItsDevicesSuspension(t *testing.T) {
 		}
 		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
 		world.keys.err = errApprovalDeliveryKey
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil); err != nil {
 			t.Fatal(err)
 		}
 		world.keys.err = nil
@@ -575,7 +575,7 @@ func TestOwedApprovalDeliveryOutlastsAHeldLogAndALockedStore(t *testing.T) {
 		}
 		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
 		world.keys.err = errApprovalDeliveryKey
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownDenial(request), SidecarActConfirmed, nil); err != nil {
 			t.Fatal(err)
 		}
 		world.keys.err = nil

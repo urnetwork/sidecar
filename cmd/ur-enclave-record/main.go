@@ -1,7 +1,9 @@
+//go:build !js
+
 // ur-enclave-record is the release builder's half of a recorded boot of the enclave image (enclave_recorded_boot.go):
 // it writes the metadata a VM of the image starts with, and reads what the VM measured from its console. The VM is made
 // and deleted by build's cloud/record-boot.zsh, under the builder's own account at the cloud. It holds no key and dials
-// nothing.
+// nothing. No browser runs it, and a page's builds have not all the machine's form (cloud_gcp_recorded.go).
 //
 //	ur-enclave-record launch <gcp|aws> <image version> <payload root sha256> <folder>
 //	    writes ur-bootstrap, ur-nonce and ur-invite into folder, which must be there and hold none of them. They belong

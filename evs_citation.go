@@ -15,6 +15,9 @@
 //     for good) only from its path's base or a removed path, never through a reuse source;
 //   - no slot a versionless version names named by another path's version, but the rename target of the push
 //     removing that path (plan-EVS2-slot-rename);
+//   - no slot that a versioned version may name (one the version it takes the slot from names, when that is versioned or
+//     cites versioned content itself) in a versionless version with no kind-1 locator: such a version's slots go with
+//     its content, and a slot of a versioned version stays (I-EVS-9; EvsCitesVersionedContent);
 //   - each kind-5 segment, and each slot of a removed versionless path, named by at most one new version of the push.
 //
 // What it cannot see it is told: the push's staged ids and versionless uploads (a replaying reader passes the push's
@@ -63,11 +66,6 @@ type EvsCitationSources struct {
 	Reuse []*EvsCitedVersion
 }
 
-// Whether a version is versionless: versioning 1 or 2.
-func evsVersionless(entry *protocol.EvsEntryVersion) bool {
-	return entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
-}
-
 // A path's identity across refs: its ref and token path.
 type evsCitationPath struct {
 	refId     Id
@@ -112,11 +110,13 @@ func evsCitationNamesOf(entries ...*protocol.EvsEntryVersion) *evsCitationNames 
 	return names
 }
 
-// A slot a source version names: whose path, whether versionless, and whether the push removes that path.
+// A slot a source version names: whose path, whether versionless, whether the push removes that path, and whether a
+// versioned version may name the slot: the source itself, or one whose content the source cites.
 type evsCitationSlotSource struct {
 	path        evsCitationPath
 	versionless bool
 	removed     bool
+	versioned   bool
 }
 
 // §11.7's citation rule over a push's new versions, or a part's, with what they may cite: nil, or ErrEvsVersioning
@@ -142,6 +142,7 @@ func EvsCheckCitation(citations []*EvsCitation, sources *EvsCitationSources) err
 		for _, slotId := range entry.GetSlotIds() {
 			slotSources[string(slotId)] = append(slotSources[string(slotId)], &evsCitationSlotSource{
 				path: path, versionless: evsVersionless(entry), removed: removed,
+				versioned: !evsVersionless(entry) || EvsCitesVersionedContent(entry),
 			})
 		}
 	}
@@ -209,9 +210,13 @@ func EvsCheckCitation(citations []*EvsCitation, sources *EvsCitationSources) err
 				}
 			}
 		}
+		letsSlotsGo := versionless && !EvsCitesVersionedContent(version)
 		for _, slotId := range version.GetSlotIds() {
 			slotNamers[string(slotId)] = append(slotNamers[string(slotId)], citation)
 			for _, source := range slotSources[string(slotId)] {
+				if letsSlotsGo && source.versioned {
+					return fmt.Errorf("%w: a slot a versioned version may name, in a versionless version citing no versioned content", ErrEvsVersioning)
+				}
 				if source.path == path || source.removed {
 					continue
 				}

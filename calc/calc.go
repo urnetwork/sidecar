@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 const (
@@ -57,6 +59,9 @@ type Args struct {
 	HasHeader func(rows [][]string) (named bool, told bool)
 	// The time now in the zone whose day TODAY is, nil for the device's own.
 	Now func() time.Time
+	// That zone as a sentence has it, with whose it is: "America/Chicago, the network's time zone". Nil, or "", for its name
+	// alone.
+	ZoneText func() string
 	// What the answers call it, "ur calc" for "".
 	Name string
 	// Nil for the defaults.
@@ -224,7 +229,7 @@ func (self *run) open(ctx context.Context, names []string) error {
 		if name != standardInput {
 			file, err := self.args.Files.Open(ctx, name)
 			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return fmt.Errorf("%s: %w", ownline.Name(name), err)
 			}
 			defer file.Close()
 			reader, shown = file, name
@@ -233,7 +238,7 @@ func (self *run) open(ctx context.Context, names []string) error {
 		if reader != nil {
 			var err error
 			if data, err = io.ReadAll(io.LimitReader(reader, int64(left)+1)); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return fmt.Errorf("%s: %w", ownline.Name(name), err)
 			}
 		}
 		if left -= len(data); left < 0 {

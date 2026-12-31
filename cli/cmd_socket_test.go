@@ -136,9 +136,9 @@ func TestUrSocketAndShareSayWhatAnUnansweredCallMayLeave(t *testing.T) {
 		{method: sidecar.DaemonMethodSocketDial, argv: []string{"ur", "socket", "dial", "db/primary", "--listen=15432"},
 			wants: []string{"ur socket shows whether it forwards", "ur socket drain db/primary"}},
 		{method: sidecar.DaemonMethodShareAdd, argv: []string{"ur", "share", "add", path},
-			wants: []string{"ur share ls shows whether it is served", "ur share rm "}},
+			wants: []string{"ur share shows whether it is served", "ur share rm "}},
 		{method: sidecar.DaemonMethodShareRemove, argv: []string{"ur", "share", "rm", strings.Repeat("a", 26)},
-			wants: []string{"ur share ls shows whether its link still redeems"}},
+			wants: []string{"ur share shows whether its link still redeems"}},
 	} {
 		func() {
 			daemon := &testUrSocketDaemon{}
@@ -180,8 +180,8 @@ func TestUrSocketAndShareTellAnUnansweredCallFromOneNeverTaken(t *testing.T) {
 	}{
 		{method: sidecar.DaemonMethodSocketListen, argv: []string{"ur", "socket", "listen", "db/primary", "5432"}, next: "ur socket shows whether it listens"},
 		{method: sidecar.DaemonMethodSocketDial, argv: []string{"ur", "socket", "dial", "db/primary", "--listen=15432"}, next: "ur socket shows whether it forwards"},
-		{method: sidecar.DaemonMethodShareAdd, argv: []string{"ur", "share", "add", path}, next: "ur share ls shows whether it is served"},
-		{method: sidecar.DaemonMethodShareRemove, argv: []string{"ur", "share", "rm", strings.Repeat("a", 26)}, next: "ur share ls shows whether its link still redeems"},
+		{method: sidecar.DaemonMethodShareAdd, argv: []string{"ur", "share", "add", path}, next: "ur share shows whether it is served"},
+		{method: sidecar.DaemonMethodShareRemove, argv: []string{"ur", "share", "rm", strings.Repeat("a", 26)}, next: "ur share shows whether its link still redeems"},
 	}
 	run := func(socketPath string, callTimeout time.Duration, argv []string) string {
 		t.Helper()
@@ -243,6 +243,26 @@ func TestUrSocketAndShareTellAnUnansweredCallFromOneNeverTaken(t *testing.T) {
 		if said := run(hanging, 200*time.Millisecond, c.argv); !strings.Contains(said, "nothing was asked of it") || strings.Contains(said, c.next) {
 			t.Errorf("%s of a daemon that takes no call: stderr %q", c.method, said)
 		}
+	}
+}
+
+// A call beside a daemon that has the instance's lock and neither answers nor ends says which lock is held, once the wait
+// for it is over. To run the command again, as a call that found no answer in time says, would wait for the same daemon.
+func TestUrCallBesideADaemonThatNeverClosesNamesItsLock(t *testing.T) {
+	directory := shortTestDirectory(t)
+	held, err := sidecar.LockDaemonState(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	cli, _, stderr := newTestUrCli(filepath.Join(directory, "s"))
+	cli.settings.CloseTimeout = 20 * time.Millisecond
+	if code := cli.main(t.Context(), []string{"ur", "socket", "dial", "db/primary", "--listen=15432"}); code != urExitFailed {
+		t.Errorf("exit %d", code)
+	}
+	if said := stderr.String(); !strings.Contains(said, "it neither answers nor ends") || !strings.Contains(said, filepath.Join(directory, "lock")) ||
+		strings.Contains(said, "run this again") {
+		t.Errorf("a call beside a daemon that never closes: %q", said)
 	}
 }
 

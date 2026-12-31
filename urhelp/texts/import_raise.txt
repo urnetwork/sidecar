@@ -1,0 +1,17 @@
+ur import raise: let a skill pack cost more this month
+
+Works once it has used up its limit for the month. ur asks you first. Where one
+of your devices has to approve it, run the same command again after that.
+
+Options:
+  <usd>  the new limit for this month in dollars, more than it is now
+
+Examples:
+  ur import raise garden-skills 30
+      up to $30 this month, after your yes
+  ur import raise garden-skills 30 --network=plum-home
+      the one of the network plum-home
+
+See also:
+  ur import show
+  ur compute

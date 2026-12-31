@@ -29,9 +29,11 @@ import (
 	"maps"
 	"math"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -76,6 +78,16 @@ type HarnessScriptWatch interface {
 	// What a command that changes files couldn't do, by whole names, the file's and where it should have gone, and why. The
 	// command is "" for a redirection.
 	Failed(command string, names []string, reason string)
+	// A command that is there to change files begins, by its name.
+	Changing(command string)
+	// What a command asked of the script's files, and what came of it (harness_change_heard.go).
+	Asked(change *HarnessScriptChange)
+	// A file that a command left as it is where it was called to change it, and why.
+	Kept(name string, reason string)
+	// What the script's words are there to change, whether it ran or not: commands' names, and "> a.md".
+	Changes(commands []string)
+	// The folders that the script made and left empty.
+	Empty(names []string)
 }
 
 type HarnessNearSettings struct {
@@ -219,6 +231,10 @@ func harnessPatternText(pattern string, search *HarnessScriptSearch) string {
 		return pattern
 	}
 	text, runes := []rune{}, []rune(pattern)
+	if !search.Names {
+		// how often something stands there is no word of it
+		runes = []rune(harnessBracesPattern().ReplaceAllString(pattern, "{}"))
+	}
 	for i := 0; i < len(runes); i++ {
 		switch r := runes[i]; {
 		case r == '\\' && i+1 < len(runes):
@@ -265,6 +281,9 @@ func harnessPatternText(pattern string, search *HarnessScriptSearch) string {
 	}
 	return string(text)
 }
+
+// A count in braces, as grep takes it with backslashes and without.
+var harnessBracesPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\\?\{\d*,?\d*\\?\}`) })
 
 // The one letter that a class of both its cases stands for, a space for any other class.
 func harnessClassLetter(class []rune) rune {
@@ -477,9 +496,9 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	for _, pattern := range self.search.Patterns {
 		given = append(given, strconv.Quote(harnessNoteLine(pattern, 0, settings)))
 	}
-	first := "Nothing holds " + harnessNoteNames(given, settings) + "."
+	first := "Nothing holds " + harnessNoteFirst(given, settings) + "."
 	if self.search.Names {
-		first = "No name fits " + harnessNoteNames(given, settings) + "."
+		first = "No name fits " + harnessNoteFirst(given, settings) + "."
 	}
 	files, tokens := self.nearest(), self.nearestTokens()
 	searched := harnessCounted(self.fileCount, "file", "files") + " searched"
@@ -547,7 +566,7 @@ func (self *harnessNearSearch) text(settings *HarnessNoteSettings, header func(n
 	default:
 		words := []string{}
 		for _, word := range append([]string{strings.Join(self.words, "|")}, self.search.Places...) {
-			words = append(words, harnessNoteWord(HarnessSanitizeLine(word)))
+			words = append(words, harnessNoteWord(word))
 		}
 		command := "grep -ril "
 		if 1 < len(self.words) {
@@ -577,7 +596,7 @@ func (self *harnessNearSearch) nearLines(files []*harnessNearFile, tokens []*har
 	}
 	if len(files) == 0 {
 		for _, token := range tokens {
-			lines = append(lines, fmt.Sprintf("  %s  in %s, as %s%s", HarnessSanitizeLine(token.text), harnessCounted(token.fileCount, one, many), self.place(token.name, token.line),
+			lines = append(lines, fmt.Sprintf("  %s  in %s, as %s%s", harnessShownName(token.text), harnessCounted(token.fileCount, one, many), self.place(token.name, token.line),
 				self.shown(token.name, token.line, token.shown, named, settings, header)))
 		}
 	}
@@ -658,16 +677,16 @@ func (self *harnessNearSearch) there(settings *HarnessNoteSettings) string {
 		return cmp.Or(cmp.Compare(kindCounts[b], kindCounts[a]), strings.Compare(a, b))
 	})
 	for i, kind := range kinds {
-		kinds[i] = fmt.Sprintf("%s %d", kind, kindCounts[kind])
+		kinds[i] = fmt.Sprintf("%s %d", harnessShownName(kind), kindCounts[kind])
 	}
-	return first + harnessNoteNames(kinds, settings)
+	return first + harnessNoteFirst(kinds, settings)
 }
 
 func (self *harnessNearSearch) place(name string, line int) string {
 	if name == "-" {
 		name = "standard input"
 	}
-	name = HarnessSanitizeLine(name)
+	name = harnessShownName(name)
 	if 0 < line {
 		name += ":" + strconv.Itoa(line)
 	}

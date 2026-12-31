@@ -38,7 +38,7 @@ const (
 // How the call of entry stands, by the acts that it began and by its request.
 func (self *harnessParkedCalls) effectOf(entry *harnessParkedCall) harnessParkedEffect {
 	self.stateLock.Lock()
-	approvalId, action := entry.view.ApprovalId, entry.action
+	approvalId, action, shared := entry.view.ApprovalId, entry.action, entry.shared
 	self.stateLock.Unlock()
 	effect := harnessParkedNotDone
 	for _, act := range entry.agent.run.openActs.begunBy(entry.toolCall.Id) {
@@ -53,7 +53,8 @@ func (self *harnessParkedCalls) effectOf(entry *harnessParkedCall) harnessParked
 		}
 		effect = max(effect, found)
 	}
-	if approvalId != (Id{}) && self.harness.approvals != nil {
+	// a shared request says what came of another call's act
+	if approvalId != (Id{}) && !shared && self.harness.approvals != nil {
 		// an act that is settled is not among them, and its request still says what came of it
 		payloadSha256 := []byte(nil)
 		if action != nil {

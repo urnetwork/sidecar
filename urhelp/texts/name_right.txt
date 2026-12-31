@@ -1,0 +1,26 @@
+ur name right: claim a name because of a trademark, or because it is yours
+
+It is free and needs no account. A person reviews the claim, and the network
+that has the name has 20 days to answer. You get an email with a link to the
+case. ur asks you before it sends anything. An agent can't do this.
+
+Options:
+  <name>  the name that you claim
+  --ground=<ground>  registered for a registered trademark, unregistered for one
+      in use, or likeness for your own name
+  --claimant=<who>  who claims it: a person or a company
+  --email=<address>  where the link to the case goes
+  --mark=<mark>  the trademark
+  --office=<office>  where it is registered
+  --number=<number>  its number there
+  --for=<whom>  whom you act for, if not for yourself
+
+Examples:
+  ur name right plum --ground=likeness --claimant=Dana --email=dana@plum.example
+      claims your own name, after your yes
+  ur name right plum --ground=unregistered --claimant=Plum --email=d@p.example
+      for a mark that Plum uses and hasn't registered
+
+See also:
+  ur name claim
+  ur name report

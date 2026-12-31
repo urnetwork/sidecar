@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -85,11 +86,12 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 		if json.Unmarshal(envelope.Data, out) != nil || out.Held || out.Encoding != "utf-8" || out.State != "kept" {
 			return result.shownText()
 		}
-		text, notes, guidance = out.Content, self.fileNotes(ctx, call, out), out.Guidance
+		text, guidance = out.Content, out.Guidance
 		if result.Trust == HarnessToolUntrusted {
 			// the loop's own marks are around the whole of it, and leave none standing inside
 			text = harnessWithoutMarks(text)
 		}
+		notes = self.fileNotes(ctx, call, out, text)
 		self.runMemory(call.run.runId).noteText(&harnessReadText{name: out.Path, text: text})
 	}
 	parts := []string{}
@@ -105,12 +107,13 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 }
 
 // What there is to say of a file that was read: which it is and at what version, and what a script that reads it is told
-// (harness_shell_notes.go).
-func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out *harnessEvsReadOut) string {
+// (harness_shell_notes.go). text is what the answer gives of it, without marks. Of a file that the run itself wrote after it
+// had read something from outside no line is said, only numbers.
+func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out *harnessEvsReadOut, text string) string {
 	network, settings := self.harness.network, DefaultHarnessShellNoteSettings()
 	newest := &harnessFileVersion{version: out.Version, time: out.Time}
-	if uint64(len(out.Content)) == out.Size {
-		newest.text = &out.Content
+	if uint64(len(text)) == out.Size {
+		newest.text = &text
 	}
 	first := harnessVersionText(out.Path, newest)
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
@@ -122,12 +125,19 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 	defer cancel()
 	// it takes nothing untrusted, and so nothing of a file whose text is fenced, since what is said here isn't
 	look := newHarnessQuietLook(network, self.harness.clock, &harnessShellGuard{network: network, call: call})
-	read := look.read(ctx, harnessShellPlace{repoId: file.RepoId, ref: file.Ref, path: file.Path}, out.Version)
+	memory := self.runMemory(call.run.runId)
+	held := memory.file(places.Path(file.RepoId, file.Path))
+	isEdited := held != nil && held.isEdited
+	read := look.readOwn(ctx, harnessShellPlace{repoId: file.RepoId, ref: file.Ref, path: file.Path}, out.Version, isEdited)
 	if read == nil {
 		return first
 	}
 	seen := &harnessShellSeen{settings: settings, check: call.run.checkedText, reads: []*harnessShellRead{read}}
-	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: out.Content, agentId: call.AgentId(), memory: self.runMemory(call.run.runId)}
+	if newest := look.readOwn(ctx, read.place, 0, isEdited); newest != nil && !newest.version.Copied && out.Version < newest.version.Version {
+		// an older one says what it is
+		seen.reads, seen.olderReads = nil, []*harnessOlderRead{{name: out.Path, version: out.Version}}
+	}
+	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: text, agentId: call.AgentId(), memory: memory, isOpened: true}
 	files := noter.notes(ctx).files
 	if text := seen.check(string(read.content)); newest.text == nil {
 		newest.text = &text
@@ -142,11 +152,16 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 	return strings.TrimSuffix(first+"\n"+files, "\n")
 }
 
-// What a write or an edit did, "" for one that waits, which the answer's members tell of.
+// What a write or an edit did, "" where that isn't known.
 func (self *harnessEvsWriteOut) changeText() string {
-	switch name := HarnessSanitizeLine(self.Path); {
-	case self.QueueId != "" || name == "":
+	switch name := harnessShownName(self.Path); {
+	case name == "":
 		return ""
+	case self.QueueId != "":
+		return cmp.Or(self.Changed, "changed "+name) + "\nit waits on this device until the network can be reached, with base_queue_id " + self.QueueId + " for your next change of it" +
+			map[bool]string{true: ". " + strconv.Itoa(self.QueueCount) + " changes wait in all"}[1 < self.QueueCount]
+	case self.Status == harnessEvsUnpushedState && self.Changed != "":
+		return self.Changed + "\nit is in your copy of the repository, and not pushed yet"
 	case self.Status == harnessEvsUnpushedState:
 		return "saved " + name + " in your copy of the repository, and not pushed yet"
 	case self.Status != "written" || self.Version == 0:
@@ -156,6 +171,31 @@ func (self *harnessEvsWriteOut) changeText() string {
 	default:
 		return self.Changed + "\nit is version " + strconv.FormatUint(self.Version, 10) + " now"
 	}
+}
+
+// Sets what a write of one file changed apart from the answer's members, as a line of ours: a member's text has its line
+// breaks written out. write and edit on a path of the network answer with that line alone. evs_write and evs_delete keep
+// their members, by which a signed record of theirs shows who wrote a version (harness_release_writer.go).
+func (self *HarnessToolResult) tellChange(toolName string) {
+	switch {
+	case self.answerKind != "":
+		return
+	case toolName == "write" || toolName == "edit":
+		// one in the workspace has said it in lines already
+		if strings.HasPrefix(self.Text, "{") {
+			self.answerKind = harnessAnswerChange
+		}
+		return
+	case toolName != HarnessToolEvsWrite && toolName != HarnessToolEvsDelete:
+		return
+	}
+	text, changed, ok := harnessScriptWritten(self, self.Text)
+	envelope := &harnessDesignEnvelope{}
+	if !ok || json.Unmarshal([]byte(text), envelope) != nil {
+		return
+	}
+	self.Text, self.Details = strings.TrimSuffix(text, "\n"), envelope.Data
+	self.note = strings.TrimSpace(strings.TrimPrefix(harnessOwnLines(changed+"\n"+self.note), harnessOwnLinePrefix))
 }
 
 func (self *harnessBashResult) text() string {
@@ -178,7 +218,7 @@ func (self *harnessBashResult) text() string {
 func (self *harnessEvsListOut) names() string {
 	lines := []string{}
 	for _, entry := range self.Entries {
-		line := HarnessSanitizeLine(entry.Name)
+		line := harnessShownName(entry.Name)
 		switch entry.Kind {
 		case "file":
 		case "directory", "repo":
@@ -195,7 +235,7 @@ func (self *harnessEvsListOut) names() string {
 }
 
 func (self *harnessEvsListOut) holds() string {
-	name, what := HarnessSanitizeLine(self.Path), ""
+	name, what := harnessShownName(self.Path), ""
 	switch {
 	case self.Path == evsPlaceRoot:
 		what = name + " holds " + harnessCounted(len(self.Entries)+self.More, "repository", "repositories")

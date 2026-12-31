@@ -158,9 +158,23 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 	for name, stored := range testGitHostActions(t) {
 		forms[name] = stored
 	}
-	forms["given_folder_replace"], forms["given_folder_delete"] = testGivenFolderAction(t, false), testGivenFolderAction(t, true)
-	forms["assistant_use"], forms["assistant_use_changes"] = testAssistantUseAction(t, false), testAssistantUseAction(t, true)
+	forms["assistant_use"] = testApprovalAssistantUse(t, true, AssistantAreas...)
+	forms["assistant_use_reads"] = testApprovalAssistantUse(t, false, AssistantAreaMail)
+	forms["given_folder_change"], forms["given_folder_change_deletes"] = testGivenFolderAction(t, false), testGivenFolderAction(t, true)
+	forms["repository_create_files"], forms["repository_create_git"] = testRepositoryCreateAction(t, false), testRepositoryCreateAction(t, true)
 	return forms
+}
+
+// Kind 35, an assistant that asks for areas, and to change them where change is set.
+func testApprovalAssistantUse(t *testing.T, change bool, areas ...AssistantArea) *StoredCanonicalAction {
+	t.Helper()
+	stored, err := NewAssistantUseAction(&AssistantUse{RequestId: recordIdOf(testComputeId(0x72)), Name: "Claude", Site: "assistant.example",
+		SidecarId: recordIdOf(testComputeId(0x73)), Address: "https://" + assistantHostPrefix + strings.Repeat("a", assistantHostHashCharCount) + ".net.example" + AssistantMcpPath,
+		Areas: areas, Change: change, Days: 30, Code: "123456"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
 }
 
 // Each kind's page over every form the render draws, whole, with nothing that opens or renders on this device, and with

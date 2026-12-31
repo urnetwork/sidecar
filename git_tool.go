@@ -9,8 +9,9 @@
 //	worktrees  in the agent's workspace (§7.5), counted against its cap (newGitWorkspaceFileSystem): -C names one or a
 //	           folder in one, and /evs/<repository> is the run's own copy of that repository (git_tool_folder.go). With
 //	           none, the workspace's root where it is a worktree, else the one worktree that the run has, clone or copy, or
-//	           of several the one with changes that aren't pushed, which the answer names; else the answer names the
-//	           folders that there are, with the whole call. clone makes one and init takes -C's directory
+//	           of several the one with changes that aren't pushed, or where there is none yet the only Git repository that the
+//	           agent reaches, which the answer names; else the answer names the folders that there are, with the whole call.
+//	           clone makes one and init takes -C's directory
 //	evs        a remote's repo must be one evs_repos lists for this sidecar (held by the network's state, readable by
 //	           §8's local allow, never a repo the guard keeps from agents), through the network's evs client; a push
 //	           the agent's grants do not cover is refused by evs as any write is
@@ -90,7 +91,7 @@ type gitWhichWorktreeError struct {
 func (self *gitWhichWorktreeError) Error() string {
 	text := "fatal: not a git repository"
 	if self.folder != "" {
-		text = "fatal: cannot change to '" + HarnessSanitizeLine(self.folder) + "': No such file or directory"
+		text = "fatal: cannot change to " + gitQuotedName(self.folder) + ": No such file or directory"
 	}
 	said := func(one string, many string, names []string) string {
 		if len(names) == 1 {
@@ -108,21 +109,13 @@ func (self *gitWhichWorktreeError) Error() string {
 	switch {
 	case len(held) != 0:
 		listed := strings.Join(held, ", and ")
-		return text + ". " + strings.ToUpper(listed[:1]) + listed[1:] + ": " + self.program + " -C " + gitWord(cmp.Or(self.first, slices.Concat(self.clones, self.repos)[0])) + " " + self.command
+		return text + ". " + strings.ToUpper(listed[:1]) + listed[1:] + ": " + self.program + " -C " + harnessNoteWord(cmp.Or(self.first, slices.Concat(self.clones, self.repos)[0])) + " " + self.command
 	case len(self.folders) != 0:
 		return text + ". Your person's files are in no Git repository: read and write them in " + harnessPlainNames(self.folders)
 	case self.folder != "":
 		return text
 	}
 	return errGitToolWhichWorktree.Error()
-}
-
-// A word of a command as a shell and a person read it: in quotation marks where it holds more than a name does.
-func gitWord(word string) string {
-	if gitNoteName(word) == word {
-		return word
-	}
-	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 // Counts as errGitToolWhichWorktree.
@@ -528,10 +521,12 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		return nil, errGitToolNoWorkspace
 	}
 	worktree, prefix, err := self.worktreeOf(workspace, parsed)
-	isTaken := false
+	isTaken, isOnly := false, false
 	if errors.Is(err, errGitToolWhichWorktree) && parsed.Dir == "" {
 		if worktree = self.oneWorktree(ctx, workspace); worktree != "" {
 			prefix, err, isTaken = "", nil, true
+		} else if worktree = self.onlyRepository(ctx, call, args); worktree != "" {
+			prefix, err, isOnly = "", nil, true
 		}
 	}
 	if err != nil {
@@ -566,10 +561,10 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}()
 	if prefix != "" {
 		if info, err := fileSystem.Lstat(prefix); err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("fatal: cannot change to '%s': No such file or directory", path.Join(dir, prefix))
+			return nil, fmt.Errorf("fatal: cannot change to %s: No such file or directory", gitQuotedName(path.Join(dir, prefix)))
 		}
 		if parsed.jj {
-			return nil, refusalSaying(errGitToolFolder, "ur jj takes its paths from the top of "+dir+": ur jj -C "+dir)
+			return nil, refusalSaying(errGitToolFolder, "ur jj takes its paths from the top of "+harnessShownName(dir)+": ur jj -C "+harnessNoteWord(dir))
 		}
 	}
 	run := call.Run()
@@ -622,11 +617,16 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
 		fileSystem = activity
 	}
-	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{folder: gitNoteName(cmp.Or(root, dir)), unmade: func(repository *GitRepository) string { return call.unmadeIn(ctx, repository) }}
+	cloned, unsaid := (*gitCloned)(nil), &gitUnsaid{folder: harnessNoteWord(cmp.Or(root, dir)), unmade: func(repository *GitRepository) string { return call.unmadeIn(ctx, repository) }}
+	changed := (*gitChanged)(nil)
+	if !parsed.Reads && !parsed.jj {
+		changed = &gitChanged{command: parsed.Command, folder: cmp.Or(root, dir), check: run.checkedText}
+	}
 	result := GitRun(ctx, &GitRunArgs{
-		cloned: func(made *gitCloned) { cloned = made },
-		added:  func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
-		idle:   unsaid.idle,
+		changed: changed,
+		cloned:  func(made *gitCloned) { cloned = made },
+		added:   func(repository *GitRepository, paths []string) { unsaid.added(ctx, repository, paths) },
+		idle:    unsaid.idle,
 		removes: func(repository *GitRepository, paths []string) error {
 			return call.heldGitDeletion(ctx, repository, paths)
 		},
@@ -634,6 +634,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			call.run.noteProgramGit(repository, commit, push)
 			call.wrotePushed(ctx, repository, push)
 			unsaid.published(ctx, repository, commit, push)
+			if changed != nil {
+				changed.commit, changed.push = cmp.Or(commit, changed.commit), cmp.Or(push, changed.push)
+			}
 		},
 		FileSystem: fileSystem, Dir: dir, Prefix: prefix, Root: root, Settings: self.settings, Args: parsed.Args, Quiet: parsed.Quiet, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
@@ -654,15 +657,19 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	// ours, after all that is git's
 	notes := ""
 	if isTaken {
-		notes = "[sidecar] in " + gitNoteName(cmp.Or(root, dir)) + "\n"
+		notes = "[sidecar] in " + harnessNoteWord(cmp.Or(root, dir)) + "\n"
 	}
-	notes += self.cloneNote(ctx, workspace, worktree, cloned)
+	cloneNote := self.cloneNote(ctx, workspace, worktree, cloned)
+	if changed != nil && cloneNote == "" {
+		notes += changed.text(result, unsaid.line)
+	}
+	notes += cloneNote
 	if !parsed.jj {
 		notes += unsaid.line
 	}
 	if result.ExitCode == 0 && !parsed.jj {
 		if !isCopy {
-			notes += self.placeNote(parsed, worktree)
+			notes += self.placeNote(call, parsed, worktree)
 		}
 		if parsed.Command == "status" || parsed.Command == "clone" && worktree != "." {
 			notes += self.besideNote(ctx, workspace, worktree)
@@ -707,7 +714,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	succeeded = result.ExitCode == 0
-	return gitToolAnswer(ctx, result.ExitCode, stdout, stderr, notes, guidance, details, trust), nil
+	answer := gitToolAnswer(ctx, result.ExitCode, stdout, stderr, notes, guidance, details, trust)
+	if isOnly {
+		// before git's own words, since they are of a folder that the call didn't name
+		first := "[sidecar] in " + harnessShownName(dir) + ", the only Git repository here\n"
+		answer.Text, answer.own = first+answer.Text, append([]string{first}, answer.own...)
+	}
+	return answer, nil
 }
 
 // A command's answer, notes being what is ours and guidance what the repository's own files say. A script reads git's output

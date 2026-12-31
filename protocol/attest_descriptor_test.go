@@ -21,7 +21,7 @@ var testAttestFields = map[protoreflect.Name][]string{
 		"6 profile_review string", "7 tcb string", "8 gpus repeated string", "9 policy_version uint64",
 		"10 evidence_sha256 bytes", "11 key_sha256 bytes", "12 instance_id string", "13 verified_millis int64",
 		"14 verifier string", "15 provider_model_id string", "16 holder string", "17 custodian string",
-		"18 region_claim string", "19 gpu_ids repeated string", "20 gpu_placement_unproven bool", "21 gpu_topology string",
+		"18 region_claim string", "19 gpu_ids repeated string", "20 gpu_driver_unrepaired bool", "21 gpu_topology string",
 	},
 	// §5.4's freshness tickets, numbered in the order §5.4 writes their fields (QD-1379; ATTEST-M12-01)
 	"ComputePolicyTicketBatch": {"1 batch_id bytes", "2 signed_at_ms int64", "3 expires_ms int64"},
@@ -84,8 +84,8 @@ func TestAttestationResultRoundTrips(t *testing.T) {
 		Verifier:        "ur test / nras",
 		ProviderModelId: "chute-test-1",
 
-		GpuPlacementUnproven: true,
-		GpuTopology:          "ppcie",
+		GpuDriverUnrepaired: true,
+		GpuTopology:         "ppcie",
 	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(result)
 	if err != nil {

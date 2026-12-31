@@ -1,0 +1,13 @@
+ur evs erasures: what was erased, and which devices may still hold a copy
+
+For each erased file: when, by which device, how far it is, and the devices that
+could read it and haven't synced since. Their copies go when they next sync.
+
+Examples:
+  ur evs erasures 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      every erasure in this repository
+  ur evs erasures 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      the same for a program
+
+See also:
+  ur evs erase

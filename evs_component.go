@@ -154,9 +154,11 @@ func (self *Sidecar) EvsClient() *EvsClient {
 	return nil
 }
 
-// Tells the client of repos that came to the hosted service, so that it asks there next.
+// Tells the client of repos that came to the hosted service, so that it asks there next, and the key upkeep, whose key the
+// devices that use that service alone seal to.
 func init() {
 	sidecarHostedReposCame = func(sidecar *Sidecar) {
+		sidecar.hostedReposCame.add()
 		if client := sidecar.EvsClient(); client != nil {
 			client.renewLeases()
 		}
@@ -441,7 +443,7 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 // (evs_statement_poster.go), so nothing its components do unasked files a statement, but that file's upkeep, the
 // RepoCreate of an agent's registration (fileAgentRepo), those of a Team's directory and team record
 // (fileTeamRepoCreate), those of the repos an island starts with (fileLeftRepo), and this device's RepoAdmin of its
-// member's mailbox (fileMailboxAdmin).
+// member's mailbox and vault (fileMailboxAdmin, fileVaultAdmin).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -483,6 +485,13 @@ func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedTyp
 	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.mailboxAdmin = true }, kind, body)
 }
 
+// Files this device as an admin of its member's vault, as §11.12 has each consented device do once it holds the vault's
+// key: as its mailbox's, so a device that starts again before it read its own row files no second one, and one whose row
+// was taken away meanwhile puts none back.
+func (self *Sidecar) fileVaultAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.vaultAdmin = true }, kind, body)
+}
+
 // Files this device as an admin of a merged repo that lost its last one, to sign for what was moved in there: §11.13.1's
 // vouch row has it do so with nobody asked, the removal's review having said so to whoever confirmed that.
 func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
@@ -494,7 +503,7 @@ func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType,
 // one this device signed that has not landed yet is posted again first, the same bytes, since one that met the store's
 // holder away may wait long for its next post (retryPendingStatements): ErrSidecarActPending while it
 // still waits, and one past its not_after is over. Nothing is filed where the log's newest state holds this device's
-// row already, nor in a mailbox whose member took the row away since, which only an act of theirs puts back.
+// row already, nor in a mailbox or a vault whose member took the row away since, which only an act of theirs puts back.
 func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
 	client, identity := self.followedConfigClient(), self.currentIdentity()
 	switch {
@@ -535,8 +544,8 @@ func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct
 		return err
 	}
 	mark(act)
-	if act.mailboxAdmin && evsRepoAdminRowRemoved(state.Repo(repoId), identity.SidecarId) {
-		return fmt.Errorf("%w: this device's row in the mailbox was taken away", ErrSidecarActMode)
+	if (act.mailboxAdmin || act.vaultAdmin) && evsRepoAdminRowRemoved(state.Repo(repoId), identity.SidecarId) {
+		return fmt.Errorf("%w: this device's row in the repo was taken away", ErrSidecarActMode)
 	}
 	return runStatementAct(ctx, client, act, nil, kind, body)
 }

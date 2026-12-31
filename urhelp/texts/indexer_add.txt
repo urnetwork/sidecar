@@ -1,0 +1,31 @@
+ur indexer add: make this computer an indexer, or keep a full copy here
+
+Asks for your yes, tells the network and has ur start by itself from then on.
+With --store this computer holds the storage of a network on Community, where
+your other devices then find it. It takes an Owner's device. Where another
+computer holds the storage now, ur storage migrate moves it over.
+
+Options:
+  --services=<services>
+      what it does, with commas between: mail takes in mail, mirror keeps a copy
+      of the files, search answers searches. All three if left out. Where the
+      URnetwork app runs ur, leave out search
+  --store  hold the network's storage on this computer's disk. It does nothing
+      else then, unless you also give --services
+  --copy   only keep a full copy of what the network stores, beside the computer
+      that holds it
+
+Examples:
+  ur indexer add
+      mail, files and search for the whole network
+  ur indexer add --scope=member --services=mail,search
+      only for your own mail and searches
+  ur indexer add --store
+      this computer holds the network's storage
+  ur indexer add --copy
+      this computer keeps a second copy of it
+
+See also:
+  ur indexer ls
+  ur storage join
+  ur storage copies

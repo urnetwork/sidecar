@@ -35,9 +35,9 @@ func TestGitCloneSaysWhatItDid(t *testing.T) {
 		{name: "the first clone", argv: []string{"clone", "lantern"},
 			want: "Cloning into 'lantern'...\n[sidecar] lantern is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
 		{name: "the same again", argv: []string{"clone", "lantern"},
-			want: "fatal: destination path 'lantern' already exists and is not an empty directory.\nexit status 128\n[sidecar] lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
+			want: "fatal: destination path 'lantern' already exists and is not an empty directory.\nexit status 128\n[sidecar] Nothing was cloned: lantern is already your clone of /evs/lantern, and nothing in it was changed. Work there\n"},
 		{name: "again from a script in a folder of the network", folder: "/evs/lantern", argv: []string{"clone", "/evs/lantern"},
-			want: "|fatal: destination path 'lantern' already exists and is not an empty directory.\n|[sidecar] /tmp/lantern is already your clone of /evs/lantern, and nothing in it was changed. Nothing was cloned: work there\n"},
+			want: "|fatal: destination path 'lantern' already exists and is not an empty directory.\n|[sidecar] Nothing was cloned: /tmp/lantern is already your clone of /evs/lantern, and nothing in it was changed. Work there\n"},
 		{name: "a script's first", folder: "/tmp", argv: []string{"clone", "lantern", "deep/two"},
 			want: "|Cloning into 'deep/two'...\n|[sidecar] deep/two is your clone of /evs/lantern, branch main, 1 file: README.md\n"},
 		{name: "a folder with something else", argv: []string{"clone", "lantern", "notes"},
@@ -79,11 +79,11 @@ func TestGitNoteFiles(t *testing.T) {
 		many = append(many, "docs/"+strings.Repeat("a", i+1))
 	}
 	for want, names := range map[string][]string{
-		"1 file: mast.md":                                 {"mast.md"},
-		"3 files: README.md, notes.md, src/":              {"README.md", "src/a.go", "notes.md"},
-		"412 files: src/ 380, docs/ 31, README.md":        many,
-		"8 files: a/ 2, b, c, d, e, f and 1 more":         {"a/1", "a/2", "b", "c", "d", "e", "f", "g"},
-		"2 files: \"a. Nothing was cloned: b\", größe.md": {"größe.md", "a. Nothing was cloned: b"},
+		"1 file: mast.md":                               {"mast.md"},
+		"3 files: README.md, notes.md, src/":            {"README.md", "src/a.go", "notes.md"},
+		"412 files: src/ 380, docs/ 31, README.md":      many,
+		"8 files: a/ 2, b, c, d, e, f and 1 more":       {"a/1", "a/2", "b", "c", "d", "e", "f", "g"},
+		"2 files: 'a. Nothing was cloned: b', größe.md": {"größe.md", "a. Nothing was cloned: b"},
 	} {
 		if text := gitNoteFiles(names); text != want {
 			t.Errorf("%q, not %q", text, want)

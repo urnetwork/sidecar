@@ -95,9 +95,10 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 		}
 		socketPath := filepath.Join(shortTestDirectory(t), "none")
 		cli.socketPath = func(string) (string, error) { return socketPath, nil }
-		spawned := 0
+		spawned, spawnedByLogin := 0, false
 		cli.spawnDaemon = func([]string) error {
 			spawned++
+			spawnedByLogin = strings.Contains(tty.written.String(), "Step 1 of 2: ur login\n")
 			daemon := startTestControlDaemon(t, &testUrSetupTarget{networks: []urNetworkStatus{{NetworkId: networkId, Name: label, SidecarId: &sidecarId}}}, nil)
 			socketPath = daemon.socketPath
 			return nil
@@ -114,8 +115,9 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 		}
 		code := cli.main(t.Context(), []string{"ur", "setup"})
 		skipped := strings.Contains(tty.written.String(), "already signed in to "+label+" on ")
-		if ran && (code != 0 || spawned != 1 || asked || !skipped) || !ran && (code == 0 || spawned != 1 || !asked || skipped) {
-			t.Fatalf("an instance that ran before (%t): exit %d, %d daemons started, sign-in asked %t: %s%s", ran, code, spawned, asked, tty.written.String(), cli.stderr)
+		if spawned != 1 || spawnedByLogin == ran || ran && (code != 0 || asked || !skipped) || !ran && (code == 0 || !asked || skipped) {
+			t.Fatalf("an instance that ran before (%t): exit %d, %d daemons started, by ur login %t, sign-in asked %t: %s%s", ran, code, spawned, spawnedByLogin, asked,
+				tty.written.String(), cli.stderr)
 		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -86,6 +87,8 @@ type ScriptRepo struct {
 
 type ScriptReposReply struct {
 	Repos []*ScriptRepo `json:"repos"`
+	// Who makes one that isn't there.
+	Maker RepoMaker `json:"maker,omitempty"`
 }
 
 // A path of a repo's ref, "" for main.
@@ -195,8 +198,12 @@ type scriptFiles struct {
 	// The call comes from a harness's process, or from one that can't be told from it.
 	agent   bool
 	agentId *Id
+	// Who makes a repository that the caller misses, for an agent of the Harness.
+	maker RepoMaker
 	// Where the caller's working copies are (daemon_script_copy.go), "" for a device that keeps none.
 	copies string
+	// Where what stood in the place of one is moved to, which nothing removes.
+	kept string
 	// Notes what an agent's script read and changed, nil for a caller that asks for no such notes.
 	seen *harnessShellSeen
 	// In place of copies for an agent of the Harness, whose working copies are in its workspace (harness_copies.go): opens a
@@ -225,8 +232,12 @@ func (self *scriptFiles) allows(repoId Id, action protocol.AclAction) bool {
 	return harnessDesignAllow(self.network, self.clock.Now(), harnessDesignRepoAccess(repoId, action)) == nil
 }
 
-func (self *scriptFiles) repos() *ScriptReposReply {
-	reply, kinds := &ScriptReposReply{Repos: []*ScriptRepo{}}, map[Id]protocol.RepoKind{}
+func (self *scriptFiles) repos(ctx context.Context) *ScriptReposReply {
+	reply, kinds := &ScriptReposReply{Repos: []*ScriptRepo{}, Maker: self.maker}, map[Id]protocol.RepoKind{}
+	if self.agent && reply.Maker == RepoMakerSelf {
+		// another harness's program, which has no command to ask by
+		reply.Maker = RepoMakerPerson
+	}
 	identity := self.network.Identity()
 	for _, repoId := range self.network.RepoIds() {
 		repo := &ScriptRepo{RepoId: repoId, Name: self.names[repoId]}
@@ -254,10 +265,11 @@ func (self *scriptFiles) repos() *ScriptReposReply {
 		}
 		reply.Repos = append(reply.Repos, repo)
 	}
+	made := sync.OnceValue(func() map[Id]bool { return harnessMadeForGit(ctx, self.network) })
 	for repoId, remote := range self.network.EvsRepoRemotes(kinds) {
 		for _, repo := range reply.Repos {
 			if repo.RepoId == repoId {
-				repo.Git = remote.RefMode == scriptRefModeGit
+				repo.Git = self.isGitOf(ctx, repoId, remote.RefMode, made)
 			}
 		}
 	}
@@ -479,7 +491,7 @@ func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*S
 	if refusal != nil || err != nil {
 		return &ScriptSaveReply{Refusal: refusal}, err
 	}
-	if self.isGit(params.RepoId) {
+	if self.isGit(ctx, params.RepoId) {
 		copied, err := self.openCopy(ctx, params.RepoId)
 		if err != nil {
 			return nil, err

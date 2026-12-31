@@ -202,6 +202,26 @@ func (self *HarnessLinkLog) Restart() {
 	self.restartWithLock()
 }
 
+// Masks every event kept, each as shown has it and none of one that shown can't check, and has the thread start again: the
+// person redacted a value (harness_remote_shown.go), which no text shown before may hold any longer. The event that says so has
+// the number of the last one, so Add passes over it.
+func (self *HarnessLinkLog) Redact(shown func(event *HarnessEvent) *HarnessEvent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.view.mask(self.agentId, shown)
+	if update := self.work.Update; update != nil {
+		event := NewHarnessWorkUpdateEvent(update)
+		event.Agent, event.Seq = self.agentId.String(), self.work.Seq
+		if masked := shown(event); masked != nil {
+			self.work.Update = masked.WorkUpdate()
+		} else {
+			self.work.Update = nil
+		}
+		self.work.IsKnown = self.work.Update != nil
+	}
+	self.restartWithLock()
+}
+
 // Where a thread starts now.
 func (self *HarnessLinkLog) Start() *HarnessLinkStart {
 	self.stateLock.Lock()

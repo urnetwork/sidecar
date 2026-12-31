@@ -1,0 +1,13 @@
+ur tune back: run a model with ur's own settings again
+
+New runs on all your devices use the settings that come with ur, after your yes.
+The tuning stays, and ur tune use takes it up again.
+
+Examples:
+  ur tune back chutes-qwen3.8-27b-tee-high
+      ur's own settings for that model
+  ur tune back chutes-qwen3.8-27b-tee-high --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur tune use

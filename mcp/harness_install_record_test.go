@@ -6,6 +6,8 @@ package mcp
 
 import (
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -372,6 +374,114 @@ func TestHarnessInstallFailureSaysWhatPutsItBack(t *testing.T) {
 	}
 	if after := testInstallRead(t, filepath.Join(home, ".claude", "settings.json")); after != before {
 		t.Errorf("put back:\n%s", after)
+	}
+}
+
+// Codex's install says in ur's own files what it is about to write before it writes any of Codex's. When the first of
+// those fails, nothing of Codex's has changed: ur's own is put back, no stopped install is left for the person to undo, and
+// the same install goes through once nothing is in its way.
+func TestHarnessInstallThatFailsBeforeItsFirstFileLeavesNothing(t *testing.T) {
+	home, state := testHarnessHome(t, codexHookHarness), t.TempDir()
+	plan, err := PlanHarnessInstall(testHarnessArgs(codexHookHarness, home, state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownership := filepath.Join(state, harnessSealDirectoryName, codexOwnershipDomain.recordName())
+	broken := errors.New("synthetic failure")
+	err = plan.recorded(func() error {
+		stateRoot, err := os.OpenRoot(state)
+		if err != nil {
+			return err
+		}
+		defer stateRoot.Close()
+		homeRoot, err := os.OpenRoot(home)
+		if err != nil {
+			return err
+		}
+		defer homeRoot.Close()
+		if _, err := plan.prepareOwnedInstall(stateRoot, homeRoot, nil, nil); err != nil {
+			return err
+		}
+		if _, err := os.Stat(ownership); err != nil {
+			t.Errorf("ur's own says nothing before the first file: %v", err)
+		}
+		return broken
+	})
+	if !errors.Is(err, broken) || strings.Contains(err.Error(), "ur uninstall") {
+		t.Errorf("none of Codex's files written: %v", err)
+	}
+	if _, err := os.Stat(ownership); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ur's own still says that an install is being written: %v", err)
+	}
+	if installs, err := UnfinishedHarnessInstalls(state, plan.args.Ingest); err != nil || len(installs) != 0 {
+		t.Errorf("none of Codex's files written, and unfinished: %+v %v", installs, err)
+	}
+	again, err := PlanHarnessInstall(testHarnessArgs(codexHookHarness, home, state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Write(); err != nil {
+		t.Errorf("the second install: %v", err)
+	}
+}
+
+// A repair whose first write is refused changes nothing and leaves nothing that stops the next one: Codex's ownership,
+// which says that an install begins before the first of Codex's files is written, is as it was.
+func TestHarnessInstallRefusedAtItsFirstFile(t *testing.T) {
+	home, state := testHarnessHome(t, codexHookHarness), t.TempDir()
+	args := testHarnessArgs(codexHookHarness, home, state)
+	testInstallHarness(t, args)
+	tree := func(folder string) map[string]string {
+		t.Helper()
+		files := map[string]string{}
+		if err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				files[path] = testInstallRead(t, path)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	codex := filepath.Join(home, ".codex")
+	files, own := tree(home), tree(state)
+	if _, owned := own[filepath.Join(state, harnessSealDirectoryName, codexOwnershipDomain.recordName())]; !owned {
+		t.Fatalf("the install recorded no ownership: %d files", len(own))
+	}
+
+	// ur has moved, so both of Codex's files change
+	moved := testHarnessArgs(codexHookHarness, home, state)
+	moved.UrPath = "/usr/local/bin/ur"
+	plan, err := PlanHarnessInstall(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(codex, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(codex, 0o700)
+	if err := plan.Write(); !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "ur uninstall") {
+		t.Errorf("the refused repair says %v", err)
+	}
+	if installs, err := UnfinishedHarnessInstalls(state, moved.Ingest); err != nil || len(installs) != 0 {
+		t.Errorf("nothing written, and unfinished: %+v %v", installs, err)
+	}
+	if now := tree(home); !maps.Equal(now, files) {
+		t.Errorf("the refused repair changed the home's files: %d, and %d before", len(now), len(files))
+	}
+	if now := tree(state); !maps.Equal(now, own) {
+		t.Errorf("the refused repair changed ur's own files: %d, and %d before", len(now), len(own))
+	}
+
+	if err := os.Chmod(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	testInstallHarness(t, moved)
+	for _, name := range []string{"config.toml", "hooks.json"} {
+		if text := testInstallRead(t, filepath.Join(codex, name)); strings.Contains(text, testHarnessUrPath) || !strings.Contains(text, moved.UrPath) {
+			t.Errorf("the next repair left %s:\n%s", name, text)
+		}
 	}
 }
 

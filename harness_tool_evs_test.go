@@ -178,18 +178,20 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	self.writes = append(self.writes, args)
 	result := &EvsWritePathsResult{PushId: NewId(), Version: 10}
 	for _, write := range args.Writes {
+		version := uint64(4)
 		if file := self.files[write.Path]; file != nil {
 			self.older[write.Path] = append(self.older[write.Path], file)
+			version = max(version, file.info.Version+1)
 		}
 		if write.Remove {
 			delete(self.files, write.Path)
 		} else {
 			content, _ := io.ReadAll(io.NewSectionReader(write.Content, 0, write.Content.Size()))
 			// this sidecar's own push, with what the run was as it wrote
-			self.files[write.Path] = &harnessTestEvsFile{content: content, info: &EvsFileInfo{Path: write.Path, Version: 4, PushId: result.PushId, SignerSidecarId: self.signer,
-				Time: testHarnessTime, Size: uint64(len(content)), Provenance: &EvsPushProvenance{Tainted: args.Tainted}}}
+			self.files[write.Path] = &harnessTestEvsFile{content: content, info: &EvsFileInfo{Path: write.Path, Version: version, PushId: result.PushId, SignerSidecarId: self.signer,
+				Time: testHarnessTime, Size: uint64(len(content)), Provenance: &EvsPushProvenance{Tainted: args.Tainted, AgentId: args.AgentId}}}
 		}
-		result.PathVersions = append(result.PathVersions, 4)
+		result.PathVersions = append(result.PathVersions, version)
 	}
 	return result, nil
 }
@@ -254,9 +256,11 @@ type harnessTestNetwork struct {
 	// refused grants, by action and repo
 	refused    map[protocol.AclAction]map[Id]bool
 	inboxRepos map[Id]bool
-	record     harnessRecord
-	search     harnessSearchTools
-	effects    []*harnessTestEvsEffect
+	// the general repos that hold a group address's mail
+	groupInboxes map[Id]bool
+	record       harnessRecord
+	search       harnessSearchTools
+	effects      []*harnessTestEvsEffect
 	// a token form the matcher finds, "" for none
 	secret string
 	// a credential of the daemon's own, "" for none
@@ -379,7 +383,11 @@ func (self *harnessTestNetwork) AgentsInboxRepo(repoId Id) bool {
 }
 
 func (self *harnessTestNetwork) MailGroupInboxes(ctx context.Context) (map[Id]bool, error) {
-	return map[Id]bool{}, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	inboxes := map[Id]bool{}
+	maps.Copy(inboxes, self.groupInboxes)
+	return inboxes, nil
 }
 
 func (self *harnessTestNetwork) Record() (harnessRecord, error) {

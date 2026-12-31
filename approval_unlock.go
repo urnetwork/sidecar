@@ -13,7 +13,8 @@
 //	          none of this channel's
 //	action    approvalUnlockTakes', one of two:
 //	            single   an act that is over once it ran, or a yes that ends with the session or the run it was given
-//	                     to: the use of a git repository that is on the person's list already (owner decision 1212).
+//	                     to: the use of a git repository that is on the person's list already (owner decision 1212),
+//	                     and a session's first change to a calendar account (record_approval_session.go).
 //	                     With them a listen for this device's own mail (owner decision 1152)
 //	            started  an act that lasts, on this list, where the person at the asking computer started it themselves
 //	                     (person_start.go; owner decision 1472). That computer alone knows whether they did, says so to
@@ -69,6 +70,7 @@ var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionDeliveryReview,
 	SidecarActionGitPush,
 	SidecarActionGivenFolderChange,
+	SidecarActionRepositoryCreate,
 }
 
 // Whether a person decided on channel for one action: on another device, with a presence key or by the asking computer's
@@ -260,6 +262,12 @@ func spendUnlockAlone(decisions []*StoredApprovalDecision, rule SpendRule) *Spen
 	return nil
 }
 
+// Whether one unlock of memberId's is all that rule asks for action, which the computer offers it on and a request's
+// approvals count it by: it spends alone or not at all, so one that needs another approval beside it is worth nothing.
+func approvalUnlockWhole(state SpendState, action *StoredCanonicalAction, rule SpendRule, memberId Id) bool {
+	return approvalSetWhole(rule, []Id{memberId}) && spendUnlockEvidence(state, action, rule)
+}
+
 // Whether the document's list that governs an action takes an unlock: that of the requests rule ruleId names, else the
 // document's evidenceDefault. A policy that names no list does; one this device has not compiled, and a rule it does
 // not hold, do not.
@@ -280,10 +288,10 @@ func (self *ConfigApprovalStates) EvidenceAdmitsUnlock(action *StoredCanonicalAc
 	if action == nil || action.Action == nil {
 		return false
 	}
-	if self.local == nil && !self.acl.Rows().GetHasDocument() {
+	if self.unlocks == nil && !self.acl.Rows().GetHasDocument() {
 		return true
 	}
-	return self.local.EvidenceAdmitsUnlock(action.Action.GetRuleId())
+	return self.unlocks.EvidenceAdmitsUnlock(action.Action.GetRuleId())
 }
 
 var _ SpendUnlockState = (*ConfigApprovalStates)(nil)

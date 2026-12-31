@@ -20,6 +20,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -66,6 +67,9 @@ type Args struct {
 	// Hears what we say of a command beside its own words, as which file of two isn't there, nil for nobody. Safe for
 	// concurrent use.
 	Say func(text string)
+	// Set for an agent's session alone: a command reads a file before it writes it, as in awk … f > f, and this hears what
+	// there is to say of that, a line at a time (read_first.go). Nil has bash's way, which empties the file first.
+	ReadsFirst func(text string)
 	// Set for an agent's session alone: its own commands replace whole numbers, and this hears each place that they left as
 	// it was (whole_numbers.go), valid until the call returns. Nil has the real commands. Safe for concurrent use.
 	Left func(left *LeftNumber)
@@ -74,13 +78,25 @@ type Args struct {
 	// What id, whoami and hostname answer, "" for "user" and "ur".
 	User string
 	Host string
+	// The network interfaces that ifconfig shows, nil for none. Its error is what the script is told instead.
+	Interfaces func(ctx context.Context) ([]*Interface, error)
 	// The time date and touch take, and the zone they write it in. Nil for the system's.
 	Now  func() time.Time
 	Zone *time.Location
+	// Answers that zone where Zone is nil, once, when the script first needs it: for a caller that has to ask for it. Nil,
+	// and a nil answer, for the system's.
+	ZoneOf func() *time.Location
 	// Nil is empty.
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// Commands that take the place of bash's own of the same name, as help and history do where a person types.
+	Builtins map[string]Command
+	// How wide the person's terminal is, where the three streams are one, nil where they aren't. A terminal's input may be
+	// an EchoInput.
+	Columns func() int
+	// Called before a crash of a command goes on, so that a terminal can be put back as it was. Nil calls nothing.
+	Crashed func()
 }
 
 // Runs a script and answers its exit status. An error is a limit it met, a fault of this package or a command (*CrashError)
@@ -89,11 +105,8 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if args == nil || args.Files == nil {
 		return StatusUsage, errNoFiles
 	}
-	settings := args.Settings
-	if settings == nil {
-		settings = DefaultSettings()
-	}
-	stdout, stderr, name := orDiscard(args.Stdout), orDiscard(args.Stderr), cmp.Or(args.Name, "bash")
+	shell := newShell(args)
+	settings, stdout, stderr, name := shell.settings, orDiscard(args.Stdout), orDiscard(args.Stderr), cmp.Or(args.Name, "bash")
 	if settings.ScriptByteCount < len(text) {
 		fmt.Fprintf(stderr, "bash: the script is longer than %d bytes\n", settings.ScriptByteCount)
 		return StatusUsage, nil
@@ -104,29 +117,6 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	defer stop(nil)
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
-	shell := &shell{
-		settings:  settings,
-		files:     newDeviceFiles(args.Files),
-		commands:  commandsWith(args.Commands),
-		missing:   args.Missing,
-		watch:     args.Watch,
-		say:       args.Say,
-		left:      args.Left,
-		inNumbers: args.InNumbers,
-		user:      cmp.Or(args.User, "user"),
-		host:      cmp.Or(args.Host, "ur"),
-		now:       args.Now,
-		zone:      args.Zone,
-	}
-	if shell.now == nil {
-		shell.now = time.Now
-	}
-	if shell.zone == nil {
-		shell.zone = time.Local
-	}
-	shell.started = shell.now()
-	shell.pid = int(shellPids().Add(100)) - 100
-	shell.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
 	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
 	script.fromCaller = !args.IsFile
 	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
@@ -142,6 +132,7 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	if cause := context.Cause(stopCtx); cause != nil {
 		return StatusLimit, cause
 	}
+	shell.sayUses(ctx, budget.left() == settings.OutputByteCount)
 	if err != nil {
 		// functions that call each other without an end
 		fmt.Fprintf(stderr, "bash: %s\n", errorText(err))
@@ -151,6 +142,44 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 		return 1, nil
 	}
 	return status, nil
+}
+
+func newShell(args *Args) *shell {
+	made := &shell{
+		settings:   args.Settings,
+		files:      newDeviceFiles(args.Files, args.Watch, args.ReadsFirst),
+		commands:   commandsWith(args.Commands),
+		missing:    args.Missing,
+		watch:      args.Watch,
+		say:        args.Say,
+		left:       args.Left,
+		inNumbers:  args.InNumbers,
+		interfaces: args.Interfaces,
+		user:       cmp.Or(args.User, "user"),
+		host:       cmp.Or(args.Host, "ur"),
+		now:        args.Now,
+		builtins:   args.Builtins,
+		columns:    args.Columns,
+		crashed:    args.Crashed,
+		terminals:  []any{args.Stdin, args.Stdout, args.Stderr},
+	}
+	if made.settings == nil {
+		made.settings = DefaultSettings()
+	}
+	if made.now == nil {
+		made.now = time.Now
+	}
+	made.zone = sync.OnceValue(func() *time.Location {
+		zone := args.Zone
+		if zone == nil && args.ZoneOf != nil {
+			zone = args.ZoneOf()
+		}
+		return cmp.Or(zone, time.Local)
+	})
+	made.started = made.now()
+	made.pid = int(shellPids().Add(100)) - 100
+	made.pathIgnored = args.Env["PATH"] != "" && !slices.ContainsFunc(strings.Split(args.Env["PATH"], ":"), isCommandFolder)
+	return made
 }
 
 // The core commands with the caller's over them.

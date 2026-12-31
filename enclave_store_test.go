@@ -54,6 +54,8 @@ type testEnclaveVault struct {
 	// how many versions each History asked for, 0 for all, and how many they were answered in all
 	asked    []int
 	answered int
+	// how many versions' bytes were read
+	readCount int
 }
 
 func newTestEnclaveVault() *testEnclaveVault {
@@ -115,6 +117,7 @@ func (self *testEnclaveVault) List(ctx context.Context, args *EvsReadArgs) (*Evs
 }
 
 func (self *testEnclaveVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	self.readCount++
 	for _, version := range self.paths[args.Path] {
 		if version.version == args.Version && !version.removed {
 			if _, err := out.Write(version.data); err != nil {
@@ -587,6 +590,50 @@ func TestEnclaveSettingsReadAsksForTheNewestVersionAlone(t *testing.T) {
 	if !slices.Equal(world.vault.asked, []int{1, 1}) || world.vault.answered != 2 {
 		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
 	}
+}
+
+// A check that looks at an enclave many times reads a version's bytes once, asks for the newest version at each look, and
+// gives each look a file of its own.
+func TestEnclaveSettingsReadAVersionOnceInACheck(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store := world.storeOf(t, world.phone)
+	file, _, _ := testEnclaveSettingsFile(t, 3)
+	path := EnclaveSettingsPath(file.EnclaveId)
+	put := func(name string) {
+		t.Helper()
+		file.Name = name
+		data, err := MarshalEnclaveSettingsFile(file, world.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.vault.put(path, world.laptop, data)
+	}
+	look := func(ctx context.Context, name string, version uint64, readCount int) *EnclaveSettingsFile {
+		t.Helper()
+		world.vault.asked = nil
+		read, err := store.Read(ctx, file.EnclaveId)
+		if err != nil || read.File == nil || read.File.Name != name || read.Version != version {
+			t.Fatalf("the look at %s: %+v, %v", name, read, err)
+		}
+		if world.vault.readCount != readCount || !slices.Equal(world.vault.asked, []int{1}) {
+			t.Fatalf("the look at %s: %d versions' bytes were read, not %d, and it asked for %v versions", name, world.vault.readCount, readCount, world.vault.asked)
+		}
+		return read.File
+	}
+	put("build")
+	check, end := withRecordSyncOnce(t.Context())
+	look(check, "build", 1, 1).Name = "changed by its caller"
+	look(check, "build", 1, 1)
+	put("build-2")
+	look(check, "build-2", 2, 2)
+	look(check, "build-2", 2, 2)
+	world.vault.anotherPush(path)
+	look(check, "build-2", 2, 3)
+	look(t.Context(), "build-2", 2, 4)
+	look(t.Context(), "build-2", 2, 5)
+	end()
+	look(check, "build-2", 2, 6)
+	look(check, "build-2", 2, 7)
 }
 
 // Two devices resuming at one step: both read the same version, the first write lands, the second is refused

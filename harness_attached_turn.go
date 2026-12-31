@@ -356,8 +356,17 @@ func (self *AttachedHarnessHost) arm() {
 	if self.queue == nil || self.pollStop != nil || len(self.sessions) == 0 {
 		return
 	}
+	if self.keychainClosed() {
+		self.awaitKeychain()
+		return
+	}
 	vault, err := self.vault()
 	if err != nil {
+		// publish arms it again once it can write
+		self.asleep = true
+		if self.settings != nil {
+			self.publishIn(self.settings.WatchRetryWait)
+		}
 		return
 	}
 	wait := vault.agents.settings.WatchPassMinInterval
@@ -367,8 +376,10 @@ func (self *AttachedHarnessHost) arm() {
 	self.pollStop = self.clock.AfterFunc(wait, func() {
 		self.stateLock.Lock()
 		collected := []*attachedHostSession{}
-		for _, session := range self.sessions {
-			collected = append(collected, session)
+		if !self.keychainClosed() {
+			for _, session := range self.sessions {
+				collected = append(collected, session)
+			}
 		}
 		self.stateLock.Unlock()
 		for _, session := range collected {

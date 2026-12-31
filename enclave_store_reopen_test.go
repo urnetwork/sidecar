@@ -405,6 +405,32 @@ func TestEnclaveStoreShowsItsLogToAnOwnersDeviceAlone(t *testing.T) {
 	}
 }
 
+// A restricted session carries both calls, for the enclave that waits for its disk (rpc_restricted.go). Any other device tells
+// nobody on one how far it has read, and has nothing to open.
+func TestARestrictedPeerReadsNoDevicesStore(t *testing.T) {
+	_, _, a, b := newTestRestrictedPair(t, true)
+	if err := (&Sidecar{}).attachEnclaveStoreRead(&SidecarEnv{Ctx: t.Context(), Subprotocol: b.subprotocol}); err != nil {
+		t.Fatal(err)
+	}
+	for _, each := range []struct {
+		messageType protocol.MessageType
+		body        proto.Message
+		want        protocol.ErrorCode
+	}{
+		{messageType: protocol.MessageType_ENCLAVE_STORE_LOOK, body: &protocol.EnclaveStoreLook{Read: true}, want: protocol.ErrorCode_ERR_PERMISSION_DENIED},
+		{messageType: protocol.MessageType_ENCLAVE_STORE_LOOK, body: &protocol.EnclaveStoreLook{}, want: protocol.ErrorCode_ERR_PERMISSION_DENIED},
+		{messageType: protocol.MessageType_ENCLAVE_STORE_OPEN, body: &protocol.EnclaveStoreOpen{}, want: protocol.ErrorCode_ERR_UNIMPLEMENTED},
+	} {
+		_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), each.messageType, testConfigMarshal(t, each.body), nil)
+		if code, _ := SubprotocolErrorCode(err); code != each.want {
+			t.Errorf("%s of %v: %v", each.messageType, each.body, err)
+		}
+	}
+	if count := b.subprotocol.stats.restrictedRefusedCount.Load(); count != 0 {
+		t.Errorf("the session itself refused %d of them", count)
+	}
+}
+
 // A disk without a store is no storage's, and none is begun on it. A log that stands with another holder, or is on its way,
 // is not opened either.
 func TestEnclaveStoreBeginsNoStoreOnADisk(t *testing.T) {

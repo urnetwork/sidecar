@@ -1,0 +1,20 @@
+ur mail read: one message, with its text and the files it carries
+
+Shows who sent it, to whom and when, how safely it travelled, a sign-in code
+where it has one, the names of its files and its text. Reading it on a terminal
+marks it as read; with --json, or where the output goes elsewhere, it stays as
+it is. ur mail save takes the files.
+
+Options:
+  <message>  the id that ur mail ls and ur mail search show first on each line
+
+Examples:
+  ur mail read 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      shows it, and marks it as read
+  ur mail read 202612/01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --json
+      all of it, for a program
+
+See also:
+  ur mail reply
+  ur mail save
+  ur mail mark

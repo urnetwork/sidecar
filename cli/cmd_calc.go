@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -34,13 +35,18 @@ func runUrCalc(ctx context.Context, cli *urCli, args []string) int {
 	if 0 < len(args) && strings.HasPrefix(args[0], "--network=") {
 		files.network, args = strings.TrimPrefix(args[0], "--network="), args[1:]
 	}
-	clock := cli.settings.ScriptClock
-	if clock == nil {
-		clock = sidecar.RealClock{}
-	}
+	clock := cli.scriptClock()
+	ownZone := sync.OnceValues(func() (*time.Location, string) { return cli.scriptZone(ctx, files.network) })
 	stdout, stderr := bytes.Buffer{}, bytes.Buffer{}
 	calcArgs := &calc.Args{Words: args, Files: files, Stdout: &stdout, Stderr: &stderr, HasHeader: sidecar.ToolTableHasHeader,
-		Now: func() time.Time { return clock.Now().In(cmp.Or(cli.settings.ScriptZone, time.Local)) }}
+		Now: func() time.Time {
+			zone, _ := ownZone()
+			return clock.Now().In(zone)
+		},
+		ZoneText: func() string {
+			_, text := ownZone()
+			return text
+		}}
 	if cli.stdinIsTerminal == nil || !cli.stdinIsTerminal() {
 		calcArgs.Stdin = cli.stdin
 	}
@@ -98,7 +104,7 @@ func (self *urCalcFiles) Find(ctx context.Context, word string) (*calc.File, err
 				return self.cli.callDaemon(ctx, method, params, false, result)
 			},
 		}
-		files := urbash.NewEvsFiles(evs, urbash.DefaultSettings(), time.Now, func(error) {})
+		files := urbash.NewEvsFiles(evs, urbash.DefaultSettings(), time.Now, func(context.Context, error) {})
 		self.evs = &urbash.CalcFiles{
 			Files: bash.NewTreeFiles(bash.DefaultSettings(), map[string]bash.Files{"evs": files}, time.Now),
 			Path:  func(name string) string { return name },

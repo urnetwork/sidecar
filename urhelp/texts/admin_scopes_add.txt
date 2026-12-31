@@ -1,0 +1,20 @@
+ur admin scopes add: give a word in the network's addresses to somebody
+
+A scope's first owner stays its owner: it can't be moved to another later. An
+owner has one scope. ur shows what goes to them and asks for your yes. For an
+Owner or Admin.
+
+Options:
+  <label>            the word, such as lab: small letters, digits and dashes
+  --member=<member>  the person, by member id, as ur admin members shows it
+  --tag=<tag>        or the devices with this tag
+
+Examples:
+  ur admin scopes add lab --tag=server
+      names under lab go to the devices with the tag server
+  ur admin scopes add dana --member=01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      names under dana go to that person's devices
+
+See also:
+  ur admin scopes
+  ur admin members

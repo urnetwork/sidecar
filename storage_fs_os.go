@@ -265,7 +265,18 @@ func (self *storageOsRoot) Lock(name string) (io.Closer, error) {
 		file.Close()
 		return nil, err
 	}
-	return file, nil
+	return &storageOsLock{file: file}, nil
+}
+
+// The store's lock, which its open file holds.
+type storageOsLock struct {
+	file *os.File
+}
+
+// Gives the lock up, then closes its file. The close alone wouldn't do: a program that this process starts has a copy
+// of every open file until its own image runs, and the lock stands as long as any copy does.
+func (self *storageOsLock) Close() error {
+	return errors.Join(unlockStorageOsFile(self.file), storageFsError(self.file.Close()))
 }
 
 // The disk the store's directory is on.

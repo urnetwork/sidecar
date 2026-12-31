@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +200,65 @@ func TestHarnessHostsMeasureSharedKind(t *testing.T) {
 		if shard.memory != harnessHostIncrease(1024*1024*1024, h.hosts.settings.PeakMargin) {
 			t.Fatalf("a measured shard counts as %d", shard.memory)
 		}
+	}
+}
+
+// DUE-18, D-DUE-16. The load of other programs is not learned as a call's own, so the next call starts on cores that are
+// free while the first still runs. What the calls themselves take is, also where one starts as another ends.
+func TestHarnessHostsOtherProgramsLoad(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	// 5 cores, and no new work from half of them on
+	sample.Physical, sample.Logical, sample.Thermal, sample.Load = 4, 8, "fair", .4
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(kind string, model bool) *harnessHostLease {
+		t.Helper()
+		work := testHarnessHostWork(id, kind)
+		work.model, work.localEngine = model, model
+		answer, err := h.tryHost(t.Context(), pool, &harnessHostRequest{work: work})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.lease == nil {
+			t.Fatalf("with the host %v busy a %s call waits on %q", sample.Load, kind, answer.on)
+		}
+		answer.lease.startObservation()
+		return answer.lease
+	}
+
+	first := start("model", true)
+	observe(.4)
+	// another program takes nearly all cores for a while
+	observe(.95)
+	first.completed(false)
+	observe(.4)
+	second := start("model", true)
+	defer second.close()
+	observe(.4)
+	third := start("model", true)
+	third.close()
+	second.close()
+
+	observe(.2)
+	for range 2 {
+		// the last sample still shows the call before it
+		shard := start("bash make test", false)
+		observe(.4)
+		shard.completed(false)
+	}
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	if _, cpu := pool.hosts[id].history["bash make test"].measured(clock.Now(), pool.settings); math.Abs(cpu-1) > .01 {
+		t.Fatalf("a call that takes one core beside another program's counts as %v", cpu)
 	}
 }
 

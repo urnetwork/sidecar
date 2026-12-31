@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,18 +36,17 @@ func mailBlockAuthenticated(sender mailBlockSender, domain string, deposit *prot
 	if sender.Kind != "list" {
 		return evidence.GetDmarc().GetResult() == protocol.DmarcVerdict_DMARC_PASS
 	}
+	return slices.ContainsFunc(evidence.GetDkim(), func(signature *protocol.DkimResult) bool {
+		return signature.GetResult() == protocol.DkimVerdict_DKIM_PASS && mailBlockAligned(signature.GetDomain(), domain)
+	})
+}
+
+// Whether a signature of signer's is aligned with domain, a From address's.
+func mailBlockAligned(signer string, domain string) bool {
+	signer = strings.ToLower(signer)
 	from, known := mailRegistrableDomain(domain)
-	for _, signature := range evidence.GetDkim() {
-		if signature.GetResult() != protocol.DkimVerdict_DKIM_PASS {
-			continue
-		}
-		signer := strings.ToLower(signature.GetDomain())
-		other, ok := mailRegistrableDomain(signer)
-		if signer == domain || (ok && known && other == from) {
-			return true
-		}
-	}
-	return false
+	other, ok := mailRegistrableDomain(signer)
+	return signer == domain || (ok && known && other == from)
 }
 
 // Looks up a message's candidate keys directly, giving a refusal precedence over a Keep.

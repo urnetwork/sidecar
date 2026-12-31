@@ -31,8 +31,8 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	ctx := t.Context()
 	attest := newTestAttestGateWorld(t, false)
 	source := NewPlanPolicyDefinitionSource(attest.gate, nil)
-	// the policy the device holds has run out, the certificate of the key that signs them has not, and the next policy
-	// runs for 90 days from here
+	// the policy the device holds has run out, and the next one, signed today, runs for 90 days from here, the longest that
+	// a device takes one for
 	now := testAttestSitting.Add(90 * 24 * time.Hour)
 	attest.clock.Set(now)
 	document := testAttestPolicyVersion(t, 4)

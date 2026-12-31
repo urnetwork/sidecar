@@ -97,6 +97,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 	}
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	access.StillFrees = whole.stillFrees
 	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
@@ -257,7 +258,7 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		if migration.LogHandedOver || proposal != nil && storageMoveSameProposal(migration, proposal, true) {
 			return migration, nil
 		}
-		if err := engine.withdrawTake(migration.MigrationId, func() (bool, error) { return self.storageArriving(migration.Destinations[0]) }); err != nil {
+		if err := self.takeBackStoreTake(engine, identity, migration, state); err != nil {
 			return nil, err
 		}
 	}
@@ -274,11 +275,37 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		return migration, err
 	}
 	// the Owner's signed word in the log is the yes to it, on whichever device they gave it: nobody is asked here again
-	if migration, err = engine.beginWhole(migration.MigrationId, identity.SidecarId, nil); err != nil {
+	if migration, err = engine.beginWhole(migration.MigrationId, identity.SidecarId, func(home *SidecarMigrationHome) {
+		home.Named, home.ByLog = true, true
+	}); err != nil {
 		return nil, err
 	}
 	self.wakeStorageMoves()
 	return migration, nil
+}
+
+// Takes back migration, a move of the store into this device that its log calls for no longer: a proposal nobody started,
+// and one that the log's naming began, with what it fetched, once the log names another device before its change-over. A
+// log that this device can't judge now takes nothing back that is under way.
+func (self *Sidecar) takeBackStoreTake(engine *StorageMigrationEngine, identity *SidecarIdentity, migration *SidecarMigration, state *ConfigState) error {
+	if migration.State == SidecarMigrationPending {
+		return engine.withdrawMigration(migration)
+	}
+	if migration.Home == nil || !migration.Home.ByLog || !migration.HomeCancels() || state == nil || !storageJoinStateOf(state, migration.Source) {
+		return nil
+	}
+	if indexer, named := state.StoreIndexer(); !named || indexer.SidecarId == identity.SidecarId {
+		return nil
+	}
+	mirrors, err := self.LocalStore().Directory(evsComponentName, evsComponentName)
+	if err != nil {
+		return err
+	}
+	if err := engine.cancelHome(mirrors, migration.MigrationId); !errors.Is(err, ErrStorageMigrationRunning) {
+		return err
+	}
+	// its run reads the same word and ends (storageHomeMover.named), and the next pass takes it back
+	return nil
 }
 
 // The move's proposal: the network store another device holds, in use here, whose verified log state names thisId the

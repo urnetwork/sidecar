@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The world's device hosted by a daemon, online in the world's network, with the component that keeps its enclaves.
@@ -84,22 +85,22 @@ func TestEnclaveKeeperDaemonEndsWhatNothingHolds(t *testing.T) {
 	keeper.pass(t.Context(), identity)
 	test.checkEnded(t, "with no store to write to")
 	test.away = false
+	// the same settings in another version, written by a device that had read one entry more of the log
 	path := EnclaveSettingsPath(test.files["build"].EnclaveId)
-	// one version is what it is for good, so a writer elsewhere at another position writes one more
-	written := func(position uint64) {
-		version := test.vault.put(path, test.device.sidecarId, test.vault.paths[path][0].data)
-		test.vault.paths[path][version-1].authPosition = position
-	}
-	position := test.vault.paths[path][0].authPosition
-	written(position + 1)
+	written := test.vault.paths[path][0]
+	test.vault.put(path, written.signer, written.data)
+	test.vault.paths[path][1].authPosition = written.authPosition + 1
 	keeper.pass(t.Context(), identity)
 	test.checkEnded(t, "for a writer that had read more")
 	if !keeper.Active() {
 		t.Fatal("the daemon may idle out before the appointment ends")
 	}
-	written(position)
+	test.net.admitMember(test.net.owner, testConfigId("a later member"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	if position := test.net.log.State().Pin().GetVersion(); position != written.authPosition+1 {
+		t.Fatalf("the device read on to %d, past %d", position, written.authPosition)
+	}
 	keeper.pass(t.Context(), identity)
-	test.checkEnded(t, "once the device can write", "build")
+	test.checkEnded(t, "once the device has read as far", "build")
 	if keeper.Active() {
 		t.Fatal("a daemon that keeps nothing stays up")
 	}

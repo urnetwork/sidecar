@@ -1,0 +1,24 @@
+ur harness ls: your other devices and enclaves, and their sessions
+
+Shows your other devices and enclaves, whether you can open each from here, and
+its sessions as this computer last knew them. ur agents ls lists the agents by
+what they are doing.
+
+Options:
+  --enclave=<name>  only this enclave
+  --device=<device>  only this device, by its name or id, asked now for its
+      sessions; your computer asks for your unlock first
+  --live  ask your enclaves now, not only what this computer last knew
+
+Examples:
+  ur harness ls
+      your devices and enclaves
+  ur harness ls --enclave=build --live
+      the sessions that run in the enclave build right now
+  ur harness ls --device=dana-laptop
+      the sessions on dana-laptop
+
+See also:
+  ur harness
+  ur agents ls
+  ur enclave ls

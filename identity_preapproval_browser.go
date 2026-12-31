@@ -5,7 +5,8 @@
 //
 //	may      who may make one for the role is the log's word (PreApprovalRefusal), and the server decides again
 //	yes      the browser's key signs what lets the devices in, before anything is asked of the server, and its sheet says the
-//	         role, how many devices, until when and the name. It is asked once, and a browser without a key makes none
+//	         role, how many devices, until when, the name and the network. It is asked once, and a browser without a key makes
+//	         none
 //	ask      the caller's page asks the server for the key, whose answer lets no device in without a person's yes. This
 //	         device made the seeds, and joins the key's #<bundle> to the answer, which the caller shows in the key origin's
 //	         own sheet alone
@@ -106,9 +107,12 @@ func (self *Sidecar) MakePreApprovedAuthKey(ctx context.Context, ask *AuthKeyAsk
 	}
 	defer approval.Erase()
 	statement := approval.Statement()
-	if asked.Name != "" {
-		statement.facts = harnessSaveFact(func(facts *harnessSaveFacts) { facts.name(HarnessSaveFactKeyName, asked.Name) })
-	}
+	statement.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
+		if asked.Name != "" {
+			facts.name(HarnessSaveFactKeyName, asked.Name)
+		}
+		self.networkFact(facts)
+	})
 	signed, err := self.SignPreApproval(ctx, statement, SidecarActConfirmed, check)
 	if err != nil {
 		return nil, err

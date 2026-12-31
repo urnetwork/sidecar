@@ -14,6 +14,7 @@
 // ModelDescriptionMaxCharacterCount characters; never an attendee's address, a link's address or a user name. A
 // calendar whose read failed is listed with its code. query keeps the events whose title, location or description
 // contains it, case folded. The details for the UI are the same, kind calendar_list (an agenda).
+// An event has its own zone's hours. Where the network's clocks show others (CO-265), network_start and network_end have those.
 // A window's date is that day in each calendar's own zone, as a date an addition gives is, so a day's evening is listed
 // west of Greenwich too.
 //
@@ -81,20 +82,23 @@ type CalendarListedCalendar struct {
 
 // One event as the model reads it (see the file header).
 type CalendarListedEvent struct {
-	Calendar    string `json:"calendar"`
-	Uid         string `json:"uid"`
-	Title       string `json:"title"`
-	Start       string `json:"start"`
-	End         string `json:"end"`
-	Zone        string `json:"zone,omitempty"`
-	AllDay      bool   `json:"all_day,omitempty"`
-	Location    string `json:"location,omitempty"`
-	Recurrence  string `json:"recurrence,omitempty"`
-	Occurrence  string `json:"occurrence,omitempty"`
-	Organizer   string `json:"organizer,omitempty"`
-	Attendees   int    `json:"attendees,omitempty"`
-	Answer      string `json:"answer,omitempty"`
-	Description string `json:"description,omitempty"`
+	Calendar string `json:"calendar"`
+	Uid      string `json:"uid"`
+	Title    string `json:"title"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	// Start and End by the network's clocks, where those show another hour.
+	NetworkStart string `json:"network_start,omitempty"`
+	NetworkEnd   string `json:"network_end,omitempty"`
+	Zone         string `json:"zone,omitempty"`
+	AllDay       bool   `json:"all_day,omitempty"`
+	Location     string `json:"location,omitempty"`
+	Recurrence   string `json:"recurrence,omitempty"`
+	Occurrence   string `json:"occurrence,omitempty"`
+	Organizer    string `json:"organizer,omitempty"`
+	Attendees    int    `json:"attendees,omitempty"`
+	Answer       string `json:"answer,omitempty"`
+	Description  string `json:"description,omitempty"`
 }
 
 // What calendar_list answers.
@@ -125,6 +129,13 @@ func calendarToolCut(text string, count int) string {
 	return string(runes[:max(0, count)])
 }
 
+func (self *CalendarTools) networkZone() *TimeZone {
+	if self.timeZone == nil {
+		return nil
+	}
+	return self.timeZone()
+}
+
 // The model's fields of event, read in the calendar labeled label.
 func (self *CalendarTools) listed(label string, event *CalendarEvent) *CalendarListedEvent {
 	listed := &CalendarListedEvent{
@@ -139,6 +150,11 @@ func (self *CalendarTools) listed(label string, event *CalendarEvent) *CalendarL
 		Attendees:   len(event.Attendees),
 		Answer:      event.OwnAnswer,
 		Description: calendarToolCut(event.Description, self.settings.ModelDescriptionMaxCharacterCount),
+	}
+	if zone := self.networkZone(); zone != nil && !event.AllDay {
+		if start, end := zone.TimeText(event.Start), zone.TimeText(event.End); start != listed.Start || end != listed.End {
+			listed.NetworkStart, listed.NetworkEnd = start, end
+		}
 	}
 	if !event.RecurrenceId.IsZero() {
 		listed.Occurrence = calendarActionTime(event.RecurrenceId, event.AllDay)

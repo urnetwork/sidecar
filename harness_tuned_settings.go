@@ -332,6 +332,14 @@ func (self *Harness) personalSettings(resolution *InferCatalogResolution, contro
 	return personal.over(controls, row.MeasuredOn), &personal
 }
 
+// How the person's row for the run's model ended, nil where it counts, where there is none and where a run takes no row.
+func (self *Harness) tunedEnd(resolution *InferCatalogResolution, tuned map[string]*HarnessTunedRow) *HarnessTunedEnd {
+	if _, bound := self.router.(harnessSelectionRouter); !bound || self.trialSettings != nil {
+		return nil
+	}
+	return harnessTunedEndOf(resolution.Entry, tuned)
+}
+
 // The fields of the run's settings that are the person's own, a copy, nil where all are the release's.
 func HarnessAgentPersonalSettings(agent HarnessAgent) *HarnessTunedSettings {
 	if inner, ok := agent.(*harnessAgent); ok && inner.personal != nil {

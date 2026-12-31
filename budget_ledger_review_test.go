@@ -197,9 +197,14 @@ func TestBudgetLedgerReviewOffer(t *testing.T) {
 	other := testHarnessReviewModel("two", "glm", InferCatalogKindTee)
 	plan := testHarnessReviewModel("three", "gpt", "plan")
 	workers := []*InferCatalogResolution{worker}
-	short := []harnessReviewOffer{{selection: other, success: .9}, {selection: plan, success: 1}}
+	short := []harnessReviewOffer{{selection: other, success: .9}, {selection: plan, success: 1, exceeded: &ComputeBudgetExceededError{Budget: ComputeBudgetNameDevice, Period: ComputeBudgetPeriodMonth, RoomNanoUsd: testBudgetUsd(.05)}}}
 	if pick, err := harnessReviewCheckedOffers("auto", workers, nil, nil, short); pick != nil || !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatalf("low room: %v, %v", pick, err)
+	}
+	// the budget that the picked one lacks is named, and not another's
+	short[0].exceeded = &ComputeBudgetExceededError{Budget: ComputeBudgetNameAgent, Period: ComputeBudgetPeriodDay, RoomNanoUsd: testBudgetUsd(.10)}
+	if _, err := harnessReviewCheckedOffers("auto", workers, nil, nil, short); err == nil || err.Error() != testBudgetReviewRefusal+"the agent budget for the day has $0.10 left" {
+		t.Fatalf("low room without what is left: %v", err)
 	}
 	if pick, err := harnessReviewCheckedOffers(plan.Name, workers, nil, nil, short); pick != nil || !errors.Is(err, ErrHarnessReviewUnavailable) {
 		t.Fatalf("unapproved offer: %v, %v", pick, err)

@@ -1,0 +1,23 @@
+ur mail address add: make a mail address, and turn mail on if it is off
+
+One command from nothing to an address that takes mail. ur asks you to approve
+the address, and the first time also that this computer receives the network's
+mail. It prints the address, and says whether mail from outside can arrive yet.
+Mail arrives while ur runs on this computer, and senders try again when it
+doesn't.
+
+Options:
+  <name>  what stands before the @, such as dana
+  --json  JSON, for a program to read. Nobody is asked: where the address waits for
+      an approval it names that one's id, and the status is 1
+
+Examples:
+  ur mail address add dana
+      makes the address dana at your network
+  ur mail address add garden --network=plum-home
+      makes the address garden at plum-home
+
+See also:
+  ur mail ls
+  ur mail status
+  ur install-daemon

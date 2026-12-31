@@ -1,0 +1,15 @@
+ur admin scopes: a part of the network's names for a person or a tag
+
+A scope is a word in the network's addresses that belongs to one member or one
+tag of devices. Hosts, certificates and mail under it go to that owner's
+devices. This lists the Team's scopes, each with its owner.
+
+Examples:
+  ur admin scopes
+      the scopes, and whose each is
+  ur admin scopes add lab --tag=server
+      gives names under lab to the devices with the tag server
+
+See also:
+  ur acl
+  ur admin members

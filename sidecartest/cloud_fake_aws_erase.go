@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The fake AWS's deletion of a whole stack, as AWS's documents describe it (cloud_aws_erase.go names them): DeleteStack
 // answers at once and works on; a deleted stack answers DescribeStacks by its id alone; what the template retains stays; a

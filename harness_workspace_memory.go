@@ -204,10 +204,10 @@ func (self *harnessMemoryWorkspace) ReadFile(name string, limit int64) ([]byte, 
 		return nil, held, err
 	}
 	if entry.directory {
-		return nil, held, fmt.Errorf("%s is a directory", held)
+		return nil, held, fmt.Errorf("%s is a directory", harnessShownName(held))
 	}
 	if limit < int64(len(entry.data)) {
-		return nil, held, fmt.Errorf("%s is larger than %d bytes", held, limit)
+		return nil, held, fmt.Errorf("%s is larger than %d bytes", harnessShownName(held), limit)
 	}
 	return slices.Clone(entry.data), held, nil
 }
@@ -243,7 +243,7 @@ func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) 
 		entry, ok := self.entries[parent]
 		if ok {
 			if !entry.directory {
-				return fmt.Errorf("%s is not a directory", parent)
+				return fmt.Errorf("%s is not a directory", harnessShownName(parent))
 			}
 			break
 		}
@@ -253,7 +253,7 @@ func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) 
 	freed := int64(0)
 	if existing, ok := self.entries[held]; ok {
 		if existing.directory {
-			return fmt.Errorf("%s is a directory", held)
+			return fmt.Errorf("%s is a directory", harnessShownName(held))
 		}
 		freed = harnessMemoryEntryByteCount(held, existing)
 	}
@@ -298,7 +298,7 @@ func (self *harnessMemoryWorkspace) readDir(held string) ([]fs.DirEntry, error) 
 		return nil, harnessWorkspaceError(&fs.PathError{Op: "readdir", Path: held, Err: fs.ErrNotExist})
 	}
 	if !directory.directory {
-		return nil, fmt.Errorf("%s is not a directory", held)
+		return nil, fmt.Errorf("%s is not a directory", harnessShownName(held))
 	}
 	prefix := held + "/"
 	if held == "." {

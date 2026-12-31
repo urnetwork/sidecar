@@ -80,6 +80,8 @@ func (self *ApprovalRender) instead() *ApprovalNote {
 		return approvalNoteSaying(ApprovalNoteInsteadRulesFile, "Another device can approve this, or change the file yourself.")
 	case SidecarActionComputeBudgetRaise:
 		return approvalNoteSaying(ApprovalNoteInsteadBudget, "Another device can approve this, or raise the budget yourself in a terminal: ur compute budget raise.")
+	case SidecarActionRepositoryCreate:
+		return approvalNoteSaying(ApprovalNoteInsteadRepository, "Another device can approve this, or make the repository yourself in a terminal: ur repo create.")
 	}
 	if self.Kind == SidecarActionGitRepositoryUse && len(self.Meanings) != 0 && self.Meanings[0].Id == ApprovalNoteDoesGitList {
 		return approvalNoteSaying(ApprovalNoteInsteadGitList, "Another device can approve this, or add the repository yourself in Settings.")
@@ -110,6 +112,7 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionGitPush:                {"push.repository"},
 	SidecarActionAssistantUse:           {"assistant.name"},
 	SidecarActionGivenFolderChange:      {"file.path"},
+	SidecarActionRepositoryCreate:       {"repository.name"},
 	SidecarActionProgramShare:           {"share.name"},
 	SidecarActionProgramSchedule:        {"schedule.name"},
 	SidecarActionThreadsFinish:          {"items[0].repository"},
@@ -162,6 +165,13 @@ func approvalPageNotes(notes []*ApprovalNote) []*ApprovalNote {
 		}
 	}
 	return shown
+}
+
+// Whether a disclosure's line is all that keeps this device from taking an approval. It asked for the policy that carries
+// the line as it rendered (approval_compute_disclosure.go), so the request read again once that is here takes one.
+func (self *ApprovalRender) AwaitsDisclosure() bool {
+	reasons := self.reasons()
+	return len(reasons) != 0 && !slices.ContainsFunc(reasons, func(reason *ApprovalNote) bool { return reason.Id != ApprovalNoteDisclosureMissing })
 }
 
 // Why the device takes no approval of the action, each a note whose English sentence ends in Text's "so it takes no

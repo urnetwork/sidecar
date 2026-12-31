@@ -352,13 +352,87 @@ func TestProgramTemplateApprovalLeavesAScheduleOff(t *testing.T) {
 		t.Fatalf("the person's own press answered %+v %v", installed, err)
 	}
 
-	run, _, card, off = stopped(t)
+	run, request, card, off = stopped(t)
 	run.world.gate.using = off
 	if err := sidecar.FileApprovedTemplateForTest(t.Context(), run.standing, run.world.gate.approvalId, card); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
 		t.Fatalf("filing as the schedule goes off answered %v", err)
 	}
 	if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() == 1 {
 		t.Fatal("the approval turned the schedule on again")
+	}
+	run.world.gate.using = nil
+	if installed, err := run.standing.InstallTemplate(t.Context(), request, true); err != nil || installed.Pending != "" {
+		t.Fatalf("their own press, after the schedule went off as it was filed, answered %+v %v", installed, err)
+	}
+	if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 1 {
+		t.Fatal("their own press left the schedule off")
+	}
+}
+
+// A schedule that paused because its program changed waits for the approval of the program as it is now, and that starts
+// it by itself: whether its due time ended before the person approved, or in the very moment the approval is used.
+func TestProgramTemplateApprovalStartsAScheduleThatWaitsForIt(t *testing.T) {
+	for _, when := range []string{"before the approval", "as the approval is used"} {
+		t.Log(when)
+		run := newTemplateFirstRun(t)
+		ctx, gate, clock := t.Context(), run.world.gate, run.world.records.clock
+		if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Fatalf("the install ended %+v %v", result, err)
+		}
+		waiting, err := run.scheduler().RunDue(ctx, run.schedule)
+		if err != nil || waiting == nil || waiting.Next.IsZero() {
+			t.Fatalf("the weekly occurrence after the install: %+v %v", waiting, err)
+		}
+		// the program as an earlier release saved it, which an update is for
+		version, err := run.world.store.Get(ctx, run.program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := version.Program
+		old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
+		digest, err := sidecar.ProgramManifestSha256(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+		run.world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
+
+		gate.approvalId, gate.approved = sidecar.NewId(), false
+		request := *run.request
+		request.Update, request.PreviewSha256 = true, ""
+		preview, err := run.standing.PreviewTemplate(ctx, &request)
+		if err != nil || !preview.CanInstall {
+			t.Fatalf("the update's preview: %+v %v", preview, err)
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		if pending, err := run.standing.InstallTemplate(ctx, &request, true); err != nil || pending.Pending == "" || pending.Schedule != run.schedule {
+			t.Fatalf("the unapproved update answered %+v %v", pending, err)
+		}
+		card := gate.presented[len(gate.presented)-1]
+
+		due := func() {
+			clock.AdvanceTo(waiting.Next)
+			if result, err := run.scheduler().RunDue(ctx, run.schedule); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || result == nil || !result.Paused {
+				t.Errorf("the occurrence that came due before the update's approval ended %+v %v", result, err)
+			}
+			if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() != 2 || bodies[len(bodies)-1].GetOffReason() != sidecar.ProgramScheduleReasonApproval {
+				t.Errorf("the schedule stands at %+v, not paused for an approval", bodies[len(bodies)-1])
+			}
+		}
+		if when == "before the approval" {
+			due()
+		} else {
+			gate.using = due
+		}
+		gate.approved = true
+		if err := sidecar.FileApprovedTemplateForTest(ctx, run.standing, gate.approvalId, card); err != nil {
+			t.Fatalf("filing the approved update: %v", err)
+		}
+		gate.using = nil
+		bodies := run.world.schedules(run.schedule)
+		if last := bodies[len(bodies)-1]; last.GetState() != 1 || sidecar.Id(last.GetApprovalId()) != gate.approvalId {
+			t.Fatalf("the update's approval left the schedule at %+v", last)
+		}
 	}
 }
 

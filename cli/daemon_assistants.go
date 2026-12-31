@@ -1,4 +1,4 @@
-// Assistants outside URnetwork on ur daemon (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597): each network's Sidecar
+// Assistants outside URnetwork on ur daemon (DESIGN-MCP.md §51.30; owner decisions 1593, 1596 and 1597): each network's Sidecar
 // serves the private tools at this computer's own address (sidecar's assistant_server.go) once the person turned that on
 // here, with the tools of the daemon's one MCP server.
 package cli

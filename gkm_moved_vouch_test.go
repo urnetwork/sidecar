@@ -151,30 +151,25 @@ func TestGkmMovedGroupIsVouchedForPastAnothersTurn(t *testing.T) {
 }
 
 // The phone is gone before the laptop took its form, as where the laptop was away for the move: the laptop, which retains
-// the form's pin still, takes the form by the store's merge entry and then turns the key on it. Without an entry the form
-// may be one that the phone's key signed since, under a pin of before, and is refused (decision 1439).
+// the form's pin still, takes the form and then turns the key on it. It takes it by the store's merge entry where the log
+// has one, and without one because the phone might sign it at its pin (§10.5's merge row).
 func TestGkmMovedFormIsTakenBeforeItIsVouchedFor(t *testing.T) {
-	unentered := newGkmMovedVouchWorld(t)
-	unentered.revoke(unentered.a)
-	if _, owed, err := unentered.laptop.client.MovedFormOwed(unentered.ctx, unentered.advance(false), unentered.repoId); owed || !errors.Is(err, sidecar.ErrGkmNotWriter) {
-		t.Errorf("the laptop is to turn the key of a form that no entry names: %v, %v", owed, err)
-	}
-	if err := unentered.laptop.client.VouchMovedForm(unentered.ctx, unentered.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
-		t.Errorf("the laptop turns the key of a form that no entry names: %v", err)
-	}
-
-	world := newGkmMovedVouchWorld(t)
-	world.enterMovedGkmGroup(world.phone, world.migrationId)
-	world.revoke(world.a)
-	view := world.advance(false)
-	world.requireOwed(world.laptop, view, true, nil)
-	if err := world.laptop.client.VouchMovedForm(world.ctx, world.repoId); err != nil {
-		t.Fatalf("the laptop turns the key: %v", err)
-	}
-	view = world.advance(true)
-	world.requireOwed(world.laptop, view, false, world.laptop)
-	if err := world.join(); err != nil {
-		t.Errorf("a device that joins once the laptop turned the key: %v", err)
+	for _, entered := range []bool{false, true} {
+		world := newGkmMovedVouchWorld(t)
+		if entered {
+			world.enterMovedGkmGroup(world.phone, world.migrationId)
+		}
+		world.revoke(world.a)
+		view := world.advance(false)
+		world.requireOwed(world.laptop, view, true, nil)
+		if err := world.laptop.client.VouchMovedForm(world.ctx, world.repoId); err != nil {
+			t.Fatalf("a merge entry %t: the laptop turns the key: %v", entered, err)
+		}
+		view = world.advance(true)
+		world.requireOwed(world.laptop, view, false, world.laptop)
+		if err := world.join(); err != nil {
+			t.Errorf("a merge entry %t: a device that joins once the laptop turned the key: %v", entered, err)
+		}
 	}
 }
 

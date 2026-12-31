@@ -22,9 +22,10 @@
 //	withheld   from not_before_ms: the version's entry version only when its chain names no inline record; its
 //	           record's bytes elsewhere zeroed (read_elide.go); its job's deleted and held ids 404 (read_withheld.go)
 //
-// e(V) is the epoch V's statement declares and t(V) the request's token path in it; a request naming none there is
-// judged by the list files alone. Membership reads no idx/ entry and no drop mark: the body and the list files decide,
-// for the repo's life. A list file that cannot be read fails the read 503 rather than serve a version it could not
+// e(V) is the epoch V's statement declares and t(V) the path's token path in it: the request's, or what the search of the
+// older epochs found (read_older_epochs.go), or for a version that the entry holds the one at the place in V's statement
+// that its fold recorded; with none of them the list files alone judge V. Membership reads no idx/ entry and no drop mark:
+// the body and the list files decide, for the repo's life. A list file that cannot be read fails the read 503 rather than serve a version it could not
 // clear. Nothing here reads hold/: a sealed hold's answers, listing and bill equal a no-hold twin's (owner decision 93).
 
 package evsservice
@@ -40,7 +41,7 @@ import (
 
 // A version a read serves, as DropOf judges it: where it committed and its entry hash.
 type readDropTarget struct {
-	// e(V), and t(V): nil when the request names no token path in e(V), so only the list files judge it
+	// e(V), and t(V): nil when nothing names the path in e(V), so only the list files judge it
 	epoch     uint64
 	tokenPath sidecar.EvsTokenPath
 	// k(V) and u(V)
@@ -183,7 +184,7 @@ func (self *readAttempt) dropOf(target *readDropTarget) (*readDropVerdict, error
 			if err != nil {
 				return nil, err
 			}
-			body, err := engine.dropIndex.Body(self.ctx, self.cluster, self.repoId, self.refId, drop.Version, push.entry)
+			body, err := engine.dropBody(self.ctx, self.cluster, self.repoId, self.refId, drop.Version, push.entry)
 			if err != nil {
 				return nil, err
 			}
@@ -312,9 +313,17 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 	if entryVersion, err := parseEvsEntryVersion(version.GetEntryVersion()); err == nil {
 		number = entryVersion.GetVersion()
 	}
+	tokenPath := path.tokens.In(epoch, EvsHeadCurrentEpoch(self.head.Head))
+	if place := evsLeafPlaceOfVersion(version); tokenPath == nil && place.index != 0 {
+		change, _, _, err := self.pushes.changeAt(push, place)
+		if err != nil {
+			return err
+		}
+		tokenPath = change.TokenPath
+	}
 	target := &readDropTarget{
 		epoch:         epoch,
-		tokenPath:     path.tokens.In(epoch, EvsHeadCurrentEpoch(self.head.Head)),
+		tokenPath:     tokenPath,
 		version:       number,
 		commitVersion: version.GetCommitVersion(),
 		entrySha256:   evsHeldEntrySha256(version.GetEntryVersion()),

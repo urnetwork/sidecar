@@ -9,7 +9,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"slices"
 	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -253,6 +255,51 @@ func (self *EvsCheckedPathTail) Walk(visit func(*EvsScannedPathMove) error) erro
 		}
 		return visit(move)
 	})
+}
+
+// The tail of a committed PATH_EPOCH push in parts, read as its parts come in part order: what is held is the piece of a move
+// that is cut between two of them. The moves stand once Finish has found the whole tail to be the one that the push signed.
+// Not safe for concurrent use.
+type EvsPathTailParts struct {
+	push   *protocol.EvsPush
+	digest hash.Hash
+	cut    []byte
+}
+
+// The tail of push, none of its parts read yet.
+func NewEvsPathTailParts(push *protocol.EvsPush) *EvsPathTailParts {
+	return &EvsPathTailParts{push: push, digest: sha256.New()}
+}
+
+// Visits the moves that end in the next part. A move borrows the part's bytes.
+func (self *EvsPathTailParts) Add(part *EvsCheckedPart, visit func(*EvsScannedPathMove) error) error {
+	slice := part.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_TAIL_MOVES)
+	self.digest.Write(slice)
+	rest := slices.Concat(self.cut, slice)
+	for 4 <= len(rest) {
+		end := 4 + uint64(binary.BigEndian.Uint32(rest))
+		if uint64(len(rest)) < end {
+			break
+		}
+		move, err := ScanEvsTailMove(rest[4:end], self.push.GetPathEpoch())
+		if err != nil {
+			return err
+		}
+		if err := visit(move); err != nil {
+			return err
+		}
+		rest = rest[end:]
+	}
+	self.cut = bytes.Clone(rest)
+	return nil
+}
+
+// Whether the parts held the whole tail that the push signed.
+func (self *EvsPathTailParts) Finish() error {
+	if len(self.cut) != 0 || !bytes.Equal(self.digest.Sum(nil), self.push.GetPathTailSha256()) {
+		return fmt.Errorf("%w: parts that hold another tail than their push signs", ErrEvsPushInvalid)
+	}
+	return nil
 }
 
 // Reads one tail item by the same rules as a map move. The returned view borrows the item's

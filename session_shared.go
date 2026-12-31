@@ -95,12 +95,15 @@ func init() {
 	if !daemonBuild {
 		return
 	}
-	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
-		return &sharedSessions{store: func() (SidecarStore, error) {
-			return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)
-		}, clock: clockOrReal(sidecar.clock), log: sidecar.log, noted: map[Id]sharedSessionNote{}, read: sharedSessionReader,
-			model: func(ctx context.Context, harness *Harness) (string, error) { return harness.sharedSessionModel(ctx) }}, nil
-	}, nil)
+	registerComputeComponent(sharedSessionsName, newSharedSessions, nil)
+}
+
+// A Sidecar's keeper, with nothing noted yet.
+func newSharedSessions(sidecar *Sidecar) (*sharedSessions, error) {
+	return &sharedSessions{store: func() (SidecarStore, error) {
+		return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)
+	}, clock: clockOrReal(sidecar.clock), log: sidecar.log, noted: map[Id]sharedSessionNote{}, read: sharedSessionReader,
+		model: func(ctx context.Context, harness *Harness) (string, error) { return harness.sharedSessionModel(ctx) }}, nil
 }
 
 // This Sidecar's.

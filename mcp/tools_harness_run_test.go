@@ -325,7 +325,7 @@ func TestHarnessRunNamesWhyAModelIsRefused(t *testing.T) {
 	}{
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleFloor)}, leads: "model_refused: ", names: "assurance floor"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleProvider)}, leads: "model_refused: ", names: "provider"},
-		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTeeOnly)}, leads: "model_refused: ", names: "privacy tier"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTier)}, leads: "model_refused: ", names: "privacy tier is off"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleAllow)}, leads: "model_refused: ", names: "allowed models"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorTeeUnverified}, leads: "model_refused: ", names: "verified"},
 		{cause: &sidecar.InferError{Code: sidecar.InferErrorServiceModel}, leads: "service_model: ", names: "limited use"},

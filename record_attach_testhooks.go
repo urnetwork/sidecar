@@ -7,13 +7,10 @@ package sidecar
 import "testing"
 
 // Runs record, which is bound to follower's network, for the rest of the device's life: its writer, its vault's filer
-// and the watch that activates the grants this device's approvals give (attachRecord).
-func AttachRecordForTest(t testing.TB, follower *SidecarConfigFollower, record *SidecarRecord) {
+// and the watch that activates the grants this device's approvals give (attachRecord). evs is the device's own client,
+// which the record is bound to; a daemon's follower names it itself (SidecarConfigFollowerArgs.RecordEvs).
+func AttachRecordForTest(t testing.TB, follower *SidecarConfigFollower, record *SidecarRecord, evs *EvsClient) {
 	t.Helper()
-	evs, err := follower.args.RecordEvs()
-	if err != nil {
-		t.Fatalf("the evs client of the device's record: %v", err)
-	}
 	attach, err := follower.attachRecord(record, follower.Client(), evs)
 	if err == nil {
 		_, err = attach()

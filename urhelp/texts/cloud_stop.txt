@@ -1,0 +1,14 @@
+ur cloud stop: stop a server, and keep its disk
+
+What it does for your network stops until you start it again. Its disk stays and
+goes on costing money. ur asks you first.
+
+Examples:
+  ur cloud stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      stops that server
+  ur cloud stop 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-home
+      the same, where you are in more than one network
+
+See also:
+  ur cloud start
+  ur cloud delete

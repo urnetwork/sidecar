@@ -23,7 +23,7 @@ func TestComputeDisclosureTrainingTexts(t *testing.T) {
 		"harness:gemini":  {"Gemini Code Assist Standard or Enterprise", "doesn't train", "free API key", "people may read them"},
 		"harness:copilot": {"Allow GitHub to use my data for AI model training", "Disabled", "in your Copilot settings", "Enterprise aren't trained on"},
 		"plan:chatgpt":    {"Improve the model for everyone", "Settings › Data controls", "as it is by default", "doesn't say whether that covers apps"},
-		"plan:grok":       {"Improve the model", "Settings › Data Controls", "doesn't say whether that starts on", "covers other apps that use your plan"},
+		"plan:grok":       {"Improve the model", "Settings › Data Controls", "doesn't say whether that starts on", "whether it covers other apps that use your plan"},
 	}
 	for id, words := range claims {
 		text, err := texts.Text(t.Context(), id, 1)

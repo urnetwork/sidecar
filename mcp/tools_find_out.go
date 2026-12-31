@@ -42,11 +42,13 @@ type mcpFindOut struct {
 	Ignored      int               `json:"ignored,omitempty"`
 	Withheld     int               `json:"withheld,omitempty"`
 	Coverage     []string          `json:"coverage,omitempty"`
-	Private      bool              `json:"private,omitempty"`
+	// The repos among it whose names this device put away.
+	Away    *sidecar.FileReposAway `json:"away,omitempty"`
+	Private bool                   `json:"private,omitempty"`
 }
 
 // fence puts what others wrote between the markers.
-func mcpFindOutOf(places *sidecar.EvsPlaces, found *sidecar.FileFindResult, fence func(text string) string) *mcpFindOut {
+func mcpFindOutOf(places *sidecar.EvsPlaces, zone *sidecar.TimeZone, found *sidecar.FileFindResult, fence func(text string) string) *mcpFindOut {
 	files := func(matches []*sidecar.FileFindMatch) []*mcpFindFileOut {
 		listed := []*mcpFindFileOut{}
 		for _, match := range matches {
@@ -55,11 +57,11 @@ func mcpFindOutOf(places *sidecar.EvsPlaces, found *sidecar.FileFindResult, fenc
 				file.Why = fence(match.Why)
 			}
 			if match.ChangedSeconds != 0 {
-				file.Time = sidecar.ToolTimeText(time.Unix(match.ChangedSeconds, 0))
+				file.Time = zone.TimeText(time.Unix(match.ChangedSeconds, 0))
 			}
 			if mail := match.Mail; mail != nil {
 				file.Mail = &mcpFindMailOut{Repo: places.Repo(mail.RepoId), Id: mail.Id, From: fence(mail.From), Own: mail.Own, Words: fence(mail.Words),
-					Time: sidecar.ToolMillisText(mail.TimeMillis)}
+					Time: zone.MillisText(mail.TimeMillis)}
 			}
 			listed = append(listed, file)
 		}
@@ -67,6 +69,6 @@ func mcpFindOutOf(places *sidecar.EvsPlaces, found *sidecar.FileFindResult, fenc
 	}
 	return &mcpFindOut{
 		Files: files(found.Files), Deleted: files(found.Deleted), DeletedCount: found.DeletedCount, Remaining: found.Remaining, Hidden: found.Hidden,
-		Ignored: found.Ignored, Withheld: found.Withheld, Coverage: found.Coverage, Private: found.Private,
+		Ignored: found.Ignored, Withheld: found.Withheld, Coverage: found.Coverage, Away: found.Away, Private: found.Private,
 	}
 }

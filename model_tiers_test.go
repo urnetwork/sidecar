@@ -316,6 +316,49 @@ func TestModelTiersOffStopsARun(t *testing.T) {
 	}
 }
 
+// PMT-3: no run moves to another tier by itself (D-PMT-6). A company of another pill is no alternate for a model, though the
+// person named it, both tiers are on and the hardware's label is the same; and where the model's tier is off, no alternate
+// answers in its place.
+func TestModelTiersAlternateKeepsItsTier(t *testing.T) {
+	const primaryName, otherName = "tinfoil-gpt-oss-120b-high", "chutes-gpt-oss-120b-high"
+	alternates := map[string][]string{primaryName: {otherName}}
+	world := newTestModelTiersWorld(t, func(world *testInferCheckWorld) {
+		policy := world.policy.policy
+		policy.Custody = append(policy.Custody, &ComputePolicyCustody{Provider: "chutes", Registry: "registry.example"})
+		chutes := policy.Providers[slices.IndexFunc(policy.Providers, func(line *ComputePolicyProvider) bool { return line.Id == "chutes" })]
+		chutes.Label = ComputeLabelA1
+		chutes.Models = append(chutes.Models, &ComputePolicyModel{Model: "gpt-oss-120b", ProviderModelId: "gpt-oss"})
+		world.acks.versions[ComputeDisclosureIdModelTiers] = 1
+		world.key.read.Key.Alternates = alternates
+	})
+	catalog := world.router.remoteCatalog.(*testInferRemoteCatalog)
+	catalog.entries = append(catalog.entries, testInferRemoteEntry("chutes", "gpt-oss-120b", ComputeLabelA1, InferEffortLow, InferEffortHigh))
+	primary, err := world.router.brokerCatalog(t.Context()).Resolve(primaryName, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := world.router.brokerCatalog(t.Context()).Resolve(otherName, ""); err != nil || other.Entry.Label != primary.Entry.Label ||
+		primary.Entry.modelTier() != ModelTierEnterprise || other.Entry.modelTier() != ModelTierLight {
+		t.Fatalf("the two companies: %+v and %+v, %v", primary, other, err)
+	}
+	if route := world.router.nextAlternate(t.Context(), primary, nil); route != nil {
+		t.Errorf("%s answers for %s, which has another pill", route.Name, primaryName)
+	}
+	// nothing but the pill kept it out
+	world.policy.policy.tierLine("inference:chutes").Tier = ModelTierEnterprise
+	if route := world.router.nextAlternate(t.Context(), primary, nil); route == nil || route.Name != otherName {
+		t.Fatalf("the alternate of the same tier is %+v", route)
+	}
+	world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Alternates: alternates, Tiers: []ModelTier{ModelTierLight, ModelTierNotPrivate}}}
+	if route := world.router.nextAlternate(t.Context(), primary, nil); route != nil {
+		t.Errorf("%s answers where the tier is off", route.Name)
+	}
+	refused := testInferErrorOf(t, world.infer(t, testInferRequest(primaryName, "")), InferErrorModelRefused)
+	if refused.Reason != string(ComputeModelRuleTier) || world.dispatched() != 0 {
+		t.Errorf("a model whose tier is off: %+v, %d sent", refused, world.dispatched())
+	}
+}
+
 // PMT-3: each search engine goes by its own pill, whoever has a tier off (owner decision 1557): Brave answers with Not
 // private off and Parallel is left out, whatever the person chose; Parallel alone with Privacy light off; and none with
 // both off. A search that nobody may answer is refused before anything is asked or sent, and the agent is told whose

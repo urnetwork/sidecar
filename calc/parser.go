@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 type nodeKind uint8
@@ -897,7 +899,7 @@ func (self *sheet) group(name string) (group, error) {
 func (self *sheet) unknown(name string) error {
 	text := fmt.Sprintf("there is no column %q", name)
 	if near := nearest(name, self.headers()); near != "" {
-		text += ". Nearest: " + near
+		text += ". Nearest: " + ownline.Name(near)
 	}
 	if len(self.headers()) == 0 {
 		text = fmt.Sprintf("there is no column %q, and no header: its first row reads as data. If it is one, say --header", name)

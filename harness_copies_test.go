@@ -22,6 +22,30 @@ type testCopiesNetwork struct {
 	*testHarnessNamedNetwork
 	boatId Id
 	boat   harnessEvsRepo
+	// Whether boat was made for Git and holds nothing yet; nil where that isn't asked.
+	isEmpty func() bool
+	// Whether it isn't known now that git writes boat, as while a client doesn't hold its newest version; nil for known.
+	isUnheld func() bool
+}
+
+func (self *testCopiesNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	return map[Id]bool{self.boatId: self.isEmpty != nil}
+}
+
+func (self *testCopiesNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+	remotes := self.testHarnessNamedNetwork.EvsRepoRemotes(kinds)
+	if remote, ok := remotes[self.boatId]; ok && self.isEmpty != nil {
+		remote.RefMode = scriptRefModeGit
+		if self.isEmpty() {
+			remote.RefMode = ""
+		}
+		remotes[self.boatId] = remote
+	}
+	if remote, ok := remotes[self.boatId]; ok && self.isUnheld != nil && self.isUnheld() {
+		remote.RefMode = ""
+		remotes[self.boatId] = remote
+	}
+	return remotes
 }
 
 func (self *testCopiesNetwork) EvsRepo(repoId Id) harnessEvsRepo {
@@ -144,16 +168,28 @@ func (self *testCopiesAgent) git(argv ...string) string {
 // script is answered with, and at which version boat then stands.
 func RunCopiesScriptForTest(t *testing.T) func(script string) (answer string, version uint64) {
 	t.Helper()
+	call := CallCopiesToolForTest(t, nil)
+	return func(script string) (string, uint64) {
+		t.Helper()
+		return call(HarnessToolUrBash, map[string]any{"command": script})
+	}
+}
+
+// As RunCopiesScriptForTest for each of such an agent's tools, with whether it isn't known now that git writes boat, nil for
+// known.
+func CallCopiesToolForTest(t *testing.T, isUnheld func() bool) func(tool string, args map[string]any) (answer string, version uint64) {
+	t.Helper()
 	world := newTestCopiesWorld(t, false)
+	world.network.isUnheld = isUnheld
 	for repoId, repo := range world.network.repos {
 		if world.network.names[repoId] == "house" {
 			repo.put("list.csv", "who,place\r\nrope,\"Pier 63\"\tl\u00f8s", world.network.identity.SidecarId, &EvsPushProvenance{})
 		}
 	}
 	agent := world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
-	return func(script string) (string, uint64) {
+	return func(tool string, args map[string]any) (string, uint64) {
 		t.Helper()
-		return agent.call(HarnessToolUrBash, map[string]any{"command": script}), world.version()
+		return agent.call(tool, args), world.version()
 	}
 }
 
@@ -175,7 +211,7 @@ func TestAgentChangesAGitRepositoryInItsFolder(t *testing.T) {
 		t.Errorf("the first change is answered with %q", edited)
 	}
 	written := first.call("write", map[string]any{"path": "/evs/boat/src/new.txt", "content": "glass\n"})
-	if written != "[sidecar] saved /evs/boat/src/new.txt in your copy of the repository, and not pushed yet" {
+	if written != "[sidecar] new /evs/boat/src/new.txt, 1 line\n[sidecar] /evs/boat/src now holds 2 files: lamp.txt, new.txt\n[sidecar] it is in your copy of the repository, and not pushed yet" {
 		t.Errorf("the second change is answered with %q", written)
 	}
 	for tool, want := range map[string][2]string{
@@ -213,7 +249,7 @@ func TestAgentChangesAGitRepositoryInItsFolder(t *testing.T) {
 	if answer := second.call("read", map[string]any{"path": "/evs/boat/src/new.txt"}); !strings.Contains(answer, "glass") {
 		t.Errorf("another agent after the push: %q", answer)
 	}
-	if again := first.git("-C", "/evs/boat", "init"); again != "Reinitialized existing Git repository in /evs/boat/.git/\n" {
+	if again := first.git("-C", "/evs/boat", "init"); again != "Reinitialized existing Git repository in /evs/boat/.git/\n[sidecar] Nothing was changed: /evs/boat is a Git repository already\n" {
 		t.Errorf("init there: %q", again)
 	}
 }
@@ -259,6 +295,29 @@ func TestWriteIntoACopyOnAnOldVersion(t *testing.T) {
 	}
 	if written := agent.call(HarnessToolEvsWrite, map[string]any{"path": "/evs/boat/README.md", "content": "new\n", "base_version": 1}); !strings.Contains(written, `"status":"unpushed"`) {
 		t.Errorf("a write on the newest version: %q", written)
+	}
+}
+
+// The first file of an empty repository that was made for Git goes into the working copy, by evs_write as by any tool: saved
+// by itself it would make the repository one of files for good. An agent without git hears why it can't begin one.
+func TestFirstFileOfARepositoryMadeForGit(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
+	writer.server.know("notes.md")
+	world := newTestCopiesWorldOn(t, writer, "boat", &HarnessArgs{}, nil)
+	world.network.isEmpty = func() bool { return world.version() == 0 }
+	file := map[string]any{"path": "/evs/boat/notes.md", "content": "Oars.\n", "base_version": 0}
+	if refused := world.worker("without git", HarnessToolEvsWrite).call(HarnessToolEvsWrite, file); !strings.Contains(refused, errHarnessCopyFirst.Error()) || world.version() != 0 {
+		t.Errorf("without git, at version %d: %q", world.version(), refused)
+	}
+	agent := world.worker("first")
+	if written := agent.call(HarnessToolEvsWrite, file); !strings.Contains(written, `"status":"unpushed"`) || world.version() != 0 {
+		t.Errorf("the first file, at version %d: %q", world.version(), written)
+	}
+	agent.git("-C", "/evs/boat", "add", "notes.md")
+	agent.git("-C", "/evs/boat", "commit", "-m", "Begin")
+	if pushed := agent.git("-C", "/evs/boat", "push"); !strings.Contains(pushed, "main -> main") || world.version() != 1 {
+		t.Errorf("the first push, at version %d: %q", world.version(), pushed)
 	}
 }
 

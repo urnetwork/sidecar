@@ -2,14 +2,15 @@
 
 // ATTEST-M15-01's Chutes wrapper (DESIGN-COMPUTE §5.3, §5.5) on test vectors in Chutes' documented shape: a TDX world's
 // quote (attest_tdx_test.go) under a provider named chutes, its REPORTDATA chutes-e2e-v1's for a device's nonce, an
-// instance's E2E key and a per-VM certificate under a test VM root CA standing in for sek8s-vm-root-ca, the attested body
-// signed by that certificate's RSA key. The world is this package's own: an internal test cannot import
+// instance's E2E key and a per-VM certificate, which a CA that no policy knows issued as each machine's own does, the
+// attested body signed by that certificate's RSA key. The world is this package's own: an internal test cannot import
 // computetest.FakeTeeEvidence (CTEST-M14-01), which imports this package. Each refusal §18 names is its own test, naming
 // its check; none of this has met Chutes' live API.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -96,8 +97,8 @@ var testChutesRsaKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return key
 })
 
-// A Chutes deployment and the device that reads it: the TDX world's platform under a provider named chutes, a VM root
-// CA the policy pins, one instance's per-VM certificate and E2E key, and the device's nonce. A test edits a field
+// A Chutes deployment and the device that reads it: the TDX world's platform under a provider named chutes, the CA that
+// a machine made for itself, one instance's per-VM certificate and E2E key, and the device's nonce. A test edits a field
 // before answer().
 type testChutesWorld struct {
 	t      *testing.T
@@ -112,9 +113,14 @@ type testChutesWorld struct {
 	// the certificate whose SPKI REPORTDATA[32:64] binds, and the key REPORTDATA[0:32] binds
 	reportSpki   []byte
 	reportE2eKey []byte
-	// the GPUs' evidence the body carries, or an empty list where emptyGpus
-	gpus      []*AttestGpuEvidenceItem
-	emptyGpus bool
+	// the chute that the machine runs, testChutesChuteId for none named
+	chuteId string
+	// the machine's cards and NVSwitches, which answer the nonce of the key above, or gpuNonce where a test sets it
+	gpus     []*testDevice
+	switches []*testDevice
+	gpuNonce []byte
+	// where set, changes the signed body's evidence once the quote is made
+	editEvidence func(evidence map[string]any)
 	// tamper with the entry after signing: its signature, its quote outside the body
 	breakSignature bool
 	answerQuote    []byte
@@ -127,7 +133,7 @@ func newTestChutesWorld(t *testing.T) *testChutesWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := newTestChutesPki(t, "sek8s-vm-root-ca", rootKey, nil, true)
+	root := newTestChutesPki(t, "a machine's own CA", rootKey, nil, true)
 	leaf := newTestChutesPki(t, "attestation-service", testChutesRsaKey(), root, false)
 	stream := testAttestRandom("chutes")
 	read := func(count int) []byte {
@@ -149,7 +155,7 @@ func newTestChutesWorld(t *testing.T) *testChutesWorld {
 	tdx.provider.Id = "chutes"
 	tdx.provider.Schemes = []string{ComputePolicySchemeChutesE2e}
 	tdx.provider.Label = ComputeLabelAp
-	tdx.provider.Roots = []*ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: root.sha256()}}
+	tdx.provider.Roots = []*ComputePolicyProviderRoot{}
 	tdx.provider.Models = []*ComputePolicyModel{{Model: testChutesModel, ProviderModelId: testChutesChuteId}}
 	return world
 }
@@ -158,19 +164,40 @@ func newTestChutesWorld(t *testing.T) *testChutesWorld {
 func (self *testChutesWorld) entry() map[string]any {
 	self.t.Helper()
 	spkiSha256 := sha256.Sum256(self.reportSpki)
-	reportData, err := AttestReportDataChutesE2e(self.nonce, self.reportE2eKey, spkiSha256[:])
+	gpuNonce := self.gpuNonce
+	if gpuNonce == nil {
+		derived := attestChutesGpuNonce(self.nonce, self.reportE2eKey)
+		gpuNonce = derived[:]
+	}
+	evidenceText := func(devices []*testDevice) string {
+		listed := []map[string]string{}
+		for _, item := range testDeviceItems(devices, gpuNonce) {
+			// the words beside a report are signed by no device, and the verifier reads none
+			listed = append(listed, map[string]string{"evidence": item.Evidence, "certificate": item.Certificate, "arch": "BLACKWELL", "cc_mode": "ppcie"})
+		}
+		text, err := json.Marshal(listed)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		return string(text)
+	}
+	image := sha256.Sum256([]byte("a chute's container image"))
+	workload := &AttestChutesWorkload{ImageSha256: image, ChuteId: self.chuteId, ConfigId: "config-0001", GpuEvidence: evidenceText(self.gpus), NvswitchEvidence: evidenceText(self.switches)}
+	if workload.ChuteId == "" {
+		workload.ChuteId = testChutesChuteId
+	}
+	reportData, err := AttestReportDataChutesE2e(self.nonce, self.reportE2eKey, workload, spkiSha256[:])
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	self.tdx.body.reportData = reportData
 	quote := self.tdx.quote(4)
-	evidence := map[string]any{"tdx_quote": base64.StdEncoding.EncodeToString(quote)}
-	if self.gpus != nil || self.emptyGpus {
-		gpus := []map[string]string{}
-		for _, gpu := range self.gpus {
-			gpus = append(gpus, map[string]string{"evidence": gpu.Evidence, "certificate": gpu.Certificate, "arch": "BLACKWELL"})
-		}
-		evidence["nvtrust_evidence"] = gpus
+	evidence := map[string]any{
+		"quote": base64.StdEncoding.EncodeToString(quote), "gpu_evidence": workload.GpuEvidence, "nvswitch_evidence": workload.NvswitchEvidence,
+		"workload": map[string]any{"image_digest": "sha256:" + hex.EncodeToString(image[:]), "chute_id": workload.ChuteId, "config_id": workload.ConfigId},
+	}
+	if self.editEvidence != nil {
+		self.editEvidence(evidence)
 	}
 	body, err := json.Marshal(map[string]any{"evidence": evidence, "nonce": self.bodyNonce})
 	if err != nil {
@@ -193,7 +220,7 @@ func (self *testChutesWorld) entry() map[string]any {
 		"tee_type":      "tdx",
 		"quote":         base64.StdEncoding.EncodeToString(answerQuote),
 		"gpu_evidence":  []any{},
-		"certificate":   self.leaf.pem() + self.root.pem(),
+		"certificate":   base64.StdEncoding.EncodeToString(self.leaf.certificate.Raw),
 		"signature":     base64.StdEncoding.EncodeToString(signature),
 		"attested_body": base64.StdEncoding.EncodeToString(body),
 		"chutes_field":  "a member the device does not read",
@@ -250,7 +277,7 @@ func (self *testChutesWorld) verify() (*AttestPass, error) {
 	return self.verifier(nil).Verify(context.Background(), &AttestEvidence{Provider: "chutes", InstanceId: self.instanceId, Chutes: evidence}, AttestSchemeChutesE2e, self.expected())
 }
 
-// An instance in Chutes' answer passes: its certificate under the pinned VM root, its body signed and carrying the
+// An instance in Chutes' answer passes: its certificate the quote's, its body signed under it and carrying the
 // device's nonce, its quote binding the E2E key and the certificate; the result names the chute the policy pins, the
 // pass is kept ten minutes for the key it binds.
 func TestChutesInstanceVerifies(t *testing.T) {
@@ -281,11 +308,9 @@ func TestChutesInstanceVerifies(t *testing.T) {
 	}
 }
 
-// A CPU instance whose body lists no GPU evidence, an empty list included, passes under a profile that names no GPU.
+// A CPU instance, whose body lists no card, passes under a profile that names no GPU.
 func TestChutesCpuInstanceWithEmptyGpuListVerifies(t *testing.T) {
-	world := newTestChutesWorld(t)
-	world.emptyGpus = true
-	pass, err := world.verify()
+	pass, err := newTestChutesWorld(t).verify()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,24 +327,74 @@ func TestChutesInstanceNotInEvidenceRefused(t *testing.T) {
 	requireAttestChecks(t, err, AttestCheckInstance)
 }
 
-// A per-VM certificate off the pinned VM root CA is refused: a chain to another CA, and a chain to the right CA when
-// the policy pins another.
-func TestChutesCertificateOffPinnedCaRefused(t *testing.T) {
+// Any machine's certificate stands by the processor's proof alone (owner decision 1704): one whose issuer nobody knows
+// and whose dates are past passes, and another machine's, whose key signed the body as well, is refused at the binding,
+// since the quote names the hash of the machine's own.
+func TestChutesCertificateIsTheQuotes(t *testing.T) {
 	world := newTestChutesWorld(t)
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	template := *world.leaf.certificate
+	template.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
+	template.NotBefore, template.NotAfter = testAttestNow.Add(-48*time.Hour), testAttestNow.Add(-24*time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, testChutesRsaKey().Public(), testChutesRsaKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRoot := newTestChutesPki(t, "sek8s-vm-root-ca", otherKey, nil, true)
-	world.leaf = newTestChutesPki(t, "attestation-service", testChutesRsaKey(), otherRoot, false)
-	world.reportSpki = world.leaf.certificate.RawSubjectPublicKeyInfo
-	_, err = world.verify()
-	requireAttestChecks(t, err, AttestCheckCertificate)
+	if world.leaf.certificate, err = x509.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.verify(); err != nil {
+		t.Fatalf("a machine's own certificate: %v", err)
+	}
 
 	world = newTestChutesWorld(t)
-	world.tdx.provider.Roots[0].Sha256 = strings.Repeat("ab", 32)
+	world.reportSpki = newTestChutesPki(t, "another machine's", world.root.key, nil, false).certificate.RawSubjectPublicKeyInfo
 	_, err = world.verify()
-	requireAttestChecks(t, err, AttestCheckCertificate)
+	requireAttestChecks(t, err, AttestTeeCheckBinding)
+
+	// a policy that pins a root for Chutes says something that no device checks, and none takes it
+	pinned := testAttestFirstChanges()
+	pinned.Providers[0].Roots = []*ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: testAttestMeasured("vm root", 32)}}
+	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
+	if _, err := builder.Build(&ComputePolicyBuildArgs{Changes: pinned}); err == nil || !strings.Contains(err.Error(), "makes a certificate of its own") {
+		t.Fatalf("a root pinned for Chutes: %v", err)
+	}
+}
+
+// A machine that runs another chute than the policy's for the model is refused, though its own proof stands; and a body
+// whose workload is not the one in the quote at the binding, whichever part of it was changed.
+func TestChutesWorkloadIsTheQuotes(t *testing.T) {
+	world := newTestChutesWorld(t)
+	world.chuteId = "chute-0002-test"
+	_, err := world.verify()
+	requireAttestChecks(t, err, AttestCheckModel)
+
+	card := newTestCards(t, attestChipBlackwell, 1)[0]
+	listed, err := json.Marshal([]map[string]string{{"evidence": card.item(testDeviceNonce).Evidence, "certificate": card.item(testDeviceNonce).Certificate}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workload := func(name string, value string) func(evidence map[string]any) {
+		return func(evidence map[string]any) { evidence["workload"].(map[string]any)[name] = value }
+	}
+	for name, edit := range map[string]func(evidence map[string]any){
+		"another image":         workload("image_digest", "sha256:"+strings.Repeat("ab", 32)),
+		"another configuration": workload("config_id", "config-0002"),
+		"another card":          func(evidence map[string]any) { evidence["gpu_evidence"] = string(listed) },
+		"the list written in another way": func(evidence map[string]any) {
+			evidence["nvswitch_evidence"] = "[ ]"
+		},
+	} {
+		world := newTestChutesWorld(t)
+		world.editEvidence = edit
+		if _, err := world.verify(); err == nil || !slices.Contains(AttestChecksOf(err), AttestTeeCheckBinding) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// the machine that runs the policy's chute says so in the quote, and no word outside it makes another one that
+	world = newTestChutesWorld(t)
+	world.chuteId, world.editEvidence = "chute-0002-test", workload("chute_id", testChutesChuteId)
+	_, err = world.verify()
+	requireAttestChecks(t, err, AttestTeeCheckBinding)
 }
 
 // REPORTDATA[32:64] for another certificate than the entry's is refused at the binding.
@@ -369,16 +444,20 @@ func TestChutesReportDataForAnotherKeyRefused(t *testing.T) {
 	requireAttestChecks(t, err, AttestCheckBody, AttestTeeCheckBinding)
 }
 
-// A refusal names every check that failed: the certificate's, the signature's and the body's, all at once, then the
+// A refusal names every check that failed: the signature's or the certificate's, and the body's, all at once, then the
 // quote's binding.
 func TestChutesRefusalNamesEveryCheck(t *testing.T) {
 	world := newTestChutesWorld(t)
-	world.tdx.provider.Roots[0].Sha256 = strings.Repeat("cd", 32)
 	world.breakSignature = true
 	world.bodyNonce = strings.Repeat("11", 32)
 	world.reportE2eKey = []byte("another key")
 	_, err := world.verify()
-	requireAttestChecks(t, err, AttestCheckCertificate, AttestCheckBodySignature, AttestCheckBody, AttestTeeCheckBinding)
+	requireAttestChecks(t, err, AttestCheckBodySignature, AttestCheckBody, AttestTeeCheckBinding)
+
+	// a certificate that can sign no such body takes the signature's place
+	world.leaf = world.root
+	_, err = world.verify()
+	requireAttestChecks(t, err, AttestCheckCertificate, AttestCheckBody, AttestTeeCheckBinding)
 }
 
 // Evidence read for another chute than the one the policy pins for the model, and a model the policy pins none for,
@@ -398,7 +477,7 @@ func TestChutesModelPinsTheChute(t *testing.T) {
 }
 
 // The answer's shape is held: past its bounds, a member missing, a tee_type this build does not read, an instance
-// twice, a certificate that is not PEM, each refused whole.
+// twice, a certificate that is not one in DER, evidence that the quote does not cover whole, each refused whole.
 func TestChutesAnswerShapeRefused(t *testing.T) {
 	world := newTestChutesWorld(t)
 	settings := world.tdx.settings
@@ -424,12 +503,42 @@ func TestChutesAnswerShapeRefused(t *testing.T) {
 		world.answerOf(without("attested_body")),
 		world.answerOf(with("tee_type", "snp")),
 		world.answerOf(with("certificate", "not a certificate")),
+		world.answerOf(with("certificate", world.leaf.pem())),
+		world.answerOf(with("certificate", base64.StdEncoding.EncodeToString(append(bytes.Clone(world.leaf.certificate.Raw), world.root.certificate.Raw...)))),
 		world.answerOf(with("signature", "not base64!")),
 		world.answerOf(good, good),
 	}
 	for i, answer := range answers {
 		if _, err := ParseAttestChutesEvidence(answer, testChutesChuteId, settings); !errors.Is(err, ErrAttestChutesEvidence) {
 			t.Errorf("answer %d: %v", i, err)
+		}
+	}
+	for name, edit := range map[string]func(evidence map[string]any){
+		"no workload, as before image 1.6.0": func(evidence map[string]any) { delete(evidence, "workload") },
+		"no quote":                           func(evidence map[string]any) { delete(evidence, "quote") },
+		"no GPU evidence":                    func(evidence map[string]any) { delete(evidence, "gpu_evidence") },
+		"no NVSwitch evidence":               func(evidence map[string]any) { delete(evidence, "nvswitch_evidence") },
+		"GPU evidence outside a text":        func(evidence map[string]any) { evidence["gpu_evidence"] = []any{} },
+		"GPU evidence that is null":          func(evidence map[string]any) { evidence["gpu_evidence"] = "null" },
+		"GPU evidence that is no list":       func(evidence map[string]any) { evidence["gpu_evidence"] = "{}" },
+		"a second list after the first":      func(evidence map[string]any) { evidence["gpu_evidence"] = "[][]" },
+		"a card without its report":          func(evidence map[string]any) { evidence["gpu_evidence"] = `[{"certificate":"Yw==","cc_mode":"ppcie"}]` },
+		"a card that is null":                func(evidence map[string]any) { evidence["gpu_evidence"] = `[null]` },
+		"more cards than are read": func(evidence map[string]any) {
+			evidence["gpu_evidence"] = "[" + strings.Repeat(`{"evidence":"ZQ==","certificate":"Yw=="},`, settings.GpuMaxCount) + `{"evidence":"ZQ==","certificate":"Yw=="}]`
+		},
+		"switches without a card": func(evidence map[string]any) {
+			evidence["nvswitch_evidence"] = `[{"evidence":"ZQ==","certificate":"Yw=="}]`
+		},
+		"an image without its hash": func(evidence map[string]any) { evidence["workload"].(map[string]any)["image_digest"] = "chute:latest" },
+		"an image's hash cut off":   func(evidence map[string]any) { evidence["workload"].(map[string]any)["image_digest"] = "sha256:abcd" },
+		"no chute":                  func(evidence map[string]any) { delete(evidence["workload"].(map[string]any), "chute_id") },
+		"an empty configuration":    func(evidence map[string]any) { evidence["workload"].(map[string]any)["config_id"] = "" },
+	} {
+		world := newTestChutesWorld(t)
+		world.editEvidence = edit
+		if _, err := ParseAttestChutesEvidence(world.answerOf(world.entry()), testChutesChuteId, settings); !errors.Is(err, ErrAttestChutesEvidence) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	small := *settings

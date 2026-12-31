@@ -113,6 +113,9 @@ type approvalTally struct {
 	// An approval does not check, its device revoked or its member's consent gone, or never did: it counts for nothing,
 	// and its approver may answer again
 	lapsed bool
+	// The one counted is the asking computer's own unlock, which spends alone (spendUnlockAlone): whoever else approved
+	// is left out
+	unlocked bool
 }
 
 // Counts the approvals among decisions, each its Signed as stored, for request under the rule that governs it at state
@@ -125,13 +128,6 @@ func approvalTallyOf(state SpendState, request *StoredApprovalRequest, decisions
 	}
 	tally := &approvalTally{rule: rule}
 	evidence := rule.Evidence()
-	takes := func(channel protocol.ApprovalChannel) bool {
-		if channel == ApprovalChannelUnlock {
-			// as the spend check takes it (spendUnlockEvidence, spendUnlockAlone): the format's own list never names it
-			return rule.ApproverCount() <= 1 && spendUnlockEvidence(state, request.Action, rule)
-		}
-		return slices.Contains(evidence, channel)
-	}
 	for _, storedSigned := range decisions {
 		decision, err := ParseStoredApprovalDecision(storedSigned)
 		if err != nil || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
@@ -146,8 +142,18 @@ func approvalTallyOf(state SpendState, request *StoredApprovalRequest, decisions
 		if slices.Contains(tally.approverIds, approverId) || !decision.Binds(request) || approvalVerifyDecision(decision, state, requesterId) != nil {
 			continue
 		}
-		if takes(protocol.ApprovalChannel(decision.Decision.GetChannel())) && (rule.Names(approverId) || rule.ClauseAdmin(approverId)) {
-			signerId, _ := IdFromBytes(decision.Signed.GetSignerId())
+		if tally.unlocked {
+			continue
+		}
+		signerId, _ := IdFromBytes(decision.Signed.GetSignerId())
+		if approvalChannelUnlock(decision) {
+			if approvalUnlockWhole(state, request.Action, rule, approverId) {
+				tally.unlocked = true
+				tally.counted, tally.approverIds, tally.signerIds = [][]byte{storedSigned}, []Id{approverId}, []Id{signerId}
+			}
+			continue
+		}
+		if slices.Contains(evidence, protocol.ApprovalChannel(decision.Decision.GetChannel())) && (rule.Names(approverId) || rule.ClauseAdmin(approverId)) {
 			tally.counted = append(tally.counted, storedSigned)
 			tally.approverIds = append(tally.approverIds, approverId)
 			tally.signerIds = append(tally.signerIds, signerId)
@@ -269,10 +275,15 @@ func (self *ApprovalApprover) countingState() SpendState {
 
 // The requests that wait for this device's member: the log's unanswered ones, and those an approval stands on whose rule
 // still wants this member's. None whose grant the network's log holds: its answer was filed where this device does not
-// read, and the grant is what it asked for.
+// read, and the grant is what it asked for. Where the store gives no answer, what record_approval_away.go says.
 func (self *ApprovalApprover) waiting(ctx context.Context) ([]*RecordPendingApproval, error) {
-	pending, err := self.log.Pending(ctx)
+	pending, isSilent, err := self.pendingInLog(ctx)
 	if err != nil {
+		if isSilent {
+			if away := self.waitingAway(); 0 < len(away) {
+				return away, nil
+			}
+		}
 		return nil, err
 	}
 	log, ok := self.log.(approverApprovals)
@@ -407,11 +418,11 @@ func (self *ApprovalInbox) lacking(state *ApprovalLedgerState, request *StoredAp
 
 // The kept decisions that a use spends: approvalKeptDecisions' own, and where one lapsed and the others still make the
 // set, with what its approver signed since, those others alone, since the spend check refuses a set with a revoked
-// device's in it. setAside is then the SHA-256 of each approval left out, for the use's Reserve.
+// device's in it. An unlock that counts is spent alone, whoever approved beside it. setAside is then the SHA-256 of each approval left out, for the use's Reserve.
 func approvalSpendDecisions(states SpendState, state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) (spends []*approvalKeptDecision, setAside [][]byte) {
 	kept, _ := approvalKeptDecisions(state)
 	tally := approvalTallyOf(states, request, state.Decisions, now)
-	if tally == nil || !tally.lapsed || !tally.whole() {
+	if tally == nil || !tally.lapsed && !tally.unlocked || !tally.whole() {
 		return kept, nil
 	}
 	for _, storedSigned := range state.Decisions {

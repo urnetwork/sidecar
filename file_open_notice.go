@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -88,11 +87,7 @@ func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, af
 
 // The fixed form an agent is told of a save in.
 func fileNoticeText(link *protocol.FileLink, at time.Time, summary, diff string) string {
-	name := link.Path
-	if !harnessPlainName(name) {
-		name = strconv.Quote(name)
-	}
-	return fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", name, at.Format("15:04"), fileSavedVersion(link.Version), summary, harnessQuoteOwnLines(diff))
+	return fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", harnessShownName(link.Path), at.Format("15:04"), fileSavedVersion(link.Version), summary, harnessQuoteOwnLines(diff))
 }
 
 // Snapshot just the active agents. Never hold the Harness's state lock
@@ -148,7 +143,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 		}
 		agent.fileNotices[identity] = notice
 		agent.stateLock.Unlock()
-		told = append(told, agent.name)
+		told = append(told, agent.cardName())
 	}
 	slices.Sort(told)
 	return told

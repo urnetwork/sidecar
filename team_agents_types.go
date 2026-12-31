@@ -132,7 +132,8 @@ type TeamAgent struct {
 	Own bool `json:"own,omitempty"`
 	// It takes requests.
 	Open bool `json:"open,omitempty"`
-	// What this person was given of it, nil for nothing; then also what it does now, a TeamAgent* work value.
+	// What this person was given of it, nil for nothing; then also what it does now, a TeamAgent* work value, or "" where
+	// nobody asked its device: ur daemon does once the person gave this computer's unlock (TeamAgentUse).
 	Given *TeamAgentGiven `json:"given,omitempty"`
 	Work  string          `json:"work,omitempty"`
 	// This person's newest request, nil for none and for one they took back.
@@ -228,6 +229,9 @@ type TeamAgentUse struct {
 	// What can be done now.
 	CanSend bool `json:"can_send,omitempty"`
 	CanStop bool `json:"can_stop,omitempty"`
+	// The person opened the way to its device, for the control connection that asked, also where the device is away. Said by
+	// ur daemon alone.
+	Opened bool `json:"opened,omitempty"`
 	// Of the newest task, nil before the first.
 	Answer *TeamAgentAnswer `json:"answer,omitempty"`
 }

@@ -547,7 +547,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 		{name: "blocked", read: func(ctx context.Context) []urDoctorFinding { <-ctx.Done(); return nil }},
 		{name: "clock", read: doctor.clock},
 		{name: "identity", read: func(context.Context) []urDoctorFinding {
-			return doctor.identities(&urStatusReply{CredentialStores: []string{"extension"}, CredentialStoreAdvice: []string{sidecar.SidecarHostCredentialStore{Kind: "extension"}.Advice()}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
+			return doctor.identities(&urStatusReply{CredentialStores: []urCredentialStore{urCredentialStoreOf(sidecar.SidecarHostCredentialStore{Kind: "extension"})}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
 		}},
 		{name: "hosts", read: func(context.Context) []urDoctorFinding {
 			return urDoctorHostFailures(&urHostReport{Probes: []*urHostProbe{{Reached: true, Chain: urHostChainIntercepted}, {Failure: "timeout"}}})
@@ -1030,5 +1030,65 @@ func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
 		"  · No indexer mirrors all of network " + settledId.String() + ". Data, not doctor's: ur indexer add --network=" + settledId.String() + " on another computer\n"
 	if output.String() != want {
 		t.Fatalf("want\n%s\ngot\n%s", want, output)
+	}
+}
+
+// A harness whose own entry starts plain ur, which speaks no MCP (CO-257), is named with what puts the right one there.
+// ur's own entry, made plain by hand, is put back by the repair, and is named once.
+func TestDoctorNamesAHarnessThatStartsPlainUr(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	cli := doctor.cli
+	testInstallFile(t, filepath.Join(doctor.env.home, ".codex", "config.toml"), "[mcp_servers.ur]\ncommand = \"ur\"\n", 0600)
+	testInstallFile(t, filepath.Join(doctor.env.home, ".claude.json"), `{"mcpServers": {"sidecar": {"command": "ur", "args": []}}}`, 0600)
+	testInstallFile(t, filepath.Join(doctor.env.home, ".gemini", "config", "mcp_config.json"), `{"mcpServers": {"ur": {"command": "ur"}}}`, 0600)
+	checks := []urDoctorCheck{{name: "harnesses", read: doctor.harnesses}}
+	if err := doctor.report(t.Context(), checks, true, false); err == nil {
+		t.Fatalf("nothing is wrong:\n%s", output)
+	}
+	for _, want := range []string{
+		`codex starts ur alone as its MCP server "ur"`, "Run ur install codex.",
+		`claude starts ur alone as its MCP server "sidecar"`, "Run ur install claude, and take that entry out.",
+		`agy starts ur alone as its MCP server "ur"`, `Give it the argument "mcp" there.`,
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, output)
+		}
+	}
+	urHarnessExecutable = func() (string, error) { return doctor.executable, nil }
+	if code := cli.main(t.Context(), []string{"ur", "install", "codex", "--yes"}); code != 0 {
+		t.Fatalf("install: %d %s", code, cli.stderr)
+	}
+	output.Reset()
+	doctor.report(t.Context(), checks, true, false)
+	if strings.Contains(output.String(), "codex starts ur alone") {
+		t.Errorf("the entry that ur install wrote:\n%s", output)
+	}
+}
+
+// The doctor names the trace of a daemon's last crash, beside what it says of the daemon, and says nothing of one that runs.
+func TestDoctorNamesACrash(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	doctor.cli.settings.DaemonLog = defaultUrDaemonLogSettings()
+	report := func() string {
+		output.Reset()
+		doctor.report(t.Context(), []urDoctorCheck{{name: "unit", read: doctor.daemonAndCrashes}}, true, false)
+		return output.String()
+	}
+	file := newUrDaemonCrashFile(doctor.cli.settings.DaemonLog)
+	if _, err := file.start(doctor.state); err != nil {
+		t.Fatal(err)
+	}
+	defer file.end()
+	if said := report(); strings.Contains(said, "crash") {
+		t.Fatalf("a daemon that runs is told as crashed: %s", said)
+	}
+	path := urDaemonCrashPath(doctor.state, 1)
+	testInstallFile(t, path, "panic: synthetic", 0600)
+	at := time.Date(2026, 12, 29, 13, 35, 0, 0, time.UTC)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if said, want := report(), "· The daemon crashed on 2026-12-29 at 13:35 UTC. Its trace is "+path+".\n"; !strings.Contains(said, want) {
+		t.Fatalf("the doctor says %q, not %q", said, want)
 	}
 }

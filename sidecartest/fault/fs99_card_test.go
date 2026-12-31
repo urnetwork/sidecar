@@ -102,7 +102,8 @@ func TestFs99CardsErasedByADeviceRemovedAsCompromisedStayErased(t *testing.T) {
 
 // The daemon dies between its CLOSURE of A's card and the ERASE, and is removed as compromised. A CLOSURE that whoever
 // holds its key could have signed is no reason to destroy anything, so the other admin's pass leaves the keys of the
-// chain it replaced standing.
+// chain it replaced standing. The CLOSURE is the card's standing version, so nothing of the request is left to rewrite,
+// and that pass ends its erasure with a completion alone (QD-1132, QD-1137), which destroys nothing.
 func TestFs99CardsClosedByADeviceRemovedAsCompromisedKeepTheirKeys(t *testing.T) {
 	ctx := t.Context()
 	net := sidecartest.NewNet(ctx, nil)
@@ -117,7 +118,7 @@ func TestFs99CardsClosedByADeviceRemovedAsCompromisedKeepTheirKeys(t *testing.T)
 	schedule.Steps = append(slices.Clone(schedule.Steps[:killed+2]),
 		&Step{Actor: fs99CardsOwner, Action: func(ctx context.Context, net *Net) error {
 			world.RemoveCompromised(fs99CardsAdmin)
-			state.adminRemoved = true
+			state.successor = fs99CardsSecond
 			return nil
 		}},
 		&Step{Actor: fs99CardsSecond, Action: func(ctx context.Context, net *Net) error {
@@ -169,19 +170,23 @@ func TestFs99CardsErasureAuthorityRejectsAnUnexpectedRequest(t *testing.T) {
 	t.Cleanup(net.Close)
 	schedule, state := newFs99CardsSchedule(net, nil)
 	mismatchStep := len(schedule.Steps)
+	var made, unexpected sidecar.Id
 	schedule.Steps = append(schedule.Steps, &Step{Actor: "check", Action: func(_ context.Context, _ *Net) error {
 		if state.revocation == nil {
 			return errors.New("the revocation was not observed")
 		}
 		expected := *state.revocation
-		expected.RequestId = sidecar.NewId()
+		made, unexpected = expected.RequestId, sidecar.NewId()
+		expected.RequestId = unexpected
 		state.revocation = &expected
 		return nil
 	}})
 	result := Run(ctx, schedule, net)
+	// the runner is the right one, so the request's id alone is what the invariant refuses
+	mismatch := fmt.Sprintf("an ERASE of %s by %s: not the request's (%s) by its runner", made, state.world.Device(fs99CardsAdmin).SidecarId, unexpected)
 	if result.FailedStep != mismatchStep || len(result.Violations) != 1 ||
 		result.Violations[0].Invariant != "FI-25/erasers" ||
-		!strings.Contains(result.Violations[0].Err.Error(), "not the request's by its runner") {
+		!strings.Contains(result.Violations[0].Err.Error(), mismatch) {
 		t.Fatalf("the request mismatch was not caught by the erasure invariant: %v", result.Err)
 	}
 }

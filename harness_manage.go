@@ -72,7 +72,7 @@ func (self *harnessAgent) manageListRow() (HarnessManageAgent, bool) {
 	if self.closed || self.run == nil {
 		return HarnessManageAgent{}, false
 	}
-	row := HarnessManageAgent{Name: self.name, Id: self.id, Model: self.model, Run: self.run.Id()}
+	row := HarnessManageAgent{Name: self.cardName(), Id: self.id, Model: self.model, Run: self.run.Id()}
 	if parent := self.parent; parent != nil && parent.harness == self.harness {
 		parentId := parent.id
 		row.Parent = &parentId

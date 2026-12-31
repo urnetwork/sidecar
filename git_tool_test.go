@@ -135,7 +135,8 @@ func TestGitToolSaysWhatThereIs(t *testing.T) {
 	network := newTestHarnessNamedNetwork("lantern", "house")
 	world.tool.harness = &Harness{network: network, clock: RealClock{}}
 	call := NewHarnessCall(&HarnessCallArgs{Run: world.run, AgentName: "agent one", Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: HarnessToolGit, Workspace: world.workspace})
-	_, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["status"]}`), nil)
+	// the workspace is named, which holds no repository
+	_, err := harnessRunToolCall(context.Background(), call, harnessToolSpecs[HarnessToolGit], world.tool, []byte(`{"args":["-C","/tmp","status"]}`), nil)
 	if want := "fatal: not a git repository. Your person's Git repository is /evs/lantern: git -C /evs/lantern status"; !errors.Is(err, errGitToolWhichWorktree) || err.Error() != want {
 		t.Errorf("git status answered %v, not %q", err, want)
 	}

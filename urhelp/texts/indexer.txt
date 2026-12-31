@@ -1,0 +1,22 @@
+ur indexer: have a computer that is always on work for the network
+
+An indexer is a computer of yours that stays on. It takes in mail, keeps a copy
+of the network's files and answers searches while your other devices are off. It
+can also hold the network's storage. ur starts by itself on such a computer.
+
+Options:
+  --scope=<scope>  network, for everybody in it, which takes an Owner's or
+      Admin's device; or member, for you alone. network if left out
+
+Examples:
+  ur indexer ls
+      the network's indexers
+  ur indexer add
+      makes this computer one, after your yes
+  ur indexer rm
+      it is none any more, after your yes
+
+See also:
+  ur storage
+  ur install-daemon
+  ur enclave

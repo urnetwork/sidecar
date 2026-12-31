@@ -107,8 +107,8 @@ func CheckDropped(view *PushView) *EvsCheckRefusal {
 	return nil
 }
 
-// Whether a DROPPED refusal of the view rests on a head step 4 read from the cache: its own ref's or a reuse source's,
-// which the refuse row never records on (push.go reads them again from the cluster).
+// Whether a DROPPED refusal of the view, or a wait on a reuse source's copy, rests on a head step 4 read from the cache: its
+// own ref's or a reuse source's, which the refuse row never records on (push.go reads them again from the cluster).
 func evsDroppedOnCachedHead(view *PushView) bool {
 	if view == nil {
 		return false

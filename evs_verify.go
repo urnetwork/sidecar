@@ -362,6 +362,24 @@ func evsRepoAdminRowStands(repo *protocol.AclRepo, sidecarId Id) bool {
 	})
 }
 
+// Whether state lets sidecarId make the repo's pushes that take §11.8's `admin`: a FORCE or DELETE of a shared ref, a
+// BASE or CLOSURE of a stream, an erasure, a CUT and a DROP. It is one of the repo's admins (evsRepoAdmin), or the policy
+// gives it admin there, as the implicit document gives every untagged device of a person's on every repo that takes its
+// rules. evs takes such a push by the same rights (AclState.EvsAccess), so a reader that asked for the row alone would
+// call a branch deleted by such a device tampering, and take nothing the ref got after it. A statement of the log that
+// asks for a repo admin, as a RepoDelete, asks for the row (evsRepoAdmin).
+func evsRefAdmin(state GkmAuthView, repo *protocol.AclRepo, repoId Id, sidecarId Id) bool {
+	if evsRepoAdmin(state, repo, sidecarId) {
+		return true
+	}
+	authority, ok := state.(evsMovedAdminView)
+	if !ok {
+		return false
+	}
+	admin, err := authority.EvsAdminAtPin(repoId, sidecarId)
+	return err == nil && admin
+}
+
 // EvsRepoAdminIn of the signer of a statement that was judged as it was made, at a pin the state no longer retains. In
 // a Team's record or directory its row answers whatever its role is now, as in any other repo: the record an Owner's device
 // brought to another store has to read on after that Owner's role ended.
@@ -501,6 +519,10 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	return statement, nil
 }
 
+// The context key that tells EvsClientArgs.ConfigWait a read waits, which somebody looks at, and not the subscriber, whose
+// retries would follow the log again and again if its wait ended sooner.
+type evsReadWaitKey struct{}
+
 // The newest state once the reader's log has reached position n, a statement's pin above newest (QD-1202): asked of
 // EvsClientArgs.ConfigWait within EvsSettings.AuthPinWaitTimeout on the client's clock, and within ctx, then read
 // again, for the caller to judge the statement in. Where this verifier withholds ahead, no wait is wired or the bound is
@@ -523,7 +545,7 @@ func (self *EvsVerifier) awaitPin(ctx context.Context, newest GkmAuthView, n uin
 		}
 		return newest
 	}
-	waitCtx, cancel := context.WithCancel(ctx)
+	waitCtx, cancel := context.WithCancel(context.WithValue(ctx, evsReadWaitKey{}, true))
 	defer cancel()
 	stop := self.client.clock.AfterFunc(timeout, cancel)
 	defer stop()
@@ -685,7 +707,7 @@ func evsCheckRefRulesOver(state GkmAuthView, statement *EvsStatement, changes ev
 		// writer, the Genesis's owner sidecar (§7.9), is no row's
 		writer = genesis.IsConfigWriter(signerId)
 	}
-	rights := evsRefRights{writer: writer, admin: evsRepoAdmin(state, repo, signerId)}
+	rights := evsRefRights{writer: writer, admin: evsRefAdmin(state, repo, repoId, signerId)}
 	return evsCheckRefTable(repo.GetKind(), rights, statement, changes, pathOf, repoId, refId, signerId)
 }
 
@@ -694,7 +716,7 @@ type evsRefRights struct {
 	// The state there lists it among the repo's writers, or names it the config repo's genesis writer for that repo's
 	// first push.
 	writer bool
-	// It is one of the repo's admins that stand there.
+	// It holds admin on the repo there, as one of the admins that stand or by the policy (evsRefAdmin).
 	admin bool
 }
 

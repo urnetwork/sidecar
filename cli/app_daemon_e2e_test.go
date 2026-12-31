@@ -327,6 +327,58 @@ func TestAppDaemonStartsAfterACrash(t *testing.T) {
 	computer.awaitProcessCount(1)
 }
 
+// A daemon that dies of a panic in a goroutine of its own, its stderr read by nobody, leaves the panic's words and stack in
+// its state, an ephemeral one too, which writes no log. The next daemon keeps that trace and says that it is there, and one
+// that ends in order leaves none.
+func TestDaemonLeavesATraceOfItsCrash(t *testing.T) {
+	for _, args := range [][]string{{"daemon"}, {"daemon", "--ephemeral"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			computer := newTestUrComputer(t)
+			path := computer.install(testAppPath)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*urTestTimeout)
+			defer cancel()
+			pipe := filepath.Join(computer.root, "crash")
+			if err := unix.Mkfifo(pipe, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			first := computer.serveArgs(ctx, path, testAppOldVersion, args, testUrProcessCrashVariable+"="+pipe)
+			hold, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hold.Close()
+			if said, err := first.wait(); err == nil || !strings.Contains(said, testUrProcessCrashWords) {
+				t.Fatalf("the daemon that crashes: %v, %s", err, said)
+			}
+
+			state := filepath.Join(computer.root, "home", ".local", "state", "ur", "default")
+			logs := testUrDaemonLogs(t, state)
+			trace := logs[urDaemonCrashFileName]
+			if !strings.HasPrefix(trace, "panic: "+testUrProcessCrashWords) || !strings.Contains(trace, "crashTestUr") {
+				t.Fatalf("the trace of the crash: %q of %v", trace, slices.Collect(maps.Keys(logs)))
+			}
+			if info, err := os.Lstat(filepath.Join(state, urDaemonLogDirectoryName, urDaemonCrashFileName)); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("the trace is open to others: %v, %v", info, err)
+			}
+
+			second := computer.serveArgs(ctx, path, testAppOldVersion, args)
+			if err := second.command.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			if said, err := second.wait(); err != nil {
+				t.Fatalf("the next daemon's end: %v, %s", err, said)
+			}
+			logs = testUrDaemonLogs(t, state)
+			if _, left := logs[urDaemonCrashFileName]; left || logs[urDaemonCrashFileName+".1"] != trace {
+				t.Fatalf("after the next daemon: %v", logs)
+			}
+			if log, written := logs[urDaemonLogFileName]; written != (len(args) == 1) || (written && !strings.Contains(log, "the daemon before this one crashed")) {
+				t.Fatalf("the log of the next daemon: %q", log)
+			}
+		})
+	}
+}
+
 // What a daemon ran and left behind when it was killed has none of its lock: the next one starts at once.
 func TestAppDaemonStartsBesideAKilledOnesChild(t *testing.T) {
 	computer := newTestUrComputer(t)
@@ -415,7 +467,13 @@ type testUrDaemonProcess struct {
 // Runs `ur daemon` at path until it serves, environment beside the computer's own.
 func (self *testUrComputer) serve(ctx context.Context, path string, version string, environment ...string) *testUrDaemonProcess {
 	self.t.Helper()
-	command := self.command(ctx, path, version, "daemon")
+	return self.serveArgs(ctx, path, version, []string{"daemon"}, environment...)
+}
+
+// The same of ur with args, which start a daemon.
+func (self *testUrComputer) serveArgs(ctx context.Context, path string, version string, args []string, environment ...string) *testUrDaemonProcess {
+	self.t.Helper()
+	command := self.command(ctx, path, version, args...)
 	command.Env = append(command.Env, environment...)
 	stderr, err := command.StderrPipe()
 	if err != nil {
@@ -739,8 +797,9 @@ func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
 	if !maps.Equal(before, after) {
 		t.Fatalf("an older ur changed the state: %v, was %v", after, before)
 	}
-	if !strings.HasPrefix(logAfter, logBefore) {
-		t.Fatalf("an older ur dropped lines of the log: %s, was %s", logAfter, logBefore)
+	// every daemon says there why it ended, one that is refused too (DESIGN 5.9's log/)
+	if said, grew := strings.CutPrefix(logAfter, logBefore); !grew || !strings.Contains(said, "cannot read what it wrote") {
+		t.Fatalf("an older ur dropped lines of the log, or doesn't say there why it ended: %s, was %s", logAfter, logBefore)
 	}
 
 	release.Format = urDaemonStateFormat

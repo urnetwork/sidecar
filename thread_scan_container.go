@@ -123,6 +123,7 @@ func serveThreadContainer(ctx context.Context, root string, in io.Reader, out io
 	if request.Settings == nil || request.Settings.Scan == nil || request.Settings.Scan.Git == nil {
 		return errThreadContainerAnswer
 	}
+	request.Settings.Scan.containerRoot = root
 	if request.Work != nil {
 		return serveThreadContainerWork(ctx, root, request.Work, request.Settings, out)
 	}

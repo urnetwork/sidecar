@@ -389,9 +389,14 @@ func TestEvsQueueAsksAFullHolderAgainAtItsInterval(t *testing.T) {
 	if !full.Load() || status().Full {
 		t.Fatalf("full was shown %t, and is now %t", full.Load(), status().Full)
 	}
-	waits := writer.test.clock.waited()[waited:]
-	if first, longest := client.settings.QueueRetryInterval, client.settings.QueueRetryMaxInterval; !slices.Contains(waits, first) || longest < slices.Max(waits) {
-		t.Fatalf("the rounds waited %v, not %s first and %s at most", waits, first, longest)
+	waits, interval := writer.test.clock.waited()[waited:], client.settings.QueueRetryInterval
+	if !slices.Contains(waits, interval) {
+		t.Fatalf("the rounds waited %v, the first not %s", waits, interval)
+	}
+	// the look at the holder's room beside each wait has the interval too
+	longer := slices.DeleteFunc(slices.Clone(waits), func(wait time.Duration) bool { return wait == interval })
+	if want := []time.Duration{2 * interval, 4 * interval, 8 * interval}; !slices.Equal(longer, want) || client.settings.QueueRetryMaxInterval < slices.Max(longer) {
+		t.Fatalf("the rounds waited %v, not %s and then %v", waits, interval, want)
 	}
 }
 

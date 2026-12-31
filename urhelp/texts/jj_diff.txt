@@ -1,0 +1,25 @@
+ur jj diff: what a change did, line by line
+
+By itself it shows the current change. Two commits with --from and --to show
+what differs between them.
+
+Options:
+  -r <revset>  this change, or several in a row together
+  --from <rev>  the first of two; the current change if left out
+  --to <rev>  the second; the current change if left out
+  -s | --stat | --name-only  names with a letter for what happened, a count for
+      each, or only names
+  --context <n>  how many lines to show around each change; 3 if left out
+  <path>  only this file or folder
+
+Examples:
+  ur jj diff
+      what you have changed
+  ur jj diff -r @- --stat
+      how much the change before did in each file
+  ur jj diff --from main --to @ docs
+      what differs from main in docs
+
+See also:
+  ur jj show
+  ur jj status

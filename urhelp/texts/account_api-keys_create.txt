@@ -1,0 +1,21 @@
+ur account api-keys create: make a key for a program of yours
+
+Whoever has the key has full access to your account until you delete it, so ur
+asks for your yes first. The key is shown once, on the terminal, and ur keeps it
+nowhere: copy it then. You sign in on the terminal for this command alone.
+
+Options:
+  <name>  what to call it, so that you know it again
+  --expires=<duration>
+      when it stops working: a number with m, h or d for minutes, hours or days,
+      such as 12h or 90d; it works until you delete it if left out
+
+Examples:
+  ur account api-keys create backup-script
+      a key that works until you delete it
+  ur account api-keys create "plum report" --expires=90d
+      a key that ends after 90 days
+
+See also:
+  ur account api-keys
+  ur account api-keys delete

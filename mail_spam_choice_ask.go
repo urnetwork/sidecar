@@ -109,6 +109,8 @@ func mailSpamRequest(model string, question string, maxOutput int) *InferRequest
 	}
 	return &InferRequest{
 		Model: model, Reasoning: string(inferRequestEffortNone), ToolChoice: "none", MaxOutput: maxOutput, cacheOneShot: true,
+		// a member's mail
+		private:  true,
 		Messages: []*InferMessage{message(InferRoleSystem, mailSpamInstruction), message(InferRoleUser, question)},
 	}
 }

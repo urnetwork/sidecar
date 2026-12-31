@@ -1,0 +1,43 @@
+ur import: run a public skill pack in an enclave of its own
+
+Takes a skill pack from GitHub or another public place, shows what is in it,
+what it may reach and what it costs, and after your yes sets it up in an enclave
+of its own. It stops by itself when it is idle, and costs nothing then. With no
+pack named it opens a list to choose from. An agent can't install one.
+
+Options:
+  <source>  owner/repo or owner/repo@branch at GitHub, the https address of a
+      git repository, an archive or a site with skills, or the name of a
+      featured one
+  <import>  the name it has here, as ur import list shows it
+  --harness=<h>  claude or codex; what the pack is made for if left out
+  --model=<model>  the model it works with; one that fits the harness if left out
+  --ref=<ref>  the branch, tag or commit
+  --name=<name>  the name to give it here; made from the pack's if left out
+  --size=<shape>  the enclave's size; cpu-2 if left out
+  --egress=<mode>  what it reaches once it is set up: default, none, or
+      hosts:<host>,<host> for only these; default if left out
+  --repo=<repo> | --no-repo  the repository it works on, or none; it asks if left
+      out
+  --on=<item>, --off=<item>  switch a part of the pack on or off, by its path as
+      --dry-run lists it; can be given more than once
+  --env=<pair>  a setting for it as NAME=value, never a key, a token or a
+      password; can be given more than once
+  --idle=<minutes>  stop it after so long without work, 5 to 240; 30 if left out
+  --setup-minutes=<minutes>  how long its setup may take, 20 to 60; 20 if left
+      out
+  --budget=<usd>  the most it may cost in a month; 20 if left out
+  --dry-run  show the review, and install nothing
+
+Examples:
+  ur import plum-labs/garden-skills --dry-run
+      what is in it, and what it would cost
+  ur import plum-labs/garden-skills --budget=5 --idle=10
+      installs it after your yes, for at most $5 a month
+  ur import plum-labs/garden-skills@v2 --egress=hosts:plum.example
+      a tag, which may reach one host
+
+See also:
+  ur skillhub
+  ur enclave
+  ur program

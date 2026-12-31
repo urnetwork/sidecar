@@ -103,3 +103,30 @@ func TestHarnessPriorityLift(t *testing.T) {
 		t.Fatal("a lowered call left its caller at the lowest priority")
 	}
 }
+
+// DUE-22. A lift that comes while the thread lowers itself neither waits for it nor is lost. A lowered thread of a busy
+// device may get no processor for most of a minute, so it may hold nothing that a lift needs. The test asks for the lock
+// itself instead of waiting for a lift, and lowers a lifted thread alone, so a busy device doesn't decide it.
+func TestHarnessPriorityLiftWhileItLowers(t *testing.T) {
+	lowest := testLowestPriority(t)
+	thread := &harnessPriorityLift{}
+	thread.install = func(priority harnessWorkPriority) {
+		if !thread.stateLock.TryLock() {
+			t.Error("the thread lowers itself while it holds the lock that a lift needs")
+			return
+		}
+		thread.stateLock.Unlock()
+		lifted := make(chan struct{})
+		go func() {
+			defer close(lifted)
+			thread.lift()
+		}()
+		<-lifted
+		harnessInstallPriority(priority)
+	}
+	thread.run(harnessBackground, func() {
+		if lowest() {
+			t.Error("the call runs at the lowest priority, though it was lifted as it lowered itself")
+		}
+	})
+}

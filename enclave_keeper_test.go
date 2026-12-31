@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -280,7 +281,12 @@ func TestEnclaveLaunchHostReturnsAnUnkeptMonth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}; !slices.Equal(asked, want) {
+	want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}
+	if runtime.GOOS == "js" {
+		// a page asks for no month: it leaves that to the member's native devices (enclave_keeper_month_js.go)
+		want = []string{}
+	}
+	if !slices.Equal(asked, want) {
 		t.Fatalf("the passes over the lost enclave asked %q of its month, want %q", asked, want)
 	}
 }
@@ -538,5 +544,112 @@ func TestEnclaveLifecycleNoRunMayStopTheIndexer(t *testing.T) {
 	reason := EnclaveStopRecord{Cause: EnclaveStopRun, RunId: NewId(), RunName: "build"}
 	if err := lifecycle.Stop(t.Context(), card.Target, SidecarActConfirmed, reason); !errors.Is(err, ErrSidecarActionInvalid) {
 		t.Fatal("run stop", err)
+	}
+}
+
+// Another device of the person's changes the settings of world's enclave.
+func (self *testKeeperWorld) changeFile(t *testing.T, change func(file *EnclaveSettingsFile)) {
+	t.Helper()
+	read, err := self.keeper.Store.Read(t.Context(), self.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(read.File)
+	if _, err := self.keeper.Store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Saves a start by mode after the enclave's newest, as one that failed before anything of it was let in leaves it.
+func (self *testKeeperWorld) startFailed(t *testing.T, mode uint32) {
+	t.Helper()
+	settings := self.keeper.Store.settings
+	self.changeFile(t, func(file *EnclaveSettingsFile) {
+		last := file.Incarnations[len(file.Incarnations)-1]
+		tries, err := enclaveNextTry(last, last.Incarnation+1, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, args := testEnclaveBootstrap(t)
+		args.Incarnation, args.Role = last.Incarnation+1, self.facts.View.Role
+		bootstrap, err := NewEnclaveBootstrap(args, settings.Formats)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := EnclaveStartEffectKey(mode, bootstrap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: args.Incarnation, Step: EnclaveStepCreate,
+			Tries: tries, EffectKey: enclaveWireKey(key[:]), Bootstrap: bootstrap, StepMs: self.clock.Now().UnixMilli()})
+	})
+}
+
+// §11.10: a keeper's start that fails is made again and counts to its two in a week. Past those, and past the tries that
+// one yes gives, a person is asked. Until then the enclave reads as lost, which it is.
+func TestEnclaveKeeperStartsAgainAfterItsFailedStart(t *testing.T) {
+	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
+	world.facts.View.State, world.facts.Revoked = protocol.EnclaveState_ENCLAVE_STATE_STOPPED, true
+	week, starts := 7*24*time.Hour+time.Minute, 0
+	housekeep := func(when string, started bool, asks bool) {
+		t.Helper()
+		if started {
+			starts++
+		}
+		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		waits := len(card.Waits) == 1 && card.Waits[0].Row == "K-45"
+		if len(world.effects) != starts || card.AskPerson != asks || waits != asks || !card.CanStart {
+			t.Fatalf("%s: %v, %+v", when, world.effects, card)
+		}
+		if want := starts != 0; (card.Stop.Cause == EnclaveStopLoss) != want {
+			t.Fatalf("%s: it reads as ended by %q", when, card.Stop.Cause)
+		}
+	}
+	housekeep("a stop whose cause isn't known, with no start after it", false, false)
+	world.startFailed(t, EnclaveStartKeeper)
+	housekeep("its first start failed", true, false)
+	world.startFailed(t, EnclaveStartKeeper)
+	housekeep("its second start failed", false, true)
+	world.clock.Advance(week)
+	housekeep("a week later", true, false)
+	world.startFailed(t, EnclaveStartKeeper)
+	world.clock.Advance(week)
+	housekeep("its last try failed", false, true)
+}
+
+// What a keeper's failed start was made for has to stand still, and a start that a person made since is theirs to make
+// again.
+func TestEnclaveKeeperStartsAgainOnlyOnItsCause(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		cause  EnclaveStopCause
+		ready  bool
+		person bool
+		starts bool
+	}{
+		{name: "a loss", starts: true},
+		{name: "a recorded loss", cause: EnclaveStopLoss, starts: true},
+		{name: "a balance that is funded", cause: EnclaveStopBalance, ready: true, starts: true},
+		{name: "a balance that is not", cause: EnclaveStopBalance},
+		{name: "a hold", cause: EnclaveStopHold, ready: true},
+		{name: "a person's stop", cause: EnclaveStopPerson, ready: true},
+		{name: "a run's stop", cause: EnclaveStopRun, ready: true},
+		{name: "a loss, started by a person since", person: true},
+		{name: "a balance, started by a person since", cause: EnclaveStopBalance, ready: true, person: true},
+	} {
+		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+		world.facts.View.State, world.facts.Revoked = protocol.EnclaveState_ENCLAVE_STATE_STOPPED, true
+		world.facts.Stop, world.facts.BalanceReady = EnclaveStopRecord{Cause: test.cause}, test.ready
+		world.startFailed(t, EnclaveStartKeeper)
+		if test.person {
+			world.startFailed(t, EnclaveStartPerson)
+		}
+		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if err != nil || (len(world.effects) == 1) != test.starts || card.Restart != test.starts {
+			t.Errorf("%s: %v, %+v, %v", test.name, world.effects, card, err)
+		}
 	}
 }

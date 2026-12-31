@@ -1,0 +1,41 @@
+ur connect: connect a service for your agents, or sign in by a key
+
+Two things. With the name of a service, such as google, it signs you in there
+in your browser, so that your agents and your calendar can use what you allow.
+ur shows what that is and asks you first, and no agent ever sees the login.
+With a key it signs this device in to a network, for a server or a script; a
+person uses ur login.
+
+Options:
+  <service>  the service, by the name that your network lists; a name it doesn't
+      list shows the ones that it does
+  --feature=<feature>  one thing it may do, such as calendar; again for each; all
+      that the service has if left out
+  --label=<label>  your own name for the connection; the service's if left out
+  <label>  a connection that you have, as ur connections ls shows it
+  --add=<feature>  allow one thing more
+  --here  use the connection on this device too, by a sign-in of its own
+  --replace  with a label: end the old sign-ins everywhere and sign in again, after a
+      device was lost. With a key: take restored data as this computer's own
+  --egress=<mode>  how ur reaches the service: auto, through your network's way
+      out, or direct, from this device's own address
+  --issuer=<url>  a service that your network doesn't list, by its sign-in address
+  --client-id=<id>  the id that this service gave you for ur
+  --api-host=<host>  a host that agents may call there; again for each
+  --scope=<scope>  a right to ask for there; again for each
+  --token=<key>  sign this device in with this key, made by ur admin auth-keys
+  --token-file=<path>  the key from a file, which is removed once it was read
+  --ephemeral  forget this device when ur ends, for a machine that lives briefly
+
+Examples:
+  ur connect google --feature=calendar
+      lets ur and your agents use your Google calendar
+  ur connect google --here
+      uses that connection on this device too
+  ur connect --token-file=ur.key --ephemeral
+      signs in a machine that runs for a while
+
+See also:
+  ur connections
+  ur disconnect
+  ur login

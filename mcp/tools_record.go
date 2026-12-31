@@ -129,8 +129,8 @@ func mcpRecordError(err error) error {
 }
 
 // A time argument, zero for "". isEnd takes a date for the end of its day.
-func mcpRecordTime(text string, isEnd bool) (time.Time, error) {
-	parsed, err := sidecar.ParseToolTime(text, isEnd)
+func mcpRecordTime(call *McpCall, text string, isEnd bool) (time.Time, error) {
+	parsed, err := call.timeZone().Parse(text, isEnd)
 	if err != nil {
 		return time.Time{}, NewMcpError(McpCodeInvalidArguments, err.Error(), false)
 	}
@@ -307,12 +307,12 @@ type mcpRecordQueryOut struct {
 }
 
 // The out of row, its body fenced where its text is untrusted; whether it lowers the result's trust to member.
-func mcpRecordRow(result *McpResult, row *sidecar.RecordQueryRow) (*mcpRecordRowOut, bool) {
+func mcpRecordRow(result *McpResult, row *sidecar.RecordQueryRow, zone *sidecar.TimeZone) (*mcpRecordRowOut, bool) {
 	out := &mcpRecordRowOut{
 		EntryId:    sidecar.ToolIdText(row.EntryId),
 		Log:        sidecar.ToolIdTextOf(row.Log),
 		Kind:       row.Kind.String(),
-		Time:       sidecar.ToolMillisText(row.TimeMillis),
+		Time:       zone.MillisText(row.TimeMillis),
 		Writer:     sidecar.ToolIdText(row.WriterSidecarId),
 		AgentId:    mcpRecordIdText(row.AgentId),
 		AgentLabel: row.AgentLabel,
@@ -341,7 +341,7 @@ func mcpRecordPageOut(result *McpResult, page *sidecar.RecordQueryPage, byteLimi
 	byteCount := mcpRecordPageOverhead(page)
 	member := false
 	for i, row := range page.Rows {
-		rowOut, lowers := mcpRecordRow(result, row)
+		rowOut, lowers := mcpRecordRow(result, row, result.call.timeZone())
 		encoded, err := json.Marshal(rowOut)
 		if err != nil {
 			continue
@@ -486,6 +486,7 @@ type mcpRecordAppendIn struct {
 
 // record_append's data.
 type mcpRecordAppendOut struct {
+	// absent for an entry that waits in the spool, and for a claim or handoff on the run's announcement, which is none
 	EntryId string `json:"entry_id,omitempty"`
 	Log     string `json:"log,omitempty"`
 	// no log takes the entry now, so it waits in the spool and has no id yet
@@ -581,10 +582,10 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		if args.ActionId, err = mcpRecordActionId(in.Action); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "action", sidecar.ToolTakesActionId)
 		}
-		if args.Since, err = mcpRecordTime(in.Since, false); err != nil {
+		if args.Since, err = mcpRecordTime(call, in.Since, false); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}
-		if args.Until, err = mcpRecordTime(in.Until, true); err != nil {
+		if args.Until, err = mcpRecordTime(call, in.Until, true); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "until", sidecar.ToolTakesTime)
 		}
 		if args.Untrusted, err = mcpRecordInclude(in.Untrusted); err != nil {
@@ -631,7 +632,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "run", sidecar.ToolTakesId)
 		}
-		if args.Since, err = mcpRecordTime(in.Since, false); err != nil {
+		if args.Since, err = mcpRecordTime(call, in.Since, false); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
 		}
 		if args.Untrusted, err = mcpRecordInclude(in.Untrusted); err != nil {
@@ -657,7 +658,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 				LastSeq:  row.LastSeq,
 				Ended:    row.Ended,
 				Open:     row.Open,
-				Time:     sidecar.ToolMillisText(row.TimeMillis),
+				Time:     call.timeZone().MillisText(row.TimeMillis),
 				Trust:    string(row.Trust),
 				Stub:     row.Stub,
 			}
@@ -733,7 +734,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 				Approvers:  []string{},
 				Ledger:     row.Ledger,
 			}
-			rowOut.NotAfter = sidecar.ToolTimeText(row.NotAfter)
+			rowOut.NotAfter = call.timeZone().TimeText(row.NotAfter)
 			for _, channel := range row.Channels {
 				rowOut.Channels = append(rowOut.Channels, mcpChannelName(channel))
 			}
@@ -790,7 +791,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		if args.ActionId, err = mcpRecordActionId(in.ActionId); err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "action_id", sidecar.ToolTakesActionId)
 		}
-		expires, err := mcpRecordTime(in.Expires, true)
+		expires, err := mcpRecordTime(call, in.Expires, true)
 		if err != nil {
 			return nil, mcpRefusalNaming(err, errMcpRecordArgument, "expires", sidecar.ToolTakesTime)
 		}
@@ -804,7 +805,10 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 		result.SetSource("record:append")
 		out := &mcpRecordAppendOut{Spooled: appended.Spooled, Version: appended.Version, AnnouncementId: mcpRecordIdText(appended.AnnouncementId)}
 		if !appended.Spooled {
-			out.EntryId, out.Log = sidecar.ToolIdText(appended.EntryId), sidecar.ToolIdText(appended.LogId)
+			if appended.EntryId != (sidecar.Id{}) {
+				out.EntryId = sidecar.ToolIdText(appended.EntryId)
+			}
+			out.Log = sidecar.ToolIdText(appended.LogId)
 		}
 		return out, nil
 	})
@@ -853,7 +857,7 @@ func mcpRecordResourceRead(ctx context.Context, recordOf mcpRecordOfFunction, cl
 	out := &mcpRecordQueryOut{Rows: []*mcpRecordRowOut{}, NextCursor: page.NextCursor, Stale: page.Stale, UntrustedWithheld: page.WithheldCount}
 	member := false
 	for _, row := range page.Rows {
-		rowOut, lowers := mcpRecordRow(result, row)
+		rowOut, lowers := mcpRecordRow(result, row, result.call.timeZone())
 		out.Rows = append(out.Rows, rowOut)
 		member = member || lowers
 	}

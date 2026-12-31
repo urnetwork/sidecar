@@ -1,0 +1,22 @@
+ur admin members role: change what somebody may do in the Team
+
+Shows the person, the role they have and the new one, and asks for your yes. A
+change among the admins needs as many of them as the Team asks for, and waits up
+to 3 days: ur admin changes. To see people by their email address, ur has you
+agree in your browser.
+
+Options:
+  <role>  owner, who may do everything; admin, all but the plan and payment;
+      network-admin, the access rules; it-admin, people's devices;
+      billing-admin, the plan and payment; auditor, who sees all this and changes
+      nothing; or member
+
+Examples:
+  ur admin members role dana@plum.example admin
+      makes Dana an Admin
+  ur admin members role dana@plum.example member
+      takes that back
+
+See also:
+  ur admin changes
+  ur acl role rights

@@ -7,7 +7,7 @@
 //	sed    s in a command of the agent's own that reads a file, in ur_bash and in an agent's ur bash (bash/whole_numbers.go).
 //	       A script file, a program and a person's session have the real sed
 //	edit   each oldText. One that stands nowhere else is refused, with the lines that it stands in
-//	said   every time and first: how many places were left, the first of them, and the call that takes them too
+//	said   every time, right behind the count of what changed: how many places were left, the first of them, and the call that takes them too
 //	search of rg and grep shows every line that fits. Where some have the number only as part of a longer one, a line says how
 //	       many, with the call that leaves them out
 //
@@ -16,7 +16,6 @@
 package sidecar
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -96,17 +95,8 @@ func (self *harnessShellSeen) noteInNumbers(text string) {
 }
 
 // What is said of the places that the script left.
-func (self *harnessShellNoter) leftNumbers(ctx context.Context) []string {
+func (self *harnessShellNoter) leftNumbers() []string {
 	return self.seen.left.Texts(self.seen.check, self.seen.settings.HarnessNoteSettings)
-}
-
-// lines after what the script's replacements left, which says first that nothing was changed where that is so.
-func (self *harnessShellNoter) withLeftNumbers(ctx context.Context, lines []string, isChanged bool) []string {
-	left := self.leftNumbers(ctx)
-	if len(left) != 0 && !isChanged {
-		left[0] = "Nothing was changed: " + left[0]
-	}
-	return append(left, lines...)
 }
 
 // check answers a text as it may be shown, and another one for a text that may not.
@@ -143,7 +133,7 @@ func harnessLeftText(text string, places []*HarnessLeftNumber, check func(text s
 			lines = append(lines, "  and "+harnessCounted(len(placeLines)-i, "more line", "more lines"))
 			break
 		}
-		line := fmt.Sprintf("  %s:%d", HarnessSanitizeLine(place.Name), place.Number)
+		line := fmt.Sprintf("  %s:%d", harnessShownName(place.Name), place.Number)
 		if isShown(place.Line) {
 			line += "  " + strconv.Quote(harnessNoteLine(place.Line, place.Start, settings))
 		}
@@ -157,7 +147,7 @@ func harnessLeftText(text string, places []*HarnessLeftNumber, check func(text s
 	} else if first.Command != "" && isShown(first.Command) {
 		names := []string{}
 		for _, place := range places {
-			if name := harnessNoteWord(HarnessSanitizeLine(place.Name)); place.Command == first.Command && !slices.Contains(names, name) && len(names) < settings.NameCount {
+			if name := harnessNoteWord(place.Name); place.Command == first.Command && !slices.Contains(names, name) && len(names) < settings.NameCount {
 				names = append(names, name)
 			}
 		}
@@ -299,6 +289,11 @@ func harnessNumberPlaces(content string, text string) (whole []int, part []int) 
 func harnessEditLeft(content string, edits []*harnessEditReplacement, name string) []*HarnessLeftNumber {
 	left := []*HarnessLeftNumber{}
 	for _, edit := range edits {
+		edit, _ := edit.oneOf(func(field string) string { return field })
+		if edit == nil || edit.isAdding() {
+			// it takes nothing's place
+			continue
+		}
 		text := harnessEditLineEnds(edit.OldText)
 		_, part := harnessNumberPlaces(content, text)
 		for _, at := range part {

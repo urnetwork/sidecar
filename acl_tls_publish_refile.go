@@ -75,7 +75,8 @@ func (self *AclState) tlsPublishLinkKeyGrants(subjectId Id, socketName string, s
 
 // Finds the exact finite HTTP publish-and-listen grant the publisher may replace at this state. A second effective
 // grant or publisher makes it unsafe to change the endpoint's grant fields. The publisher separately verifies its
-// live listener and keeps it for the lifetime of the operation.
+// live listener and keeps it for the lifetime of the operation. A check of the log: who holds the name is judged as
+// every reader of the log judges it (resolveLogPublisher), and whether the publisher may use it now is not asked.
 func (self *AclState) tlsPublishRefilePredecessor(subjectId Id, socketName string, grantId []byte, nowMs int64) (*aclRule, error) {
 	name, namespace, err := ParseSocketName(socketName)
 	if err != nil || namespace != SocketNamespaceTls || name != socketName || name == aclSystemPublishName {
@@ -103,7 +104,7 @@ func (self *AclState) tlsPublishRefilePredecessor(subjectId Id, socketName strin
 	for i := range self.sidecars {
 		publisherId := self.sidecars[i].id
 		subject := AclSidecarSubject(publisherId)
-		resolved := self.resolvePublisher(&subject, nowMs)
+		resolved := self.resolveLogPublisher(&subject, nowMs)
 		if resolved.deny != 0 {
 			continue
 		}

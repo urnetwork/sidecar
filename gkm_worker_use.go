@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // When a member's browsers last ran, from what gkm holds anyway (§7.10's stale row; owner decisions 1593 and 1598): a
 // device's newest ReaderKey, which the device signs itself, at least once in 7 days while it runs, and which gkm keeps
 // past its not_after for this (gkm's ReaderKeyRetention). A closed browser signs none, so its key's age is how long it

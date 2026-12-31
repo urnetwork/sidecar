@@ -166,6 +166,8 @@ type EvsEngine struct {
 	storeSnapshots evsStoreSnapshots
 	// the looks for what a ref's re-seed lost (reseed_absent.go)
 	reseedLossLooks reseedLossLooks
+	// the searches of path maps that each network's reads make (read_older_epochs_slots.go)
+	pathMapSlots pathMapSlots
 	// the host's Blobs, its metadata writes held to the budget
 	blobs      sidecar.BlobStore
 	budget     sidecar.WriteBudget

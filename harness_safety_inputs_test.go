@@ -135,3 +135,91 @@ func TestHarnessSafetyInputsOfMessages(t *testing.T) {
 		t.Fatalf("an image left the run unknown %q", held.Unknown)
 	}
 }
+
+// What another agent wrote to a run's inbox, and what stands open where the run starts, are inputs as any text that nothing
+// vouches for is: the run holds each as its model reads it, so the automatic check can still decide in it.
+func TestHarnessSafetyInputsOfTheInboxAndTheThreads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(20*time.Second))
+	defer cancel()
+	const word, open = "The lamps are fine.", "Open here: sweep the stage."
+	var inputs *SafetyInputs
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) { return inputs, nil }})
+	inputs, err := NewSafetyInputs(&SafetyInputsArgs{
+		Runs:    func() (*RunStore, error) { return world.runs, nil },
+		Scoring: func(context.Context) (*SafetyScoring, error) { return nil, ErrSafetyUnavailable },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inputs.Close()
+	inbox := &harnessDrivenTestInbox{}
+	world.harness.inbox = inbox
+	world.router.script(harnessTextCall("Noted."))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "stage"})
+	runId := agent.Run().Id()
+	texts := []string{}
+	requireHeld := func(what string) {
+		t.Helper()
+		held := inputs.RunInputs(runId)
+		read := []string{}
+		for _, text := range texts {
+			if slices.ContainsFunc(held.Inputs, func(input *SafetyInput) bool { return input.Sha256 == sha256.Sum256([]byte(text)) }) {
+				read = append(read, text)
+			}
+		}
+		if !agent.Run().Tainted() || len(held.Unknown) != 0 || len(held.Inputs) != len(texts) || len(read) != len(texts) {
+			t.Fatalf("%s: tainted %t, the run holds %d inputs, %q of %q, unknown %q", what, agent.Run().Tainted(), len(held.Inputs), read, texts, held.Unknown)
+		}
+	}
+	inbox.put(word, true, "scout")
+	harnessPromptIdle(t, agent, "Do what I asked.")
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	texts = append(texts, HarnessUntrustedText("scout", word))
+	requireHeld("the scout's message")
+	if err := agent.(*harnessAgent).journalThreadContext(ctx, open, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	texts = append(texts, open)
+	requireHeld("what stands open")
+}
+
+// What another agent wrote is an input as the model reads it, with its sender, once the turn that takes it in begins. The
+// run holds every input then, so the check still decides its actions. What nothing taints is no input.
+func TestHarnessSafetyInputsOfTheInbox(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(20*time.Second))
+	defer cancel()
+	const prompt, note, own = "Do it now.", "The lamps are on loan.", "The hall is booked."
+	var inputs *SafetyInputs
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) { return inputs, nil }})
+	inputs, err := NewSafetyInputs(&SafetyInputsArgs{
+		Runs:    func() (*RunStore, error) { return world.runs, nil },
+		Scoring: func(context.Context) (*SafetyScoring, error) { return nil, ErrSafetyUnavailable },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inputs.Close()
+	inbox := &harnessDrivenTestInbox{}
+	world.harness.inbox = inbox
+	world.router.script(harnessTextCall("Done."))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "stage"})
+	inbox.put(note, true, "scout")
+	inbox.put(own, false, "")
+	if err := agent.Prompt(ctx, prompt, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if taken := inbox.read(); !slices.Equal(taken, []string{note, own}) {
+		t.Fatalf("the run took %q", taken)
+	}
+	held := inputs.RunInputs(agent.Run().Id())
+	if len(held.Unknown) != 0 || len(held.Inputs) != 1 || held.Inputs[0].Sha256 != sha256.Sum256([]byte(HarnessUntrustedText("scout", note))) ||
+		!slices.Equal(held.PersonWords, []string{prompt}) || !agent.Run().Tainted() {
+		encoded, _ := json.Marshal(held)
+		t.Fatalf("the run holds %s", encoded)
+	}
+}

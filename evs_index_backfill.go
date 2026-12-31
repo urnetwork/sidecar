@@ -522,6 +522,7 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		paths = append(paths, path)
 	}
 	slices.Sort(paths)
+	indexReadAhead(content, paths)
 	binaries := map[string]bool{}
 	for _, path := range paths {
 		state, err := content.State(ctx, path, ref.pin)

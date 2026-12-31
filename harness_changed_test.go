@@ -26,7 +26,7 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 			want: "changed /evs/shed/list.csv: 2 lines changed\n  2 - \"Oren,pine\"\n  2 + \"Oren,ash\"\n  3 - \"Tamsin,pineapple\"\n  3 + \"Tamsin,ashapple\"" + listKept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\nthree\n"), want: "changed /evs/shed/a.md: 1 line added\n  3 + \"three\"" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "two\n"), want: "changed /evs/shed/a.md: 1 line taken out\n  1 - \"one\"" + kept},
-		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\n"), want: "saved /evs/shed/a.md again, and nothing in it changed"},
+		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "one\ntwo\n"), want: "Nothing was changed: /evs/shed/a.md was saved again as it was"},
 		{change: testChange("/evs/shed/a.md", "one\ntwo", "one\ntwo\n"), want: "changed /evs/shed/a.md: only the newline at its end" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", ""), want: "emptied /evs/shed/a.md, which had 2 lines" + kept},
 		{change: testChange("/evs/shed/a.md", "one\ntwo\n", "three\n"),
@@ -55,6 +55,8 @@ func TestChangedTextSaysWhatChanged(t *testing.T) {
 		// a draft of its own
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, isOwn: true, before: text("one\ntwo\n"), after: text("one\nthree\n")},
 			want: "changed /evs/shed/a.md: 1 line changed\n  2 + \"three\""},
+		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, version: 3, isOwn: true, before: text("one\ntwo\nrope\n"), after: text("one\nthree\n")},
+			want: "changed /evs/shed/a.md: 1 line changed, 1 line taken out\n  2 + \"three\""},
 		{change: &harnessChange{path: "/evs/shed/n.csv", after: text("who,sum\nOren,1\n"), isGiven: func(string) bool { return true }}, want: "new /evs/shed/n.csv, 2 lines (columns who,sum)"},
 		{change: &harnessChange{path: "/evs/shed/a.md", stood: true, removed: true, movedTo: "/tmp/a.md", isOutside: true},
 			want: "moved /evs/shed/a.md to /tmp/a.md, out of your person's files"},
@@ -152,7 +154,7 @@ func TestChangedTextOfSeveralFiles(t *testing.T) {
 		{path: "/evs/shed/new/b.md", stood: true, removed: true, movedTo: "/evs/attic/b.md", beside: []string{"a.md", "b.md", "old/"}, isLast: true},
 		{path: "/evs/shed/x.md", stood: true, removed: true, movedTo: "/evs/many/10x.md", beside: names},
 	}
-	want := `4 files: 1 changed, 3 moved; 1 more was read and stays as it was
+	want := `changed 1 file, 1 line; moved 3 files; 1 more was read and stays as it was
 what stood there before is kept, as of /evs/shed/sums.csv: ur evs read /evs/shed/sums.csv --version 3
 changed /evs/shed/sums.csv: 1 line changed (columns who,sum)
   line 3 is the header once more, counted as a row: "who,sum"
@@ -164,7 +166,7 @@ moved /evs/shed/new/b.md to /evs/attic/b.md
 nothing is left in /evs/shed/new
 moved /evs/shed/x.md to /evs/many/10x.md
 /evs/many now holds 21 files: …, 08.md, 09.md, 10.md, 10x.md, 11.md, 12.md, …
-saved 2 files as they were, and nothing in them changed: /evs/shed/same.md, /evs/shed/too.md`
+2 files were saved again as they were: /evs/shed/same.md, /evs/shed/too.md`
 	if got := harnessChangedText(changes, 1, DefaultHarnessNoteSettings(), testUnchecked); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -180,6 +182,12 @@ func TestChangedTextIsBounded(t *testing.T) {
 	text := harnessChangedText(changes, 0, settings, testUnchecked)
 	if settings.ByteCount+40 < len(text) || !strings.Contains(text, " more files") || !strings.Contains(text, "…") {
 		t.Errorf("%d bytes:\n%s", len(text), text)
+	}
+	// what else is to be known stands behind the counting line and takes no file's place
+	note := strings.Repeat("a note ", 60)
+	head, lines, _ := strings.Cut(text, "\n")
+	if noted := harnessChangedTextWith([]string{note}, changes, 0, settings, testUnchecked); noted != head+"\n"+note+"\n"+lines {
+		t.Errorf("with a note:\n%s", noted)
 	}
 	moved, content := []*harnessChange{}, "x\n"
 	for i := range 40 {

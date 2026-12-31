@@ -96,6 +96,11 @@ func (self *testUrHarnessDaemon) await(t *testing.T, method string) testUrHarnes
 	}
 }
 
+// Fires once a poll that brings no news has waited waitMs.
+func testUrHarnessQuiet(waitMs int64) <-chan time.Time {
+	return time.After(time.Duration(waitMs) * time.Millisecond)
+}
+
 // Registers the fakes on daemon.
 func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 	answered := func(name string, answer func(ctx context.Context, call *sidecar.DaemonCall) (any, error)) *sidecar.DaemonMethod {
@@ -126,7 +131,7 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			}
 			var quiet <-chan time.Time
 			if 0 < params.WaitMs {
-				quiet = time.After(time.Duration(params.WaitMs) * time.Millisecond)
+				quiet = testUrHarnessQuiet(params.WaitMs)
 			}
 			select {
 			case reply := <-self.replies:
@@ -592,17 +597,19 @@ var testUrHarnessProbeRan = make(chan docopt.Opts, 16)
 // of its name, or a usage line not its own, panics.
 func TestUrHarnessSubcommandsRegisterThroughTheTable(t *testing.T) {
 	const name = "probe-test"
-	// registered once for every run of the test, so it records into the channel each run reads
-	if urHarnessSubcommands[name] == nil {
-		registerUrHarnessSubcommand(&urHarnessSubcommand{
-			name:  name,
-			usage: "  ur harness " + name + " [--flag]",
-			run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
-				testUrHarnessProbeRan <- options
-				return nil
-			},
-		})
-	}
+	usage := urCommands["harness"].usage
+	t.Cleanup(func() {
+		delete(urHarnessSubcommands, name)
+		urCommands["harness"].usage = usage
+	})
+	registerUrHarnessSubcommand(&urHarnessSubcommand{
+		name:  name,
+		usage: "  ur harness " + name + " [--flag]",
+		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+			testUrHarnessProbeRan <- options
+			return nil
+		},
+	})
 	if !strings.Contains(urCommands["harness"].usage, "ur harness "+name+" [--flag]") {
 		t.Fatalf("the usage lacks the subcommand:\n%s", urCommands["harness"].usage)
 	}

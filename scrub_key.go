@@ -114,12 +114,17 @@ func parseRedactionKeyRecord(content []byte) (*redactionKeyRecord, error) {
 
 // The keeper keeps the record's seals through a ReaderKey's rotation, and answers a new device's ask.
 func init() {
-	registerDeviceSealRecordKind(&DeviceSealRecordKind{
+	kind := &DeviceSealRecordKind{
 		FileName: redactionKeyFile,
 		Parse: func(content []byte) (DeviceSealRecord, error) {
 			return parseRedactionKeyRecord(content)
 		},
-	})
+	}
+	if sidecarEnrolledPageLeg {
+		// ur.io's page alone holds it by a host of its own (scrub_key_page.go)
+		kind.Scope = redactionKeySealer
+	}
+	registerDeviceSealRecordKind(kind)
 }
 
 // The record as one read found it.
@@ -134,7 +139,9 @@ type redactionKeyEntry struct {
 // as it does the saved human inputs'.
 type redactionKeyStore struct {
 	store *ConnectionStore
-	list  *RedactionList
+	// opens and seals the key, and says which device this is for it
+	sealer *DeviceSealer
+	list   *RedactionList
 	// Makes the member's secret repo as part of an act the person confirmed. An id beside an error is of a repo that may
 	// stand half made, which a later read finishes (finishRepo).
 	create func(ctx context.Context, memberId Id) (Id, error)
@@ -144,6 +151,11 @@ type redactionKeyStore struct {
 	madeId *Id
 	// the epochs this device found no seal of its own for, and had its keeper ask for
 	asked map[int64]bool
+}
+
+// The shared key of list's person on store's device.
+func newRedactionKeyStore(store *ConnectionStore, list *RedactionList, create func(ctx context.Context, memberId Id) (Id, error)) *redactionKeyStore {
+	return &redactionKeyStore{store: store, sealer: redactionKeySealer(store.sealer), list: list, create: create}
 }
 
 // Brings this device's list and the record together. confirmed says that a person's confirmed act about their
@@ -201,8 +213,8 @@ func (self *redactionKeyStore) records(ctx context.Context, memberId Id) ([]*red
 
 // One try of sync, with syncLock held: errDeviceSealConflict where another device's write landed first.
 func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bool, error) {
-	store := self.store
-	me, memberId, err := store.member(false)
+	store, sealer := self.store, self.sealer
+	me, memberId, err := store.memberBy(sealer, false)
 	if err != nil {
 		return false, err
 	}
@@ -223,7 +235,7 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 			return false, nil
 		}
 		// a seal needs a ReaderKey of this device's, so a repo is made only once there is one
-		if _, ownKey, err := store.sealer.ownKeys(store.clock.Now()); err != nil {
+		if _, ownKey, err := sealer.ownKeys(store.clock.Now()); err != nil {
 			return false, err
 		} else if ownKey == nil {
 			return false, ErrDeviceSealNoReaderKey
@@ -251,7 +263,7 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 			if slices.ContainsFunc(keys, func(key *redactionKey) bool { return key.epoch == epoch.Epoch }) {
 				continue
 			}
-			value, _, err := epoch.Value.Open(ctx, store.sealer, entry.repoId)
+			value, _, err := epoch.Value.Open(ctx, sealer, entry.repoId)
 			if errors.Is(err, ErrDeviceSealNoEntry) || errors.Is(err, ErrDeviceSealNoReaderKey) {
 				// this device's keeper asks for its seal, now rather than at its next sync, and the next sync here after the
 				// answer opens it
@@ -306,7 +318,7 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 	}
 	for _, key := range missing {
 		epoch := &redactionKeyEpoch{Epoch: key.epoch, Value: DeviceSealedSecret{Purpose: redactionKeyPurpose(key.epoch), Platform: DeviceSealPlatformAny}}
-		if err := epoch.Value.Seal(ctx, store.sealer, canonical.repoId, key.value); err != nil {
+		if err := epoch.Value.Seal(ctx, sealer, canonical.repoId, key.value); err != nil {
 			return false, err
 		}
 		canonical.record.Epochs = append(canonical.record.Epochs, epoch)

@@ -250,10 +250,10 @@ var (
 	errMcpHarnessTooDeep = NewMcpError(McpCodeRefused,
 		"the subagent depth limit (Harness.SubagentDepthMax) is reached: a subagent's own subagents nest no deeper", false)
 	errMcpHarnessModelRefused = NewMcpError(McpCodeRefused,
-		"the network can't use this model for this run (a floor, the provider list, your person's allow, a limited_use run, or no grant reaches it): name another, or ask your person", false)
+		"the network can't use this model for this run (a floor, the provider list, your person's allowed models or privacy tiers, a limited_use run, or no grant reaches it): name another, or ask your person", false)
 	errMcpHarnessLimitedModel = NewMcpError(McpCodeRefused,
 		"service_model: this session's run read a connected service whose data only some models may read, and this is none of them. "+
-			"Nothing was started: name a local model, or one your network's policy lists for limited use", false)
+			"Nothing was started: name a local model, or one your network's policy lists for limited use, your person's own key of a company it lists among them", false)
 	errMcpHarnessTeeUnverified = NewMcpError(McpCodeRefused,
 		"model_refused: the TEE this model runs in could not be verified. Nothing was started: name another model", false)
 	errMcpHarnessDisclosureRequired = NewMcpError(McpCodeRefused,
@@ -822,7 +822,7 @@ func (self *mcpHarnessRunTools) granted(ctx context.Context, call *McpCall, mode
 		models = append(models, &McpHarnessModel{
 			Model: share.Model, Efforts: slices.Clone(share.Efforts), Harness: share.Harness, Device: share.Device, Label: share.Label,
 			Grant: &McpHarnessModelGrant{GrantId: share.GrantId.String(), Member: share.OwnerName, Kind: share.Kind,
-				LoginKind: share.LoginKind, Expires: sidecar.ToolTimeText(share.Expires)},
+				LoginKind: share.LoginKind, Expires: call.timeZone().TimeText(share.Expires)},
 		})
 	}
 	return mcpHarnessModelsNamed(models, model), nil

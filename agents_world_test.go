@@ -463,12 +463,19 @@ func (self *testAgentCardsWorld) notifyWithLock(repoId Id, path string) {
 	}
 }
 
+// The defaults, but that agent_prompt looks once at what became of it: no clock of these worlds runs by itself.
+func testAgentCardsSettings() *SkillSettings {
+	settings := DefaultSkillSettings()
+	settings.PromptStartTimeout = 0
+	return settings
+}
+
 func newTestAgentCardsWorld(t *testing.T) *testAgentCardsWorld {
 	world := &testAgentCardsWorld{
 		t:             t,
 		ctx:           context.Background(),
 		clock:         &testAgentCardsClock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
-		settings:      DefaultSkillSettings(),
+		settings:      testAgentCardsSettings(),
 		member:        testConfigId("agents member"),
 		laptop:        testConfigId("agents laptop"),
 		phone:         testConfigId("agents phone"),

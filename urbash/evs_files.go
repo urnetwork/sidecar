@@ -48,11 +48,13 @@ type evsState struct {
 	now      func() time.Time
 	// A name of the root that isn't a repository's here, "" for none.
 	taken string
-	// Ends the script, once the person has to be asked or said no.
-	stop func(err error)
+	// Ends the script, once the person has to be asked or said no. ctx is that of the command that stops it.
+	stop func(ctx context.Context, err error)
 
 	stateLock sync.Mutex
 	repos     []*Repo
+	// Those of the command before, in a shell that stays open. One that is the same as then is the same *Repo.
+	knownRepos []*Repo
 	// Changes between Buffer and Sync, nil outside of them.
 	buffer        *pending
 	placeListings map[placeKey]*listing
@@ -77,8 +79,6 @@ type evsState struct {
 	sessionFolders *MadeFolders
 	// The names that the script's mkdir made.
 	newFolders []string
-	// The first repository that the script wanted to change something in and that isn't there.
-	absentRepo string
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
@@ -105,7 +105,7 @@ type listing struct {
 }
 
 // stop is called with the reason where the script may not go on.
-func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(err error)) *EvsFiles {
+func NewEvsFiles(evs Evs, settings *Settings, now func() time.Time, stop func(ctx context.Context, err error)) *EvsFiles {
 	return &EvsFiles{evsState: &evsState{evs: evs, settings: settings, now: now, stop: stop,
 		placeListings: map[placeKey]*listing{}, openFiles: map[placeKey]*openFile{}, placeChangeCounts: map[placeKey]int{}, placeVersions: map[placeKey]*Version{}, placeSaves: map[placeKey]*placeSave{}, versionSums: map[*Version][sha256.Size]byte{}, placesSaving: map[placeKey]chan struct{}{}, madeFolders: map[placeKey]bool{}, sessionFolders: &MadeFolders{}}}
 }
@@ -133,6 +133,11 @@ func (self *evsState) shownNames(ctx context.Context) (map[string]*Repo, error) 
 		if self.repos == nil {
 			// once, so that a repository is one *Repo for the whole script
 			self.repos = append([]*Repo{}, found...)
+			for i, repo := range self.repos {
+				if at := slices.IndexFunc(self.knownRepos, func(known *Repo) bool { return *known == *repo }); 0 <= at {
+					self.repos[i] = self.knownRepos[at]
+				}
+			}
 			for _, repo := range self.repos {
 				for _, path := range self.sessionFolders.Paths(repo.Id) {
 					self.madeFolders[placeKey{repo: repo, path: path}] = true
@@ -199,7 +204,7 @@ func (self *evsState) place(ctx context.Context, name string) (*Place, error) {
 		}
 		if 0 < len(same) {
 			slices.Sort(same)
-			return nil, fmt.Errorf("there are %d of this name: %s", len(same), strings.Join(same, ", "))
+			return nil, fmt.Errorf("there are %d of this name: %s", len(same), shownList(same))
 		}
 		return nil, fs.ErrNotExist
 	}
@@ -348,38 +353,36 @@ func (self *EvsFiles) findNew(ctx context.Context, operation string, name string
 	return place, kind, err
 }
 
-// How many repositories are named where one isn't there.
-const namedRepoCount = 4
+// Names in a sentence of ours, each on its line whatever it holds.
+func shownList(names []string) string {
+	shown := []string{}
+	for _, name := range names {
+		shown = append(shown, bash.ShownName(name))
+	}
+	return strings.Join(shown, ", ")
+}
 
-// Why nothing is made in a repository that isn't there: that it isn't, and which are.
+// Why nothing is made at a name whose repository isn't there: that it isn't and, where evs tells it, which ones are.
 func (self *EvsFiles) noRepository(ctx context.Context, name string) error {
-	first, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
-	text := "there is no repository " + strconv.Quote(first)
+	repo, _, _ := strings.Cut(strings.Trim(name, "/"), "/")
+	if at := strings.LastIndexByte(repo, '@'); 0 < at {
+		repo = repo[:at]
+	}
 	shown, err := self.shownNames(ctx)
 	if err != nil {
 		return err
 	}
-	self.stateLock.Lock()
-	if self.absentRepo == "" {
-		self.absentRepo = first
+	repos := []string{}
+	for name, one := range shown {
+		if !one.Locked && one.ReadOnly == "" {
+			repos = append(repos, name)
+		}
 	}
-	self.stateLock.Unlock()
-	names := slices.Sorted(maps.Keys(shown))
-	switch {
-	case len(names) == 1:
-		text += ". There is one: " + names[0]
-	case namedRepoCount < len(names):
-		text += fmt.Sprintf(". There are %d: %s and %d more", len(names), strings.Join(names[:namedRepoCount], ", "), len(names)-namedRepoCount)
-	case 1 < len(names):
-		text += fmt.Sprintf(". There are %d: %s", len(names), strings.Join(names, ", "))
+	slices.Sort(repos)
+	if teller, ok := self.evs.(AbsentTeller); ok {
+		return &bash.Refusal{Text: teller.RepoAbsent(repo, repos)}
 	}
-	return &bash.Refusal{Text: text}
-}
-
-func (self *evsState) absentRepository() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.absentRepo
+	return &bash.Refusal{Text: "there is no repository " + strconv.Quote(repo)}
 }
 
 // See bash.ReasonFiles.
@@ -679,9 +682,7 @@ func isGitPath(path string) bool { return path == gitName || strings.HasPrefix(p
 // Why a place can't be changed, nil where it can.
 func (self *EvsFiles) writable(place *Place) error {
 	switch {
-	case place.Repo == nil:
-		return &bash.Refusal{Text: "a repository is made by the person, with ur repo create"}
-	case place.Path == "" || place.Repo.Locked:
+	case place.Repo == nil || place.Path == "" || place.Repo.Locked:
 		return fs.ErrPermission
 	case isTooLong(place.Path):
 		return bash.ErrNameTooLong
@@ -715,10 +716,10 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	case !writes:
 		return self.read(ctx, place, name)
 	case kind == kindFolder && place.Path == "":
-		if place.Repo != nil && !place.Repo.Locked {
-			return nil, pathError("open", name, bash.ErrIsDirectory)
+		if place.Repo != nil && place.Repo.Locked {
+			return nil, pathError("open", name, fs.ErrPermission)
 		}
-		return nil, pathError("open", name, self.writable(place))
+		return nil, pathError("open", name, bash.ErrIsDirectory)
 	case kind == kindFolder:
 		return nil, pathError("open", name, bash.ErrIsDirectory)
 	}
@@ -1289,6 +1290,11 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := self.allowReplacing(ctx, replaced); err != nil {
 		return err
 	}
+	repos := changes.repos()
+	if len(repos) == 0 {
+		// nothing of the network's was changed, and there may be no network
+		return nil
+	}
 	shown, err := self.shownNames(ctx)
 	if err != nil {
 		return err
@@ -1298,7 +1304,7 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 		repoNames[repo] = name
 	}
 	errs := []error{}
-	for _, repo := range changes.repos() {
+	for _, repo := range repos {
 		if err := self.saveRepo(ctx, repo, repoNames[repo], changes); err != nil {
 			errs = append(errs, err)
 		}
@@ -1351,7 +1357,7 @@ func (self *evsState) allowReplacing(ctx context.Context, count int) error {
 	}
 	if err := self.evs.Confirm(ctx, total); err != nil {
 		// not saved, and the script ends here, so that it can't go on asking
-		self.stop(err)
+		self.stop(ctx, err)
 		return err
 	}
 	self.stateLock.Lock()
@@ -1477,7 +1483,7 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 	}
 	if err := self.writable(place); err != nil {
 		if place.Repo != nil && place.Path == "" && !place.Repo.Locked {
-			err = &bash.Refusal{Text: "a repository is removed by the person, with ur evs delete"}
+			err = &bash.Refusal{Text: "a repository is removed by the person alone: ur evs delete " + place.Repo.Id}
 		}
 		return pathError("remove", name, err)
 	}
@@ -1729,6 +1735,29 @@ func (self *evsState) Forget() {
 	clear(self.placeListings)
 	self.forgetCount += 1
 	maps.DeleteFunc(self.placeVersions, func(key placeKey, _ *Version) bool { return key.repo.Git })
+}
+
+// Begins another command of a shell that stays open: it finds the repositories and folders that are there now, and may
+// replace as many files by itself as a script may. What the shell read of a file is still what its changes are held to.
+func (self *EvsFiles) begin() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.placeListings)
+	self.forgetCount += 1
+	self.replacedCount, self.confirmed = 0, false
+	if self.buffer == nil {
+		self.knownRepos, self.repos = self.repos, nil
+	}
+}
+
+// How many changes wait for sync, and whether a buffer is open.
+func (self *EvsFiles) buffered() (count int, isOpen bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.buffer == nil {
+		return 0, false
+	}
+	return self.buffer.count, true
 }
 
 // Drops what a buffer still holds, and answers how many changes that were.

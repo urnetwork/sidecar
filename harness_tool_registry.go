@@ -72,6 +72,9 @@ type HarnessToolSpec struct {
 	// Whether only a weak agent declares it (§7.4's tools_load and context_edit): a strong set leaves it out, whether
 	// the spec names it or the profile's whole set is taken.
 	WeakOnly bool
+	// Whether it is a command of ur alone, in a script or by the ur tool. No agent declares it, so none pays for its
+	// description in every request.
+	CommandOnly bool
 	// Whether one agent's own configuration gave it the tool, as its pairing gives mentor_ask: no registry serves it and
 	// no ceiling names it, so a load keeps it as that agent holds it.
 	OfAgent bool
@@ -194,11 +197,11 @@ func (self *HarnessToolRegistry) frontEnd(name string, profile HarnessProfile, c
 	return HarnessToolJj
 }
 
-// The profile's normal tools, sorted. Explicit-only sends are absent.
+// The profile's normal tools, sorted. Explicit-only sends are absent, and so is what is a command of ur alone.
 func (self *HarnessToolRegistry) Names(profile HarnessProfile) []string {
 	names := []string{}
 	for name, registered := range self.tools() {
-		if _, explicit := registered.tool.(harnessMailGate); explicit {
+		if _, explicit := registered.tool.(harnessMailGate); explicit || registered.spec.CommandOnly {
 			continue
 		}
 		if slices.Contains(registered.spec.Profiles, profile) {

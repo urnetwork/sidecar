@@ -69,7 +69,12 @@ func HeadRepoPrefix(repoId sidecar.Id) string {
 
 // log/<repo>/<ref>/<n>: versions 64n to 64n+63.
 func LogPageKey(repoId sidecar.Id, refId sidecar.Id, page uint64) string {
-	return logKeyPrefix + sidecar.EvsKeyId(repoId) + "/" + sidecar.EvsKeyId(refId) + "/" + keyNumber(page)
+	return logRefPrefix(repoId, refId) + keyNumber(page)
+}
+
+// log/<repo>/<ref>/: every page of a ref.
+func logRefPrefix(repoId sidecar.Id, refId sidecar.Id) string {
+	return logKeyPrefix + sidecar.EvsKeyId(repoId) + "/" + sidecar.EvsKeyId(refId) + "/"
 }
 
 // The UTC time a batch minute names: minutes since the Unix epoch.

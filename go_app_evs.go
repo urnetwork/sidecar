@@ -111,28 +111,38 @@ func (self *goAppRun) evsPlace(args *wire.EvsRequest, write bool, isList bool) (
 }
 
 // The three checks before anything is reached: the guard's table, §8's allow for this device, the person's permission.
-func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operation harnessRepoOperation) (goAppEvsRepo, error) {
+func (self *goAppRun) evsCheck(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operation harnessRepoOperation) error {
 	network := self.network.design()
 	refused := func(err error) error {
 		self.recordAct(request.name(), place.need.name, GoAppActRefused, "")
 		return newGoAppError(GoAppCodeRefused, "a Go app can't reach this", err)
 	}
 	if network.RepoKind(place.repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
-		return nil, refused(ErrHarnessGuardRefused)
+		return refused(ErrHarnessGuardRefused)
 	}
 	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, place.repoId, operation, place.path)}); err != nil {
-		return nil, refused(err)
+		return refused(err)
 	}
 	action := protocol.AclAction_ACL_ACTION_READ
 	if place.need.write {
 		action = protocol.AclAction_ACL_ACTION_WRITE
 	}
 	if err := harnessDesignAllow(network, self.clock.Now(), harnessDesignRepoAccess(place.repoId, action)); err != nil {
-		return nil, refused(err)
+		return refused(err)
 	}
 	if _, err := self.need(ctx, request, place.need); err != nil {
 		self.recordAct(request.name(), place.need.name, goAppOutcomeOf(err), "")
-		return nil, err
+		return err
+	}
+	return nil
+}
+
+// The repo that a call reaches, once the checks passed.
+func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place *goAppEvsPlace, operation harnessRepoOperation) (goAppEvsRepo, error) {
+	if !goAppChecksSwitchedOff() {
+		if err := self.evsCheck(ctx, request, place, operation); err != nil {
+			return nil, err
+		}
 	}
 	repo, err := self.evsRepo(ctx, place.repoId)
 	if err != nil {

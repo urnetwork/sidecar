@@ -327,8 +327,21 @@ func TestFakeStripeWebhooksVerifyUnderTheTestSecret(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("a refund past the unrefunded amount answered %d", status)
 	}
-	if _, err := stripe.Dispute(intentId, "fraudulent"); err != nil {
+	disputeId, err := stripe.Dispute(intentId, "fraudulent")
+	if err != nil {
 		t.Fatal(err)
+	}
+	for charge, count := range map[string]int{refund["charge"].(string): 1, "ch_test_other": 0} {
+		status, disputes := testStripeCall(t, stripe, http.MethodGet, "/v1/disputes", url.Values{"charge": {charge}}, "")
+		listed, _ := disputes["data"].([]any)
+		if status != http.StatusOK || len(listed) != count || 0 < count && listed[0].(map[string]any)["id"] != disputeId {
+			t.Fatalf("the disputes of %s: %d %v", charge, status, disputes)
+		}
+		status, refunds := testStripeCall(t, stripe, http.MethodGet, "/v1/refunds", url.Values{"charge": {charge}}, "")
+		listed, _ = refunds["data"].([]any)
+		if status != http.StatusOK || len(listed) != count || 0 < count && listed[0].(map[string]any)["id"] != refund["id"] {
+			t.Fatalf("the refunds of %s: %d %v", charge, status, refunds)
+		}
 	}
 	if stripe.Events().Last("charge.dispute.funds_withdrawn") == nil {
 		t.Fatal("a chargeback queued no funds_withdrawn")

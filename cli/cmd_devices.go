@@ -123,11 +123,7 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrDevicesName(ctx, cli, options)
 	case urOptionBool(options, "list"):
 		return runUrDevicesList(ctx, cli, options)
-	}
-	if urOptionBool(options, "list") {
-		return runUrDevicesList(ctx, cli, options)
-	}
-	if urOptionBool(options, "refuse") {
+	case urOptionBool(options, "refuse"):
 		return runUrDevicesRefuse(ctx, cli, options)
 	}
 	network, _ := options.String("--network")

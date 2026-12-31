@@ -580,6 +580,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
 		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "import:enclave",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
+		"limited:anthropic", "limited:openrouter-" + strings.Repeat("0f", 16),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
 		if err != nil || id.String() != text {
@@ -591,7 +592,9 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
 		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:google", "plan:other", "plan:ChatGPT", "plan:grok:extra",
-		"plan:",
+		"plan:", "limited:", "limited:custom", "limited:chatgpt", "limited:custom-" + strings.Repeat("0f", 16),
+		"limited:anthropic-" + strings.Repeat("0", 32), "limited:anthropic-" + strings.Repeat("0F", 16),
+		"limited:anthropic-" + strings.Repeat("0f", 15), "limited:anthropic-latest",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
 			t.Errorf("%q: %v, want refused", text, err)
@@ -608,11 +611,11 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 }
 
 // Each plan's whole text is §30.13's, byte for byte: its header line, its summary and both lists, in the fixture the
-// signed policy carries and as the registry renders it, with the label none and "asks before connecting".
+// signed policy carries and as the registry renders it, with the label none and "asks before connecting". Grok's has one
+// item more, on the sign-in at ur.io, which ChatGPT does not offer.
 func TestPlanDisclosureTextsAreSection3013(t *testing.T) {
 	version1 := testDisclosureDesignVersion1(t)
 	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
-	// Grok's alone says where a login made on ur.io is kept, for only its sign-in works there
 	for planId, exposed := range map[string]int{PlanIdChatGpt: 4, PlanIdGrok: 5} {
 		id := PlanDisclosureId(planId)
 		want := version1[id]

@@ -51,6 +51,7 @@ import (
 	"github.com/urnetwork/sidecar/filedoc"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/timezone"
 	"github.com/urnetwork/sidecar/tlsacme"
 	"github.com/urnetwork/sidecar/tuning"
 )
@@ -94,6 +95,25 @@ type urStatusParams struct {
 	ClockOnly    bool `json:"clock_only,omitempty"`
 }
 
+// A store on this host holding a readable network credential, as status names it: the parts for an app's own sentence
+// (sidecar.SidecarHostCredentialStore), and ur's.
+type urCredentialStore struct {
+	Kind         string `json:"kind"`
+	Browser      string `json:"browser,omitempty"`
+	Version      string `json:"version,omitempty"`
+	CleanVersion string `json:"clean_version,omitempty"`
+	Off          bool   `json:"off,omitempty"`
+	// In a person's words, with what to do about it.
+	Advice string `json:"advice"`
+}
+
+// The store as status names it.
+func urCredentialStoreOf(store sidecar.SidecarHostCredentialStore) urCredentialStore {
+	return urCredentialStore{
+		Kind: store.Kind, Browser: store.Browser, Version: store.Version, CleanVersion: store.CleanVersion, Off: store.Off, Advice: store.Advice(),
+	}
+}
+
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
 	ApiClock   *urUpdateApiClock `json:"api_clock,omitempty"`
@@ -113,11 +133,9 @@ type urStatusReply struct {
 	PassOpens bool `json:"pass_opens,omitempty"`
 	// How long until another pass is taken, after too many wrong ones.
 	PassRetryAfterMs int64 `json:"pass_retry_after_ms,omitempty"`
-	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
-	CredentialStores []string `json:"credential_stores,omitempty"`
-	// The same stores in a person's words, with what to do about each (SidecarHostCredentialStore.Advice).
-	CredentialStoreAdvice []string              `json:"credential_store_advice,omitempty"`
-	Stats                 *sidecar.SidecarStats `json:"stats,omitempty"`
+	// The stores on this host holding a readable network credential (D-TRUST-3), with no path and no value.
+	CredentialStores []urCredentialStore   `json:"credential_stores,omitempty"`
+	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
 	// Each network the daemon hosts, a failed one among them (CORE-M6-01).
 	Networks []urNetworkStatus `json:"networks,omitempty"`
 	// The local services' listeners, those the LAN reaches marked (§22.5).
@@ -542,7 +560,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 				networkStatus.SocketKeyOverdueSinceMs = since.UnixMilli()
 			}
 			if client := follower.Client(); client != nil {
-				networkStatus.setConfigHold(client.Fork())
+				networkStatus.setConfigHold(follower.UpgradeHold())
 				networkStatus.setRefusal(client.Refusal())
 			}
 		}
@@ -712,8 +730,8 @@ var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was s
 var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
 
 // The hosted Sidecar that an enrollment takes: the network's named, else the only one where it waits to re-enroll or is an
-// app's. Nil for a further network's, as an invite's into another one than the app's is: inviteGenesisSha256 is the start
-// of the log that its link names, nil for no invite.
+// app's. An invite's is the one of these that its link leads to, however many there are: inviteGenesisSha256 is the start of
+// the log that it names, nil for no invite. Nil for a further network's, as an invite's into any other is.
 func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []byte) (*sidecar.Sidecar, error) {
 	if network != "" {
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
@@ -724,12 +742,20 @@ func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []
 		return target, nil
 	}
 	hosted := self.hosted()
-	if len(hosted) == 1 && hosted[0].Sidecar.Paired() && inviteGenesisSha256 != nil && !urInviteLeadsTo(hosted[0].Sidecar, inviteGenesisSha256) {
-		// the app keeps its network, which the Team's key could not re-enroll
+	takes := func(running *sidecar.Sidecar) bool {
+		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
+		return running.Status().State == sidecar.SidecarStateUnenrolled || running.Paired()
+	}
+	if inviteGenesisSha256 != nil {
+		for _, network := range hosted {
+			if takes(network.Sidecar) && urInviteLeadsTo(network.Sidecar, inviteGenesisSha256) {
+				return network.Sidecar, nil
+			}
+		}
+		// every other network here stays as it is, since the Team's key could not re-enroll it
 		return nil, nil
 	}
-	if len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()) {
-		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
+	if len(hosted) == 1 && takes(hosted[0].Sidecar) {
 		return hosted[0].Sidecar, nil
 	}
 	return nil, nil
@@ -1061,8 +1087,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
 				}
 				for _, store := range hostStores() {
-					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
-					reply.CredentialStoreAdvice = append(reply.CredentialStoreAdvice, store.Advice())
+					reply.CredentialStores = append(reply.CredentialStores, urCredentialStoreOf(store))
 				}
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()
@@ -1342,6 +1367,7 @@ func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBoo
 	settings.Instance = instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	settings.Harness.CommandText = urAgentCommandText
 	return settings
 }
 
@@ -1398,9 +1424,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// ends after everything this daemon runs has said what it had to, and before the instance's lock goes back: the next
 	// daemon writes the same file
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	crashFile := newUrDaemonCrashFile(cli.settings.DaemonLog)
 	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
 	idledOut := func() bool { return false }
 	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		// not as a panic ends it, whose stack the file takes
+		crashFile.end()
 		return runErr, urSupportStopReason(stopping, runErr, idledOut())
 	})
 	var log sidecar.Logger
@@ -1425,7 +1454,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.FileDocuments = filedoc.NewTools(nil)
+	settings.DeviceTimeZone = timezone.Device
 	settings.Ingest.Scrub.Environment = urEnviron
+	settings.Evs.GitLocalOnly = cli.inApp.programsLeaveVpn()
 	// a Community network's held store runs evs and gkm in this process (storageengines)
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -1546,6 +1577,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
+	if cli.inApp == nil {
+		// an app's process has a crash file of its own (the sdk's crash_output.go)
+		startUrDaemonCrashFile(crashFile, stateDirectory, log)
+	}
 	if !ephemeral {
 		// under the instance's lock, and before its networks are opened (daemon_release.go)
 		allowOlder, _ := options.Bool("--allow-older")
@@ -1839,6 +1874,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrGoApps(running, stateDirectory, log)
 			// the skills an agent finds here (daemon_skills.go)
 			skills.start(ctx, running, stateDirectory, log)
+			// what ifconfig shows the network's own agents of the tunnel (tun_status.go)
+			network.shownTunnel().serve(running)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {

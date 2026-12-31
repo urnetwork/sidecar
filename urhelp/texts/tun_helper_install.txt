@@ -1,0 +1,27 @@
+ur tun helper install: install the program that opens ur tun's tunnel as root
+
+It says what the helper may do and asks once, then sudo asks for your password.
+That one yes covers all internet traffic of this computer too, where your
+network or you send that through the tunnel. An agent can't install it. ur
+install and ur setup offer it as well.
+
+Options:
+  --for=<account>
+      installs it for this account of the computer, where its person can't
+      administer it: run this as somebody who can
+  --yes
+      doesn't ask. With no terminal it works only where sudo needs no password
+  --dry-run
+      shows each command that sudo would run, and changes nothing
+
+Examples:
+  ur tun helper install
+      installs it, after your yes and your password
+  ur tun helper install --for=dana
+      installs it for the account dana
+  ur tun helper install --dry-run
+      what root would do
+
+See also:
+  ur tun
+  ur tun helper

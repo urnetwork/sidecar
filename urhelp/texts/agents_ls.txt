@@ -1,0 +1,18 @@
+ur agents ls: every agent of yours, what it is doing, and its newest summary
+
+Lists the agents of all your devices by name, with their state, device, model,
+task and deadline. An agent that said nothing for 15 minutes is shown as
+offline.
+
+Options:
+  --retired  also the agents that have ended
+
+Examples:
+  ur agents ls
+      every agent that is there now
+  ur agents ls --retired --json
+      those that have ended too, for a program
+
+See also:
+  ur agents send
+  ur harness ls

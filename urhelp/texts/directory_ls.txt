@@ -1,0 +1,26 @@
+ur directory ls: what is announced in your Team
+
+One line for each entry: its kind, how it stands, its id and who announced it.
+On a terminal also the descriptions, which are other people's words; where the
+output goes elsewhere they are left out.
+
+Options:
+  --kind=<kind>  run for agents' sessions, worker or service for computers that offer
+      something, repo for repositories; all of them if left out
+  --member=<member>  what one member announced, by the member's id
+  --repo=<repo>  what is about one repository, by its id
+  --active  leave out what has ended
+  --query=<query>  only what has these words
+  --format=<format>  text, or json for a program; text if left out
+
+Examples:
+  ur directory ls
+      everything that is announced
+  ur directory ls --kind=repo --query=lantern
+      repositories that have to do with lantern
+  ur directory ls --kind=worker --active --format=json
+      computers that offer something now, for a program
+
+See also:
+  ur directory show
+  ur directory request

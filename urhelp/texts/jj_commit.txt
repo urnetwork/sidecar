@@ -1,0 +1,18 @@
+ur jj commit: describe the current change, and begin the next
+
+With paths only what they changed stays in it, and the rest goes on in the next
+one.
+
+Options:
+  <path>  a file or a folder; everything if left out
+
+Examples:
+  ur jj commit -m "Fix the date in the footer"
+      all that you changed
+  ur jj commit -m "Plant the tomatoes" garden
+      only what is in garden
+
+See also:
+  ur jj describe
+  ur jj new
+  ur jj git push

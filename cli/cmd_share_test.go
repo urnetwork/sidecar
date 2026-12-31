@@ -205,7 +205,7 @@ func TestUrShareGetReadsLinkFromStdin(t *testing.T) {
 		t.Error("an output holds the link's fragment")
 	}
 	help, helpOut, _ := newTestUrCli("/nonexistent")
-	if code := help.main(context.Background(), []string{"ur", "share", "-h"}); code != urExitOk || !strings.Contains(helpOut.String(), "ur share get - <out>") {
+	if code := help.main(context.Background(), []string{"ur", "share", "get", "-h"}); code != urExitOk || !strings.Contains(helpOut.String(), "ur share get - <out>") {
 		t.Errorf("-h exit %d: %q", code, helpOut.String())
 	}
 }

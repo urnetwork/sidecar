@@ -285,7 +285,7 @@ func TestUrConnectFormsParse(t *testing.T) {
 		t.Errorf("an unknown feature: exit %d: %s", code, output.stderr.String())
 	}
 	if code := cli.main(context.Background(), []string{"ur", "connect", "dropbox"}); code != urExitFailed ||
-		!strings.Contains(output.stderr.String(), "lists no service dropbox") {
+		!strings.Contains(output.stderr.String(), "lists no service dropbox") || !strings.Contains(output.stderr.String(), "try again in a minute") {
 		t.Errorf("an unlisted service: exit %d: %s", code, output.stderr.String())
 	}
 }

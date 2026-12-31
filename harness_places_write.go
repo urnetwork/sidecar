@@ -36,8 +36,18 @@ type harnessPlaceWrite struct {
 	diff map[string]any
 	// what of the edit was read another way than it was written
 	readSo []string
+	// what the answer says beside the lines that changed (harness_edit_heading.go)
+	said *harnessEditSaid
 	// the places that the edit left (harness_whole_numbers.go)
 	left []*HarnessLeftNumber
+}
+
+// What the answer to the edit says beside its lines, nil for a call that is no edit.
+func (self *harnessPlaceWrite) edited() *harnessEditSaid {
+	if self == nil {
+		return nil
+	}
+	return self.said
 }
 
 // What the edit left, nil for a call that is no such edit.
@@ -88,7 +98,8 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
 	place, err := harnessPlaceFile(places, path)
 	if edit == nil && errors.Is(err, ErrRepoNameUnknown) {
-		err = refusalSaying(ErrRepoNameUnknown, err.Error()+". Only your person makes a new one: ask them for it")
+		name := evsRepoGiven("", path)
+		err = repoAbsentRefusal(ErrRepoNameUnknown, "written", name, places.readable(), RepoAbsentNote(name, self.repoMaker(ctx), false))
 	}
 	if err != nil {
 		return nil, harnessDesignCheckedError(network, err)
@@ -159,6 +170,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	}
 	placed := &harnessPlaceWrite{tool: write, spec: writeSpec}
 	if edit != nil {
+		edit.agent = self
 		edited, before, after, err := edit.apply(ctx, file, data)
 		if err == nil {
 			err = edit.oddChange(self, file, before, after, looked.result.Trust == HarnessToolUntrusted)
@@ -174,9 +186,10 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		}
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		next.Content, placed.diff = string(edited), map[string]any{"diff": diff, "firstChangedLine": firstChangedLine}
-		placed.readSo, placed.left = edit.readSo, edit.left
+		placed.readSo, placed.said, placed.left = edit.readSo, edit.said, edit.left
 		if looked.result.Trust == HarnessToolUntrusted {
 			// nothing of a file that others wrote stands outside its marks
+			placed.said = edit.said.outside()
 			for _, left := range placed.left {
 				left.Line, left.Instead, left.Edit = "", "", nil
 			}

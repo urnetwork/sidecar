@@ -6,7 +6,8 @@
 // All of it is for a person alone (owner decision 1490). The acts are Confirm methods, and every method, a read too, is
 // refused in any mode but control and under an agent of a network that the daemon hosts: what a teammate asked, what their
 // session answered and who may use one are not for an agent. A read taints the runs above its caller besides, since names,
-// tasks and answers are other people's text.
+// tasks and answers are other people's text. What opens a teammate's device asks for this computer's unlock first
+// (daemon_team_agents_link.go).
 
 package sidecar
 
@@ -27,6 +28,7 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 		}
 		return nil
 	}
+	links := newDaemonTeamAgentLinks(person)
 	read := func(name string, answer func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error)) *DaemonMethod {
 		return &DaemonMethod{Name: name, Network: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			if err := person(ctx, call); err != nil {
@@ -39,7 +41,12 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			if err := call.Sidecar.TaintAncestorRuns(ctx, int(call.Hello.PeerPid)); err != nil {
 				return nil, fmt.Errorf("the caller's runs were not tainted, so no untrusted text is returned: %w", err)
 			}
-			return answer(ctx, call.Sidecar, params)
+			if name == DaemonMethodTeamAgentUse && params.Ref != nil {
+				if err := links.open(ctx, call, *params.Ref, TeamAgentLevelLook); err != nil {
+					return nil, err
+				}
+			}
+			return answer(links.within(ctx, call), call.Sidecar, params)
 		}}
 	}
 	return []*DaemonMethod{
@@ -63,10 +70,15 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			if params.Ref == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return sidecar.TeamAgentUse(ctx, *params.Ref)
+			use, err := sidecar.TeamAgentUse(ctx, *params.Ref)
+			if err != nil {
+				return nil, err
+			}
+			use.Opened = teamAgentPermitted(ctx, params.Ref.DeviceId)
+			return use, nil
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentAsk, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentAskParams) (any, error) {
-			requestId, err := sidecar.AskTeamAgent(ctx, &TeamAgentAskArgs{
+		daemonTeamAgentAct(DaemonMethodTeamAgentAsk, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentAskParams) (any, error) {
+			requestId, err := call.Sidecar.AskTeamAgent(ctx, &TeamAgentAskArgs{
 				Ref: params.Ref, Level: params.Level, LimitNanoUsd: params.LimitNanoUsd, UntilMillis: params.UntilMillis,
 				NotAfterMillis: params.NotAfterMillis, Reason: params.Reason, Confirmed: true,
 			})
@@ -75,35 +87,41 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			}
 			return &DaemonTeamAgentAskReply{RequestId: requestId}, nil
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentCancel, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error) {
+		daemonTeamAgentAct(DaemonMethodTeamAgentCancel, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentParams) (any, error) {
 			if params.RequestId == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return nil, sidecar.CancelTeamAgentRequest(ctx, *params.RequestId, true)
+			return nil, call.Sidecar.CancelTeamAgentRequest(ctx, *params.RequestId, true)
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentShow, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentShowParams) (any, error) {
-			return nil, sidecar.ShowTeamAgent(ctx, &TeamAgentShowArgs{AgentId: params.AgentId, Shown: params.Shown, Confirmed: true})
+		daemonTeamAgentAct(DaemonMethodTeamAgentShow, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentShowParams) (any, error) {
+			return nil, call.Sidecar.ShowTeamAgent(ctx, &TeamAgentShowArgs{AgentId: params.AgentId, Shown: params.Shown, Confirmed: true})
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentEnd, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentEndParams) (any, error) {
-			return nil, sidecar.EndTeamAgentAccess(ctx, &TeamAgentEndArgs{GrantKey: params.GrantKey, Confirmed: true})
+		daemonTeamAgentAct(DaemonMethodTeamAgentEnd, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentEndParams) (any, error) {
+			return nil, call.Sidecar.EndTeamAgentAccess(ctx, &TeamAgentEndArgs{GrantKey: params.GrantKey, Confirmed: true})
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentTask, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentTaskParams) (any, error) {
-			return nil, sidecar.SendTeamAgentTask(ctx, &TeamAgentTaskArgs{Ref: params.Ref, TaskId: params.TaskId, Text: params.Text, Confirmed: true})
+		daemonTeamAgentAct(DaemonMethodTeamAgentTask, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentTaskParams) (any, error) {
+			if err := links.open(ctx, call, params.Ref, TeamAgentLevelPrompt); err != nil {
+				return nil, err
+			}
+			return nil, call.Sidecar.SendTeamAgentTask(links.within(ctx, call), &TeamAgentTaskArgs{Ref: params.Ref, TaskId: params.TaskId, Text: params.Text, Confirmed: true})
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentStop, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error) {
+		daemonTeamAgentAct(DaemonMethodTeamAgentStop, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentParams) (any, error) {
 			if params.Ref == nil {
 				return nil, errDaemonTeamAgentParams
 			}
-			return nil, sidecar.StopTeamAgent(ctx, *params.Ref, true)
+			if err := links.open(ctx, call, *params.Ref, TeamAgentLevelPrompt); err != nil {
+				return nil, err
+			}
+			return nil, call.Sidecar.StopTeamAgent(links.within(ctx, call), *params.Ref, true)
 		}),
-		daemonTeamAgentAct(DaemonMethodTeamAgentAnswer, person, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentAnswerParams) (any, error) {
-			return nil, sidecar.DecideTeamAgentAnswer(ctx, &TeamAgentAnswerArgs{AnswerId: params.AnswerId, Send: params.Send, Digest: params.Digest, Confirmed: true})
+		daemonTeamAgentAct(DaemonMethodTeamAgentAnswer, person, func(ctx context.Context, call *DaemonCall, params *DaemonTeamAgentAnswerParams) (any, error) {
+			return nil, call.Sidecar.DecideTeamAgentAnswer(ctx, &TeamAgentAnswerArgs{AnswerId: params.AnswerId, Send: params.Send, Digest: params.Digest, Confirmed: true})
 		}),
 	}
 }
 
 // One of the person's acts: a Confirm method, whose handler refuses an unconfirmed call too.
-func daemonTeamAgentAct[P any](name string, person func(ctx context.Context, call *DaemonCall) error, act func(ctx context.Context, sidecar *Sidecar, params *P) (any, error)) *DaemonMethod {
+func daemonTeamAgentAct[P any](name string, person func(ctx context.Context, call *DaemonCall) error, act func(ctx context.Context, call *DaemonCall, params *P) (any, error)) *DaemonMethod {
 	return &DaemonMethod{Name: name, Network: true, Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		if !call.Confirmed {
 			return nil, ErrTeamAgentPerson
@@ -115,7 +133,7 @@ func daemonTeamAgentAct[P any](name string, person func(ctx context.Context, cal
 		if err != nil {
 			return nil, err
 		}
-		reply, err := act(ctx, call.Sidecar, params)
+		reply, err := act(ctx, call, params)
 		if err != nil {
 			return nil, err
 		}

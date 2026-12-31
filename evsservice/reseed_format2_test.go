@@ -395,6 +395,101 @@ func TestReseedFormat2RefusesAStaleMirrorsReplacedContent(t *testing.T) {
 	}
 }
 
+// A device walks again over what its first walk brought, as after a lost connection. Content of a versionless version that
+// a later push took over or carried on stands, although the path's newest version doesn't name it: the walk passes, and
+// the purge is handed nothing. What a later push let go of is still refused to a mirror that ends before that push, by
+// whichever version it went (FS-70).
+func TestReseedFormat2KeepsContentThatALaterVersionTookOver(t *testing.T) {
+	x, y := checkTestPath("x"), checkTestPath("y")
+	kept := protocol.EvsVersioning_EVS_VERSIONING_KEPT
+	versionless := protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS
+	write := func(site *pushFixture, plan *sidecar.EvsPushPlan, path sidecar.EvsTokenPath, base uint64, version uint64, versioning protocol.EvsVersioning, locators ...*protocol.EvsLocator) {
+		plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+			TokenPath: path, BaseEntryVersion: base, EntryVersion: site.check.versionedEntry(plan, version, versioning, locators...),
+		})
+	}
+	for _, c := range []struct {
+		name string
+		// what the second push does with the first one's segment, and whether the third lets go of it
+		second  func(site *pushFixture, plan *sidecar.EvsPushPlan, segmentId [32]byte)
+		third   func(site *pushFixture, plan *sidecar.EvsPushPlan)
+		isLetGo bool
+	}{
+		{
+			name: "versioning switched on, then new content",
+			second: func(site *pushFixture, plan *sidecar.EvsPushPlan, segmentId [32]byte) {
+				write(site, plan, x, 1, 2, kept, checkTestSegmentLocator(segmentId))
+			},
+			third: func(site *pushFixture, plan *sidecar.EvsPushPlan) {
+				write(site, plan, x, 2, 3, kept, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE), Inline: []byte("new")})
+			},
+		},
+		{
+			name: "carried to another path",
+			second: func(site *pushFixture, plan *sidecar.EvsPushPlan, segmentId [32]byte) {
+				plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{TokenPath: x, BaseEntryVersion: 1})
+				write(site, plan, y, 0, 2, versionless, checkTestKind5Locator(segmentId, false))
+			},
+			third: func(site *pushFixture, plan *sidecar.EvsPushPlan) {
+				plan.Changes = append(plan.Changes, site.check.change(plan, checkTestPath("z"), 0, 3))
+			},
+		},
+		{
+			name: "kept by one version and let go by the next",
+			second: func(site *pushFixture, plan *sidecar.EvsPushPlan, segmentId [32]byte) {
+				write(site, plan, x, 1, 2, versionless, checkTestKind5Locator(segmentId, false))
+			},
+			third: func(site *pushFixture, plan *sidecar.EvsPushPlan) {
+				plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{TokenPath: x, BaseEntryVersion: 2})
+			},
+			isLetGo: true,
+		},
+	} {
+		func() {
+			t.Log(c.name)
+			site, history := newReseedFormat2Site(t)
+			first := site.plan()
+			segmentId, receipt := history.upload(site, first, x, 0, 1, "v1")
+			body := site.bodyFormat2(first)
+			body.Receipts = []*protocol.EvsUploadReceipt{receipt}
+			history.commit(site, body)
+			second := site.plan()
+			c.second(site, second, segmentId)
+			history.commit(site, site.bodyFormat2(second))
+			third := site.plan()
+			c.third(site, third)
+			history.commit(site, site.bodyFormat2(third))
+
+			fixture := newReseedFixture(t)
+			sink := fixture.takeArrivals()
+			device := fixture.format2Device(history, 3, segmentId)
+			if _, ref := device.reseedFormat2(); ref.Stopped != nil || ref.Version != 3 {
+				t.Fatalf("the first walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
+			}
+			handed := len(sink.all())
+			if c.isLetGo {
+				// a device that knows of the third push sends nothing that it let go of
+				device = fixture.format2Device(history, 2, segmentId)
+			}
+			_, ref := device.reseedFormat2()
+			lists := sink.all()[handed:]
+			if c.isLetGo {
+				if !sidecar.IsEvsRefusal(ref.Stopped, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING) || len(lists) != 1 ||
+					len(lists[0].List.GetCandidates()) != 1 || [32]byte(lists[0].List.GetCandidates()[0].GetSegmentIds()[0]) != segmentId {
+					t.Fatalf("the second walk ended at %d, stopped by %v, and handed the purge %d lists", ref.Version, ref.Stopped, len(lists))
+				}
+				return
+			}
+			if ref.Stopped != nil || ref.Version != 3 || len(lists) != 0 {
+				t.Fatalf("the second walk ended at %d, stopped by %v, and handed the purge %d lists", ref.Version, ref.Stopped, len(lists))
+			}
+			if !fixture.segmentStored(segmentId) {
+				t.Fatal("the content that stands is gone")
+			}
+		}()
+	}
+}
+
 // FS-70: a mirror whose copy ends before the replacement re-seeds the replaced version's content as newest, which is
 // correct for that head.
 func TestReseedFormat2MirrorEndingBeforeTheReplacement(t *testing.T) {

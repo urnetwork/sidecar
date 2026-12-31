@@ -1,0 +1,15 @@
+ur indexer ls: the network's indexers
+
+One line for each: the device's id, whether it works for the network or for one
+member, and since which position in the network's log. The one that holds the
+network's storage has the word store after it.
+
+Examples:
+  ur indexer ls
+      the indexers of your network
+  ur indexer ls --network=plum-home
+      those of one of several networks
+
+See also:
+  ur indexer add
+  ur devices

@@ -46,7 +46,7 @@ func init() {
 var urGatewayRunStart = func(cli *urCli, command []string, environment []string) (*exec.Cmd, error) {
 	child := exec.Command(command[0], command[1:]...)
 	child.Env = environment
-	child.Stdin, child.Stdout, child.Stderr = cli.stdin, cli.stdout, cli.stderr
+	child.Stdin, child.Stdout, child.Stderr = urOwnInput(cli.stdin), urOwnOutput(cli.stdout), urOwnOutput(cli.stderr)
 	if err := child.Start(); err != nil {
 		return nil, err
 	}

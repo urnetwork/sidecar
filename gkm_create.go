@@ -171,6 +171,11 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 			} else if lost {
 				return nil, fmt.Errorf("%w: repo %s", ErrGkmGroupFormed, self.repoId)
 			}
+			if first.key == nil {
+				if first, err = self.takeDraftedKey(first); err != nil {
+					return nil, err
+				}
+			}
 			return self.finishCreate(ctx, state, pins.groupId, first)
 		} else if !errors.Is(err, ErrGkmKeyMissing) {
 			return nil, err
@@ -215,7 +220,8 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		}
 		var standing *bridge.Signed
 		if taken {
-			standing, err = client.serviceForm(ctx, self.repoId, Id{})
+			// a 409 after the 404 that gkm keeps for some seconds says nothing of whose form stands: the draft waits
+			standing, err = client.placedServiceForm(ctx, self.repoId, Id{})
 			if err != nil {
 				return nil, err
 			}
@@ -267,7 +273,7 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if err != nil {
 			return nil, err
 		}
-		if err := self.startRecordsLog(state); err != nil {
+		if err := self.startRecordsLog(ctx, state); err != nil {
 			return nil, err
 		}
 		first := &gkmHeldGeneration{generation: generation, key: key}
@@ -372,6 +378,22 @@ func (self *gkmGroupManager) dropLostCreate(first *gkmHeldGeneration) (bool, err
 		return false, err
 	}
 	return true, self.dropCreate(record)
+}
+
+// Generation 1 with RK_1 as this device's own draft of the group holds it. A device stopped between the POST and gkm's
+// answer has the key in its draft alone, and a sync that comes before the creation goes on reads gen/1 as anyone's:
+// nothing of it was delivered yet, so it is held without a key. As it was held where this device has no such draft.
+func (self *gkmGroupManager) takeDraftedKey(first *gkmHeldGeneration) (*gkmHeldGeneration, error) {
+	record, err := self.pendingRecord()
+	if err != nil || record.create == nil {
+		return first, err
+	}
+	key, err := OpenEvsRepoKey(first.generation, record.create.repoKey)
+	if err != nil {
+		return nil, err
+	}
+	opened := &gkmHeldGeneration{generation: first.generation, key: key, poisoned: first.poisoned}
+	return opened, self.client.putHeldGeneration(self.repoId, opened)
 }
 
 // Drops the record's draft of a creation.

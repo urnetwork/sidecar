@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The device's kept cloud credential (STORAGE-814 T65): one per stack in the keychain namespace, read back whole, gone
 // once deleted, and a record that does not parse is ErrCloudCredentialUnreadable rather than an absent credential.

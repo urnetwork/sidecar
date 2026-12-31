@@ -62,9 +62,11 @@ const (
 	// A DNS record: a write takes the place of every value its name and type had, and a delete leaves none of them.
 	ApprovalNoteDoesSetRecord    = "does_set_record"
 	ApprovalNoteDoesDeleteRecord = "does_delete_record"
-	// A budget, and a calendar's events.
-	ApprovalNoteDoesRaiseBudget = "does_raise_budget"
-	ApprovalNoteDoesWriteEvents = "does_write_events"
+	// A budget, and a calendar's events: those whose switch is on, and for a session's first change to an account whose
+	// service asks for one, that a yes to all of them holds for the session's further changes (calendar_session_yes.go).
+	ApprovalNoteDoesRaiseBudget     = "does_raise_budget"
+	ApprovalNoteDoesWriteEvents     = "does_write_events"
+	ApprovalNoteDoesCalendarSession = "does_calendar_session"
 	// How a device reaches the internet from then on, and what else that asks of it.
 	ApprovalNoteDoesInternetOpen   = "does_internet_open"
 	ApprovalNoteDoesInternetExits  = "does_internet_exits"
@@ -72,12 +74,8 @@ const (
 	ApprovalNoteDoesInternetNone   = "does_internet_none"
 	ApprovalNoteDoesInternetChange = "does_internet_change"
 	ApprovalNoteDoesInternetAfter  = "does_internet_after"
-	// What others of the network reach through a device from then on: the internet, address ranges, one port; and a device
-	// that receives the network's mail.
-	ApprovalNoteDoesExposeInternet  = "does_expose_internet"
-	ApprovalNoteDoesExposeAddresses = "does_expose_addresses"
-	ApprovalNoteDoesExposePort      = "does_expose_port"
-	ApprovalNoteDoesReceiveMail     = "does_receive_mail"
+	// A device that receives the network's mail from then on.
+	ApprovalNoteDoesReceiveMail = "does_receive_mail"
 	// Access between two networks, by which of them reaches the other, and to a device's agents.
 	ApprovalNoteDoesShareOut     = "does_share_out"
 	ApprovalNoteDoesShareIn      = "does_share_in"
@@ -117,6 +115,26 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+
+	// An assistant outside URnetwork: what it reads, that it may change things, and the code to compare. Whoever has the
+	// address can ask at the same time, under the same name and site: the code alone tells them apart.
+	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
+	ApprovalNoteDoesAssistantChange = "does_assistant_change"
+	ApprovalNoteDoesAssistantCode   = "does_assistant_code"
+	// The request for a cloud computer's address for them (acl_assistant_publish.go), which that computer files itself:
+	// the approver's own device says these, by the address alone, and so also where it doesn't know who runs the computer.
+	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
+	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
+
+	// A map of a device's bridge: what is named is reached through it, or the whole internet is; and the request, of a
+	// device older than the field, doesn't say which machine its port is on.
+	ApprovalNoteDoesExpose         = "does_expose"
+	ApprovalNoteDoesExposeInternet = "does_expose_internet"
+	ApprovalNoteDoesExposeUnnamed  = "does_expose_unnamed"
+	// A new repository that an agent asks for, and what it is for.
+	ApprovalNoteDoesMakeRepository  = "does_make_repository"
+	ApprovalNoteDoesRepositoryFiles = "does_repository_files"
+	ApprovalNoteDoesRepositoryGit   = "does_repository_git"
 )
 
 // The English sentences by id.
@@ -150,15 +168,13 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesSendReviewed:    "The reviewer didn't pass this. If you approve, it still needs any other approval it usually needs.",
 	ApprovalNoteDoesRaiseBudget:     "Up to the new budget can be spent after this.",
 	ApprovalNoteDoesWriteEvents:     "Approving writes the events whose switch is on, and none of the others.",
+	ApprovalNoteDoesCalendarSession: "If every switch is on, your yes also holds for the rest of this session on this calendar account. An event with other people in it still waits for you each time.",
 	ApprovalNoteDoesInternetOpen:    "This device can reach the internet through URnetwork again.",
 	ApprovalNoteDoesInternetExits:   "This device reaches the internet only through the exits named here.",
 	ApprovalNoteDoesInternetKept:    "It has to keep its internet access through URnetwork turned on.",
 	ApprovalNoteDoesInternetNone:    "This device can't reach the internet after this.",
 	ApprovalNoteDoesInternetChange:  "This changes how this device reaches the internet.",
 	ApprovalNoteDoesInternetAfter:   "It had read content from outside while it couldn't reach the internet.",
-	ApprovalNoteDoesExposeInternet:  "Devices that your network's policy allows can use the internet through this device after this.",
-	ApprovalNoteDoesExposeAddresses: "Devices that your network's policy allows can reach the addresses named here through this device after this.",
-	ApprovalNoteDoesExposePort:      "Devices that your network's policy allows can reach the port named here through this device after this.",
 	ApprovalNoteDoesReceiveMail:     "This device receives your network's mail after this.",
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
@@ -195,6 +211,13 @@ var approvalMeaningSentences = map[string]string{
 
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
+
+	ApprovalNoteDoesExpose:          "The devices your network's policy allows can reach what is named here, through the device named here.",
+	ApprovalNoteDoesExposeInternet:  "The devices your network's policy allows can reach the internet through the device named here.",
+	ApprovalNoteDoesExposeUnnamed:   "The request doesn't say which machine this port is on. It can be any machine that the device named here reaches.",
+	ApprovalNoteDoesMakeRepository:  "An agent asks for a new, empty repository. Only you and your agents can open it.",
+	ApprovalNoteDoesRepositoryFiles: "It is for files, and each one is saved as it is written.",
+	ApprovalNoteDoesRepositoryGit:   "It is for Git, with commits and branches.",
 }
 
 // The note of an id of what approving does.
@@ -302,7 +325,8 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		case action.GetDeviceAction() != nil:
 			add(ApprovalNoteDoesAttachedTask, true)
 		case action.GetEnclave() != nil:
-			starts := action.GetTool() == approvalUnlockLaunchTool
+			// a prompt too: the person's yes to it starts the agent there that it goes to (agents_prompt_approved.go)
+			starts := action.GetTool() == approvalUnlockLaunchTool || action.GetTool() == approvalUnlockPromptTool
 			add(ApprovalNoteDoesStartEnclave, starts)
 			add(ApprovalNoteDoesSendEnclave, !starts)
 		case len(action.GetSend().GetTargetMemberId()) != 0:
@@ -320,6 +344,7 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesRaiseBudget, true)
 	case SidecarActionCalendarWrite:
 		add(ApprovalNoteDoesWriteEvents, true)
+		add(ApprovalNoteDoesCalendarSession, approvalAsksSessionYes(action))
 	case SidecarActionEgressChange:
 		mode := bridge.BridgeEgressMode(action.GetEgressMode())
 		says := map[bridge.BridgeEgressMode]string{
@@ -332,11 +357,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesInternetKept, says[mode] == ApprovalNoteDoesInternetExits && action.GetRequireDefaultEgress())
 		add(ApprovalNoteDoesInternetAfter, action.GetTookTainted())
 	case SidecarActionExpose:
-		// as bridgeExposeMeaning tells them apart
-		internet, addresses := slices.Contains(action.GetCidrs(), "0.0.0.0/0"), len(action.GetCidrs()) != 0
+		// as bridgeExposeMeaning says it in the terminal
+		internet, host := slices.Contains(action.GetCidrs(), bridgeExposeInternetCidr), bridgeExposeHost(action)
 		add(ApprovalNoteDoesExposeInternet, internet)
-		add(ApprovalNoteDoesExposeAddresses, addresses && !internet)
-		add(ApprovalNoteDoesExposePort, !addresses)
+		add(ApprovalNoteDoesExpose, !internet)
+		add(ApprovalNoteDoesExposeUnnamed, len(action.GetCidrs()) == 0 && host == "")
 	case SidecarActionListen:
 		add(ApprovalNoteDoesReceiveMail, approvalListensForMail(action))
 	case SidecarActionForward:
@@ -410,6 +435,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		change, err := parseGivenFolderChange(action.GetDeviceAction())
 		add(ApprovalNoteDoesGivenFolderDelete, err == nil && change.Deletes)
 		add(ApprovalNoteDoesGivenFolderReplace, len(ids) == 0)
+	case SidecarActionRepositoryCreate:
+		create, err := parseRepositoryCreate(action.GetDeviceAction())
+		add(ApprovalNoteDoesMakeRepository, true)
+		add(ApprovalNoteDoesRepositoryGit, err == nil && create.Git)
+		add(ApprovalNoteDoesRepositoryFiles, err == nil && !create.Git)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

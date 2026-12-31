@@ -1,0 +1,30 @@
+ur acl rule: add, change or remove one access rule
+
+A rule says who, --src, may do what, --allow, with what, --dst. Everything else
+in the policy stays as it is, comments too. Each list may be given more than
+once or with commas between. ur shows the effect and saves it after your yes.
+
+Options:
+  --src=<src>      who: a person's email, group:<name>, tag:<name> for devices, or
+      autogroup:member for every member and autogroup:admin for the admins
+  --dst=<dst>      what: tag:<name> or sidecar:<id> for devices, sock:<name> for a
+      service, evs:<repository>, dns:<host>, mail:<address>, ip:<range>,
+      model:<name>, or autogroup:self for one's own devices
+  --allow=<allow>  what they may do: dial to connect, listen, ssh, read, write,
+      admin, publish, send for mail, route, infer for models
+  --note=<note>    a sentence for whoever reads the rule; none takes it away
+  <rule>           the rule's id, as ur acl show prints it. It changes with the
+      rule
+
+Examples:
+  ur acl rule add --src=dana@plum.example --dst=tag:db --allow=dial --ports=5432
+      Dana may reach the databases, on one port
+  ur acl rule set db --expires=7d
+      the rule db ends in a week
+  ur acl rule remove db
+      takes it out
+
+See also:
+  ur acl show
+  ur acl group
+  ur acl role

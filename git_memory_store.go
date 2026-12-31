@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// Where a worktree in memory keeps its outside repository's store: beside gitBorrowName, the file that says it borrows
-// from that store.
+// Where a worktree in memory keeps its outside repository's store: beside gitBorrowName, the file that says which store a
+// worktree borrows, and so under another name than that.
 const gitMemoryStoreName = gitUrDirectory + "/own-store"
 
 // The bytes of objects a fetch into memory spools before it packs them: the spool stands beside what it was packed to.
@@ -105,10 +105,11 @@ type gitMemoryStoreHost struct {
 	worktree *gitMemoryWorkspace
 }
 
-// Notes that a directory's entries changed, by which a store sees that its packs are others now.
+// Notes that a directory's entries changed, by which a store sees that its packs are others now. A file's time is the
+// host's own, as on a disk: the store holds it to gitStore.hostClock.
 func (self *gitMemoryStoreHost) touch(names ...string) {
 	for _, name := range names {
-		self.setModTime(name, self.workspace.clock.Now())
+		self.setModTime(name, RealClock{}.Now())
 	}
 }
 
@@ -310,7 +311,7 @@ func (self *gitMemoryStoreFile) put(data []byte) {
 	workspace := self.workspace
 	workspace.heldByteCount += int64(len(data)) - int64(len(self.entry.data))
 	workspace.changeCount++
-	self.entry = &harnessMemoryEntry{data: data, modTime: workspace.clock.Now()}
+	self.entry = &harnessMemoryEntry{data: data, modTime: RealClock{}.Now()}
 	workspace.entries[self.held] = self.entry
 }
 

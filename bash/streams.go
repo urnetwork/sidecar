@@ -286,6 +286,11 @@ func (self *script) open(ctx context.Context, word string, flag int, mode os.Fil
 		output = file
 	}
 	if number == 2 {
+		if file, ok := opened.writer.(*redirectedFile); ok {
+			if held, ok := file.File.(*secondFile); ok {
+				held.takeErrors()
+			}
+		}
 		return &complaints{script: self, writer: opened.writer, closer: output}, nil
 	}
 	return output, nil
@@ -379,24 +384,40 @@ func (self *script) openStream(ctx context.Context, handler interp.HandlerContex
 	}
 	// a mode other than the usual comes of the script's umask
 	_, thereErr := self.files.Stat(ctx, name)
-	file, err := self.files.Open(ctx, name, flag)
-	if err != nil {
-		err = self.madeError(ctx, name, flag, err)
-		if writes && self.watch != nil {
-			self.watch.Failed("", []string{name}, errorText(err))
+	open := func() (File, error) {
+		file, err := self.files.Open(ctx, name, flag)
+		if err != nil {
+			err = self.madeError(ctx, name, flag, err)
+			if writes && self.watch != nil {
+				self.watch.Failed("", []string{name}, errorText(err))
+			}
 		}
+		return file, err
+	}
+	var read *reading
+	if flag == writeNew && spec.stream == "1" && !strings.Contains(spec.mode, "k") {
+		read = self.readingOf(ctx, made.reading, name)
+	}
+	file, err := self.openRead(ctx, read, made.reading, name, open)
+	if err != nil {
 		return nil, err
 	}
 	if writes && thereErr != nil && mode != 0o644 {
 		_ = self.files.SetMode(ctx, name, mode)
 	}
 	if !writes {
+		self.files.uses.noteInput(name)
 		return &stream{reader: file, shared: (&sharedFile{file: file}).use(), name: name}, nil
 	}
-	kept := &redirectedFile{File: file, name: name, appends: flag&os.O_APPEND != 0, closed: func(err error) {
+	unsaved := func(err error) {
 		fmt.Fprintf(self.stderr, "%s%s: %s\n", made.before(), spec.name, errorText(err))
 		self.noteUnsaved(uint(spec.note))
-	}}
+	}
+	if read != nil {
+		held, _ := file.(*secondFile)
+		self.keepRedirection(uint(spec.note), &readRedirection{made: read, held: held, unsaved: unsaved})
+	}
+	kept := &redirectedFile{File: file, name: name, shown: spec.name, appends: flag&os.O_APPEND != 0, closed: unsaved}
 	one := &stream{writer: kept, shared: (&sharedFile{file: kept}).use()}
 	if reads {
 		one.reader = kept

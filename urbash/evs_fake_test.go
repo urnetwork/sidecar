@@ -36,8 +36,10 @@ type fakeEvs struct {
 	lastPush   uint64
 	asked      []int
 	refuses    error
-	statCount  int
-	listCount  int
+	// Why nobody can say which repositories there are, as where this device has no network to ask.
+	reposErr  error
+	statCount int
+	listCount int
 }
 
 type fakeFile struct {
@@ -63,6 +65,11 @@ func newFakeEvs() *fakeEvs {
 	evs.put("0000000000000001", "secret", "outside-marker\n")
 	evs.pushes = nil
 	return evs
+}
+
+// See AbsentTeller.
+func (self *fakeEvs) RepoAbsent(name string, repos []string) string {
+	return "no repository " + name + " beside " + shownList(repos)
 }
 
 // Somebody else's push of one file.
@@ -100,7 +107,7 @@ func (self *fakeEvs) text(repoId string, name string) string {
 	return "(none)"
 }
 
-func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, nil }
+func (self *fakeEvs) Repos(context.Context) ([]*Repo, error) { return self.repos, self.reposErr }
 
 func (self *fakeEvs) List(_ context.Context, place *Place) ([]*Entry, error) {
 	defer time.Sleep(self.answerTime)
@@ -300,21 +307,25 @@ func TestScriptsOverEvs(t *testing.T) {
 			stderr: "ls: cannot open directory '/evs/passwords': Permission denied\ncat: /evs/passwords: Permission denied\ncat: /evs/passwords/secret: Permission denied\ngrep: /evs/passwords: Permission denied\n"},
 		{script: "ls /evs/twin", status: 2, stderr: "ls: cannot access '/evs/twin': there are 2 of this name: twin~91c0, twin~91c1\n"},
 		{script: "mv todo.md /evs/new/a; cp todo.md /evs/new/b; echo x > /evs/new/c; mkdir /evs/new/d; mkdir -p /evs/new/d/e; ls", stdout: "2026\ntodo.md\n",
-			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"cp: cannot create regular file '/evs/new/b': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"bash: line 1: /evs/new/c: there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"mkdir: cannot create directory '/evs/new/d': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"mkdir: cannot create directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n"},
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/a': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: cannot create regular file '/evs/new/b': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"bash: line 1: /evs/new/c: no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mkdir: cannot create directory '/evs/new/d': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\n"},
 		// with a / at its end too, where a disk says of a folder that isn't there that it is none
 		{script: "mv todo.md /evs/new/; cp todo.md /evs/new/; mv todo.md 2026 /evs/new/; cp -t /evs/new todo.md; mv todo.md none/; mv todo.md 2026 none/; ls", stdout: "2026\ntodo.md\n",
-			stderr: "mv: cannot move 'todo.md' to '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"cp: cannot create regular file '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"mv: target '/evs/new/': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
-				"cp: target directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n" +
+			stderr: "mv: cannot move 'todo.md' to '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: cannot create regular file '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"mv: target '/evs/new/': no repository new beside notes, twin~91c0, twin~91c1\n" +
+				"cp: target directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\n" +
 				"mv: cannot move 'todo.md' to 'none/': Not a directory\nmv: target 'none/': No such file or directory\n"},
 		{script: "mkdir /evs/new; echo $?; rm -rf /evs/notes; echo $?; ls; touch /evs/x; mv todo.md /evs/y; ls", stdout: "1\n1\n2026\ntodo.md\n2026\ntodo.md\n",
-			stderr: "mkdir: cannot create directory '/evs/new': there is no repository \"new\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\nrm: cannot remove '/evs/notes': a repository is removed by the person, with ur evs delete\n" +
-				"touch: cannot touch '/evs/x': there is no repository \"x\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\nmv: cannot move 'todo.md' to '/evs/y': there is no repository \"y\". There are 5: notes, passwords, plum, twin~91c0 and 1 more\n"},
+			stderr: "mkdir: cannot create directory '/evs/new': no repository new beside notes, twin~91c0, twin~91c1\nrm: cannot remove '/evs/notes': a repository is removed by the person alone: ur evs delete 3f2a000000000000\n" +
+				"touch: cannot touch '/evs/x': no repository x beside notes, twin~91c0, twin~91c1\nmv: cannot move 'todo.md' to '/evs/y': no repository y beside notes, twin~91c0, twin~91c1\n"},
+		// a whole folder too, and the root is a folder like another
+		{script: "mv 2026 /evs/old; echo x > /evs; rm -r /evs/plum/none; ls", stdout: "2026\ntodo.md\n",
+			stderr: "mv: cannot move '2026' to '/evs/old': no repository old beside notes, twin~91c0, twin~91c1\nbash: line 1: /evs: Is a directory\n" +
+				"rm: cannot remove '/evs/plum/none': No such file or directory\n"},
 		{script: "echo x > none/a; echo x > todo.md/a; cat todo.md/a; ln -s todo.md l; echo $?", stdout: "1\n",
 			stderr: "bash: line 1: none/a: No such file or directory\nbash: line 1: todo.md/a: Not a directory\ncat: todo.md/a: Not a directory\nln: failed to create symbolic link 'l': Operation not supported\n"},
 	} {
@@ -508,5 +519,15 @@ func TestALateAnswerIsNotKeptOverASave(t *testing.T) {
 		if got := runOver(t, evs, one.script); got.stdout != one.stdout || got.stderr != "" || got.err != nil {
 			t.Errorf("%s\n got %q\nwant %q\nsaid %q, %v", one.script, got.stdout, one.stdout, got.stderr, got.err)
 		}
+	}
+}
+
+// What a command does beside the network's files needs no network: it neither fails nor says a word of it.
+func TestACommandWithoutItsFilesNeedsNoNetwork(t *testing.T) {
+	evs := newFakeEvs()
+	evs.reposErr = errors.New("no network")
+	run := runOver(t, evs, "echo oil | tr o O > /tmp/a; cat /tmp/a; cat /evs/notes/todo.md; echo $?")
+	if run.stdout != "Oil\n1\n" || run.stderr != "cat: /evs/notes/todo.md: no network\n" {
+		t.Errorf("printed %q, said %q", run.stdout, run.stderr)
 	}
 }

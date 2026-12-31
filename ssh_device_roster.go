@@ -232,7 +232,7 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 		return err
 	}
 	if dialEnclave != nil {
-		host.enclaveDial = dialEnclave
+		host.enclaveDial, host.commands = dialEnclave, &sshCommandConnections{}
 		host.Enclaves = self.sshEnclaveRoster
 		host.Open = func(ctx context.Context, target RemoteHarnessTarget, session Id) (*HarnessRemoteSessionArgs, error) {
 			if _, agent := HarnessCallFromContext(ctx); agent {
@@ -329,5 +329,12 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 		}
 		return rows, err
 	}
-	return self.InstallSshDeviceHarnesses(host, dial)
+	remove, err := self.InstallSshDeviceHarnesses(host, dial)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		remove()
+		host.commands.close()
+	}, nil
 }

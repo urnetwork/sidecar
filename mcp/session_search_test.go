@@ -104,7 +104,7 @@ func (self *testSessionSearch) Agents(ctx context.Context, env *sidecar.SearchTo
 	return &sidecar.SearchAgentsToolResult{Groups: []*sidecar.SearchToolGroup{}, Complete: true, Trust: "own"}, nil
 }
 
-func (self *testSessionSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces) (*sidecar.SearchStatusToolResult, error) {
+func (self *testSessionSearch) StatusIn(args *sidecar.SearchStatusToolArgs, places *sidecar.EvsPlaces, zone *sidecar.TimeZone) (*sidecar.SearchStatusToolResult, error) {
 	return &sidecar.SearchStatusToolResult{Repos: []*sidecar.SearchToolRepoStatus{}}, nil
 }
 
@@ -301,6 +301,37 @@ func TestSearchRateWaitsForAToken(t *testing.T) {
 		t.Fatalf("the search that waited for its token: %s", response.Error.Message)
 	}
 	wantSearchBusy(t, env.callTool(conn, "2025-06-18", "search", map[string]any{"query": "again", "wait_ms": 0}))
+}
+
+// A search begun anew waits for its admission within what is left of its call's wait_ms, and answers busy at once where
+// nothing is left, so the call returns by wait_ms however often its search begins.
+func TestSearchBegunAnewWaitsWithinItsCall(t *testing.T) {
+	env := newTestSearchToolEnv(t, newTestSessionSearch())
+	session := env.server.newSession(env.claude.RelayHello("builder"))
+	for range env.server.settings.Search.SessionSearchCount {
+		if _, err := session.AdmitSearch(t.Context(), 0, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wait = time.Second
+	waitMs := int(wait / time.Millisecond)
+	for _, passed := range []time.Duration{0, 600 * time.Millisecond, wait, 2 * wait} {
+		began := env.clock.Now()
+		env.clock.Advance(passed)
+		waits, inTime := 0, false
+		session.search.waitHook = func() {
+			waits += 1
+			inTime = slices.ContainsFunc(env.clock.PendingTimers(), began.Add(wait).Equal)
+			env.clock.Advance(2 * wait)
+		}
+		ctx := context.WithValue(t.Context(), mcpSearchBeganKey{}, began)
+		if _, _, err := mcpSearchAdmit(ctx, &McpCall{Session: session}, &waitMs, true); !errors.Is(err, errMcpSearchBusy) {
+			t.Errorf("a search begun anew %s into its call was admitted with no slot free: %v", passed, err)
+		}
+		if left := passed < wait; left != (waits == 1) || left != inTime {
+			t.Errorf("a search begun anew %s into its call of %s waited %d times, to the call's end: %t", passed, wait, waits, inTime)
+		}
+	}
 }
 
 // D-MCP-25: a session's cursors end with it. Its close ends its search session in every network it searched in, so

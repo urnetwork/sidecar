@@ -16,9 +16,10 @@
 //	          itself, a mentor, a favorite, or a default made lower. Another text always asks, also an empty one: the
 //	          instructions and a remembered text can hold limits that the person set for their agents, and without them
 //	          an agent does more. So does a reviewer taken away, whose results then go out unread
-//	once      a save that lost a race to another write is applied again with the same content, under the same approval.
-//	          Any other save asks again, also for the same content: the question holds random bytes made here for it alone,
-//	          so whoever runs the page can't use an answer again, to bring back older instructions say
+//	once      a save that lost a race to another write is applied again with the same content, under the same approval, and
+//	          so is one that starts over since the network's config moved on under it (harnessConfigAct), while the key that
+//	          answered still counts. Any other save asks again, also for the same content: the question holds random bytes
+//	          made here for it alone, so whoever runs the page can't use an answer again, to bring back older instructions say
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
@@ -69,6 +70,8 @@ const (
 	HarnessSaveReviewer HarnessSave = "reviewer"
 	// A version of a program, also one that somebody else wrote.
 	HarnessSaveProgram HarnessSave = "program"
+	// How each run of a program is refined, or that it is no longer (RefineProgram).
+	HarnessSaveProgramRefine HarnessSave = "program_refine"
 	// Which models agents use, and how.
 	HarnessSaveModels HarnessSave = "models"
 	// The settings that a device left open which was removed, each as the person was shown it (ConfirmMemberSettings).
@@ -112,6 +115,8 @@ const (
 	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
 	// (git_host_presence.go).
 	HarnessSaveGitHost HarnessSave = "git_host"
+	// A password, key or token that the person typed for a service, which a run may ask to use (human_input_management.go).
+	HarnessSavePrivateValue HarnessSave = "private_value"
 	// A sign-in to a connected service on ur.io (oauth_page_sign_in.go).
 	HarnessSaveConnection HarnessSave = "connection"
 	// A readable copy of everything the person has (takeout_page.go).
@@ -134,6 +139,9 @@ func harnessSaveProvider(id string) string {
 	case ComputeDisclosureFamilySearch, ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave, ComputeDisclosureFamilyConnect,
 		ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
 		return slug
+	case ComputeDisclosureFamilyLimitedUse:
+		provider, _, _ := limitedUseYesOf(slug)
+		return provider
 	}
 	return ""
 }
@@ -162,6 +170,15 @@ type harnessSaving struct {
 	facts []*ApprovalLine
 	// whether the person was shown what turns automatic approvals on, so that a browser may ask them for its proof
 	provesApprovals bool
+	// where the person's answer is kept for the next attempt of this very save, nil where each write asks for itself
+	answer *harnessSaveAnswer
+}
+
+// A person's answer to one save, kept over the attempts of its write alone.
+type harnessSaveAnswer struct {
+	// the presence key that answered, none before an answer, and the vault it answered for
+	keyId   []byte
+	vaultId Id
 }
 
 // Asks for the person's presence before a save, ending with ctx: ur.io's page Worker sets it as it opens. From then on
@@ -225,8 +242,10 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 	if self.sidecar == nil {
 		return fmt.Errorf("%w: nobody to ask", ErrSidecarActPresence)
 	}
-	if err := self.sidecar.checkHarnessSavePresence(ctx, vaultId, self.saving); err != nil {
-		return err
+	if !self.sidecar.harnessSaveAnswered(self.saving.answer, vaultId) {
+		if err := self.sidecar.checkHarnessSavePresence(ctx, vaultId, self.saving); err != nil {
+			return err
+		}
 	}
 	self.confirmed = true
 	return nil
@@ -269,11 +288,24 @@ func (self *harnessSaveGate) press(ctx context.Context) error {
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
-	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts, Facts: saving.facts}, harnessSavePurpose,
+	evidence, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts, Facts: saving.facts}, harnessSavePurpose,
 		func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte {
 			return harnessSaveBody(nonce, networkId, memberId, vaultId, saving)
 		})
+	if err == nil && saving.answer != nil {
+		*saving.answer = harnessSaveAnswer{keyId: evidence.GetKeyId(), vaultId: vaultId}
+	}
 	return err
+}
+
+// Whether the person answered for this save to vaultId in an earlier attempt, with a key that still counts: what moved the
+// config on may have taken the key, or this device's right, with it.
+func (self *Sidecar) harnessSaveAnswered(answer *harnessSaveAnswer, vaultId Id) bool {
+	if answer == nil || len(answer.keyId) == 0 || answer.vaultId != vaultId {
+		return false
+	}
+	authority, identity, own, err := (&ApprovalApprover{sidecar: self}).standing()
+	return err == nil && approverPresenceKey(authority, identity, own)(answer.keyId) != nil
 }
 
 // Asks the person for step: a live presence key of this device's member countersigns body under purpose, body over the

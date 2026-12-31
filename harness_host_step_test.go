@@ -21,6 +21,8 @@ type testPlacedChild struct {
 	held     func()
 	read     func()
 	canceled chan struct{}
+	// Whether its run over there was tainted when it ended.
+	tainted bool
 }
 
 // The fake remote ran the declared check.
@@ -44,7 +46,7 @@ func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, 
 		self.read()
 	}
 	canonical, err := self.check(ctx, self.parent, "true")
-	return HarnessRunOrigin(Id{3}, Id{4}, true), canonical, err
+	return HarnessRunOrigin(Id{3}, Id{4}, self.tainted), canonical, err
 }
 
 // A real work_plan tool is the entire signed ceiling for the step.
@@ -108,15 +110,26 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 	return agent, child, &allowed
 }
 
-// DUE-19. The authenticated parent queue owns a terminal receipt exactly
-// once. Workspace work cannot piggyback on the permitted launch.
+// DUE-19, DUE-17. The authenticated parent queue owns a terminal receipt exactly
+// once. Workspace work cannot piggyback on the permitted launch. After the answer
+// of an untainted run the parent's next step may go to another computer too, and
+// after a tainted one's the steps stay here (Q-HARN-8 (b), decision 1687).
 func TestHarnessHostsPlaceIndependentStep(t *testing.T) {
-	agent, child, _ := testHarnessPortableStep(t)
-	child.finish()
-	child.finish()
-	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.Tainted() || !agent.run.readerValues("true") ||
-		len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
-		t.Fatal("the checked child did not release its lease or settle exactly once")
+	for _, tainted := range []bool{false, true} {
+		agent, child, _ := testHarnessPortableStep(t)
+		child.tainted = tainted
+		child.finish()
+		child.finish()
+		if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.readerValues("true") ||
+			len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
+			t.Fatal("the checked child did not release its lease or settle exactly once")
+		}
+		next := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again",
+			AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+		if agent.run.Tainted() != tainted || agent.portableStep(next) == tainted {
+			t.Fatalf("after the answer of a run tainted %t the parent's run is tainted %t, and its next step may go to another computer: %t",
+				tainted, agent.run.Tainted(), agent.portableStep(next))
+		}
 	}
 }
 
@@ -333,41 +346,50 @@ func TestHarnessHostsGroupPublication(t *testing.T) {
 	}
 }
 
-// DUE-20. Another child's answer marks the run while a step waits for a host.
-// The step then runs here rather than fail for having waited.
+// DUE-20. Another child's answer reaches the run while a step waits for a host. A
+// tainted child's taints the run before the host is free, and the step then runs
+// here rather than fail for having waited. After an untainted child's the run is as
+// it was, and the step gets the host it waited for (Q-HARN-8 (b), decision 1687).
 func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
-	agent, child, _ := testHarnessPortableStep(t)
-	pool := agent.harness.hosts
-	step := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
-	receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "next"}
-	spec := &HarnessLaunchSpec{Name: "step-next", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
-	type outcome struct {
-		placed bool
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		placed, err := agent.placeStep(agent.lifeCtx, &harnessStepPlace{receipt: receipt, step: step, spec: spec})
-		done <- outcome{placed: placed, err: err}
-	}()
-	awaitTestState(t, "the second step's wait for the busy hosts", func() bool {
-		pool.stateLock.Lock()
-		defer pool.stateLock.Unlock()
-		return len(pool.queue) == 1
-	})
-	child.finish()
-	select {
-	case got := <-done:
-		if got.placed || got.err != nil {
-			t.Fatalf("the waiting step was placed=%t with %v", got.placed, got.err)
+	for _, tainted := range []bool{true, false} {
+		agent, child, _ := testHarnessPortableStep(t)
+		child.tainted = tainted
+		pool := agent.harness.hosts
+		step := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+		receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "next"}
+		spec := &HarnessLaunchSpec{Name: "step-next", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
+		type outcome struct {
+			placed bool
+			err    error
 		}
-	case <-time.After(testScaled(30 * time.Second)):
-		t.Fatal("the second step never left the queue")
-	}
-	pool.stateLock.Lock()
-	defer pool.stateLock.Unlock()
-	if len(pool.queue) != 0 || len(pool.hosts[Id{2}].active) != 0 {
-		t.Fatal("the step that stayed holds the other host")
+		done := make(chan outcome, 1)
+		go func() {
+			placed, err := agent.placeStep(agent.lifeCtx, &harnessStepPlace{receipt: receipt, step: step, spec: spec})
+			done <- outcome{placed: placed, err: err}
+		}()
+		awaitTestState(t, "the second step's wait for the busy hosts", func() bool {
+			pool.stateLock.Lock()
+			defer pool.stateLock.Unlock()
+			return len(pool.queue) == 1
+		})
+		child.finish()
+		select {
+		case got := <-done:
+			if got.placed == tainted || got.err != nil || agent.run.Tainted() != tainted {
+				t.Fatalf("after the answer of a run tainted %t the waiting step was placed=%t with %v, and its run is tainted %t",
+					tainted, got.placed, got.err, agent.run.Tainted())
+			}
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("the second step never left the queue")
+		}
+		waiting, held := func() (int, int) {
+			pool.stateLock.Lock()
+			defer pool.stateLock.Unlock()
+			return len(pool.queue), len(pool.hosts[Id{2}].active)
+		}()
+		if waiting != 0 || (held == 0) != tainted {
+			t.Fatalf("after the answer of a run tainted %t %d steps wait and %d hold the other host", tainted, waiting, held)
+		}
 	}
 }
 

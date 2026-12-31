@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // A call's words, told apart.
@@ -163,14 +165,14 @@ func (self *run) fileOf(ctx context.Context, words []string, at int) (string, er
 	}
 	switch {
 	case file.IsThere && file.IsFolder && (hasEnding || isRooted):
-		return "", refuse("%s is a folder. Name the files in it that belong together", file.Name)
+		return "", refuse("%s is a folder. Name the files in it that belong together", ownline.Name(file.Name))
 	case file.IsThere && !file.IsFolder:
 		return file.Name, nil
 	case hasEnding && beginsWithCall(word):
 		// sum(price) from orders.csv, all in one
 		return "", nil
 	case hasEnding || isRooted:
-		return "", refuse("there is no file %s%s", file.Name, self.neighbours(file))
+		return "", refuse("there is no file %s%s", ownline.Name(file.Name), self.neighbours(file))
 	}
 	return "", nil
 }
@@ -212,7 +214,7 @@ func (self *run) neighbours(file *File) string {
 	names := []string{}
 	for _, name := range file.Neighbours {
 		if slices.Contains(tableEndings, strings.ToLower(path.Ext(name))) {
-			names = append(names, name)
+			names = append(names, ownline.Name(name))
 		}
 	}
 	if len(names) == 0 {

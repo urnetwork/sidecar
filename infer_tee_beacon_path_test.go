@@ -52,6 +52,8 @@ type testTeeBeaconWorld struct {
 	rounds map[uint64]AttestBeaconRound
 	// each instance's VM certificate under the world's VM root, by instance id
 	vms map[string]*testChutesPki
+	// the chute that each instance runs, by instance id
+	chuteIds map[string]string
 	// the store the path's nonce record lives in
 	store SidecarStore
 
@@ -71,13 +73,14 @@ func newTestTeeBeaconWorld(t *testing.T, store SidecarStore, change func(world *
 	if store == nil {
 		store = testInferTeeNonceSidecarStore(t)
 	}
-	beacon := &testTeeBeaconWorld{vms: map[string]*testChutesPki{}, store: store}
+	beacon := &testTeeBeaconWorld{vms: map[string]*testChutesPki{}, chuteIds: map[string]string{}, store: store}
 	beacon.testTeePathWorld = newTestTeePathWorld(t, func(world *testTeePathWorld) {
 		beacon.rounds = testInferTeeBeaconRounds(t, world.chutes.tdx.settings)
 		keys := testTeeBeaconVmKeys()
 		for _, provider := range world.providers {
 			for _, instance := range provider.instances {
 				beacon.vms[instance.id] = newTestChutesPki(t, "attestation-service", keys[len(beacon.vms)], world.chutes.root, false)
+				beacon.chuteIds[instance.id] = provider.modelId
 			}
 		}
 		world.evidenceEntry = func(provider *testTeeProvider, instance *testTeeInstance, nonce []byte) map[string]any {
@@ -101,6 +104,7 @@ func (self *testTeeBeaconWorld) entry(instanceId string, vm *testChutesPki, key 
 	platform.reportSpki = vm.certificate.RawSubjectPublicKeyInfo
 	platform.e2eKey = key
 	platform.reportE2eKey = key
+	platform.chuteId = self.chuteIds[instanceId]
 	return testInferTeeBeaconEntry(self.t, &platform, instanceId, nonce)
 }
 

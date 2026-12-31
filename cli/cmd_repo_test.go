@@ -57,16 +57,16 @@ func TestUrRepoCreate(t *testing.T) {
 	if stdout != want {
 		t.Errorf("it prints\n%s\nwant\n%s", stdout, want)
 	}
-	if made := repos.made[0]; made.Name != "my notes" || made.Network != "home" || made.Team || !repos.confirmed[0] {
+	if made := repos.made[0]; made.Name != "my notes" || made.Network != "home" || made.Team || made.Git || !repos.confirmed[0] {
 		t.Errorf("asked %+v, confirmed %v", made, repos.confirmed[0])
 	}
 
 	repository.Resumed, repository.Team = true, true
-	if _, stdout, _ = run("create", "my notes", "--team"); !strings.HasPrefix(stdout, "finished my notes: ") || !strings.Contains(stdout, "your team sees it") {
+	if _, stdout, _ = run("create", "my notes", "--git", "--team"); !strings.HasPrefix(stdout, "finished my notes: ") || !strings.Contains(stdout, "your team sees it") {
 		t.Errorf("finished for the team:\n%s", stdout)
 	}
-	if !repos.made[1].Team {
-		t.Error("--team is lost")
+	if !repos.made[1].Team || !repos.made[1].Git {
+		t.Error("--team or --git is lost")
 	}
 	_, stdout, _ = run("create", "my notes", "--json")
 	answered := &sidecar.GitRepositoryView{}

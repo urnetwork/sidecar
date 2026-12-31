@@ -28,10 +28,6 @@ func saveGkmSourceLogTest(t *testing.T, device *storageJoinTestDevice, directory
 	}
 	settings := DefaultConfigClientSettings()
 	settings.RetainFullTail = fullTail
-	if !fullTail {
-		// a small device keeps the newest base's rows too, up to this
-		settings.RetainedEntryByteCount = 0
-	}
 	client := &ConfigClient{
 		args: &ConfigClientArgs{NetworkId: networkId, Store: store}, settings: settings, cancel: func() {},
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
@@ -157,7 +153,14 @@ func TestStorageMergeKeysFollowOnlyTheOldLogsWord(t *testing.T) {
 	joined := fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesis)
 	saveGkmSourceLogTest(t, device, joined, before, old.networkId, true, true)
 	require("an older copy beside it", old.n, old.owner, carrier, own)
+	// a phone's, which keeps the newest entries and rows that fit its bytes: here all of them
 	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, false, true)
+	require("a newer copy within a phone's bytes", old.n, old.owner, carrier, own)
+	// and one whose rows did not fit
+	rows := old.log.baseRows
+	old.log.baseRows = nil
+	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, false, true)
+	old.log.baseRows = rows
 	require("a newer copy with no rows", 0, own)
 	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, true, false)
 	require("a newer copy whose config head this device never verified", 0, own)

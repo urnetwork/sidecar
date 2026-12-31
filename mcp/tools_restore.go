@@ -27,7 +27,7 @@
 // reconcile of a restore use reads uncertain until its retry).
 //
 // Under TEE only or a Team's floor both calls are refused to a session without the gateway's handle, as a read is
-// (read_floor.go, DESIGN-COMPUTE §47.6).
+// (read_floor.go, DESIGN-COMPUTE §47.6). With the store away the settings this device last verified say which holds.
 //
 // Trap: never a foreign path, never bytes changed since the preview: both are the apply's (restore_apply.go), which
 // checks the bytes it moves aside, so no tool argument widens what a preview binds.
@@ -43,7 +43,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -208,12 +207,13 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if in.DryRun {
 		ran = nil
 	}
-	if err := result.UnderReadFloor(ctx, ran); err != nil {
+	if err := result.underRestoreFloor(ctx, ran); err != nil {
 		return nil, err
 	}
 	if self.captured != nil {
 		// a scan still to come after its hook's answer has not told the point what the last tool changed: planned
-		// before it, that tool's own change would be somebody else's (changed-since)
+		// before it, that tool's own change would be left out, or be somebody else's (changed-since). A run restored by
+		// another session has no hook of its own before this call that waits for it
 		if err := self.captured(ctx, call.NetworkId, runId); err != nil {
 			return nil, err
 		}
@@ -272,7 +272,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 			return nil, mcpRestoreApplyError(err)
 		}
 		self.record(call.Network, call.RunId, point, applied, nil, nil)
-		return mcpRestoreApplyOut(plan, applied), nil
+		return mcpRestoreApplyOut(plan, applied, call.timeZone()), nil
 	}
 
 	// a decision: §5.4's gate, whose effect is the apply
@@ -329,7 +329,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 		applied = replayed
 		self.record(call.Network, callRunId, point, applied, nil, nil)
 	}
-	return mcpRestoreApplyOut(plan, applied), nil
+	return mcpRestoreApplyOut(plan, applied, call.timeZone()), nil
 }
 
 // Whether runId's run reads tainted on network: true where its run file is missing or does not read.
@@ -385,12 +385,12 @@ func mcpRestorePlanOut(plan *RestorePlan) *mcpRunRestoreOut {
 }
 
 // An apply's data: the plan's diff, the paths restored, and each conflict with its copies.
-func mcpRestoreApplyOut(plan *RestorePlan, applied *RestoreApplyResult) *mcpRunRestoreOut {
+func mcpRestoreApplyOut(plan *RestorePlan, applied *RestoreApplyResult, zone *sidecar.TimeZone) *mcpRunRestoreOut {
 	out := mcpRestorePlanOut(plan)
 	out.Status = "applied"
 	out.AppliedBefore = applied.Replayed
 	if applied.Replayed && 0 < applied.EndMillis {
-		out.AppliedTime = time.UnixMilli(applied.EndMillis).UTC().Format(time.RFC3339)
+		out.AppliedTime = zone.MillisText(applied.EndMillis)
 	}
 	for _, path := range applied.Paths {
 		if path.Result == RestoreResultRestored {

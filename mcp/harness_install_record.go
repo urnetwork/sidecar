@@ -15,8 +15,8 @@
 // The record holds what the files held, keys included. It is 0600 in a 0700 directory, and no error, log line or output
 // says any of it.
 //
-// The telemetry pair is not in it: it is the instance's, which every harness's install shares and an uninstall keeps. What
-// a stop left of writing it goes with the record.
+// The telemetry pair is not in it: it is the instance's, which every harness's install shares, and it goes with the last
+// of them (RetireHarnessTelemetry). What a stop left of writing it goes with the record.
 
 package mcp
 
@@ -444,8 +444,8 @@ func (self *HarnessInstallPlan) beginRecord() (*harnessInstallRecord, error) {
 	return record, record.write()
 }
 
-// Runs write between the record's writing and its removal. A write that failed after it changed something leaves the
-// record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
+// Runs write between the record's writing and its removal. A write that failed after it changed one of the harness's files
+// leaves the record, and says how to put that back. A design fixture's own scope keeps its own journal alone.
 func (self *HarnessInstallPlan) recorded(write func() error) error {
 	if self.scope != nil {
 		return write()
@@ -489,16 +489,40 @@ func (self *harnessInstallRecord) finish() error {
 	return self.close(true)
 }
 
-// After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's.
+// After a write that failed: whether any of it stands. Where none does, the record goes, but for a grant's. ur's own files
+// say that an install begins before the first of the harness's is written, so where each of those is as it was, ur's own
+// are put back: the next install and ur doctor then find what this one found. Not in a record that an earlier install
+// left, which names what that one found.
 func (self *harnessInstallRecord) settle(ingest *sidecar.SidecarIngestSettings) (bool, error) {
+	changed, begun := false, false
 	for _, file := range self.Files {
-		if state, err := file.now(ingest); err != nil || state == harnessInstallFileWritten {
+		state, err := file.now(ingest)
+		if err != nil || state == harnessInstallFileWritten {
 			return true, err
 		}
+		changed = changed || state != harnessInstallFileBefore
 	}
 	for _, file := range self.State {
-		if state, err := file.now(ingest); err != nil || state != harnessInstallFileBefore {
+		state, err := file.now(ingest)
+		if err != nil {
 			return true, err
+		}
+		begun = begun || state != harnessInstallFileBefore
+	}
+	if begun {
+		if changed || self.resumed {
+			return true, nil
+		}
+		// ur's own files name what is staged beside the harness's
+		for _, file := range self.Files {
+			if err := file.removeStages(); err != nil {
+				return true, err
+			}
+		}
+		for _, file := range self.State {
+			if err := file.reset(ingest); err != nil {
+				return true, err
+			}
 		}
 	}
 	return false, self.close(true)

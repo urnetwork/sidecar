@@ -6,9 +6,11 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -82,6 +84,82 @@ func TestThreadAskClosesWithTheAnswerThatComes(t *testing.T) {
 			now.Close.Text != "Yes. The retry only repeats a read." {
 			t.Fatalf("the ask closed as %+v", now.Close)
 		}
+	}
+}
+
+// From its agent_settled on a run reads idle everywhere, while its last record may still be leaving for a slow store. An
+// ask that the person finishes then isn't refused as one of a busy run: the run goes on with it once it has left, and
+// who doesn't wait for that has changed nothing. One that works on it is busy.
+func TestThreadAskGoesOnWhileItsRunLeaves(t *testing.T) {
+	const plan = `{"goal":"Review","done":"report","asks":[{"text":"Is the retry safe?"}],"steps":[]}`
+	world := newHarnessThreadTestWorld(t, true)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	left := make(chan struct{})
+	leave := sync.OnceFunc(func() { close(left) })
+	t.Cleanup(leave)
+	harness, agent := world.world.harness, world.agent.(*harnessAgent)
+	world.world.journal.leaving = func() {
+		agent.stateLock.Lock()
+		leaves := agent.leavesWithLock()
+		agent.stateLock.Unlock()
+		if !leaves {
+			// a turn before the last, whose record leaves while the run goes on
+			return
+		}
+		// a test that fails before it lets the run leave does not hold the program
+		select {
+		case <-left:
+		case <-t.Context().Done():
+		}
+	}
+	held := harnessTextCall("Yes. The retry only repeats a read.")
+	held.release = make(chan struct{})
+	answer := sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(answer)
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}), harnessTextCall("There is a race."), held)
+	log := harnessCollect(t, world.agent)
+	harnessPromptIdle(t, world.agent, "Is the retry safe?")
+	log.until(t, HarnessEventAgentSettled)
+	ask := world.counted(t)["Is the retry safe?"]
+	if ask == nil || ask.What != ThreadWhatAsk {
+		t.Fatalf("the ask left %+v", ask)
+	}
+	if !world.agent.Running() {
+		t.Fatal("the run left before its record did")
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(ask.Id)}
+	preview, err := harness.PreviewThread(t.Context(), choice)
+	if err != nil || preview.Blocked != "" || preview.Digest == "" {
+		t.Fatalf("finish shows %+v, %v", preview, err)
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := harness.ApplyThread(gone, choice, preview.Digest, SidecarActConfirmed); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a finish whose caller left while the run leaves: %v", err)
+	}
+	if now := threadLeftoverTestState(t, world.store, ask.Id); now.State != ThreadStateOpen {
+		t.Fatalf("a finish that nobody waited for left the ask %+v", now)
+	}
+	applied := make(chan error, 1)
+	go func() { applied <- harness.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed) }()
+	leave()
+	if err := <-applied; err != nil {
+		t.Fatalf("a finish while the run leaves: %v", err)
+	}
+	later, err := world.store.File(t.Context(), &ThreadFileArgs{Thread: &Thread{Kind: ThreadKindWork, What: ThreadWhatLaterList, Title: "later/1",
+		Next: "Plan these next, in order: Draw the map", Source: harnessThreadSourceOf(agent.run.Id(), agent.id, agent), Where: ThreadWhere{Message: "later/1"}, Found: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err = harness.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(later.Version.Thread.Id)})
+	if err != nil || preview.BlockedBy == nil || preview.BlockedBy.Id != ThreadBlockedRunBusy || preview.Digest != "" {
+		t.Fatalf("finish shows %+v, %v while the run answers", preview, err)
+	}
+	answer()
+	log.until(t, HarnessEventAgentSettled)
+	now := threadLeftoverTestState(t, world.store, ask.Id)
+	if now.State != ThreadStateFinished || now.Close.Evidence != ThreadEvidenceAnswer || now.Close.Text != "Yes. The retry only repeats a read." {
+		t.Fatalf("the ask closed as %+v", now)
 	}
 }
 

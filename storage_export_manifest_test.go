@@ -305,3 +305,22 @@ func TestStorageExportManifestRefusals(t *testing.T) {
 		}
 	}
 }
+
+// An enrolled device that holds no store, and follows no log that names a holder, exports nothing and writes nothing.
+func TestStorageExportOfNoHeldStore(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, NewId())
+	folder, err := NewStorageDirFolder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.StorageExport(t.Context(), folder, nil); !errors.Is(err, ErrStorageExportIncomplete) {
+		t.Fatalf("an export with no held store: %v", err)
+	}
+	if err := folder.ListFiles("", func(name string, byteCount int64) error {
+		t.Errorf("the refused export wrote %s", name)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

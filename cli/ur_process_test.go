@@ -46,6 +46,13 @@ const testUrLastWriteName = "last-write"
 // Has such a ur's daemon run this command once it has the instance's lock, a child that outlives it when it is killed.
 const testUrProcessChildVariable = "UR_TEST_PROCESS_CHILD"
 
+// Has such a ur's daemon panic, in a goroutine that nothing of ur's started, once the pipe at this path, which it reads, is
+// closed.
+const testUrProcessCrashVariable = "UR_TEST_PROCESS_CRASH"
+
+// What that panic says.
+const testUrProcessCrashWords = "a synthetic crash"
+
 // A file that such a ur and the daemons it starts, which have no stdio, add what they say on stderr to.
 const testUrProcessErrorsVariable = "UR_TEST_PROCESS_ERRORS"
 
@@ -78,6 +85,9 @@ func runTestUrProcess(version string, args []string) int {
 	defer cancel()
 	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
 		go startTestUrChild(ctx, cli, command)
+	}
+	if path := os.Getenv(testUrProcessCrashVariable); path != "" && slices.Contains(args, "daemon") {
+		go crashTestUr(path)
 	}
 	return cli.main(ctx, args)
 }
@@ -155,6 +165,19 @@ func startTestUrChild(ctx context.Context, cli *urCli, command string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the test's child did not start: %s\n", err)
 	}
+}
+
+// Ends this process as a panic nobody recovers does, once the pipe at path is closed.
+func crashTestUr(path string) {
+	pipe, err := os.Open(path)
+	if err == nil {
+		_, err = io.Copy(io.Discard, pipe)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the test's crash did not come: %s\n", err)
+		return
+	}
+	panic(testUrProcessCrashWords)
 }
 
 // Writes a file through the daemon's own store, begun before the pipe at path is read and put in its place after.

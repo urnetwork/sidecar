@@ -1,0 +1,20 @@
+ur import update: take a newer version of a skill pack
+
+Shows the commits, the files that changed and any new host it wants, and asks
+you before it changes anything. The one you have goes on running until the new
+one is set up. A changed license is accepted only by you.
+
+Options:
+  --keep=<item>  leave out a part of the update, by its path, or let it reach a
+      new host as host:<host>; can be given more than once
+  --dry-run  show what would change, and change nothing
+
+Examples:
+  ur import update garden-skills --dry-run
+      what the newest version changes
+  ur import update garden-skills --keep=host:api.plum.example
+      takes it, with one new host open
+
+See also:
+  ur import show
+  ur import keep

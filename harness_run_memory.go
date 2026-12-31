@@ -31,6 +31,10 @@ type harnessRunMemory struct {
 	// What was said, and at which turn.
 	said      map[string]int
 	byteCount int64
+	// The hints on one thing that were told, and whether beside the thing itself, and the versions that it read of a file
+	// that weren't the newest, each with how often the run had changed the file by then (harness_file_hints.go).
+	hints     map[string]bool
+	olderRead map[string]map[uint64]int
 	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
 	// (harness_open_facts.go).
 	open           []*harnessOpenChange
@@ -39,8 +43,12 @@ type harnessRunMemory struct {
 	isPlaceChanged bool
 	// The files that the prompt wrote.
 	written map[string]bool
-	// Where the prompt has looked: each repository by its folder, and the person's mail (harness_unsearched.go).
-	looked map[string]bool
+	// The texts of several words that the prompt replaced, each with the files that it did so in (harness_replaced.go).
+	replacedNames map[string][]string
+	// Where the prompt has looked: each repository by its folder, and the person's mail, and the places where a search of it
+	// found nothing (harness_unsearched.go).
+	looked     map[string]bool
+	vainPlaces []string
 	// What the run read of files, mail and pages, each as far as it was shown it (harness_held_deletion.go).
 	texts         []*harnessReadText
 	textByteCount int
@@ -64,8 +72,9 @@ type harnessRemembered struct {
 	before  *string
 	isGone  bool
 	movedTo string
-	// The run changed what is in it.
-	isEdited bool
+	// The run changed what is in it, and how often it changed it or took it away.
+	isEdited    bool
+	changeCount int
 }
 
 type harnessRememberedTable struct {
@@ -77,6 +86,8 @@ type harnessRememberedTable struct {
 	isWhole bool
 	// Its rows, its days and its last change.
 	facts [3]string
+	// It may be a stranger's: its header is compared, and not said.
+	isCounted bool
 }
 
 const (
@@ -157,7 +168,7 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 			self.files = append(self.files, file)
 		}
 		file.isGone, file.movedTo = change.removed, change.movedTo
-		file.isEdited = file.isEdited || !change.removed
+		file.isEdited, file.changeCount = file.isEdited || !change.removed, file.changeCount+1
 		if !change.removed {
 			if self.written == nil {
 				self.written = map[string]bool{}
@@ -223,17 +234,16 @@ func (self *harnessRunMemory) goneText(name string) string {
 	if file == nil || !file.isGone {
 		return ""
 	}
-	file.name, file.movedTo, file.origin = HarnessSanitizeLine(file.name), HarnessSanitizeLine(file.movedTo), HarnessSanitizeLine(file.origin)
-	switch {
+	switch name = harnessShownName(file.name); {
 	case file.movedTo != "":
-		return file.name + " was moved by this run to " + file.movedTo
+		return name + " was moved by this run to " + harnessShownName(file.movedTo)
 	case file.isMade || file.version == 0:
-		return file.name + " was deleted by this run"
+		return name + " was deleted by this run"
 	case file.origin != "":
-		return fmt.Sprintf("%s was deleted by this run. It was %s before, and version %d of that is kept: ur evs read %s --version %d", file.name, file.origin, file.version,
+		return fmt.Sprintf("%s was deleted by this run. It was %s before, and version %d of that is kept: ur evs read %s --version %d", name, harnessShownName(file.origin), file.version,
 			harnessNoteWord(file.origin), file.version)
 	}
-	return fmt.Sprintf("%s was deleted by this run. Version %d of it is kept: ur evs read %s --version %d", file.name, file.version, harnessNoteWord(file.name), file.version)
+	return fmt.Sprintf("%s was deleted by this run. Version %d of it is kept: ur evs read %s --version %d", name, file.version, harnessNoteWord(file.name), file.version)
 }
 
 // How many files of the person's the run moved and how many it deleted, as they stand now.
@@ -306,5 +316,5 @@ func (self *harnessRunMemory) emptiedText(folder string) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return HarnessSanitizeLine(folder) + " is empty. This run " + strings.Join(said, " and ")
+	return harnessShownName(folder) + " is empty. This run " + strings.Join(said, " and ")
 }

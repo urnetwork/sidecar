@@ -147,6 +147,13 @@ func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 		}
 	}
 
+	// a move that comes to this computer waits for the device it comes from
+	comes := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
+	comes.Source, comes.WaitsFor = sidecar.DaemonStorageStore{Mode: "network", HolderId: &scene.nasId, Name: "sam-tower"}, string(sidecar.StorageMoveWaitDevice)
+	if line := urStorageHomeProgressLine(comes); !strings.HasPrefix(line, "sam-tower isn't online. Open URnetwork there, and the move goes on") {
+		t.Errorf("a move that waits for the device it comes from: %q", line)
+	}
+
 	for device, want := range map[string]string{"old laptop": "old laptop isn't online", "tablet": "no device that can hold your storage"} {
 		migrations := &testUrMigrations{home: look}
 		if _, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", device}, "y"); !strings.Contains(refusal, want) || len(migrations.actsTaken()) != 0 {
@@ -170,6 +177,13 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 	restarts.Direction, restarts.WaitsFor = string(sidecar.StorageHomeToEnclave), string(sidecar.StorageMoveWaitEnclaveRestart)
 	thenUp := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
 	thenUp.Direction, thenUp.ThenUp = string(sidecar.StorageHomeToDevice), true
+	// ur follows a move until it runs no more. One into an enclave waits for the person there, and ur leaves it then
+	ended := func(move *sidecar.DaemonStorageMigration) *sidecar.DaemonStorageMigration {
+		done := *move
+		done.State, done.Running, done.WaitsFor = string(sidecar.SidecarMigrationDone), false, ""
+		done.Phase, done.CanCancel = string(sidecar.StorageHomeStageClear), false
+		return &done
+	}
 	for name, test := range map[string]struct {
 		device      string
 		move        *sidecar.DaemonStorageMigration
@@ -194,7 +208,7 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 			unsaid: "restarts",
 		},
 	} {
-		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}, {ended(test.move)}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", test.device}, "y")
 		if !strings.HasPrefix(asked, test.asked) || strings.Contains(out, test.unsaid) {
 			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)
@@ -222,7 +236,7 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 		"yes to the two":     {answers: []string{"y", "y"}, moves: true},
 		"one yes, then none": {answers: []string{"y"}},
 	} {
-		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {restarts}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: restarts}}}
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {restarts}, {ended(restarts)}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: restarts}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", "sealed"}, test.answers...)
 		if !strings.Contains(out, "  "+ends+"\n") || !strings.HasPrefix(asked, ends+" Do you want to go on? [y/N] ") {
 			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)

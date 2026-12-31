@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -103,7 +102,7 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 
 // A caller holding the list lock can also update earlier question cards.
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
-	spans := self.historySpansWithLock(text)
+	spans := self.spansWithLock(text)
 	if len(spans) == 0 {
 		return text, 0
 	}
@@ -111,8 +110,8 @@ func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 	return out, len(matches)
 }
 
-// Where text holds what the list takes out of it.
-func (self scrubHistory) historySpansWithLock(text []byte) []scrubSpan {
+// Where text holds a value that the projection masks, and its marker.
+func (self scrubHistory) spansWithLock(text []byte) []scrubSpan {
 	spans := []scrubSpan{}
 	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
 		// a window finds the entry of one epoch, and the value's deciding entry may stand under another
@@ -139,28 +138,6 @@ func (self scrubHistory) historySpansWithLock(text []byte) []scrubSpan {
 		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: rule, class: candidate.class, marker: self.markerWithLock(rule, candidate.value)})
 	}
 	return spans
-}
-
-// text with each byte that the list takes out of it as a star, so that what follows stands where it stood.
-func (self scrubHistory) starHistory(text []byte) ([]byte, error) {
-	if len(text) == 0 || self.RedactionList == nil {
-		return text, nil
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.loadWithLock(); err != nil {
-		return nil, err
-	}
-	starred := text
-	for i, span := range self.historySpansWithLock(text) {
-		if i == 0 {
-			starred = slices.Clone(text)
-		}
-		for at := span.start; at < span.end; at++ {
-			starred[at] = '*'
-		}
-	}
-	return starred, nil
 }
 
 // An earlier question's surrounding text may contain a later redaction.

@@ -287,7 +287,7 @@ func (self *McpResources) read(ctx context.Context, family *mcpResourceFamily, r
 	}
 	text, err := mcpReadResource(ctx, family, call, uri, variables)
 	if err != nil {
-		return nil, mcpTierError(mcpCheckedError(call, err), McpTierRead)
+		return nil, mcpTierError(mcpCheckedError(call, err), McpTierRead, call.timeZone())
 	}
 	return &gomcp.ReadResourceResult{Contents: []*gomcp.ResourceContents{{URI: uri, MIMEType: mcpResourceMimeType, Text: text}}}, nil
 }
@@ -379,7 +379,7 @@ func (self *McpResources) subscribe(ctx context.Context, session *McpSession, ur
 		return nil
 	}
 	if err := family.spec.Subscribe(ctx, session, uri, variables); err != nil {
-		return mcpTierError(err, McpTierRead)
+		return mcpTierError(err, McpTierRead, nil)
 	}
 	return nil
 }

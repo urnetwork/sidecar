@@ -12,7 +12,8 @@
 //	connections.statuses         the member's connections as an app's Connections().List shows them (ConnectionStatuses)
 //	connections.services.shown   connections.services, each with its disclosure's text from the same verified policy
 //	                             (ConnectionServicesWithDisclosures), as an app shows it before connecting. These two
-//	                             answer a refusal as the call's error, as the app's own core does
+//	                             answer a refusal as the call's error, as the app's own core does. Both, and
+//	                             connections.ls, have the device fetch a newer list of services (wantConnectionServices)
 //	connections.show             one connection by its label; not_found where none of the member's stands
 //	connections.disconnect.plan  what disconnecting a connection by its label does (ConnectionDisconnect.Plan): first the
 //	                             calendar links that name it, then how each of its tokens ends and the provider's pages
@@ -120,6 +121,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				sidecar.wantConnectionServices()
 				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionViews))
 			},
 		},
@@ -131,6 +133,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				sidecar.wantConnectionServices()
 				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionServices))
 			},
 		},

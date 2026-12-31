@@ -1,5 +1,3 @@
-//go:build !ios_extension && !sidecar_http
-
 // The yes to the network's mail in one enclave (config_enclave_mail.go), through the log: who holds it and what it gives,
 // repo by repo and name by name, before and after; when it ends, and that mailcfg's keys then move on; the forms that are
 // refused, and that every reader judges alike.
@@ -132,9 +130,7 @@ func (self *testMailEnclaveNet) expectMail(label string, device testConfigDevice
 			self.t.Errorf("%s: listens on %s", label, name)
 		}
 	}
-	if got := self.acl().mayReceiveMailPolicy(self.log.State().NetworkId(), device.sidecarId, time.UnixMilli(self.timeMs)); got != holds {
-		self.t.Errorf("%s: may have the MTA-STS name %t, want %t", label, got, holds)
-	}
+	self.expectMailPolicy(label, device, holds)
 }
 
 // The yes gives the one enclave that it names the network's mail and nothing beside it, on its next incarnation as on this

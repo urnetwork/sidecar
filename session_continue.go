@@ -334,6 +334,8 @@ type sessionContinueWork struct {
 	liveErr error
 	// the outward acts that may already have been done, which the new run may repeat (harness_act_mark.go)
 	acts []*harnessOpenAct
+	// the searches that were paid and whose answers are lost, which the run's agent wasn't told of (harness_paid_search.go)
+	paidSearches []*harnessPaidSearch
 	// whether the device that wrote the run never gave the session up, so that it may have done more than the record holds
 	isAway bool
 	// whether the run's last entry says that the session went on elsewhere, so that the record holds all that its device did
@@ -460,7 +462,7 @@ func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 		if entry == nil {
 			return nil, fmt.Errorf("%w: a node that is no Harness entry", ErrSessionContinueRefused)
 		}
-		if harnessIsActEntry(entry) {
+		if harnessIsMarkEntry(entry) {
 			// beside the path, as Reopen has it
 			continue
 		}
@@ -561,18 +563,18 @@ func sessionContinueJudged(path []*sessionContinueNode) error {
 			return nil
 		}
 	}
-	refused := path[refusedIndex].read
-	refusedId, _ := refused.NodeId()
-	last := "no node before it was"
-	for i := refusedIndex - 1; 0 <= i; i -= 1 {
-		if judged(path[i]) {
-			lastId, _ := path[i].read.NodeId()
-			last = fmt.Sprintf("the last one checked before it is node %s of run %s, where a fork can start", lastId, path[i].runId)
+	node := path[refusedIndex]
+	refused := &SessionUncheckedError{RunId: node.runId, WriterSidecarId: node.read.WriterSidecarId, TimeMillis: node.read.TimeMillis,
+		Vouched: node.read.Right != RecordEntryRightUnchecked && node.itemNode.Right != RecordEntryRightUnchecked}
+	refused.NodeId, _ = node.read.NodeId()
+	for _, before := range slices.Backward(path[:refusedIndex]) {
+		if judged(before) {
+			refused.Last = &SessionCheckedNode{RunId: before.runId, TimeMillis: before.read.TimeMillis}
+			refused.Last.NodeId, _ = before.read.NodeId()
 			break
 		}
 	}
-	return fmt.Errorf("%w: %w: node %s is from %s, which was removed before this device had checked it; %s",
-		ErrSessionContinueRefused, ErrSessionRunUnchecked, refusedId, refused.WriterSidecarId, last)
+	return refused
 }
 
 // Each path node's entry: its item with its parts put back, a part not held as its marker; its trust read and taken
@@ -909,6 +911,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	}
 	openActs := sessionTreeOpenActs(view, func(child *harnessOpenAct) *harnessChildActs { return self.childActs(ctx, child, isSent, open) })
 	work.acts, work.isOver = openActs.all(), openActs.over()
+	work.paidSearches = sessionLostSearches(view)
 	for _, node := range view.Nodes {
 		if node.WriterSidecarId == writerId {
 			work.lastSeq = max(work.lastSeq, node.Seq)
@@ -993,7 +996,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	// the new run holds the path itself from its first node
 	defer adopter.releaseAdopted(work.path)
 	continuation := &HarnessContinuation{
-		effect: work.effect, acts: work.acts,
+		effect: work.effect, acts: work.acts, paidSearches: work.paidSearches,
 		ParentRunId: work.tip.runId, ParentNodeId: work.tip.key, PreviousModel: plan.PreviousModel,
 	}
 	for _, node := range work.context {

@@ -35,7 +35,7 @@ func (self *harnessShellNoter) withMissed(ctx context.Context, lines []string) [
 	}
 	last := &lines[len(lines)-1]
 	if 1 < len(self.seen.unchanged) {
-		said = strings.Replace(said, "The nearest is line", "The nearest in "+HarnessSanitizeLine(name)+" is line", 1)
+		said = strings.Replace(said, "The nearest is line", "The nearest in "+harnessShownName(name)+" is line", 1)
 	}
 	*last += ". " + said
 	return lines

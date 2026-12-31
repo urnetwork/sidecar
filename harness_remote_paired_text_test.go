@@ -15,7 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Gives the paired laptop's agent a run of its own, as a launched one has.
+// Gives the paired laptop's agent a run of its own, as a launched one has, and has it at work: what a person writes to it
+// waits in its queue, and at rest it would begin a turn (harnessAgent.sendText).
 func (self *testSshPaired) running(t *testing.T) {
 	t.Helper()
 	h := self.harness
@@ -28,6 +29,7 @@ func (self *testSshPaired) running(t *testing.T) {
 	self.agent.run = run
 	self.agent.subscribers = newHarnessSubscribers(h.settings, h.log)
 	h.agents = map[Id]*harnessAgent{id: self.agent}
+	testHarnessAtWork(self.agent)
 }
 
 // The queued texts, steering first, each with whose it is.
@@ -59,7 +61,6 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	testHarnessAtWork(paired.agent)
 	for _, text := range []struct{ operation, text string }{
 		{operation: HarnessRpcSteer, text: "read the lease first"}, {operation: HarnessRpcFollowUp, text: "then file it"},
 	} {
@@ -218,8 +219,6 @@ func TestHarnessPairedTextReachesNoOtherRun(t *testing.T) {
 	} {
 		paired := newTestSshPaired(t)
 		paired.running(t)
-		// at work, so that its run takes the text and no new one starts for it
-		paired.agent.running = true
 		caller, host := paired.laptop, paired.net.owner
 		row, _ := paired.agent.manageListRow()
 		link := &sshDeviceLink{

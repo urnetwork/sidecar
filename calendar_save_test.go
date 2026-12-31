@@ -267,3 +267,36 @@ func TestCalendarLinksToReplaceAfterRevocation(t *testing.T) {
 		t.Errorf("a leaving member: %+v", leaving)
 	}
 }
+
+// The check says which way its server was reached, so the person is told whose address it saw: as they chose, unless
+// the network's policy has another way. A private name goes over the overlay either way.
+func TestCalendarLinkCheckSaysWhichWayItWent(t *testing.T) {
+	for _, way := range []struct {
+		policy sidecar.AclComputeEgress
+		chosen sidecar.AclComputeEgress
+		went   sidecar.AclComputeEgress
+	}{
+		{policy: sidecar.AclComputeEgressAuto, went: sidecar.AclComputeEgressAuto},
+		{policy: sidecar.AclComputeEgressAuto, chosen: sidecar.AclComputeEgressDirect, went: sidecar.AclComputeEgressDirect},
+		{policy: sidecar.AclComputeEgressDirect, went: sidecar.AclComputeEgressDirect},
+	} {
+		stand := newTestCalendarStand(t)
+		stand.policy = &sidecar.ComputeRoutePolicy{Enabled: true, Egress: way.policy}
+		saves, _ := stand.saves()
+		check, err := saves.Check(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "personal", Form: sidecar.CalendarLinkFormCaldav,
+			Address: testCalendarHost, Username: testCalendarUser, Secret: []byte(testCalendarPassword), Egress: way.chosen})
+		if err != nil || check.Egress != way.went {
+			t.Errorf("%+v went by %+v, %v", way, check, err)
+		}
+	}
+	stand := newTestCalendarStand(t)
+	stand.account(testCalendarSidecarUser, testCalendarSidecarHost, "")
+	stand.overlay.nameSidecars[testCalendarSidecarHost] = true
+	saves, _ := stand.saves()
+	check, err := saves.Check(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "home", Form: sidecar.CalendarLinkFormCaldav,
+		Address: "http://" + testCalendarSidecarHost + "/", Username: testCalendarSidecarUser, Secret: []byte(testCalendarPassword),
+		Egress: sidecar.AclComputeEgressDirect})
+	if err != nil || !check.Private || check.Egress != "" {
+		t.Errorf("a private name went by %+v, %v", check, err)
+	}
+}

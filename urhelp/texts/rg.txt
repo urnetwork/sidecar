@@ -1,0 +1,26 @@
+ur rg: search your repositories as ripgrep does, or a folder here
+
+Takes ripgrep's patterns and options and prints what ripgrep would. A path is
+ur://<network>/<repository>, with /<path> after it for a part of it. An index
+finds the files to read, so a large repository is quick, and what somebody just
+saved is found too. With no ur:// path it searches the folder you are in. Status
+0 is a match, 1 is none and 2 a mistake.
+
+Options:
+  <rg-argument>  ripgrep's own words: options, the pattern, then paths. Its
+      options are at the end of what ur rg -h prints
+  --network=<net>  which of your networks answers, where this computer is in
+      more than one; it goes before the other words
+
+Examples:
+  ur rg -n "TODO" ur://plum-home/lantern
+      each line with TODO in the repository lantern, with its number
+  ur rg -l -t py "import requests" ur://plum-home/house/tools
+      the Python files below tools that import requests
+  ur rg --files ur://plum-home/house
+      the name of every file
+
+See also:
+  ur grep
+  ur search
+  ur find

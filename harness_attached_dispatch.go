@@ -140,6 +140,7 @@ func (self *AttachedHarnessHost) forget(name string) {
 	held := self.leaveTasks(session)
 	self.forgetFinish(name)
 	delete(self.sessions, name)
+	self.unoffer(name)
 	if session.claim != nil {
 		session.claim.lease.release()
 	}
@@ -229,7 +230,9 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 	}) {
 		return errAttachedSession
 	}
-	if err := self.eligible(ctx, vault, session.relay); err != nil {
+	if err := self.eligible(ctx, vault, session.relay); attachedPolicyUnread(err) {
+		return errAttachedUnanswered
+	} else if err != nil {
 		return err
 	}
 	return self.consent(ctx, row.Harness)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -17,17 +18,69 @@ import (
 type scriptGitNetwork struct {
 	harnessDesignNetwork
 	gitId Id
+	// one that was made for Git and holds nothing yet, and how often that was asked
+	emptyId Id
+	asked   int
+	// those that say no mode, as an empty one does
+	unset map[Id]bool
+}
+
+func (self *scriptGitNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	self.asked += 1
+	return map[Id]bool{self.emptyId: true}
 }
 
 func (self *scriptGitNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
 	remotes := map[Id]EvsRepoRemote{}
 	for repoId := range kinds {
 		remotes[repoId] = EvsRepoRemote{Url: "ur://test/id:" + repoId.String(), RefMode: "file"}
+		if self.unset[repoId] {
+			remotes[repoId] = EvsRepoRemote{Url: remotes[repoId].Url}
+		}
 	}
 	if _, ok := kinds[self.gitId]; ok {
 		remotes[self.gitId] = EvsRepoRemote{Url: "ur://test/id:" + self.gitId.String(), RefMode: scriptRefModeGit}
 	}
 	return remotes
+}
+
+// A repository that was made for Git counts as one before anything is in it, so what is written there first goes into a
+// working copy, for a script and for the Harness's own tools. Where a repository says itself what it holds, nobody asks
+// what it was made for.
+func TestEmptyRepositoryMadeForGit(t *testing.T) {
+	network := newHarnessTestNetwork()
+	emptyId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	plainId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	made := &scriptGitNetwork{harnessDesignNetwork: network, emptyId: emptyId, unset: map[Id]bool{emptyId: true, plainId: true}}
+	files := &scriptFiles{network: made, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir()}
+	for _, repo := range files.repos(t.Context()).Repos {
+		if repo.Git != (repo.RepoId == emptyId) {
+			t.Errorf("the list has %+v", repo)
+		}
+	}
+	if made.asked != 1 {
+		t.Errorf("a list of two asked %d times", made.asked)
+	}
+	change := func(repoId Id) string {
+		saved, err := files.save(t.Context(), &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "a.md", Content: []byte("words\n")}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Refusal == nil {
+			return ""
+		}
+		return saved.Refusal.Kind
+	}
+	if empty, plain := change(emptyId), change(plainId); empty != ScriptUncopied || plain == ScriptUncopied {
+		t.Errorf("a change is answered with %q where Git was said, and %q where nothing was", empty, plain)
+	}
+	if empty, plain := harnessRepoMode(t.Context(), made, emptyId), harnessRepoMode(t.Context(), made, plainId); empty != scriptRefModeGit || plain != "" {
+		t.Errorf("the tools take them as %q and %q", empty, plain)
+	}
+	made.unset, made.asked = nil, 0
+	if mode := harnessRepoMode(t.Context(), made, emptyId); mode != scriptRefModeFile || made.asked != 0 || files.isGit(t.Context(), emptyId) {
+		t.Errorf("once it holds files it is %q, after %d questions", mode, made.asked)
+	}
 }
 
 // A git repo's folder is its main branch until something is changed there. Then it is a working copy on this device: what
@@ -49,7 +102,7 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 		}
 		return string(reply.Content)
 	}
-	if repos := files.repos().Repos; len(repos) != 1 || !repos[0].Git || repos[0].ReadOnly != "" {
+	if repos := files.repos(t.Context()).Repos; len(repos) != 1 || !repos[0].Git || repos[0].ReadOnly != "" {
 		t.Errorf("the repo: %+v", repos)
 	}
 	if head, config := read(".git/HEAD"), read(".git/config"); head != "ref: refs/heads/main\n" || !strings.Contains(config, "url = ") {
@@ -137,6 +190,94 @@ func TestScriptChangesAGitRepoInItsWorkingCopy(t *testing.T) {
 	// another branch is evs's as before
 	if other, err := files.read(ctx, &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: repoId, Ref: "main", Path: "main.go"}}); err != nil || string(other.Content) != "package main\n" {
 		t.Errorf("a named branch: %+v, %v", other, err)
+	}
+}
+
+// SHL-14. A repository whose mode isn't known now is one that git writes where its folder is a clone, and where a save was
+// refused for it. The history that is kept for one of files says nothing of the kind.
+func TestScriptKnowsAGitRepoByItsClone(t *testing.T) {
+	for name, one := range map[string]struct {
+		stands  map[string]string
+		read    string
+		isClone bool
+	}{
+		"nothing":   {read: "on main\n"},
+		"a clone":   {stands: map[string]string{".git/HEAD": "ref: refs/heads/main\n", "a.txt": "in the clone\n"}, read: "in the clone\n", isClone: true},
+		"a history": {stands: map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/" + scriptHistoryName: "1", "a.txt": "older\n"}, read: "on main\n"},
+	} {
+		network := newHarnessTestNetwork()
+		repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+		repo.put("a.txt", "on main\n", NewId(), &EvsPushProvenance{})
+		files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, unset: map[Id]bool{repoId: true}}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: t.TempDir(), kept: t.TempDir()}
+		for path, content := range one.stands {
+			held := filepath.Join(files.copies, repoId.String(), filepath.FromSlash(path))
+			if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(held, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read, err := files.read(t.Context(), &ScriptReadParams{ScriptPlace: ScriptPlace{RepoId: repoId, Path: "a.txt"}})
+		if err != nil || string(read.Content) != one.read || files.repos(t.Context()).Repos[0].Git != one.isClone {
+			t.Errorf("%s: read %+v, %v", name, read, err)
+		}
+		if way, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: repoId, Git: true}); err != nil || way.Refusal != nil || way.History || way.Clone == one.isClone {
+			t.Errorf("%s: the way after a refused save: %+v, %v", name, way, err)
+		}
+		saved, err := files.save(t.Context(), &ScriptSaveParams{RepoId: repoId, Changes: []*ScriptChange{{Path: "b.txt", Content: []byte("new\n")}}})
+		if err != nil || saved.Refusal != nil || saved.Copied != one.isClone || (len(repo.written()) == 0) != one.isClone {
+			t.Errorf("%s: a save: %+v, %d pushes, %v", name, saved, len(repo.written()), err)
+		}
+	}
+}
+
+// SHL-14. A folder of files that git writes since makes room for the clone, and nothing of it is lost: a commit, a branch and
+// a file that only it holds are where the answer says, also after old copies were let go.
+func TestScriptSetsAsideWhatStoodInAGitReposFolder(t *testing.T) {
+	network := newHarnessTestNetwork()
+	repoId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	base := t.TempDir()
+	files := &scriptFiles{network: &scriptGitNetwork{harnessDesignNetwork: network, gitId: repoId}, clock: RealClock{}, settings: DefaultScriptSettings(), copies: filepath.Join(base, "scripts", "person")}
+	held := map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n", ".git/" + scriptHistoryName: "1", "a.txt": "changed and not saved\n", "new.txt": "only here\n",
+		".git/refs/heads/mine": strings.Repeat("ab", 20) + "\n", ".git/objects/ab/" + strings.Repeat("ab", 19): "a commit",
+	}
+	for name, content := range held {
+		held := filepath.Join(files.copies, repoId.String(), filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(held, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stands := func(directory string) {
+		t.Helper()
+		for name, content := range held {
+			if got, err := os.ReadFile(filepath.Join(directory, filepath.FromSlash(name))); err != nil || string(got) != content {
+				t.Errorf("%s holds %q, %v", name, got, err)
+			}
+		}
+	}
+	params := &ScriptCopyParams{RepoId: repoId, Git: true}
+	// with no place to move it to, all stays where it is
+	if way, err := files.copy(t.Context(), params); err == nil {
+		t.Errorf("without a place for it: %+v", way)
+	}
+	stands(filepath.Join(files.copies, repoId.String()))
+	files.kept = filepath.Join(base, "scripts-kept", "person")
+	way, err := files.copy(t.Context(), params)
+	if err != nil || !way.Clone || way.History || way.Kept == "" {
+		t.Fatalf("the way for a clone: %+v, %v", way, err)
+	}
+	if _, err := os.Lstat(way.Directory); !os.IsNotExist(err) {
+		t.Errorf("the clone's place isn't free: %v", err)
+	}
+	pruneScriptCopies(t.Context(), filepath.Dir(files.copies), time.Now().Add(time.Hour), func(string) bool { return true })
+	stands(way.Kept)
+	if again, err := files.copy(t.Context(), params); err != nil || !again.Clone || again.Kept != "" {
+		t.Errorf("the way once more: %+v, %v", again, err)
 	}
 }
 

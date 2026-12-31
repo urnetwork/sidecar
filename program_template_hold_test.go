@@ -1,8 +1,9 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
-// The settings line that lets mutation findings hold a pull request.
+// The settings line that lets mutation findings hold a pull request, read by the installed job's own shell. Not in a
+// browser's build, which starts no program.
 
 import (
 	"strings"

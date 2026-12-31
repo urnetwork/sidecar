@@ -371,6 +371,7 @@ func TestHarnessRunBudgetChargesCappedAncestors(t *testing.T) {
 func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	budgets := world.runBudgets
+	// the three calls below that are settled at their worst case, and room left
 	capNanoUsd := 4 * harnessRunBudgetTestWorstCase
 	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
 	runId := agent.run.Id()

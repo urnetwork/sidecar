@@ -30,6 +30,10 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		// the check that gave cause may have ended with its caller
 		return err
 	}
+	if self.closedSince(row) || attachedPolicyUnread(cause) {
+		// nothing of the policy could be read, and publish asks again
+		return errAttachedUnanswered
+	}
 	if !attachedPolicyRefusal(row.session.Harness, cause) || !vault.place.attachedWriter(vault.place.sidecarId, false) ||
 		self.lostRegistration(ctx, vault, row) {
 		self.forget(row.session.Session)

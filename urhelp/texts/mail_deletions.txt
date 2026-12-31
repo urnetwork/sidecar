@@ -1,0 +1,21 @@
+ur mail deletions: what a device you removed had deleted, to decide on
+
+When you remove a device, ur can't tell whether what it had deleted was deleted
+by you. So those logins and messages stay until you say. This lists each such
+device with how much it is.
+
+Options:
+  <device>  the removed device: its name, its id, or the id's first 8 characters,
+      as ur mail deletions shows it
+
+Examples:
+  ur mail deletions
+      the removed devices, with what each had deleted
+  ur mail deletions keep old-phone
+      keeps all of it
+  ur mail deletions delete old-phone
+      deletes it for good
+
+See also:
+  ur devices
+  ur burner logins

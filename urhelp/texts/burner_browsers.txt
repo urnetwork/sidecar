@@ -1,0 +1,20 @@
+ur burner browsers: the web browsers that may ask for your logins
+
+URnetwork's browser extension fills in logins from Burner. When you press
+Connect Burner in it, it shows a number, and the same number stands here.
+Allowing it needs this computer's unlock, and so does each login that it asks
+for later. Without another word this lists the browsers.
+
+Options:
+  allow | refuse  let the browser with this number ask, or turn it down
+  <number>  the number that the browser shows
+
+Examples:
+  ur burner browsers
+      which browsers may ask, and which one waits
+  ur burner browsers allow 482913
+      connects the browser that shows this number, after your unlock
+
+See also:
+  ur burner browsers remove
+  ur burner logins

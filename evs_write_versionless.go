@@ -58,8 +58,12 @@ func (self *EvsClient) SetVersioningRules(rules func(repoId Id, filePath string,
 }
 
 // The versioning of the version write makes over what the plan read of its path: EvsVersioningFor's answer for these
-// options (evs_plan.go's evsWriteVersioning).
+// options (evs_plan.go's evsWriteVersioning). A caller's nil *EvsWriteOptions, which EvsPathWrite.Options holds as a value
+// other than nil, asks for nothing, as no Options does: the version is the one the write sets itself.
 func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, write *EvsPathWrite, verified *EvsVerifiedPath) (uint32, error) {
+	if self == nil {
+		return write.Versioning, nil
+	}
 	format2 := repo.client.WritesFormat2()
 	if self.Versioning == EvsVersioningOff && !format2 {
 		return 0, fmt.Errorf("%w: versioning off is format 2's, which this build does not write", ErrEvsFormatUnsupported)

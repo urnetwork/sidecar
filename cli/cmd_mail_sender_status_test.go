@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/urhelp"
 )
 
 // Sets the status the fake daemon's mail client answers.
@@ -67,8 +68,10 @@ func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
 		t.Errorf("the lines %q", lines)
 	}
-	if strings.Contains(urMailExamples, urMailNoProver) {
-		t.Error("the help says that ur sends no mail outside the network")
+	for _, command := range urHelpCommand("mail").All() {
+		if strings.Contains(urhelp.Embedded().Page(urHelpCommand("mail"), command), "--ephemeral") {
+			t.Errorf("the help of %s says that ur sends no mail outside the network", command.Name())
+		}
 	}
 }
 

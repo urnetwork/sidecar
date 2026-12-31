@@ -54,7 +54,12 @@ func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(phone.instance.Close)
+	// a phone's own store lets the purges that fall due soon end before it closes, for a time of its clock (§11.7), so a
+	// clock that stands still would hold the close for good
+	t.Cleanup(func() {
+		defer passTestTime(context.Background(), net)()
+		phone.instance.Close()
+	})
 	return phone
 }
 

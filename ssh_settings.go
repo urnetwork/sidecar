@@ -18,6 +18,13 @@ type SshSettings struct {
 	CommandReviewTimeout time.Duration
 	// How often to recheck the authority of a silent command.
 	CommandRecheckInterval time.Duration
+	// One connection carries the commands of one device to an enclave as one user (ssh_command_connection.go): the most
+	// at once, how long it stays open after the last, how long after its evidence a new command may still join it, and
+	// how long one waits for its channel before it takes a connection of its own.
+	ConnectionCommandMaxCount int
+	ConnectionKeepTimeout     time.Duration
+	ConnectionJoinTimeout     time.Duration
+	ConnectionChannelTimeout  time.Duration
 	// QD-1416 bounds the origin-only handshake on a roster read.
 	RemoteHarnessProbeInterval time.Duration
 	// The limit on another device's or an enclave's answer to a launch or a continuation, which reads the session and starts
@@ -53,6 +60,10 @@ func DefaultSshSettings() *SshSettings {
 		EnclaveSessionMaxCount:     64,
 		CommandReviewTimeout:       time.Minute,
 		CommandRecheckInterval:     time.Second,
+		ConnectionCommandMaxCount:  256,
+		ConnectionKeepTimeout:      90 * time.Second,
+		ConnectionJoinTimeout:      10 * time.Minute,
+		ConnectionChannelTimeout:   5 * time.Second,
 		SessionIdleTimeout:         12 * time.Hour,
 		RemoteHarnessProbeInterval: time.Minute,
 		RemoteHarnessStartTimeout:  5 * time.Minute,

@@ -1,8 +1,8 @@
 // The approvals of a run in the console's Needs you pill (DESIGN-UI.md CN6). Each shows the whole action as the daemon
 // built it. Where this device may decide it, Deny and Approve stand under it and Enter answers, as ur approve does on the
-// terminal. Where the network's rules count no approval from this device, it offers Deny alone and names the devices to
-// approve on. One that comes in while the person types counts in the pill and takes over
-// nothing, so no key meant for the prompt can answer it.
+// terminal. Where the network's rules count no approval from this device, or it takes a presence key that the person
+// doesn't have here, it offers Deny alone and names the devices to approve on. One that comes in while the person types
+// counts in the pill and takes over nothing, so no key meant for the prompt can answer it.
 package cli
 
 import (
@@ -73,7 +73,8 @@ func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarness
 	return item, true, nil
 }
 
-// Whether the takeover over the screen is of an approval whose request is not read yet, to be asked for again.
+// Whether the takeover over the screen is of an approval whose request is not read yet, or not whole, to be asked for
+// again.
 func (self *urHarnessLiveScreen) approvalWaits() bool {
 	return self.approvalUnread && self.input.focus == urHarnessFocusTakeover &&
 		strings.HasPrefix(self.input.activePill.subject, urHarnessApprovalSubject) && self.input.activeTakeoverRows() != nil
@@ -91,9 +92,15 @@ func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urH
 			add(key+"-"+strconv.Itoa(index), line, false)
 		}
 	}
-	note("action", approval.text)
 	item, read, err := self.view.approvalHere(ctx, approval)
-	self.approvalUnread = !read
+	// one that lacks the line of a disclosure takes a yes once that is here, so it is asked for again too
+	self.approvalUnread = !read || item != nil && item.AwaitsDisclosure && !item.KeyMissing
+	action := approval.text
+	if item != nil && item.Text != "" {
+		// the request as this device answers it, with the disclosure that opens it, which the run's event is without
+		action = item.Text
+	}
+	note("action", action)
 	if item == nil {
 		if err != nil {
 			note("cause", "This device can't read the request now: "+err.Error())
@@ -102,16 +109,19 @@ func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urH
 		return
 	}
 	approval.requestSha256 = item.RequestSha256
-	if item.Channel == "presence" {
+	if item.Channel == "presence" && !item.KeyMissing {
 		note("presence", "This device made the request, so your presence key signs the answer.")
 	}
-	if item.Uncounted {
+	switch {
+	case item.Uncounted:
 		note("elsewhere", urApproveCountedOn(item))
-	} else if 0 < len(item.Elsewhere) {
+	case item.KeyMissing:
+		note("elsewhere", urApproveKeyedOn(item))
+	case 0 < len(item.Elsewhere):
 		note("elsewhere", "Also waiting on "+strings.Join(item.Elsewhere, ", ")+".")
 	}
 	for _, answer := range []struct{ decision, text string }{{sidecar.SidecarDecisionDeny, "Deny"}, {sidecar.SidecarDecisionApprove, "Approve"}} {
-		if slices.Contains(item.Decisions, answer.decision) {
+		if slices.Contains(urRequestAnswers(item), answer.decision) {
 			add(answer.decision, answer.text, true)
 		}
 	}

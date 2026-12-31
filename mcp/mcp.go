@@ -63,6 +63,8 @@ type McpErrorDrop struct {
 	DropId    string `json:"drop_id"`
 	SignerId  string `json:"signer_id"`
 	NotBefore string `json:"not_before"`
+	// NotBefore, which zoned writes in a call's zone.
+	notBefore time.Time
 }
 
 // err's code and retryable bit when it is a JSON-RPC error, as a handler returns or the wire carries one; ok false
@@ -108,6 +110,24 @@ type McpCall struct {
 	places *sidecar.EvsPlaces
 }
 
+// A network that has a time zone (CO-265), as a Sidecar's.
+type mcpZonedNetwork interface {
+	TimeZone() *sidecar.TimeZone
+}
+
+var _ mcpZonedNetwork = (*mcpSidecarNetwork)(nil)
+
+// The zone that the call's times are read and written in, nil where its network can't say, which is UTC.
+func (self *McpCall) timeZone() *sidecar.TimeZone {
+	if self == nil {
+		return nil
+	}
+	if zoned, ok := self.Network.(mcpZonedNetwork); ok {
+		return zoned.TimeZone()
+	}
+	return nil
+}
+
 // Keeps when an action the gate passed for this call was done, where that was before the call: the result's done_before.
 func (self *McpCall) noteUse(outcome *sidecar.SidecarOutcome) {
 	if at, before := outcome.DoneBefore(); before {
@@ -127,11 +147,7 @@ func (self *McpCall) doneBefore() string {
 	if self == nil {
 		return ""
 	}
-	millis := self.doneBeforeMillis.Load()
-	if millis == 0 {
-		return ""
-	}
-	return time.UnixMilli(millis).UTC().Format(time.RFC3339)
+	return self.timeZone().MillisText(self.doneBeforeMillis.Load())
 }
 
 // The session a request came on, which the server's middleware puts in every request's context. Nil outside one.

@@ -1,0 +1,18 @@
+ur plan background: whether runs that nobody started use the plan
+
+Whether scheduled and automatic runs on this device may use the plan while you
+are away. They count toward its limit. ur asks for your yes.
+
+Options:
+  on   they may
+  off  only what you start yourself uses it
+
+Examples:
+  ur plan background chatgpt on
+      your scheduled programs may use the ChatGPT plan
+  ur plan background chatgpt off
+      only what you start uses it
+
+See also:
+  ur plan ls
+  ur program

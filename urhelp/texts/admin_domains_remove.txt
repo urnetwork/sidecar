@@ -1,0 +1,13 @@
+ur admin domains remove: stop using a domain of yours
+
+Everything that uses the domain stops working, such as mail, sites and sign-in
+under its name. ur asks nothing on the terminal: you agree in your browser.
+
+Examples:
+  ur admin domains remove plum.example
+      the network doesn't use it any more
+  ur admin domains remove plum.example --device
+      the same, from a server
+
+See also:
+  ur admin domains

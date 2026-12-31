@@ -34,10 +34,20 @@ type shell struct {
 	user      string
 	host      string
 	now       func() time.Time
-	zone      *time.Location
+	zone      func() *time.Location
 	started   time.Time
+	// What ifconfig shows, nil for nothing.
+	interfaces func(ctx context.Context) ([]*Interface, error)
 	// The number of the first script's process.
 	pid int
+	// See Args.Builtins, Args.Columns and Args.Crashed.
+	builtins map[string]Command
+	columns  func() int
+	crashed  func()
+	// The terminal's streams as the caller gave them, where columns is set.
+	terminals []any
+	// How many commands run.
+	runningCount atomic.Int64
 	// PATH names no folder that has the commands here, as another system's doesn't, so that it says nothing about them.
 	pathIgnored bool
 
@@ -54,7 +64,9 @@ type shell struct {
 // is closed. So each such error is said and noted, and the statement's checkSaved, which prepare adds, fails for it.
 type redirectedFile struct {
 	File
-	name    string
+	name string
+	// As the script names it.
+	shown   string
 	appends bool
 	written atomic.Bool
 	closed  func(err error)
@@ -73,6 +85,12 @@ func (self *redirectedFile) Close() error {
 		self.closed(err)
 	}
 	return err
+}
+
+// Whether the file still has what stood in it, and is written once the command has ended.
+func (self *redirectedFile) isHeld() bool {
+	_, ok := self.File.(*secondFile)
+	return ok
 }
 
 func (self *shell) noteUnsaved(place uint) {
@@ -111,6 +129,8 @@ type scriptArgs struct {
 	stdin   io.Reader
 	stdout  io.Writer
 	stderr  io.Writer
+	// Ends what a typed script runs in the background.
+	background context.Context
 }
 
 func cleanDir(dir string) string {
@@ -281,6 +301,12 @@ func (self *outputBudget) take(count int) int {
 	taken := min(int64(count), self.leftByteCount)
 	self.leftByteCount -= taken
 	return int(taken)
+}
+
+func (self *outputBudget) left() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftByteCount
 }
 
 // Waits for a write that is on its way, and takes no other.

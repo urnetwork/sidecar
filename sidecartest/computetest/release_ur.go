@@ -5,14 +5,14 @@
 //
 // What a release's `ur` believes about itself is written into its source by the release and the key ceremony: its
 // version, the release keys it pins, its signed list of featured skills and its local models. A build from this tree has
-// no version, and pins the real keys, which no test signs with. BuildFakeReleaseUr builds the same source with those
+// no version, and pins our own keys, which no test signs with. BuildFakeReleaseUr builds the same source with those
 // declarations alone read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails
 // with ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
 //
 //	Version    sidecar.Version, spelled as a binary carries it, 2026.12.1+1
 //	Pair       the release keys, in the place of releasesig.ReleaseKeys wherever ur checks with them: its updates
 //	           (cli/cmd_update.go), the compute policy (attest_policy_verify.go) and an enclave's release
-//	           (cloud_enclave_release.go). None until the region is written, so it refuses every update
+//	           (cloud_enclave_release.go). Our own until the region names some, so it refuses every test release
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
 //	Models     infer_manifest.json, the engines and local models the release offers
 //	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, where it asks who
@@ -21,7 +21,8 @@
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	Lacks      acl_compute_features.go's registrations, the authorization features an older release does not implement
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
-//	ChromeIds  nativehost/ids.json's extension ids, which the native host's manifests name and it serves
+//	ChromeIds  nativehost/ids.json's extension ids, which the native host's manifests name and it serves. cli/commands.go
+//	           gets them, since the root package, which has the region, cannot import nativehost
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -59,7 +60,7 @@ var (
 
 const (
 	// What the region starts with, found in the binary to write it.
-	fakeReleaseRegionMagic = "ur computetest release region 01"
+	fakeReleaseRegionMagic = "ur computetest release region 02"
 	// The region: the magic, eight bytes of length and the JSON, zeros after it. Room for a featured list of every
 	// reserved name.
 	fakeReleaseRegionByteCount = 1024 * 1024
@@ -95,8 +96,6 @@ import (
 	"sync"
 
 	"github.com/urnetwork/connect/releasesig"
-
-	"github.com/urnetwork/sidecar/nativehost"
 )
 
 //go:embed zz_computetest_release_region.bin
@@ -119,20 +118,21 @@ func computetestLacks(feature AuthFeature) bool {
 	return slices.Contains(ComputetestRelease().Lacks, feature.String())
 }
 
-func init() {
-	nativehost.ComputetestIds = func(shipped []byte) []byte {
-		if ComputetestRelease().ChromeIds == nil {
-			return shipped
-		}
-		ids, err := json.Marshal(map[string][]string{"chrome": ComputetestRelease().ChromeIds, "firefox": {}})
-		if err != nil {
-			panic(err)
-		}
-		return ids
+func ComputetestNativeHostIds() []byte {
+	if ComputetestRelease().ChromeIds == nil {
+		return nil
 	}
+	ids, err := json.Marshal(map[string][]string{"chrome": ComputetestRelease().ChromeIds, "firefox": {}})
+	if err != nil {
+		panic(err)
+	}
+	return ids
 }
 
-func ComputetestReleaseKeys(releasesig.Keys) releasesig.Keys {
+func ComputetestReleaseKeys(shipped releasesig.Keys) releasesig.Keys {
+	if ComputetestRelease().Ed25519 == nil {
+		return shipped
+	}
 	keys := releasesig.Keys{}
 	for _, key := range ComputetestRelease().Ed25519 {
 		keys.Ed25519 = append(keys.Ed25519, key)
@@ -236,8 +236,9 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		`${1}sidecar.ComputetestGoos(runtime.GOOS), grokTui: sidecar.ComputetestRelease().GrokTui,`},
 	{"acl_compute_features.go", regexp.MustCompile(`(?m)^(func registerAuthFeature\(feature AuthFeature, fragment \[\]byte\) \{)$`),
 		"${1}\n\tif computetestLacks(feature) {\n\t\treturn\n\t}"},
-	{"nativehost/ids.go", regexp.MustCompile(`(?m)^var idsJson \[\]byte$`), "var idsJson []byte\n\nvar ComputetestIds = func(shipped []byte) []byte { return shipped }"},
-	{"nativehost/ids.go", regexp.MustCompile(`(?m)^\treturn ParseIds\(idsJson\)$`), "\treturn ParseIds(ComputetestIds(idsJson))"},
+	{"cli/commands.go", regexp.MustCompile(`(?m)^(\t+nativeHostIds:\s+)embeddedNativeHostIds,$`),
+		"${1}func() (*nativeHostIds, error) {\n\t\t\tif ids := sidecar.ComputetestNativeHostIds(); ids != nil {\n\t\t\t\treturn parseNativeHostIds(ids)\n\t\t\t}\n" +
+			"\t\t\treturn embeddedNativeHostIds()\n\t\t},"},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -393,9 +394,9 @@ func (self *FakeReleaseUr) Script(name string) ([]byte, error) {
 type FakeReleaseUrArgs struct {
 	// The release, 2026.12.1-1; empty is a build from source.
 	Version string
-	// The pair it pins; nil pins none.
+	// The pair it pins; nil keeps our own keys, which sign no test release.
 	Pair *FakeReleasePair
-	// The spare it pins beside Pair, whose signatures it takes as well; nil pins none.
+	// The spare it pins beside Pair, either of whose keys signs in the place of Pair's of its kind; nil pins none.
 	Spare *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
@@ -420,6 +421,9 @@ type FakeReleaseUrArgs struct {
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
 	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
 		ChromeIds: args.ChromeIds, Lacks: args.Lacks}
+	if args.Pair == nil && args.Spare != nil {
+		return nil, fmt.Errorf("%w: a spare pair beside no pair", ErrFakeReleaseArgs)
+	}
 	for _, pair := range []*FakeReleasePair{args.Pair, args.Spare} {
 		if pair != nil {
 			region.Ed25519 = append(region.Ed25519, pair.ed25519Public())

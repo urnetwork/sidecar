@@ -135,6 +135,7 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionGitPush,
 	SidecarActionAssistantUse,
 	SidecarActionGivenFolderChange,
+	SidecarActionRepositoryCreate,
 }
 
 // A refusal's reason for the log, set on every leg with a gate to refuse (approval_refusal.go), and read after init.
@@ -282,6 +283,10 @@ func (self *Sidecar) tellAuthorized(kind SidecarActionKind, err error) {
 	switch {
 	case err == nil:
 	case errors.As(err, &pending):
+		if pending.Shared {
+			// announced as it was filed
+			return
+		}
 		approvalId := pending.ApprovalId
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &approvalId})
 	default:

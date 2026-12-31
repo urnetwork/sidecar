@@ -425,7 +425,8 @@ func (self *storageExportTestStore) export(t *testing.T, root string, stopAfter 
 	defer cancel()
 	snapshot, err := sidecar.NewStorageExportSnapshot(ctx, self.networkId, hold, nil)
 	if err != nil {
-		t.Fatal(err)
+		// a log that doesn't read ends the export here
+		return nil, err
 	}
 	folder, err := sidecar.NewStorageDirFolder(root)
 	if err != nil {
@@ -773,7 +774,8 @@ func TestStorageExportRefusesALogThatDoesNotReplay(t *testing.T) {
 	}
 }
 
-// A store with no log has no export, and a Sidecar that holds no store fails closed.
+// A store with no log has no export, and a Sidecar with no identity to sign one fails closed; so does one that holds no
+// store (TestStorageExportOfNoHeldStore).
 func TestStorageExportFailsClosed(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	backend := newStorageExportTestBackend(t, clock, nil)

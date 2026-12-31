@@ -523,6 +523,21 @@ func newStoreDesignationLogTestAfter(t *testing.T, before func(net *testConfigNe
 	}
 }
 
+// Gives the device under test the engine that brings one store's files into another, as every program that moves storage has
+// it: with no store standing, as while the holder is suspended, a program without it names no device but itself
+// (DesignateStoreHolder).
+func (self *storeDesignationLogTest) bringsFiles(t *testing.T) {
+	t.Helper()
+	networkId := self.sidecar.currentIdentity().NetworkId
+	self.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
+	func() {
+		self.sidecar.stateLock.Lock()
+		defer self.sidecar.stateLock.Unlock()
+		self.sidecar.networkId = &networkId
+	}()
+	installTestStorageMerge(t, self.sidecar)
+}
+
 // Has the device under test see the log as it stands now, and sign at that position.
 func (self *storeDesignationLogTest) follow() {
 	state := self.net.log.State()
@@ -579,12 +594,9 @@ func TestStoreDesignationEndsEveryOtherOne(t *testing.T) {
 
 	// the holder suspended as another is named does not hold the store again once the suspension ends
 	log := newStoreDesignationLogTest(t)
-	net := log.net
 	// with no holder that stands, a device names another one only where what the devices saved is brought over
-	networkId := log.sidecar.currentIdentity().NetworkId
-	log.sidecar.instance, _ = newIdentityTestSecrets(t, networkId)
-	log.sidecar.networkId = &networkId
-	installTestStorageMerge(t, log.sidecar)
+	log.bringsFiles(t)
+	net := log.net
 	suspendId := aclTestSuspendId("the holder")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: log.holder.sidecarId.Bytes(), SuspendId: suspendId})
 	log.follow()

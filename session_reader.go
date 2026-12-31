@@ -8,6 +8,9 @@
 //	open      Open fetches the run's bodies, its nodes' and its blobs', only now, as a run is opened, continued,
 //	          forked or exported (RecordReader.FetchBodies), each held to its header's commitment as it comes; a log's
 //	          mirror fetches every body at its syncs
+//	checked   Open refuses a run that holds an entry nobody checked. Another run may go on from the last entry before it
+//	          that was, and rests on nothing after that: OpenChecked gives the run without what nobody checked, for
+//	          what follows a parent link into it (session_rebuild.go, file_open_mention.go)
 //	writers   a run's nodes are its runner's, the writer of its model calls, or of most of its nodes where it holds
 //	          none: a node another writer filed in the run is shown invalid and alarmed
 //	chains    each node held to its item_sha256, or its same_as node's, its parts' references in its item, and its
@@ -69,6 +72,8 @@ type SessionReadNode struct {
 	Untrusted bool
 	// A different writer whose native Harness accounting this device cannot trust.
 	untrustedAccounting bool
+	// Seq is this device's guess, which keeps the order alone: the entry waits in the spool and gets its number as it is sealed.
+	unnumbered bool
 	// Each part's bytes assembled from its pieces and checked, by pointer; a part omitted or not held is absent.
 	PartBytes map[string][]byte
 }
@@ -97,6 +102,8 @@ type SessionReadCall struct {
 	TimeMillis      int64
 	// Nil while its body is not held.
 	Body *protocol.ModelCallBody
+	// SessionReadNode.unnumbered
+	unnumbered bool
 }
 
 // A run's session as one read found it.
@@ -117,6 +124,8 @@ type SessionRunView struct {
 	unheld bool
 	// some node of the run is not held whose words are not gone for good
 	unread bool
+	// OpenChecked left out entries that nobody checked, so an unknown node id may be one of theirs
+	leftOut bool
 }
 
 // The node of nodeId, false while no held node of the run has it.
@@ -199,15 +208,49 @@ func (self *SessionReader) openShown(ctx context.Context, logId Id, runId Id, tr
 
 // Only the storage tree requests membership. Its view stays local to the projection.
 func (self *SessionReader) open(ctx context.Context, logId Id, runId Id, treeParts sessionTreeParts, shown bool) (*SessionRunView, error) {
-	reader := self.record.reader
-	if err := reader.Sync(ctx, logId); err != nil {
-		return nil, err
-	}
-	fetched, err := reader.fetchBodies(ctx, logId, recordBodySelection{sessionRunId: &runId})
+	fetched, err := self.fetchRun(ctx, logId, runId)
 	if err != nil {
 		return nil, err
 	}
 	return self.viewWithParts(logId, runId, fetched, treeParts, shown)
+}
+
+// The run opened without the entries that nobody checked (the file header's checked row): they count for nothing in the
+// view, a node that hangs from one keeps an unread parent, and ErrSessionRunUnchecked where no other is left. An entry
+// that only a later one vouches for is in it, its node's Right saying so.
+func (self *SessionReader) OpenChecked(ctx context.Context, logId Id, runId Id) (*SessionRunView, error) {
+	fetched, err := self.fetchRun(ctx, logId, runId)
+	if err != nil {
+		return nil, err
+	}
+	return self.checkedView(logId, runId, fetched)
+}
+
+// Syncs the log and fetches the run's bodies, and answers how many came.
+func (self *SessionReader) fetchRun(ctx context.Context, logId Id, runId Id) (int, error) {
+	reader := self.record.reader
+	if err := reader.Sync(ctx, logId); err != nil {
+		return 0, err
+	}
+	return reader.fetchBodies(ctx, logId, recordBodySelection{sessionRunId: &runId})
+}
+
+// OpenChecked's view over what the reader holds now.
+func (self *SessionReader) checkedView(logId Id, runId Id, fetched int) (*SessionRunView, error) {
+	auth := self.record.writer.auth()
+	entries := self.record.reader.sessionViewEntries(logId, runId)
+	count := len(entries)
+	entries = slices.DeleteFunc(entries, func(entry *RecordReadEntry) bool { return entry.Right == RecordEntryRightUnchecked })
+	leftOut := len(entries) != count
+	if leftOut && len(entries) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrSessionRunUnchecked, runId)
+	}
+	view, err := self.viewEntries(context.Background(), logId, runId, entries, auth, sessionViewOptions{fetched: fetched, unheld: leftOut, alarm: true})
+	if err != nil {
+		return nil, err
+	}
+	view.leftOut = leftOut
+	return view, nil
 }
 
 // The run's view over what the reader holds now, checked, for what Open is for.
@@ -290,7 +333,7 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			node := &SessionReadNode{
 				EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(),
 				TimeMillis: header.GetTimeMillis(), State: entry.State, Flagged: entry.Flagged, Source: RecordSource(header.GetSource()),
-				Right: entry.Right,
+				Right: entry.Right, unnumbered: entry.unnumbered,
 			}
 			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
 			// a device's merge vouches for the writer, whatever the log says of its id since (record_merge_vouched.go)
@@ -325,7 +368,8 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 			}
 			view.Blobs[entry.EntryId] = blob
 		case RecordKindModelCall:
-			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis()}
+			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis(),
+				unnumbered: entry.unnumbered}
 			if entry.BodySource() != nil && !entry.BodyInvalid {
 				body := &protocol.ModelCallBody{}
 				if proto.Unmarshal(entry.BodyBytes(), body) == nil {

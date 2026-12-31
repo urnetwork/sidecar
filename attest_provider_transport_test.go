@@ -32,6 +32,8 @@ func TestComputePolicyTeeTransportReadsLegacyProviders(t *testing.T) {
 		`"schemes": ["`+ComputePolicySchemeChutesE2e+`"]`,
 		`"schemes": ["`+ComputePolicySchemeEnclave+`"]`,
 	)
+	// how many GPUs a model uses is Chutes' lines' alone
+	enclaveDocument = bytes.Replace(enclaveDocument, []byte(`, "gpu_count": 8}`), []byte(`}`), 1)
 	for _, document := range [][]byte{remoteDocument, enclaveDocument} {
 		policy, err := testAttestVerifyDocument(t, document)
 		if err != nil {

@@ -369,24 +369,37 @@ func (self *evsPrefixJudge) writtenOverEvents(ctx context.Context, repo *EvsRepo
 	}
 }
 
-// A ref's name by its id: main's, else the name its head seals for the repo's readers.
+// A ref's name by its id: main's, the index's and the git-lfs store's, which seal none, else the name its head seals for the
+// repo's readers (listedRefName). ErrEvsSealInvalid for one whose name no key of this device opens.
 func (self *EvsRepo) prefixRefName(ctx context.Context, refId Id) ([]byte, error) {
 	mainId, err := self.resolveRefId(ctx, EvsMainRefName, nil)
 	if err != nil {
 		return nil, err
 	}
-	if mainId == refId {
+	reserved, err := self.reservedRefIds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch refId {
+	case mainId:
 		return EvsMainRefName, nil
+	case reserved.indexRefId:
+		return EvsIndexRefName, nil
+	case reserved.lfsRefId:
+		return EvsLfsRefName, nil
 	}
 	head, err := self.pinnedHead(ctx, refId)
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := newEvsReadKeys(self).manifest(ctx, head.Head.GetGeneration())
+	refName, err := self.listedRefName(ctx, newEvsReadKeys(self), refId, head.Head)
 	if err != nil {
 		return nil, err
 	}
-	return EvsOpenRefName(manifest, refId, head.Head.GetSealedRefName())
+	if refName == nil {
+		return nil, fmt.Errorf("%w: the name of ref %s", ErrEvsSealInvalid, refId)
+	}
+	return refName, nil
 }
 
 // A repo's repair spend inside the bounds' windows at now.
@@ -643,10 +656,8 @@ func (self *EvsClient) prefixRefs(ctx context.Context, judge *evsPrefixJudge, re
 		ref := &EvsPrefixRef{RefId: refId, Mode: head.GetRefMode(), PinVersion: head.GetAuth().GetVersion()}
 		if refId == mainId {
 			ref.Name = EvsMainRefName
-		} else if manifest, err := newEvsReadKeys(repo).manifest(ctx, head.GetGeneration()); err == nil {
-			if name, err := EvsOpenRefName(manifest, refId, head.GetSealedRefName()); err == nil {
-				ref.Name = name
-			}
+		} else if name, err := repo.listedRefName(ctx, newEvsReadKeys(repo), refId, head); err == nil {
+			ref.Name = name
 		}
 		switch {
 		case head.GetDeleted():

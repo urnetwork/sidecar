@@ -15,3 +15,11 @@ func urFileSurface(urTty) (*bufio.Reader, int, int, error) { return nil, 0, 0, e
 func urFileInputReady(input int, remaining time.Duration) (bool, error) {
 	return false, errUrNoTty
 }
+
+// No question is asked here.
+func urTtyWaits(urTty, func(input int) error) {}
+
+// Nothing is drawn here.
+func urTerminalDraws(int) (restore func()) { return func() {} }
+
+func setUrTerminalEcho(int, bool) error { return errUrNoTty }

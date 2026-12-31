@@ -11,7 +11,15 @@
 //	        derived from repo_id; at most RepoFileByteCount, 8 KiB, its double signature 3,373 B of it (§16.11 under
 //	        owner decision 821), stored padded to 2 KiB steps alike, so evs cannot tell the two apart
 //	write   WriteRepoFile: a device holding D-MCP-35's right on the repo now, for an item that passes DirectoryCheckItem
-//	        as this sidecar's; the seq journaled before the put; a path conflict syncs once and puts again
+//	        as this sidecar's; the seq journaled before the put; a path conflict syncs once and puts again. The file
+//	        holds one item, so a put replaces the version there for every reader: an item is never put over one of a
+//	        higher version this copy accepted, nor a full one over a marker of its own version, but refused as a path
+//	        conflict, and its writer, who had not read that version, builds it anew above what stands. Nor does any
+//	        item, a marker included, go over a version this copy holds and has not judged, its push's pin ahead of the
+//	        state: it may be another admin's marker, and its version and seq, which a marker must rise above for its
+//	        readers to take it, count only once judged. One sync judges it where the state has reached its pin since;
+//	        else the put is refused as a path conflict until then, as evs refuses a push pinned below its ref's head
+//	        (§11.12's fence). A put names the version these checks saw, so one that arrives after them conflicts
 //	read    a version counts only by its push's signer and auth pin (I-EVS-14): the Signed's signer is the push's, both
 //	        signatures verifying, network_id this network's, repo_id the path's, seq above the last version this copy
 //	        accepted there, at within 4,096 positions before its push's auth pin and on the reader's chain, and its
@@ -260,6 +268,20 @@ func (self *DirectoryClient) readRepoFileWritten(repoId Id) (uint64, error) {
 	return document.Seq, nil
 }
 
+// Whether item may not go over the version of its repo's file this copy accepted last: one of a higher version, or a
+// private marker of its own version that item, a full one, would lift.
+func (self *directoryFiles) repoItemBehind(path string, item *protocol.Announcement) bool {
+	accepted := self.acceptedAt(path)
+	if accepted == nil || accepted.repo == nil {
+		return false
+	}
+	held := accepted.repo.File.GetItem()
+	if held.GetVersion() == item.GetVersion() {
+		return held.GetWhere().GetPrivate() && !item.GetWhere().GetPrivate()
+	}
+	return item.GetVersion() < held.GetVersion()
+}
+
 // Puts a repo's file holding item, a repo item or its private marker as this sidecar's, from the version the copy
 // read: see the file's header's write row. The caller builds item, redacted, at the version it means (RECORD-M10-03's
 // repo writes, the repair's rewrite).
@@ -298,6 +320,20 @@ func (self *DirectoryClient) WriteRepoFile(ctx context.Context, item *protocol.A
 	writer.writeLock.Lock()
 	defer writer.writeLock.Unlock()
 	for attempt := 0; ; attempt += 1 {
+		// read once, before the checks: the put goes over this version or none
+		standing := self.cardPathFile(path)
+		if self.files().unjudged(standing) {
+			if attempt == 0 {
+				if err := self.Sync(ctx); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return nil, fmt.Errorf("directory repo file: a version this device cannot judge yet stands: %w", &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT})
+		}
+		if self.files().repoItemBehind(path, item) {
+			return nil, fmt.Errorf("directory repo file: a newer version stands: %w", &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT})
+		}
 		journaled, err := self.readRepoFileWritten(repoId)
 		if err != nil {
 			return nil, err
@@ -337,7 +373,7 @@ func (self *DirectoryClient) WriteRepoFile(ctx context.Context, item *protocol.A
 		}
 		testHookBarrier("directory.repo_file.before", hookKey)
 		pathVersion, err := self.PutCard(ctx, &DirectoryCardWrite{
-			PushId: NewId(), Path: path, IfVersion: self.cardPathVersion(path), Content: content, AuthPin: repoFile.GetAt(),
+			PushId: NewId(), Path: path, IfVersion: directoryFileCasVersion(standing), Content: content, AuthPin: repoFile.GetAt(),
 		})
 		testHookBarrier("directory.repo_file.after", hookKey)
 		if err != nil && directoryPathConflict(err) && attempt == 0 {

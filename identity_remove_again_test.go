@@ -7,7 +7,6 @@ package sidecar
 import (
 	"fmt"
 	"net/http"
-	"runtime"
 	"testing"
 	"time"
 
@@ -131,20 +130,12 @@ func newRemoveAgainTestAuthority(t *testing.T, world *revokeTestWorld, count int
 func removeAgainRound(t *testing.T, sidecar *Sidecar, sinceMs int64) {
 	t.Helper()
 	sidecar.noteRestoredSince(sinceMs)
-	deadline := time.Now().Add(removeTestAwaitTimeout)
-	for {
+	testAwaitDone(t, "the round's end", func() bool {
 		again := &sidecar.removesAgain
 		again.stateLock.Lock()
-		running := again.running
-		again.stateLock.Unlock()
-		if !running {
-			return
-		}
-		if deadline.Before(time.Now()) {
-			t.Fatal("the round did not end")
-		}
-		runtime.Gosched()
-	}
+		defer again.stateLock.Unlock()
+		return !again.running
+	})
 }
 
 func TestRemovalsGoAgainOnceAfterARestore(t *testing.T) {

@@ -77,8 +77,19 @@ func harnessCopiesOf(workspace *harnessWorkspace) []Id {
 }
 
 // Who writes a repository's commits, as EvsRepoRemotes says it, for one of files alone too. A repository that this device
-// hasn't opened yet is opened for it, and "" is one that has no commit, or that can't be reached now.
+// hasn't opened yet is opened for it, and "" is one that has no commit and wasn't made for Git, or can't be reached now.
 func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
+	if held := harnessHeldRepoMode(ctx, network, repoId); held != "" {
+		return held
+	}
+	if harnessMadeForGit(ctx, network)[repoId] {
+		return scriptRefModeGit
+	}
+	return ""
+}
+
+// harnessRepoMode by what the repository holds alone: "" for one with no commit, whatever it was made for.
+func harnessHeldRepoMode(ctx context.Context, network harnessDesignNetwork, repoId Id) string {
 	kind := network.RepoKind(repoId)
 	if !EvsRepoKindHasRemote(kind) {
 		return scriptRefModeFile
@@ -94,6 +105,29 @@ func harnessRepoMode(ctx context.Context, network harnessDesignNetwork, repoId I
 	return mode()
 }
 
+// A network that knows which repositories their person made for Git, which one with nothing in it doesn't show.
+type harnessGitMadeNetwork interface {
+	madeForGit(ctx context.Context) map[Id]bool
+}
+
+func (self *harnessSidecarNetwork) madeForGit(ctx context.Context) map[Id]bool {
+	setup, err := self.sidecar.GitHostSetup()
+	if err != nil {
+		return nil
+	}
+	repoIds, _ := setup.RepositoriesForGit(ctx)
+	return repoIds
+}
+
+// The network's repositories that were made for Git, nil for a network that doesn't know. Only one without a mode is
+// asked for: what a repository holds says more.
+func harnessMadeForGit(ctx context.Context, network harnessDesignNetwork) map[Id]bool {
+	if made, ok := network.(harnessGitMadeNetwork); ok {
+		return made.madeForGit(ctx)
+	}
+	return nil
+}
+
 // Opens the working copy of a repository in a workspace, nil for none. Set where the bundled git is part of the build.
 var harnessOpenCopy func(workspace *harnessWorkspace, network harnessDesignNetwork, repoId Id) (*harnessCopy, error)
 
@@ -103,6 +137,27 @@ var harnessMakeCopy func(ctx context.Context, call *HarnessCall, repoId Id) erro
 
 // A change in a Git repository by an agent that has no git to publish it with.
 var errHarnessCopyNoGit = errors.New("nothing was changed: this is a Git repository, and you have no git to commit with. evs_write saves one file there as a commit of its own")
+
+// The first file of a repository that was made for Git, by an agent that has no git. Saved as a file, it would make the
+// repository one of files for good.
+var errHarnessCopyFirst = errors.New("nothing was changed: this repository is for Git and still empty, and its first commit takes git, which you don't have. Say so in your last message")
+
+// Makes the working copy for an evs_write whose repository was made for Git and is still empty: a first file by itself
+// would make it one of files. Nothing for every other repository.
+func harnessFirstCopy(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, repoId Id) error {
+	if !harnessMadeForGit(ctx, network)[repoId] || harnessHeldRepoMode(ctx, network, repoId) != "" {
+		return nil
+	}
+	if harnessMakeCopy == nil || harnessCopyAway(call) {
+		return errHarnessCopyFirst
+	}
+	if err := harnessMakeCopy(ctx, call, repoId); errors.Is(err, errHarnessCopyNoGit) {
+		return errHarnessCopyFirst
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
 
 // One working copy, open. Its folder is a path of the workspace.
 type harnessCopy struct {
@@ -188,7 +243,7 @@ func (self *harnessCopy) Remove(name string) error {
 
 // Makes the change of an evs_write or an evs_delete in the working copy that the run has of the repository, false where it
 // has none.
-func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork) (bool, error) {
+func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, look *harnessQuietLook) (bool, error) {
 	copied, err := harnessCopyOf(ctx, network, self.repoId)
 	if err != nil || copied == nil {
 		return false, err
@@ -212,7 +267,12 @@ func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesi
 		return false, errHarnessPlaceFolder
 	case self.remove && err != nil:
 		return false, harnessCopyError(err)
-	case self.remove:
+	}
+	self.standing = &harnessCopyStanding{isThere: err == nil}
+	if err == nil && !self.remove {
+		self.standing.read, _ = look.readCopy(withEvsContentGuard(ctx, look.guard), harnessShellPlace{repoId: self.repoId, path: self.path})
+	}
+	if self.remove {
 		if err := copied.Remove(self.path); err != nil {
 			return false, harnessCopyError(err)
 		}
@@ -220,6 +280,12 @@ func (self *harnessEvsWritePlan) intoCopy(ctx context.Context, tool *harnessDesi
 		return true, nil
 	}
 	return true, copied.WriteFile(self.path, self.content)
+}
+
+// A file of a working copy before a change: whether it was there, and what it held where that may be shown.
+type harnessCopyStanding struct {
+	isThere bool
+	read    *harnessShellRead
 }
 
 // The repository's calls as ctx's call reads them: its files as the call's working copy has them, where there is one.

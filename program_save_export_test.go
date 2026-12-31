@@ -73,6 +73,9 @@ func (self *ProgramSaverForTest) Open(open func()) {
 	self.saver.open = func(context.Context) { open() }
 }
 
+// Open, with the context that the question ends with.
+func (self *ProgramSaverForTest) OpenWithin(open func(ctx context.Context)) { self.saver.open = open }
+
 // The person closes the window from now on, until what is answered here is called.
 func (self *ProgramSaverForTest) Refuse() (accept func()) {
 	answer := self.saver.answer

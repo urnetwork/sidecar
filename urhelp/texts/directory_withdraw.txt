@@ -1,0 +1,18 @@
+ur directory withdraw: take back what this device announced
+
+For a session or this computer's own entry. It shows no more, while what was
+said before can be read until it ages out or an admin erases it. For a
+repository it is ur directory revoke.
+
+Options:
+  <id>  the entry, by the id that ur directory ls shows
+
+Examples:
+  ur directory withdraw 01a2c0c8-cf40-cc73-c035-5bf388cf31d4
+      takes that entry back
+  ur directory withdraw 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 --network=plum-team
+      the same in the network plum-team
+
+See also:
+  ur directory revoke
+  ur directory erase

@@ -226,7 +226,7 @@ func recordExportOcsf(auth RecordAuthView, entry *RecordReadEntry, fields map[st
 		}
 	default:
 		switch {
-		case kind == RecordKindCoverage, kind == RecordKindRetention, kind == RecordKindContext && recordExportNumber(fields, "stage") == 2:
+		case kind == RecordKindCoverage, kind == RecordKindRetention, kind == RecordKindShownAgain, kind == RecordKindContext && recordExportNumber(fields, "stage") == 2:
 			activityId = recordOcsfActivityUpdate
 		case kind == RecordKindErasure:
 			activityId = recordOcsfActivityDelete

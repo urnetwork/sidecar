@@ -75,7 +75,7 @@ func (self *EvsPlaceNetworkError) Error() string {
 	}
 	text := "that address isn't of this session's network, whose addresses begin with " + self.Own + "/"
 	if self.Here != "" {
-		text += ": " + self.Here + " is a repository of it"
+		text += ": " + harnessShownName(self.Here) + " is a repository of it"
 	}
 	return text
 }
