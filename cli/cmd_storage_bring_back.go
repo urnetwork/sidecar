@@ -257,6 +257,9 @@ func urStorageBringBackLine(part *sidecar.StorageBringBackPart) string {
 	if part.CanChoose && 0 < part.ByteCount {
 		line += ", " + urStorageSizeText(part.ByteCount)
 	}
+	if part.Stayed == sidecar.StorageStaysGit || part.Stayed == sidecar.StorageStaysGitFile {
+		return line + ". " + urStorageStaysText(part.Stayed)
+	}
 	if as := urSearchSafe(part.As); as != "" {
 		line += ", comes in as " + as
 	}

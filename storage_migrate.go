@@ -318,6 +318,9 @@ const (
 	SidecarMigrationClashName      = "name"
 	SidecarMigrationClashSingleton = "singleton"
 	SidecarMigrationClashDiverged  = "diverged"
+	// one of these, or a later part of a repo the destination holds by id, with git's history to bring, which isn't merged
+	// here (storageMergeGitCheck): merge is no choice
+	SidecarMigrationClashGit = "git"
 )
 
 // How a clash is resolved.
@@ -659,7 +662,8 @@ type StorageMigrationEngineArgs struct {
 	// config merge closed before it reads anything.
 	Config StorageConfigMergeSeam
 	// A directory of this device's a merge may use for scratch, and the system git by its absolute path: a git
-	// merge's exports (storage_migrate_merge_git.go). Either empty refuses a git merge before it writes.
+	// merge's exports (storage_migrate_merge_git.go). Either empty refuses a git merge before it writes. A Sidecar's own
+	// engine has neither yet (incomplete).
 	ScratchDir string
 	GitPath    string
 	// The merges' limits, nil for DefaultStorageMergeSettings (storage_migrate_merge.go's incomplete row).

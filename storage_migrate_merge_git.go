@@ -1,7 +1,10 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
 // A git-mode ref's merge (§11.12's merge table's git row, DESIGN-UI ST8 and D-UI-6; FS-133), on the desktop legs,
-// whose import runs through a mount's sync engine (evs_local_import.go):
+// whose import runs through a mount's sync engine (evs_local_import.go). Nothing wires it yet: no program gives the
+// migration engine a scratch directory and a git, and a move's client of the destination has no mounts. So
+// storageMergeGitCheck refuses on every device, ur's daemon included, and a clash offers no merge of git's history (owner
+// decision 1744):
 //
 //	export    the source's ref rebuilt as plain git into a scratch repository under the engine's ScratchDir (the
 //	          export's own oids, evs_export.go), fresh each run since export takes no directory that holds one; a ref
@@ -49,14 +52,14 @@ func init() {
 // Whether args can run a git merge (see the file header's last paragraph).
 func storageMergeGitPreflight(args *StorageMergeArgs) error {
 	if !filepath.IsAbs(args.ScratchDir) || !filepath.IsAbs(args.GitPath) {
-		return fmt.Errorf("%w: a git merge's scratch directory and git by absolute paths", ErrStorageMergeRefused)
+		return fmt.Errorf("%w: %w: a git merge's scratch directory and git by absolute paths", ErrStorageMergeRefused, errStorageMergeNoGit)
 	}
 	client := args.Destination.Client()
 	client.stateLock.Lock()
 	_, importer := client.localTier.(evsLocalImporter)
 	client.stateLock.Unlock()
 	if !importer {
-		return fmt.Errorf("%w: no mount registry the destination's import runs through", ErrStorageMergeRefused)
+		return fmt.Errorf("%w: %w: no mount registry the destination's import runs through", ErrStorageMergeRefused, errStorageMergeNoGit)
 	}
 	return nil
 }

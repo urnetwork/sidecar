@@ -6,7 +6,7 @@
 //	Files/<name>                    a repo's files, against the repo of that name that is here
 //	Sessions, Programs,             files, into a repo of their own each
 //	Notes and settings
-//	Repositories/<name>.bundle      git's history, on a computer
+//	Repositories/<name>.bundle      git's history, which no device brings in yet (storage_back_git.go)
 //	Mail, Logins                    into the person's own mailbox (storage_back_mail.go)
 //
 // Nothing proves who made a takeout or what of it was changed since: each file comes in marked as from outside, so what an

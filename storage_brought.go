@@ -35,6 +35,10 @@ const (
 	StorageStaysLeftOut = "left_out"
 	// another device never finished it here
 	StorageStaysUnfinished = "unfinished"
+	// git's history doesn't come over yet (storageMergeGitCheck; owner decision 1744)
+	StorageStaysGit = "git"
+	// the same of a takeout's, whose git file git clone opens
+	StorageStaysGitFile = "git_file"
 )
 
 // What the bringing waits for (Waits). It goes on by itself.

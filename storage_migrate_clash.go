@@ -17,7 +17,10 @@
 //	choices   a singleton: merge and skip; another repo of its kind and name: keep both, merge and skip; a diverged
 //	          repo of the same id: merge and skip, since keep both needs a second id. Merge only where the kind has a
 //	          registered merge (storage_migrate_merge.go), the config's only where the engine has a config writer's
-//	          seam, so a kind with none offers keep both and skip, and a singleton skip alone: never a false merge.
+//	          seam, so a kind with none offers keep both and skip, and a singleton skip alone: never a false merge. Nor
+//	          where it would bring git's history and storageMergeGitCheck refuses, as it does on every device in the
+//	          first release (owner decision 1744): the clash's reason is then git, also of a same-id repo that only
+//	          extends the destination
 //	          Keep both only where the engine has a rename and the source a name: "notes (Pixel)", "notes (hosted)"
 //	          or "notes (export 20 Nov)". None is chosen ahead
 //	same id   each ref's chains on both stores folded in step from C_0, a log page at a time
@@ -727,7 +730,10 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				return err
 			}
 			repo.SameId, repo.Forks = relation, forks
+			leavesGit := self.leavesGit(repo)
 			switch {
+			case leavesGit && (relation == StorageMigrateSameIdExtends || relation == StorageMigrateSameIdDiverged && hasMerge):
+				clash.Reason, hasMerge = SidecarMigrationClashGit, false
 			case relation == StorageMigrateSameIdDiverged:
 				clash.Reason = SidecarMigrationClashDiverged
 			case relation == StorageMigrateSameIdExtends && mergeKind == protocol.RepoKind_REPO_KIND_LISTENERS && !hasMerge:
@@ -755,9 +761,16 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				with = held.named[storageMigrateNameKey(repo)]
 				clash.Reason = SidecarMigrationClashName
 				keepBoth := label != "" && (self.engine.args.Rename != nil || self.mergeAccess != nil && self.mergeAccess.Rename != nil)
-				if hasMerge && self.mergeAccess != nil {
+				noGit := storageMergeGitCheck(self.mergeArgs(repo, nil)) != nil
+				if hasMerge && (self.mergeAccess != nil || noGit && mergeKind == protocol.RepoKind_REPO_KIND_GENERAL) {
 					if hasMerge, err = self.mergesFilesAlone(ctx, repo.RepoId); err != nil {
+						if self.mergeAccess == nil {
+							return err
+						}
 						return errors.Join(errStorageMigrateRetryPending, err)
+					}
+					if !hasMerge && noGit {
+						clash.Reason = SidecarMigrationClashGit
 					}
 				}
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
@@ -831,6 +844,13 @@ func (self *storageMigrationRun) mergesFilesAlone(ctx context.Context, repoId Id
 	return !slices.ContainsFunc(listing.Refs, func(head *protocol.EvsHeadSummary) bool {
 		return !head.GetDeleted() && head.GetVersion() != 0 && head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE
 	}), nil
+}
+
+// Whether a same-id repo's later versions, as repo.Forks has them, are of a git ref that this device merges none of.
+func (self *storageMigrationRun) leavesGit(repo *SidecarMigrationRepo) bool {
+	return slices.ContainsFunc(repo.Forks, func(fork *StorageMigrateFork) bool {
+		return fork.Mode == protocol.EvsRefMode_EVS_REF_GIT && fork.Version < fork.SourceVersion
+	}) && storageMergeGitCheck(self.mergeArgs(repo, nil)) != nil
 }
 
 // A clash's choices in §18's order: keep-both, merge, skip.
@@ -1103,7 +1123,11 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 			// (storage_migrate_merge.go)
 			repo.SameId = StorageMigrateSameIdDiverged
 			clash.Reason = SidecarMigrationClashDiverged
-			clash.Choices = storageMigrateChoices(false, self.mergeOffered(clash.Kind))
+			hasMerge := self.mergeOffered(clash.Kind)
+			if hasMerge && self.leavesGit(repo) {
+				clash.Reason, hasMerge = SidecarMigrationClashGit, false
+			}
+			clash.Choices = storageMigrateChoices(false, hasMerge)
 		}
 		repo.ClashId = storageMigrateCloneId(&clashId)
 		migration.askLast(clash)
@@ -1111,6 +1135,10 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 		clash.Choices = slices.DeleteFunc(slices.Clone(clash.Choices), func(offered SidecarMigrationResolution) bool { return offered == choice })
 		clash.Choice = ""
 		clash.Review, clash.Reviewed, clash.ReviewItems, clash.Approved = false, false, nil, nil
+	}
+	if errors.Is(cause, errStorageMergeNoGit) {
+		// a git ref that the detection didn't see yet
+		clash.Reason = SidecarMigrationClashGit
 	}
 	clash.Error = cause.Error()
 	if err := self.save(); err != nil {
