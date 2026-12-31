@@ -1402,3 +1402,57 @@ func TestConcurrentResolverClaims(t *testing.T) {
 		t.Fatal("winner lost the zone")
 	}
 }
+
+// A different program installed the same host route without our static flag.
+func TestClosePreservesReplacementBypass(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	link.set(want)
+	for i := range k.held {
+		if k.held[i].To.IsSingleIP() && k.held[i].Index == 4 {
+			k.held[i].flags &^= unix.RTF_STATIC
+		}
+	}
+	link.close()
+	link.helper.clearLeft()
+	if !k.has("198.51.100.53/32") {
+		t.Fatal("deleted replacement")
+	}
+}
+
+// A replacement first adds the new address. A refused withdrawal stays pending for the next snapshot.
+type recordingAddresses struct {
+	*testKernel
+	removed []netip.Addr
+}
+
+// Use the native request builder for both withdrawals without modifying the host.
+func (self *recordingAddresses) address(name string, addr netip.Addr, on bool) error {
+	if !on && addr.Is6() {
+		return removeIpv6(name, addr, func(_ int, _ uint, request *in6Ifreq) error {
+			self.removed = append(self.removed, netip.AddrFrom16(request.Addr.Addr))
+			if len(self.removed) == 1 {
+				return unix.EPERM
+			}
+			return self.testKernel.address(name, addr, false)
+		})
+	}
+	return self.testKernel.address(name, addr, on)
+}
+
+// A live interface loses both old and replacement addresses before its descriptor closes.
+func TestIpv6ReplacementRetriesWithdrawal(t *testing.T) {
+	link, k, _ := openReviewTunnel(t)
+	defer link.close()
+	recording := &recordingAddresses{testKernel: k}
+	link.helper.kernel = recording
+	a, b := netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2001:db8::2")
+	link.set(&tunhelper.Set{Addresses: []netip.Addr{a}})
+	if link.set(&tunhelper.Set{Addresses: []netip.Addr{b}}).FailedCount != 1 {
+		t.Fatal("withdrawal was not retried")
+	}
+	link.set(&tunhelper.Set{Addresses: []netip.Addr{b}})
+	link.set(&tunhelper.Set{})
+	if len(k.addresses) != 0 || !slices.Equal(recording.removed, []netip.Addr{a, a, b}) {
+		t.Fatalf("held %v, removed %v", k.addresses, recording.removed)
+	}
+}

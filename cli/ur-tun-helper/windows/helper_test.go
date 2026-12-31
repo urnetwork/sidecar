@@ -1298,3 +1298,24 @@ func TestNoBypassWithoutRecoveryWrite(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// The same destination and next hop under a different protocol no longer belong to the tunnel.
+func TestClosePreservesReplacementBypass(t *testing.T) {
+	s := newTestSystem()
+	h := newHelper(s)
+	link, err := h.openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.set(testDefaultSet("198.51.100.53"))
+	for i := range s.held {
+		if s.held[i].To.IsSingleIP() && s.held[i].Luid == testWifiLuid {
+			s.held[i].foreign = true
+		}
+	}
+	link.close()
+	h.clearLeft()
+	if !s.has("198.51.100.53/32", testWifiLuid) {
+		t.Fatal("deleted replacement")
+	}
+}

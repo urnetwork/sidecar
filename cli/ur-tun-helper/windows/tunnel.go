@@ -317,15 +317,34 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 	// first the note, so a crash in the middle leaves nothing that isn't in it
 	recordErr := self.remember(slices.Concat(self.routes, wanted))
 	leftCount, on := 0, []route{}
-	for _, held := range slices.Backward(self.routes) {
-		if !slices.Contains(wanted, held) {
-			err := self.helper.system.route(held, false)
+	// A physical route may have been replaced since the last request. The original
+	// snapshot can also predate a partial install being rolled back in this call.
+	var current []heldRoute
+	var readErr error
+	checked := false
+	for _, r := range slices.Backward(self.routes) {
+		if !slices.Contains(wanted, r) {
+			if r.Luid != self.luid {
+				if !checked {
+					current, readErr = self.helper.system.table()
+					checked = true
+				}
+				if readErr == nil && !slices.ContainsFunc(current, func(h heldRoute) bool { return h.route == r && !h.foreign }) {
+					continue
+				}
+			}
+			var err error
+			if r.Luid != self.luid && readErr != nil {
+				err = readErr
+			} else {
+				err = self.helper.system.route(r, false)
+			}
 			if err == nil || errors.Is(err, errGone) {
 				continue
 			}
-			refuse(held, err)
+			refuse(r, err)
 		}
-		on = append(on, held)
+		on = append(on, r)
 	}
 	for _, r := range wanted {
 		at := slices.Index(on, r)
