@@ -30,9 +30,6 @@ const laterEngine = "§6.5, the browser's own engine, held until after version 1
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
 	"K-14": laterEngine, "K-15": laterEngine,
-	// a schedule that paused: its due run has ended, so nothing calls Wait, and the schedule's record says why it is off
-	// (program_schedule_failure.go, owner decision 1256)
-	"K-85": "§29.10",
 }
 
 // One row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
