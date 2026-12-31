@@ -492,6 +492,8 @@ type harnessEditArgs struct {
 	readSo []string
 	// What the answer says beside the lines that changed (harness_edit_heading.go).
 	said *harnessEditSaid
+	// The places that they left, since their numbers are parts of longer ones there.
+	left []*HarnessLeftNumber
 }
 
 // The arguments of an edit call.
@@ -639,7 +641,7 @@ func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte
 		return nil, "", "", err
 	}
 	said.offer(self.Path, name, edits, edited)
-	self.readSo, self.said = readSo, said
+	self.readSo, self.said, self.left = readSo, said, harnessEditLeft(original, edits, name)
 	if appendNewline {
 		edited = strings.TrimSuffix(edited, "\n")
 	}
@@ -689,6 +691,11 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err != nil {
 			return err
 		}
+		if call, ok := HarnessCallFromContext(ctx); ok {
+			if err := edit.oddChange(call.agent, held, before, after, false); err != nil {
+				return err
+			}
+		}
 		harnessKeepReviewBase(ctx, workspace, held)
 		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
@@ -697,7 +704,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
 		check := harnessRunOf(ctx).checkedText
-		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after)), edited: edit.said}}, 0, settings, check)
+		changed = harnessChangedTextWith(harnessLeftNumbersOf(edit.left, check, settings), []*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after)), edited: edit.said}}, 0, settings, check)
 		changed = edit.said.after(changed, check)
 		return nil
 	})

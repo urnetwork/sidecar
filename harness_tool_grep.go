@@ -245,6 +245,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	limitReached := false
 	linesTruncated := false
 	near := newHarnessNearSearch(&HarnessScriptSearch{Patterns: []string{grep.Pattern}, Fixed: grep.Literal}, DefaultHarnessNearSettings(), harnessRunOf(ctx).checkedText, nil)
+	numbers := newHarnessNumberSearch([]string{grep.Pattern}, grep.Literal)
 	searchFile := func(name string, display string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -276,6 +277,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 				return fs.SkipAll
 			}
 			matchCount += 1
+			numbers.found(line)
 			start, end := i, i
 			if 0 < contextLines {
 				start, end = max(0, i-contextLines), min(len(lines)-1, i+contextLines)
@@ -329,7 +331,12 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	if 0 < len(notices) {
 		text += "\n\n[" + strings.Join(notices, ". ") + "]"
 	}
-	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
+	own := ""
+	if said := numbers.said(grep.wholeNumber()); said != "" {
+		own = harnessOwnLines(said)
+		text += "\n" + own
+	}
+	return &HarnessToolResult{Text: text, own: []string{own}, Trust: HarnessToolTrusted}, nil
 }
 
 // find's arguments.

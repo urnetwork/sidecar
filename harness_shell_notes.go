@@ -168,6 +168,10 @@ type harnessShellSeen struct {
 	uncopied map[harnessShellPlace]uint64
 	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
 	unchanged []*harnessShellUnchanged
+	// The places that its replacements left (harness_whole_numbers.go).
+	left HarnessLeftNumbers
+	// What there is to say of its searches for a number.
+	inNumbers []string
 	// How many commands ran and how many the script lists, where some didn't run.
 	ranCount, listCount int
 	unclosed            string
@@ -393,6 +397,10 @@ func (self *harnessShellSeen) Moved(from string, to string) {
 }
 
 func (self *harnessShellSeen) Unchanged(name string, commands string, patterns []string) {
+	if self.left.takeName(name) {
+		// told with the places that it left
+		return
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if (isEvsPlaceText(name) || harnessInShellFolder(name)) && len(self.unchanged) < self.settings.SearchCount {
@@ -515,7 +523,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	defer self.seen.stateLock.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, self.seen.settings.Time)
 	defer cancel()
-	notes := &harnessShellNotes{near: self.near(ctx)}
+	notes := &harnessShellNotes{near: strings.TrimSpace(strings.Join(append(slices.Clone(self.seen.inNumbers), self.near(ctx)), "\n"))}
 	// what isn't there is told by what the run did before
 	files := append(self.gone(), self.holds(ctx)...)
 	files = append(files, self.absentNames(ctx)...)
@@ -569,7 +577,7 @@ func (self *harnessShellNoter) changedText(ctx context.Context) string {
 		return strings.Join(append(self.nothing(undone), own.after...), "\n")
 	}
 	lines := []string{}
-	if text := harnessChangedTextWith(append(undone, changed.notes...), changes, self.stayedCount(), settings, self.seen.check); text != "" {
+	if text := harnessChangedTextWith(slices.Concat(self.leftNumbers(), undone, changed.notes), changes, self.stayedCount(), settings, self.seen.check); text != "" {
 		lines = append(lines, text)
 	}
 	return strings.Join(slices.Concat(lines, asks.told, changed.after, own.after), "\n")
@@ -577,11 +585,15 @@ func (self *harnessShellNoter) changedText(ctx context.Context) string {
 
 // undone of a script that changed nothing, that nothing was changed first, where it was there to change something.
 func (self *harnessShellNoter) nothing(undone []string) []string {
-	asks := &self.seen.asks
+	asks, left := &self.seen.asks, self.leftNumbers()
 	for i, line := range undone {
 		if strings.HasPrefix(line, "Nothing ") {
-			return append([]string{line}, slices.Delete(slices.Clone(undone), i, i+1)...)
+			return slices.Concat([]string{line}, left, slices.Delete(slices.Clone(undone), i, i+1))
 		}
+	}
+	if len(left) != 0 {
+		left[0] = "Nothing was changed: " + left[0]
+		return append(left, undone...)
 	}
 	isSaid := slices.ContainsFunc(self.seen.said, func(text string) bool {
 		return strings.HasPrefix(strings.TrimPrefix(text, harnessOwnLinePrefix+" "), "Nothing was ")

@@ -615,6 +615,7 @@ func (self *script) sourced(ctx context.Context, handler interp.HandlerContext, 
 	if strings.IndexByte(firstLine(text), 0) >= 0 {
 		return refuse(StatusCannotRun, made.before()+name+": "+file+": cannot execute binary file")
 	}
+	self.hasSourced.Store(true)
 	printed, mistake, refused := self.readText(text, &note{source: file, line: 1}, file)
 	if refused != "" {
 		return refuse(StatusUsage, file+": "+refused)

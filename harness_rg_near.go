@@ -88,6 +88,29 @@ func (self *harnessRgTool) nearOf(ctx context.Context, patterns []string, fixed 
 	return near
 }
 
+// Begins to count the lines that a model's search finds, nil for one that prints no whole lines or that asks for whole words.
+func (self *harnessRgTool) numbersOf(patterns []string, fixed bool, args *rgArgs) *harnessNumberSearch {
+	if !self.near || self.apart || args.InvertMatch || args.Quiet || args.OnlyMatching || args.Multiline || args.WordRegexp || args.LineRegexp || args.Mode != rgArgsModeLines {
+		return nil
+	}
+	return newHarnessNumberSearch(patterns, fixed)
+}
+
+// Says how many of the lines have the number only as part of a longer one, with the call that leaves them out.
+func (self *harnessRgTool) sayNumbers(numbers *harnessNumberSearch, argv []string, output *harnessRgOutput) {
+	call := any(&RgArgs{Args: append([]string{"-w"}, argv...)})
+	if self.piGrep != nil {
+		call = self.piGrep.wholeNumber()
+	}
+	text := numbers.said(call)
+	if text == "" || output.stop != "" || self.isWithheld([]byte(text), []byte(text)) {
+		return
+	}
+	if text = harnessOwnLines(text) + "\n"; len(text) < output.room() && output.take(uint64(len(text))) {
+		output.near = text
+	}
+}
+
 // Whether a line as it was read, and as the live check left it, may not be shown at all.
 func (self *harnessRgTool) isWithheld(line []byte, clean []byte) bool {
 	access := self.nearAccess

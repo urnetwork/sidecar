@@ -641,6 +641,9 @@ corner: rg -v -c -U 'fig\nfig' words.txt; rg -U -m1 -c 'a' words.txt; rg -U -m1 
 corner: rg -n 'é|ï' utf8.txt --column; rg -b 've' utf8.txt -o; rg --no-unicode '\W' utf8.txt -o | od -c | head -3; rg '[^\x00-\x7F]' utf8.txt -o
 corner: rg -i 'CAFÉ' utf8.txt; rg '\bna' utf8.txt; rg 've\b' utf8.txt -o; rg 'na\b' utf8.txt -o; echo $?; rg -w 'na' utf8.txt; echo $?
 corner: rg --no-unicode -w na utf8.txt -o; rg 'caf\x{e9}' utf8.txt; rg '(?-u)\xc3' utf8.txt -c; rg '(?-u:\xc3\xa9)' utf8.txt -o
+corner: rg -ob 'a?' utf8.txt; rg --count-matches '' utf8.txt; rg -r . 'x*' utf8.txt | od -c; rg -ob '\B' utf8.txt; rg -obw '' utf8.txt
+corner: rg -ob '(?-u)\b' utf8.txt; rg -ob '(?-u:\B)' utf8.txt; rg -o '(?-u)\b\w+' utf8.txt; rg -ob '(?-u)\<' utf8.txt; rg -ob '(?-u)\b{end-half}ï' utf8.txt; rg -owb 'na' utf8.txt; echo $?; rg -c '(?-u)\bve\b' utf8.txt
+corner: rg -onbwU '\W' blank.txt; echo $?; rg -nwU '\W' blank.txt; rg -onU '\s+' blank.txt; echo $?; rg -nU '\W1|' blank.txt; rg -onU '\W1|' blank.txt; echo $?; rg -onwU '\W+' docs/readme.md
 corner: rg -g '!!b.txt' one -l | sort
 corner: rg --stop-on-nonmatch -v fig words.txt
 differs: ripgrep 14 goes on past the first line that doesn't match where -v is given; ours stops there, as the option says

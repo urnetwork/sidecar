@@ -277,6 +277,7 @@ func (self *Call) runInner(ctx context.Context, inner *script, text *string, wor
 		key, value, _ := strings.Cut(line, "=")
 		nameValues[key] = value
 	}
+	inner.fromCaller = inner.fromWords && self.fromCaller && (self.script == nil || !self.script.hasSourced.Load())
 	level, _ := strconv.Atoi(nameValues["SHLVL"])
 	if !self.last || level == 0 {
 		level += 1
