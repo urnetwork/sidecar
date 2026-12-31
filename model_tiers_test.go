@@ -337,7 +337,7 @@ func TestModelTiersAlternateKeepsItsTier(t *testing.T) {
 		if entry.Model == "gpt-oss-120b" {
 			// an entry has its tier from the policy that it was joined with, as the broker's catalog joins it
 			entry.policyModel = &inferCatalogPolicyModel{policy: world.policy.policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
-				providerModelId: entry.Remote.ProviderModelId, defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength}
+				providerModelId: entry.Remote.ProviderModelId, defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength.effective()}
 		}
 	}
 	primary, err := world.router.brokerCatalog(t.Context()).Resolve(primaryName, "")

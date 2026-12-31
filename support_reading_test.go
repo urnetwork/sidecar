@@ -107,7 +107,7 @@ func supportStateWriting() bool {
 	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
 	for {
 		frame, more := frames.Next()
-		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateFor") || strings.HasSuffix(frame.Function, ".(*SupportClient).markReadIn") {
+		if strings.HasSuffix(frame.Function, ".(*SupportClient).changeStateForWithStoreLock") || strings.HasSuffix(frame.Function, ".(*SupportClient).markReadIn") {
 			return true
 		}
 		if !more {
