@@ -406,8 +406,14 @@ func TestSupportDiscardRemovesAMessageNotSentAndItsFiles(t *testing.T) {
 			t.Errorf("Discard(%q) answered %v", clientRef, err)
 		}
 	}
-	if _, err := world.client.SentBundle(posted.ClientRef); err != nil {
+	bundle, err := world.client.SentBundle(posted.ClientRef)
+	if err != nil {
 		t.Fatalf("the posted message's bundle: %v", err)
+	}
+	// support_send answers the client_ref with dashes, and the person gives it as they read it
+	written := ToolIdTextOf(posted.ClientRef)
+	if again, err := world.client.SentBundle(written); err != nil || written == posted.ClientRef || !bytes.Equal(again, bundle) {
+		t.Errorf("the bundle of %s: %d bytes, not %d: %v", written, len(again), len(bundle), err)
 	}
 }
 

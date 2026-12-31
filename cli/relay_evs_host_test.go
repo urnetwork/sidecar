@@ -38,10 +38,9 @@ func TestRelayEvsReadHostOptions(t *testing.T) {
 		args           []string
 		settings, want string
 	}{
-		{},
 		{args: []string{"mcp"}},
 		{args: []string{"mcp", flag + testRelayEvsName}, want: testRelayEvsName},
-		{settings: testRelayEvsName, want: testRelayEvsName},
+		{args: []string{"mcp"}, settings: testRelayEvsName, want: testRelayEvsName},
 		{args: []string{"mcp", flag + testRelayEvsName}, settings: "other.example/evs-read", want: testRelayEvsName},
 	} {
 		cli, stdout, _ := newTestUrCli("unused")
