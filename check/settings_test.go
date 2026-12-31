@@ -720,6 +720,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-28",
 				why:   "the Mac app's bundle directory, a file name and no host",
 			},
+			"cli/cmd_licenses_test.go github.com": {
+				since: "2026-12-31",
+				why:   "the address of a Go module that `ur licenses` prints from its own list, which nothing dials",
+			},
 			"cli/enclave_egress_room_linux_test.go 168.63.129.16": {
 				since: "2026-12-28",
 				why:   "Azure's platform address, which the egress rules name by itself; nothing is dialed",

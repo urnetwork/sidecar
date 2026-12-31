@@ -52,57 +52,55 @@ func TestRelayEndsWithItsHarness(t *testing.T) {
 			if terminated {
 				name += ", terminated"
 			}
-			t.Run(name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					cli, _, _ := newTestUrCli("")
-					stdin, harness := io.Pipe()
-					defer harness.Close()
-					cli.stdin = stdin
-					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
-					dials, farEnds := 0, []io.Closer{}
-					defer func() {
-						for _, far := range farEnds {
-							far.Close()
-						}
-					}()
-					finished := make(chan error, 1)
-					go func() {
-						finished <- runUrRelay(ctx, cli, "", func(ctx context.Context) (*urRelayConnection, error) {
-							dials++
-							connection, far, err := c.dial(ctx, dials)
-							if far != nil {
-								farEnds = append(farEnds, far)
-							}
-							return connection, err
-						})
-					}()
-					// the relay has lost its first daemon, where it does, before the harness writes
-					synctest.Wait()
-					// one writer: two would wait on the pipe's own lock, which synctest doesn't see through
-					go func() {
-						for _, line := range testRelayLastLines {
-							io.WriteString(harness, line+"\n")
-						}
-					}()
-					synctest.Wait()
-					want, wait := errUrRelayHarnessLeft, cli.settings.RelayEndTimeout
-					if terminated {
-						want, wait = context.Canceled, 0
-						cancel()
-					} else {
-						harness.Close()
+			synctest.Test(t, func(t *testing.T) {
+				cli, _, _ := newTestUrCli("")
+				stdin, harness := io.Pipe()
+				defer harness.Close()
+				cli.stdin = stdin
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				dials, farEnds := 0, []io.Closer{}
+				defer func() {
+					for _, far := range farEnds {
+						far.Close()
 					}
-					end := time.Now()
-					select {
-					case err := <-finished:
-						if !errors.Is(err, want) || time.Since(end) != wait {
-							t.Errorf("the relay ended after %s with %v, want %s and %v", time.Since(end), err, wait, want)
+				}()
+				finished := make(chan error, 1)
+				go func() {
+					finished <- runUrRelay(ctx, cli, "", func(ctx context.Context) (*urRelayConnection, error) {
+						dials++
+						connection, far, err := c.dial(ctx, dials)
+						if far != nil {
+							farEnds = append(farEnds, far)
 						}
-					case <-time.After(time.Hour):
-						t.Error("the relay still runs an hour after its harness left")
+						return connection, err
+					})
+				}()
+				// the relay has lost its first daemon, where it does, before the harness writes
+				synctest.Wait()
+				// one writer: two would wait on the pipe's own lock, which synctest doesn't see through
+				go func() {
+					for _, line := range testRelayLastLines {
+						io.WriteString(harness, line+"\n")
 					}
-				})
+				}()
+				synctest.Wait()
+				want, wait := errUrRelayHarnessLeft, cli.settings.RelayEndTimeout
+				if terminated {
+					want, wait = context.Canceled, 0
+					cancel()
+				} else {
+					harness.Close()
+				}
+				end := time.Now()
+				select {
+				case err := <-finished:
+					if !errors.Is(err, want) || time.Since(end) != wait {
+						t.Errorf("%s: the relay ended after %s with %v, want %s and %v", name, time.Since(end), err, wait, want)
+					}
+				case <-time.After(time.Hour):
+					t.Errorf("%s: the relay still runs an hour after its harness left", name)
+				}
 			})
 		}
 	}
