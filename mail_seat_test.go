@@ -444,45 +444,48 @@ func (self *mailSeatTestWorld) queuedOne(result *MailSendResult) bool {
 // waits for both, asks the person once they are here, and goes once. Without the wait it spent the person's yes and
 // answered that nobody knows whether the mail went, though none had.
 func TestMailSendWaitsForAJustEnrolledDevicesKey(t *testing.T) {
+	testMailSendWaitsForTheKeys(t, func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
+		return client.Send(ctx, testMailSeatDraft())
+	})
+}
+
+// The same for the message that a mail program hands in.
+func TestMailSubmitWaitsForAJustEnrolledDevicesKey(t *testing.T) {
 	message := []byte("From: " + testMailSendFrom + "\r\nTo: shop@outside.example\r\nSubject: A table for two\r\n" +
 		"Message-ID: <synthetic@mail.example>\r\n\r\nAt eight, please.\r\n")
-	for name, send := range map[string]func(ctx context.Context, client *MailClient) (*MailSendResult, error){
-		"a draft": func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
-			return client.Send(ctx, testMailSeatDraft())
-		},
-		"a mail program's message": func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
-			return client.SubmitMessage(ctx, &MailSubmitArgs{Message: message, Recipients: []string{"shop@outside.example"}})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			world := newMailSeatTestSendWorld(t)
-			asked, ran := world.gate.counts()
-			var result *MailSendResult
-			done := world.start(func(ctx context.Context, client *MailClient) error {
-				var err error
-				result, err = send(ctx, client)
-				return err
-			})
-			world.keys.take(world.mailboxId)
-			select {
-			case err := <-done:
-				t.Fatalf("the send did not wait for mailcfg's key: %v", err)
-			default:
-			}
-			if actions, _ := world.gate.counts(); actions != asked {
-				t.Fatal("the person was asked for a mail that this device can't write yet")
-			}
-			world.seat()
-			if err := world.end(done); err != nil {
-				t.Fatalf("the send once the keys came: %v", err)
-			}
-			if actions, runs := world.gate.counts(); actions != asked+1 || runs != ran+1 {
-				t.Errorf("the person was asked %d times and the mail went %d times", actions-asked, runs-ran)
-			}
-			if !world.queuedOne(result) {
-				t.Errorf("the send answered %+v", result)
-			}
-		})
+	testMailSendWaitsForTheKeys(t, func(ctx context.Context, client *MailClient) (*MailSendResult, error) {
+		return client.SubmitMessage(ctx, &MailSubmitArgs{Message: message, Recipients: []string{"shop@outside.example"}})
+	})
+}
+
+func testMailSendWaitsForTheKeys(t *testing.T, send func(ctx context.Context, client *MailClient) (*MailSendResult, error)) {
+	t.Helper()
+	world := newMailSeatTestSendWorld(t)
+	asked, ran := world.gate.counts()
+	var result *MailSendResult
+	done := world.start(func(ctx context.Context, client *MailClient) error {
+		var err error
+		result, err = send(ctx, client)
+		return err
+	})
+	world.keys.take(world.mailboxId)
+	select {
+	case err := <-done:
+		t.Fatalf("the send did not wait for mailcfg's key: %v", err)
+	default:
+	}
+	if actions, _ := world.gate.counts(); actions != asked {
+		t.Fatal("the person was asked for a mail that this device can't write yet")
+	}
+	world.seat()
+	if err := world.end(done); err != nil {
+		t.Fatalf("the send once the keys came: %v", err)
+	}
+	if actions, runs := world.gate.counts(); actions != asked+1 || runs != ran+1 {
+		t.Errorf("the person was asked %d times and the mail went %d times", actions-asked, runs-ran)
+	}
+	if !world.queuedOne(result) {
+		t.Errorf("the send answered %+v", result)
 	}
 }
 
