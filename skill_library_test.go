@@ -370,7 +370,7 @@ func TestAnAgentsSkillWaitsForThePerson(t *testing.T) {
 // SKL-19. skill_find is left out where the device can't search skills, and stands where it can.
 func TestSkillFindIsOfferedWhereSkillsAre(t *testing.T) {
 	skills, _, host := newTestSkills(t)
-	tool := &harnessSkillFindTool{network: testHarnessSkills{skills}}
+	tool := &harnessSkillFindTool{network: testHarnessSkills{held: skills}}
 	if !tool.Available(t.Context()) {
 		t.Error("a device that searches skills does not offer the tool")
 	}

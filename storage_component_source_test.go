@@ -104,7 +104,8 @@ func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
 // sign-out reads that island as it did while the island was in use, says that nobody else has what it holds, and leaves it
 // open.
 func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
-	loss := newStorageRestoreTestLoss(t)
+	// an island that holds nothing of the person's isn't asked about at all
+	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) { net.createRepo("notes") })
 	networkId, thisId, holderId := loss.net.networkId, loss.net.owner.sidecarId, NewId()
 	genesisChain := bridge.GenesisChain(loss.net.signedGenesis)
 	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: genesisChain[:]}
@@ -120,7 +121,7 @@ func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
 		t.Fatal("the island did not open")
 	}
 	inUse, err := component.logoutStorage(t.Context(), networkId)
-	if err != nil || inUse.State != SidecarLogoutStorageOwn {
+	if err != nil || inUse.State != SidecarLogoutStorageOwn || inUse.FolderCount != 1 {
 		t.Fatalf("the island in use: %+v, %v", inUse, err)
 	}
 	component.Close()

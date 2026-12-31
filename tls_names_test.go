@@ -1093,6 +1093,12 @@ func TestTlsNamesStayUntilThePersonEndsThem(t *testing.T) {
 	if name := world.until(t, TlsNameOpen); name.UntilMs != world.clock.Now().Add(time.Hour).UnixMilli() {
 		t.Fatalf("%+v", name)
 	}
+	// the name says it's open just before its last hour is on the clock
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := world.clock.AwaitTimerAt(ctx, world.clock.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	world.clock.Advance(time.Hour)
 	if name := world.until(t, TlsNameEnded); name.Ended != TlsNameEndTime {
 		t.Fatalf("%+v", name)

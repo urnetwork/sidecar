@@ -82,9 +82,9 @@ func TestInferOpeningIsReadOnce(t *testing.T) {
 		params *inferEngineGenerateParams
 		answer string
 	}{
-		{testInferOpeningParams(handle, "agent-a", "club", "my number is 4711"), "club: my number is 4711"},
-		{testInferOpeningParams(handle, "agent-b", "club", "be brief", "it is Monday", "which number?"), "club: be brief\nit is Monday\nwhich number?"},
-		{testInferOpeningParams(handle, "agent-c", "club", "which number?"), "club: which number?"},
+		{params: testInferOpeningParams(handle, "agent-a", "club", "my number is 4711"), answer: "club: my number is 4711"},
+		{params: testInferOpeningParams(handle, "agent-b", "club", "be brief", "it is Monday", "which number?"), answer: "club: be brief\nit is Monday\nwhich number?"},
+		{params: testInferOpeningParams(handle, "agent-c", "club", "which number?"), answer: "club: which number?"},
 	} {
 		if answer := world.answer(t, expected.params); answer != expected.answer {
 			t.Errorf("call %d answered %q, want %q", i, answer, expected.answer)
