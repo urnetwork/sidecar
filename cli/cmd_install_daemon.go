@@ -75,7 +75,7 @@ func runUrInstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	if err := installNativeHostPlan(ctx, cli.unitRunner(cli), plan); err != nil {
+	if err := installNativeHostPlan(env, plan); err != nil {
 		return err
 	}
 	if plan != nil {
@@ -199,7 +199,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
-	if err := uninstallNativeHostPlan(ctx, cli.unitRunner(cli), plan); err != nil {
+	if err := uninstallNativeHostPlan(env, plan); err != nil {
 		return err
 	}
 	if purge {

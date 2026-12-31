@@ -60,6 +60,25 @@ func removeUrRegistryValue(path string, name string) error {
 }
 
 // Runs f on the person's key at path. A key or value that is not there is no error.
+// See nativeHostRegistry.
+type urWindowsRegistry struct{}
+
+func (self urWindowsRegistry) setDefault(path string, value string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.SetStringValue("", value)
+}
+
+func (self urWindowsRegistry) remove(path string) error {
+	if err := registry.DeleteKey(registry.CURRENT_USER, path); !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func withUrRegistryKey(path string, access uint32, f func(key registry.Key) error) error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, path, access)
 	if err == nil {

@@ -468,17 +468,18 @@ func TestManifestNamesOnlyOurIds(t *testing.T) {
 		switch env.goos {
 		case "windows":
 			// one manifest a family, with a registry key a browser
-			if manifestCount != 2 || len(plan.install) != 5 || len(plan.uninstall) != 5 {
-				t.Errorf("windows: %d manifests, %d keys", manifestCount, len(plan.install))
+			if manifestCount != 2 || len(plan.keys) != 5 {
+				t.Errorf("windows: %d manifests, %d keys", manifestCount, len(plan.keys))
 			}
-			for _, command := range plan.install {
-				if command[0] != "reg" || !strings.HasPrefix(command[2], `HKCU\Software\`) || !strings.HasSuffix(command[2], `\NativeMessagingHosts\`+nativeHostName) {
-					t.Errorf("windows: %v", command)
+			for _, key := range plan.keys {
+				if !strings.HasPrefix(key.path, `Software\`) || !strings.HasSuffix(key.path, `\NativeMessagingHosts\`+nativeHostName) ||
+					!slices.ContainsFunc(plan.files, func(file nativeHostFile) bool { return file.path == key.manifest && file.browser != "" }) {
+					t.Errorf("windows: %+v", key)
 				}
 			}
 		default:
 			// Chrome, Chromium, Edge, Brave and Firefox
-			if manifestCount != 5 || len(plan.install) != 0 {
+			if manifestCount != 5 || len(plan.keys) != 0 {
 				t.Errorf("%s: %d manifests", env.goos, manifestCount)
 			}
 		}
@@ -526,9 +527,8 @@ func TestInstallDaemonWritesTheManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := func(ctx context.Context, name string, args ...string) error { return nil }
 	for range 2 {
-		if err := installNativeHostPlan(context.Background(), runner, plan); err != nil {
+		if err := installNativeHostPlan(env, plan); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -549,7 +549,7 @@ func TestInstallDaemonWritesTheManifests(t *testing.T) {
 			t.Errorf("%s is not the person's alone: %v, %v", path, info, err)
 		}
 	}
-	if err := uninstallNativeHostPlan(context.Background(), runner, plan); err != nil {
+	if err := uninstallNativeHostPlan(env, plan); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range plan.files {
@@ -563,5 +563,51 @@ func TestInstallDaemonWritesTheManifests(t *testing.T) {
 	cli.nativeHostIds = func() (*nativeHostIds, error) { return ids, nil }
 	if plan, err := cli.nativeHostPlan(env, "/synthetic/ur"); err != nil || plan != nil {
 		t.Errorf("another instance planned %+v, %v", plan, err)
+	}
+}
+
+// A registry of the test's own: what each key's default value is, and that every manifest was there when its key was set.
+type testNativeHostRegistry struct {
+	t      *testing.T
+	values map[string]string
+}
+
+func (self *testNativeHostRegistry) setDefault(path string, value string) error {
+	if _, err := os.Stat(value); err != nil {
+		self.t.Errorf("%s was set before its manifest: %v", path, err)
+	}
+	self.values[path] = value
+	return nil
+}
+
+func (self *testNativeHostRegistry) remove(path string) error {
+	delete(self.values, path)
+	return nil
+}
+
+// On Windows each browser's key is set in this process, after its manifest, and goes at the removal. No program is
+// started for it: the desktop app is the daemon there, and a console program opens a window over it.
+func TestNativeHostKeysAreSetInTheProcess(t *testing.T) {
+	keys := &testNativeHostRegistry{t: t, values: map[string]string{}}
+	env := &unitEnv{goos: "windows", nativeHostRegistry: keys}
+	plan, err := nativeHostPlanFor(env, filepath.ToSlash(t.TempDir()), "default", "/synthetic/ur", testNativeHostIds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range plan.files {
+		// the plan joins with Windows' separator, which is a letter of a name here
+		plan.files[i].path = strings.ReplaceAll(plan.files[i].path, `\`, "/")
+	}
+	for i := range plan.keys {
+		plan.keys[i].manifest = strings.ReplaceAll(plan.keys[i].manifest, `\`, "/")
+	}
+	if err := installNativeHostPlan(env, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys.values) != 5 {
+		t.Errorf("%d keys were set: %v", len(keys.values), keys.values)
+	}
+	if err := uninstallNativeHostPlan(env, plan); err != nil || len(keys.values) != 0 {
+		t.Errorf("after the removal: %v, %v", keys.values, err)
 	}
 }

@@ -18,7 +18,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -61,13 +60,25 @@ type nativeHostFile struct {
 	mode    os.FileMode
 }
 
-// What installing the manifests writes and runs, and what removing them runs.
+// What installing the manifests writes, and removing them takes away.
 type nativeHostPlan struct {
 	files []nativeHostFile
-	// windows: the registry keys naming each manifest, run after the files are written
-	install [][]string
-	// run before the files go, failures ignored, since a key may be gone
-	uninstall [][]string
+	// windows: where each browser looks for its manifest, set after the files are written and removed before they go
+	keys []nativeHostKey
+}
+
+// A key of the person's own registry (HKCU) and the manifest that its default value names.
+type nativeHostKey struct {
+	path     string
+	manifest string
+}
+
+// The person's registry as the native host's keys need it. It is set in this process: the desktop app is the daemon on
+// Windows, and a program that it started would open a console window over the app (unit_run_windows.go).
+type nativeHostRegistry interface {
+	setDefault(path string, value string) error
+	// a key that is gone is no error
+	remove(path string) error
 }
 
 // The manifests of env's OS for instance's state directory and executable, or nil when ids names no extension.
@@ -165,13 +176,12 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 			path := join(directory, nativeHostName+".chromium.json")
 			plan.files = append(plan.files, nativeHostFile{path: path, browser: "Chrome, Chromium, Edge and Brave", content: content, mode: 0o644})
 			for _, key := range []string{
-				`HKCU\Software\Google\Chrome\NativeMessagingHosts\`,
-				`HKCU\Software\Chromium\NativeMessagingHosts\`,
-				`HKCU\Software\Microsoft\Edge\NativeMessagingHosts\`,
-				`HKCU\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\`,
+				`Software\Google\Chrome\NativeMessagingHosts\`,
+				`Software\Chromium\NativeMessagingHosts\`,
+				`Software\Microsoft\Edge\NativeMessagingHosts\`,
+				`Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\`,
 			} {
-				plan.install = append(plan.install, []string{"reg", "add", key + nativeHostName, "/ve", "/t", "REG_SZ", "/d", path, "/f"})
-				plan.uninstall = append(plan.uninstall, []string{"reg", "delete", key + nativeHostName, "/f"})
+				plan.keys = append(plan.keys, nativeHostKey{path: key + nativeHostName, manifest: path})
 			}
 		} else {
 			for i, chromeDirectory := range chromeDirectories {
@@ -187,9 +197,7 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 		if env.goos == "windows" {
 			path := join(directory, nativeHostName+".firefox.json")
 			plan.files = append(plan.files, nativeHostFile{path: path, browser: "Firefox", content: content, mode: 0o644})
-			key := `HKCU\Software\Mozilla\NativeMessagingHosts\` + nativeHostName
-			plan.install = append(plan.install, []string{"reg", "add", key, "/ve", "/t", "REG_SZ", "/d", path, "/f"})
-			plan.uninstall = append(plan.uninstall, []string{"reg", "delete", key, "/f"})
+			plan.keys = append(plan.keys, nativeHostKey{path: `Software\Mozilla\NativeMessagingHosts\` + nativeHostName, manifest: path})
 		} else {
 			for _, firefoxDirectory := range firefoxDirectories {
 				plan.files = append(plan.files, nativeHostFile{path: filepath.Join(firefoxDirectory, nativeHostName+".json"), browser: "Firefox", content: content, mode: 0o644})
@@ -199,9 +207,9 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 	return plan, nil
 }
 
-// Writes each file whose content differs, then runs the plan's install commands, so a second install changes nothing.
-// A nil plan writes nothing.
-func installNativeHostPlan(ctx context.Context, runner unitRunner, plan *nativeHostPlan) error {
+// Writes each file whose content differs, then sets the plan's keys, so a second install changes nothing. A nil plan
+// writes nothing.
+func installNativeHostPlan(env *unitEnv, plan *nativeHostPlan) error {
 	if plan == nil {
 		return nil
 	}
@@ -224,21 +232,21 @@ func installNativeHostPlan(ctx context.Context, runner unitRunner, plan *nativeH
 			return err
 		}
 	}
-	for _, command := range plan.install {
-		if err := runner(ctx, command[0], command[1:]...); err != nil {
-			return fmt.Errorf("%s: %w", command[0], err)
+	for _, key := range plan.keys {
+		if err := env.nativeHostRegistry.setDefault(key.path, key.manifest); err != nil {
+			return fmt.Errorf("%s: %w", key.path, err)
 		}
 	}
 	return nil
 }
 
-// Runs the plan's uninstall commands, ignoring their failures, then removes its files, succeeding when they are gone.
-func uninstallNativeHostPlan(ctx context.Context, runner unitRunner, plan *nativeHostPlan) error {
+// Removes the plan's keys, ignoring their failures, then its files, succeeding when they are gone.
+func uninstallNativeHostPlan(env *unitEnv, plan *nativeHostPlan) error {
 	if plan == nil {
 		return nil
 	}
-	for _, command := range plan.uninstall {
-		runner(ctx, command[0], command[1:]...)
+	for _, key := range plan.keys {
+		env.nativeHostRegistry.remove(key.path)
 	}
 	for _, file := range plan.files {
 		if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
