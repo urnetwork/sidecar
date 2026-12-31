@@ -170,6 +170,10 @@ func TestWhatOneHarnessToolAnswersTheOthersTake(t *testing.T) {
 				// the address was understood, and a folder isn't what a deletion takes
 				continue
 			}
+			if strings.Contains(text, "oldText is empty. It is the text of /evs/") {
+				// the address was understood, and the least of an edit names no text of the file
+				continue
+			}
 			for _, refused := range []string{"outside the workspace", "/evs is your person's network", "no repository has the name", "more than one repository",
 				"which repository?", "names two places", "name two places", "path is names joined", "address is another network's", "Arguments ", "the arguments do not read", " takes "} {
 				if strings.Contains(text, refused) {
