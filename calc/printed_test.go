@@ -39,3 +39,26 @@ func TestATableThatWasWrittenIsTold(t *testing.T) {
 		}
 	}
 }
+
+// A model asked for the file by an option twice, was told the options that there are, and reckoned the table by itself. The
+// refusal has its own call as a shell writes the file, and that call is taken.
+func TestAnOptionForTheFileIsAnsweredWithTheRedirect(t *testing.T) {
+	files := heldFiles{"/evs/a/fruit.csv": "who,crates\nBram,2\nOdile,3\n"}
+	const call = "ur calc 'sum(crates)' /evs/a/fruit.csv --by who"
+	for _, one := range []struct {
+		words []string
+		want  string
+	}{
+		{[]string{"sum(crates)", "/evs/a/fruit.csv", "--by", "who", "--output", "all.csv"}, "ur calc: there is no option --output. To write it into that file: " + call + " > all.csv\n"},
+		{[]string{"sum(crates)", "--out=/evs/a/all of it.csv", "/evs/a/fruit.csv", "--by", "who"}, "ur calc: there is no option --out. To write it into that file: " + call + " > '/evs/a/all of it.csv'\n"},
+		{[]string{"sum(crates)", "/evs/a/fruit.csv", "--by", "who", "--output", "csv"}, "ur calc: there is no option --output. A table is written as CSV as it is. For a file, put > and its name at the end\n"},
+		{[]string{"sum(crates)", "/evs/a/fruit.csv", "--output"}, "ur calc: --output wants a word after it\n"},
+	} {
+		if got := reckon("", files, one.words...); got.err != one.want || got.out != "" || got.status != 2 {
+			t.Errorf("%q: %q %q %d, want %q", one.words, got.out, got.err, got.status, one.want)
+		}
+	}
+	if got := reckon("", files, "sum(crates)", "/evs/a/fruit.csv", "--by", "who"); got.out != "who,sum(crates)\nBram,2\nOdile,3\n" || got.err != "" {
+		t.Errorf("the call itself: %+v", got)
+	}
+}

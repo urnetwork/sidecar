@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -83,6 +84,11 @@ func (self *run) read(ctx context.Context) (*options, error) {
 				return nil, refuse("--decimal is . or ,")
 			}
 			made.form.mark = value
+		case "--output", "--out", "--output-file", "--save":
+			at := i
+			if value, err = next(); err == nil {
+				return nil, self.withoutOutput(name, value, slices.Concat(given[:at], given[i+1:]))
+			}
 		case "--help":
 			return nil, refuse("--help stands alone: ur calc --help")
 		default:
@@ -118,6 +124,19 @@ func (self *run) read(ctx context.Context) (*options, error) {
 		return made, self.expressionInput(made)
 	}
 	return made, nil
+}
+
+// Answers a call that is to write its answer by an option, which it has none for: with the same call as a shell writes it to a
+// file. The word after the option may be a kind of file and no name, and then a table is that already, or can't be.
+func (self *run) withoutOutput(name string, value string, words []string) error {
+	if !strings.ContainsAny(value, "./") {
+		return refuse("there is no option %s. A table is written as CSV as it is. For a file, put > and its name at the end", name)
+	}
+	call := []string{cmp.Or(self.args.Name, "ur calc")}
+	for _, word := range words {
+		call = append(call, ownline.Word(word))
+	}
+	return refuse("there is no option %s. To write it into that file: %s > %s", name, strings.Join(call, " "), ownline.Word(value))
 }
 
 // The names of a list of columns, each of which may be in quotes or brackets.
