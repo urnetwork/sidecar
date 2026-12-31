@@ -54,6 +54,10 @@ func TestEditTakesWholeNumbers(t *testing.T) {
 	}
 	// what may not be shown isn't
 	hide := func(text string) string { return strings.ReplaceAll(text, "63", "[hidden]") }
+	// an edit that adds below the line has nothing of it replaced
+	if left := harnessEditLeft("Pier 63\nPier 6\n", []*harnessEditReplacement{{OldText: "Pier 6", After: "Pier 6", NewText: "Dock 9"}}, "a.md"); len(left) != 0 {
+		t.Errorf("an added line leaves %+v", left[0])
+	}
 	left := harnessEditLeft("Pier 63\nPier 6\n", []*harnessEditReplacement{{OldText: "Pier 6", NewText: "Dock 9"}}, "a.md")
 	if got := strings.Join(harnessLeftNumbersOf(left, hide, DefaultHarnessNoteSettings()), "\n"); got != "1 place was left as it was, since the number in \"Pier 6\" is part of a longer one there:\n  a.md:1\n  if it was meant too, give the whole number" {
 		t.Errorf("a hidden line: %s", got)
