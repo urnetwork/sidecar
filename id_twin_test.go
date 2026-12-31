@@ -125,7 +125,7 @@ func TestIdTwinReadsAsOperatorIdDoes(t *testing.T) {
 				t.Errorf("%q parsed to %v", form, parsed)
 			}
 		}
-		for _, src := range []string{vector.json, strings.ToUpper(vector.json)} {
+		for _, src := range []string{vector.json, strings.ToUpper(vector.json), `"` + vector.idHex + `"`, `"` + strings.ToUpper(vector.idHex) + `"`} {
 			decoded := Id{7}
 			if err := json.Unmarshal([]byte(src), &decoded); err != nil {
 				t.Errorf("%s: %v", src, err)
@@ -238,7 +238,10 @@ func TestIdTwinRefusesInOperatorIdsWords(t *testing.T) {
 		{src: `""`, want: "invalid length for UUID: 2"},
 		{src: `"not-an-id"`, want: "invalid length for UUID: 11"},
 		{src: `1234`, want: "invalid length for UUID: 4"},
-		{src: `"0123456789abcdeffedcba9876543210"`, want: "invalid length for UUID: 34"},
+		{src: `"0123456789abcdeffedcba987654321"`, want: "invalid length for UUID: 33"},
+		{src: `"g123456789abcdeffedcba9876543210"`, want: "invalid id"},
+		{src: `"0123456789abcdeffedcba9876\u0030"`, want: "invalid id"},
+		{src: `x0123456789abcdeffedcba9876543210x`, want: "invalid id"},
 		{src: `x01234567-89ab-cdef-fedc-ba9876543210x`, want: "invalid id"},
 		{src: `"01234567-89ab-cdef-fedc-ba9876543210x`, want: "invalid id"},
 		{src: `x01234567-89ab-cdef-fedc-ba9876543210"`, want: "invalid id"},
@@ -248,8 +251,9 @@ func TestIdTwinRefusesInOperatorIdsWords(t *testing.T) {
 		{src: `"01234567-89ab-cdef-fedcxba9876543210"`, want: "invalid id"},
 		{src: `"g1234567-89ab-cdef-fedc-ba9876543210"`, want: "invalid id"},
 		{src: `"0123456-789ab-cdef-fedc-ba9876543210"`, want: "invalid id"},
-		// 38 digits: valid JSON, a number
+		// 38 and 34 digits: valid JSON, a number
 		{src: `12345678901234567890123456789012345678`, want: "invalid id"},
+		{src: `1234567890123456789012345678901234`, want: "invalid id"},
 	} {
 		id := Id{7}
 		err := id.UnmarshalJSON([]byte(c.src))
