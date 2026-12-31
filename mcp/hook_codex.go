@@ -131,6 +131,7 @@ func (self *codexHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInges
 			event.Start = HookStartFresh
 		default:
 			event.Start = HookStartResumed
+			event.ContextKept = read.Source == "resume" || read.Source == "fork"
 		}
 	}
 	if read.ToolName != "" {

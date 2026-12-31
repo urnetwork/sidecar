@@ -204,8 +204,8 @@ type SidecarIngestSettings struct {
 	// session as context (§36.14): 8 s, a reading, past ThreadSettings.OpeningWait, within which the daemon answers,
 	// and under the 30 s a harness gives a hook by default. Past it the session starts without them.
 	HookContextTimeout time.Duration
-	// The most of those threads and open pull requests a session's start gets: 10,000 bytes, the most text Claude Code
-	// adds to a session from one hook.
+	// The most a session's start gets, the text on ur (SkillSettings.StandingText) and those threads and open pull
+	// requests together: 10,000 bytes, the most text Claude Code adds to a session from one hook.
 	HookContextByteCount int
 	// A hook whose event reaches no daemon leaves a note of it, from which the daemon counts the gap (§16.7). It writes
 	// the note this long before its own end while its event is still not handed over: 100 ms, a reading, so the call keeps
