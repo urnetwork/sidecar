@@ -291,4 +291,6 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	fmt.Printf("       the route leans on %s, and the second one, which wasn't told, on %s\n", from4(into4), from4(untold))
 	say("the route off again", kernel.route(into4, false), nil)
 	say("the second route off again", kernel.route(untold, false), nil)
+	say("withdraw the ipv6 address on a live interface", kernel.address(name, own6, false), nil)
+	say("the ipv6 address is absent", kernel.address(name, own6, false), unix.EADDRNOTAVAIL)
 }

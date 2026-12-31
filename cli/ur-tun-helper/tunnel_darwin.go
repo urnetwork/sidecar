@@ -86,7 +86,9 @@ type tunnel struct {
 	name   string
 	index  int
 	// the file that names this tunnel's routes outside it, for the next helper if this one dies (left_darwin.go)
-	left *os.File
+	left      *os.File
+	confirmed bool
+	repairing bool
 
 	addresses []netip.Addr
 	// the last of them comes off first
@@ -117,7 +119,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		// without the table nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeTable, false, err)
-		if self.carries() {
+		if self.confirmed {
 			done.DefaultTraffic = tunhelper.DefaultOn
 		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
@@ -138,13 +140,10 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	} else {
 		done.LeftCount += self.setRoutes(routes, held, done)
 	}
+	self.repairing = (self.confirmed || self.repairing) && done.DefaultTraffic == tunhelper.DefaultRefused
+	self.confirmed = done.DefaultTraffic == tunhelper.DefaultOn
 	done.Names = self.setNames(wanted.Zones, wanted.Resolver)
 	return done
-}
-
-// Whether the computer's default traffic goes into the tunnel now.
-func (self *tunnel) carries() bool {
-	return slices.Contains(self.routes, route{To: parts4[0], Index: self.index})
 }
 
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
@@ -162,21 +161,23 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 	}
 	// a tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
 	// would leave beside the tunnel as soon as the next network is there
-	if default4.Index == 0 && !self.carries() {
+	if default4.Index == 0 && !self.confirmed && !self.repairing {
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 	}
 	if done.DefaultTraffic == "" {
 		// the ways round the tunnel go on before the parts, so nothing meets a part that should not
 		tried := &tunhelper.Done{}
 		tried.LeftCount = self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), parts), held, tried)
-		// IPv4's parts and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A
-		// computer with no IPv6 of its own may refuse IPv6's, and loses nothing by it
-		off := slices.DeleteFunc(parts, func(part route) bool { return slices.Contains(self.routes, part) })
-		if !slices.ContainsFunc(off, func(part route) bool { return part.To.Addr().Is4() || default6.Index != 0 }) {
+		// An absent upstream route does not disable the family.
+		missing := slices.ContainsFunc(parts, func(r route) bool { return !slices.Contains(self.routes, r) })
+		if !missing || self.confirmed || self.repairing {
 			done.LeftCount += tried.LeftCount
-			done.FailedCount += tried.FailedCount - len(off)
+			done.FailedCount += tried.FailedCount
 			done.Refused = append(done.Refused, tried.Refused...)
 			done.DefaultTraffic = tunhelper.DefaultOn
+			if missing {
+				done.DefaultTraffic = tunhelper.DefaultRefused
+			}
 			return
 		}
 		done.DefaultTraffic = tunhelper.DefaultRefused
@@ -258,7 +259,7 @@ func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix) bool {
 // notes in done what the system refused, which stays as it was.
 func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.Done) int {
 	// first the file, so a crash in the middle leaves nothing that no file names
-	self.rememberLeft(slices.Concat(self.routes, wanted))
+	recordErr := self.rememberLeft(slices.Concat(self.routes, wanted))
 	leftCount, on := 0, []route{}
 	refuse := func(route route, err error) {
 		what := tunhelper.ChangeRoute
@@ -280,20 +281,34 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		}
 		on = append(on, held)
 	}
-	for _, route := range wanted {
-		ours := slices.Contains(on, route)
-		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.is(route) }) {
+	for _, r := range wanted {
+		at := slices.Index(on, r)
+		matches := func(other heldRoute) bool { return other.is(r) }
+		if at >= 0 && slices.ContainsFunc(held, matches) {
 			continue
 		}
-		err := self.helper.kernel.route(route, true)
-		switch {
-		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
-		case err == nil:
-			on = append(on, route)
-		case errors.Is(err, unix.EEXIST) && !slices.Contains(parts4, route.To) && !slices.Contains(parts6, route.To):
-			leftCount += 1
-		default:
-			refuse(route, err)
+		err := recordErr
+		if r.Index == self.index || err == nil {
+			err = self.helper.kernel.route(r, true)
+		}
+		if at >= 0 && errors.Is(err, unix.EEXIST) {
+			if current, readErr := self.helper.kernel.table(); readErr == nil && slices.ContainsFunc(current, matches) {
+				continue
+			}
+		}
+		if err == nil {
+			if at < 0 {
+				on = append(on, r)
+			}
+			continue
+		}
+		if at >= 0 {
+			on = slices.Delete(on, at, at+1)
+		}
+		if errors.Is(err, unix.EEXIST) && !slices.Contains(parts4, r.To) && !slices.Contains(parts6, r.To) {
+			leftCount++
+		} else {
+			refuse(r, err)
 		}
 	}
 	// in wanted's order, whenever each went on, so that a part always comes off before the ways round it
@@ -303,7 +318,10 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 			self.routes = append(self.routes, route)
 		}
 	}
-	self.rememberLeft(self.routes)
+	if err := self.rememberLeft(self.routes); err != nil {
+		done.FailedCount++
+		done.Refuse(tunhelper.ChangeTable, false, err)
+	}
 	return leftCount
 }
 
@@ -357,5 +375,8 @@ func (self *tunnel) close() {
 	self.setRoutes(nil, nil, &tunhelper.Done{})
 	self.setNames(nil, netip.Addr{})
 	self.setAddresses(nil, nil, &tunhelper.Done{})
-	self.helper.removeLeft(self.left)
+	if !slices.ContainsFunc(self.routes, func(r route) bool { return r.Index != self.index }) {
+		os.Remove(self.helper.leftPath(self.helper.owner()))
+	}
+	self.left.Close()
 }
