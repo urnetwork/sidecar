@@ -119,3 +119,16 @@ func systemError(err error) error {
 	}
 	return err
 }
+
+// ErrorLines has a line for each of the errors that errors.Join put together, under its file's name as a command says it.
+func ErrorLines(err error) []string {
+	lines := []string{}
+	for _, one := range separateErrors(err) {
+		line := errorText(one)
+		if file := (*fs.PathError)(nil); errors.As(one, &file) {
+			line = ShownName(file.Path) + ": " + line
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}

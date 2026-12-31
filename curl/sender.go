@@ -45,6 +45,8 @@ type Request struct {
 	// The oldest and newest TLS that the call takes, 0 for any.
 	TlsVersion     uint16
 	TlsMostVersion uint16
+	// -k: the call takes any certificate. A Sender that checks them all the same says so and sends nothing.
+	IsInsecure bool
 }
 
 // The first line and the headers, with the empty line that ends them.
@@ -114,6 +116,8 @@ type Reply struct {
 	Resolved  time.Time
 	Connected time.Time
 	Secured   time.Time
+	// What was wrong with a certificate that -k took, by OpenSSL's number, 0 for nothing.
+	CertificateFault int
 	// What -v tells of the way, a line each.
 	Notes []string
 }
@@ -129,7 +133,12 @@ type DialSender struct {
 	Clock Clock
 	// The time that certificates are checked at, nil for now.
 	Now func() time.Time
+	// Whether -k is taken.
+	TakesInsecure bool
 }
+
+// What a Sender that checks every certificate says to -k.
+const InsecureText = "certificates are always checked here, and a good one needs no option. Leave -k out"
 
 func (self *DialSender) Send(ctx context.Context, request *Request) (*Reply, error) {
 	clock := self.Clock
@@ -137,6 +146,9 @@ func (self *DialSender) Send(ctx context.Context, request *Request) (*Reply, err
 		clock = systemClock{}
 	}
 	start := clock.Now()
+	if request.IsInsecure && !self.TakesInsecure {
+		return nil, failed(StatusDenied, "%s", InsecureText)
+	}
 	addresses, err := self.resolve(ctx, request.Host)
 	if err != nil {
 		return nil, asFailure(err, StatusNoHost)
@@ -159,6 +171,13 @@ func (self *DialSender) Send(ctx context.Context, request *Request) (*Reply, err
 	if request.IsSecure {
 		config := TlsConfig(request, self.Roots)
 		config.Time = self.Now
+		if request.IsInsecure {
+			config.InsecureSkipVerify = true
+			config.VerifyConnection = func(state tls.ConnectionState) error {
+				self.noteFault(reply, state)
+				return nil
+			}
+		}
 		secured := tls.Client(conn, config)
 		if err := secured.HandshakeContext(ctx); err != nil {
 			conn.Close()
@@ -176,6 +195,44 @@ func (self *DialSender) Send(ctx context.Context, request *Request) (*Reply, err
 	}()
 	reply.Stream = stream
 	return reply, nil
+}
+
+func isOwnIssuer(certificate *x509.Certificate) bool {
+	return certificate.Subject.String() == certificate.Issuer.String()
+}
+
+// Checks a certificate that is taken either way, for -v and -w to say what is wrong with it.
+func (self *DialSender) noteFault(reply *Reply, state tls.ConnectionState) {
+	chain := state.PeerCertificates
+	options := x509.VerifyOptions{Roots: self.Roots, Intermediates: x509.NewCertPool()}
+	if self.Now != nil {
+		options.CurrentTime = self.Now()
+	}
+	for _, one := range chain[1:] {
+		options.Intermediates.AddCert(one)
+	}
+	_, err := chain[0].Verify(options)
+	unknown, invalid := x509.UnknownAuthorityError{}, x509.CertificateInvalidError{}
+	fault, text := 0, ""
+	switch {
+	case errors.As(err, &unknown) && len(chain) == 1 && isOwnIssuer(chain[0]):
+		fault, text = 18, "self-signed certificate"
+	case errors.As(err, &unknown) && isOwnIssuer(chain[len(chain)-1]):
+		fault, text = 19, "self-signed certificate in certificate chain"
+	case errors.As(err, &unknown):
+		fault, text = 20, "unable to get local issuer certificate"
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired && strings.Contains(invalid.Detail, "is before"):
+		fault, text = 9, "certificate is not yet valid"
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		fault, text = 10, "certificate has expired"
+	case err != nil:
+		// OpenSSL's for anything that it has no better one for
+		fault, text = 1, "unspecified certificate verification error"
+	default:
+		return
+	}
+	reply.CertificateFault = fault
+	reply.Notes = append(reply.Notes, fmt.Sprintf("SSL certificate verify result: %s (%d), continuing anyway.", text, fault))
 }
 
 func (self *DialSender) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -236,7 +293,7 @@ func TlsFailure(host string, err error) *Failure {
 	case errors.As(err, &name):
 		return failed(StatusCertificate, "SSL: no alternative certificate subject name matches target hostname '%s'", host)
 	case errors.As(err, &unknown):
-		if unknown.Cert != nil && unknown.Cert.Subject.String() == unknown.Cert.Issuer.String() {
+		if unknown.Cert != nil && isOwnIssuer(unknown.Cert) {
 			return failed(StatusCertificate, "SSL certificate problem: self-signed certificate")
 		}
 		return failed(StatusCertificate, "SSL certificate problem: unable to get local issuer certificate")

@@ -135,7 +135,7 @@ normal: curl -sL --location-trusted -u ann:secret 'http://site.example/redirect/
 normal: curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=http://other.example/echo'
 empty: curl -s -u ann: http://site.example/echo
 error: curl -s -u ann http://site.example/echo < /dev/null
-differs: there is no terminal here to ask for the password, and an empty one is nobody's
+differs: the password isn't asked for here, and an empty one is nobody's
 error: curl --disallow-username-in-url http://ann:secret@site.example/echo
 corner: curl -s -u ann:other http://bob:s%40c@site.example/echo
 corner: curl -sL -H 'Authorization: mine' 'http://site.example/redirect/302?to=https://site.example/echo'
@@ -350,7 +350,6 @@ error: curl http://site.example:99999/
 error: curl http:///x
 error: curl -f --fail-with-body http://site.example/hello
 error: curl -k https://stranger.example/hello
-differs: certificates are always checked here
 error: curl -x http://site.example:3128 http://site.example/hello
 differs: there is no proxy here, and the refusal says what to do
 corner: curl -s HTTP://SITE.example/echo

@@ -1,13 +1,13 @@
 package curl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"strings"
 )
 
@@ -23,6 +23,8 @@ type output struct {
 	isHeaderNamed bool
 	// The server may still name it, with -J.
 	awaitsName bool
+	// It goes to a terminal that nobody named with -o -.
+	isTerminal bool
 	file       File
 	// Where in the file this transfer began, with -C.
 	start     int64
@@ -61,15 +63,27 @@ func (self *output) open() error {
 	return nil
 }
 
+// How far into an answer curl looks for binary data before it takes the terminal to be meant.
+const terminalByteCount = 2000
+
 func (self *output) write(data []byte) error {
 	writer := io.Writer(self.run.args.Stdout)
 	if self.name != "" {
 		if self.file == nil {
 			if err := self.open(); err != nil {
-				return failed(StatusWrite, "client returned ERROR on write of %d bytes", len(data))
+				reason := ""
+				if self.run.isSilent {
+					// the warning that has it isn't shown
+					reason = addedReason(err)
+				}
+				return failed(StatusWrite, "client returned ERROR on write of %d bytes%s", len(data), reason)
 			}
 		}
 		writer = self.file
+	}
+	if self.isTerminal && self.name == "" && self.byteCount < terminalByteCount && bytes.IndexByte(data, 0) != -1 {
+		self.run.warn("Binary output can mess up your terminal. Use \"--output -\" to tell curl to output it to your terminal anyway, or consider \"--output <FILE>\" to save to a file.")
+		return &Failure{Status: StatusWrite, isSaid: true}
 	}
 	if waiting := self.waiting; len(waiting) != 0 {
 		self.waiting = nil
@@ -122,8 +136,9 @@ func (self *output) restart() error {
 
 // Makes the folders that a file's name goes through.
 func (self *run) makeFolders(ctx context.Context, name string) error {
-	folder := path.Dir(name)
-	if folder == "." || folder == "/" {
+	// not path.Dir, which would make one slash of an address's two
+	folder := strings.TrimRight(name[:strings.LastIndexByte(name, '/')+1], "/")
+	if folder == "" || folder == "." {
 		return nil
 	}
 	if _, err := self.args.Files.Stat(ctx, folder); err == nil {

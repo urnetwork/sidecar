@@ -41,6 +41,11 @@ type File interface {
 	io.Closer
 }
 
+// Why a name means no file here, with what works instead, which no error of a disk says. Curl says it after its own words.
+type FileError struct{ Text string }
+
+func (self *FileError) Error() string { return self.Text }
+
 // The time, which a test holds in its hand.
 type Clock interface {
 	Now() time.Time
@@ -75,7 +80,9 @@ type Args struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	Sender Sender
+	// The standard output is a terminal, which gets no binary data unless the call names it with -o -.
+	IsTerminal bool
+	Sender     Sender
 	// Nil for the device's own.
 	Clock Clock
 	// What a request that names no program of its own says it comes from, "" for curl's own.

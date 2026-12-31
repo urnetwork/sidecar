@@ -97,6 +97,9 @@ func asFailure(err error, status Status) *Failure {
 
 // Why a file can't be used, in the system's words.
 func reasonText(err error) string {
+	if named := (*FileError)(nil); errors.As(err, &named) {
+		return named.Text
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "No such file or directory"
@@ -110,4 +113,12 @@ func reasonText(err error) string {
 		return "Permission denied"
 	}
 	return err.Error()
+}
+
+// What is added where curl itself gives no reason, "" for the usual ones.
+func addedReason(err error) string {
+	if named := (*FileError)(nil); errors.As(err, &named) {
+		return ": " + named.Text
+	}
+	return ""
 }

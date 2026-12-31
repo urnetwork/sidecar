@@ -961,7 +961,7 @@
   },
   "ours": {
    "stdout": "",
-   "stderr": "curl: option -u: there is no terminal here to ask for the password. Write it after a colon, -u name:password, or -u name: for none\n",
+   "stderr": "curl: option -u: the password isn't asked for here. Write it after a colon, -u name:password, or -u name: for none\n",
    "status": 2
   }
  },
@@ -2457,11 +2457,6 @@
    "stdout": "hello\n",
    "stderr": "\n",
    "status": 0
-  },
-  "ours": {
-   "stdout": "",
-   "stderr": "curl: option -k: certificates are always checked here, and a good one needs no option. Leave it out\n",
-   "status": 2
   }
  },
  {

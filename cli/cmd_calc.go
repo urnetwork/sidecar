@@ -66,9 +66,9 @@ type urCalcFiles struct {
 }
 
 func (self *urCalcFiles) Find(ctx context.Context, word string) (*calc.File, error) {
-	name, network, isEvs := urEvsPath(word)
+	name, network, isEvs := scriptevs.EvsPath(word)
 	if !isEvs {
-		local, err := self.local(word)
+		local, err := self.cli.localFile(word)
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +108,7 @@ func (self *urCalcFiles) Find(ctx context.Context, word string) (*calc.File, err
 }
 
 // A word as the computer has the file, from the folder that ur was started in.
-func (self *urCalcFiles) local(word string) (string, error) {
+func (self *urCli) localFile(word string) (string, error) {
 	if rest, ok := strings.CutPrefix(word, "~/"); ok {
 		home, err := os.UserHomeDir()
 		return filepath.Join(home, rest), err
@@ -116,7 +116,7 @@ func (self *urCalcFiles) local(word string) (string, error) {
 	if filepath.IsAbs(word) {
 		return word, nil
 	}
-	folder, err := self.cli.cwd()
+	folder, err := self.cwd()
 	return filepath.Join(folder, word), err
 }
 
@@ -124,7 +124,7 @@ func (self *urCalcFiles) Open(ctx context.Context, name string) (io.ReadCloser, 
 	if self.evs != nil && strings.HasPrefix(name, "/evs/") {
 		return self.evs.Open(ctx, name)
 	}
-	local, err := self.local(name)
+	local, err := self.cli.localFile(name)
 	if err != nil {
 		return nil, err
 	}

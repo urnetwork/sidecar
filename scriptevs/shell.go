@@ -83,31 +83,31 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			}
 		}
 	}
-	commands["curl"] = scriptCurl(script, cancel)
+	evs := &Evs{
+		Call: script.Files,
+		Copy: func(ctx context.Context, repoId sidecar.Id) error {
+			reply := &sidecar.ScriptCopyReply{}
+			if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+				return err
+			}
+			return ErrorOf(reply.Refusal)
+		},
+		Say: func(text string) {
+			if script.Say != nil {
+				script.Say(text)
+			}
+		},
+		Ask: func(_ context.Context, count int) error {
+			return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
+		},
+	}
+	commands["curl"] = scriptCurl(script, evs.AddressName, cancel)
 	var watch bash.Watch
 	if script.Watch != nil {
 		watch = scriptWatch{watch: script.Watch, say: script.Say}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Folders: folders,
-		Evs: &Evs{
-			Call: script.Files,
-			Copy: func(ctx context.Context, repoId sidecar.Id) error {
-				reply := &sidecar.ScriptCopyReply{}
-				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
-					return err
-				}
-				return ErrorOf(reply.Refusal)
-			},
-			Say: func(text string) {
-				if script.Say != nil {
-					script.Say(text)
-				}
-			},
-			Ask: func(_ context.Context, count int) error {
-				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
-			},
-		},
+		Watch: watch, Say: script.Say, Folders: folders, Evs: evs,
 		Temporary: temporary, Commands: commands, HasUndo: true, HasHeader: sidecar.ToolTableHasHeader, Now: script.Now, Zone: time.UTC, BashSettings: settings, Stdout: stdout, Stderr: stderr,
 	}, script.Text)
 	end := &sidecar.HarnessScriptEnd{Temporary: kept, Folders: folders, TimedOut: errors.Is(err, bash.ErrTimeout)}

@@ -91,6 +91,9 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		}
 		if name == "ur" {
 			command = withCalc(command, calc)
+			if curl := args.Commands["curl"]; curl != nil {
+				command = withCurl(command, curl)
+			}
 		}
 		if args.HasUndo && (name == "ur" || name == "evs") {
 			command = withUndo(name, command, undoCommand(evsFiles))

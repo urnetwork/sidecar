@@ -49,7 +49,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 	version := &sidecar.ScriptVersion{Version: 3, PushId: self.notesId, ByteCount: int64(len(text)), TimeMillis: 1}
 	switch method {
 	case sidecar.DaemonMethodScriptRepos:
-		return give(&sidecar.ScriptReposReply{Repos: []*sidecar.ScriptRepo{{RepoId: self.notesId, Name: "notes", Git: self.git}}})
+		return give(&sidecar.ScriptReposReply{Repos: []*sidecar.ScriptRepo{{RepoId: self.notesId, Name: "notes", Git: self.git, Url: "ur://plum-home/id:" + self.notesId.String()}}})
 	case sidecar.DaemonMethodScriptList:
 		if params.(*sidecar.ScriptPlace).Path != "" {
 			return give(&sidecar.ScriptListReply{Refusal: &sidecar.ScriptRefusal{Kind: sidecar.ScriptAbsent}})

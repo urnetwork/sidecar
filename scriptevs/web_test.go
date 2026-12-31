@@ -97,7 +97,7 @@ func (self *testWeb) run(script string) (status int, stdout string, stderr strin
 	self.t.Helper()
 	out, said := &strings.Builder{}, &strings.Builder{}
 	status, err := urbash.Run(self.t.Context(), &urbash.Args{Temporary: self.files, Evs: &Evs{Call: (&testRun{t: self.t}).files}, Dir: "/tmp", Now: time.Now,
-		Commands: map[string]bash.Command{"curl": urbash.CurlCommand(self.sender, "", nil, self.settings)}, Stdout: out, Stderr: said}, script)
+		Commands: map[string]bash.Command{"curl": urbash.CurlCommand(&urbash.CurlArgs{Sender: self.sender, Settings: self.settings})}, Stdout: out, Stderr: said}, script)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -226,6 +226,16 @@ func TestShellCurlGoesByItsRun(t *testing.T) {
 		{"curl -sSL --max-redirs 9 http://api.example/loop", 47, "", "curl: (47) Maximum (2) redirects followed\n", []string{"GET http://api.example/loop ", "GET http://api.example/loop (redirect)", "GET http://api.example/loop (redirect)"}},
 		{"curl -sS http://api.example/long", 63, "ok\n", "curl: (63) no more of it\n", []string{"GET http://api.example/long "}},
 		{"curl -sS http://api.example/late", 28, "ok\n", "curl: (28) no more of it\n", []string{"GET http://api.example/late "}},
+		{"ur curl -s http://api.example/a", 0, "ok\n", "", []string{"GET http://api.example/a "}},
+		{"ur curl --network=work http://api.example/a", 1, "", "ur: curl: a script's requests go by the script's own network. Leave --network out\n", nil},
+		{"curl -sSk http://api.example/a", 9, "", "curl: (9) " + curl.InsecureText + "\n", nil},
+		{"curl -s -d @ur://plum-home/notes/a.txt http://api.example/a", 0, "ok\n", "", []string{"POST http://api.example/a wicklamp"}},
+		{"curl -s -d @ur://notes/a.txt http://api.example/a", 0, "ok\n", "", []string{"POST http://api.example/a wicklamp"}},
+		{"curl -s -d @/notes/a.txt http://api.example/a", 0, "ok\n", "", []string{"POST http://api.example/a wicklamp"}},
+		{"curl -s -d @evs/notes/a.txt http://api.example/a", 0, "ok\n", "", []string{"POST http://api.example/a wicklamp"}},
+		{"curl -sS -d @ur://work/notes/a.txt http://api.example/a", 26, "", "curl: Failed to open ur://work/notes/a.txt: the files here are those of the \ncurl: network plum-home, and work is neither that nor one of its repositories\n" +
+			"curl: option -d: error encountered when reading a file\ncurl: try 'curl --help' or 'curl --manual' for more information\n", nil},
+		{"curl -s -o ur://plum-home/notes/b.txt http://api.example/a", 0, "", "", []string{"GET http://api.example/a "}},
 		{"curl -sS http://api.example/off", 9, "", "curl: (9) nobody is here to allow this request, so it wasn't sent\n", []string{"GET http://api.example/off "}},
 	} {
 		sent = nil
@@ -233,6 +243,9 @@ func TestShellCurlGoesByItsRun(t *testing.T) {
 		if err != nil || end.Status != each.status || end.Stdout != each.stdout || end.Stderr != each.stderr || !slices.Equal(sent, each.sent) {
 			t.Errorf("%s\nended with %+v, %v and sent %q", each.script, end, err, sent)
 		}
+	}
+	if want := []string{"b.txt=ok\n"}; !slices.Equal(run.saved, want) {
+		t.Errorf("saved %q", run.saved)
 	}
 	run.web = nil
 	if end, err := run.run("curl -sS http://api.example/"); err != nil || end.Status != 9 || !strings.Contains(end.Stderr, "no way to the web in this session") {
@@ -307,5 +320,61 @@ func TestCurlOverAPersonsOwnNetwork(t *testing.T) {
 	refusal = &sidecar.FetchError{Code: string(sidecar.SidecarEgressCodeAddressRefused)}
 	if status, _, stderr := world.run("curl -sS http://127.0.0.1:" + port); status != 9 || !strings.Contains(stderr, "this computer or a private network") {
 		t.Errorf("an agent: %d %q", status, stderr)
+	}
+}
+
+// -k is for a person's own computer and network alone: for no address on the internet, for no agent, and not where a site
+// of the person's own sends the call on to the internet.
+func TestInsecureIsForAPersonsOwnNetworkAlone(t *testing.T) {
+	world := newTestWeb(t)
+	here := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/away" {
+			http.Redirect(writer, request, "https://site.example/", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(writer, "here\n")
+	}))
+	defer here.Close()
+	exchanges, refusal := 0, error(nil)
+	exchange := world.sender.Exchange
+	world.sender.Exchange = func(ctx context.Context, request *sidecar.WebRequest) (*sidecar.WebAnswer, error) {
+		exchanges += 1
+		return exchange(ctx, request)
+	}
+	mayDial := func(context.Context, string) error { return refusal }
+	const away = "curl: (9) site.example isn't this computer or its network, and only there does -k leave certificates unchecked. Leave it out\n"
+	for _, each := range []struct {
+		// Nobody may dial here: the script is an agent's in our Harness. isRefused is an agent's of another one.
+		isAgent   bool
+		isRefused bool
+		script    string
+		status    int
+		stdout    string
+		stderr    string
+	}{
+		{script: "curl -sSk " + here.URL, stdout: "here\n"},
+		{script: "curl -sSk " + strings.Replace(here.URL, "127.0.0.1", "localhost", 1), stdout: "here\n"},
+		{script: "curl -sS " + here.URL + " 2>&1 | head -n 1", stdout: "curl: (60) SSL certificate problem: self-signed certificate\n"},
+		{script: "curl -sSkL " + here.URL + "/away", status: 9, stderr: away},
+		{script: "curl -sSk https://site.example/", status: 9, stderr: away},
+		{script: "curl -sSk http://site.example/", status: 9, stderr: away},
+		{isRefused: true, script: "curl -sSk " + here.URL, status: 9, stderr: "curl: (9) 127.0.0.1 leads to this computer or a private network, and curl here opens public addresses alone. Your network's own programs are at https://<name>.<network>.ur.network\n"},
+		{isRefused: true, script: "curl -sSk https://site.example/", status: 9, stderr: away},
+		{isAgent: true, script: "curl -sSk " + here.URL, status: 9, stderr: "curl: (9) " + curl.InsecureText + "\n"},
+		{isAgent: true, script: "curl -sSk https://site.example/", status: 9, stderr: "curl: (9) " + curl.InsecureText + "\n"},
+	} {
+		world.sender.MayDial, refusal = mayDial, nil
+		if each.isAgent {
+			world.sender.MayDial = nil
+		}
+		if each.isRefused {
+			refusal = &sidecar.FetchError{Code: string(sidecar.SidecarEgressCodeAddressRefused)}
+		}
+		if status, stdout, stderr := world.run(each.script); status != each.status || stdout != each.stdout || stderr != each.stderr {
+			t.Errorf("%s (an agent: %v, %v)\nended with %d and %q %q", each.script, each.isAgent, each.isRefused, status, stdout, stderr)
+		}
+	}
+	if exchanges != 0 {
+		t.Errorf("%d requests went to the internet with -k", exchanges)
 	}
 }

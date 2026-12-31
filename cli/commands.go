@@ -64,6 +64,8 @@ type urCommand struct {
 	usage string
 	// Lines that `ur <name> --help` prints below the usage, each a command with what it does; "" for none.
 	examples string
+	// What `ur help <name>` prints of a command that reads its own words; "" for none.
+	help string
 	// One line for the help listing.
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
@@ -516,6 +518,10 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	if len(rest) > 1 && rest[0] == "help" {
 		if usage := sidecar.HarnessCommandHelp(rest[1:]); usage != "" {
 			fmt.Fprintln(self.stdout, usage)
+			return urExitOk
+		}
+		if command := urCommands[rest[1]]; command != nil && command.help != "" {
+			fmt.Fprint(self.stdout, command.help)
 			return urExitOk
 		}
 	}

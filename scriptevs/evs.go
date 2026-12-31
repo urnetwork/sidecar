@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -16,7 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/urbash"
 )
 
-// The network's files. Not safe for concurrent use, as a script isn't.
+// The network's files. Safe for concurrent use.
 type Evs struct {
 	// The network by its name, "" for the only one.
 	Network string
@@ -29,7 +30,8 @@ type Evs struct {
 	// Asks whether a script may replace or remove as many files as this. An error is a no.
 	Ask func(ctx context.Context, count int) error
 
-	repos []*sidecar.ScriptRepo
+	stateLock sync.Mutex
+	repos     []*sidecar.ScriptRepo
 }
 
 var _ urbash.Evs = (*Evs)(nil)
@@ -40,11 +42,12 @@ func (self *Evs) Confirm(ctx context.Context, count int) error {
 
 // A repo by the name it has under /evs, nil for none or for one of two.
 func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
-	if _, err := self.Repos(ctx); err != nil {
+	repos, err := self.named(ctx)
+	if err != nil {
 		return nil
 	}
 	var found *sidecar.ScriptRepo
-	for _, repo := range self.repos {
+	for _, repo := range repos {
 		// a name with a / is shown with a - for it
 		start, isOneOf := strings.CutPrefix(name, strings.ReplaceAll(repo.Name, "/", "-")+"~")
 		repoId, err := sidecar.ParseToolId(name)
@@ -59,16 +62,31 @@ func (self *Evs) Named(ctx context.Context, name string) *sidecar.ScriptRepo {
 	return found
 }
 
+// The network's repositories, asked for once.
+func (self *Evs) named(ctx context.Context) ([]*sidecar.ScriptRepo, error) {
+	self.stateLock.Lock()
+	repos := self.repos
+	self.stateLock.Unlock()
+	if repos != nil {
+		return repos, nil
+	}
+	reply := &sidecar.ScriptReposReply{}
+	if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.repos = reply.Repos
+	return reply.Repos, nil
+}
+
 func (self *Evs) Repos(ctx context.Context) ([]*urbash.Repo, error) {
-	if self.repos == nil {
-		reply := &sidecar.ScriptReposReply{}
-		if err := self.Call(ctx, sidecar.DaemonMethodScriptRepos, &sidecar.ScriptPlace{Network: self.Network}, reply); err != nil {
-			return nil, err
-		}
-		self.repos = reply.Repos
+	found, err := self.named(ctx)
+	if err != nil {
+		return nil, err
 	}
 	repos := []*urbash.Repo{}
-	for _, repo := range self.repos {
+	for _, repo := range found {
 		repos = append(repos, &urbash.Repo{Id: repo.RepoId.String(), Name: repo.Name, Locked: repo.Locked, ReadOnly: repo.ReadOnly, Git: repo.Git})
 	}
 	return repos, nil

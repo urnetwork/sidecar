@@ -147,7 +147,7 @@ func Sender(plain net.Listener, secure net.Listener, authority []byte, clock cur
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(authority)
 	return &curl.DialSender{
-		Clock: clock, Roots: roots, Now: func() time.Time { return shell.RunTime },
+		Clock: clock, Roots: roots, Now: func() time.Time { return shell.RunTime }, TakesInsecure: true,
 		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 			if slices.Contains(Hosts, strings.ToLower(host)) {
 				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
@@ -170,7 +170,7 @@ func Sender(plain net.Listener, secure net.Listener, authority []byte, clock cur
 
 // Runs a script in ur bash whose curl sends with sender.
 func Run(ctx context.Context, files bash.Files, script string, sender curl.Sender, clock curl.Clock) *shell.Answer {
-	return Plain(run(ctx, files, StartFolder, script, urbash.CurlCommand(sender, "", clock, nil)))
+	return Plain(run(ctx, files, StartFolder, script, urbash.CurlCommand(&urbash.CurlArgs{Sender: sender, Clock: clock})))
 }
 
 func run(ctx context.Context, files bash.Files, folder string, script string, command bash.Command) *shell.Answer {

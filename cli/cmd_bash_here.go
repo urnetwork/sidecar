@@ -34,6 +34,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/bash"
+	"github.com/urnetwork/sidecar/curl"
 	"github.com/urnetwork/sidecar/scriptevs"
 	"github.com/urnetwork/sidecar/urbash"
 )
@@ -96,31 +97,16 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 
 // Runs a script's text from one of its folders.
 func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name string, script string, isFile bool, temporary bash.Files, folder string, dir string) int {
-	clock := self.settings.ScriptClock
-	if clock == nil {
-		clock = sidecar.RealClock{}
-	}
-	session := &urScript{cli: self, network: parsed.network, folder: folder, webKeep: sidecar.NewId()}
 	say := func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) }
-	evs := &scriptevs.Evs{
-		Network: parsed.network, Ask: self.confirmScriptChanges, Say: say,
-		Call: func(ctx context.Context, method string, params any, result any) error {
-			return self.callDaemon(ctx, method, params, false, result)
-		},
-		Copy: func(ctx context.Context, repoId sidecar.Id) error {
-			_, err := session.copyOf(ctx, repoId)
-			return err
-		},
-	}
-	session.evs = evs
+	session := self.newScript(parsed.network, folder, say)
 	settings, environment := bash.DefaultSettings(), self.settings.ScriptEnvironment
 	settings.RunTimeout = self.settings.ScriptTimeout
 	if environment == nil {
 		environment = map[string]string{"HOME": "/tmp", "PATH": "/usr/bin", "LANG": "C.UTF-8"}
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Evs: evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
-		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Evs: session.evs, Mail: &urScriptMail{cli: self, network: parsed.network}, Temporary: temporary, Dir: dir, Env: environment,
+		Commands: session.commands(), HasHeader: sidecar.ToolTableHasHeader, Missing: session.missing, Now: self.scriptNow(), Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
 		Say: say, MakeRepo: "ur repo create", Name: name, Words: parsed.words, IsFile: isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}, script)
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
@@ -227,6 +213,23 @@ type urScript struct {
 	missingNames []string
 }
 
+// A script of one network, with the files that it has there. folder is its /tmp. say tells the caller something beside the
+// output.
+func (self *urCli) newScript(network string, folder string, say func(text string)) *urScript {
+	script := &urScript{cli: self, network: network, folder: folder, webKeep: sidecar.NewId()}
+	script.evs = &scriptevs.Evs{
+		Network: network, Ask: self.confirmScriptChanges, Say: say,
+		Call: func(ctx context.Context, method string, params any, result any) error {
+			return self.callDaemon(ctx, method, params, false, result)
+		},
+		Copy: func(ctx context.Context, repoId sidecar.Id) error {
+			_, err := script.copyOf(ctx, repoId)
+			return err
+		},
+	}
+	return script
+}
+
 func (self *urScript) commands() map[string]bash.Command {
 	commands := map[string]bash.Command{"ur": func(ctx context.Context, call *bash.Call) int { return self.run(ctx, call, call.Args) }}
 	for name := range urCommands {
@@ -244,8 +247,13 @@ func (self *urScript) commands() map[string]bash.Command {
 		}
 		return bash.Rg(ctx, call)
 	}
-	commands["curl"] = urbash.CurlCommand(&scriptevs.WebSender{Exchange: self.exchange, MayDial: self.mayDial}, "", nil, nil)
+	commands["curl"] = urbash.CurlCommand(&urbash.CurlArgs{Sender: self.webSender(), Address: self.evs.AddressName})
 	return commands
+}
+
+// What sends curl's requests: the daemon, and for this computer and its network the caller itself.
+func (self *urScript) webSender() curl.Sender {
+	return &scriptevs.WebSender{Exchange: self.exchange, MayDial: self.mayDial}
 }
 
 // Has the daemon send one request of curl's, over a session of its own.

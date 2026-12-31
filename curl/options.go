@@ -35,7 +35,6 @@ type option struct {
 // Why whole kinds of options aren't here, each with what works instead.
 const (
 	refusalProxy       = "there is no proxy to choose here: the network's exit is the way out. Leave it out"
-	refusalInsecure    = "certificates are always checked here, and a good one needs no option. Leave it out"
 	refusalResolve     = "the network's exit looks names up itself. Put the address in the URL and the name in -H 'Host: name'"
 	refusalInterface   = "the network's exit is the way out, not an interface of this device. Leave it out"
 	refusalCertificate = "client certificates aren't here. If the server takes a token or a password, use --oauth2-bearer or -u name:password"
@@ -72,7 +71,7 @@ var options = sync.OnceValue(func() map[string]*option {
 
 	add(valueNone, nil, "http1.0=0 next=: tlsv1.2 tlsv1.3")
 	add(valueSwitch, nil, `basic clobber compressed create-dirs disallow-username-in-url fail=f fail-early
-		fail-with-body form-escape get=G globoff=g head=I ignore-content-length include show-headers=i junk-session-cookies=j
+		fail-with-body form-escape get=G globoff=g head=I ignore-content-length include insecure=k show-headers=i junk-session-cookies=j
 		location=L location-trusted manual=M parallel=Z path-as-is post301 post302 post303 raw remote-header-name=J
 		remote-name=O remote-name-all remote-time=R remove-on-error retry-all-errors retry-connrefused show-error=S silent=s
 		skip-existing verbose=v version=V`)
@@ -94,7 +93,6 @@ var options = sync.OnceValue(func() map[string]*option {
 	add(valueText, old, "egd-file")
 	add(valueFile, old, "random-file")
 
-	add(valueSwitch, refuse(refusalInsecure), "insecure=k")
 	add(valueSwitch, refuse(refusalProxy), `haproxy-protocol proxy-anyauth proxy-basic proxy-ca-native proxy-digest proxy-http2
 		proxy-insecure proxy-negotiate proxy-ntlm proxy-ssl-allow-beast proxy-ssl-auto-client-cert proxytunnel=p socks5-basic
 		socks5-gssapi socks5-gssapi-nec`)

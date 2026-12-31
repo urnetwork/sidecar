@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/scriptevs"
 )
 
 func init() {
@@ -29,24 +30,6 @@ func init() {
 }
 
 const urUrlScheme = "ur://"
-
-// The folder of ur bash that a word of the command names, and its network by the address, "" for none. ok is false for a
-// word that names no file of the network.
-func urEvsPath(word string) (name string, network string, ok bool) {
-	address, isUrl := strings.CutPrefix(word, urUrlScheme)
-	if !isUrl {
-		return word, "", word == "/evs" || strings.HasPrefix(word, "/evs/")
-	}
-	network, inner, _ := strings.Cut(address, "/")
-	if inner = strings.TrimSuffix(inner, "/"); inner == "" {
-		return "/evs", network, network != ""
-	}
-	repo, rest, _ := strings.Cut(inner, "/")
-	if repoId, err := sidecar.ParseToolId(repo); err == nil {
-		repo = "id:" + repoId.String()
-	}
-	return strings.TrimSuffix("/evs/"+repo+"/"+rest, "/"), network, true
-}
 
 // Runs one command of ur bash with the words that ur got.
 func runUrBashCommand(name string) func(ctx context.Context, cli *urCli, args []string) int {
@@ -62,7 +45,7 @@ func runUrBashCommand(name string) func(ctx context.Context, cli *urCli, args []
 				parsed.words = append(parsed.words, word)
 				continue
 			}
-			inner, network, ok := urEvsPath(word)
+			inner, network, ok := scriptevs.EvsPath(word)
 			if !ok {
 				fmt.Fprintf(cli.stderr, "ur %s: %s: ur %s reads the network's files, by ur:// or /evs/<name>; for a file on this computer use %s itself\n", name, urSearchSafe(word), name, name)
 				return urExitUsage

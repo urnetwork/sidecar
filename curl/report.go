@@ -43,7 +43,9 @@ type report struct {
 	retries     int
 	connections int
 	remote      netip.AddrPort
-	local       netip.AddrPort
+	// Reply.CertificateFault.
+	certificateFault int
+	local            netip.AddrPort
 
 	requestCount int64
 	headCount    int64
@@ -82,6 +84,7 @@ func (self *report) clearHeaders() { self.names, self.values = nil, nil }
 func (self *report) takeReply(reply *Reply, now time.Time) {
 	self.connections++
 	self.remote, self.local, self.connected = reply.Remote, reply.Local, reply.Connected
+	self.certificateFault = reply.CertificateFault
 	if self.connected.IsZero() {
 		self.connected = now
 	}
@@ -224,7 +227,7 @@ var reportVariables = func() []reportVariable {
 		{"size_upload", numberVariable(func(report *report) int64 { return report.sentCount })},
 		{"speed_download", numberVariable(func(report *report) int64 { return speed(report.bodyCount, total(report)) })},
 		{"speed_upload", numberVariable(func(report *report) int64 { return speed(report.sentCount, total(report)) })},
-		{"ssl_verify_result", zero},
+		{"ssl_verify_result", numberVariable(func(report *report) int64 { return int64(report.certificateFault) })},
 		{"time_appconnect", timeVariable(func(report *report) time.Duration { return report.secureTook })},
 		{"time_connect", timeVariable(func(report *report) time.Duration { return report.connectTook })},
 		{"time_namelookup", timeVariable(func(report *report) time.Duration { return report.lookupTook })},

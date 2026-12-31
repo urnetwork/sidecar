@@ -184,7 +184,7 @@ func (self *run) readConfig(ctx context.Context, name string) error {
 	defer func() { self.configDepth-- }()
 	lines, err := self.readLines(ctx, name)
 	if err != nil {
-		self.fail("cannot read config from '%s'", name)
+		self.fail("cannot read config from '%s'%s", name, addedReason(err))
 		return errReading
 	}
 	shownName := name

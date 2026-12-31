@@ -101,6 +101,7 @@ type operation struct {
 	isHttp10       bool
 	tlsVersion     uint16
 	tlsMostVersion uint16
+	isInsecure     bool
 
 	range_        string
 	resumesAt     int64
@@ -256,6 +257,8 @@ func (self *run) applySwitch(operation *operation, made *option, on bool) error 
 		}
 	case "ignore-content-length":
 		operation.ignoresLength = on
+	case "insecure":
+		operation.isInsecure = on
 	case "include", "show-headers":
 		operation.showsHeaders = on
 	case "junk-session-cookies":
@@ -490,7 +493,7 @@ func (self *run) addHeader(ctx context.Context, operation *operation, value stri
 	}
 	lines, err := self.readLines(ctx, name)
 	if err != nil {
-		self.fail("Failed to open %s", name)
+		self.fail("Failed to open %s%s", name, addedReason(err))
 		return errReading
 	}
 	for _, line := range lines {
@@ -510,7 +513,7 @@ func (self *run) setWriteOut(ctx context.Context, operation *operation, value st
 	}
 	data, err := self.readFile(ctx, name)
 	if err != nil {
-		self.fail("Failed to open %s", name)
+		self.fail("Failed to open %s%s", name, addedReason(err))
 		return errReading
 	}
 	text := string(withoutLineEnds(data))
@@ -532,7 +535,7 @@ func (self *run) redirectErrors(ctx context.Context, name string) error {
 	}
 	file, err := self.args.Files.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
-		self.warn("Failed to open %s", name)
+		self.warn("Failed to open %s%s", name, addedReason(err))
 		return nil
 	}
 	if self.errorFile != nil {

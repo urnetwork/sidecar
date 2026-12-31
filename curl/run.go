@@ -71,11 +71,11 @@ func (self *run) run(ctx context.Context) Status {
 	return self.runInTurn(ctx)
 }
 
-// Curl asks the terminal for a password that -u leaves out. There is nobody to ask here.
+// Curl asks the terminal for a password that -u leaves out. Nobody is asked here.
 func (self *run) checkUsers() error {
 	for _, operation := range self.operations {
 		if operation.hasUser && !strings.Contains(operation.user, ":") {
-			self.print("curl: option -u: there is no terminal here to ask for the password. Write it after a colon, -u name:password, or -u name: for none\n")
+			self.print("curl: option -u: the password isn't asked for here. Write it after a colon, -u name:password, or -u name: for none\n")
 			return &Failure{Status: StatusUsage, isSaid: true}
 		}
 	}

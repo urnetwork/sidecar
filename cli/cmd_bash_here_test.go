@@ -61,7 +61,14 @@ func startTestScriptDaemon(t *testing.T, registers ...func(daemon *sidecar.Daemo
 	absent := &sidecar.ScriptRefusal{Kind: sidecar.ScriptAbsent}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, method := range []*sidecar.DaemonMethod{
-			serve(sidecar.DaemonMethodScriptRepos, func(json.RawMessage) (any, error) {
+			serve(sidecar.DaemonMethodScriptRepos, func(params json.RawMessage) (any, error) {
+				at := &sidecar.ScriptPlace{}
+				if err := json.Unmarshal(params, at); err != nil {
+					return nil, err
+				}
+				if at.Network == "notes" || at.Network == "work" {
+					return nil, errors.New("no network of that name is here")
+				}
 				return &sidecar.ScriptReposReply{Repos: []*sidecar.ScriptRepo{{RepoId: script.notes, Name: "notes", Url: "ur://plum-home/id:" + script.notes.String()}, {RepoId: plum, Name: "plum", Git: true, Url: "ur://plum-home/id:" + plum.String()}}}, nil
 			}),
 			serve(sidecar.DaemonMethodScriptList, func(params json.RawMessage) (any, error) {
@@ -430,66 +437,100 @@ func TestNoUrCommandHidesAUnixOne(t *testing.T) {
 	}
 }
 
-// curl goes over the daemon's web mode, one session for each request, all of a script's with the same window out.
-func TestUrBashCurl(t *testing.T) {
-	stateLock, heads, keeps := sync.Mutex{}, []string{}, map[string]bool{}
-	_, socketPath := startTestScriptDaemon(t, func(daemon *sidecar.Daemon) {
-		if err := daemon.RegisterMode(sidecar.DaemonModeWeb, func(_ context.Context, _ *sidecar.DaemonHello, stream io.ReadWriter) error {
-			reader := bufio.NewReader(stream)
-			line, err := reader.ReadBytes('\n')
+// A daemon's web mode that keeps what it was asked. Every site answers with plum, 127.0.0.1 is a person's to dial, and no
+// other local host is.
+type testWebMode struct {
+	stateLock sync.Mutex
+	// Each request's network, method, address and body, and the headers of the last.
+	heads   []string
+	headers []string
+	keeps   map[string]bool
+}
+
+func (self *testWebMode) register(t *testing.T, daemon *sidecar.Daemon) {
+	t.Helper()
+	if err := daemon.RegisterMode(sidecar.DaemonModeWeb, self.serve); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (self *testWebMode) serve(_ context.Context, _ *sidecar.DaemonHello, stream io.ReadWriter) error {
+	reader := bufio.NewReader(stream)
+	line, err := reader.ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	call := struct {
+		Keep    string              `json:"keep"`
+		Network string              `json:"network"`
+		Request *sidecar.WebRequest `json:"request"`
+		Local   string              `json:"local"`
+	}{}
+	if err := json.Unmarshal(line, &call); err != nil {
+		return err
+	}
+	if call.Local != "" {
+		reply := "{}\n"
+		if call.Local != "127.0.0.1" {
+			reply = `{"code":"address_refused","message":"an agent asks"}` + "\n"
+		}
+		_, err := io.WriteString(stream, reply)
+		return err
+	}
+	body := []byte{}
+	if call.Request.BodyByteCount < 0 {
+		// in chunks, of which the last is empty
+		for !strings.HasSuffix(string(body), "0\r\n\r\n") {
+			part, err := reader.ReadBytes('\n')
 			if err != nil {
 				return err
 			}
-			call := struct {
-				Keep    string              `json:"keep"`
-				Network string              `json:"network"`
-				Request *sidecar.WebRequest `json:"request"`
-				Local   string              `json:"local"`
-			}{}
-			if err := json.Unmarshal(line, &call); err != nil {
-				return err
-			}
-			if call.Local != "" {
-				reply := "{}\n"
-				if call.Local != "127.0.0.1" {
-					reply = `{"code":"address_refused","message":"an agent asks"}` + "\n"
-				}
-				_, err := io.WriteString(stream, reply)
-				return err
-			}
-			body := make([]byte, max(0, call.Request.BodyByteCount))
-			if _, err := io.ReadFull(reader, body); err != nil {
-				return err
-			}
-			func() {
-				stateLock.Lock()
-				defer stateLock.Unlock()
-				heads = append(heads, call.Network+" "+call.Request.Method+" "+call.Request.Address()+" "+string(body))
-				keeps[call.Keep] = true
-			}()
-			if call.Request.Target == "/robots" {
-				_, err = io.WriteString(stream, `{"code":"denied","message":"not that one"}`+"\n")
-				return err
-			}
-			answer := "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplum\n"
-			_, err = io.WriteString(stream, "{}\n"+string([]byte{0, 0, 0, byte(len(answer))})+answer+"\x00\x00\x00\x00{}\n")
-			return err
-		}); err != nil {
-			t.Fatal(err)
+			body = append(body, part...)
 		}
-	})
+	} else {
+		body = make([]byte, call.Request.BodyByteCount)
+		if _, err := io.ReadFull(reader, body); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	self.heads = append(self.heads, call.Network+" "+call.Request.Method+" "+call.Request.Address()+" "+string(body))
+	self.headers = call.Request.Headers
+	if self.keeps != nil {
+		self.keeps[call.Keep] = true
+	}
+	self.stateLock.Unlock()
+	answer := "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplum\n"
+	switch call.Request.Target {
+	case "/robots":
+		_, err = io.WriteString(stream, `{"code":"denied","message":"not that one"}`+"\n")
+		return err
+	case "/missing":
+		answer = "HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\nnone\n"
+	case "/binary":
+		answer = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nSet-Cookie: wick=long\r\n\r\n\x00\xff\r\n\x80a"
+	}
+	_, err = io.WriteString(stream, "{}\n"+string([]byte{0, 0, 0, byte(len(answer))})+answer+"\x00\x00\x00\x00{}\n")
+	return err
+}
+
+// curl goes over the daemon's web mode, one session for each request, all of a script's with the same window out.
+func TestUrBashCurl(t *testing.T) {
+	web := &testWebMode{keeps: map[string]bool{}}
+	daemon, socketPath := startTestScriptDaemon(t, func(daemon *sidecar.Daemon) { web.register(t, daemon) })
 	cli, stdout, stderr := newTestUrCli(socketPath)
 	cli.settings.ScriptTemporary = t.TempDir()
 	here := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, "here\n") }))
 	defer here.Close()
-	const script = `curl -s https://plum.example/a; curl -sd x=1 http://plum.example:8080/b -o b.txt && cat b.txt; curl -sS https://plum.example/robots; echo $?; curl -s "$0"; curl -s http://localhost:1/; echo $?`
+	const script = `curl -s https://plum.example/a; curl -sd x=1 http://plum.example:8080/b -o b.txt && cat b.txt; curl -sS https://plum.example/robots; echo $?; curl -s "$0"; curl -s http://localhost:1/; echo $?; ur curl -s https://plum.example/c -o ur://plum-home/notes/c.txt; curl -sT ur://notes/c.txt https://plum.example/d`
 	if code := cli.main(context.Background(), []string{"ur", "bash", "--network=home", "-c", script, here.URL}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if stdout.String() != "plum\nplum\n9\nhere\n9\n" || stderr.String() != "curl: (9) not that one\n" {
+	if stdout.String() != "plum\nplum\n9\nhere\n9\nplum\n" || daemon.files["c.txt"] != "plum\n" || stderr.String() != "curl: (9) not that one\n" {
 		t.Errorf("%q %q", stdout.String(), stderr.String())
 	}
-	if want := []string{"home GET https://plum.example/a ", "home POST http://plum.example:8080/b x=1", "home GET https://plum.example/robots "}; !slices.Equal(heads, want) || len(keeps) != 1 {
-		t.Errorf("asked %q with %d windows", heads, len(keeps))
+	if want := []string{"home GET https://plum.example/a ", "home POST http://plum.example:8080/b x=1", "home GET https://plum.example/robots ",
+		"home GET https://plum.example/c ", "home PUT https://plum.example/d plum\n"}; !slices.Equal(web.heads, want) || len(web.keeps) != 1 {
+		t.Errorf("asked %q with %d windows", web.heads, len(web.keeps))
 	}
 }

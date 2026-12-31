@@ -38,14 +38,18 @@ func (self *WebSender) Send(ctx context.Context, request *curl.Request) (*curl.R
 		now = time.Now
 	}
 	start := now()
-	if self.MayDial != nil && sidecar.WebIsLocalHost(request.Host) {
+	isLocal := self.MayDial != nil && sidecar.WebIsLocalHost(request.Host)
+	if request.IsInsecure && !isLocal {
+		return nil, &curl.Failure{Status: curl.StatusDenied, Text: self.insecureText(request)}
+	}
+	if isLocal {
 		if request.IsRedirect && !sidecar.WebIsLocalHost(request.RedirectHost) {
 			return nil, &curl.Failure{Status: curl.StatusDenied, Text: fmt.Sprintf("%s sends this on to %s, which is this computer or its network. If you mean it, ask for that address itself", request.RedirectHost, request.Host)}
 		}
 		if err := self.MayDial(ctx, request.Host); err != nil {
 			return nil, self.failure(request, now().Sub(start), err)
 		}
-		return (&curl.DialSender{Resolve: self.resolveLocal}).Send(ctx, request)
+		return (&curl.DialSender{Resolve: self.resolveLocal, TakesInsecure: true}).Send(ctx, request)
 	}
 	sent := &sidecar.WebRequest{Method: request.Method, IsSecure: request.IsSecure, Host: request.Host, Port: request.Port, Target: request.Target, Version: request.Version,
 		Headers: request.Headers, BodyByteCount: request.BodyByteCount, IsRedirect: request.IsRedirect, TlsVersion: request.TlsVersion, TlsMostVersion: request.TlsMostVersion}
@@ -69,6 +73,14 @@ func (self *WebSender) Send(ctx context.Context, request *curl.Request) (*curl.R
 		return start.Add(after)
 	}
 	return &curl.Reply{Stream: &sentStream{ReadCloser: answer.Stream, endBody: endBody}, Remote: answer.Remote, Resolved: at(answer.ResolvedAfter), Connected: at(answer.ConnectedAfter), Secured: at(answer.SecuredAfter)}, nil
+}
+
+// Why -k isn't taken: only a person's own computer and network answer with a certificate that nobody else could check.
+func (self *WebSender) insecureText(request *curl.Request) string {
+	if self.MayDial == nil {
+		return curl.InsecureText
+	}
+	return request.Host + " isn't this computer or its network, and only there does -k leave certificates unchecked. Leave it out"
 }
 
 func (self *WebSender) resolveLocal(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -198,9 +210,9 @@ func (self *WebSender) failure(request *curl.Request, took time.Duration, err er
 }
 
 // curl for an agent's script: its run decides about each request, and one that waits for the person ends the script.
-func scriptCurl(script *sidecar.HarnessScript, end context.CancelCauseFunc) bash.Command {
+func scriptCurl(script *sidecar.HarnessScript, address func(ctx context.Context, address string) (string, error), end context.CancelCauseFunc) bash.Command {
 	if script.Web == nil {
-		return urbash.CurlCommand(noWeb{}, "", nil, nil)
+		return urbash.CurlCommand(&urbash.CurlArgs{Sender: noWeb{}, Address: address})
 	}
 	settings := curl.DefaultSettings()
 	settings.RedirectCount, settings.RedirectMostCount = min(settings.RedirectCount, script.WebRedirectCount), script.WebRedirectCount
@@ -212,7 +224,7 @@ func scriptCurl(script *sidecar.HarnessScript, end context.CancelCauseFunc) bash
 		}
 		return answer, err
 	}}
-	return urbash.CurlCommand(sender, script.WebAgent, nil, settings)
+	return urbash.CurlCommand(&urbash.CurlArgs{Sender: sender, UserAgent: script.WebAgent, Settings: settings, Address: address})
 }
 
 // The way of an agent that has none to the web.

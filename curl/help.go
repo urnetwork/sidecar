@@ -59,6 +59,7 @@ var helpLines = []struct {
 	{"    --retry", "<count>", "Try again after a timeout, or HTTP 408, 429, 5xx", true},
 	{"    --retry-delay", "<seconds>", "Wait this long between tries", false},
 	{"    --retry-all-errors", "", "Try again after any error", false},
+	{"-k, --insecure", "", "Take any certificate, of your own computer and network alone", false},
 	{"-Z, --parallel", "", "Run several at once", false},
 	{"-:, --next", "", "Begin another request, with its own options", false},
 	{"-K, --config", "<file>", "Read options from a file", false},
@@ -126,7 +127,7 @@ curl gives what a site sends: bytes, headers, files and APIs. For a page's text 
 What is different here:
   Each request has a connection of its own, over HTTP/1.1, and there is no progress meter.
   One answer takes up to 64 MB. More ends with status 63, and -r gets the rest.
-  Certificates are always checked.
+  Certificates are always checked. -k is for an address of your own computer or network alone, from your own terminal.
   Cookies of -b "a=b" stay with the host they were given for, as passwords do.
   -u needs its password after the colon, since no one is asked for it.
   No .curlrc is read. -K reads a file of options.

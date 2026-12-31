@@ -64,7 +64,7 @@ func (self *transfer) prepare(ctx context.Context) error {
 		}
 		file, err := run.args.Files.Open(ctx, operation.etagSave, os.O_WRONLY|os.O_CREATE|os.O_APPEND)
 		if err != nil {
-			run.warn("Failed creating file for saving etags: \"%s\". Skip this transfer", operation.etagSave)
+			run.warn("Failed creating file for saving etags: \"%s\"%s. Skip this transfer", operation.etagSave, addedReason(err))
 			self.isDropped = true
 			return nil
 		}
@@ -121,7 +121,7 @@ func (self *transfer) openHeaderFile(ctx context.Context) error {
 	self.run.startedHeaders[name] = true
 	file, err := self.run.args.Files.Open(ctx, name, flag)
 	if err != nil {
-		self.run.fail("Failed to open %s", name)
+		self.run.fail("Failed to open %s%s", name, addedReason(err))
 		return &Failure{Status: StatusWrite}
 	}
 	self.headerFile = file
@@ -132,6 +132,7 @@ func (self *transfer) nameOutput(ctx context.Context) error {
 	run, operation := self.run, self.operation
 	name := self.target.output
 	if name == "-" || name == "" && !self.target.isRemote {
+		self.output.isTerminal = name == "" && run.args.IsTerminal
 		self.resumesAt = operation.resumesAt
 		return nil
 	}
@@ -173,7 +174,7 @@ func (self *transfer) nameOutput(ctx context.Context) error {
 	if 0 < self.resumesAt {
 		file, err := run.args.Files.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_APPEND)
 		if err != nil {
-			run.fail("cannot open '%s'", name)
+			run.fail("cannot open '%s'%s", name, addedReason(err))
 			return &Failure{Status: StatusWrite}
 		}
 		self.output.file, self.output.start = file, self.resumesAt
@@ -413,7 +414,7 @@ func (self *transfer) openSent(ctx context.Context, kind requestKind) (*body, er
 			err = errors.New("Is a directory")
 		}
 		if err != nil {
-			self.run.print("curl: cannot open '" + self.upload + "'\ncurl: try 'curl --help' or 'curl --manual' for more information\n")
+			self.run.print("curl: cannot open '" + self.upload + "'" + addedReason(err) + "\ncurl: try 'curl --help' or 'curl --manual' for more information\n")
 			return nil, &Failure{Status: StatusRead}
 		}
 		sent := &body{}
@@ -570,7 +571,7 @@ func (self *transfer) request(next *hop) (*Request, error) {
 	request := &Request{
 		Method: cmp.Or(operation.method, names[next.kind]), Url: next.to.plain(), IsSecure: next.to.isSecure(), Host: strings.ToLower(next.to.host), Port: next.to.portNumber(),
 		Target: cmp.Or(operation.requestTarget, next.to.target()), Version: "1.1", IsRedirect: next.isRedirect, RedirectHost: next.redirectHost,
-		TlsVersion: operation.tlsVersion, TlsMostVersion: operation.tlsMostVersion,
+		TlsVersion: operation.tlsVersion, TlsMostVersion: operation.tlsMostVersion, IsInsecure: operation.isInsecure,
 	}
 	if operation.isHead && operation.method == "" {
 		request.Method = "HEAD"
