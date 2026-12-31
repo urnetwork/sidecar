@@ -108,8 +108,23 @@ const (
 	nd6InfiniteLifetime = 0xffffffff
 )
 
-// An IPv4 address as a point-to-point one, its own other end, as wg-quick sets a utun's. An IPv6 one goes with the
-// tunnel, so it needs no taking off.
+// Darwin's in6_ifreq contains a union large enough for the interface statistics.
+// The address starts directly after the name on both supported architectures.
+type in6Ifreq struct {
+	Name    [unix.IFNAMSIZ]byte
+	Addr    unix.RawSockaddrInet6
+	Padding [288 - unix.IFNAMSIZ - unix.SizeofSockaddrInet6]byte
+}
+
+// Delete one address while a caller still holds the utun descriptor.
+func removeIpv6(name string, address netip.Addr, apply func(int, uint, *in6Ifreq) error) error {
+	const siocdifaddrIn6 = 0x81206919
+	request := &in6Ifreq{Addr: unix.RawSockaddrInet6{Len: unix.SizeofSockaddrInet6, Family: unix.AF_INET6, Addr: address.As16()}}
+	copy(request.Name[:], name)
+	return apply(unix.AF_INET6, siocdifaddrIn6, request)
+}
+
+// Both address families support withdrawal independently of descriptor lifetime.
 func (self *darwinKernel) address(name string, address netip.Addr, on bool) error {
 	if address.Is4() {
 		own := unix.RawSockaddrInet4{Len: unix.SizeofSockaddrInet4, Family: unix.AF_INET, Addr: address.As4()}
@@ -124,7 +139,7 @@ func (self *darwinKernel) address(name string, address netip.Addr, on bool) erro
 		return ioctl(unix.AF_INET, unix.SIOCAIFADDR, request)
 	}
 	if !on {
-		return nil
+		return removeIpv6(name, address, ioctl[in6Ifreq])
 	}
 	request := &in6Aliasreq{
 		Addr:       unix.RawSockaddrInet6{Len: unix.SizeofSockaddrInet6, Family: unix.AF_INET6, Addr: address.As16()},

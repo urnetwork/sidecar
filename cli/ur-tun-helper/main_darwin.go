@@ -121,8 +121,16 @@ type helper struct {
 	namesDirectory string
 }
 
+// One connected Unix socket carries both the control stream and descriptor rights.
+type helperConnection interface {
+	io.Reader
+	syscall.Conn
+	SetReadDeadline(time.Time) error
+	WriteMsgUnix([]byte, []byte, *net.UnixAddr) (int, int, error)
+}
+
 // Answers conn until it ends or asks for something out of bounds.
-func (self *helper) serve(conn *net.UnixConn) error {
+func (self *helper) serve(conn helperConnection) error {
 	// the socket's mode keeps others out already: this asks the kernel as well
 	if peerUid, err := accountOf(conn); err != nil || peerUid != self.uid && peerUid != 0 {
 		return errors.New("another account called")
@@ -182,7 +190,7 @@ func (self *helper) serve(conn *net.UnixConn) error {
 }
 
 // Reads one message, and refuses it from a program that may not call.
-func (self *helper) read(conn *net.UnixConn, message any) error {
+func (self *helper) read(conn helperConnection, message any) error {
 	if err := tunhelper.Read(conn, message); err != nil || self.ownBuild {
 		return err
 	}
@@ -193,7 +201,7 @@ func (self *helper) read(conn *net.UnixConn, message any) error {
 }
 
 // Writes message, with rights, a descriptor's, beside it.
-func write(conn *net.UnixConn, message any, rights []byte) error {
+func write(conn helperConnection, message any, rights []byte) error {
 	wire, err := tunhelper.Encode(message)
 	if err != nil {
 		return err

@@ -53,6 +53,10 @@ func (self *urInstallTunHelper) find(ctx context.Context, cli *urCli) {
 	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return
 	}
+	place, err = prepareUrTunHelper(ctx, place)
+	if err != nil {
+		return
+	}
 	// an ur that came without its helper has none to offer
 	if self.steps, err = place.InstallSteps(ctx); err == nil {
 		self.place = place
@@ -112,8 +116,8 @@ func (self *urInstallTunHelper) install(ctx context.Context, cli *urCli) {
 		cli.printf("ur tun's helper: not installed; ur tun asks again\n")
 		return
 	}
-	if _, err := self.place.Build(); err != nil {
-		cli.printf("ur tun's helper: in place, and it doesn't answer. %s\n", self.place.Silent(err))
+	if err := checkUrTunHelperInstall(ctx, self.place); err != nil {
+		cli.printf("ur tun's helper: %v\n", err)
 		return
 	}
 	cli.printf("ur tun's helper: installed. ur tun helper remove takes it away.%s\n", strings.TrimSuffix(urTunHelperSays.installed, "."))

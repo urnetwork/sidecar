@@ -14,10 +14,10 @@ Read as if every message came from a program that wants an administrator's right
 
 ## 2. The scope
 
-**Review the commit `f8e969f83`.** Line numbers are of that commit. This shows what has changed since:
+**Review the commit `f8e969f83`.** Line numbers refer to that commit and helper build 2. [TUN-REVIEW.md](TUN-REVIEW.md) records the findings, fixes and regression tests for build 3. To see the changes since the reviewed commit, run the following command from the repository root.
 
 ```sh
-git diff --stat f8e969f83 HEAD -- tunhelper cli/ur-tun-helper 'cli/tun_helper_install_*.go'
+git diff --stat f8e969f83 HEAD -- tunhelper cli/ur-tun-helper 'cli/tun_helper*.go' 'cli/cmd_tun_helper*.go'
 ```
 
 | System | Runs as | Files | Lines |
@@ -124,7 +124,7 @@ Designed, not built:
 | P-10 | Once on, it stays on while one network goes and another comes, until `ur` asks it off | `carries`, `setDefault`; Linux `ruleProtocol` | `TestNothingLeavesBesideTheTunnelBetweenTwoNetworks`, `TestTablesThatDoNotReadLeaveTheTunnelAsItIs` (linux), `TestNothingLeavesBesideTheTunnelWhenNetworkdStarts` (linux) |
 | P-11 | The log names no address, range, name or interface, and no caller can fill the disk with it | each log line, `Why`, and the errors that end a run; `tunhelper/log.go`, for one run. macOS and Linux start a run for each connection: there `boundLog`, or the journal's own limits, hold the whole. Windows `logMaxByteCount` | `TestLogNamesNothingOfTheNetwork`, `TestLogSaysEachReasonOnce`, `TestLogHasAMostForATunnel`, `TestLogHasAMostForAnHour`; `TestLogHasEachReasonOnce` (mac, linux), `TestLogBeginsAnewWhereItIsLong` (mac), `TestCallerCannotFillTheLog` (win) |
 | P-12 | A caller can't hold much: 64 KiB for a message, 128 KiB for packets, 10 s to say hello, 8 tunnels for each account | `Read`, `ReadFrame`, `helloTimeout`, `tunnelMaxCount`; launchd's `Instances`, systemd's `MaxConnections` | `TestReadStopsAtTheMostBytes`, `FuzzReadFrame`; `TestHelloAloneHasADeadline`, `TestTunnelsHaveAMost` (win). macOS and Linux: no test for the 10 s and the 8, and launchd.plist(5) doesn't name `Instances` |
-| P-13 | Installing takes the person's yes at a terminal. An agent's program can't give it, and `--dry-run` shows the very steps | `runUrTunHelper`, `runUrTunHelperSteps` | `TestTunHelperAsksOnceAndInstalls`, `TestTunHelperNoLeavesEverything`, `TestTunHelperIsNoAgentsToInstall`, `TestTunHelperDryRunShowsTheVerySteps`, `TestTunHelperWindowsOpensNoWindowForNobody` |
+| P-13 | Interactive installation asks at a terminal. Explicit `--yes` also permits unattended installation with noninteractive authorization. The agent harness is refused in either case. `--dry-run` shows the steps | `runUrTunHelper`, `runUrTunHelperSteps` | `TestTunHelperAsksOnceAndInstalls`, `TestTunHelperNoLeavesEverything`, `TestTunHelperIsNoAgentsToInstall`, `TestTunHelperDryRunShowsTheVerySteps`, `TestTunHelperWindowsOpensNoWindowForNobody` |
 | P-14 | What is installed is the helper that came with that `ur`, and only an administrator can change it, from the check on | `InstallSteps`, `rootsFolders`, `rootsAlone`; Windows `ownProgram`, `driver` | `TestTunHelperUsesNoCopyThatChanged`, `TestTunHelperLinuxTrustsRootAlone`, `TestTunHelperWindowsIsAdministratorsAlone`, `TestRealWindowsInstallsNoOtherFile` (on a real Windows alone) |
 | P-15 | Windows: the person can start the service and change nothing of it, and no program without an administrator's rights can answer in its place | `serviceAccess`, `pipePrefix`, `FILE_FLAG_FIRST_PIPE_INSTANCE` | no test, only the script's part 3 |
 | P-16 | The helper looks into no packet. On macOS and Linux it closes its descriptor as soon as `ur` has one | `serve`; Windows `receive`, `send` | no test |
@@ -162,7 +162,7 @@ Designed, not built:
 
 *Default traffic* is 0.0.0.0/1, 128.0.0.0/1, ::/1 and 8000::/1. *If it is killed,* the adapter goes with it. The ways round and the rule for names stay until the service starts again, by itself after a second or when `ur` calls. Wintun's driver stays on purpose, since other programs share it. *Log:* beside the program.
 
-**Installing.** On macOS and Linux `ur` runs fixed `sudo` steps. The program goes through a pipe, so root opens no file of the person's, and root's copy is compared before it takes its place. On Windows `ur` starts `ur-tun-helper.exe install <SID>` through the permission window, and the program installs itself. `ur tun helper install --dry-run` only prints the steps.
+**Installing.** On macOS and Linux `ur` runs fixed `sudo` steps. The program goes through a pipe, so root opens no file of the person's, and root's copy is compared before it takes its place. On Windows `ur` starts `ur-tun-helper.exe install <SID>` through the permission window, and the program installs itself. `ur tun helper install --dry-run` only prints the steps. By default a person approves at a terminal. With `--yes` and no terminal, Unix uses `sudo -n` and Windows requires an already elevated process. The agent harness cannot install or remove the helper, even with `--yes`.
 
 ## 6. The wire
 
@@ -172,7 +172,7 @@ One connection is one tunnel. A message is its length, 4 bytes, big-endian, and 
 |---|---|---|
 | `Hello`, to the helper, once | `protocol` | 1 or more |
 | | `open` | false only asks for the helper's number, and takes off what a crash left |
-| `Welcome`, back | `protocol`, `build` | 1, and 2 at this commit |
+| `Welcome`, back | `protocol`, `build` | Protocol 1. Build 2 at `f8e969f83`, build 3 with the review fixes |
 | | `device` | the interface's name. On macOS and Linux its descriptor comes beside the message (`SCM_RIGHTS`) |
 | | `errno` | Windows: why no adapter opened |
 | | `refused` | macOS: the caller isn't our `ur` |
@@ -277,22 +277,20 @@ Two questions for you. Which rights has the helper that it doesn't need: would a
 
 You need Go 1.27.5 and a Unix shell. `go.mod` looks for five of our repositories in folders beside this one: `connect`, `glog` and `operator-core` on their `sidecar` branches, `quic-go` on `main` and `gvisor` on `go`.
 
-**Build,** for all three systems from any of them:
+**Build** for all three systems from the repository root.
 
 ```sh
-cd cli
-make tun-helper OUT=/tmp/ur-tun-helper
+(cd cli && make tun-helper OUT=/tmp/ur-tun-helper)
 ```
 
-**Test.** It takes no root and changes nothing on your computer. `./ur-tun-helper` tests the system it runs on, so run it on a Mac and on Linux:
+**Test** from the repository root on both macOS and Linux. The helper tests select the local platform. These commands require no administrator privileges.
 
 ```sh
-cd cli
-export CGO_ENABLED=0 GOFLAGS=-mod=mod
-go test ../tunhelper ./ur-tun-helper ./ur-tun-helper/windows
-go test -run 'TunHelper|LostTun|TunOffers' .
-go test ../tunhelper -run '^$' -fuzz '^FuzzRead$' -fuzztime 60s
-go test ../tunhelper -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 60s
+export CGO_ENABLED=0 GOFLAGS=-mod=readonly
+go test ./tunhelper
+(cd cli && go test ./ur-tun-helper ./ur-tun-helper/windows && go test -run 'TunHelper|LostTun|TunOffers' .)
+go test ./tunhelper -run '^$' -fuzz '^FuzzRead$' -fuzztime 60s
+go test ./tunhelper -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 60s
 ```
 
 **Try it on a real computer.** Each script names its steps as root, ends with what passed and what didn't, and undoes itself, also after Ctrl-C. After a crash, `undo` does it. For seconds at a time the internet traffic goes into a tunnel that leads nowhere, so not over ssh.

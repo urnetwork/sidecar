@@ -12,7 +12,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"net"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -51,7 +51,7 @@ func (self *signature) ours() bool {
 }
 
 // Asks the kernel about conn's other end: what is an option of its socket, and answer where the answer goes.
-func askPeer(conn *net.UnixConn, what uintptr, answer unsafe.Pointer, byteCount uint32) error {
+func askPeer(conn syscall.Conn, what uintptr, answer unsafe.Pointer, byteCount uint32) error {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return err
@@ -70,7 +70,7 @@ func askPeer(conn *net.UnixConn, what uintptr, answer unsafe.Pointer, byteCount 
 }
 
 // The account at the other end.
-func accountOf(conn *net.UnixConn) (uint32, error) {
+func accountOf(conn syscall.Conn) (uint32, error) {
 	account := unix.Xucred{}
 	err := askPeer(conn, unix.LOCAL_PEERCRED, unsafe.Pointer(&account), uint32(unsafe.Sizeof(account)))
 	return account.Uid, err
@@ -78,7 +78,7 @@ func accountOf(conn *net.UnixConn) (uint32, error) {
 
 // The signature of the program that used the other end last. An answer the kernel doesn't give stays empty, which is
 // not ours.
-func signatureOf(conn *net.UnixConn) (*signature, error) {
+func signatureOf(conn syscall.Conn) (*signature, error) {
 	// names the process and which of its programs, so a number that is used again names nobody else
 	token := [8]uint32{}
 	if err := askPeer(conn, localPeerToken, unsafe.Pointer(&token), uint32(unsafe.Sizeof(token))); err != nil {

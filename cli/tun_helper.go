@@ -346,7 +346,10 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		}
 		switch done.DefaultTraffic {
 		case tunhelper.DefaultOn:
-			// what else was refused, SetCarved asks for again and answers
+			// Older helpers can acknowledge a failed repair. Keep the request and the socket bindings until a clean reply.
+			if err != nil {
+				return rebound || !wasOn, false, errors.Join(err, readErr)
+			}
 			return rebound || !wasOn, true, readErr
 		case tunhelper.DefaultNoDefaultRoute:
 			return off(errUrTunExitsNoDefault)
@@ -360,7 +363,12 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		if why == "" {
 			why = "the default route"
 		}
-		return off(fmt.Errorf("%s refused %s", self.host.name, why))
+		reason := fmt.Errorf("%s refused %s", self.host.name, why)
+		if wasOn && done.DefaultTraffic == tunhelper.DefaultRefused {
+			// An off request would remove the coverage that survived the failed repair.
+			return rebound, false, reason
+		}
+		return off(reason)
 	}()
 	if rebound {
 		// a socket made before the binding takes the tunnel's way: connect's transports dial again, bound

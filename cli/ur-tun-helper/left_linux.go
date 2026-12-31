@@ -1,17 +1,74 @@
-// What outlives a tunnel if this program dies: the rules and the throws of default traffic, which name no interface. An
-// interface takes everything else along. One tunnel of all carries default traffic at a time, and holds the lock of a
-// file beside the sockets meanwhile, which goes with its program. Whoever gets the lock takes off what is there: a
-// run that died left it.
+// Only the lock holder may change shared entries. A replacement process recovers
+// recorded entries whose live shape still matches.
 
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+// Only the shared table and rules need a recovery record.
+type defaultEntries struct {
+	Routes []route
+	Rules  []rule
+}
+
+// A failed update must leave the previous complete record readable under the same lock.
+func (self *helper) saveEntries(entries defaultEntries) error {
+	path := filepath.Join(self.runDirectory, "default-traffic.json")
+	if len(entries.Routes) == 0 && len(entries.Rules) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	file, err := os.CreateTemp(self.runDirectory, ".default-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	err = json.NewEncoder(file).Encode(entries)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+// Record the union before changes, then just what is still ours after the kernel replies.
+func (self *tunnel) remember(routes []route, rules []rule) error {
+	entries := defaultEntries{Rules: slices.Clone(self.rules)}
+	for _, r := range rules {
+		if !slices.Contains(entries.Rules, r) {
+			entries.Rules = append(entries.Rules, r)
+		}
+	}
+	for _, r := range slices.Concat(self.routes, routes) {
+		if r.Table == ownTable && !slices.Contains(entries.Routes, r) {
+			entries.Routes = append(entries.Routes, r)
+		}
+	}
+	return self.helper.saveEntries(entries)
+}
+
+// The lock can be busy briefly while another instance checks for stale entries.
+type claimSettings struct {
+	// Five additional probes cover a short recovery. Zero makes one attempt.
+	retries int
+	// Delay between probes. A nonpositive delay retries immediately.
+	interval time.Duration
+}
+
+// Keep the wait for another instance bounded.
+func defaultClaimSettings() *claimSettings {
+	return &claimSettings{retries: 5, interval: 20 * time.Millisecond}
+}
 
 // Whether this tunnel carries default traffic now, which it does where no other tunnel of a helper's, and no other
 // program, has the table or its rules.
@@ -19,17 +76,17 @@ func (self *tunnel) carry() bool {
 	if self.carrying != nil {
 		return true
 	}
+	settings := defaultClaimSettings()
 	lock, err := self.helper.lock()
-	for i := 0; i < 5 && err != nil; i += 1 {
+	for i := 0; i < settings.retries && err != nil; i += 1 {
 		// another run may have it for the moment of a look at what is left
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(settings.interval)
 		lock, err = self.helper.lock()
 	}
 	if err != nil {
 		return false
 	}
-	self.helper.clearTable()
-	if self.helper.tableInUse() {
+	if !self.helper.clearTable() || self.helper.tableInUse() {
 		lock.Close()
 		return false
 	}
@@ -37,8 +94,13 @@ func (self *tunnel) carry() bool {
 	return true
 }
 
+// Leave any failed deletions to recovery. A successor can install identical entries.
 func (self *tunnel) letGo() {
 	if self.carrying != nil {
+		self.remember(nil, nil)
+		self.rules = nil
+		self.routes = slices.DeleteFunc(self.routes, func(r route) bool { return r.Table == ownTable })
+		self.confirmed = false
 		self.carrying.Close()
 		self.carrying = nil
 	}
@@ -64,20 +126,43 @@ func (self *helper) lock() (*os.File, error) {
 	return file, nil
 }
 
-// Takes this program's rules and its routes of the table off, whoever put them on: only the lock's holder calls it.
-func (self *helper) clearTable() {
-	rules, _ := self.kernel.rules()
-	for _, held := range rules {
-		if held.ours() {
-			self.kernel.rule(held.rule, false)
+// The run directory belongs to root. An absent or damaged record never grants deletion rights.
+func (self *helper) clearTable() bool {
+	data, err := os.ReadFile(filepath.Join(self.runDirectory, "default-traffic.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	var entries defaultEntries
+	if err != nil || json.Unmarshal(data, &entries) != nil {
+		return false
+	}
+	rules, err := self.kernel.rules()
+	if err != nil {
+		return false
+	}
+	routes, err := self.kernel.routes()
+	if err != nil {
+		return false
+	}
+	var pending defaultEntries
+	for _, r := range entries.Rules {
+		if slices.ContainsFunc(rules, func(h heldRule) bool { return h.ours() && h.is(r) }) {
+			if err := self.kernel.rule(r, false); err != nil && !errors.Is(err, unix.ENOENT) {
+				pending.Rules = append(pending.Rules, r)
+			}
 		}
 	}
-	routes, _ := self.kernel.routes()
-	for _, held := range routes {
-		if held.protocol == protocol && held.Table == ownTable {
-			self.kernel.route(held.route, false)
+	for _, r := range entries.Routes {
+		if r.Table != ownTable || !(r.Index > 0 && r.To.Bits() == 0 || r.Index == 0 && r.To.IsSingleIP()) {
+			continue
+		}
+		if slices.ContainsFunc(routes, func(h heldRoute) bool { return h.is(r) }) {
+			if err := self.kernel.route(r, false); err != nil && !errors.Is(err, unix.ESRCH) {
+				pending.Routes = append(pending.Routes, r)
+			}
 		}
 	}
+	return self.saveEntries(pending) == nil && len(pending.Rules) == 0 && len(pending.Routes) == 0
 }
 
 // Whether another program has a route in the table, or a rule that leads there, as an ur that runs as root does.
@@ -88,7 +173,7 @@ func (self *helper) tableInUse() bool {
 		return true
 	}
 	for _, held := range rules {
-		if held.Table == ownTable {
+		if held.Table == ownTable || held.Priority == mainFirst || held.Priority == ownTableAfter {
 			return true
 		}
 	}

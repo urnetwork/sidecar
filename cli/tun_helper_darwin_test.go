@@ -335,3 +335,35 @@ func TestLostTunComesBack(t *testing.T) {
 		t.Fatalf("%d tunnels were opened after the first", open)
 	}
 }
+
+// A repair failure must reach the caller without a second Set withdrawing the remaining coverage.
+func TestTunHelperRetainsCaptureOnRepairFailure(t *testing.T) {
+	world, helper, iface := openTestTunHelper(t)
+	calls := 0
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if !wanted.DefaultTraffic {
+			return &tunhelper.Done{}
+		}
+		calls++
+		switch calls {
+		case 2:
+			return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultRefused}
+		case 3:
+			return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn, FailedCount: 1}
+		}
+		return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn}
+	}
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatal(err)
+	}
+	<-world.bindings
+	<-world.kicks
+	for range 2 {
+		if on, err := iface.SetExits(true); on || err == nil || !helper.last(t).DefaultTraffic || len(world.bindings) != 0 {
+			t.Fatalf("repair %v %v, last %+v", on, err, helper.last(t))
+		}
+	}
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatal(err)
+	}
+}
