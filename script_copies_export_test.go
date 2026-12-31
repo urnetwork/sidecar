@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -234,5 +236,152 @@ func TestAnExportGivesWayToAClone(t *testing.T) {
 	}
 	if left, err := os.ReadDir(files.copies); err != nil || len(left) != 0 {
 		t.Errorf("the export's place holds %v, %v", left, err)
+	}
+}
+
+// Calls does with the count-th call of Err: a program that writes into a copy while it is looked at, in the same place of
+// the look each time.
+type testCopyLookContext struct {
+	context.Context
+	count int
+	does  func()
+}
+
+func (self *testCopyLookContext) Err() error {
+	if self.count -= 1; self.count == 0 {
+		self.does()
+	}
+	return self.Context.Err()
+}
+
+// A script wrote a file into an export after the look had passed its place, and before the export was removed: the file went with
+// it. The folder is looked at once more where no path leads to it, and is back in its place with the file in it.
+func TestWhatComesIntoACopyAfterTheLookStays(t *testing.T) {
+	world := newTestContentWorld(t)
+	files := newTestScriptFiles(world.repoId, world.reader(t, world.signer.sidecarId).client.Repo(world.repoId))
+	files.copies = t.TempDir()
+	directory := filepath.Join(files.copies, world.repoId.String())
+	if _, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: world.repoId}); err != nil {
+		t.Fatal(err)
+	}
+	testOwnGit(t, directory, "reset", "--hard")
+	look := &testCopyLookContext{Context: t.Context(), count: 1 << 30, does: func() {}}
+	if !isScriptExportAlone(look, directory) {
+		t.Fatal("the export isn't seen as one")
+	}
+	// the look asks once for each name, the last one after all of them were listed
+	nameCount := 1<<30 - look.count
+	late := filepath.Join(directory, "late.txt")
+	looked := &testCopyLookContext{Context: t.Context(), count: nameCount, does: func() {
+		if err := os.WriteFile(late, []byte("mine\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}}
+	mayGo := func(directory string) bool { return isScriptExportAlone(looked, directory) }
+	if !mayGo(directory) {
+		t.Fatal("the first look saw the file that came after it")
+	}
+	if err := removeScriptCopy(directory, mayGo); !errors.Is(err, errScriptCopyStays) {
+		t.Errorf("the copy was removed: %v", err)
+	}
+	if held, err := os.ReadFile(late); err != nil || string(held) != "mine\n" {
+		t.Errorf("the file that came late: %q, %v", held, err)
+	}
+	if entries, err := os.ReadDir(files.copies); err != nil || len(entries) != 1 {
+		t.Errorf("beside the copy: %v, %v", entries, err)
+	}
+
+	// a stop came between the two looks, and another export stands there since: both stay
+	if err := os.Rename(directory, directory+scriptCopyAwaySuffix); err != nil {
+		t.Fatal(err)
+	}
+	if way, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: world.repoId}); err != nil || way.Refusal != nil || way.Directory != directory {
+		t.Errorf("after a stop: %+v, %v", way, err)
+	}
+	if held, err := os.ReadFile(late); err != nil || string(held) != "mine\n" {
+		t.Errorf("after a stop the file isn't in its place: %q, %v", held, err)
+	}
+	if err := errors.Join(os.Rename(directory, directory+scriptCopyAwaySuffix), os.Mkdir(directory, 0o700), os.WriteFile(filepath.Join(directory, "other.txt"), []byte("theirs\n"), 0o600),
+		restoreScriptCopy(directory)); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := os.ReadFile(filepath.Join(directory+"-1"+scriptCopyKeptSuffix, "late.txt")); err != nil || string(held) != "mine\n" {
+		t.Errorf("with another in its place: %q, %v", held, err)
+	}
+	if held, err := os.ReadFile(filepath.Join(directory, "other.txt")); err != nil || string(held) != "theirs\n" {
+		t.Errorf("what stood in its place: %q, %v", held, err)
+	}
+}
+
+// A repository that does something else first when its history is asked for.
+type testBusyExporter struct {
+	harnessEvsRepo
+	first func()
+}
+
+func (self *testBusyExporter) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
+	if first := self.first; first != nil {
+		self.first = nil
+		first()
+	}
+	return self.harnessEvsRepo.(scriptExporter).Export(ctx, args)
+}
+
+type testBusyNetwork struct {
+	*harnessEvsRepoNetwork
+	busy *testBusyExporter
+}
+
+func (self *testBusyNetwork) EvsRepo(repoId Id) harnessEvsRepo { return self.busy }
+
+// Two commands of one script asked for a repository's history at once, and the second removed what the first was still making, in
+// the one folder that both made it in. The second one waits, and takes what the first has made. It comes while the first makes its
+// export, each time.
+func TestTwoCallsMakeOneExport(t *testing.T) {
+	world := newTestContentWorld(t)
+	files := newTestScriptFiles(world.repoId, world.reader(t, world.signer.sidecarId).client.Repo(world.repoId))
+	files.copies = t.TempDir()
+	network := files.network.(*harnessEvsRepoNetwork)
+	busy := &testBusyExporter{harnessEvsRepo: network.repo}
+	files.network = &testBusyNetwork{harnessEvsRepoNetwork: network, busy: busy}
+	directory := filepath.Join(files.copies, world.repoId.String())
+	type made struct {
+		way *ScriptCopyReply
+		err error
+	}
+	seconds := make(chan made, 1)
+	second := func() {
+		way, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: world.repoId})
+		seconds <- made{way: way, err: err}
+	}
+	busy.first = func() {
+		if release, _ := scriptCopyPlaces.try(directory); release != nil {
+			release()
+			t.Error("another call can have the folder while an export is made there")
+			second()
+			return
+		}
+		go second()
+	}
+	first, err := files.copy(t.Context(), &ScriptCopyParams{RepoId: world.repoId})
+	if err != nil || first.Refusal != nil || !first.Reset || first.Directory != directory {
+		t.Errorf("the first call: %+v, %v", first, err)
+	}
+	if other := <-seconds; other.err != nil || other.way.Refusal != nil || other.way.Reset || other.way.Directory != directory {
+		t.Errorf("the second call: %+v, %v", other.way, other.err)
+	}
+	if !isScriptExportAlone(t.Context(), directory) {
+		t.Error("what stands there is no whole export")
+	}
+	if entries, err := os.ReadDir(files.copies); err != nil || len(entries) != 1 {
+		t.Errorf("beside the export: %v, %v", entries, err)
+	}
+	// a call that is ended while it waits changes nothing
+	release, _ := scriptCopyPlaces.try(directory)
+	defer release()
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if _, err := scriptCopyPlaces.take(ended, directory); !errors.Is(err, context.Canceled) {
+		t.Errorf("a call that was ended has the folder: %v", err)
 	}
 }

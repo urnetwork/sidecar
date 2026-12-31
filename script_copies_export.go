@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,7 +24,56 @@ const (
 	// An export that is being made, and a copy that is being removed: folders beside the copies, which nobody works in.
 	scriptCopyPartSuffix = ".part"
 	scriptCopyGoneSuffix = ".gone"
+	// A copy that is looked at once more before it is removed, and one that has to stay while another stands in its place.
+	scriptCopyAwaySuffix = ".away"
+	scriptCopyKeptSuffix = ".kept"
 )
+
+// What removeScriptCopy says of a copy that something was added to after it was looked at.
+var errScriptCopyStays = errors.New("something in the folder is only there")
+
+// Which copies' folders a call has now. Two calls of one script would otherwise make the same export at once, each over the
+// other's half.
+var scriptCopyPlaces = &scriptCopyTurns{taken: map[string]chan struct{}{}}
+
+// One call at a time for each folder.
+type scriptCopyTurns struct {
+	stateLock sync.Mutex
+	// By the folder, what is closed once the call that has it is through.
+	taken map[string]chan struct{}
+}
+
+// Has the folder until release is called. Where a call has it, wait is closed once that one is through.
+func (self *scriptCopyTurns) try(directory string) (release func(), wait <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if done, ok := self.taken[directory]; ok {
+		return nil, done
+	}
+	done := make(chan struct{})
+	self.taken[directory] = done
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.taken, directory)
+		close(done)
+	}, nil
+}
+
+// try, after the calls that have the folder.
+func (self *scriptCopyTurns) take(ctx context.Context, directory string) (release func(), err error) {
+	for {
+		release, wait := self.try(directory)
+		if release != nil {
+			return release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
+	}
+}
 
 // Why a repository's history isn't made while something else stands in its folder.
 const scriptCopyStaysText = "nothing was changed: the folder %s can hold work that is nowhere else, as a clone with commits that aren't pushed, so it stays as it is. Look at what is in it and move it away, then run this again"
@@ -170,18 +220,49 @@ func isScriptCopyLeft(directory string) bool {
 	return strings.HasSuffix(directory, scriptCopyPartSuffix) || strings.HasSuffix(directory, scriptCopyGoneSuffix)
 }
 
-// Removes a copy that may go, under another name first, so that no stop leaves a part of it in its place.
-func removeScriptCopy(directory string) error {
-	gone := strings.TrimSuffix(directory, scriptCopyGoneSuffix) + scriptCopyGoneSuffix
-	if gone != directory {
-		if err := os.RemoveAll(gone); err != nil {
+// Removes a copy that mayGo says holds nothing of its own. A program can write into the folder after it was looked at, so it is
+// moved out of its place first, where no path leads to it, and looked at once more: one that something was added to goes back, and
+// errScriptCopyStays says so. It is deleted under a third name, so that no stop leaves a part of it for a copy. The caller has the
+// folder's turn. What a program writes that has the folder open itself, between the second look and the end, goes with it.
+func removeScriptCopy(directory string, mayGo func(directory string) bool) error {
+	if isScriptCopyEmpty(directory) {
+		if err := os.Remove(directory); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Join(errScriptCopyStays, err)
+		}
+		return nil
+	}
+	away, gone := directory+scriptCopyAwaySuffix, directory+scriptCopyGoneSuffix
+	if err := errors.Join(os.RemoveAll(gone), os.Rename(directory, away)); err != nil {
+		return err
+	}
+	if !mayGo(away) {
+		return errors.Join(errScriptCopyStays, restoreScriptCopy(directory))
+	}
+	if err := os.Rename(away, gone); err != nil {
+		return err
+	}
+	return os.RemoveAll(gone)
+}
+
+// Gives a copy its place back that was moved out of it to be looked at, as after a stop. Where something else stands there, it is
+// kept beside that, under a name that nothing takes.
+func restoreScriptCopy(directory string) error {
+	away := directory + scriptCopyAwaySuffix
+	if _, err := os.Lstat(away); err != nil {
+		return nil
+	}
+	if isScriptCopyEmpty(directory) {
+		if err := os.Remove(directory); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err := os.Rename(directory, gone); errors.Is(err, fs.ErrNotExist) {
-			return nil
+		return os.Rename(away, directory)
+	}
+	for count := 1; ; count += 1 {
+		kept := directory + "-" + strconv.Itoa(count) + scriptCopyKeptSuffix
+		if _, err := os.Lstat(kept); errors.Is(err, fs.ErrNotExist) {
+			return os.Rename(away, kept)
 		} else if err != nil {
 			return err
 		}
 	}
-	return os.RemoveAll(gone)
 }

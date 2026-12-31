@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -75,11 +76,25 @@ func pruneScriptCopies(ctx context.Context, base string, before time.Time, isDon
 		if info, err := os.Lstat(directory); err != nil || !info.IsDir() || !scriptCopyUsed(directory).Before(before) {
 			continue
 		}
-		if isScriptCopyLeft(directory) || isScriptExportAlone(ctx, directory) || isDone(directory) {
-			_ = removeScriptCopy(directory)
-			// the caller's folder too, once it is empty
-			_ = os.Remove(filepath.Dir(directory))
+		if isScriptCopyLeft(directory) {
+			_ = os.RemoveAll(directory)
+		} else {
+			removeOldScriptCopy(directory, func(directory string) bool { return isScriptExportAlone(ctx, directory) || isDone(directory) })
 		}
+		// the caller's folder too, once it is empty
+		_ = os.Remove(filepath.Dir(directory))
+	}
+}
+
+// Removes a copy where mayGo says so, and no call has its folder now.
+func removeOldScriptCopy(directory string, mayGo func(directory string) bool) {
+	release, _ := scriptCopyPlaces.try(strings.TrimSuffix(directory, scriptCopyAwaySuffix))
+	if release == nil {
+		return
+	}
+	defer release()
+	if mayGo(directory) {
+		_ = removeScriptCopy(directory, mayGo)
 	}
 }
 

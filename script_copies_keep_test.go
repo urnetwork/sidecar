@@ -53,7 +53,7 @@ func TestOldScriptCopiesGoOnceNothingIsOnlyThere(t *testing.T) {
 	asked := []string{}
 	pruneScriptCopies(t.Context(), base, now.Add(-14*day), func(directory string) bool {
 		asked = append(asked, filepath.Base(directory))
-		return strings.HasSuffix(directory, "done")
+		return strings.Contains(directory, "clone-done")
 	})
 	left, err := filepath.Glob(filepath.Join(base, "*", "*"))
 	if err != nil {
@@ -62,7 +62,7 @@ func TestOldScriptCopiesGoOnceNothingIsOnlyThere(t *testing.T) {
 	for i := range left {
 		left[i], _ = filepath.Rel(base, left[i])
 	}
-	if !slices.Equal(left, []string{"person/clone-new", "run1/export-new-alone", "run1/export-old-and-more", "run1/export.part", "run3/clone-unpushed"}) || !slices.Equal(asked, []string{"export-old-and-more", "clone-done", "clone-unpushed"}) {
+	if !slices.Equal(left, []string{"person/clone-new", "run1/export-new-alone", "run1/export-old-and-more", "run1/export.part", "run3/clone-unpushed"}) || !slices.Equal(asked, []string{"export-old-and-more", "clone-done", "clone-done" + scriptCopyAwaySuffix, "clone-unpushed"}) {
 		t.Errorf("left %v, asked about %v", left, asked)
 	}
 	if _, err := os.Stat(filepath.Join(base, "run2")); !os.IsNotExist(err) {

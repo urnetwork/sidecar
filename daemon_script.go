@@ -155,16 +155,31 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 	if err != nil {
 		return nil, err
 	}
+	release, err := scriptCopyPlaces.take(ctx, reply.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := restoreScriptCopy(reply.Directory); err != nil {
+		return nil, err
+	}
 	if isGit && self.hasClone(params.RepoId) {
 		return reply, nil
 	}
+	isAlone := func(directory string) bool { return isScriptExportAlone(ctx, directory) }
+	stays := &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: fmt.Sprintf(scriptCopyStaysText, reply.Directory)}}
 	if isGit {
 		// an export from when the repository was taken for one of files gives way to the clone, and nothing else does
-		if !isScriptCopyEmpty(reply.Directory) && !isScriptExportAlone(ctx, reply.Directory) {
-			return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: fmt.Sprintf(scriptCopyStaysText, reply.Directory)}}, nil
+		if !isScriptCopyEmpty(reply.Directory) && !isAlone(reply.Directory) {
+			return stays, ctx.Err()
+		}
+		if err := removeScriptCopy(reply.Directory, isAlone); errors.Is(err, errScriptCopyStays) {
+			return stays, ctx.Err()
+		} else if err != nil {
+			return nil, err
 		}
 		reply.Clone = true
-		return reply, removeScriptCopy(reply.Directory)
+		return reply, nil
 	}
 	reply.History = true
 	exporter, ok := repo.(scriptExporter)
@@ -183,15 +198,17 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 		return reply, nil
 	}
 	// the repository may be one that git writes whose mode isn't known now, and what stands there its clone
-	if !isScriptCopyEmpty(reply.Directory) && !isScriptExportAlone(ctx, reply.Directory) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: fmt.Sprintf(scriptCopyStaysText, reply.Directory)}}, nil
+	if !isScriptCopyEmpty(reply.Directory) && !isAlone(reply.Directory) {
+		return stays, ctx.Err()
 	}
 	// made beside its place and moved there whole, so that no stop leaves a part of one
 	part := reply.Directory + scriptCopyPartSuffix
-	if err := errors.Join(removeScriptCopy(reply.Directory), os.RemoveAll(part), os.Mkdir(part, 0o700)); err != nil {
+	if err := removeScriptCopy(reply.Directory, isAlone); errors.Is(err, errScriptCopyStays) {
+		return stays, ctx.Err()
+	} else if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700)); err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(part)
