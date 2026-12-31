@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -98,13 +99,56 @@ func newDeliveryReviewCard(review *HarnessReview, previews []string) *DeliveryRe
 	return card
 }
 
-// The action of one encoded preview, or nil when it is not one this build
-// wrote: a member it does not know may be what the person has to see.
-func newDeliveryReviewAction(encoded string) *DeliveryReviewAction {
+// encoded as its members, or nil where this build doesn't know them all or an entry of a list is missing.
+func decodeDeliveryReviewPreview(encoded string) *deliveryReviewPreview {
 	decoder := json.NewDecoder(strings.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	preview := &deliveryReviewPreview{}
-	if decoder.Decode(preview) != nil || decoder.More() || preview.Kind == "" || len(preview.Fields) == 0 {
+	if decoder.Decode(preview) != nil || decoder.More() || preview.Kind == "" || len(preview.Fields) == 0 ||
+		slices.Contains(preview.Fields, nil) || slices.Contains(preview.Sections, nil) {
+		return nil
+	}
+	return preview
+}
+
+// The action of an encoded preview in lines, for a request's own text, whose renderer escapes each. What somebody wrote,
+// a section's lines and the text, is set in, so that no line of it passes for a field. A preview that
+// decodeDeliveryReviewPreview doesn't know is one line as it stands, so nothing is left out.
+func deliveryReviewPreviewLines(encoded string) []string {
+	preview := decodeDeliveryReviewPreview(encoded)
+	if preview == nil {
+		return []string{encoded}
+	}
+	lines := []string{preview.Kind}
+	for _, field := range preview.Fields {
+		lines = append(lines, field.Name+": "+field.Value)
+	}
+	for _, section := range preview.Sections {
+		lines = append(append(lines, section.Title), deliveryReviewSetIn(section.Lines)...)
+	}
+	if preview.Subject != "" {
+		lines = append(lines, "subject: "+preview.Subject)
+	}
+	if preview.Text != "" {
+		lines = append(append(lines, "text:"), deliveryReviewSetIn(strings.Split(preview.Text, "\n"))...)
+	}
+	return lines
+}
+
+// lines, each two spaces in.
+func deliveryReviewSetIn(lines []string) []string {
+	set := []string{}
+	for _, line := range lines {
+		set = append(set, "  "+line)
+	}
+	return set
+}
+
+// The action of one encoded preview, or nil when it is not one this build
+// wrote: a member it does not know may be what the person has to see.
+func newDeliveryReviewAction(encoded string) *DeliveryReviewAction {
+	preview := decodeDeliveryReviewPreview(encoded)
+	if preview == nil {
 		return nil
 	}
 	action := &DeliveryReviewAction{
@@ -115,16 +159,10 @@ func newDeliveryReviewAction(encoded string) *DeliveryReviewAction {
 		Text:     []string{},
 	}
 	for _, field := range preview.Fields {
-		if field == nil {
-			return nil
-		}
 		// the renderer made both printable
 		action.Fields = append(action.Fields, &DeliveryReviewField{Name: ApprovalPrintable(field.Name), Value: ApprovalPrintable(field.Value)})
 	}
 	for _, section := range preview.Sections {
-		if section == nil {
-			return nil
-		}
 		lines := []string{}
 		for _, line := range section.Lines {
 			// the renderer escaped it, so escaping again would double each backslash
