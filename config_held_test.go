@@ -138,18 +138,14 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 	if client.State().SidecarRow(joined.sidecarId) != nil {
 		t.Fatal("a held log admits a device")
 	}
-	asks := func(what string, device *Sidecar, told chan bool) {
-		t.Helper()
-		select {
-		case required := <-told:
-			if !required || !device.UpdateRequired() {
-				t.Fatalf("%s asks for no update", what)
-			}
-		case <-time.After(testScaled(30 * time.Second)):
-			t.Fatalf("%s told nobody of the update", what)
+	select {
+	case required := <-told:
+		if !required || !device.UpdateRequired() {
+			t.Fatal("the unknown word asks for no update")
 		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the unknown word told nobody of the update")
 	}
-	asks("the unknown word", device, told)
 
 	// a new device, whose first page starts at the base it can't read, says so too
 	later := &testConfigClientWorld{t: t, net: net, projection: newTestConfigProjection(net), heads: newTestConfigHeadReader(net),
@@ -157,7 +153,14 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 	later.projection.retainedFrom = world.baseAt
 	later.heads.holdPolicy(testConfigHeldPolicy, world.baseAt-1)
 	started, startedTold := testUpgradeHoldSidecar(later.client(nil))
-	asks("a new device", started, startedTold)
+	select {
+	case required := <-startedTold:
+		if !required || !started.UpdateRequired() {
+			t.Fatal("a new device asks for no update")
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("a new device told nobody of the update")
+	}
 
 	// the hold stands, and the next removal comes with the next follow
 	world.removeLeaver()
@@ -187,8 +190,7 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 		t.Fatalf("%d upgrade_required, %d head alarms", len(upgrades), headAlarms)
 	}
 
-	// a restart knows who went before it can read there. It may be an update that knows the word, which the kept log doesn't
-	// name, so it asks for one only once it met the word itself (SidecarConfigFollower.UpgradeHold)
+	// a restart knows it all before its first read
 	client.Close()
 	world.projection.withhold(world.baseAt)
 	again := world.client(world.settings)
@@ -208,7 +210,6 @@ func TestUnknownPolicyWordHoldsAndRemovalsGoOn(t *testing.T) {
 	world.projection.withhold(0)
 	world.follow(again)
 	world.checkHeld(again, gone, false)
-	asks("a restart", restarted, restartedTold)
 	again.Close()
 
 	// updated
