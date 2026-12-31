@@ -90,10 +90,10 @@ func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDevice
 	return urHarnessLinkError(client.Call(call, sidecar.HarnessDaemonMethodDeviceRead, params, false, out))
 }
 
-// The display must identify the requested name or exact id.
+// The display must identify the requested name or the whole id, with its dashes or without (owner decision 1740).
 func urHarnessSelectedDevice(target sidecar.HarnessDeviceTarget, selector string) bool {
 	return target.Network != (sidecar.Id{}) && target.Member != (sidecar.Id{}) && target.Device != (sidecar.Id{}) &&
-		target.Caller != (sidecar.Id{}) && target.Device != target.Caller && selector != "" && (selector == target.Device.String() || selector == target.Name)
+		target.Caller != (sidecar.Id{}) && target.Device != target.Caller && selector != "" && (sidecar.ToolIdNames(selector, target.Device) || selector == target.Name)
 }
 
 // Resolve locally, then ask before contacting the selected device.
