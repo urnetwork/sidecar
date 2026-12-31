@@ -49,7 +49,7 @@ func init() {
 		versionField:     grokVersionField,
 		toolInputOutput:  grokToolInputOutput,
 		telemetryNone:    "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
-		gatewayRefusal:   "Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models",
+		gatewayRefusal:   "Cursor calls other models from its own servers, which can't reach this device, so Cursor keeps its own models",
 		failClosedNote:   harnessFailClosedStops,
 		otlpNames:        []string{"cursor", "grok"},
 	})

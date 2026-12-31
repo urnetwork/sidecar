@@ -56,8 +56,8 @@ func init() {
 		ownModels:  "GitHub's models, or another company's model through its Copilot plan,",
 		// no evidence event until §16.6 names one (QD-1590)
 		toolInputOutput: copilotToolInputOutput,
-		telemetryNone:   "§16.7 names no OpenTelemetry exporter setting of Copilot CLI's, so its model calls are not recorded",
-		gatewayRefusal:  "DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models",
+		telemetryNone:   "ur doesn't set up Copilot CLI to report its model calls, so they aren't recorded",
+		gatewayRefusal:  "ur install --gateway sets up Claude Code and Codex only, so Copilot CLI keeps its own models",
 		failClosedNote:  "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting",
 	})
 }

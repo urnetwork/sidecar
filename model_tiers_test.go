@@ -333,6 +333,13 @@ func TestModelTiersAlternateKeepsItsTier(t *testing.T) {
 	})
 	catalog := world.router.remoteCatalog.(*testInferRemoteCatalog)
 	catalog.entries = append(catalog.entries, testInferRemoteEntry("chutes", "gpt-oss-120b", ComputeLabelA1, InferEffortLow, InferEffortHigh))
+	for _, entry := range catalog.entries {
+		if entry.Model == "gpt-oss-120b" {
+			// an entry has its tier from the policy that it was joined with, as the broker's catalog joins it
+			entry.policyModel = &inferCatalogPolicyModel{policy: world.policy.policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
+				providerModelId: entry.Remote.ProviderModelId, defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength}
+		}
+	}
 	primary, err := world.router.brokerCatalog(t.Context()).Resolve(primaryName, "")
 	if err != nil {
 		t.Fatal(err)

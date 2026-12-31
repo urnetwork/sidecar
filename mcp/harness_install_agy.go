@@ -100,8 +100,8 @@ func (self *agyInstallAdapter) words() harnessWords {
 
 // --project is refused until §16.7 names Antigravity's project files (QD-1594).
 func (self *agyInstallAdapter) projectRefusal() error {
-	return fmt.Errorf("%w: Antigravity takes a user install only, `ur install agy` without --project: §16.7 names no "+
-		"project files of Antigravity's yet", ErrHarnessProjectUnsupported)
+	return fmt.Errorf("%w: Antigravity takes a user install only, `ur install agy` without --project: "+
+		"ur doesn't write its project files yet", ErrHarnessProjectUnsupported)
 }
 
 var (
