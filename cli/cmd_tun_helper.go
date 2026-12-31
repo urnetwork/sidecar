@@ -125,8 +125,22 @@ func runUrTunHelper(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	return nil
 }
 
+// Platforms with a signature policy decide it once for the whole plan, including the prompt.
+func prepareUrTunHelper(ctx context.Context, place urTunHelperPlace) (urTunHelperPlace, error) {
+	if planner, ok := place.(interface {
+		prepareInstall(context.Context) (urTunHelperPlace, error)
+	}); ok {
+		return planner.prepareInstall(ctx)
+	}
+	return place, nil
+}
+
 // Installs the helper after the person's yes, and answers whether it is there now.
 func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace, account string, yes bool, dryRun bool) (bool, error) {
+	place, err := prepareUrTunHelper(ctx, place)
+	if err != nil {
+		return false, err
+	}
 	if place.Installed() && place.Fits(ctx) {
 		if build, err := place.Build(); err == nil && tunhelper.Build <= build {
 			cli.printf("ur tun's helper is installed already, and works\n")

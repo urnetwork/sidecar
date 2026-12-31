@@ -53,6 +53,10 @@ func (self *urInstallTunHelper) find(ctx context.Context, cli *urCli) {
 	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return
 	}
+	place, err = prepareUrTunHelper(ctx, place)
+	if err != nil {
+		return
+	}
 	// an ur that came without its helper has none to offer
 	if self.steps, err = place.InstallSteps(ctx); err == nil {
 		self.place = place

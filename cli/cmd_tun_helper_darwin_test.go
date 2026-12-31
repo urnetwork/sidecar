@@ -74,6 +74,9 @@ func (self *testTunHelperMac) do(ctx context.Context, argv []string, input []byt
 		if self.urSigned && strings.Contains(line, `"network.ur.cli"`) || self.helperSigned && strings.Contains(line, `"network.ur.tun-helper"`) {
 			return nil
 		}
+		if strings.Contains(line, "network.ur.cli") {
+			return errUrTunHelperLocalBuild
+		}
 		return errors.New("not signed so")
 	}
 	if strings.HasPrefix(line, "launchctl print") {
@@ -398,4 +401,50 @@ func TestTunOffersTheHelperWhereItIsMissing(t *testing.T) {
 		t.Fatalf("a no: %v %v", again, err)
 	}
 	requireTestTunHelperNothing(t, mac)
+}
+
+// A transient error must never turn a release into an account-wide install.
+// The second and third checks from the old implementation must never occur.
+func TestTunHelperUsesOneCallerDecision(t *testing.T) {
+	for _, failAt := range []int{1, 2, 3} {
+		mac := newTestTunHelperMac(t)
+		checks := 0
+		mac.run = func(ctx context.Context, argv []string, input []byte) error {
+			if argv[0] == "codesign" && strings.Contains(strings.Join(argv, " "), "network.ur.cli") {
+				checks++
+				if checks == failAt {
+					return errors.New("verification unavailable")
+				}
+			}
+			return mac.do(ctx, argv, input)
+		}
+		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true}, "y")
+		if checks != 1 {
+			t.Errorf("fault %d, %d checks", failAt, checks)
+		}
+		if failAt == 1 {
+			if err == nil || len(mac.ran) != 0 {
+				t.Fatal("indeterminate verification permitted install")
+			}
+			continue
+		}
+		unit, readErr := os.ReadFile(mac.unit())
+		if err != nil || readErr != nil || strings.Contains(output, urTunHelperAskOwnBuild) || bytes.Contains(unit, []byte("own-build")) {
+			t.Fatalf("fault %d, %v %v %s", failAt, err, readErr, output)
+		}
+	}
+}
+
+// A preview must retain the same caller policy even if subsequent probes would disagree.
+func TestTunHelperPreviewFreezesCallerPolicy(t *testing.T) {
+	cli, mac, said, _ := newTestTunHelperSetup(t, "", "y")
+	mac.urSigned = false
+	plan := &urInstallTunHelper{}
+	plan.find(t.Context(), cli)
+	plan.picked = true
+	mac.urSigned = true
+	plan.preview(t.Context(), cli)
+	if !strings.Contains(said(), urTunHelperAskOwnBuild) {
+		t.Fatal("missing policy warning")
+	}
 }
