@@ -426,6 +426,7 @@ barrier enclave.guest_cloud.enroll.after enclave_guest_cloud.go
 barrier enclave.guest_cloud.enroll.before enclave_guest_cloud.go
 barrier enclave.guest_cloud.settings.after enclave_guest_cloud.go
 barrier enclave.guest_cloud.settings.before enclave_guest_cloud.go
+barrier enclave.provision.health.answered enclave_provision.go
 barrier enclave.settings.write.after enclave_store.go
 barrier enclave.settings.write.before enclave_store.go
 barrier enclave.store.reopen.answered enclave_store_reopen_device.go
