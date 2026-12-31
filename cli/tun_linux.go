@@ -72,6 +72,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 func init() {
@@ -499,9 +500,17 @@ type urTunLinuxRule struct {
 	// the fwmark it matches, when markSet
 	mark    uint32
 	markSet bool
+	// whether it matches by something else too, as a range, an interface or an account
+	apart bool
 	// suppress_prefixlength, -1 for none
 	suppressPrefixLength int
 	protocol             uint8
+}
+
+// Whether the rule sends to its table what any program sends, which has no mark and nothing else that sets it apart.
+func (self *urTunLinuxRule) takesAll() bool {
+	return self.action == unix.FR_ACT_TO_TBL && self.suppressPrefixLength < 0 &&
+		(self.apart || self.mark != 0) == (self.flags&unix.FIB_RULE_INVERT != 0)
 }
 
 // Every policy rule of family.
@@ -533,6 +542,7 @@ func urTunLinuxParseRule(data []byte) urTunLinuxRule {
 		table:                uint32(data[4]),
 		action:               data[7],
 		flags:                binary.NativeEndian.Uint32(data[8:12]),
+		apart:                data[1] != 0 || data[2] != 0 || data[3] != 0,
 		suppressPrefixLength: -1,
 	}
 	for _, attribute := range urNetlinkAttributes(data[urTunLinuxRuleHeaderByteCount:]) {
@@ -558,6 +568,14 @@ func urTunLinuxParseRule(data []byte) urTunLinuxRule {
 			if 1 <= len(attribute.value) {
 				rule.protocol = attribute.value[0]
 			}
+		case unix.FRA_IIFNAME:
+			// what the host's own programs send comes from its loopback interface
+			rule.apart = rule.apart || string(attribute.value) != "lo\x00"
+		case unix.FRA_OIFNAME, unix.FRA_TUN_ID, unix.FRA_L3MDEV, unix.FRA_UID_RANGE, unix.FRA_IP_PROTO, unix.FRA_SPORT_RANGE:
+			rule.apart = true
+		default:
+			// ports, and what later kernels match by
+			rule.apart = rule.apart || unix.FRA_DPORT_RANGE <= attribute.attributeType
 		}
 	}
 	return rule
@@ -1388,7 +1406,8 @@ type urTunLinuxExitsHost struct {
 }
 
 // Why the exits' default route may not go on now, nil when it may: another program's route in the exits table, or rule
-// of either family on the exits mark or table, which ur tun's would mix with; or a strict reverse path filter on an
+// of either family on the exits mark or table, which ur tun's would mix with; another VPN, which carries the host's
+// default traffic ahead of ur tun's rules (urTunLinuxDefaultOfOthers); or a strict reverse path filter on an
 // interface the main table's IPv4 default route leaves by, which would drop the daemon's own replies there, since a
 // reply arrives unmarked and the filter's lookup of its way back finds the tun. A setting that does not read refuses
 // too. Where it may, answers the addresses whose throw of ur's the table already holds, of either family, a past end's
@@ -1439,10 +1458,27 @@ func (self *urTunLinuxSystem) exitsRefusal(index int) (*urTunLinuxExitsHost, err
 			return nil, fmt.Errorf("%w, mark %#x and table %d", errUrTunExitsMarkInUse, settings.ExitsMark, settings.ExitsTable)
 		}
 	}
+	if urTunLinuxDefaultOfOthers(routes, rules, index, settings.ExitsRulePriority) {
+		return nil, errUrTunExitsHalfInUse
+	}
 	if err := self.strictReversePath(defaultIndexes); err != nil {
 		return nil, err
 	}
 	return host, nil
+}
+
+// Whether another program carries the host's default traffic, or a part of it, ahead of a rule at priority: by a part of a
+// default route in the main table, whose narrower routes the exits' first rule keeps ahead, or by a rule of its own that
+// sends all to a table with a default route, as VPNs have it.
+func urTunLinuxDefaultOfOthers(routes []urTunLinuxRoute, rules []urTunLinuxRule, index int, priority uint32) bool {
+	return slices.ContainsFunc(routes, func(route urTunLinuxRoute) bool {
+		if route.routeType != unix.RTN_UNICAST || slices.Contains(route.oifs, index) || route.dst.Bits() != 0 && !tunhelper.PartOfDefault(route.dst) {
+			return false
+		}
+		return route.table == unix.RT_TABLE_MAIN && route.dst.Bits() != 0 || slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool {
+			return rule.family == route.family && rule.table == route.table && rule.priority < priority && rule.takesAll()
+		})
+	})
 }
 
 // Whether a strict reverse path filter on one of the interfaces at defaultIndexes would drop the answers to the daemon's

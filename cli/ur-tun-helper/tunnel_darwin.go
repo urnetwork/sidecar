@@ -152,14 +152,13 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 	default4, default6 := self.ownDefaults(held)
 	parts := []route{}
 	for _, part := range slices.Concat(parts4, parts6) {
-		if slices.ContainsFunc(held, func(other heldRoute) bool {
-			// another VPN's half, or any other that has the part or more
-			return other.usable() && other.Index != self.index && 0 < other.To.Bits() && other.To.Bits() <= part.Bits() &&
-				other.To.Contains(part.Addr())
-		}) {
-			done.DefaultTraffic = tunhelper.DefaultHalfInUse
-		}
 		parts = append(parts, route{To: part, Index: self.index})
+	}
+	// another VPN's half, or a part as narrow as this tunnel's or narrower: what it takes would go beside the tunnel
+	if slices.ContainsFunc(held, func(other heldRoute) bool {
+		return other.usable() && other.Index != self.index && tunhelper.PartOfDefault(other.To)
+	}) {
+		done.DefaultTraffic = tunhelper.DefaultHalfInUse
 	}
 	// a tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
 	// would leave beside the tunnel as soon as the next network is there

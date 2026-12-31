@@ -4,12 +4,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -25,15 +28,20 @@ const (
 	answerTimeout = 5
 	// struct fib_rule_hdr
 	ruleHeaderByteCount = 12
+	// <linux/ip.h>'s numbers of an interface's accept_redirects and rp_filter, which x/sys doesn't name
+	acceptRedirects   = 4
+	reversePathFilter = 8
+	// IN6_ADDR_GEN_MODE_NONE
+	noOwnAddress = 1
 )
 
 type linuxKernel struct {
 	busPath string
-	// numbers each message
-	sequence uint32
+	// /proc/sys/net/ipv6/conf, which isn't there on a computer without IPv6
+	ipv6ConfPath string
 }
 
-// Opens a tun interface with the offloads that ur's reader knows, sets its MTU and turns it on.
+// Opens a tun interface with the offloads that ur's reader knows.
 func (self *linuxKernel) open() (*os.File, string, int, error) {
 	fd, err := unix.Open(clonePath, unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -57,11 +65,7 @@ func (self *linuxKernel) open() (*os.File, string, int, error) {
 		if err != nil {
 			return "", 0, errors.New("the tun is not there")
 		}
-		up := make([]byte, unix.SizeofIfInfomsg)
-		binary.NativeEndian.PutUint32(up[4:8], uint32(link.Index))
-		binary.NativeEndian.PutUint32(up[8:12], unix.IFF_UP)
-		binary.NativeEndian.PutUint32(up[12:16], unix.IFF_UP)
-		return link.Name, link.Index, self.ask(unix.RTM_NEWLINK, 0, append(up, attribute(unix.IFLA_MTU, number(tunhelper.Mtu))...))
+		return link.Name, link.Index, nil
 	}()
 	if err != nil {
 		device.Close()
@@ -70,10 +74,58 @@ func (self *linuxKernel) open() (*os.File, string, int, error) {
 	return device, name, index, nil
 }
 
-func (self *linuxKernel) remove(index int) error {
+// IPv6: no router advertisement, from which a default route, others, addresses and an MTU would come, no redirect and no
+// address of the kernel's own making. IPv4: no redirect. A computer that forwards nothing follows IPv4's all the same where
+// its setting for all interfaces says so. So the reverse path filter is strict: a redirect comes in the name of a router,
+// and one whose way isn't the tunnel isn't heard there, unless the filter for all interfaces is loose, which wins.
+func (self *linuxKernel) settle(index int) error {
+	// its name of now
+	link, err := net.InterfaceByIndex(index)
+	if err != nil {
+		return errors.New("the tun is not there")
+	}
+	_, err = os.Stat(self.ipv6ConfPath)
+	ipv6 := !errors.Is(err, os.ErrNotExist)
+	if err := self.ask(unix.RTM_NEWLINK, 0, settingsBody(index, ipv6)); err != nil {
+		return err
+	}
+	for _, setting := range []string{"accept_ra", "accept_redirects"} {
+		if !ipv6 {
+			continue
+		}
+		// netlink can't set these two
+		if err := os.WriteFile(filepath.Join(self.ipv6ConfPath, link.Name, setting), []byte("0"), 0o644); err != nil {
+			// the error itself, without the path, which names the interface
+			return fmt.Errorf("the link's %s: %w", setting, errors.Unwrap(err))
+		}
+	}
+	return nil
+}
+
+func settingsBody(index int, ipv6 bool) []byte {
+	settings := attribute(unix.AF_INET, attribute(unix.IFLA_INET_CONF,
+		append(attribute(acceptRedirects, number(0)), attribute(reversePathFilter, number(1))...)))
+	if ipv6 {
+		settings = append(settings, attribute(unix.AF_INET6, attribute(unix.IFLA_INET6_ADDR_GEN_MODE, []byte{noOwnAddress}))...)
+	}
+	return append(linkBody(index, 0), attribute(unix.IFLA_AF_SPEC, settings)...)
+}
+
+func (self *linuxKernel) up(index int) error {
+	return self.ask(unix.RTM_NEWLINK, 0, append(linkBody(index, unix.IFF_UP), attribute(unix.IFLA_MTU, number(tunhelper.Mtu))...))
+}
+
+// A message about the interface at index, which sets flags.
+func linkBody(index int, flags uint32) []byte {
 	body := make([]byte, unix.SizeofIfInfomsg)
 	binary.NativeEndian.PutUint32(body[4:8], uint32(index))
-	return self.ask(unix.RTM_DELLINK, 0, body)
+	binary.NativeEndian.PutUint32(body[8:12], flags)
+	binary.NativeEndian.PutUint32(body[12:16], flags)
+	return body
+}
+
+func (self *linuxKernel) remove(index int) error {
+	return self.ask(unix.RTM_DELLINK, 0, linkBody(index, 0))
 }
 
 func (self *linuxKernel) address(index int, address netip.Addr, on bool) error {
@@ -206,6 +258,26 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 	if value := attributes[unix.FRA_PROTOCOL]; len(value) == 1 {
 		one.protocol = value[0]
 	}
+	// what sets apart the packets it matches: a range, a service, or one of these. A packet of the computer's own programs
+	// comes from its loopback interface, and has no mark
+	apart, whole := body[1] != 0 || body[2] != 0 || body[3] != 0, true
+	for kind, value := range attributes {
+		switch kind {
+		case unix.FRA_IIFNAME:
+			apart = apart || string(value) != "lo\x00"
+		case unix.FRA_FWMARK:
+			apart = apart || !bytes.Equal(value, number(0))
+		case unix.FRA_OIFNAME, unix.FRA_TUN_ID, unix.FRA_L3MDEV, unix.FRA_UID_RANGE, unix.FRA_IP_PROTO, unix.FRA_SPORT_RANGE:
+			apart = true
+		case unix.FRA_SUPPRESS_PREFIXLEN:
+			whole = bytes.Equal(value, number(math.MaxUint32))
+		default:
+			// ports, and what later kernels match by
+			apart = apart || unix.FRA_DPORT_RANGE <= kind
+		}
+	}
+	inverted := binary.NativeEndian.Uint32(body[8:12])&unix.FIB_RULE_INVERT != 0
+	one.all = body[7] == unix.FR_ACT_TO_TBL && whole && apart == inverted
 	return one
 }
 
@@ -253,7 +325,7 @@ func (self *linuxKernel) change(put uint16, takeOff uint16, on bool, body []byte
 	return self.ask(takeOff, 0, body)
 }
 
-// Sends one message on a socket of its own, and waits for the kernel's answer.
+// Sends one message on a socket of its own, so that one number does for all, and waits for the kernel's answer.
 func (self *linuxKernel) ask(kind uint16, flags uint16, body []byte) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
@@ -263,12 +335,12 @@ func (self *linuxKernel) ask(kind uint16, flags uint16, body []byte) error {
 	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: answerTimeout}); err != nil {
 		return err
 	}
-	self.sequence += 1
+	const sequence = 1
 	message := make([]byte, unix.SizeofNlMsghdr, unix.SizeofNlMsghdr+len(body))
 	binary.NativeEndian.PutUint32(message[0:4], uint32(unix.SizeofNlMsghdr+len(body)))
 	binary.NativeEndian.PutUint16(message[4:6], kind)
 	binary.NativeEndian.PutUint16(message[6:8], unix.NLM_F_REQUEST|unix.NLM_F_ACK|flags)
-	binary.NativeEndian.PutUint32(message[8:12], self.sequence)
+	binary.NativeEndian.PutUint32(message[8:12], sequence)
 	if err := unix.Sendto(fd, append(message, body...), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return err
 	}
@@ -290,7 +362,7 @@ func (self *linuxKernel) ask(kind uint16, flags uint16, body []byte) error {
 			return err
 		}
 		for _, message := range messages {
-			if message.Header.Seq == self.sequence && message.Header.Type == unix.NLMSG_ERROR && 4 <= len(message.Data) {
+			if message.Header.Seq == sequence && message.Header.Type == unix.NLMSG_ERROR && 4 <= len(message.Data) {
 				if code := int32(binary.NativeEndian.Uint32(message.Data[0:4])); code != 0 && code != math.MinInt32 {
 					return unix.Errno(-code)
 				}

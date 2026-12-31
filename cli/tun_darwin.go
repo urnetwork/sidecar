@@ -59,6 +59,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 func init() {
@@ -128,14 +129,12 @@ func urTunDarwinPrefixes(texts ...string) []netip.Prefix {
 	return prefixes
 }
 
-// Whether a route of table that is not ownIndex's has one of the parts or more, as another VPN's half does.
+// Whether a route of table that is not ownIndex's carries a part of the host's default traffic, as another VPN's half does,
+// or a narrower one, which wins over a part of ur's.
 func urTunDarwinPartInUse(table []urTunDarwinRoute, ownIndex int) bool {
-	return slices.ContainsFunc(append(urTunDarwinExitsParts(), urTunDarwinExitsIpv6Parts()...), func(part netip.Prefix) bool {
-		return slices.ContainsFunc(table, func(held urTunDarwinRoute) bool {
-			return held.index != ownIndex && held.flags&unix.RTF_UP != 0 &&
-				held.flags&(unix.RTF_IFSCOPE|urTunDarwinCachedRouteFlags) == 0 && held.dst.IsValid() && 0 < held.dst.Bits() &&
-				held.dst.Bits() <= part.Bits() && held.dst.Contains(part.Addr())
-		})
+	return slices.ContainsFunc(table, func(held urTunDarwinRoute) bool {
+		return held.index != ownIndex && held.flags&unix.RTF_UP != 0 &&
+			held.flags&(unix.RTF_IFSCOPE|urTunDarwinCachedRouteFlags) == 0 && held.dst.IsValid() && tunhelper.PartOfDefault(held.dst)
 	})
 }
 

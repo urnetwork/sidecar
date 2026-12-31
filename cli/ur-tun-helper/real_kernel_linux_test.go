@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -153,7 +154,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 		}
 		fmt.Println("  yes ", what)
 	}
-	kernel := &linuxKernel{busPath: "/nonexistent"}
+	kernel := &linuxKernel{busPath: "/nonexistent", ipv6ConfPath: "/proc/sys/net/ipv6/conf"}
 	network := testNetwork(t, kernel)
 	// the kernel adds its own routes to a new address a little later, and takes them off again by itself
 	routes := func() ([]heldRoute, error) {
@@ -214,7 +215,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	check("each route reads back as it was written", err)
 	held, err := kernel.rules()
 	for _, want := range tunnel.rules {
-		if !slices.Contains(held, heldRule{rule: want, protocol: ruleProtocol}) {
+		if !slices.ContainsFunc(held, func(other heldRule) bool { return other.is(want) }) {
 			err = errors.Join(err, fmt.Errorf("%v isn't there", want))
 		}
 	}
@@ -264,4 +265,158 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	ways("after a killed run", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
 	helper.clearLeft()
 	nothingLeft("the next run takes off what a killed one left")
+}
+
+// A router advertisement (RFC 4861) that offers a default route, a range to have an address in and another route (RFC 4191),
+// and a redirect in the gateway's name (RFC 792): 198.51.100.7 is better reached by 192.0.2.66. The header that the
+// descriptor has in front of each packet is all zeros.
+func testAdvertisement() []byte {
+	from, to := netip.MustParseAddr("fe80::1").As16(), netip.MustParseAddr("ff02::1").As16()
+	prefix, route := netip.MustParseAddr("2001:db8:77::").As16(), netip.MustParseAddr("2001:db8:88::").As16()
+	// kind, code, sum, hops, flags, lifetime, two timers
+	body := []byte{134, 0, 0, 0, 64, 0, 0x07, 0x08, 0, 0, 0, 0, 0, 0, 0, 0}
+	// 64 bits, on the link and for addresses, for an hour; and a route of 64
+	body = append(append(body, 3, 4, 64, 0xc0, 0, 0, 0x0e, 0x10, 0, 0, 0x0e, 0x10, 0, 0, 0, 0), prefix[:]...)
+	body = append(append(body, 24, 3, 64, 0, 0, 0, 0x0e, 0x10), route[:]...)
+	header := append(append([]byte{0x60, 0, 0, 0, 0, uint8(len(body)), 58, 255}, from[:]...), to[:]...)
+	binary.BigEndian.PutUint16(body[2:4], testChecksum(slices.Concat(from[:], to[:], []byte{0, 0, 0, uint8(len(body)), 0, 0, 0, 58}, body)))
+	return slices.Concat(make([]byte, 10), header, body)
+}
+
+func testRedirect() []byte {
+	packet := func(from string, to string, body []byte) []byte {
+		source, destination := netip.MustParseAddr(from).As4(), netip.MustParseAddr(to).As4()
+		header := append(append([]byte{0x45, 0, 0, uint8(20 + len(body)), 0, 1, 0, 0, 64, 1, 0, 0}, source[:]...), destination[:]...)
+		binary.BigEndian.PutUint16(header[10:12], testChecksum(header))
+		return append(header, body...)
+	}
+	// the packet it is about: an answer to a ping, which the kernel sends without a socket (icmp_err)
+	body := append([]byte{5, 1, 0, 0, 192, 0, 2, 66}, packet("192.0.2.9", "198.51.100.7", []byte{0, 0, 0xff, 0xff, 0, 0, 0, 0})...)
+	binary.BigEndian.PutUint16(body[2:4], testChecksum(body))
+	return append(make([]byte, 10), packet("192.0.2.1", "192.0.2.9", body)...)
+}
+
+func testChecksum(data []byte) uint16 {
+	sum := uint32(0)
+	for i, value := range data {
+		sum += uint32(value) << (8 * (1 - i%2))
+	}
+	for 0xffff < sum {
+		sum = sum>>16 + sum&0xffff
+	}
+	return ^uint16(sum)
+}
+
+// The gateway by which the kernel reaches 198.51.100.7 now, a redirect counted.
+func testGateway(t *testing.T) string {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	message := make([]byte, unix.SizeofNlMsghdr+unix.SizeofRtMsg)
+	message = append(message, attribute(unix.RTA_DST, []byte{198, 51, 100, 7})...)
+	binary.NativeEndian.PutUint32(message[0:4], uint32(len(message)))
+	binary.NativeEndian.PutUint16(message[4:6], unix.RTM_GETROUTE)
+	binary.NativeEndian.PutUint16(message[6:8], unix.NLM_F_REQUEST)
+	message[unix.SizeofNlMsghdr], message[unix.SizeofNlMsghdr+1] = unix.AF_INET, 32
+	if err := unix.Sendto(fd, message, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		t.Fatal(err)
+	}
+	answer := make([]byte, 4096)
+	count, _, err := unix.Recvfrom(fd, answer, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := syscall.ParseNetlinkMessage(answer[:count])
+	if err != nil || len(messages) != 1 || messages[0].Header.Type != unix.RTM_NEWROUTE {
+		t.Fatalf("%v, %v", messages, err)
+	}
+	gateway, _ := netip.AddrFromSlice(parseAttributes(messages[0].Data[unix.SizeofRtMsg:])[unix.RTA_GATEWAY])
+	return gateway.String()
+}
+
+// What a packet that is written into the descriptor sets in the computer: nothing. The same packets in an interface with
+// the kernel's own settings show that they are heard at all.
+func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
+	if !inNamespace(t, "TestRealKernelTakesNoSettingsFromPackets") {
+		return
+	}
+	// what the kernel begins with, whatever the computer has: a filter of 2 for all interfaces would win over the tunnel's
+	for setting, value := range map[string]string{"accept_redirects": "1", "rp_filter": "0"} {
+		if err := os.WriteFile("/proc/sys/net/ipv4/conf/all/"+setting, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kernel := &linuxKernel{busPath: "/nonexistent", ipv6ConfPath: "/proc/sys/net/ipv6/conf"}
+	network := testNetwork(t, kernel)
+	state := func() string {
+		held, err := kernel.routes()
+		links, linksErr := net.Interfaces()
+		if err != nil || linksErr != nil {
+			t.Fatal(err, linksErr)
+		}
+		lines := []string{"198.51.100.7 by " + testGateway(t)}
+		for _, link := range links {
+			addresses, _ := link.Addrs()
+			lines = append(lines, fmt.Sprint(link.Name, " ", link.MTU, " ", addresses))
+		}
+		for _, other := range held {
+			lines = append(lines, fmt.Sprintf("table %d: %v by %d, protocol %d", other.Table, other.To, other.Index, other.protocol))
+		}
+		slices.Sort(lines)
+		return strings.Join(lines, "\n")
+	}
+	hear := func(device *os.File) (string, string) {
+		// the kernel puts its own routes of a new address on a little later
+		time.Sleep(time.Second)
+		before := state()
+		for _, packet := range [][]byte{testAdvertisement(), testRedirect()} {
+			if _, err := device.Write(packet); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Second)
+		return before, state()
+	}
+	plain, _, index, err := kernel.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.up(index); err != nil {
+		t.Fatal(err)
+	}
+	_, after := hear(plain)
+	for _, want := range []string{"2001:db8:77::/64", "2001:db8:88::/64", "198.51.100.7 by 192.0.2.66"} {
+		if !strings.Contains(after, want) {
+			t.Fatalf("an interface with the kernel's own settings doesn't take %s: %s", want, after)
+		}
+	}
+	plain.Close()
+	// a new route knows nothing of a redirect
+	defaultRoutes(t, kernel, network, false)
+	defaultRoutes(t, kernel, network, true)
+	helper := &helper{kernel: kernel, runDirectory: t.TempDir()}
+	tunnel, device, err := helper.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	for _, defaultTraffic := range []bool{false, true} {
+		done := tunnel.set(&tunhelper.Set{
+			Addresses:      []netip.Addr{netip.MustParseAddr("100.127.255.1"), netip.MustParseAddr("fd12:3456:789a::1")},
+			DefaultTraffic: defaultTraffic,
+			// so that it keeps the gateway's way
+			Keep: []netip.Addr{netip.MustParseAddr("198.51.100.7")},
+		})
+		if done.FailedCount != 0 {
+			t.Fatalf("%+v, Linux refused %q", *done, done.Why())
+		}
+		if before, after := hear(device); before != after {
+			fmt.Printf("  NO   a router's packets in the tunnel change nothing, with default traffic %v\n", defaultTraffic)
+			t.Fatalf("before\n%s\n\nafter\n%s", before, after)
+		}
+		fmt.Printf("  yes  a router's packets in the tunnel change nothing, with default traffic %v\n", defaultTraffic)
+	}
 }

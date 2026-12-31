@@ -477,6 +477,13 @@ func TestTunWindowsExitsHoldWhatTheHostRefuses(t *testing.T) {
 	if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
 		t.Fatalf("a held IPv6 half: %v %v", defaultRoute, err)
 	}
+	// narrower than a half, so it wins over the tun's
+	for _, part := range []string{"192.0.0.0/2", "8.0.0.0/7", "c000::/3"} {
+		world.ipHelper.table = append(slices.Clone(table), urTunWindowsRoute{dst: netip.MustParsePrefix(part), luid: 0x20, index: 20})
+		if defaultRoute, err := iface.SetExits(true); defaultRoute || !errors.Is(err, errUrTunExitsHalfInUse) {
+			t.Fatalf("%s is held: %v %v", part, defaultRoute, err)
+		}
+	}
 	if 0 < len(world.bindings) || 0 < len(world.ipHelper.take()) {
 		t.Fatal("something went on")
 	}

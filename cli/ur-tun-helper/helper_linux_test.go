@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,12 @@ type testKernel struct {
 	// why its tables don't read, nil where they do
 	unreadable error
 	packets    *os.File
+	// whether the interface has its settings, and why it takes none, nil where it does
+	settled   bool
+	unsettled error
+	// how often it was given them
+	settles atomic.Int32
+	isUp    bool
 }
 
 // The interface by which a program's packet to an address leaves, or a socket's that is bound to the interface bound
@@ -107,6 +114,22 @@ func (self *testKernel) open() (*os.File, string, int, error) {
 	device, packets, err := os.Pipe()
 	self.packets = packets
 	return device, "ur9", testTunnelIndex, err
+}
+
+func (self *testKernel) settle(index int) error {
+	self.settles.Add(1)
+	self.settled = self.unsettled == nil
+	return self.unsettled
+}
+
+// The interface comes up, and hears a router advertisement that waited in its descriptor (ndisc_router_discovery): without
+// its settings, the computer has a default route by it.
+func (self *testKernel) up(index int) error {
+	self.isUp = true
+	if !self.settled {
+		self.held = append(self.held, heldRoute{route: route{Table: unix.RT_TABLE_MAIN, To: default6, Index: index}, protocol: unix.RTPROT_RA, kind: unix.RTN_UNICAST})
+	}
+	return nil
 }
 
 // The interface goes, and all that leads into it: never a throw or a rule, which name no interface.
@@ -198,7 +221,7 @@ func newTestHelper(t *testing.T, ipv6 bool, more ...heldRoute) (*helper, *testKe
 	if ipv6 {
 		kernel.held = append(kernel.held, testHeld(unix.RT_TABLE_MAIN, "::/0", 4))
 	}
-	return &helper{uid: uint32(os.Getuid()), kernel: kernel, runDirectory: t.TempDir()}, kernel
+	return &helper{uid: uint32(os.Getuid()), kernel: kernel, runDirectory: t.TempDir(), settleAgainAfter: time.Hour}, kernel
 }
 
 // ur's end of a helper's connection, and what serve ended with.
@@ -419,10 +442,99 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 	}
 }
 
+// The root cause of routes that a packet in the tunnel set: the interface was up with the computer's own settings, which
+// follow a router advertisement. It has its own before it is up, and is never up without them.
+func TestLinkHasItsSettingsBeforeItIsUp(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	if !kernel.isUp || !slices.Equal(kernel.held, before) {
+		t.Fatalf("up %v, with %v", kernel.isUp, kernel.held)
+	}
+	// another program gave it the computer's own since, as udev does to a new interface
+	kernel.settled = false
+	if done := caller.set(testSet(true)); !kernel.settled || done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("settled %v, done %+v", kernel.settled, done)
+	}
+	kernel.asked, kernel.unsettled = nil, unix.EROFS
+	const why = "the tunnel's settings didn't go on: read-only file system"
+	if done := caller.set(testSet(false)); 0 < len(kernel.asked) || done.DefaultTraffic != tunhelper.DefaultOn || done.Why() != why {
+		t.Fatalf("asked %q, done %+v, %q", kernel.asked, done, done.Why())
+	}
+}
+
+// The root cause of a link with sysctl.d's settings: udev gives them to a new interface a moment after it is there, and only
+// a set put the tunnel's own on again, which its program may never send.
+func TestLinkGetsItsSettingsOnceMoreByItself(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	helper.settleAgainAfter = time.Millisecond
+	defer callTestHelper(t, helper).open().Close()
+	for begin := time.Now(); kernel.settles.Load() < 2; time.Sleep(time.Millisecond) {
+		if 10*time.Second < time.Since(begin) {
+			t.Fatal("nobody gave them again")
+		}
+	}
+}
+
+func TestNoTunnelWithoutTheLinksSettings(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	before := slices.Clone(kernel.held)
+	kernel.unsettled = unix.EROFS
+	caller := callTestHelper(t, helper)
+	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	if err := caller.wait(); !errors.Is(err, unix.EROFS) || kernel.isUp {
+		t.Fatalf("%v, up %v", err, kernel.isUp)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+// The root cause of an "on" while another VPN had the computer's traffic: nobody looked for its half in the main table, nor
+// for its own table and a rule ahead of this program's.
+func TestDefaultTrafficOfAnotherVpnStaysItsOwn(t *testing.T) {
+	const main, table = unix.RT_TABLE_MAIN, 51820
+	rules := func(all bool, table uint32, priority uint32) []heldRule {
+		return []heldRule{{rule: rule{Priority: priority, Table: table}, protocol: unix.RTPROT_BOOT, all: all}}
+	}
+	for name, c := range map[string]struct {
+		more  []heldRoute
+		rules []heldRule
+		want  string
+	}{
+		"its half":                    {more: []heldRoute{testHeld(main, "128.0.0.0/1", 9)}, want: tunhelper.DefaultHalfInUse},
+		"its narrow part":             {more: []heldRoute{testHeld(main, "12.0.0.0/7", 9)}, want: tunhelper.DefaultHalfInUse},
+		"its IPv6 part":               {more: []heldRoute{testHeld(main, "c000::/3", 9)}, want: tunhelper.DefaultHalfInUse},
+		"its table":                   {more: []heldRoute{testHeld(table, "0.0.0.0/0", 9)}, rules: rules(true, table, 31000), want: tunhelper.DefaultHalfInUse},
+		"halves in its table":         {more: []heldRoute{testHeld(table, "0.0.0.0/1", 9)}, rules: rules(true, table, 220), want: tunhelper.DefaultHalfInUse},
+		"a rule after this program's": {more: []heldRoute{testHeld(table, "0.0.0.0/0", 9)}, rules: rules(true, table, 32765), want: tunhelper.DefaultOn},
+		"a table for one address":     {more: []heldRoute{testHeld(table, "0.0.0.0/0", 9)}, rules: rules(false, table, 1000), want: tunhelper.DefaultOn},
+		"an overlay's own range":      {more: []heldRoute{testHeld(52, "100.100.0.0/16", 9)}, rules: rules(true, 52, 5270), want: tunhelper.DefaultOn},
+		"a site's private IPv6":       {more: []heldRoute{testHeld(main, "fc00::/7", 4)}, want: tunhelper.DefaultOn},
+	} {
+		helper, kernel := newTestHelper(t, true, c.more...)
+		kernel.heldRules = slices.Clone(c.rules)
+		before := slices.Clone(kernel.held)
+		caller := callTestHelper(t, helper)
+		device := caller.open()
+		if done := caller.set(testSet(true)); done.DefaultTraffic != c.want || (len(kernel.heldRules) == len(c.rules)) == (c.want == tunhelper.DefaultOn) {
+			t.Errorf("%s: done %+v, rules %v", name, done, kernel.heldRules)
+		}
+		device.Close()
+		if err := caller.end(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(kernel.heldRules, c.rules) {
+			t.Errorf("%s: rules left %v", name, kernel.heldRules)
+		}
+		kernel.heldRules = nil
+		requireNothingLeft(t, kernel, before)
+	}
+}
+
 // Two tunnels at once, of two people for one: the first has default traffic until it lets go.
 func TestOneTunnelCarriesDefaultTraffic(t *testing.T) {
 	first, kernel := newTestHelper(t, true)
-	second := &helper{uid: first.uid, kernel: kernel, runDirectory: first.runDirectory}
+	second := &helper{uid: first.uid, kernel: kernel, runDirectory: first.runDirectory, settleAgainAfter: time.Hour}
 	firstCaller, secondCaller := callTestHelper(t, first), callTestHelper(t, second)
 	defer firstCaller.open().Close()
 	if done := firstCaller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
@@ -654,7 +766,7 @@ func TestMessagesReadBack(t *testing.T) {
 	}
 	for _, want := range []rule{{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, {Ipv6: true, Priority: ownTableAfter, Table: ownTable}} {
 		body := ruleBody(want)
-		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); got.rule != want || got.protocol != protocol {
+		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); !got.is(want) || got.all != (want.Table == ownTable) {
 			t.Errorf("%v reads back as %v", want, got)
 		}
 	}
@@ -671,6 +783,60 @@ func TestMessagesReadBack(t *testing.T) {
 	}
 }
 
+// Which rules take what any program sends, as fib_rule_match has it: a mark of 0, the loopback interface and "not" what
+// something sets apart.
+func TestRulesThatTakeAll(t *testing.T) {
+	text := func(name string) []byte { return append([]byte(name), 0) }
+	for name, c := range map[string]struct {
+		change func(body []byte)
+		more   []byte
+		want   bool
+	}{
+		"from all":              {want: true},
+		"not fwmark, a VPN's":   {change: func(body []byte) { body[8] = unix.FIB_RULE_INVERT }, more: attribute(unix.FRA_FWMARK, number(51820)), want: true},
+		"fwmark":                {more: attribute(unix.FRA_FWMARK, number(51820))},
+		"from one's own":        {more: attribute(unix.FRA_IIFNAME, text("lo")), want: true},
+		"from an interface":     {more: attribute(unix.FRA_IIFNAME, text("eth0"))},
+		"to a range":            {change: func(body []byte) { body[1] = 8 }, more: attribute(unix.FRA_DST, []byte{10, 0, 0, 0})},
+		"of an account":         {more: attribute(unix.FRA_UID_RANGE, append(number(1000), number(1000)...))},
+		"to a port":             {more: attribute(unix.FRA_DPORT_RANGE, []byte{53, 0, 53, 0})},
+		"of a later kernel":     {more: attribute(25, []byte{8})},
+		"but the default route": {more: attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0))},
+		"a refusal":             {change: func(body []byte) { body[7] = unix.FR_ACT_UNREACHABLE }},
+	} {
+		body := append(ruleBody(rule{Priority: 1000, Table: 51820}), c.more...)
+		if c.change != nil {
+			c.change(body)
+		}
+		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); got.all != c.want {
+			t.Errorf("%s: %v", name, got.all)
+		}
+	}
+}
+
+// The settings that go on by netlink, whole. This test sets none on the computer's own interfaces: it names one that isn't
+// there.
+func TestSettingsOfTheLink(t *testing.T) {
+	body := settingsBody(90, true)
+	if !bytes.Equal(body[:unix.SizeofIfInfomsg], linkBody(90, 0)) {
+		t.Errorf("the message begins %v", body[:unix.SizeofIfInfomsg])
+	}
+	families := parseAttributes(parseAttributes(body[unix.SizeofIfInfomsg:])[unix.IFLA_AF_SPEC])
+	ipv4 := parseAttributes(parseAttributes(families[unix.AF_INET])[unix.IFLA_INET_CONF])
+	ipv6 := parseAttributes(families[unix.AF_INET6])
+	if len(ipv4) != 2 || !bytes.Equal(ipv4[acceptRedirects], number(0)) || !bytes.Equal(ipv4[reversePathFilter], number(1)) ||
+		len(ipv6) != 1 || !bytes.Equal(ipv6[unix.IFLA_INET6_ADDR_GEN_MODE], []byte{1}) {
+		t.Errorf("IPv4 %v, IPv6 %v", ipv4, ipv6)
+	}
+	if families := parseAttributes(parseAttributes(settingsBody(90, false)[unix.SizeofIfInfomsg:])[unix.IFLA_AF_SPEC]); len(families) != 1 {
+		t.Errorf("without IPv6 %v", families)
+	}
+	kernel := &linuxKernel{ipv6ConfPath: t.TempDir()}
+	if err := kernel.settle(1 << 30); err == nil {
+		t.Error("an interface that isn't there took its settings")
+	}
+}
+
 // This computer's own routes and rules read, and have what every computer has.
 func TestTablesRead(t *testing.T) {
 	kernel := &linuxKernel{}
@@ -681,7 +847,9 @@ func TestTablesRead(t *testing.T) {
 		t.Errorf("%d routes, none of this computer itself, %v", len(routes), err)
 	}
 	rules, err := kernel.rules()
-	if err != nil || !slices.Contains(rules, heldRule{rule: rule{Priority: 32766, Table: unix.RT_TABLE_MAIN}, protocol: unix.RTPROT_KERNEL}) {
+	if err != nil || !slices.ContainsFunc(rules, func(held heldRule) bool {
+		return held.is(rule{Priority: 32766, Table: unix.RT_TABLE_MAIN}) && held.all
+	}) {
 		t.Errorf("rules %v, %v", rules, err)
 	}
 	// without the right, the kernel's refusal comes back as it is

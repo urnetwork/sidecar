@@ -67,6 +67,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 func init() {
@@ -999,10 +1000,10 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 			}
 			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
 		}
-		for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
-			if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool { return held.dst == half && held.luid != self.luid }) {
-				return false, false, errors.Join(errUrTunExitsHalfInUse, self.clearExitsWithLock())
-			}
+		if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool {
+			return held.luid != self.luid && tunhelper.PartOfDefault(held.dst)
+		}) {
+			return false, false, errors.Join(errUrTunExitsHalfInUse, self.clearExitsWithLock())
 		}
 		rebound := !self.exitsBound || self.boundIndex4 != index4 || self.boundIndex6 != index6
 		if rebound {

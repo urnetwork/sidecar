@@ -21,6 +21,8 @@ ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
+# but IPv6's settings of the interfaces: the tunnel's own say that it follows no router, which netlink can't set
+ReadWritePaths=-/proc/sys/net/ipv6/conf
 ProtectProc=invisible
 RestrictNamespaces=yes
 RestrictRealtime=yes

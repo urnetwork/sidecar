@@ -495,6 +495,17 @@ func (self *testTunNetlink) Request(messageType uint16, flags uint16, body []byt
 	return err
 }
 
+// Lists another program's route to to by the interface at index.
+func (self *testTunNetlink) has(table uint32, to string, index int) {
+	dst := netip.MustParsePrefix(to)
+	family := uint8(unix.AF_INET)
+	if dst.Addr().Is6() {
+		family = unix.AF_INET6
+	}
+	self.routes = append(self.routes, urTunLinuxRoute{family: family, table: table, protocol: unix.RTPROT_BOOT, routeType: unix.RTN_UNICAST,
+		dst: dst, oifs: []int{index}})
+}
+
 // Has the dumps list what a request that was taken put on, and no longer what it took off.
 func (self *testTunNetlink) keepWithLock(messageType uint16, body []byte) {
 	switch messageType {
@@ -1472,10 +1483,40 @@ func TestTunLinuxExitsKeepTheMarkWhileTheirRuleStays(t *testing.T) {
 	}
 }
 
+// Which policy rules take what any program sends, by the kernel's fib_rule_match.
+func TestTunLinuxRulesThatTakeAll(t *testing.T) {
+	body := func(flags uint32, source uint8, more ...[]byte) []byte {
+		header := make([]byte, urTunLinuxRuleHeaderByteCount)
+		header[0], header[2], header[4], header[7] = unix.AF_INET, source, 100, unix.FR_ACT_TO_TBL
+		binary.NativeEndian.PutUint32(header[8:12], flags)
+		return append(header, slices.Concat(more...)...)
+	}
+	mark := urNetlinkAttribute(unix.FRA_FWMARK, urNetlinkUint32(51820))
+	for name, c := range map[string]struct {
+		body []byte
+		want bool
+	}{
+		"from all":            {body: body(0, 0), want: true},
+		"not fwmark, a VPN's": {body: body(unix.FIB_RULE_INVERT, 0, mark), want: true},
+		"fwmark":              {body: body(0, 0, mark)},
+		"from a range":        {body: body(0, 24, urNetlinkAttribute(unix.FRA_SRC, []byte{192, 0, 2, 0}))},
+		"from one's own":      {body: body(0, 0, urNetlinkAttribute(unix.FRA_IIFNAME, []byte("lo\x00"))), want: true},
+		"from an interface":   {body: body(0, 0, urNetlinkAttribute(unix.FRA_IIFNAME, []byte("eth0\x00")))},
+		"of an account":       {body: body(0, 0, urNetlinkAttribute(unix.FRA_UID_RANGE, make([]byte, 8)))},
+		"to a port":           {body: body(0, 0, urNetlinkAttribute(unix.FRA_DPORT_RANGE, make([]byte, 4)))},
+		"no default route":    {body: body(0, 0, urNetlinkAttribute(unix.FRA_SUPPRESS_PREFIXLEN, urNetlinkUint32(0)))},
+	} {
+		if rule := urTunLinuxParseRule(c.body); rule.takesAll() != c.want {
+			t.Errorf("%s: %+v", name, rule)
+		}
+	}
+}
+
 // The exits refuse, putting nothing on, a table another program's routes hold, a mark or table another program's rule
-// of either family uses, and a strict reverse path filter, all's or the default route's interface's where the other isn't
-// loose; a loose or absent filter, ur's own leftover rule of either family, and a multicast routing family's rule, which no lookup of the
-// exits meets, do not refuse.
+// of either family uses, another VPN that has the host's default traffic, or a part of it, ahead of ur tun's rules, and a
+// strict reverse path filter, all's or the default route's interface's where the other isn't loose; a loose or absent
+// filter, ur's own leftover rule of either family, another overlay's own ranges, a second network's table for what comes
+// from its address, and a multicast routing family's rule, which no lookup of the exits meets, do not refuse.
 func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -1623,6 +1664,45 @@ func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET6, table: iface.system.settings.ExitsTable,
 					flags: unix.FIB_RULE_INVERT, priority: iface.system.settings.ExitsRulePriority + 1,
 					mark: iface.system.settings.ExitsMark, markSet: true, suppressPrefixLength: -1, protocol: urTunRuleProtocol})
+			},
+		},
+		{
+			name: "another VPN's half in the main table",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				netlink.has(unix.RT_TABLE_MAIN, "128.0.0.0/1", 9)
+			},
+			refusal: errUrTunExitsHalfInUse,
+		},
+		{
+			name: "a narrow part of another VPN's",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				netlink.has(unix.RT_TABLE_MAIN, "2000::/4", 9)
+			},
+			refusal: errUrTunExitsHalfInUse,
+		},
+		{
+			name: "another VPN's table, whose rule takes all but its own mark",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				netlink.has(51820, "0.0.0.0/0", 9)
+				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET, table: 51820, priority: 31000,
+					action: unix.FR_ACT_TO_TBL, flags: unix.FIB_RULE_INVERT, mark: 51820, markSet: true, suppressPrefixLength: -1})
+			},
+			refusal: errUrTunExitsHalfInUse,
+		},
+		{
+			name: "another overlay's table with no default route",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				netlink.has(52, "100.100.0.0/16", 9)
+				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET, table: 52, priority: 5270,
+					action: unix.FR_ACT_TO_TBL, suppressPrefixLength: -1})
+			},
+		},
+		{
+			name: "a second network's table, for what comes from its address",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				netlink.has(100, "0.0.0.0/0", 9)
+				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET, table: 100, priority: 1000,
+					action: unix.FR_ACT_TO_TBL, apart: true, suppressPrefixLength: -1})
 			},
 		},
 		{

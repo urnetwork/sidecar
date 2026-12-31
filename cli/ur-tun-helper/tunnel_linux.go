@@ -69,6 +69,13 @@ type rule struct {
 type heldRule struct {
 	rule
 	protocol uint8
+	// Whether it sends to its table what any program sends, which has no mark and nothing else that sets it apart.
+	all bool
+}
+
+// Whether rule is on as this one.
+func (self *heldRule) is(rule rule) bool {
+	return self.rule == rule && self.protocol == ruleProtocol
 }
 
 // Whether this program put the rule on, which its place says.
@@ -79,8 +86,12 @@ func (self *heldRule) ours() bool {
 
 // What this program asks of the system.
 type kernel interface {
-	// Opens a tunnel, up: its descriptor, its name and its index.
+	// Opens a tunnel, not up yet: its descriptor, its name and its index.
 	open() (*os.File, string, int, error)
+	// Has the interface take no address, route or setting from a packet, whatever the computer's own settings are.
+	settle(index int) error
+	// Turns the interface on.
+	up(index int) error
 	// Deletes the interface, should its descriptor's last holder have made it stay.
 	remove(index int) error
 	// Puts an address on the interface, or takes it off: EADDRNOTAVAIL where it isn't there.
@@ -117,21 +128,34 @@ func (self *helper) open() (*tunnel, *os.File, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// the settings first: from the moment it is up, the interface hears what is written into the descriptor
+	if err = self.kernel.settle(index); err == nil {
+		err = self.kernel.up(index)
+	}
+	if err != nil {
+		device.Close()
+		return nil, nil, err
+	}
 	return &tunnel{helper: self, name: name, index: index}, device, nil
 }
 
 // Makes the tunnel what wanted says, as far as the system and other programs let it.
 func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	done := &tunhelper.Done{}
-	held, err := self.helper.kernel.routes()
-	heldRules := []heldRule{}
+	// once more each time, since another program may have changed them
+	what, held, heldRules := tunhelper.ChangeLink, []heldRoute{}, []heldRule{}
+	err := self.helper.kernel.settle(self.index)
+	if err == nil {
+		what = tunhelper.ChangeTable
+		held, err = self.helper.kernel.routes()
+	}
 	if err == nil {
 		heldRules, err = self.helper.kernel.rules()
 	}
 	if err != nil {
 		// without the tables nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
-		done.Refuse(tunhelper.ChangeTable, false, err)
+		done.Refuse(what, false, err)
 		if self.carrying != nil {
 			done.DefaultTraffic = tunhelper.DefaultOn
 		} else if wanted.DefaultTraffic {
@@ -170,7 +194,7 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 		return false
 	}
-	if !self.carry() {
+	if self.defaultOfOthers(held, heldRules) || !self.carry() {
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse
 		return false
 	}
@@ -219,6 +243,20 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 	done.Refused = append(done.Refused, tried.Refused...)
 	done.DefaultTraffic = tunhelper.DefaultOn
 	return true
+}
+
+// Whether another program carries the computer's default traffic, or a part of it, ahead of this one's rules: by a part of a
+// default route in the main table, whose narrower routes the first rule keeps ahead, or by a rule of its own that sends
+// all to a table with a default route, as VPNs have it.
+func (self *tunnel) defaultOfOthers(held []heldRoute, heldRules []heldRule) bool {
+	return slices.ContainsFunc(held, func(other heldRoute) bool {
+		if other.kind != unix.RTN_UNICAST || other.Index == self.index || other.To.Bits() != 0 && !tunhelper.PartOfDefault(other.To) {
+			return false
+		}
+		return other.Table == unix.RT_TABLE_MAIN && other.To.Bits() != 0 || slices.ContainsFunc(heldRules, func(rule heldRule) bool {
+			return rule.all && !rule.ours() && rule.Ipv6 == other.To.Addr().Is6() && rule.Table == other.Table && rule.Priority <= ownTableAfter
+		})
+	})
 }
 
 // Whether another interface has to, or a range around it, in any table but those of this computer's own addresses and of
@@ -297,7 +335,7 @@ func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Don
 	}
 	for _, rule := range wanted {
 		ours := slices.Contains(on, rule)
-		if ours && slices.Contains(held, heldRule{rule: rule, protocol: ruleProtocol}) {
+		if ours && slices.ContainsFunc(held, func(other heldRule) bool { return other.is(rule) }) {
 			continue
 		}
 		err := self.helper.kernel.rule(rule, true)

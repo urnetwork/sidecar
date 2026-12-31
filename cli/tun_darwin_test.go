@@ -651,7 +651,7 @@ func TestTunDarwinExitsPutBackWhatIsTakenOff(t *testing.T) {
 
 // Another VPN's half holds the exits before anything goes on, also the first one, which none of the parts equals.
 func TestTunDarwinExitsHoldBesideAnotherVpnsHalf(t *testing.T) {
-	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "2000::/3"} {
+	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "2000::/3", "192.0.0.0/2", "12.0.0.0/7", "c000::/3"} {
 		world := newTestDarwinDualWorld(t)
 		world.kernel.table = append(world.kernel.table, urTunDarwinRoute{dst: netip.MustParsePrefix(half), index: 8, flags: unix.RTF_UP})
 		iface := world.open(t)

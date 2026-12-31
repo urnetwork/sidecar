@@ -30,7 +30,7 @@ const (
 	// The protocol of this file. Every later helper and every later ur speak it too, so either end may be older.
 	Protocol = 1
 	// This helper's number, one more with each change to it, so that ur knows an older one.
-	Build = 1
+	Build = 2
 	// The tunnel's MTU, connect's.
 	Mtu = 1280
 
@@ -54,9 +54,10 @@ const (
 )
 
 var (
-	sharedSpace  = netip.MustParsePrefix("100.64.0.0/10")
-	uniqueLocal  = netip.MustParsePrefix("fd00::/8")
-	privateSpace = []netip.Prefix{
+	sharedSpace   = netip.MustParsePrefix("100.64.0.0/10")
+	uniqueLocal   = netip.MustParsePrefix("fd00::/8")
+	privateSpace6 = netip.MustParsePrefix("fc00::/7")
+	privateSpace  = []netip.Prefix{
 		sharedSpace, netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
 		netip.MustParsePrefix("192.168.0.0/16"), uniqueLocal,
 	}
@@ -110,6 +111,7 @@ const (
 	ChangeDefault  = "default_route"
 	ChangeRule     = "rule"
 	ChangeTable    = "table"
+	ChangeLink     = "link"
 )
 
 // Changes of one kind that the system refused for one reason. It never says which address, range or name.
@@ -164,12 +166,20 @@ func (self *Done) Why() string {
 		}
 		what := words[refusal.What]
 		if what == "" {
-			parts = append(parts, "the routes didn't read: "+reason)
+			what = map[bool]string{false: "the routes didn't read: ", true: "the tunnel's settings didn't go on: "}[refusal.What == ChangeLink]
+			parts = append(parts, what+reason)
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("%s's %s, %d: %s", map[bool]string{false: "IPv4", true: "IPv6"}[refusal.Ipv6], what, refusal.Count, reason))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// Whether a route to to, of another interface, carries a part of the computer's default traffic. VPNs split it into halves,
+// or into narrower parts that leave out what they don't carry. No network of hosts is as wide, but multicast, which every
+// interface has, and a site's private IPv6.
+func PartOfDefault(to netip.Prefix) bool {
+	return 0 < to.Bits() && to.Bits() < 8 && !to.Addr().IsMulticast() && !privateSpace6.Contains(to.Addr())
 }
 
 // Whether the tunnel may have address: a private one.

@@ -24,8 +24,6 @@ var (
 var (
 	// The range in which a carrier's or another overlay's wide route may lie around the network's own (§17.4).
 	sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
-	// IPv6's private range, whole.
-	privateSpace6 = netip.MustParsePrefix("fc00::/7")
 )
 
 // A route wider than this is some program's default route, whole or in parts, and reserves nothing.
@@ -181,11 +179,9 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 }
 
 // Whether another program carries the computer's default traffic with this route: another VPN's half, or a part of one,
-// as our own app has it. Each is as narrow as the tunnel's halves or narrower, so what it takes would go beside the
-// tunnel. Every interface has a route for multicast, which carries none.
+// as our own app has it. Each is as narrow as the tunnel's halves or narrower, so what it takes would go beside the tunnel.
 func (self *tunnel) partOfOthersDefault(other heldRoute) bool {
-	return other.Luid != self.luid && 0 < other.To.Bits() && other.To.Bits() < reservingBitCount &&
-		!other.To.Addr().IsMulticast() && !privateSpace6.Contains(other.To.Addr())
+	return other.Luid != self.luid && tunhelper.PartOfDefault(other.To)
 }
 
 // The routes that keep wanted.Keep on the computer's own way: one for each address that only its default route reaches.

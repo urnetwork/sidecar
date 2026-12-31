@@ -35,9 +35,9 @@ const urTunLinuxHelperText = "ur tun needs its helper on Linux, since only root 
 var errUrTunExitsNoBinding = errors.New("this kernel lets only root bind a socket to an interface, which Linux 5.7 and " +
 	"later let everybody: ur's own connections could not go round the tunnel")
 
-// The helper has one table for default traffic, which one tunnel of all has at a time.
-var errUrTunExitsTaken = errors.New("another account's ur tun carries this computer's default traffic already, or another " +
-	"program holds the routing table for it")
+// The helper has one table for default traffic, which one tunnel of all has at a time, and leaves it to another VPN that
+// has it.
+var errUrTunExitsTaken = errors.New("another account's ur tun, or another VPN, carries this computer's default traffic already")
 
 // Where systemd listens for the person uid.
 func urTunHelperSocketPath(uid int) string {

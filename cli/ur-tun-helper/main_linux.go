@@ -30,8 +30,13 @@ import (
 	"github.com/urnetwork/sidecar/tunhelper"
 )
 
-// How long a caller may take to say hello.
-const helloTimeout = 10 * time.Second
+const (
+	// How long a caller may take to say hello.
+	helloTimeout = 10 * time.Second
+	// When a tunnel's link gets its settings once more: udev gives a new interface those of sysctl.d a moment after it is
+	// there.
+	settleAgainAfter = 5 * time.Second
+)
 
 func main() {
 	// the journal adds the time
@@ -67,7 +72,8 @@ func run() error {
 		<-terminate
 		conn.Close()
 	}()
-	return (&helper{uid: uid, kernel: &linuxKernel{busPath: "/run/dbus/system_bus_socket"}, runDirectory: folder}).serve(conn)
+	return (&helper{uid: uid, kernel: &linuxKernel{busPath: "/run/dbus/system_bus_socket", ipv6ConfPath: "/proc/sys/net/ipv6/conf"}, runDirectory: folder,
+		settleAgainAfter: settleAgainAfter}).serve(conn)
 }
 
 // Whose socket the connection came by, the number in its name, and the folder that every person's socket is in, which only
@@ -84,9 +90,10 @@ func personOf(conn *net.UnixConn) (uint32, string, error) {
 
 // One run of the program. A test gives it a folder of its own and a kernel that only writes down what it is asked.
 type helper struct {
-	uid          uint32
-	kernel       kernel
-	runDirectory string
+	uid              uint32
+	kernel           kernel
+	runDirectory     string
+	settleAgainAfter time.Duration
 }
 
 // Answers conn until it ends or asks for something out of bounds.
@@ -123,6 +130,8 @@ func (self *helper) serve(conn *net.UnixConn) error {
 		return err
 	}
 	log.Print("a tunnel is open")
+	// what refuses them then, the next set says
+	defer time.AfterFunc(self.settleAgainAfter, func() { self.kernel.settle(tunnel.index) }).Stop()
 	refused := ""
 	for {
 		wanted := &tunhelper.Set{}

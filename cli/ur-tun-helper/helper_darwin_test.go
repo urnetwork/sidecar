@@ -907,7 +907,13 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		"another VPN's half":       {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
 		"another VPN's IPv6 half":  {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
 		"another VPN's first half": {more: []heldRoute{testHeld("0.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
-		"a VPN of private IPv6":    {more: []heldRoute{testHeld("fc00::/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultOn},
+		// narrower than the tunnel's own part around it, so it wins
+		"a part of another VPN's":       {more: []heldRoute{testHeld("192.0.0.0/2", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a narrow part of another's":    {more: []heldRoute{testHeld("12.0.0.0/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"an IPv6 part of another's":     {more: []heldRoute{testHeld("c000::/3", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a part for one interface":      {more: []heldRoute{testHeld("192.0.0.0/2", "", 9, unix.RTF_IFSCOPE)}, defaultTraffic: tunhelper.DefaultOn},
+		"multicast, which carries none": {more: []heldRoute{testHeld("224.0.0.0/4", "", 4, 0)}, defaultTraffic: tunhelper.DefaultOn},
+		"a VPN of private IPv6":         {more: []heldRoute{testHeld("fc00::/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultOn},
 		"a refused half": {
 			refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused,
 			why: "IPv4's default route, 1: operation not permitted",
