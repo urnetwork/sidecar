@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,10 +108,7 @@ func TestKeptNativeHostManifests(t *testing.T) {
 	if manifests != 1 || len(plan.files) != 2 || plan.written() {
 		t.Fatalf("%d manifests of %d files", manifests, len(plan.files))
 	}
-	runner := func(ctx context.Context, name string, args ...string) error {
-		return fmt.Errorf("ran %s", name)
-	}
-	if err := installNativeHostPlan(context.Background(), runner, plan); err != nil || !plan.written() {
+	if err := installNativeHostPlan(&unitEnv{goos: "linux"}, plan); err != nil || !plan.written() {
 		t.Fatalf("the files weren't written: %v", err)
 	}
 	launcherOf := func(plan *nativeHostPlan) string {

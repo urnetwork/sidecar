@@ -345,7 +345,7 @@ func (self *urDoctor) nativeHost(ctx context.Context) []urDoctorFinding {
 		if err := self.unchanged(files); err != nil {
 			return err
 		}
-		return installNativeHostPlan(ctx, cli.unitRunner(cli), plan)
+		return installNativeHostPlan(self.env, plan)
 	}}}
 }
 

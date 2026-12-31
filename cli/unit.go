@@ -70,6 +70,8 @@ type unitEnv struct {
 	headless bool
 	// the person's programs Windows starts at sign-in, nil elsewhere (app_daemon_sign_in.go)
 	runKey urRunKey
+	// where browsers look for the native host on Windows, nil elsewhere (native_host_manifest.go)
+	nativeHostRegistry nativeHostRegistry
 }
 
 // Every place the instance's unit may stand in, this environment's first. Some programs move XDG_CONFIG_HOME for what they
