@@ -310,12 +310,30 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		done.FailedCount += 1
 		done.Refuse(what, route.To.Addr().Is6(), err)
 	}
+	// A throw names no interface. Check it again before withdrawal, including
+	// close and rollback where the initial snapshot predates the last changes.
+	var current []heldRoute
+	var readErr error
+	checked := false
 	for _, held := range slices.Backward(self.routes) {
 		if held.Table == ownTable && self.carrying == nil {
 			continue
 		}
 		if !slices.Contains(wanted, held) {
-			err := self.helper.kernel.route(held, false)
+			var err error
+			if held.Index == 0 {
+				if !checked {
+					current, readErr = self.helper.kernel.routes()
+					checked = true
+				}
+				if readErr == nil && !slices.ContainsFunc(current, func(r heldRoute) bool { return r.is(held) }) {
+					continue
+				}
+				err = readErr
+			}
+			if err == nil {
+				err = self.helper.kernel.route(held, false)
+			}
 			if err == nil || errors.Is(err, unix.ESRCH) {
 				continue
 			}

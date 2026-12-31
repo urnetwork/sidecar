@@ -241,6 +241,7 @@ func (self *testSystem) remember(number int, routes []route) error {
 	return nil
 }
 
+// Read one adapter slot's recovery record under the same lock as writes.
 func (self *testSystem) remembered(number int) ([]route, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
