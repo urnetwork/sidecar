@@ -152,7 +152,7 @@ func TestHarnessEditAnswersWhatItAdded(t *testing.T) {
 		if got := answers["add"+file]; !strings.HasPrefix(got, in(file, added)) {
 			t.Errorf("%s, added:\n%s", file, got)
 		}
-		if got := answers["keep"+file]; !strings.HasPrefix(got, in(file, kept)) || !strings.HasSuffix(got, in(file, out)) {
+		if got := answers["keep"+file]; !strings.HasPrefix(got, in(file, kept)) || strings.Count(got+"\n", in(file, out)+"\n") != 1 {
 			t.Errorf("%s, kept:\n%s", file, got)
 		}
 		if got := answers["again"+file]; !strings.Contains(got, "Nothing was changed: line 3 says that already") {
