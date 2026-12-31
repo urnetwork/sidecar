@@ -1986,7 +1986,7 @@ async         a call returns by wait_ms, inside 16.4's 30 s, with what has lande
               returns what landed meanwhile
 forms         a repository, a file, an id, a time and a size as every tool writes them (DESIGN-COMPUTE.md 31.5's
               table): repo is its name or id:<id>, path /evs/<repo>/<path>. Each tool here takes them so, and an id,
-              an address or a repo and path apart as well
+              an address or a repo and path apart as well; an id with or without its dashes (owner decision 1740)
 search_status per repo in scope: index state, coverage, cache bytes, last sync and each exclusion's reason; on
               an indexer, also remote serving counters (pages, refusals by code, CPU), never a requester or query
 ```
