@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1139,6 +1141,119 @@ func TestGkmUpkeepPublishesTheReaderKeyWhenItFirstHasAScopeToPresent(t *testing.
 	}
 	if now := fixture.clock.Now(); !now.Equal(start) {
 		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A GkmApi on a fake gkm whose token exchange refuses the next refusals requests, as api does until it has loaded the
+// network's state, each call asking it once. The network's config repo is the only one its scopes name, as on a
+// network's first device.
+func newGkmTestLoadingApi(t *testing.T, transport *gkmTestTransport, clock Clock, refusals *atomic.Int64) (*GkmApi, Id) {
+	t.Helper()
+	settings := DefaultGkmSettings()
+	settings.ExchangeRetryCount = 0
+	tokens := newGkmTestTokens()
+	api, err := NewGkmApi(&GkmApiArgs{
+		GkmUrl:    "https://gkm.example",
+		Transport: transport,
+		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
+			if 0 <= refusals.Add(-1) {
+				return "", &SidecarApiError{Route: "POST /oauth/token", Status: http.StatusServiceUnavailable, Code: "temporarily_unavailable"}
+			}
+			return tokens.serviceToken(ctx, resource, scopes)
+		},
+		Settings: settings,
+		Clock:    clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configRepoId := NewId()
+	api.SetRepoScopes([]GkmRepoScope{{RepoId: configRepoId, Role: GkmScopeRoleAdmin}})
+	return api, configRepoId
+}
+
+// A network's first device starts its upkeep before api has loaded the network's state, so its first upload has no token.
+// The first other call that the exchange answers with the token the upload presents has the key up at once, no clock
+// moved: a device let in then seals to this one what its person signs in for, where a key still waiting on its backoff
+// left this device without it (TOOL-4).
+func TestGkmUpkeepPublishesTheReaderKeyOnceTheExchangeAnswers(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	transport, refusals := &gkmTestTransport{}, &atomic.Int64{}
+	refusals.Store(math.MaxInt64)
+	api, configRepoId := newGkmTestLoadingApi(t, transport, fixture.clock, refusals)
+	fixture.upkeep.args.Api = api
+	start := fixture.clock.Now()
+	fixture.run()
+	awaitGkmUpkeepPasses(fixture.upkeep, 0)
+	if requests := transport.taken(); len(requests) != 0 {
+		t.Fatalf("%d requests with no token", len(requests))
+	}
+	_, changed := fixture.upkeep.readerKeyRetryWait()
+	refusals.Store(0)
+	if _, err := api.Forms(t.Context(), configRepoId); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("the exchange gave the upload's token to another call, and the upload still waits for its backoff")
+	}
+	awaitGkmUpkeepRetries(fixture.upkeep, 0)
+	posts := gkmTestReaderKeyPosts(transport)
+	if len(posts) != 1 {
+		t.Fatalf("%d uploads once the exchange answered", len(posts))
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(posts[0].body, signed); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded, _ := gkmTestReaderKeyOf(t, signed); !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), uploaded) {
+		t.Error("the key that went up is not the one the upkeep names")
+	}
+	if retry := fixture.readerKeyRetry(); retry != nil {
+		t.Errorf("a retry is still due after the upload stood: %+v", retry)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start) {
+		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A token that came while the pass whose upload had none still ran, for its self-check here, has the upload go again at
+// once. One that gkm then refuses waits for its backoff alone, whatever tokens come: a token brings one try.
+func TestGkmUpkeepTriesAgainAtOnceWhereTheTokenCameDuringThePass(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t)
+	transport, refusals := &gkmTestTransport{}, &atomic.Int64{}
+	refusals.Store(1)
+	transport.serve = func(request *gkmTestRequest) (int, http.Header, []byte) {
+		if request.method == http.MethodGet {
+			return http.StatusNotFound, http.Header{}, nil
+		}
+		return http.StatusServiceUnavailable, http.Header{}, nil
+	}
+	api, _ := newGkmTestLoadingApi(t, transport, fixture.clock, refusals)
+	fixture.upkeep.args.Api = api
+	fixture.pass()
+	if posts, requests := gkmTestReaderKeyPosts(transport), transport.taken(); len(posts) != 0 || len(requests) != 1 {
+		t.Fatalf("the pass sent %d uploads of %d requests, want its self-check alone", len(posts), len(requests))
+	}
+	retryDue, _ := fixture.upkeep.readerKeyRetryWait()
+	select {
+	case <-retryDue:
+	default:
+		t.Fatal("the upload waits for its backoff though its token came during the pass")
+	}
+	fixture.upkeep.retryReaderKey(t.Context())
+	if posts := gkmTestReaderKeyPosts(transport); len(posts) != 1 {
+		t.Fatalf("%d uploads after the token came", len(posts))
+	}
+	retryDue, changed := fixture.upkeep.readerKeyRetryWait()
+	select {
+	case <-retryDue:
+		t.Error("an upload that gkm refused goes again with no wait")
+	default:
+	}
+	if retryDue == nil || changed != nil {
+		t.Error("an upload that gkm refused waits on something else than its backoff")
 	}
 }
 
