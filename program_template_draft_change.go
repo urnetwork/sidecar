@@ -100,6 +100,28 @@ func (self *programScheduleCatalog) draftActivation(head *programScheduleVersion
 	return nil
 }
 
+// The approval that a change of programId's drafts rests on: the schedule version it wrote, as the selection's
+// predecessor, and the schedule's newest version. What the runner records of a run of that approval changes nothing of
+// it, however long the person takes to answer. No run may be under way, and the person took back nothing of what they
+// approved. Once the change is saved, a schedule that the runner paused because no approval covers the program waits
+// for just this change's approval (owner decision 1256), and so it is selected too.
+func (self *programScheduleCatalog) selectDrafts(programId, device, vaultId Id, saved bool) (programScheduleSelection, *programScheduleVersion, *programScheduleVersion, error) {
+	selection, head, err := self.selectProgram(programId, device, vaultId)
+	if err != nil {
+		return selection, nil, nil, err
+	}
+	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.withdrawn() ||
+		!saved && head.body.GetState() != programScheduleStateActive {
+		return selection, nil, nil, ErrProgramStandingNotCovered
+	}
+	activation := self.draftActivation(head)
+	if activation == nil {
+		return selection, nil, nil, ErrProgramStandingNotCovered
+	}
+	selection.predecessor = activation.entryId
+	return selection, head, activation, nil
+}
+
 // The complete program history must be a single line up to the named
 // predecessor. A retry may have exactly one already saved replacement.
 func (self *programStandingView) draftVersion(request *ProgramTemplateRequest) (*ProgramVersion, error) {
@@ -137,19 +159,14 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 		return err
 	}
 	program := change.version.Program
-	selection, head, err := catalog.selectProgram(program.Id, record.writer.sidecarId, vault)
+	selection, head, activation, err := catalog.selectDrafts(program.Id, record.writer.sidecarId, vault, change.saved)
 	if err != nil {
 		return err
 	}
-	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.body.GetState() != programScheduleStateActive ||
-		len(head.body.GetNarrowedScopeJson()) != 0 {
-		return ErrProgramStandingNotCovered
-	}
 	selected := program.Template.Selection
-	activation := catalog.draftActivation(head)
 	approval := recordIdOf(head.body.GetApprovalId())
 	runner := recordIdOf(head.body.GetRunnerSidecarId())
-	if activation == nil || runner == (Id{}) || approval == (Id{}) || recordIdOf(head.body.GetScheduleId()) != selected.ScheduleId {
+	if runner == (Id{}) || approval == (Id{}) || recordIdOf(head.body.GetScheduleId()) != selected.ScheduleId {
 		return ErrProgramStandingNotCovered
 	}
 	canonical, err := self.program.TemplateHost.TemplateDecision(ctx, runner, activation.entryId, approval)
@@ -166,7 +183,7 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 	}
 	scope := prior.Schedule
 	digest, err := ProgramManifestSha256(program)
-	if err != nil || programStandingCovers(approval, prior, head.body) != "" || scope.ProgramId != program.Id ||
+	if err != nil || programStandingCovers(approval, prior, head.running()) != "" || scope.ProgramId != program.Id ||
 		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone || scope.ManifestSha256 != digest ||
 		scope.PauseLimitMinutes != head.body.GetPauseLimitMinutes() || scope.CatchUpMinutes != head.body.GetCatchUpMinutes() ||
 		!program.matchesTemplateApproval(prior.Template) {

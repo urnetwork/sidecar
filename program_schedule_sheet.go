@@ -33,7 +33,8 @@ type ProgramSchedules struct {
 	held map[string]*programScheduleHeld
 }
 
-// Bind a review to the selected predecessor, even when it was off.
+// Bind a review to the selected predecessor, even when it was off. A change
+// of an eval suite's drafts binds the approval's own version (selectDrafts).
 type programScheduleSelection struct {
 	vaultId     Id
 	device      Id
@@ -222,12 +223,7 @@ func (self *ProgramSchedules) effective(ctx context.Context, history *programSch
 	if !bytes.Equal(action[:], activation.actionId) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	body := head.body
-	if body.GetState() == programScheduleStatePaused {
-		body = proto.Clone(body).(*protocol.ProgramScheduleBody)
-		body.State = programScheduleStateActive
-	}
-	return self.standing.Scope(id, canonical, body)
+	return self.standing.Scope(id, canonical, head.running())
 }
 
 // Keep an immutable copy of exactly the terms shown to the person.

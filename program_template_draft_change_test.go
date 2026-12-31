@@ -7,6 +7,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -216,6 +217,187 @@ func TestProgramTemplateDraftChangeOutlivesASilentStore(t *testing.T) {
 		if versions := len(world.schedules(*preview.ScheduleId)); versions != 2 {
 			t.Errorf("with its store away at read %d the schedule has %d versions", at, versions)
 		}
+	}
+}
+
+// The suite's runner, as another of the member's devices. The answer writes the schedule's next version, which change
+// makes of the newest one in the vault.
+func templateDraftsRunner(t *testing.T, world *testStandingWorld) func(change func(body *protocol.ProgramScheduleBody)) {
+	t.Helper()
+	runner := newTestStandingDevice(t, world.records, world.records.device(true))
+	return func(change func(body *protocol.ProgramScheduleBody)) {
+		t.Helper()
+		ctx, reader := t.Context(), runner.record.Reader()
+		if err := reader.Sync(ctx, world.records.vaultId); err != nil {
+			t.Error(err)
+			return
+		}
+		entries, _ := reader.EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+		versions, replaced := map[sidecar.Id]*protocol.ProgramScheduleBody{}, []sidecar.Id{}
+		for _, entry := range entries {
+			body := &protocol.ProgramScheduleBody{}
+			if err := proto.Unmarshal(entry.Body, body); err != nil {
+				t.Error(err)
+				return
+			}
+			versions[entry.EntryId] = body
+			if prior := body.GetReplaces(); len(prior) != 0 {
+				replaced = append(replaced, sidecar.Id(prior))
+			}
+		}
+		for _, id := range replaced {
+			delete(versions, id)
+		}
+		if len(versions) != 1 {
+			t.Errorf("the schedule has %d newest versions", len(versions))
+			return
+		}
+		for id, body := range versions {
+			body.Replaces = id.Bytes()
+			change(body)
+			refs, err := runner.record.Writer().Append(&sidecar.RecordDraft{
+				Kind: sidecar.RecordKindProgramSchedule, Source: sidecar.RecordSourceObserved, NoSession: true, Body: body, LogId: &world.records.vaultId,
+			})
+			if err == nil {
+				err = runner.record.Land(ctx, refs)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
+
+// A run of the suite that begins and ends while the person is asked for a change of its drafts changes nothing of what
+// they answer, whichever read of the vault it comes before: their one yes makes the change, after what the runner
+// recorded. It was refused, and the change that nobody could approve any more was saved and held every later run.
+func TestProgramTemplateDraftChangeStandsPastARun(t *testing.T) {
+	reached := 0
+	for at := 1; reached == at-1; at++ {
+		world, standing, _, request := templateDraftsInstalled(t)
+		ctx := t.Context()
+		record := templateDraftsRunner(t, world)
+		run, installed := sidecar.NewId(), len(world.gate.presented)
+		listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
+		listings.between = func(listing int) {
+			if listing != at {
+				return
+			}
+			reached = at
+			for _, outcome := range []string{sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted} {
+				record(func(body *protocol.ProgramScheduleBody) {
+					body.LastRunId, body.LastOutcome = run.Bytes(), outcome
+					body.LastTimeMillis = world.records.clock.Now().UnixMilli()
+				})
+			}
+		}
+		world.device.tap.RecordStreams = listings
+		preview, err := standing.PreviewTemplate(ctx, request)
+		if err != nil {
+			t.Errorf("a run before read %d kept the change from its review: %v", at, err)
+			continue
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		id := world.gate.approvalId
+		if pending, err := standing.InstallTemplate(ctx, request, true); err != nil || pending.Pending != id.String() {
+			t.Errorf("a run before read %d kept the change from being asked for: %+v, %v", at, pending, err)
+			continue
+		}
+		request.Pending = &id
+		world.gate.approved = true
+		result, err := standing.InstallTemplate(ctx, request, true)
+		world.device.tap.RecordStreams = listings.RecordStreams
+		if err != nil || !result.DraftChange || result.Pending != "" {
+			t.Errorf("a run before read %d refused the person's yes: %+v, %v", at, result, err)
+			continue
+		}
+		for _, presented := range world.gate.presented[installed:] {
+			if !bytes.Equal(presented, world.gate.presented[installed]) {
+				t.Errorf("a run before read %d had the person asked for something else", at)
+			}
+		}
+		bodies := world.schedules(*preview.ScheduleId)
+		last, versions := bodies[len(bodies)-1], 2
+		if reached == at {
+			versions = 4
+		}
+		if len(bodies) != versions || !bytes.Equal(last.GetApprovalId(), id[:]) || last.GetState() != 1 ||
+			reached == at && (!bytes.Equal(last.GetLastRunId(), run[:]) || last.GetLastOutcome() != sidecar.ProgramScheduleCompleted) {
+			t.Errorf("with a run before read %d the schedule has %d versions and stands at %+v", at, len(bodies), last)
+		}
+		changed, err := world.store.Get(ctx, *request.ProgramId)
+		if err != nil || changed.Replaces == nil || *changed.Replaces != *request.EntryId || changed.Program.Template.Selection.DraftModel != "none-model" {
+			t.Errorf("with a run before read %d the program stands at %+v, %v", at, changed, err)
+		}
+	}
+	if reached < 6 {
+		t.Errorf("a change of the drafts made %d reads", reached)
+	}
+}
+
+// What the schedule comes to while a saved change of the drafts waits for the person. A time that came due pauses it for
+// want of just this approval, which ends that pause as an update's does. A run under way holds the yes, which stays the
+// person's to use, until it ends. What the person took back, or a pause that an approval doesn't end, refuses it unused.
+func TestProgramTemplateDraftChangeOnAScheduleThatMoved(t *testing.T) {
+	const active, paused, off = 1, 2, 3
+	run := sidecar.NewId()
+	stopped := func(reason string) func(body *protocol.ProgramScheduleBody) {
+		return func(body *protocol.ProgramScheduleBody) {
+			body.State, body.LastRunId, body.LastOutcome, body.OffReason = paused, run.Bytes(), sidecar.ProgramScheduleStopped, reason
+		}
+	}
+	for label, step := range map[string]struct {
+		moved func(body *protocol.ProgramScheduleBody)
+		// what lets the same yes be used after all
+		then func(body *protocol.ProgramScheduleBody)
+		made bool
+	}{
+		"paused for its approval": {moved: stopped(sidecar.ProgramScheduleReasonApproval), made: true},
+		"running": {moved: func(body *protocol.ProgramScheduleBody) {
+			body.LastRunId, body.LastOutcome = run.Bytes(), sidecar.ProgramScheduleRunning
+		}, then: func(body *protocol.ProgramScheduleBody) { body.LastOutcome = sidecar.ProgramScheduleCompleted }},
+		"paused for its budget": {moved: stopped(sidecar.ProgramScheduleReasonBudget)},
+		"turned off":            {moved: func(body *protocol.ProgramScheduleBody) { body.State = off }},
+		"narrowed":              {moved: func(body *protocol.ProgramScheduleBody) { body.NarrowedScopeJson = []byte("{}") }},
+	} {
+		world, standing, _, request := templateDraftsInstalled(t)
+		ctx := t.Context()
+		record := templateDraftsRunner(t, world)
+		preview, err := standing.PreviewTemplate(ctx, request)
+		if err != nil {
+			t.Fatal(label, err)
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		id := world.gate.approvalId
+		if pending, err := standing.InstallTemplate(ctx, request, true); err != nil || pending.Pending != id.String() {
+			t.Fatalf("%s: the change was not asked for: %+v, %v", label, pending, err)
+		}
+		record(step.moved)
+		request.Pending = &id
+		world.gate.approved = true
+		asked := len(world.gate.presented)
+		_, err = standing.InstallTemplate(ctx, request, true)
+		if made := err == nil; made != step.made || !made && (!errors.Is(err, sidecar.ErrProgramStandingNotCovered) || len(world.gate.presented) != asked) {
+			t.Errorf("%s: the yes came to %v, used %d times", label, err, len(world.gate.presented)-asked)
+		}
+		if step.then != nil {
+			record(step.then)
+			if _, err := standing.InstallTemplate(ctx, request, true); err != nil {
+				t.Errorf("%s: once that was over the yes came to %v", label, err)
+			}
+		}
+		bodies := world.schedules(*preview.ScheduleId)
+		last := bodies[len(bodies)-1]
+		if made := bytes.Equal(last.GetApprovalId(), id[:]); made != (step.made || step.then != nil) || made && (last.GetState() != active || !bytes.Equal(last.GetLastRunId(), run[:])) {
+			t.Errorf("%s: the schedule stands at %+v", label, last)
+		}
+	}
+
+	// before the change is asked for, a schedule paused for want of an approval waits for another one than this
+	world, standing, _, request := templateDraftsInstalled(t)
+	templateDraftsRunner(t, world)(stopped(sidecar.ProgramScheduleReasonApproval))
+	if _, err := standing.PreviewTemplate(t.Context(), request); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+		t.Errorf("a paused suite's drafts were reviewed: %v", err)
 	}
 }
 

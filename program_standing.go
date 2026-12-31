@@ -1032,6 +1032,9 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		}
 		if reviewed.selection != nil {
 			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
+			if reviewed.draftChange != nil {
+				selected, _, _, err = catalog.selectDrafts(schedule.ProgramId, record.writer.sidecarId, vaultId, true)
+			}
 			if err != nil || selected != *reviewed.selection {
 				return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
 			}
@@ -1134,6 +1137,16 @@ func (self *programScheduleVersion) withdrawn() bool {
 	}
 	awaited := self.body.GetState() == programScheduleStatePaused && self.body.GetOffReason() == ProgramScheduleReasonApproval
 	return self.body.GetState() != programScheduleStateActive && !awaited || len(self.body.GetNarrowedScopeJson()) != 0
+}
+
+// The version's terms as they stand while it runs: a paused schedule keeps those it ran under.
+func (self *programScheduleVersion) running() *protocol.ProgramScheduleBody {
+	if self.body.GetState() != programScheduleStatePaused {
+		return self.body
+	}
+	body := proto.Clone(self.body).(*protocol.ProgramScheduleBody)
+	body.State = programScheduleStateActive
+	return body
 }
 
 // One session entry in the writer's journal, as far as a scheduled run's root is told by it (scheduledRoot).
