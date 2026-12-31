@@ -1,8 +1,10 @@
 package caseexample
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -26,7 +28,9 @@ const (
 	idForm   = hexDigit + `{8}(?:-` + hexDigit + `{4}){3}-` + hexDigit + `{12}`
 	// the names that no real host has (RFC 2606, RFC 6761), which are the tests' own
 	testHost   = `(?:[A-Za-z0-9_*-]+\.)+(?:example|test|invalid|localhost)`
-	folderRoot = `(?:/tmp|/mnt|/home|/root|/Users|/private|/var/folders|/var/tmp|/run/user)`
+	folderRoot = `(?:/tmp|/mnt|/work|/home|/root|/Users|/private|/var/folders|/var/tmp|/run/user)`
+	// a model of the tests' own is named as a real one is, by its seller, itself and how much it thinks
+	modelEffort = `-(?:off|minimal|low|medium|high|xhigh|max)`
 )
 
 // Every rule of the steady words.
@@ -34,8 +38,16 @@ var wordRules = []wordRule{
 	{pattern: atFirstUse(folderRoot + `(?:/[^\s/'":,;)]+)*/([^\s/'":,;)]+)`), is: "<folder>/$1"},
 	// a share's link, whose end is its secret
 	{pattern: atFirstUse(`[^\s"']*\bshare/[a-z2-7]{26}#[A-Za-z0-9_-]+`), is: "<share-link>"},
+	// what an address of a sign-in or a checkout carries
+	{pattern: atFirstUse(`\b(state|nonce|code_challenge|client_id)=[A-Za-z0-9_.%-]{16,}`), is: "$1=<token>"},
+	{pattern: atFirstUse(`\bcs_(?:test|live)_[A-Za-z0-9]+(?:#\S+)?`), is: "<checkout>"},
+	{pattern: atFirstUse(`\bbc1[a-z0-9]{20,}\b`), is: "<payment-address>"},
+	// a mail domain's signing key, which its DNS record publishes
+	{pattern: atFirstUse(`\bp=[A-Za-z0-9+/]{40,}=*`), is: "p=<public-key>"},
+	{pattern: atFirstUse(`\b(?:call|msg|resp|req)_[A-Za-z0-9-]*` + hexDigit + `{12,}[A-Za-z0-9_-]*`), is: "<id>"},
 	{pattern: atFirstUse(`\b` + idForm + `\b`), is: "<id>"},
 	{pattern: atFirstUse(`\b` + hexDigit + `{64}\b`), is: "<hash>"},
+	{pattern: atFirstUse(`(^|[^A-Za-z0-9+/_-])[A-Za-z0-9+/]{43}=`), is: "$1<hash>"},
 	{pattern: atFirstUse(`\b` + hexDigit + `{40}\b`), is: "<commit>"},
 	{pattern: atFirstUse(`\b` + hexDigit + `{32}\b`), is: "<id>"},
 	// the words a test makes up for a name or a text, and looks for afterwards on every server
@@ -56,6 +68,48 @@ var wordRules = []wordRule{
 	{pattern: atFirstUse(`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`), is: "<code>"},
 	// a name that a test made its own with a random end
 	{pattern: atFirstUse(`\b[a-z][a-z]*(?:-[a-z]+)*-?(?:\d` + hexDigit + `{7,15}|` + hexDigit + `{12})\b`), is: "<your-network>"},
+}
+
+// The names in a record that its case made up: networks of ten letters and digits, and models that no seller has.
+var (
+	madeUpNetwork = atFirstUse(`(?:ur://|--network=|\bnetwork )([a-z0-9]{10})\b`)
+	madeUpModel   = atFirstUse(`\b((?:engy|chutes|local)-[a-z0-9.-]*[a-z0-9])` + modelEffort + `\b`)
+	// what real models are called, which stay as they are
+	realModel = atFirstUse(`(?i)claude|deepseek|gemini|gemma|glm|gpt|grok|kimi|llama|minimax|mistral|nomic|qwen|whisper`)
+	digits    = atFirstUse(`[0-9]`)
+)
+
+// The example with a placeholder more for each name in record that the case made up. They come after its own.
+func (self *Example) withNamesOf(record *Record) *Example {
+	named, placeholders := *self, map[string]string{}
+	add := func(name string, is string) { placeholders[`\b`+regexp.QuoteMeta(name)+`\b`] = is }
+	for _, step := range record.Steps {
+		for _, text := range append([]string{step.Text}, step.Parts...) {
+			for _, found := range madeUpNetwork().FindAllStringSubmatch(text, -1) {
+				if digits().MatchString(found[1]) {
+					add(found[1], "<your-network>")
+				}
+			}
+			for _, found := range madeUpModel().FindAllStringSubmatch(text, -1) {
+				if realModel().MatchString(found[1]) {
+					continue
+				}
+				is := "<model>"
+				if strings.HasPrefix(found[1], "local-") {
+					is = "<local-model>"
+				}
+				placeholders[`\b`+regexp.QuoteMeta(found[1])+`(?:`+modelEffort+`)?\b`] = is
+			}
+		}
+	}
+	named.Placeholders = slices.Clone(self.Placeholders)
+	patterns := slices.Collect(mapKeys(placeholders))
+	// a longer name stands before one that it begins with
+	slices.SortFunc(patterns, func(a string, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b)) })
+	for _, pattern := range patterns {
+		named.Placeholders = append(named.Placeholders, &Placeholder{Pattern: pattern, Is: placeholders[pattern]})
+	}
+	return &named
 }
 
 // The colours, cursor moves and titles that a program sends a terminal.
@@ -112,14 +166,23 @@ var refusedForms = []struct {
 	{name: "a host of the test's own", pattern: atFirstUse(`\b` + testHost + `\b|\b[a-z0-9-]+\.(?:internal|local|lan)\b|\blocalhost\b`)},
 	{name: "an address", pattern: atFirstUse(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)},
 	{name: "an id", pattern: atFirstUse(`\b` + idForm + `\b|\b` + hexDigit + `{24,}\b`)},
-	{name: "text of the test's own", pattern: atFirstUse(`(?i)\bcanary\b|\bTestE2e[A-Z]|\bfixture\b|\bsynthetic\b|SIDECAR_E2E`)},
+	{name: "text of the test's own", pattern: testsOwnText},
 }
+
+var testsOwnText = atFirstUse(`(?i)\bcanary\b|\bTestE2e[A-Z]|\bfixtures?\b|\bFixture[A-Z]|\bsynthetic\b|SIDECAR_E2E`)
 
 // A long run with no space that mixes letters and digits: a key, a token or a canary in whatever encoding.
 var refusedRun = atFirstUse(`[A-Za-z0-9+/_=-]{26,}`)
 
-// How many of the recovery code's words in a row are one. A code has twelve.
-const refusedRecoveryWordCount = 6
+// Words that make such a run and are no key: a variable's name, and names, paths and flags of short words and numbers.
+var plainRun = atFirstUse(`^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]{1,16})+=?[a-z0-9]{0,8}|[-/_=+]*[a-z]{0,14}(?:[a-z]?\d{1,12}[a-z]{0,2})?(?:[-/_=+]+[a-z]{0,14}(?:[a-z]?\d{1,12}[a-z]{0,2})?)+)$`)
+
+// How many of the recovery code's words in a row are one, where each has its number before it and where none has. A code
+// has twelve, and a sentence may have six of its words by chance.
+const (
+	refusedNumberedWordCount = 6
+	refusedRecoveryWordCount = 8
+)
 
 // What text holds that no example may, each once. names are the test machine's own, and recoveryWords the list a
 // recovery code is made of.
@@ -140,6 +203,9 @@ func refused(text string, names []string, recoveryWords []string) []string {
 		}
 	}
 	for _, run := range refusedRun().FindAllString(text, -1) {
+		if plainRun().MatchString(run) {
+			continue
+		}
 		digits, letters := strings.ContainsAny(run, "0123456789"), strings.IndexFunc(run, func(letter rune) bool { return 'a' <= letter|0x20 && letter|0x20 <= 'z' })
 		if digits && 0 <= letters || strings.ToUpper(run) == run && 0 <= letters {
 			find("a key or a token", run)
@@ -151,7 +217,7 @@ func refused(text string, names []string, recoveryWords []string) []string {
 		}
 	}
 	if 0 < len(recoveryWords) {
-		listed, inRow := map[string]bool{}, []string{}
+		listed, inRow, numbered := map[string]bool{}, []string{}, 0
 		for _, word := range recoveryWords {
 			listed[word] = true
 		}
@@ -160,12 +226,13 @@ func refused(text string, names []string, recoveryWords []string) []string {
 			word := strings.Trim(field, "0123456789.,:;)(")
 			switch {
 			case word == "":
+				numbered++
 			case listed[word]:
-				if inRow = append(inRow, word); len(inRow) == refusedRecoveryWordCount {
+				if inRow = append(inRow, word); len(inRow) == refusedRecoveryWordCount || len(inRow) == refusedNumberedWordCount && refusedNumberedWordCount <= numbered {
 					find("a recovery code", strings.Join(inRow, " "))
 				}
 			default:
-				inRow = nil
+				inRow, numbered = nil, 0
 			}
 		}
 	}

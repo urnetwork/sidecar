@@ -121,20 +121,23 @@ func TestRunIsTheSameInEveryRun(t *testing.T) {
 func TestWordsAreSteady(t *testing.T) {
 	example := &Example{Placeholders: []*Placeholder{{Pattern: `\bacme\b`, Is: "<your-team>"}, {Pattern: `ur://[^/ ]+/([^ ]+)`, Is: "<your-repo>"}}}
 	for text, want := range map[string]string{
-		"id 01a2be10-63e0-8cab-8f36-0f85cc271452":            "id <id>",
-		"short 01a2be10 of acme":                             "short <short-id> of <your-team>",
-		"saved /tmp/ur-1/home/notes/report.txt.":             "saved <folder>/report.txt.",
-		"mail sam@home1.example":                             "mail <name>@<your-domain>",
-		"https://api.store-five.example:10443/x":             "https://<your-domain>/x",
-		"at 2026-12-28T19:31:02Z, due 2026-12-29 and 07:30":  "at <time>, due <date> and <time>",
-		"100.86.55.129/32 and fd00:1:2::7":                   "<address>/32 and <address>",
-		"Enter code ABCD-1234":                               "Enter code <code>",
-		"clone ur://acme/notes notes":                        "clone ur://<your-team>/<your-repo> notes",
-		"dana:share/abcdefghijklmnopqrstuvwxyz#AZaz09_-x ok": "<share-link> ok",
-		"share rm abcdefghijklmnopqrstuvwxy7":                "share rm <token>",
-		"commit " + strings.Repeat("abcdefghijklm", 4):       "commit <your-text>",
-		"12345 23456 34567 45678\n56789 67890 78901 89012":   "<safety-number>",
-		"downloading 10%\rdownloading 100%\r\ndone":          "downloading 100%\ndone",
+		"id 01a2be10-63e0-8cab-8f36-0f85cc271452":              "id <id>",
+		"short 01a2be10 of acme":                               "short <short-id> of <your-team>",
+		"saved /tmp/ur-1/home/notes/report.txt.":               "saved <folder>/report.txt.",
+		"mail sam@home1.example":                               "mail <name>@<your-domain>",
+		"https://api.store-five.example:10443/x":               "https://<your-domain>/x",
+		"at 2026-12-28T19:31:02Z, due 2026-12-29 and 07:30":    "at <time>, due <date> and <time>",
+		"100.86.55.129/32 and fd00:1:2::7":                     "<address>/32 and <address>",
+		"Enter code ABCD-1234":                                 "Enter code <code>",
+		"clone ur://acme/notes notes":                          "clone ur://<your-team>/<your-repo> notes",
+		"dana:share/abcdefghijklmnopqrstuvwxyz#AZaz09_-x ok":   "<share-link> ok",
+		"share rm abcdefghijklmnopqrstuvwxy7":                  "share rm <token>",
+		"commit " + strings.Repeat("abcdefghijklm", 4):         "commit <your-text>",
+		"12345 23456 34567 45678\n56789 67890 78901 89012":     "<safety-number>",
+		"downloading 10%\rdownloading 100%\r\ndone":            "downloading 100%\ndone",
+		"-o /work/run-1/002/rehearsal.agentx":                  "-o <folder>/rehearsal.agentx",
+		"weights 47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=": "weights <hash>",
+		"/authorize?state=a4kee8pq0Zt5vNw1&scope=notes":        "/authorize?state=<token>&scope=notes",
 		// words that a rule must leave alone
 		"3 of 12 files, 40 MB, version 2026.12.22, ur.io/app": "3 of 12 files, 40 MB, version 2026.12.22, ur.io/app",
 		"Claude Code: a decade of code":                       "Claude Code: a decade of code",
@@ -166,6 +169,14 @@ func TestRefusesWhatNoExampleMayHold(t *testing.T) {
 		findings := refused(text, []string{"builder-seven"}, words)
 		if !slices.ContainsFunc(findings, func(finding string) bool { return strings.HasPrefix(finding, name) }) {
 			t.Errorf("%q passes for %s: %q", text, name, findings)
+		}
+	}
+	for _, text := range []string{
+		"set CLAUDE_CODE_ENABLE_TELEMETRY=1 and OTEL_EXPORTER_OTLP_ENDPOINT", "--month-nano-usd=10000000000", "local-gemma-4-26b-a4b-off+mentor", "/money/budget-notes-2026-06",
+		"about above absent absorb abstract absurd",
+	} {
+		if findings := refused(text, nil, words); 0 < len(findings) {
+			t.Errorf("%q is refused: %q", text, findings)
 		}
 	}
 	if findings := refused("Signed in to <your-network> at <time>. About 3 GB are able to go. See ur.io/docs or https://example.com/docs.", []string{"builder-seven"}, words); 0 < len(findings) {
@@ -211,6 +222,96 @@ func TestCheckHoldsACaseToItsExample(t *testing.T) {
 	check(other)
 	if _, err := Check(t.TempDir(), other); err == nil {
 		t.Error("a folder that holds no examples passes")
+	}
+}
+
+func TestTypesFindTheirCommand(t *testing.T) {
+	for _, each := range []struct {
+		typed, command string
+		is             bool
+	}{
+		{"ur status", "ur status", true},
+		{"ur status", "ur status --json", false},
+		{"ur harness …", "ur harness --agent=notes", true},
+		{"ur harness …", "ur harness", true},
+		{"ur harness …", "ur harnesses", false},
+		{"ur program export … --goal=…", "ur program export <id> -o <folder>/a.agentx '--goal=Keep the reader'", true},
+		{"ur program export … --goal=…", "ur program export <id>", false},
+		{"ur harness deadline … extend 15m", "ur harness deadline dana-notes extend 15m", true},
+		{"ur harness deadline … extend 15m", "ur harness deadline dana-notes extend 15m --yes", false},
+		{"ur harness deadline … extend 15m", "ur harness deadline extend 15m", false},
+		{"git push …", "git -C ~/clone push origin main", true},
+		{"git push …", "git -C '~/my clone' push origin main", true},
+		{"git push …", "git -C ~/clone pull", false},
+	} {
+		if is := typedIs(each.typed, each.command); is != each.is {
+			t.Errorf("%q names %q: %t", each.typed, each.command, is)
+		}
+	}
+}
+
+// A case often types a command first where it is refused, or as a program does.
+func TestRunTakesTheCommandThatIsMeant(t *testing.T) {
+	const home = "/tmp/ur-case-1/home"
+	recorder := NewRecorder()
+	type_ := func(printed string, args ...string) { recorder.Printed(home, recorder.Typed(home, args), printed) }
+	type_("ur approve: this needs a terminal: open /dev/tty\n", "ur", "approve", "one")
+	type_("Approve it? [y/N] y\napproved\n", "ur", "approve", "one")
+	type_("ur run: no_such_offer\n", "ur", "run", "--model=big", "fix the test")
+	type_("run 01a2be10-63e0-8cab-8f36-0f85cc271452 finished\n", "ur", "run", "--model=big", "fix the test")
+	type_(`{"offers":[]}`, "ur", "models", "--json")
+	type_("text\n", "ur", "models", "set", "--default=engy-harbor-test-off", "--network=k7d2mq9x4w")
+	type_("the canary text\n", "ur", "notes")
+	type_(strings.Repeat("a row\n", 25)+"the row that counts\n"+strings.Repeat("a row\n", 25)+"the end\n", "ur", "log")
+	recorder.Shown("debian", "ur update to a bad release", "ur 2026.4.3-1 is out\n")
+	recorder.Says("debian", "ur update to a bad release", []string{"is out"})
+	record := recorder.Record()
+
+	example := &Example{Steps: []*ExampleStep{
+		{Types: []string{"ur approve …", "ur run …"}, Prints: []string{"", "<id> finished"}},
+		{Types: []string{"ur models", "ur models set …"}},
+		{Types: []string{"ur notes", "ur log"}},
+		{Types: []string{"ur update"}, Outputs: []string{"debian: ur update to a bad release"}},
+	}}
+	run, missing := example.RunOf(record)
+	if 0 < len(missing) {
+		t.Fatal(missing)
+	}
+	for _, each := range []struct {
+		step, command  int
+		typed, printed string
+	}{
+		{0, 0, "ur approve one", "Approve it? [y/N] y\napproved"},
+		{0, 1, "ur run --model=big 'fix the test'", "run <id> finished"},
+		{1, 0, "ur models", ""},
+		{1, 1, "ur models set --default=<model> --network=<your-network>", "text"},
+		{2, 0, "ur notes", ""},
+		{3, 0, "ur update", "ur 2026.4.3-1 is out"},
+	} {
+		if command := run.Steps[each.step].Commands[each.command]; command.Typed != each.typed || command.Printed != each.printed {
+			t.Errorf("step %d shows %q with %q, want %q with %q", each.step+1, command.Typed, command.Printed, each.typed, each.printed)
+		}
+	}
+	long := strings.Split(run.Steps[2].Commands[1].Printed, "\n")
+	if len(long) != shownLineCount+1 || long[shownLineCount-shownEndLineCount] != typedAny || long[len(long)-1] != "the end" {
+		t.Errorf("a long output is shown as %d lines: %q", len(long), long)
+	}
+	if text := example.shownText(strings.Repeat("a row\n", 25)+"the row that counts\n"+strings.Repeat("a row\n", 25), "that counts"); !strings.Contains(text, "…\nthe row that counts\n…") {
+		t.Errorf("what the case requires is cut away: %q", text)
+	}
+
+	// what a page leaves out isn't in the run either, which is published beside it
+	example.Steps[0].Quiet = true
+	if run, _ = example.RunOf(record); strings.Contains(run.text(), "approved") {
+		t.Errorf("a quiet step's output is kept: %s", run.text())
+	}
+	example.Steps[0].Prints = []string{"", "stopped"}
+	if _, missing = example.RunOf(record); len(missing) != 1 || !strings.Contains(missing[0], `with an answer that has "stopped"`) {
+		t.Errorf("a run that never was is found: %q", missing)
+	}
+	example.Steps[3].Outputs = []string{"debian: ur status"}
+	if err := example.check(); err == nil || !strings.Contains(err.Error(), `"debian: ur status" isn't named for its command`) {
+		t.Errorf("another command's screen passes: %v", err)
 	}
 }
 

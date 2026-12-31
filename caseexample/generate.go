@@ -16,6 +16,7 @@ import (
 
 const (
 	areasName = "areas.json"
+	waitsName = "waits.json"
 	introName = "intro.md"
 	runSuffix = ".run.json"
 )
@@ -67,12 +68,16 @@ func (self *Generator) Make() (*Made, error) {
 	if err != nil {
 		return nil, err
 	}
+	waits, err := self.readWaits(made, examples)
+	if err != nil {
+		return nil, err
+	}
 	kept := map[string]bool{}
 	for _, example := range examples {
 		run, problems := self.runOf(example)
 		files := map[string]string{}
 		if len(problems) == 0 {
-			files, err = Render(example, run, self.Rules)
+			files, err = Render(example, run, waits[example.Case], self.Rules)
 			if err != nil {
 				problems = append(problems, err)
 			}
@@ -82,7 +87,8 @@ func (self *Generator) Make() (*Made, error) {
 			if err != nil {
 				return nil, err
 			}
-			for _, err := range self.Rules.refuse("what the case typed", strings.Join(run.Commands, "\n")) {
+			// all of it is published, what the page leaves out too
+			for _, err := range self.Rules.refuse("the run", run.text()) {
 				problems = append(problems, fmt.Errorf("%s: %w", example.Case, err))
 			}
 			files["../../"+CasesFolder+"/"+example.Case+runSuffix] = encoded
@@ -107,13 +113,47 @@ func (self *Generator) Make() (*Made, error) {
 			made.Unrecorded = append(made.Unrecorded, example.Case)
 		}
 	}
-	index, err := RenderIndex(string(intro), areas, examples, func(example *Example) bool { return slices.Contains(made.Recorded, example.Case) }, self.Rules)
+	index, err := RenderIndex(string(intro), areas, examples, waits, func(example *Example) bool { return slices.Contains(made.Recorded, example.Case) }, self.Rules)
 	if err != nil {
 		made.Problems = append(made.Problems, err)
 	} else {
 		made.Files[readmeName] = index
 	}
 	return made, self.findStale(made, kept)
+}
+
+// One thing that examples wait for until it is open: a seller, or another company's yes.
+type Wait struct {
+	Name string `json:"name"`
+	// What a page says while it isn't open, in one sentence: "Works once a seller of models is open."
+	Says string `json:"says"`
+	Open bool   `json:"open"`
+}
+
+var waitsForm = atFirstUse(`^Works (?:in full )?once [^\n]*[^.\n]\.$`)
+
+// Says for each case, by its id, the sentences on what it still waits for.
+func (self *Generator) readWaits(made *Made, examples []*Example) (map[string][]string, error) {
+	waits, known := []*Wait{}, map[string]*Wait{}
+	if _, err := readCaseFile(filepath.Join(self.Folder, CasesFolder, waitsName), &waits); err != nil {
+		return nil, err
+	}
+	for _, wait := range waits {
+		if known[wait.Name] = wait; !waitsForm().MatchString(wait.Says) {
+			made.problem("%s: %s: one sentence that starts with \"Works once\" and ends in a full stop: %q", waitsName, wait.Name, wait.Says)
+		}
+	}
+	says := map[string][]string{}
+	for _, example := range examples {
+		for _, name := range example.Waits {
+			if wait := known[name]; wait == nil {
+				made.problem("%s: waits: %s has no %q", example.Case, waitsName, name)
+			} else if !wait.Open {
+				says[example.Case] = append(says[example.Case], wait.Says)
+			}
+		}
+	}
+	return says, nil
 }
 
 // Reads the areas and every example, and holds them to each other and to the list of cases.
@@ -133,7 +173,7 @@ func (self *Generator) read(made *Made) ([]*Area, []*Example, error) {
 	wrong := map[string]bool{}
 	for _, entry := range entries {
 		caseId, isCase := strings.CutSuffix(entry.Name(), ".json")
-		if !isCase || strings.HasSuffix(entry.Name(), runSuffix) || entry.Name() == areasName {
+		if !isCase || strings.HasSuffix(entry.Name(), runSuffix) || entry.Name() == areasName || entry.Name() == waitsName {
 			continue
 		}
 		if !caseIdPattern().MatchString(caseId) {
