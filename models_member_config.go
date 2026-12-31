@@ -626,6 +626,12 @@ func (self *MemberHarnessConfig) movedOn(place *memberHarnessConfigPlace) bool {
 	return ok && now.state != before.state
 }
 
+// Whether what failed under the place, its attempt-th try, starts over under the config that stands now: every statement
+// any of the network's devices posts moves it on, this one's own included, and an attempt is bound to one.
+func (self *MemberHarnessConfig) startsOver(ctx context.Context, place *memberHarnessConfigPlace, attempt int) bool {
+	return attempt < self.settings.ConfigReadAttemptCount && ctx.Err() == nil && self.movedOn(place)
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {

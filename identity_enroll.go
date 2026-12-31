@@ -431,8 +431,8 @@ func (self *Sidecar) tryEnrollCheck() (func(), sync.Locker) {
 }
 
 // Waits while the instance is open and the run loop has yet to take the Sidecar out of Locked, which it does after
-// Unlock has returned: an enrollment right after an unlock meets an unlocked Sidecar. An instance that is not open,
-// and an open one whose keychain the loop found locked, answer at once, and the checks refuse them.
+// Unlock has returned: an enrollment or a logout right after an unlock meets an unlocked Sidecar. An instance that is
+// not open, and an open one whose keychain the loop found locked, answer at once, and the checks refuse them.
 func (self *Sidecar) awaitUnlockReconciled(ctx context.Context) error {
 	for self.done != nil {
 		state, stateChanged := self.state.Get()

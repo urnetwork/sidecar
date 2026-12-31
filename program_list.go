@@ -233,6 +233,8 @@ type ProgramListSchedule struct {
 	// ProgramScheduleReason, and sets the schedule again. It lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
+	// It waits for an approval because the program changed since the last one.
+	unapproved bool
 	// This device's own last change of it, where another device's stands instead, nil for none.
 	Overtaken *ProgramScheduleOvertaken `json:"overtaken,omitempty"`
 }
@@ -1035,7 +1037,7 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		}
 	} else if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
-		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
+		if page.Schedule.offersTemplateDrafts(program) {
 			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel, Library: program.Template.Selection.Library, Practice: program.Template.Selection.Practice}
 		}
 	}

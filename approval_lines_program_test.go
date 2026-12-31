@@ -50,6 +50,19 @@ func testTemplateApproval(edit func(approval *ProgramStandingApproval)) *Program
 	return approval
 }
 
+// The approval of an installed suite whose drafts were changed once, after edit, as asked over the one before.
+func testDraftedApproval(edit func(approval *ProgramStandingApproval)) *ProgramStandingApproval {
+	drafted := func(approval *ProgramStandingApproval) {
+		approval.Template.DraftChange, approval.Template.Files = true, nil
+	}
+	approval := testTemplateApproval(func(approval *ProgramStandingApproval) {
+		drafted(approval)
+		edit(approval)
+	})
+	approval.Widens = ProgramStandingWidens(testTemplateApproval(drafted), approval)
+	return approval
+}
+
 // Actions of the programs' kinds that hold between them every id and word their lines have.
 func testApprovalProgramForms(t *testing.T) map[string]*StoredCanonicalAction {
 	t.Helper()
@@ -97,9 +110,12 @@ func testApprovalProgramForms(t *testing.T) map[string]*StoredCanonicalAction {
 			return NewProgramScheduleAction(testTemplateApproval(func(approval *ProgramStandingApproval) { approval.Template.Update = true }), nil)
 		},
 		"template_drafts": func() (*StoredCanonicalAction, error) {
-			return NewProgramScheduleAction(testTemplateApproval(func(approval *ProgramStandingApproval) {
-				approval.Template.DraftChange, approval.Template.Files = true, nil
+			return NewProgramScheduleAction(testDraftedApproval(func(approval *ProgramStandingApproval) {
+				approval.Schedule.ManifestSha256 = sha256.Sum256([]byte("other drafts"))
 			}), nil)
+		},
+		"template_time": func() (*StoredCanonicalAction, error) {
+			return NewProgramScheduleAction(testDraftedApproval(func(approval *ProgramStandingApproval) { approval.Schedule.Trigger = "daily 09:00" }), nil)
 		},
 		"share_whole": func() (*StoredCanonicalAction, error) { return NewProgramShareAction(whole, nil) },
 		"finish_two": func() (*StoredCanonicalAction, error) {
@@ -241,6 +257,51 @@ func TestApprovalLinesWidens(t *testing.T) {
 		pair[1].Widens = ProgramStandingWidens(pair[0], pair[1])
 		if len(pair[1].Widens) == 0 || slices.ContainsFunc(pair[1].pageLines(), func(line *ApprovalLine) bool { return line.Id == ApprovalLineWidens }) {
 			t.Errorf("of %q a line is not read", pair[1].Widens)
+		}
+	}
+}
+
+// A suite whose drafts were changed once keeps that mark. Its card says that only the drafts change, and that the schedule
+// stays, where that is so. Asked for another time, for another time with other drafts, or to be turned on again, it says
+// what the runs may do in the repository, and in no form that anything is installed.
+func TestApprovalLinesOfASuiteWhoseDraftsWereChanged(t *testing.T) {
+	time := func(approval *ProgramStandingApproval) { approval.Schedule.Trigger = "daily 09:00" }
+	drafts := func(approval *ProgramStandingApproval) {
+		approval.Schedule.ManifestSha256 = sha256.Sum256([]byte("other drafts"))
+	}
+	on := testDraftedApproval(func(*ProgramStandingApproval) {})
+	for label, step := range map[string]struct {
+		approval    *ProgramStandingApproval
+		draftsAlone bool
+	}{
+		"other drafts": {approval: testDraftedApproval(drafts), draftsAlone: true},
+		"another time": {approval: testDraftedApproval(time)},
+		"another time and other drafts": {approval: testDraftedApproval(func(approval *ProgramStandingApproval) {
+			drafts(approval)
+			time(approval)
+		})},
+		"turned on again": {approval: on},
+	} {
+		stored, err := NewProgramScheduleAction(step.approval, nil)
+		if err != nil {
+			t.Fatal(label, err)
+		}
+		said, english := testApprovalProgramLines(t, stored), strings.Join(step.approval.Lines(), "\n")
+		for line, want := range map[string]bool{
+			"effect | word draft_settings": step.draftsAlone, "practice | word own_pulls": !step.draftsAlone, "branch_prefix | content ur/evals/": !step.draftsAlone,
+			"effect | word template_install": false, "first_run | word in_enclave": false, "drafts_model | word off": true,
+		} {
+			if slices.Contains(said, line) != want {
+				t.Errorf("%s: the card says %q: %t\n%s", label, line, !want, strings.Join(said, "\n"))
+			}
+		}
+		for line, want := range map[string]bool{
+			"Change eval drafts for": step.draftsAlone, "Keep this schedule": step.draftsAlone, "own pull requests under ur/evals/ only": !step.draftsAlone,
+			"No installation": true, "Install template": false, "First run": false, "Drafts off": true,
+		} {
+			if strings.Contains(english, line) != want {
+				t.Errorf("%s: the English card says %q: %t\n%s", label, line, !want, english)
+			}
 		}
 	}
 }

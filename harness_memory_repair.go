@@ -123,7 +123,8 @@ func (self *harnessAgent) matchingRepair(ctx context.Context, failure string) st
 	if !ok {
 		return ""
 	}
-	memory, err := source.sidecar.recallHarnessMemory(ctx)
+	// a store that has not given this device the memory yet holds up no turn
+	memory, err := source.sidecar.promptHarnessMemory(ctx)
 	if err != nil || memory.Disabled || memory.Vault != self.memory.vault {
 		return ""
 	}

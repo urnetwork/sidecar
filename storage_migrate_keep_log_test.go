@@ -82,7 +82,8 @@ func TestStoreRemovalsLastStepTakesNoNaming(t *testing.T) {
 		t.Fatalf("with no removal at its end: %v", err)
 	}
 
-	sidecar, _, _ := newActTestSidecar(t)
+	// no authority is installed: its entries start the storage join, which would read the leg while it is set here
+	sidecar, _, _ := newIdentityTestSidecar(t)
 	component := newTestStorageComponent(t, sidecar, false)
 	component.service = service
 	t.Cleanup(func() {

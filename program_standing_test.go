@@ -195,7 +195,9 @@ type testStandingGate struct {
 	approved   bool
 	lose       bool
 	approvalId sidecar.Id
-	presented  [][]byte
+	// what the person's no, or a time limit that passed, answers; nil for neither
+	refusal   error
+	presented [][]byte
 	// the action each approval was given for, by its id
 	decided   map[sidecar.Id][]byte
 	effectKey []byte
@@ -210,6 +212,9 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	self.presented = append(self.presented, bytes.Clone(action.Canonical))
 	if action.Kind != sidecar.SidecarActionProgramSchedule || action.RunId != nil || action.AgentId != nil || decision != nil {
 		return sidecar.ErrSidecarActionInvalid
+	}
+	if self.refusal != nil {
+		return self.refusal
 	}
 	if !self.approved {
 		return &sidecar.ApprovalPendingError{ApprovalId: self.approvalId}

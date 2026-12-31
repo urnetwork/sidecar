@@ -137,7 +137,8 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 // Readies what runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with
 // its client generation, and answers what starts it, the team's directory with it. The vault's keeper is made here, before the
 // writer is bound to the network: bound first, it could seal for a vault that nobody finished. It is the one that files the
-// vault for the push loop too, whose request or run waits for one, so two never file at once.
+// vault for the push loop too, whose request or run waits for one, and for a session that starts (sidecarModels.fileVault),
+// so two never file at once.
 func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
 	vault, err := newRecordVaultMember(record, config, evs, self.sidecar.fileVaultAdmin, func(ctx context.Context) error {
 		_, err := self.WaitStanding(ctx)

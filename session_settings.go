@@ -88,6 +88,10 @@ type SessionSettings struct {
 	// Time that a person's search may take to read the text of runs that this device never opened, before it answers
 	// without them. Five seconds is a wait that a page can show, and reads a few hundred messages.
 	SearchReadTimeout time.Duration
+	// How many times a person's search is made where what they may read moved under it, as at an entry of the network's
+	// config that arrived meanwhile. Each answer is of one state, and the next one starts at the new state. One gives the
+	// first one's error.
+	SearchAttemptCount int
 	// Run bodies examined by one query. One hundred covers recent history within a tap.
 	SearchRunCount int
 	// Total held entries available to establish the candidate runs and retention policy. The default
@@ -162,6 +166,7 @@ func DefaultSessionSettings() *SessionSettings {
 
 		SearchTimeout:             500 * time.Millisecond,
 		SearchReadTimeout:         5 * time.Second,
+		SearchAttemptCount:        3,
 		SearchRunCount:            100,
 		SearchEntryCount:          32768,
 		SearchBodyByteCount:       16 * 1024 * 1024,

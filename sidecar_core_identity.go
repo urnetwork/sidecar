@@ -13,8 +13,10 @@ import (
 	"errors"
 )
 
-// The open instance's half: read this network's identity and token, and run its generation.
-func (self *Sidecar) reconcileOpen() {
+// The open instance's half: read this network's identity and token, and run its generation. bindingWaits says that a
+// pending binding is still to be judged, since something else holds the enrollment: the pass started no client then and
+// left the state as it was, and the loop wakes once the enrollment is free.
+func (self *Sidecar) reconcileOpen() (bindingWaits bool) {
 	foreground := self.foregroundOf()
 	var networkId *Id
 	var revoked bool
@@ -89,7 +91,17 @@ func (self *Sidecar) reconcileOpen() {
 	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
-	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
+	judges := runGeneration && self.runningGeneration() == nil
+	if judges && !self.enrollLock.TryLock() {
+		if pendingBindingKept(secrets) {
+			// api may have bound it, which ended the client that the keychain still names, and no pass looks at it once
+			// a client runs
+			self.wakeOnceEnrollmentIsFree()
+			return true
+		}
+		judges = false
+	}
+	if judges {
 		bound, err := self.recoverBinding(networkId)
 		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
 			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !self.goesOnBeforeBinding(self.ctx, secrets, err)
@@ -259,6 +271,7 @@ func (self *Sidecar) reconcileOpen() {
 		child:               networkRecord.Child,
 		fromLocked:          self.lifecycleState() == SidecarStateLocked,
 	})
+	return false
 }
 
 // Reports the verified enrollment after the client stopped or before it starts. A cold paused instance moves
@@ -302,6 +315,11 @@ func (self *Sidecar) leaveForLostNetwork(observedRecord *SidecarNetworkRecord) {
 func (self *Sidecar) lockFailedKeychain(err error) {
 	self.log.Warningf("[sidecar]the network's keychain failed: %s", err)
 	self.stopGeneration()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keychainFailed = true
+	}()
 	self.enterLocked()
 	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused})
 }

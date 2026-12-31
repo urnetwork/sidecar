@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -79,10 +80,41 @@ func TestSessionSearchForMemberDiscardsAnEncodedReplyAfterReplicaCancellation(t 
 	})
 }
 
+// A config entry that arrives while an app's own process searches starts the search again, and the person has the answer
+// of the new state without asking twice.
+func TestSessionSearchForMemberStartsAgainWhereItsStateMoved(t *testing.T) {
+	world := newTestSessionMemberSearch(t)
+	deliveryCount := 0
+	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
+		if name != "session.search.member.delivery.before" {
+			return
+		}
+		deliveryCount += 1
+		if deliveryCount == 1 {
+			testSessionSearchMovesConfig(world.net, "moved under an app's search")
+		}
+	}})
+	defer SetTestHooks(nil)
+	testSessionMemberSearchMatch(t, world)
+	if deliveryCount != 2 {
+		t.Fatalf("one moved state made %d searches, want 2", deliveryCount)
+	}
+}
+
+// Posts one signed entry of the network's config that changes nothing the member may read: a repo of theirs that label
+// names.
+func testSessionSearchMovesConfig(net *testConfigNet, label string) {
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: testConfigId(label).Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+}
+
 // Retires the scope after the held scan and encoding but before the native caller receives the reply.
 func testSessionMemberSearchDiscard(t *testing.T, expected error, retire func(*testSessionMemberSearch)) *testSessionMemberSearch {
 	t.Helper()
 	world := newTestSessionMemberSearch(t)
+	world.core.settings.Session = DefaultSessionSettings()
+	world.core.settings.Session.SearchAttemptCount = 1
 	testSessionMemberSearchMatch(t, world)
 	reachedDelivery := false
 	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {

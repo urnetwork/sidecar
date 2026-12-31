@@ -10,6 +10,8 @@ The owner also asked for minimal messages and pages (UI-43): a headline, the few
 
 ## The CLI page (ur.io/cli)
 
+**Replaced on 2026-12-29** by the page whose words and look the owner approved that day: no points, no number, no "Works with" and no feature boxes. It shows `ur harness`, `ur bash` and `ur mcp` using each other, the files, the tools with their commands, the local models, the agents, and one link to the docs. The spec is DESIGN-UI.md's **CLI page**, its words are mmm's `ur.io/astro/src/config/cli-page.js`, and INTEGRATION.md's SITE-7 checks it. What follows is the page until then.
+
 Built on a local branch since 2026-12-23, not published. The spec is DESIGN-UI.md's **CLI page** with D-UI-105, which says what waits and what releases it, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
 
 1. **The headline:** "Get more from your AI".
@@ -39,7 +41,7 @@ Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch 
 
 ## Rules
 
-- **Figures:** the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, a local worker marked local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number. SITE-7 checks this.
+- **Figures:** *(Since 2026-12-29 no page shows a figure of value, speed or share, and SITE-7 checks that. The rule holds for the number's record in the claim ledger, and for a page that takes it.)* The mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, a local worker marked local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number.
 - **TEE:** say "private inference in verified hardware", never "complete privacy".
 - **Audits:** never say sidecar is "audited" (Q-OB-29). "Audit trail" is the feature, not a claim.
 - **engy:** its first-version models have no TEE, so every name in "Works with" says what it is.

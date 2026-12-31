@@ -6,10 +6,12 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -648,5 +650,136 @@ func TestAStartWithNoNetworkRunsBesideARefusedCandidate(t *testing.T) {
 		if world.sidecar.runningGeneration() != nil {
 			t.Errorf("with the network %t the client that a bound child replaced runs", transport == nil)
 		}
+	}
+}
+
+// What else the device does holds its enrollment for a moment, as the support client's first look while the device starts,
+// and the run loop's pass at a start can meet that. It judged no pending binding then and started the client the device
+// had, and as the loop judges none while a client runs, one that api had replaced ran until the next start. The pass
+// starts none now, says that the keychain still opens and counts as unsettled, and the loop judges the binding by itself
+// once the enrollment is free. Nothing else wakes it here: the device's clock stands still.
+func TestAStartJudgesItsPendingBindingOnceTheEnrollmentIsFree(t *testing.T) {
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for _, c := range []struct {
+		name string
+		// a pairing got no answer, and whether api bound its child
+		pending, bound bool
+		// api refuses the child's token by the start
+		gone       bool
+		state      SidecarState
+		generation int64
+	}{
+		{name: "a child that api bound and then refused", pending: true, bound: true, gone: true, state: SidecarStateUnenrolled},
+		{name: "a child that api never bound and refuses", pending: true, gone: true, state: SidecarStateOffline, generation: 1},
+		{name: "a child that api takes", pending: true, state: SidecarStateOffline, generation: 2},
+		{name: "no pairing", state: SidecarStateOffline, generation: 1},
+	} {
+		world := newPairTestWorld(t)
+		clientId := world.sidecar.currentIdentity().ClientId
+		if c.pending {
+			childId := NewId()
+			childByJwt := testPairChildToken(world.api.networkId, childId, true)
+			world.loseBind(c.bound)
+			if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+				t.Fatalf("%s: a bind with no answer: %v", c.name, err)
+			}
+			world.bindAgain(c.gone, childByJwt)
+			if !c.gone {
+				clientId = childId
+			}
+		}
+		settings := testSidecarSettings(newTestSidecarPlatform())
+		clock := newTestEnvelopeClock()
+		clock.now = time.Now()
+		settings.Clock = clock
+		world.startAgainLocked(t, settings, nil)
+		running := world.sidecar
+
+		running.enrollLock.Lock()
+		free := sync.OnceFunc(running.enrollLock.Unlock)
+		// before the sidecar's close, which waits for its loop
+		t.Cleanup(free)
+		if err := world.instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			// whoever holds the enrollment may wait for a pass, as a logout does, and gets it
+			running.wake()
+			if !running.awaitRunLoop(t.Context(), running.wakes.Value()) {
+				t.Fatalf("%s: no pass while the enrollment is held", c.name)
+			}
+		}
+		if c.pending {
+			if generation := running.runningGeneration(); generation != nil {
+				t.Errorf("%s: a pass that judged no binding started generation %d", c.name, generation.generation)
+			}
+			if status := running.Status(); status.State != SidecarStateLocked || !status.Opening {
+				t.Errorf("%s: a start that waits for the enrollment is %+v", c.name, status)
+			}
+			for name, wait := range map[string]func(ctx context.Context) error{
+				"a host's look": running.WaitSettled, "an unlock": running.awaitUnlocked, "the next enrollment": running.awaitUnlockReconciled,
+			} {
+				if err := wait(ended); !errors.Is(err, context.Canceled) {
+					t.Errorf("%s: %s does not wait for the binding: %v", c.name, name, err)
+				}
+			}
+			free()
+		}
+		// with no binding to judge, the client runs while the enrollment is still held
+		if err := running.WaitSettled(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if status := running.Status(); status.State != c.state || status.Generation != c.generation {
+			t.Errorf("%s: the device is %+v, not %s at generation %d", c.name, status, c.state, c.generation)
+		}
+		if generation := running.runningGeneration(); (generation != nil) != (c.state == SidecarStateOffline) {
+			t.Errorf("%s: a client runs: %t", c.name, generation != nil)
+		} else if generation != nil && generation.identity.ClientId != clientId {
+			t.Errorf("%s: the client %s runs, not %s", c.name, generation.identity.ClientId, clientId)
+		}
+		free()
+	}
+}
+
+// A person may log out right after the unlock too, before the run loop could judge a pending binding. The logout waits for
+// that, as an enrollment does: while the device still reads as locked it signs nothing, so its sign-out would be refused.
+func TestALogoutAtAStartWaitsForThePendingBinding(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	childId := NewId()
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.startAgainLocked(t, testSidecarSettings(newTestSidecarPlatform()), nil)
+	running := world.sidecar
+	installTestRevocationAuthority(t, running, first.SidecarId, testAdmissionRow(first.SidecarId, 0))
+
+	running.enrollLock.Lock()
+	free := sync.OnceFunc(running.enrollLock.Unlock)
+	// before the sidecar's close, which waits for its loop
+	t.Cleanup(free)
+	if err := world.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	running.wake()
+	if !running.awaitRunLoop(t.Context(), running.wakes.Value()) {
+		t.Fatal("no pass while the enrollment is held")
+	}
+	loggedOut := make(chan error, 1)
+	go func() {
+		loggedOut <- world.logoutWithin(t, testScaled(20*time.Second))
+	}()
+	awaitTestParked(t, "a logout before the binding is judged", "select", "sidecar.(*Sidecar).awaitUnlockReconciled", loggedOut)
+	free()
+	if err := <-loggedOut; err != nil {
+		t.Fatalf("the logout: %v", err)
+	}
+	if count, removed := world.api.deltaPostCount(), world.api.removedSoFar(); count != 1 || !slices.Equal(removed, []Id{first.ClientId, childId}) {
+		t.Errorf("%d statements posted, removed %v, want one and the clients %s and %s", count, removed, first.ClientId, childId)
+	}
+	if files := networkFiles(t, world.backend, first.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
 	}
 }

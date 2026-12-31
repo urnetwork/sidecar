@@ -2082,9 +2082,10 @@ fresh       a git session, over git-remote-ur or a mount's own http or ssh front
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
-            waits the same way for the first key of their vault, whose instructions it reads. So does what a person
-            opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for. A task a person sends to a harness session waits so for the
+            waits the same way for the first key of their vault, whose instructions it reads, and, where a device of
+            theirs is still making that vault, as ur.io is right after it let them in, until evs has it as active. So
+            does what a person opens, saves, erases or drops of a repo in an app: the call is made again once the key
+            comes, and past the bound the app is told what is waited for. A task a person sends to a harness session waits so for the
             key of the repo it is written to; an agent's own harness_run fails at once. The person's lists over many
             repos (runs, threads, the agents' graph) go on without a repo whose first key is awaited, and show it at
             the next read. With the store away no key can come, and the app is told of the store at once
@@ -4201,7 +4202,9 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           each ref's EvsMoved, so readers see none of it before (QD-1555); at the cut-over the driver signs per ref
           an EvsMoved (11.6) naming the moved head, as a repo admin in the destination, which keeps it at
           reseed/<repo>/<ref> and
-          serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
+          serves it with the head as it serves an EvsReseed; a reader that walks the log with no head read since its
+          start, as HeadCheck's catch-up does, asks for it before it refuses a statement as of another log, and
+          alarms nothing while the store gives no answer; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
           generations likewise (§10.9), so whatever a reader judges at a push's own pin (a version's repo lock, a

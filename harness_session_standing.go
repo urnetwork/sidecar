@@ -68,11 +68,9 @@ func (self *harnessSessionClaims) acquireOwn(ctx context.Context, runId Id) (*ha
 	if self.stopping() {
 		return nil, ErrHarnessClosed
 	}
-	vault, err := self.openForStart(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return self.acquireLease(ctx, runId, vault, sessionClaimStart{goesOn: true, begins: true})
+	return self.startIn(ctx, func(vault *sessionClaimVault) (*harnessSessionLease, error) {
+		return self.acquireLease(ctx, runId, vault, sessionClaimStart{goesOn: true, begins: true})
+	})
 }
 
 // One operation on the claim: it ends with the lease and at limit. A store with too many writes at once names a wait, most often 5 s, and
@@ -320,6 +318,9 @@ func sessionStopped(standing sessionStanding, cause error) error {
 		return ErrSessionConnectionUnsafe
 	case errors.Is(cause, errSessionClaimStoreReadOnly):
 		return errSessionClaimStoreReadOnly
+	case recordVaultInTheMaking(cause):
+		// for startIn, which waits for the vault
+		return &sessionClaimError{kind: ErrSessionUnconfirmed, cause: cause}
 	}
 	return ErrSessionUnconfirmed
 }

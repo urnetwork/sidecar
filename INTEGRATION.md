@@ -469,6 +469,9 @@ addendum is built before the merge with DESIGN's M6, as the owner decided (CO-10
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
 SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
+SITE-7 changed its title, steps, holds and sources on 2026-12-31, for the CLI page that the owner approved on 2026-12-29:
+the nine points, the number, "Works with" and the boxes left the page, and the test now holds what the page claims to its
+evidence and its switches, its commands to `ur` itself, and its links to pages that open.
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
@@ -914,7 +917,7 @@ parentheses.
 | [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
-| [SITE-7](#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
+| [SITE-7](#site-7) | The CLI page says only what is true today, and what it has you type works | P2 | M13a | stack (Node, headless) |
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
@@ -1051,8 +1054,8 @@ parentheses.
 | [HUMAN-2](#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
 | [HUMAN-3](#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
 | [HUMAN-4](#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-5](#human-5) | `ur bash`: enclaves only, on an fd, out of reach | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
-| [HUMAN-6](#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
+| [HUMAN-5](#human-5) | `ur bash --enclave`: enclaves only, on an fd, out of reach | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [HUMAN-6](#human-6) | An attached session through `ur bash --enclave` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
 | [HUMAN-7](#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
 | [HUMAN-8](#human-8) | A tainted run's warning, and the destination shown and flagged | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
 | [HUMAN-9](#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
@@ -2082,11 +2085,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
 | UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [IMP-18](#imp-18), [IMP-19](#imp-19) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
-| UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
-| UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
+| UI-38 | A fifth benefit on the CLI page: instant results | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
+| UI-39 | The privacy point: file storage, email, private models | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
 | UI-40 | Works with OpenAI, Grok, Claude and Antigravity on the CLI page | [SITE-7](#site-7) |
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
-| UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
+| UI-42 | A sixth point on the CLI page: a full audit trail | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
 | UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
 | UI-45 | An indicator of open questions and unmerged work at all times, which opens the review | [THR-1](#thr-1), [THR-6](#thr-6), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14) |
@@ -2586,12 +2589,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
 | `ur gateway` | 12 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 114 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
+| `ur harness` | 115 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [THR-14](#thr-14), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
 | `ur import` | 12 | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-19](#imp-19) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
+| `ur help` | 1 | [SITE-7](#site-7) |
 | `ur infer` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2) |
 | `ur install` | 32 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-4](#fl-4), [FL-5](#fl-5), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
@@ -7607,48 +7611,52 @@ again.
 
 <a id="site-7"></a>
 
-##### SITE-7. The CLI page says what you get, its number projected until measured
+##### SITE-7. The CLI page says only what is true today, and what it has you type works
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
-UI-47, CO-77, CO-89, CO-108*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-40, UI-41, UI-44, UI-46, UI-47, UI-132, CO-77,
+CO-89, CO-90, CO-108, CO-109*
 
-A developer opens ur.io/cli, reads what `ur` is and how to install it, and pastes what its install box copies.
+A developer opens ur.io/cli, reads what `ur` does, copies its install box, and has `ur` on a new computer.
 
-The page has the words and the look that the owner approved on 2026-12-29 (mmm's cli-page.js). The nine points, the number and
-"Works with" left it that day. The points and the number stay in the page's claim ledger, held as before, for the page
-that takes them. Each part of the page's words names a claim of that ledger with its evidence, and a claim that isn't
-true yet has a switch, off until it is. This test builds the page twice: with the ledger as it ships, and with every
-switch on.
+The page has the words and the look that the owner approved on 2026-12-29 (DESIGN-UI.md, "CLI page"). Until then it
+had nine points and a number, projected until the bench measures it. They left the page and stay in the site's claim
+ledger. Each claim of the page has its evidence in that ledger, and one that isn't true yet waits behind a switch there.
 
-**Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
-results (none, then one).
+**Who:** a visitor's browser, ur.io from the stack built three times (as it is today; once its guides are published; and
+once the bench has measured the pair whose number the ledger has), the bench's published results, a new computer
+without `ur`.
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with `ur harness`, `ur bash` and `ur mcp` under
-   it, the tools, and how Codex, Claude Code and Grok call `ur`. The page has no number of what `ur` is worth. What a
-   switch holds back, as `/evs` paths in `ur rg`, is nowhere on it, and is there with the switch on.
-2. The visitor follows the page's link to the docs, once they are published: each command that the page names has a page
-   of its own there.
-3. The ledger's mentor point carries the highest tag the release projects for a combination with a mentor, rounded down,
-   the kind of work named and "projected" beside it, "36× value on file work, projected" with the stack's release; its
-   footnote names the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made
-   of, its local worker marked "local and free". The bench publishes its result for that pair on file work, 17×, though
-   other pairs still project more: the ledger says "17× value on file work", "projected" gone, its footnote saying how it
-   was measured, on how many tasks and rounds.
-4. The visitor pastes the install box into a computer without `ur`: it installs, signs in and sets up.
+1. The bench publishes its projections, then its result for that pair on file work, lower than was projected. The
+   site's own program puts each into the claim ledger, and the pages are built from what it writes.
+2. The visitor opens ur.io/cli in each of the three. The headline is "Get more from your AI". They follow every link
+   of the page. Once the guides are published, "Read the docs" opens the docs' index, and they follow each of its links
+   to a guide or a command.
+3. They copy the install box and paste it into a shell on the new computer: `install.sh`, then `ur setup`, which signs
+   it in and sets up the agents found there.
+4. On that computer they ask `ur help` for each command that the page shows.
 
 **Holds**
 
-- The page has no number of value, speed or share, no "up to", and never calls sidecar audited. The ledger's number comes
-  from the release's projections or the bench's results, a projected one labeled so. "Fewer deviations" carries none,
-  and "Zero waits", "No work left behind" and "Secrets stay secret" wait behind a switch each (DESIGN-UI.md D-UI-105).
-- The install box copies `install.sh` and `ur setup`. Until a release of `ur` is published the page says that the
-  installer refuses.
+- The page says nothing but the words that the claim ledger governs, and the site refuses to make those words when the
+  evidence of any one claim is missing.
+- With a switch off, nothing that waits for it shows, neither on the page nor in /cli.md, the version that agents read.
+  This goes for each of the page's own switches, and for "Zero waits", "No work left behind" and "Secrets stay secret"
+  (DESIGN-UI.md D-UI-105). A switch that the test has no words for fails it.
+- The page has no figure of value, speed or share, projected or measured, whatever the ledger has. It never says "up
+  to", and never calls sidecar audited: it says what hasn't been audited yet.
+- `ur` has every command that the page and /cli.md show, with the options shown.
+- No link is dead: those of the page, the ones in its picture, and the docs index's to its guides and commands.
+- The install box copies just what it shows, and says so.
+- Until a release of `ur` is published, the page says so and that the installer refuses, and asks not to be indexed.
+- What left the page and a person has to know stands in the guides: Antigravity and Claude take API plans only, who can
+  run commands inside a Cathedral enclave, that engy runs without a TEE at first, and that `ur` can't send mail to
+  addresses outside URnetwork yet, while the ledger's switch for that is off.
 
 **Also:** The page in each of the 30 locales.
 
-*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
+*Uses* CLI: `ur setup`, `ur help`; services: api; outside: a headless browser.
 
-*In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
+*In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, D-UI-105, Q-UI-109; DESIGN-COMPUTE
 §40.16, Q-PICK-4.
 
 The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack").
@@ -10047,13 +10055,15 @@ repository, the first with two open threads from an earlier session and one Sam 
 
 1. Sam opens Claude Code in the repository with two open threads: its SessionStart hook reports the folder, and the
    session's context gets the two threads, with their titles, next steps and ids, the dropped one marked dropped, and
-   the repository's open pull requests, read-only.
+   the repository's open pull requests, read-only, after the text on `ur` that every session starts with
+   ([SKL-18](#skl-18)). In a repository with nothing open that text is all it gets.
 2. The Codex session's last message ends "Should I bump the version too?", and the session goes idle: an hour later
    the scanner checks the transcript the record kept and files the question, and scans the folder, filing a branch not
    merged.
 3. The Claude Code session ends with uncommitted changes: the scanner files them at its end hook, and the console's
    indicator on the laptop and the bot tab on the phone count them.
-4. Sam resumes the Codex session and answers: the question closes, his message its evidence.
+4. Sam resumes the Codex session, which is given its open threads and not the text on `ur` again, and answers: the
+   question closes, his message its evidence.
 
 **Holds**
 
@@ -10333,7 +10343,8 @@ shows an old backlog as one group.
 **Who:** sam (laptop's terminal), a repository with two open threads, one dropped last week and a colleague's open
 pull request, and a newly added folder of 20 repositories holding 14 threads from before today.
 
-1. Sam types `ur` in the repository: the hint line reads "2 open threads here", which opens the review at that folder.
+1. Sam types `ur harness` in the repository (CO-257): the hint line reads "2 open threads here", which opens the review
+   at that folder.
 2. Sam asks the agent to fix a test: its context holds the two threads, the dropped one marked dropped, and the
    colleague's open pull request, read-only; the agent mentions that the pull request touches the same file, and
    offers in its message to finish one thread, doing nothing with it.
@@ -10345,9 +10356,10 @@ pull request, and a newly added folder of 20 repositories holding 14 threads fro
 - The agent never finishes, drops or files over a thread it wasn't asked to, and never offers the dropped one again.
 - The pull request is context, never a thread, and never Sam's work.
 
-**Also:** An attached session gets the same context from its SessionStart hook.
+**Also:** An attached session gets the same context from its SessionStart hook, after the text on `ur`
+([SKL-18](#skl-18)); under TEE only, without the gateway, the text alone.
 
-*Uses* sdk: `Threads` (List, Drop); CLI: `ur`, `ur threads add`; bot tools: `threads_list`; services: evs, api;
+*Uses* sdk: `Threads` (List, Drop); CLI: `ur harness`, `ur threads add`; bot tools: `threads_list`; services: evs, api;
 outside: a pseudo-terminal, ScriptedModel.
 
 *In* `user_thr14_test.go`, `TestE2eUserThr14`. *Builds on* DESIGN-COMPUTE §36 (D-THR-11), §36.14, §36.8; DESIGN-UI.md
@@ -11114,7 +11126,7 @@ and reversed.
 - No decoded form of the value reaches the model, the record or the screen during the run.
 - Nothing of the value stays after the run unless Dana saved it.
 
-**Also:** `ur bash`'s output is redacted the same way before it prints.
+**Also:** `ur bash --enclave`'s output is redacted the same way before it prints.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
 `bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
@@ -11190,21 +11202,21 @@ services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvide
 
 <a id="human-5"></a>
 
-##### HUMAN-5. `ur bash`: enclaves only, on an fd, out of reach
+##### HUMAN-5. `ur bash --enclave`: enclaves only, on an fd, out of reach
 
 *P0 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-76, CO-6*
 
-`ur bash` runs a command with stand-ins only in the person's enclave, the value passed on an fd or stdin, never in
-argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes can't
-trace or read; anywhere else it refuses, naming why.
+`ur bash --enclave` runs a command with stand-ins, and only in the person's enclave, the value passed on an fd or stdin,
+never in argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes
+can't trace or read; anywhere else, and without `--enclave` (CO-228), `ur bash` refuses it, naming why.
 
 **Who:** dana (laptop's terminal), her enclave `build1`, a command that reads its password from the fd that replaced
 its stand-in and then sleeps 30 s, and an agent's `bash` in the agents' container running `ps -E`, reading `/proc` and
 trying to trace it meanwhile.
 
-1. Dana runs `ur bash 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on the
-   laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
-   user, its command line holding `/dev/fd/3`.
+1. Dana runs `ur bash --enclave 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on
+   the laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its
+   sandbox user, its command line holding `/dev/fd/3`.
 2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
 3. On a laptop with no enclave Dana runs `ur bash --enclave 'echo hi'`: it refuses, "a value that you type goes only to
    a command in your enclave, with ur bash --enclave; start an enclave in Harness › Enclaves", and runs nothing on the
@@ -11225,22 +11237,22 @@ api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
 
 <a id="human-6"></a>
 
-##### HUMAN-6. An attached session through `ur bash`
+##### HUMAN-6. An attached session through `ur bash --enclave`
 
 *P1 · second pass, on M14 · stack (recorded harnesses, FakeEnclaveProvider) · from CO-76, CO-52*
 
-An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash` rather than asking in the chat;
-the command runs in the person's enclave, the dialog opens in ur's own window on the device that asked and stays there
-(QD-2000), and the harness logs the stand-in and the redacted output alone.
+An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash --enclave` (CO-228) rather than
+asking in the chat; the command runs in the person's enclave, the dialog opens in ur's own window on the device that
+asked and stays there (QD-2000), and the harness logs the stand-in and the redacted output alone.
 
 **Who:** sam (laptop with a recorded Claude Code session), his enclave `build1`, and a task that needs an npm one-time
 code.
 
-1. The session's agent runs `ur bash 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude Code's
-   shell; Claude Code's transcript and hooks record that command line.
+1. The session's agent runs `ur bash --enclave 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude
+   Code's shell; Claude Code's transcript and hooks record that command line.
 2. ur's dialog opens on Sam's laptop, naming Claude Code as the asker and `build1` as where the code goes; he types the
    code; the publish runs in `build1`.
-3. `ur bash` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
+3. `ur bash --enclave` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
    hold the stand-in and no code.
 4. The agent asks again and Sam cancels: the call fails `declined`, and nothing is published.
 5. The agent writes a stand-in in Claude Code's own Bash tool: nothing fills it, and npm receives the stand-in's text
@@ -11661,7 +11673,7 @@ session.
 - The two laptops' harness files, seals and instance settings are the same but for their device's own keys and ids.
 - From a fresh computer to the first recorded run, Dana typed two commands.
 
-**Also:** `ur setup --help` says "ur setup is ur login, then ur install. Anything it does, those two do."
+**Also:** `ur setup --help` says "Runs ur login, then ur install, and does nothing that those two don't." (CO-257).
 
 *Uses* sdk: `GetApprovals` (GetDevices), `GetEvs`; CLI: `ur setup`, `ur login`, `ur install`; services: api, auth,
 connect, evs, gkm; outside: a pseudo-terminal, recorded harnesses.
@@ -13022,7 +13034,7 @@ Ctrl-Y and Ctrl-E save, find, undo, redo and export; cards and candidates show a
 
 - No key in the editor stops a run, quits or needs pressing twice.
 
-**Also:** Ctrl-D leaves the console with the draft kept, and the next `ur` comes back to it.
+**Also:** Ctrl-D leaves the console with the draft kept, and the next `ur harness` comes back to it (CO-257).
 
 *Uses* sdk: `Files` (Find, Open, Save, Draft); CLI: `ur harness`; services: evs, api; outside: a pseudo-terminal,
 ScriptedModel.
@@ -17592,7 +17604,8 @@ and a sudoers entry that asks her password), a stand-in for GitHub serving the s
 archives, and the test release keys.
 
 1. The daemon's daily check, at its drawn minute, reads `ur-release.json` and the signed sums; `ur status` reads
-   "ur 0.4.3 is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
+   "ur 0.4.3 is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur harness`
+   opens (CO-257).
 2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
    `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
 3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
@@ -23259,9 +23272,9 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
 
-**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, both within the most a harness adds from one hook, and it taints nothing. A session resumed or forked isn't given it again. With it off nothing is added
 
-*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`, `TestStandingTextIsGivenOnceWithinOneHook`. It was measured on Codex with two models: 60.7a.
 
 <a id="skl-19"></a>
 

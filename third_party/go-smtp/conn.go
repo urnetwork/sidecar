@@ -1082,8 +1082,15 @@ func (c *Conn) handleBdat(arg string) {
 		c.lineLimitReader.LineLimit = c.server.MaxLineLength
 	}()
 
-	chunk := io.LimitReader(c.text.R, int64(size))
+	chunk := &io.LimitedReader{R: c.text.R, N: int64(size)}
 	_, err = io.Copy(c.bdatPipe, chunk)
+	if err == nil && 0 < chunk.N {
+		// URNETWORK: the connection ended inside the chunk, which io.Copy tells no different from the chunk's own end.
+		// At LAST the message cut short would pass for a whole one. The transfer ends as a reset ends it, and nobody is
+		// left to answer: the next command's read meets the connection's end (see URNETWORK.md)
+		c.reset()
+		return
+	}
 	if err != nil {
 		// Backend might return an error early using CloseWithError without consuming
 		// the whole chunk.

@@ -34,6 +34,15 @@ func (self *Program) canChangeTemplateDrafts() bool {
 		self.matchesTemplateRelease(releaseTemplate("evals"))
 }
 
+// Whether the program's page offers this review. Its schedule is idle and active, or it waits for the approval of just
+// such a change, which gives way to a newer one.
+func (self *ProgramListSchedule) offersTemplateDrafts(program *Program) bool {
+	if self == nil || self.ProgramId != program.Id || !templateDraftIdle(self.LastOutcome) || !program.canChangeTemplateDrafts() {
+		return false
+	}
+	return !self.Paused && self.WaitsOn == "" || self.unapproved && program.Template.Selection.DraftChange
+}
+
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
@@ -42,6 +51,28 @@ func templateDraftIdle(outcome string) bool {
 		return true
 	}
 	return false
+}
+
+// The same definition with drafts by model, "" for none, as the review of that preview is saved.
+func (self *Program) withTemplateDrafts(model, previewSha256 string) *Program {
+	changed := self.clone()
+	selected := changed.Template.Selection
+	selected.DraftChange = true
+	selected.DraftModel = model
+	selected.PreviewSha256 = previewSha256
+	selected.Original = changed.templateOrigin()
+	return changed
+}
+
+// Whether this is approved with another choice of its drafts and no other change.
+func (self *Program) changesDraftsOf(approved *Program) bool {
+	if self.Template == nil || self.Template.Selection == nil || approved.Template == nil || approved.Template.Selection == nil {
+		return false
+	}
+	selected := self.Template.Selection
+	drafted, err := ProgramManifestSha256(approved.withTemplateDrafts(selected.DraftModel, selected.PreviewSha256))
+	digest, digestErr := ProgramManifestSha256(self)
+	return err == nil && digestErr == nil && digest == drafted
 }
 
 // A verified private receipt reader is distinct from the workspace
@@ -77,6 +108,9 @@ type programTemplateDraftChange struct {
 	prior     *ProgramStandingApproval
 	canonical []byte
 	saved     bool
+	// The version it follows is itself a change of the drafts, or comes after one, that nobody approved. The schedule
+	// runs nothing until an approval covers the program, and this change takes that one's place.
+	unapproved bool
 }
 
 // Follow the verified chain through ordinary outcome records to the
@@ -98,6 +132,27 @@ func (self *programScheduleCatalog) draftActivation(head *programScheduleVersion
 		}
 	}
 	return nil
+}
+
+// The approval that a change of programId's drafts rests on: the schedule version it wrote, as the selection's
+// predecessor, and the schedule's newest version. What the runner records of a run of that approval changes nothing of
+// it, however long the person takes to answer. No run may be under way, and the person took back nothing of what they
+// approved. A schedule that the runner paused because no approval covers the program is selected too: once a change of
+// the drafts is saved, it waits for just that approval (owner decision 1256).
+func (self *programScheduleCatalog) selectDrafts(programId, device, vaultId Id) (programScheduleSelection, *programScheduleVersion, *programScheduleVersion, error) {
+	selection, head, err := self.selectProgram(programId, device, vaultId)
+	if err != nil {
+		return selection, nil, nil, err
+	}
+	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.withdrawn() {
+		return selection, nil, nil, ErrProgramStandingNotCovered
+	}
+	activation := self.draftActivation(head)
+	if activation == nil {
+		return selection, nil, nil, ErrProgramStandingNotCovered
+	}
+	selection.predecessor = activation.entryId
+	return selection, head, activation, nil
 }
 
 // The complete program history must be a single line up to the named
@@ -128,28 +183,107 @@ func (self *programStandingView) draftVersion(request *ProgramTemplateRequest) (
 	return self.versions[id], nil
 }
 
+// The version that the person approved as scope says, where version is that one or differs from it in nothing but the
+// choice of its drafts, and whether any change of that choice came since, which nobody approved. A health-only successor
+// carries the exact same approved manifest. No other change, skipped or missing program may intervene.
+func (self *programStandingView) approvedDrafts(version *ProgramVersion, scope *ProgramStandingSchedule) (*ProgramVersion, bool, error) {
+	keeps := func(program *Program) bool {
+		digest, err := ProgramManifestSha256(program)
+		return err == nil && digest == scope.ManifestSha256
+	}
+	approved := self.versions[scope.ProgramEntryId]
+	if approved == nil || !approved.Program.canChangeTemplateDrafts() || !keeps(approved.Program) {
+		return nil, false, ErrProgramStandingNotCovered
+	}
+	unapproved := false
+	for current := version; current.EntryId != approved.EntryId; {
+		if current.Replaces == nil || !current.Program.canChangeTemplateDrafts() {
+			return nil, false, ErrProgramStandingNotCovered
+		}
+		if !keeps(current.Program) {
+			unapproved = true
+			if !current.Program.changesDraftsOf(approved.Program) {
+				return nil, false, ErrProgramStandingNotCovered
+			}
+		}
+		if current = self.versions[*current.Replaces]; current == nil {
+			return nil, false, ErrProgramStandingHistoryUnproved
+		}
+	}
+	return approved, unapproved, nil
+}
+
+// Whether version is the program that a schedule was approved for by manifest, or that one with another choice of its
+// drafts and nothing else.
+func (self *programStandingView) keepsSuite(version *ProgramVersion, manifest []byte) bool {
+	approved := version
+	for range self.versions {
+		digest, err := ProgramManifestSha256(approved.Program)
+		if err != nil {
+			return false
+		}
+		if bytes.Equal(digest[:], manifest) {
+			return approved == version || version.Program.changesDraftsOf(approved.Program)
+		}
+		if approved.Replaces == nil {
+			return false
+		}
+		if approved = self.versions[*approved.Replaces]; approved == nil {
+			return false
+		}
+	}
+	return false
+}
+
+// Whether the schedule's own form may file review of a suite whose drafts were changed. Its card names no files, since
+// that change installed none, so the program must be the one its schedule was approved for last, its drafts apart. The
+// time, the runner and the limits are the person's to choose there, as for any program.
+func (self *ProgramStanding) keepsDraftedSuite(ctx context.Context, review *ProgramStandingReview) (bool, error) {
+	if review.selection == nil {
+		return false, nil
+	}
+	record, store, err := self.open()
+	if err != nil {
+		return false, err
+	}
+	keeps := false
+	err = self.settle(ctx, func() error {
+		catalog, err := programScheduleVersions(ctx, record, review.selection.vaultId)
+		if err != nil {
+			return err
+		}
+		view, err := store.standingView(ctx, review.Version.Program.Id)
+		if err != nil {
+			return err
+		}
+		for _, version := range catalog.versions {
+			if version.entryId == review.selection.predecessor {
+				keeps = view.keepsSuite(review.Version, version.body.GetManifestSha256())
+			}
+		}
+		return nil
+	})
+	return keeps, err
+}
+
 // Authenticate the idle schedule independently of the definition's
 // current recipient. Turning drafts off must not need a new quote for
-// the model the person is removing.
-func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, record *SidecarRecord, vault Id) error {
+// the model the person is removing. Its time is the one approved last,
+// which the person may have set anew since the installation.
+func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, view *programStandingView, record *SidecarRecord, vault Id) error {
 	catalog, err := programScheduleVersions(ctx, record, vault)
 	if err != nil {
 		return err
 	}
 	program := change.version.Program
-	selection, head, err := catalog.selectProgram(program.Id, record.writer.sidecarId, vault)
+	selection, head, activation, err := catalog.selectDrafts(program.Id, record.writer.sidecarId, vault)
 	if err != nil {
 		return err
 	}
-	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.body.GetState() != programScheduleStateActive ||
-		len(head.body.GetNarrowedScopeJson()) != 0 {
-		return ErrProgramStandingNotCovered
-	}
 	selected := program.Template.Selection
-	activation := catalog.draftActivation(head)
 	approval := recordIdOf(head.body.GetApprovalId())
 	runner := recordIdOf(head.body.GetRunnerSidecarId())
-	if activation == nil || runner == (Id{}) || approval == (Id{}) || recordIdOf(head.body.GetScheduleId()) != selected.ScheduleId {
+	if runner == (Id{}) || approval == (Id{}) || recordIdOf(head.body.GetScheduleId()) != selected.ScheduleId {
 		return ErrProgramStandingNotCovered
 	}
 	canonical, err := self.program.TemplateHost.TemplateDecision(ctx, runner, activation.entryId, approval)
@@ -165,13 +299,17 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 		return err
 	}
 	scope := prior.Schedule
-	digest, err := ProgramManifestSha256(program)
-	if err != nil || programStandingCovers(approval, prior, head.body) != "" || scope.ProgramId != program.Id ||
-		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone || scope.ManifestSha256 != digest ||
+	approved, unapproved, err := view.approvedDrafts(change.version, &scope)
+	if err != nil {
+		return err
+	}
+	if programStandingCovers(approval, prior, head.running()) != "" || scope.ProgramId != program.Id ||
 		scope.PauseLimitMinutes != head.body.GetPauseLimitMinutes() || scope.CatchUpMinutes != head.body.GetCatchUpMinutes() ||
-		!program.matchesTemplateApproval(prior.Template) {
+		!approved.Program.matchesTemplateApproval(prior.Template) ||
+		head.body.GetState() != programScheduleStateActive && !change.saved && !unapproved {
 		return ErrProgramStandingNotCovered
 	}
+	change.unapproved = unapproved
 	change.selection = selection
 	change.prior = prior
 	change.canonical = bytes.Clone(canonical)
@@ -217,25 +355,8 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 		return nil, ErrProgramStandingNotCovered
 	}
 	change := &programTemplateDraftChange{request: *request, version: version, saved: view.current.EntryId != version.EntryId}
-	if err := self.draftScope(ctx, change, record, vault); err != nil {
+	if err := self.draftScope(ctx, change, view, record, vault); err != nil {
 		return nil, err
-	}
-	// A health-only successor can carry the exact same approved manifest.
-	// No changed, skipped or missing program may intervene.
-	for current := version; ; current = view.versions[*current.Replaces] {
-		if current == nil {
-			return nil, ErrProgramStandingHistoryUnproved
-		}
-		digest, err := ProgramManifestSha256(current.Program)
-		if err != nil || digest != change.prior.Schedule.ManifestSha256 {
-			return nil, ErrProgramStandingNotCovered
-		}
-		if current.EntryId == change.prior.Schedule.ProgramEntryId {
-			break
-		}
-		if current.Replaces == nil {
-			return nil, ErrProgramStandingNotCovered
-		}
 	}
 	preview := change.preview
 	repo, err := self.program.TemplateHost.TemplateRepository(ctx, preview.Repository, preview.Task)
@@ -277,16 +398,11 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	for _, agent := range checked.Agents {
 		preview.Reviewers[agent.Name] = agent.Reviewer
 	}
-	preview.CanInstall = request.DraftModel != program.Template.Selection.DraftModel || !reflect.DeepEqual(preview.Drafts, change.prior.Template.Drafts)
+	preview.CanInstall = change.unapproved || request.DraftModel != program.Template.Selection.DraftModel || !reflect.DeepEqual(preview.Drafts, change.prior.Template.Drafts)
 	if err := self.hashTemplatePreview(preview); err != nil {
 		return nil, err
 	}
-	proposed := program.clone()
-	selected := proposed.Template.Selection
-	selected.DraftChange = true
-	selected.DraftModel = request.DraftModel
-	selected.PreviewSha256 = preview.PreviewSha256
-	selected.Original = proposed.templateOrigin()
+	proposed := program.withTemplateDrafts(request.DraftModel, preview.PreviewSha256)
 	if proposed.Validate(&self.program) != nil || !proposed.canChangeTemplateDrafts() {
 		return nil, ErrProgramInvalid
 	}

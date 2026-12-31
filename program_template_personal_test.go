@@ -30,8 +30,15 @@ type templatePersonalRun struct {
 // Previews and approves the template. install finishes its first run.
 func newTemplatePersonalRun(t *testing.T, install bool) *templatePersonalRun {
 	t.Helper()
+	return newTemplatePersonalRunOf(t, install, func(*sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {})
+}
+
+// newTemplatePersonalRun, once choose has set what is installed.
+func newTemplatePersonalRunOf(t *testing.T, install bool, choose func(standing *sidecar.ProgramStanding, host *templateFixture, request *sidecar.ProgramTemplateRequest)) *templatePersonalRun {
+	t.Helper()
 	world, standing, host, request := templateService(t)
 	host.snapshot.RunnerId = world.device.sidecarId
+	choose(standing, host, request)
 	preview, err := standing.PreviewTemplate(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)

@@ -57,6 +57,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The page host's operations.
@@ -445,6 +447,11 @@ func (self *HarnessPageHost) handle(ctx context.Context, requestJson []byte) *ha
 	view, err := self.operate(ctx, request)
 	if err != nil {
 		reply := &harnessPageReply{Id: request.Id, Code: harnessPageCode(err)}
+		if reply.Code == harnessPageCodeFailed && request.Operation == HarnessPageOpAgent {
+			// the reply gives no reason, and an agent's start fails by what this device, its keys and its stores say, never
+			// with the person's words
+			self.harness.log.Errorf("[harness]the page's agent did not start: %s", harnessStartFailureText(err))
+		}
 		var refusal *harnessPageRefusal
 		if errors.As(err, &refusal) {
 			reply.Message = refusal.message
@@ -457,6 +464,19 @@ func (self *HarnessPageHost) handle(ctx context.Context, requestJson []byte) *ha
 // Whether a reply may repeat id: 1 to PageRequestIdByteCount of the page Worker's letters.
 func (self *HarnessPageHost) readableId(id string) bool {
 	return len(id) <= self.settings.PageRequestIdByteCount && harnessPageRequestIdPattern.MatchString(id)
+}
+
+// Why an agent did not start, for the log: with what stands behind a claim that wasn't taken, which the claim's own text
+// leaves out, and without the device that holds one.
+func harnessStartFailureText(err error) string {
+	if errors.Is(err, ErrSessionClaimHeld) {
+		return ErrSessionClaimHeld.Error()
+	}
+	var claim *sessionClaimError
+	if errors.As(err, &claim) && claim.cause != nil {
+		return fmt.Sprintf("%v: %v", err, claim.cause)
+	}
+	return err.Error()
 }
 
 // The code a refusal answers.
@@ -473,8 +493,10 @@ func harnessPageCode(err error) string {
 		return harnessPageCodeUnavailable
 	case errors.Is(err, ErrSessionContinueRefused):
 		return harnessPageCodeUnverified
-	case StoreUnanswered(err):
-		// nothing was refused, and the person's next try may be answered
+	case StoreUnanswered(err), errors.Is(err, errRecordVaultUnfinished), errors.Is(err, ErrRecordVaultWait),
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING):
+		// nothing was refused for good, and the person's next try may be answered: the store was away, or their vault is
+		// still being made
 		return harnessPageCodeUnavailable
 	}
 	return harnessPageCodeFailed

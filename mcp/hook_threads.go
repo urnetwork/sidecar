@@ -1,8 +1,8 @@
 //go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || ((macos || (darwin && !ios)) && !ios_extension))
 
-// What an attached session starts with (DESIGN-COMPUTE §36.14's attached): the open threads of the folder its
-// SessionStart reports, those dropped lately and the repository's open pull requests, as context its harness adds to
-// the session. `ur hook` waits for it up to Ingest.HookContextTimeout. A vault or a host that does not answer in time
+// What an attached session starts with: the text on ur (DESIGN-COMPUTE §60.7a), then §36.14's attached, the open threads
+// of the folder its SessionStart reports, those dropped lately and the repository's open pull requests, as context its
+// harness adds to the session. `ur hook` waits for it up to Ingest.HookContextTimeout. A vault or a host that does not answer in time
 // gives none, and threads_list reads the threads later. Under TEE only or a Team's floor they go, as threads_list's
 // answer does, only to a harness whose model calls pass the gateway (§47.6; read_floor.go).
 
@@ -48,29 +48,33 @@ func (self *McpServer) floorAtHook(ctx context.Context, hello *sidecar.DaemonHel
 	return floor, nil
 }
 
-// What a session starts with whatever its threads are: the text on ur (sidecar.SkillStandingText), before threads, which is
-// nil for none. It is the release's own and taints nothing.
-func (self *McpServer) withStandingText(event *HookEvent, threads *HookTaskReply) *HookTaskReply {
+// What a session starts with, nil for nothing: the text on ur (sidecar.SkillStandingText), which is the release's own and
+// taints nothing, then the open threads. A harness takes Ingest.HookContextByteCount from one hook, so the threads get
+// what the text leaves of it. A session that goes on with an earlier one's context has the text from its first start.
+func (self *McpServer) startAtHook(ctx context.Context, hello *sidecar.DaemonHello, network McpNetwork, networkId sidecar.Id, caller mcpCallerProcess, event *HookEvent) *HookTaskReply {
 	settings := self.settings.Skill
 	if settings == nil {
 		settings = sidecar.DefaultSkillSettings()
 	}
-	if !settings.StandingText {
-		return threads
+	limit := self.settings.Ingest.HookContextByteCount
+	if !settings.StandingText || event.ContextKept {
+		return self.contextAtHook(ctx, hello, network, networkId, caller, event, limit)
 	}
+	const between = "\n\n"
 	text := sidecar.SkillStandingText()
+	threads := self.contextAtHook(ctx, hello, network, networkId, caller, event, limit-len(text)-len(between))
 	if threads == nil {
 		return &HookTaskReply{Version: 1, Session: event.SessionId, Kind: "context", Text: text}
 	}
-	threads.Text = text + "\n\n" + threads.Text
+	threads.Text = text + between + threads.Text
 	return threads
 }
 
-// The context of the session event starts, nil for none. The folder is the one the capture recorded, never the
-// caller's word. The floor is read for caller, the harness process hello's hook runs under, before the threads are and
-// again before they leave. The session's runs are tainted, and private where a connection of the person's was read,
-// before the text leaves, so a run that could not be marked gets none.
-func (self *McpServer) contextAtHook(ctx context.Context, hello *sidecar.DaemonHello, network McpNetwork, networkId sidecar.Id, caller mcpCallerProcess, event *HookEvent) *HookTaskReply {
+// The open threads for the session event starts, in at most limit bytes, nil for none. The folder is the one the capture
+// recorded, never the caller's word. The floor is read for caller, the harness process hello's hook runs under, before
+// the threads are and again before they leave. The session's runs are tainted, and private where a connection of the
+// person's was read, before the text leaves, so a run that could not be marked gets none.
+func (self *McpServer) contextAtHook(ctx context.Context, hello *sidecar.DaemonHello, network McpNetwork, networkId sidecar.Id, caller mcpCallerProcess, event *HookEvent, limit int) *HookTaskReply {
 	target := event.attached
 	if !HookTakesContext(event) || target == nil || target.taint == nil || target.private == nil {
 		return nil
@@ -88,7 +92,7 @@ func (self *McpServer) contextAtHook(ctx context.Context, hello *sidecar.DaemonH
 		// ur status names the session with the rule, and threads_list answers its agent with it
 		return nil
 	}
-	opening, err := hookThreadOpening(ctx, host, source, self.settings.Ingest.HookContextByteCount)
+	opening, err := hookThreadOpening(ctx, host, source, limit)
 	if err != nil || opening.Context == "" {
 		return nil
 	}

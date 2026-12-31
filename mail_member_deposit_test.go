@@ -373,6 +373,94 @@ func TestMailSendBetweenTwoMembersDeliversToTheRecipientsMailbox(t *testing.T) {
 	}
 }
 
+// A policy that was just saved is in force on bo's laptop before its detail is, which names the addresses that ann's
+// devices may send as. Mail from ann that is taken in then waits for the detail and is a member's, also where another
+// save comes in between. Where the detail does not come in time the mail is taken in all the same, as untrusted, and no
+// later mail waits for that policy again.
+func TestMailIngestWaitsForThePolicyDetail(t *testing.T) {
+	world := newMailMemberDepositTestWorld(t)
+	saved := func() {
+		t.Helper()
+		if err := world.boEngine.Install(world.repos.state(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := []func(ctx context.Context) error{}
+	authority := &MailIngestAclAuthority{
+		Engine: world.boEngine, Root: testMailIngestRoot, OwnZone: testMailMemberDepositOwnZone, Clock: fixedClock{at: aclTestNow},
+		Detail: func(ctx context.Context) error {
+			if len(waits) == 0 {
+				t.Error("the detail is waited for once more than expected")
+				return ErrMailUnbound
+			}
+			wait := waits[0]
+			waits = waits[1:]
+			return wait(ctx)
+		},
+	}
+	ingestor := world.bo.ingestor(func(args *MailIngestArgs) {
+		args.SidecarId, args.Authority = world.boLaptop, authority
+	})
+	send := func(subject string) {
+		t.Helper()
+		if _, err := world.client.Send(t.Context(), &MailSendArgs{From: testMailSendFrom, To: []string{testMailIngestRecipient}, Subject: subject, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taken := func(subject string, label protocol.MailTlsLabel) {
+		t.Helper()
+		if pass := world.bo.ingest(ingestor); pass.Ingested != 1 || pass.Consumed != 1 {
+			t.Fatalf("%s: bo's pass %+v", subject, pass)
+		}
+		message := world.bo.messages[len(world.bo.messages)-1]
+		if message.Entry.GetSubject() != subject || message.Entry.GetTlsLabel() != label || message.Untrusted != (label != protocol.MailTlsLabel_MAIL_TLS_MEMBER_SIGNED) {
+			t.Errorf("%s: taken as %q, %s, untrusted %t", subject, message.Entry.GetSubject(), message.Entry.GetTlsLabel(), message.Untrusted)
+		}
+		if len(waits) != 0 {
+			t.Errorf("%s: the detail was not waited for %d times", subject, len(waits))
+		}
+	}
+	comes := func(ctx context.Context) error {
+		world.install()
+		return nil
+	}
+
+	send("the detail comes")
+	saved()
+	waits = append(waits, comes)
+	taken("the detail comes", protocol.MailTlsLabel_MAIL_TLS_MEMBER_SIGNED)
+
+	send("another save comes first")
+	saved()
+	waits = append(waits, func(ctx context.Context) error {
+		world.install()
+		saved()
+		return nil
+	}, comes)
+	taken("another save comes first", protocol.MailTlsLabel_MAIL_TLS_MEMBER_SIGNED)
+
+	send("the pass ends")
+	saved()
+	ctx, cancel := context.WithCancel(t.Context())
+	waits = append(waits, func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	})
+	if pass, err := ingestor.Ingest(ctx); !errors.Is(err, context.Canceled) || pass.Ingested != 0 {
+		t.Fatalf("a pass that ended while it waited: %+v, %v", pass, err)
+	}
+	waits = append(waits, func(ctx context.Context) error { return ErrMailUnbound })
+	taken("the pass ends", protocol.MailTlsLabel_MAIL_TLS_OPPORTUNISTIC)
+
+	send("the same policy once more")
+	taken("the same policy once more", protocol.MailTlsLabel_MAIL_TLS_OPPORTUNISTIC)
+
+	send("the next policy")
+	saved()
+	waits = append(waits, comes)
+	taken("the next policy", protocol.MailTlsLabel_MAIL_TLS_MEMBER_SIGNED)
+}
+
 // bo shares bo's mailbox with ann's phone, which then reads it and does not write it, so its one deposit there is
 // §16.8's receipt deposit, which carries no mail: ann's send to bo answers refused, deposits nothing and keeps no copy
 // of a message that went nowhere, while the same send with ann's own address beside it delivers that one and keeps the
