@@ -107,6 +107,17 @@ type FetchSettings struct {
 	// The extractor's caps (FETCH-M13-02), which the fetcher hands FetchExtract with every page. Required.
 	Extract *FetchExtractSettings
 
+	// One request of ur bash's curl (web_request.go, harness_web.go; CO-291).
+
+	// The bytes of a request's line and headers at most: 1 MiB, past what any server takes. Positive.
+	WebHeadMaxByteCount int
+	// The bytes that an agent may send in one request, which are held until its person has answered: 8 MiB. Positive.
+	WebSendMaxByteCount int64
+	// The bytes that are kept of the answer to what a person allowed: 8 MiB. Positive.
+	WebAnswerMaxByteCount int64
+	// How long a request that a person allowed may take, its answer included: 5 minutes. Positive.
+	WebSendTimeout time.Duration
+
 	// robots.txt (§22.4's robots.txt row, Q-FETCH-3).
 
 	// How long a site's robots.txt is kept once read: a day.
@@ -225,6 +236,11 @@ func DefaultFetchSettings() *FetchSettings {
 		AcceptLanguage:               "en",
 		Extract:                      DefaultFetchExtractSettings(),
 
+		WebHeadMaxByteCount:   1024 * 1024,
+		WebSendMaxByteCount:   8 * 1024 * 1024,
+		WebAnswerMaxByteCount: 8 * 1024 * 1024,
+		WebSendTimeout:        5 * time.Minute,
+
 		RobotsKeepTimeout:         24 * time.Hour,
 		RobotsMaxByteCount:        500 * 1024,
 		RobotsRuleMaxCount:        512,
@@ -299,6 +315,9 @@ func (self *FetchSettings) validateFetch() error {
 	}
 	if !self.Extract.valid() {
 		return errors.New("fetch settings: no extractor caps")
+	}
+	if self.WebHeadMaxByteCount <= 0 || self.WebSendMaxByteCount <= 0 || self.WebAnswerMaxByteCount <= 0 || self.WebSendTimeout <= 0 {
+		return errors.New("fetch settings: a bound of curl's requests that is not positive")
 	}
 	if self.RobotsKeepTimeout <= 0 || self.RobotsMaxByteCount <= 0 || self.RobotsRuleMaxCount <= 0 ||
 		self.RobotsPatternMaxByteCount <= 0 || self.RobotsSiteMaxCount <= 0 || self.RobotsKeptMaxByteCount <= 0 {

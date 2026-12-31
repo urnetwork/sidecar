@@ -26,6 +26,9 @@
 // does, and any same-uid process can forge it (owner decision 47). It grants nothing past what the daemon's own reading
 // of the session's origin allows.
 //
+// The web mode ({mode: web, version, cwd, pid}) carries one web request of curl's in ur bash and the bytes that the site
+// answers (web_request_daemon.go). It grants nothing: who the caller is, the daemon reads from the peer's pid.
+//
 // How long a hello line may be is SidecarLocalSettings.HelloByteCount, which both ends read (QD-702).
 
 package sidecar
@@ -56,6 +59,8 @@ const (
 	DaemonModeSocket = "socket"
 	// The attach link's RPC lines: ur harness rpc's stdio relay (harness_rpc_daemon.go).
 	DaemonModeHarnessRpc = "harness-rpc"
+	// One request to a web site and its answer's bytes, for curl in ur bash (web_request_daemon.go).
+	DaemonModeWeb = "web"
 	// git-hook's hooks.
 	daemonGitHookPreReceive  = "pre-receive"
 	daemonGitHookProcReceive = "proc-receive"
@@ -80,7 +85,7 @@ type DaemonHello struct {
 	// Set only by parseDaemonHello, for a hook of a ur of another version: its session reaches hook.event alone.
 	otherVersion bool
 	UrLocal      int `json:"ur_local"`
-	// mcp, control, hook, git, git-hook, socket or harness-rpc.
+	// mcp, control, hook, git, git-hook, socket, harness-rpc or web.
 	Mode string `json:"mode"`
 	// The ur's version, which must be the daemon's in every mode but hook.
 	Version string `json:"version"`
@@ -165,7 +170,7 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
 	switch hello.Mode {
-	case DaemonModeMcp, DaemonModeControl, DaemonModeHook:
+	case DaemonModeMcp, DaemonModeControl, DaemonModeHook, DaemonModeWeb:
 		if hello.Repo != "" || hello.Service != "" {
 			return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: git fields in mode %s", ErrDaemonHello, hello.Mode)
 		}

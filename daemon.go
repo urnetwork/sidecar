@@ -247,11 +247,11 @@ func (self *Daemon) RegisterMethod(method *DaemonMethod) error {
 	return nil
 }
 
-// Adds the handler of a mode the daemon does not speak itself, mcp, git, git-hook or harness-rpc. control and hook are
-// the daemon's own.
+// Adds the handler of a mode the daemon does not speak itself, mcp, git, git-hook, harness-rpc or web. control and hook
+// are the daemon's own.
 func (self *Daemon) RegisterMode(mode string, handler DaemonModeHandler) error {
 	if !daemonRegisteredMode(mode) || handler == nil {
-		return fmt.Errorf("%w: only mcp, git, git-hook and harness-rpc take a handler", ErrDaemonRegistration)
+		return fmt.Errorf("%w: only mcp, git, git-hook, harness-rpc and web take a handler", ErrDaemonRegistration)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -265,7 +265,7 @@ func (self *Daemon) RegisterMode(mode string, handler DaemonModeHandler) error {
 // Whether mode is one an area serves through RegisterMode.
 func daemonRegisteredMode(mode string) bool {
 	switch mode {
-	case DaemonModeMcp, DaemonModeGit, DaemonModeGitHook, DaemonModeHarnessRpc:
+	case DaemonModeMcp, DaemonModeGit, DaemonModeGitHook, DaemonModeHarnessRpc, DaemonModeWeb:
 		return true
 	}
 	return false
