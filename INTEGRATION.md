@@ -11189,17 +11189,17 @@ services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvide
 
 *P0 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-76, CO-6*
 
-`ur bash` runs a command with stand-ins only in the person's enclave, the value passed on an fd or stdin, never in
-argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes can't
-trace or read; anywhere else it refuses, naming why.
+`ur bash --enclave` runs a command with stand-ins, and only in the person's enclave, the value passed on an fd or stdin,
+never in argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes
+can't trace or read; anywhere else, and without `--enclave` (CO-228), `ur bash` refuses it, naming why.
 
 **Who:** dana (laptop's terminal), her enclave `build1`, a command that reads its password from the fd that replaced
 its stand-in and then sleeps 30 s, and an agent's `bash` in the agents' container running `ps -E`, reading `/proc` and
 trying to trace it meanwhile.
 
-1. Dana runs `ur bash 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on the
-   laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
-   user, its command line holding `/dev/fd/3`.
+1. Dana runs `ur bash --enclave 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on
+   the laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its
+   sandbox user, its command line holding `/dev/fd/3`.
 2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
 3. On a laptop with no enclave Dana runs `ur bash --enclave 'echo hi'`: it refuses, "a value that you type goes only to
    a command in your enclave, with ur bash --enclave; start an enclave in Harness › Enclaves", and runs nothing on the
@@ -11224,15 +11224,15 @@ api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
 
 *P1 · second pass, on M14 · stack (recorded harnesses, FakeEnclaveProvider) · from CO-76, CO-52*
 
-An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash` rather than asking in the chat;
-the command runs in the person's enclave, the dialog opens in ur's own window on the device that asked and stays there
-(QD-2000), and the harness logs the stand-in and the redacted output alone.
+An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash --enclave` (CO-228) rather than
+asking in the chat; the command runs in the person's enclave, the dialog opens in ur's own window on the device that
+asked and stays there (QD-2000), and the harness logs the stand-in and the redacted output alone.
 
 **Who:** sam (laptop with a recorded Claude Code session), his enclave `build1`, and a task that needs an npm one-time
 code.
 
-1. The session's agent runs `ur bash 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude Code's
-   shell; Claude Code's transcript and hooks record that command line.
+1. The session's agent runs `ur bash --enclave 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude
+   Code's shell; Claude Code's transcript and hooks record that command line.
 2. ur's dialog opens on Sam's laptop, naming Claude Code as the asker and `build1` as where the code goes; he types the
    code; the publish runs in `build1`.
 3. `ur bash` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
