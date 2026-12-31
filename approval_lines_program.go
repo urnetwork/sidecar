@@ -167,7 +167,7 @@ func (self *ProgramStandingApproval) pageLines() []*ApprovalLine {
 	said := &approvalBodyLines{}
 	schedule, scope := &self.Schedule, &self.Scope
 	said.text(ApprovalLineProgram, "schedule.name", schedule.Name)
-	said.template(self.Template)
+	said.template(self)
 	was := said.widens(self)
 	said.setting(was, "trigger", func() {
 		values, _ := approvalTriggerValues(ApprovalLineRunsAt, schedule.Trigger, schedule.Zone)
@@ -269,24 +269,37 @@ func approvalConnectionText(label string, methods ...string) string {
 	return fmt.Sprintf("%s (%s)", label, strings.Join(methods, " "))
 }
 
-// Adds the lines of what a template puts into a repository, or of a change to how it drafts.
-func (self *approvalBodyLines) template(template *ProgramTemplateApproval) {
+// Whether all that this approval changes is how an installed suite drafts: against the one before it widens nothing but
+// the program itself. A schedule whose drafts were changed once is approved again for another time, too, or to be turned
+// on, and its card must not say then that the schedule stays.
+func (self *ProgramStandingApproval) changesDraftsAlone() bool {
+	return self.Template != nil && self.Template.DraftChange && len(self.Widens) == 1 && self.earlier(self.Widens[0])["manifest_sha256"] != nil
+}
+
+// Adds the lines of what approval's template puts into a repository, of a change to how it drafts, or of one that is
+// installed and stays as it is.
+func (self *approvalBodyLines) template(approval *ProgramStandingApproval) {
+	template, draftsAlone := approval.Template, approval.changesDraftsAlone()
 	if template == nil {
 		return
 	}
 	self.text(ApprovalLineTemplate, "template.id", strings.TrimSpace(template.Id+" "+template.Version))
 	switch {
-	case template.DraftChange:
+	case draftsAlone:
 		self.word(ApprovalLineEffect, "template.effect", ApprovalWordDraftSettings, "only how it drafts: no installation, branch, pull request or immediate run")
+	case template.DraftChange:
+		// it is installed, and this approval is of its schedule
 	case template.Update:
 		self.word(ApprovalLineEffect, "template.effect", ApprovalWordTemplateUpdate, "updates the template in the repository")
 	default:
 		self.word(ApprovalLineEffect, "template.effect", ApprovalWordTemplateInstall, "installs the template in the repository")
 	}
 	self.text(ApprovalLineRepository, "template.repository", template.Repository)
-	if !template.DraftChange {
+	if !draftsAlone {
 		self.word(ApprovalLinePractice, "template.practice", ApprovalWordOwnPulls, "its own pull requests only, never the default branch")
 		self.text(ApprovalLineBranchPrefix, "template.prefix", template.Prefix)
+	}
+	if !template.DraftChange {
 		self.word(ApprovalLineFirstRun, "template.first_run", ApprovalWordInEnclave, "in the enclave")
 	}
 	self.text(ApprovalLineTemplateFiles, "template.files", template.Files...)

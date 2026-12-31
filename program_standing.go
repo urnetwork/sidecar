@@ -176,7 +176,9 @@ type ProgramStandingRequest struct {
 	ProgramId  Id
 	// The schedule the approval is for; zero for a new one.
 	ScheduleId Id
-	Trigger    string
+	// With no ScheduleId: the program had a schedule, which its person turned off (build).
+	turnsOn bool
+	Trigger string
 	// An IANA zone, as the person picked it.
 	Zone            string
 	RunnerSidecarId Id
@@ -670,6 +672,10 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 	scheduleId := request.ScheduleId
 	if scheduleId == (Id{}) {
 		scheduleId = NewId()
+		if template := program.Template; request.turnsOn && template != nil && template.Selection != nil {
+			// a template's runs, its receipt and its drafts go by the schedule that it was installed under, and by no other
+			scheduleId = template.Selection.ScheduleId
+		}
 	}
 	approval := &ProgramStandingApproval{
 		Format: programActionFormat,
@@ -830,7 +836,13 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 		return nil, err
 	}
 	if template := review.Approval.Template; template != nil && template.DraftChange {
-		if review.draftChange == nil || !review.draftChange.covers(self, review) {
+		covered := review.draftChange != nil && review.draftChange.covers(self, review)
+		if review.draftChange == nil {
+			if covered, err = self.keepsDraftedSuite(ctx, review); err != nil {
+				return nil, err
+			}
+		}
+		if !covered {
 			return nil, fmt.Errorf("%w: the settings change differs from the installed definition or scope", ErrProgramStandingNotCovered)
 		}
 	}
