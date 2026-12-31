@@ -1014,21 +1014,13 @@ func joinTestDaemonSecondDevice(t *testing.T, plainMember bool) *testDaemonJoine
 	if err := first.ConfigFollower().Client().CatchUp(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// gkm judges the delivery by the admission, so it has read that far first
+	if err := engines.Sync(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
 	firstGroup := testUrClientsOf(first).builtGroup()
-	for {
-		err := firstGroup.DeliverFirstWrap(ctx, result.ConfigRepoId, identity.SidecarId)
-		if err == nil {
-			break
-		}
-		// a gkm that has not read the admission yet asks to be asked again, as a daemon's upkeep does
-		if refused, ok := sidecar.GkmErrorOf(err); !ok || !refused.RefusesNothing() {
-			t.Fatalf("the first device's delivery: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("the first device's delivery: %v; %v", ctx.Err(), err)
-		case <-time.After(20 * time.Millisecond):
-		}
+	if err := firstGroup.DeliverFirstWrap(ctx, result.ConfigRepoId, identity.SidecarId); err != nil {
+		t.Fatalf("the first device's delivery: %v", err)
 	}
 	if err := secondClients.builtGroup().SyncRepo(ctx, result.ConfigRepoId); err != nil {
 		t.Fatalf("the second device's first wrap: %v", err)
