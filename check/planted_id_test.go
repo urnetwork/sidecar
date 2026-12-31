@@ -32,11 +32,10 @@ func TestIdRuleFailsOnHexMadeAnId(t *testing.T) {
 		"another reader": {body: "\tdecoded, _ := plantedHex(text, len(Id{}))\n\tcopy(id[:], decoded)\n\treturn id, nil\n",
 			want: "planted.go:13: planted asks a reader of hex for an id's 16 bytes itself"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newFixture(t)
-			fixture.write("planted.go", plantedIdReader(planted.body))
-			wantFindings(t, fixture.open().idReaderFindings(t), planted.want)
-		})
+		t.Log(name)
+		fixture := newFixture(t)
+		fixture.write("planted.go", plantedIdReader(planted.body))
+		wantFindings(t, fixture.open().idReaderFindings(t), planted.want)
 	}
 }
 
@@ -54,11 +53,10 @@ func TestIdRuleFailsOnAnIdsLength(t *testing.T) {
 		"a pattern": {body: "\tif !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(text) {\n\t\treturn Id{}, errors.New(\"no id\")\n\t}\n\treturn ParseId(text)\n",
 			want: "planted.go:13: planted matches an id's text itself"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newFixture(t)
-			fixture.write("planted.go", plantedIdReader(planted.body))
-			wantFindings(t, fixture.open().idReaderFindings(t), planted.want)
-		})
+		t.Log(name)
+		fixture := newFixture(t)
+		fixture.write("planted.go", plantedIdReader(planted.body))
+		wantFindings(t, fixture.open().idReaderFindings(t), planted.want)
 	}
 }
 
