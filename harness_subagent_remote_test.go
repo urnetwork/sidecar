@@ -598,6 +598,7 @@ func TestHarnessRemoteSubagentNamesOneDevice(t *testing.T) {
 	rows := []*RemoteHarnessListEntry{row("device:"+first, "Desk", "device"), row("device:"+second, "Laptop", "device"),
 		row("enclave:laptop", "laptop", "enclave")}
 	for _, c := range [][3]string{{"desk", "device:" + first, ""}, {second, "device:" + second, ""}, {"device:" + second, "device:" + second, ""},
+		{ToolIdDigits(second), "device:" + second, ""}, {"device:" + strings.ToUpper(second), "device:" + second, ""}, {second[:8], "", HarnessRemoteSubagentUnknown},
 		{" LAPTOP ", "device:" + second, ""}, {"enclave:laptop", "enclave:laptop", ""}, {"phone", "", HarnessRemoteSubagentUnknown},
 		{"", "", HarnessRemoteSubagentUnknown}} {
 		if id, code := harnessRemoteSubagentNamed(rows, c[0]); id != c[1] || code != c[2] {

@@ -61,8 +61,17 @@ func TestStandingApprovalsTemplateOfAnotherAdmin(t *testing.T) {
 	if !listed.ApproverEnds || listed.UsesLeft != 2 {
 		t.Fatalf("another admin's row: %+v", listed)
 	}
-	if _, err := approvals.TakeBack(t.Context(), listed.Id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalElsewhere) || len(cancelled) != 0 {
-		t.Fatalf("another admin took it back: %v, cancelled %v", err, cancelled)
+	plain := standingApprovalId(StandingApprovalTemplate, ToolIdDigits(approvalId.String()))
+	for _, id := range []string{listed.Id, plain} {
+		if _, err := approvals.TakeBack(t.Context(), id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalElsewhere) || len(cancelled) != 0 {
+			t.Fatalf("another admin took %s back: %v, cancelled %v", id, err, cancelled)
+		}
+	}
+	// the start of an id and another kind name none
+	for _, id := range []string{plain[:len(plain)-24], standingApprovalId(StandingApprovalExpose, approvalId.String())} {
+		if _, err := approvals.TakeBack(t.Context(), id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalGone) {
+			t.Errorf("%s: %v", id, err)
+		}
 	}
 
 	// while the network's policy can't be read, nobody knows whether its yes counts

@@ -388,7 +388,7 @@ func (self *AgentsClient) effectRecordFind(id AgentMessageId) (Id, AgentThreadId
 		if err != nil {
 			return Id{}, AgentThreadId{}, false, err
 		}
-		thread, err := ParseAgentThreadId(record.Thread)
+		thread, err := parseAgentMessageHex16(record.Thread, "thread")
 		if err != nil {
 			return Id{}, AgentThreadId{}, false, err
 		}

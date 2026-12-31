@@ -290,13 +290,10 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 	return log, nil
 }
 
-// The id a log's name is, in 32 lowercase hex; false for any other text.
+// The id that a log's name is, in either form; false for any other text.
 func recordProjectionLogId(name string) (Id, bool) {
-	if len(name) != 2*recordIdByteCount {
-		return Id{}, false
-	}
 	logId, err := ParseId(name)
-	return logId, err == nil && recordChainIdText(logId) == name
+	return logId, err == nil
 }
 
 // Whether name has one of section 5.6's forms, "" among them.
@@ -568,7 +565,8 @@ func (self *RecordProjection) queryKeeps(args *RecordQueryArgs, entry *RecordRea
 		if len(header.GetRunId()) != 0 {
 			label = labels[recordIdOf(header.GetRunId())]
 		}
-		if hex.EncodeToString(agentId) != args.Agent && (label == "" || label != args.Agent) {
+		named, err := ParseId(args.Agent)
+		if (err != nil || !bytes.Equal(agentId, named.Bytes())) && (label == "" || label != args.Agent) {
 			return false
 		}
 	}

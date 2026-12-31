@@ -170,6 +170,10 @@ func TestMcpEnclavePendingArguments(t *testing.T) {
 		create.intent != resume.intent || create.intent == changed.intent || resume.ApprovalId != id || resume.Name != "studio" {
 		t.Fatal("lost invocation fields")
 	}
+	var digits mcpEnclaveCreate
+	if err := json.Unmarshal([]byte(`{"shape":"cpu-1","approval_id":"`+sidecar.ToolIdDigits(id)+`","name":"studio"}`), &digits); err != nil || digits.intent != create.intent {
+		t.Fatal("the approval's id without dashes", err)
+	}
 	for _, bad := range []string{`""`, `"invalid"`, `null`} {
 		var in mcpEnclaveStart
 		if json.Unmarshal([]byte(`{"name":"studio","approval_id":`+bad+`}`), &in) == nil {

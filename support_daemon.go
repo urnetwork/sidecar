@@ -246,7 +246,7 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		if err := decodeDaemonSupportParams(call, params); err != nil {
 			return nil, err
 		}
-		if call.Sidecar == nil || call.NetworkId == (Id{}) || params.Network != call.NetworkId.String() {
+		if call.Sidecar == nil || call.NetworkId == (Id{}) || !ToolIdNames(params.Network, call.NetworkId) {
 			return nil, ErrSupportUnavailable
 		}
 		return params, nil

@@ -257,6 +257,7 @@ func mcpDirectoryTarget(call *McpCall, target string, access string) (*protocol.
 		if access != "dial" {
 			return nil, 0, errMcpDirectoryTarget
 		}
+		rest = sidecar.ToolIdDigits(rest)
 		token, err := hex.DecodeString(rest)
 		if err != nil || len(token) == 0 || strings.ToLower(rest) != rest {
 			return nil, 0, errMcpDirectoryTarget

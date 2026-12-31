@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
+	"slices"
 	"sync"
 )
 
@@ -393,19 +394,11 @@ func fileDraftSelection(args FileOpenArgs, ids []Id) (Id, error) {
 		}
 		return ids[0], nil
 	}
-	decoded, err := hex.DecodeString(args.DraftId)
-	if err != nil || len(decoded) != len(Id{}) || Id(decoded) == (Id{}) {
+	draftId, err := ParseId(args.DraftId)
+	if err != nil || draftId == (Id{}) || !args.Restore && !slices.Contains(ids, draftId) {
 		return Id{}, ErrFileDraftChanged
 	}
-	for _, id := range ids {
-		if id == Id(decoded) && !args.Restore {
-			return id, nil
-		}
-	}
-	if !args.Restore {
-		return Id{}, ErrFileDraftChanged
-	}
-	return Id(decoded), nil
+	return draftId, nil
 }
 
 // Open the version now authorized. A draft comes back with its earlier

@@ -33,7 +33,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -65,14 +64,11 @@ func EvsGitRepoOf(repo string) (Id, error) {
 	if !found {
 		return Id{}, fmt.Errorf("%w: repos are named id:<repo_id>, or by the name the network's config gives one (ur evs name)", ErrEvsGitRepoName)
 	}
-	if repoId, err := ParseId(idText); err == nil {
-		return repoId, nil
-	}
-	decoded, err := hex.DecodeString(idText)
-	if err != nil || len(decoded) != 16 {
+	repoId, err := ParseId(idText)
+	if err != nil {
 		return Id{}, fmt.Errorf("%w: id:<repo_id> takes a repo id", ErrEvsGitRepoName)
 	}
-	return Id(decoded), nil
+	return repoId, nil
 }
 
 // The repo a git session's <repo> names: EvsGitRepoOf's id form, or the one repo names gives that display name, names

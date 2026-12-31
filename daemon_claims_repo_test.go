@@ -153,3 +153,14 @@ func TestDaemonFileUrlPathDropsTheSlashBeforeADrive(t *testing.T) {
 		}
 	}
 }
+
+// A mount's address names its repo in either form of its id.
+func TestClaimsReadARepoIdInEachForm(t *testing.T) {
+	checkIdReader(t, "a mount's address", func(text string) (Id, error) {
+		id, ok := evsServedRepo("ssh://ur@127.0.0.1:2222/" + text + ".git")
+		if !ok {
+			return id, ErrToolId
+		}
+		return id, nil
+	})
+}

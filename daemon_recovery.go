@@ -124,7 +124,7 @@ func (self *recoveryDaemon) target(call *DaemonCall) (DaemonRecoveryTarget, erro
 
 // Refuses a call for another member than target's.
 func (self *DaemonRecoveryScope) check(target DaemonRecoveryTarget) error {
-	if self.ExpectedMemberId != "" && target.Enrollment().MemberId != self.ExpectedMemberId {
+	if self.ExpectedMemberId != "" && !ToolIdSame(target.Enrollment().MemberId, self.ExpectedMemberId) {
 		return ErrSidecarOtherMember
 	}
 	return nil

@@ -492,7 +492,7 @@ func threadContainerHolderReaches(state *ConfigState, holder Id, repoId Id, now 
 func threadContainerOriginListed(remote *GitRemoteUrl, listed string, networkId Id) bool {
 	held, err := ParseGitRemoteUrl(listed)
 	return err == nil && networkId != (Id{}) && held.RepoId == remote.RepoId &&
-		(remote.Network == held.Network || remote.Network == networkId.String())
+		(ToolIdSame(remote.Network, held.Network) || ToolIdNames(remote.Network, networkId))
 }
 
 // This member device's verified writer for the general repository remote names, which it may read and write now. named says

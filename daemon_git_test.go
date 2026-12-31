@@ -142,7 +142,7 @@ func readGitPktLine(t *testing.T, client *DaemonClient) string {
 	return string(line.Payload)
 }
 
-// A canonical id for an unlabeled network reaches its service. A compact hex alias still selects its own network,
+// An id for an unlabeled network reaches its service, in either form. A compact hex alias still selects its own network,
 // and a canonical id that is also another hosted network's alias is ambiguous.
 func TestGitSessionResolvesHostedNetworkSelectors(t *testing.T) {
 	labeledNetworkId := testConfigId("labeled git network")
@@ -188,6 +188,10 @@ func TestGitSessionResolvesHostedNetworkSelectors(t *testing.T) {
 		{network: labeledNetworkId.String(), networkId: labeledNetworkId},
 		{network: conflictingAlias + "." + testLabelRoot, networkId: labeledNetworkId},
 		{network: strings.ToUpper(conflictingAlias), networkId: labeledNetworkId},
+		{network: ToolIdDigits(labeledNetworkId.String()), networkId: labeledNetworkId},
+		{network: strings.ToUpper(unlabeledNetworkId.String()), networkId: unlabeledNetworkId},
+		{network: ToolIdDigits(conflictingNetworkId.String()), refusal: "ERR ur: that network name is ambiguous\n"},
+		{network: ToolIdDigits(unhostedNetworkId.String()), refusal: "ERR ur: " + unknown.Error() + "\n"},
 		{network: conflictingAlias, refusal: "ERR ur: that network name is ambiguous\n"},
 		{network: unhostedNetworkId.String(), refusal: "ERR ur: " + unknown.Error() + "\n"},
 	} {

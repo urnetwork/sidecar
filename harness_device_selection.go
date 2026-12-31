@@ -19,7 +19,7 @@ func harnessChooseDevice(rows []*RemoteHarnessView, selector string) (Id, error)
 		return Id{}, ErrRemoteHarnessUnavailable
 	}
 	literal, err := ParseId(selector)
-	if err == nil && (literal == (Id{}) || literal.String() != selector) {
+	if err == nil && literal == (Id{}) {
 		return Id{}, ErrRemoteHarnessUnavailable
 	}
 	var id Id
@@ -32,7 +32,7 @@ func harnessChooseDevice(rows []*RemoteHarnessView, selector string) (Id, error)
 		if !ok || !valid {
 			return Id{}, ErrRemoteHarnessUnavailable
 		}
-		if raw == selector || row.Name == selector {
+		if err == nil && current == literal || ToolIdSame(row.Name, selector) {
 			if id != (Id{}) || err == nil && current != literal {
 				return Id{}, ErrRemoteHarnessUnavailable
 			}
@@ -68,7 +68,7 @@ func (self *Sidecar) harnessDeviceTarget(ctx context.Context, capture memberTeam
 	}
 	target, err := self.currentHarnessDevice(ctx, capture, identity.SidecarId, id)
 	if err != nil || target.Network != identity.NetworkId || target.Member != member ||
-		selector != id.String() && selector != target.Name {
+		!ToolIdNames(selector, id) && selector != target.Name {
 		return none, ErrRemoteHarnessUnavailable
 	}
 	if latest, err := self.verifiedConfigState(); err != nil || latest != state {

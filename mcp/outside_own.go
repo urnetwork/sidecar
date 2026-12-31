@@ -35,7 +35,7 @@ func (self *ownMcpDaemon) ResolveNetwork(hello *sidecar.DaemonHello, network str
 	if networkId == nil {
 		return sidecar.Id{}, &sidecar.DaemonNetworkError{Reason: "none"}
 	}
-	if network == "" || network == networkId.String() {
+	if network == "" || sidecar.ToolIdNames(network, *networkId) {
 		return *networkId, nil
 	}
 	if labels, err := self.running.NetworkLabels(); err == nil {
