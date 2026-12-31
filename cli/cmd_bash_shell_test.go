@@ -130,10 +130,10 @@ func TestUrShellHoldsAnAgentsCommands(t *testing.T) {
 		{"cat a", "net 9\noar 41\n/tmp $"},
 		{made + `; echo "sed -i 's/oar 4/net 9/' a" > mend.sh; bash mend.sh; cat a`, "net 9\nnet 91\n/tmp $"},
 		{"sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
-			"\nTo take line 3 out: sed -i '3d' /evs/notes/plan.md\nTo have the other one twice all the same: " + `sed -i '3c\- Mend the net' /evs/notes/plan.md` +
+			"\nTo take line 3 out: sed -i '/^- Tar the hull$/d' /evs/notes/plan.md\nTo have the other one twice all the same: " + `sed -i '/^- Tar the hull$/c\- Mend the net' /evs/notes/plan.md` +
 			"\nsed: /evs/notes/plan.md: it wasn't changed\nbash: a change is looked at first" + since},
 		{"cat /evs/notes/plan.md", plan + "/tmp $"},
-		{"sed -i '3d' /evs/notes/plan.md; cat /evs/notes/plan.md", "# Boat\n\n- Mend the net\n/tmp $"},
+		{"sed -i '/^- Tar the hull$/d' /evs/notes/plan.md; cat /evs/notes/plan.md", "# Boat\n\n- Mend the net\n/tmp $"},
 	} {
 		shell.runs(t, one[0], one[1])
 	}

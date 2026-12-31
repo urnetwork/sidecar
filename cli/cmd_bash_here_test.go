@@ -324,7 +324,8 @@ func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 		return code, daemon.files["plan.md"], errors.String()
 	}
 	const twice, another = "sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", "sed -i 's/- Tar.*/- Buy rope/' /evs/notes/plan.md"
-	out, again := "sed -i '3d' /evs/notes/plan.md", `sed -i '3c\- Mend the net' /evs/notes/plan.md`
+	out, again := "sed -i '/^- Tar the hull$/d' /evs/notes/plan.md", `sed -i '/^- Tar the hull$/c\- Mend the net' /evs/notes/plan.md`
+	const back = `grep -qxF -e '- Tar the hull' /evs/notes/plan.md || sed -i '/^- Buy rope$/i\- Tar the hull' /evs/notes/plan.md`
 	want := `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
 		"\nTo take line 3 out: " + out + "\nTo have the other one twice all the same: " + again + "\n"
 	const made = "sed 's/- Tar.*/- Mend the net/' /evs/notes/plan.md > /tmp/plan; "
@@ -351,9 +352,9 @@ func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 		{script: out, isAgent: true, want: strings.Replace(plan, "- Tar the hull\n", "", 1)},
 		{script: again, isAgent: true, want: strings.Replace(plan, "- Tar the hull", both, 1)},
 		{script: another, isAgent: true, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1),
-			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
-		{script: another + `; sed -i '3i\- Tar the hull' /evs/notes/plan.md 2> /dev/null`, isAgent: true, want: strings.Replace(plan, "hull\n", "hull\n- Buy rope\n", 1),
-			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: ` + back + "\n" + sign},
+		{script: another + "; " + back + "; " + back, isAgent: true, want: strings.Replace(plan, "hull\n", "hull\n- Buy rope\n", 1),
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: ` + back + "\n" + sign},
 		{script: twice, want: strings.Replace(plan, "- Tar the hull", both, 1)},
 		{script: another, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1)},
 	} {
