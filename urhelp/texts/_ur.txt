@@ -30,6 +30,7 @@ Account and plan:
 This computer:
   uninstall update settings storage keychain keys lock unlock secrets
   redact redactions disclosures install-daemon uninstall-daemon release
+  licenses
 
 What agents, git and apps run themselves:
   mcp daemon app-daemon hook git-hook git-credential lfs-agent native-host
