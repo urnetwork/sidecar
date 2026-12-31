@@ -19,7 +19,9 @@
 //	Generate        {"conversation", "messages", "tools", "tool_choice", "schema", "max_output", "sampling",
 //	                "effort"}: the desktop helper's generate params without the handle (infer_engine_protocol.go), the
 //	                conversation the core's opaque key for an agent's, never a run's or an agent's id; the events come
-//	                to the listener as InferEvent JSON, ending in exactly one end or error
+//	                to the listener as InferEvent JSON, ending in exactly one end or error. An answer that "max_output"
+//	                cut says "cut": true beside its usage, and a tool call that was cut comes as a call, its
+//	                arguments as far as they go, never as text
 //	Cancel          stops the generation in flight, which then ends with an error event
 //
 // Sidecar.SetLocalInferenceHost makes a host the router's local engine (infer_host_engine.go), and Sidecar.InferPull

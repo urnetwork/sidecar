@@ -16,7 +16,7 @@ import (
 )
 
 // A router whose local engine is the app's own over backend, on an Android phone of 8 GiB.
-func newTestInferBundledRouter(t *testing.T, backend *testInferEngineBackend) (*inferRouter, *inferHostEngine) {
+func newTestInferBundledRouter(t *testing.T, backend inferEngineBackend) (*inferRouter, *inferHostEngine) {
 	t.Helper()
 	settings := DefaultInferSettings()
 	host, err := newInferBundledHost(&InferBundledHostArgs{LibraryPath: "liblitert-lm.so", MemoryByteCount: 8 * inferGibByteCount, Settings: settings}, backend, "android/arm64")

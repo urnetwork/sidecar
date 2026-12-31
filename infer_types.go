@@ -486,7 +486,7 @@ var inferEmittedEventKinds = []InferEventKind{
 }
 
 // One event of a call's stream (§6.4). Each kind carries only its own fields: Text for text and reasoning, ToolCall
-// for the tool call kinds, Usage, Attest and Error for theirs; start and end carry none.
+// for the tool call kinds, Usage, Attest and Error for theirs, Cut beside Usage; start and end carry none.
 type InferEvent struct {
 	// The device's own request id of a TEE or direct call (InferUsage's requestId), on the event that says its provider
 	// answered: a TEE call's attestation, a direct call's start. A call that ends before its usage can still be charged,
@@ -499,6 +499,10 @@ type InferEvent struct {
 	Usage    *InferUsage                 `json:"usage,omitempty"`
 	Attest   *protocol.AttestationResult `json:"attest,omitempty"`
 	Error    *InferError                 `json:"error,omitempty"`
+
+	// Beside Usage: a local engine's own word that the answer stopped at its output limit. InferUsage says so in no JSON,
+	// and an engine's events cross to the router as JSON. inferEventEmitted puts it into the usage.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // The event with only its kind's fields, each copied, so nothing a provider or a server sent rides outside the field
@@ -539,6 +543,7 @@ func inferEventEmitted(event *InferEvent) *InferEvent {
 			return nil
 		}
 		usage := *event.Usage
+		usage.outputCut = usage.outputCut || event.Cut
 		return &InferEvent{Kind: InferEventUsage, Usage: &usage}
 	case InferEventAttestation:
 		if event.Attest == nil {
