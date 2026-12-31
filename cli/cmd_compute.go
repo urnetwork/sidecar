@@ -197,14 +197,21 @@ type urComputeRefusalError struct {
 	retryAfterMs uint32
 }
 
-// The code and its fix, never a message the server wrote.
+// What the person can do about it, never a message the server wrote.
 func (self *urComputeRefusalError) Error() string {
-	text := "refused: " + self.code
-	if fix := urComputeRefusalFix(self.code); fix != "" {
-		text += ": " + fix
+	return self.text(urComputeRefusalFix(self.code))
+}
+
+// The refusal in the words of fix, its code alone where there are none.
+func (self *urComputeRefusalError) text(fix string) string {
+	if fix == "" {
+		fix = self.code
 	}
+	text := "refused: " + fix
 	if 0 < self.retryAfterMs {
-		text += fmt.Sprintf(" (ask again in %d ms)", self.retryAfterMs)
+		// a part of a second is a whole one to a person
+		wait := (time.Duration(self.retryAfterMs)*time.Millisecond + time.Second - 1).Truncate(time.Second)
+		text += fmt.Sprintf(" (try again in %s)", wait)
 	}
 	return text
 }
@@ -269,8 +276,24 @@ func urComputeRefusalFix(code string) string {
 		return "The balance is at its limit, so no more credit can be added."
 	case "rate_limited":
 		return "Too many tries. Try again tomorrow."
+	case sidecar.ComputeRefusalNotRefundable:
+		return "nothing of this credit can be refunded now"
+	case sidecar.ComputeRefusalCardRequired:
+		return "no card is saved for this yet"
+	case sidecar.ComputeRefusalBalance:
+		return "the balance ran out: add credit with ur compute buy"
+	case "unavailable":
+		return "the server can't answer now"
 	}
 	return ""
+}
+
+// A compute account's state as a person reads it. The other states' names are plain words.
+func urComputeStateText(state sidecar.ComputeAccountState) string {
+	if state == sidecar.ComputeAccountStateGrace {
+		return "the balance ran out: new model calls are refused, and running enclaves wind down"
+	}
+	return string(state)
 }
 
 // The compute methods that only read: asked twice they change no more than asked once.
@@ -365,13 +388,13 @@ func parseUrComputeCredits(text string) (int64, error) {
 	return credits, nil
 }
 
-// A name as ur prints it: plain where a signed source vouches for it, else between the untrusted-data markers with its
-// writer, or unknown.
+// A name as ur prints it, safe for the terminal whoever wrote it, or unknown. The untrusted-data markers are for a model's
+// context alone.
 func urComputeName(name *sidecar.ComputeDisplayName) string {
-	if name == nil {
+	if name == nil || name.Text == "" || name.Trust != sidecar.ComputeNamePlain && name.Trust != sidecar.ComputeNameMarked {
 		return "unknown"
 	}
-	return name.ModelText()
+	return sidecar.HarnessSanitizeLine(name.Text)
 }
 
 // The balance, expiry and the open reserves.
@@ -401,7 +424,7 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if 0 < balance.PromoNanoUsd {
 		cli.printf("promotion  %s of it, which pays no web search\n", sidecar.ComputeMoneyText(balance.PromoNanoUsd))
 	}
-	cli.printf("state      %s\n", balance.State)
+	cli.printf("state      %s\n", urComputeStateText(balance.State))
 	if balance.CreditExpireTime != nil {
 		cli.printf("Credits expire %s\n", balance.CreditExpireTime.UTC().Format("Jan 2, 2006"))
 	}

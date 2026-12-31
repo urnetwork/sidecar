@@ -161,7 +161,11 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 		cli.printf("%s\n", line)
 	}
 	if reply.Personal != nil {
-		cli.printf("yours of these: %s\n", strings.Join(reply.Personal.Fields(), ", "))
+		names := []string{}
+		for _, name := range reply.Personal.Fields() {
+			names = append(names, urHarnessSettingName(name))
+		}
+		cli.printf("yours of these: %s\n", strings.Join(names, ", "))
 	}
 	if reply.Call == nil {
 		cli.printf("run %s: %d nodes, %d model calls\n", reply.RunId, len(reply.Nodes), reply.CallCount)

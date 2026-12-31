@@ -476,11 +476,11 @@ func TestUrComputeSpendByAgentOnlyForRecentDays(t *testing.T) {
 	byAgent := output.stdout.String()
 	agentLines := []string{}
 	for _, line := range strings.Split(byAgent, "\n") {
-		if strings.Contains(line, "in the 30 days") && strings.HasPrefix(line, "  ") || strings.Contains(line, sidecar.ComputeUntrustedEnd) {
+		if strings.Contains(line, "in the 30 days") && strings.HasPrefix(line, "  ") {
 			agentLines = append(agentLines, line)
 		}
 	}
-	if !strings.Contains(byAgent, sidecar.ComputeUntrustedBegin+"\nnightly-builder\n"+sidecar.ComputeUntrustedEnd+" (written by a member's laptop)  $1.50 in the 30 days") {
+	if !strings.Contains(byAgent, "\n  nightly-builder  $1.50 in the 30 days\n") || strings.Contains(byAgent, sidecar.ComputeUntrustedBegin) {
 		t.Errorf("by agent printed:\n%s", byAgent)
 	}
 	for _, line := range agentLines {
