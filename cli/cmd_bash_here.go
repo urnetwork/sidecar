@@ -88,9 +88,14 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 	if cli.settings.ScriptTemporary == "" {
 		// for the commands of ur, whose names without a folder are the process's
 		place.dir = urScriptFolder(folder)
+		before, beforeErr := os.Getwd()
 		if err := os.Chdir(folder); err != nil {
 			fmt.Fprintf(cli.stderr, "ur bash: %s\n", err)
 			return urExitFailed
+		}
+		if beforeErr == nil {
+			// whoever runs this in a process that goes on has its folder back
+			defer os.Chdir(before)
 		}
 	}
 	if isTyped {

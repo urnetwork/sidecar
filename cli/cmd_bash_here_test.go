@@ -378,6 +378,24 @@ func TestUrBashGitInAFolder(t *testing.T) {
 	}
 }
 
+// ur bash works in /tmp, and leaves its process in the folder where it was.
+func TestUrBashGivesTheFolderBack(t *testing.T) {
+	folder := t.TempDir()
+	t.Chdir(folder)
+	_, socketPath := startTestScriptDaemon(t)
+	cli, stdout, stderr := newTestUrCli(socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "bash", "echo here"}); code != 0 || stdout.String() != "here\n" {
+		t.Errorf("exit %d, %q, %q", code, stdout, stderr)
+	}
+	before, err := os.Stat(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now, err := os.Stat("."); err != nil || !os.SameFile(before, now) {
+		t.Errorf("the process stands in another folder, %v", err)
+	}
+}
+
 // What a script asked for in vain is told once, by the names it gave, at its end.
 func TestUrBashNotesWhatIsMissing(t *testing.T) {
 	daemon, socketPath := startTestScriptDaemon(t)
@@ -390,16 +408,33 @@ func TestUrBashNotesWhatIsMissing(t *testing.T) {
 	}
 }
 
-type testCrashingInput struct{}
+// An input that fails by a fault of ours, once the output has a line: a script's input is copied from its start on, beside its
+// commands, and a fault there ends the script wherever it is.
+type testCrashingInput struct{ printed chan struct{} }
 
-func (testCrashingInput) Read([]byte) (int, error) { panic("kiln") }
+func (self *testCrashingInput) Read([]byte) (int, error) {
+	<-self.printed
+	panic("kiln")
+}
+
+type testPrintedOutput struct {
+	io.Writer
+	once    sync.Once
+	printed chan struct{}
+}
+
+func (self *testPrintedOutput) Write(data []byte) (int, error) {
+	defer self.once.Do(func() { close(self.printed) })
+	return self.Writer.Write(data)
+}
 
 // A fault in ur bash itself ends its script and not ur: one line says so and names the file that has the place, with
 // nothing of the script in it.
 func TestUrBashOutlivesAPanic(t *testing.T) {
 	_, socketPath := startTestScriptDaemon(t)
 	cli, stdout, stderr := newTestUrCli(socketPath)
-	cli.settings.ScriptTemporary, cli.stdin = t.TempDir(), testCrashingInput{}
+	printed := make(chan struct{})
+	cli.settings.ScriptTemporary, cli.stdin, cli.stdout = t.TempDir(), &testCrashingInput{printed: printed}, &testPrintedOutput{Writer: stdout, printed: printed}
 	code := cli.main(t.Context(), []string{"ur", "bash", "echo before; cat; echo after"})
 	name := filepath.Join(filepath.Dir(socketPath), urDaemonLogDirectoryName, urScriptCrashFileName)
 	if code != bash.StatusCrashed || stdout.String() != "before\n" || stderr.String() != "ur bash: "+(&bash.CrashError{}).Error()+". What failed is in "+name+"\n" {

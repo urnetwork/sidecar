@@ -148,6 +148,7 @@ func TestAScriptAtATerminalHasTheNetworksZone(t *testing.T) {
 		t.Errorf("exit %d: %q, %q", code, stdout, stderr)
 	}
 	stdout.Reset()
+	cli.settings.ScriptTemporary = t.TempDir()
 	if code := cli.main(t.Context(), []string{"ur", "bash", "-c", "date '+%F %R %Z'; date -u +%F"}); code != urExitOk || stdout.String() != "2026-12-29 21:00 CST\n2026-12-30\n" {
 		t.Errorf("exit %d: %q, %q", code, stdout, stderr)
 	}

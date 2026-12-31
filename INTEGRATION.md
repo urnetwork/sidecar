@@ -23465,7 +23465,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — Each command that `ur help` lists runs in `ur bash` by its plain name, but for those of 61.4's list, and those run with `ur` in front
 
-*In* cli/cmd_bash_here_test.go: `TestUrBashNamesItsFilesToCommands`, `TestNoUrCommandHidesAUnixOne`.
+*In* cli/cmd_bash_here_test.go: `TestUrBashNamesItsFilesToCommands`, `TestUrBashGivesTheFolderBack`, `TestNoUrCommandHidesAUnixOne`.
 
 <a id="shl-13"></a>
 
