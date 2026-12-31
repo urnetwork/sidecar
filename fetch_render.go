@@ -72,6 +72,15 @@ func FetchRenderTerminal(page *FetchedPage) string {
 	return builder.String()
 }
 
+// What `ur fetch --json` prints for page: the whole of it as one line of JSON, made terminal-safe.
+func FetchRenderJson(page *FetchedPage) (string, error) {
+	encoded, err := json.Marshal(page)
+	if err != nil {
+		return "", err
+	}
+	return string(HarnessJsonTerminalSafe(encoded)) + "\n", nil
+}
+
 // What a call asked to read of a page (§22.3's parts, start and max_chars).
 type FetchRenderArgs struct {
 	// text, outline, links, tables and data, in any order; the model reads them in that one.

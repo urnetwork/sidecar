@@ -26,6 +26,8 @@ type harnessUrCommand struct {
 	input       string
 	// One thing of many that its tool does, so that the tool's own name never stands for it.
 	isPart bool
+	// A script's alone (harness_shell.go). To the one ur tool its built-in stays a typed tool (§42.7).
+	isScript bool
 }
 
 // Collects both parts of the command name before considering a single-word name.
@@ -54,6 +56,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "mail read", usage: "<id>", tool: HarnessToolMailRead, positionals: "id"},
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
+		{name: harnessFetchCommand, usage: "<url> [--parts <text,outline,links,tables,data>] [--json] (a page's text. For a site's bytes and headers, curl)", tool: WebFetchToolName, positionals: "url", isScript: true},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
 		{name: "jj", usage: "<subcommand> [arguments]", tool: HarnessToolJj},
 		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
@@ -179,8 +182,6 @@ func harnessUrRefusal(words []string) error {
 		return errors.New("Use the bash tool in an enclave.")
 	case "ssh":
 		return errors.New("Use the ssh_exec tool.")
-	case "fetch":
-		return errors.New("Use the web_fetch tool.")
 	}
 	switch name {
 	case "repo create":
@@ -303,6 +304,18 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 				property := schema.properties[key]
 				if property == nil {
 					return nil, invalid
+				}
+				if self.name == harnessFetchCommand && key == "parts" {
+					// named in one word, or a word for each
+					if !hasValue {
+						if len(words) == 0 {
+							return nil, invalid
+						}
+						value, words = words[0], words[1:]
+					}
+					parts, _ := fields[key].([]string)
+					fields[key] = append(parts, strings.FieldsFunc(value, func(c rune) bool { return c == ',' || c == ' ' })...)
+					continue
 				}
 				switch {
 				case hasValue:

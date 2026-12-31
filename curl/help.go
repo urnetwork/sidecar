@@ -92,7 +92,8 @@ func helpText(category string) string {
 		}
 	}
 	if category == "" {
-		text.WriteString("\nThese are the usual options. 'curl --help all' has more, and 'curl --manual' says what is different here.\n")
+		text.WriteString("\nThese are the usual options. 'curl --help all' has more, and 'curl --manual' says what is different here.\n" +
+			"For a page's text rather than its bytes: ur fetch <url>\n")
 		return text.String()
 	}
 	named := func(fits func(*option) bool) string {
@@ -119,6 +120,8 @@ func helpText(category string) string {
 func manualText() string {
 	return `This is curl for ur bash. It does what curl ` + Version + ` does over HTTP and HTTPS: the same options, the same bytes, the
 same words and the same exit statuses. https://curl.se/docs/manpage.html has them all.
+
+curl gives what a site sends: bytes, headers, files and APIs. For a page's text there is ur fetch <url>.
 
 What is different here:
   Each request has a connection of its own, over HTTP/1.1, and there is no progress meter.

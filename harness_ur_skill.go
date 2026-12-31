@@ -31,7 +31,7 @@ func harnessWeakSkill(text string) string {
 	}
 	commands := map[string]string{}
 	for _, command := range harnessUrCommands() {
-		if !command.isPart {
+		if !command.isPart && !command.isScript {
 			commands[command.tool] = "ur " + command.name
 		}
 	}

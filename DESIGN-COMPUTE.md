@@ -8979,7 +8979,7 @@ M13a, ahead of web search, which reuses its plumbing in M13b: the tool on the lo
 
 ### 22.14 `curl` in `ur bash`
 
-A script gets bytes, files and APIs with `curl` (CO-291), and an agent reads a page's text with `web_fetch`. It is curl 8 over HTTP and HTTPS: its options, what it prints, its messages and its exit statuses. Package `curl` has all of that and opens no connection. Whoever runs the script hands it a sender, which gets one request at a time, a redirect's too, and decides about each.
+A script gets bytes, files and APIs with `curl` (CO-291), and a page's text with `ur fetch`. `curl` is curl 8 over HTTP and HTTPS: its options, what it prints, its messages and its exit statuses. Package `curl` has all of that and opens no connection. Whoever runs the script hands it a sender, which gets one request at a time, a redirect's too, and decides about each.
 
 **The way out is a fetch's** (22.4). The daemon sends the request through the egress that the policy's `fetch` object names, looks the name up there, takes public addresses alone, pins the connection and checks each redirect anew. The request goes as curl writes it, over HTTP/1.1 and a connection of its own, and the answer's bytes come back as the site sent them. No extractor reads them. Credentials and cookies stay with the host that they are for.
 
@@ -9002,6 +9002,8 @@ A script gets bytes, files and APIs with `curl` (CO-291), and an agent reads a p
 - **The `User-Agent`** is curl's for a person. An agent's says `curl/8.14.1 ur-fetch/<version> (+https://ur.io/fetch)`, so that a site can refuse it by name as it can refuse a fetch.
 
 **This computer and its network** are closed to agents. A person's own `curl` reaches them, as in any shell: `localhost`, private addresses, and names without a dot or that end in `.local`. It connects from the terminal's own process, once the daemon has said that no harness is above it, and a public site's redirect never leads there. An agent has nothing to reach on this computer: a Go app in its run has no network (§58), and no command of the shell listens on a port.
+
+**`ur fetch <url>` in an agent's script is a call of `web_fetch`,** with its rules, counts, taint and card, so an agent that isn't offered that tool, as one on a model of this device, reads a page all the same. The script gets the page whole, as `ur fetch` prints it in a terminal, so that `ur fetch <url> | rg <word>` looks through all of it. `--parts`, `--start` and `--max-chars` give what the tool gives for them, and `--json` the page as JSON. `ur help` in a script lists both commands with one line each on which to take. An agent with a weak harness keeps `web_fetch` as a typed tool (§42.7), and its one `ur` tool names that.
 
 **Later:** signing in to a tool that Bot put online, as the person's agent (CO-262), belongs in the sender, which knows the host before the request goes.
 
@@ -26851,7 +26853,7 @@ sync
 | bash's own | `cd`, `echo`, `printf`, `read`, `test`, `set`, functions, and the rest the interpreter has |
 | the core Unix commands (CO-234), written over the tree of 61.2 | the list below |
 | ours | every `ur <command>`, with or without `ur` in front (CO-236): `search`, `mail`, `share`, `git`, `go` and the rest |
-| from the web (CO-291) | `curl`, as curl 8 does it over HTTP and HTTPS (§22.14). For a page's text there is `fetch` |
+| from the web (CO-291) | `curl`, as curl 8 does it over HTTP and HTTPS (§22.14). For a page's text there is `ur fetch`, a call of `web_fetch` in an agent's script |
 | not here, and says where | `wget` names `curl`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
 
 **The core Unix commands** are POSIX's and GNU coreutils' that work on files, text and streams, with what scripts expect beside them:

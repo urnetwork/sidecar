@@ -534,7 +534,8 @@ func TestHarnessCurlWaitsForThePersonAlone(t *testing.T) {
 	harnessAwaitIdle(t, agent)
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	log.until(t, HarnessEventCallResumed)
-	harnessAwaitIdle(t, agent)
+	// its answer is a message of its own, which comes after that
+	log.until(t, HarnessEventAgentSettled)
 	if sent := exchanger.left(); len(sent) != 1 || sent[0].body != "a=1" || len(repo.written()) != 1 {
 		t.Errorf("%d left, and the script wrote %d times", len(sent), len(repo.written()))
 	}

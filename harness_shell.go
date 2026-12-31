@@ -567,6 +567,9 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		for _, command := range harnessUrCommands() {
 			if _, _, ok := self.commandTool(ctx, command); ok {
 				lines = append(lines, command.help())
+				if command.name == harnessFetchCommand {
+					lines = append(lines, harnessCurlHelp)
+				}
 			}
 		}
 		return &HarnessScriptAnswer{Stdout: strings.Join(lines, "\n") + "\n"}, false, nil
@@ -591,7 +594,13 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			// a pipe into a command that reads none is no mistake in a shell
 			stdin = nil
 		}
-		args, err := command.arguments(ctx, self.harness, words[len(prefix):], stdin, compileHarnessToolSchema(shape).taking(command.tool), self.harness.settings.ToolRefusalByteCount)
+		given, isJson := words[len(prefix):], false
+		if command.name == harnessFetchCommand {
+			// a form of what is printed, which the tool has no word for
+			given = slices.DeleteFunc(slices.Clone(given), func(word string) bool { return word == "--json" })
+			isJson = len(given) != len(words)-len(prefix)
+		}
+		args, err := command.arguments(ctx, self.harness, given, stdin, compileHarnessToolSchema(shape).taking(command.tool), self.harness.settings.ToolRefusalByteCount)
 		if err != nil {
 			return refuse(err.Error())
 		}
@@ -611,7 +620,9 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
 		}
-		if err != nil {
+		if err != nil && command.name == harnessFetchCommand {
+			return refuse(harnessFetchRefusal(err))
+		} else if err != nil {
 			return refuse(err.Error())
 		}
 		if command.name == "models show" {
@@ -639,6 +650,11 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 				answer.Stdout, answer.said = list, strings.TrimSpace(answer.said+"\n"+note)
 			}
 		}
+		if command.name == harnessFetchCommand {
+			if page, note, ok := harnessFetchText(args, ran.result, isJson); ok {
+				answer.Stdout, answer.Stderr = page, note
+			}
+		}
 		answer.read = harnessTextRead(command.name, words[len(prefix):], answer.Stdout, ran.result.Trust != HarnessToolTrusted)
 		if command.tool == HarnessToolEvsHistory {
 			if history := self.historyText(ctx, outer, ran.result.Text); history != "" {
@@ -662,6 +678,9 @@ func (self *harnessAgent) shellCommand(ctx context.Context, outer *HarnessCall, 
 			outer.changedUnnamed()
 		}
 		return answer, ran.result.Trust != HarnessToolTrusted, nil
+	}
+	if words[0] == harnessFetchCommand {
+		return refuse(harnessFetchNoWeb)
 	}
 	return refuse(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {
 		_, _, ok := self.commandTool(ctx, command)

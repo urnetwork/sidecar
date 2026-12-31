@@ -79,7 +79,7 @@ func (self *harnessUrTool) Execute(ctx context.Context, callId string, args []by
 // The built-in the active agent can reach at this instant. A named replacement cannot inherit the authority
 // of the built-in, and the ceiling must admit both ur and the individual target.
 func (self *harnessAgent) urTool(ctx context.Context, command harnessUrCommand) (HarnessTool, *HarnessToolSpec, bool) {
-	if len(self.spec.Tools) > 0 && !slices.Contains(self.spec.Tools, harnessToolUr) {
+	if command.isScript || len(self.spec.Tools) > 0 && !slices.Contains(self.spec.Tools, harnessToolUr) {
 		return nil, nil, false
 	}
 	return self.commandTool(ctx, command)
@@ -168,6 +168,9 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if !help || len(words) > 0 {
 		if err := harnessUrRefusal(words); err != nil {
 			return nil, err
+		}
+		if words[0] == harnessFetchCommand {
+			return nil, errors.New("Use the web_fetch tool.")
 		}
 	}
 	var lines []string

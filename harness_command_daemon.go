@@ -66,7 +66,7 @@ func HarnessCommandUsage(words []string) (usage string, readsStdin bool) {
 // The same grammar for ur help at a terminal without opening a session.
 func HarnessCommandHelp(words []string) string {
 	for _, command := range harnessUrCommands() {
-		if slices.Equal(strings.Fields(command.name), words) {
+		if !command.isScript && slices.Equal(strings.Fields(command.name), words) {
 			return command.help()
 		}
 	}

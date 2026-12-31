@@ -22,7 +22,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -70,11 +69,7 @@ type DaemonFetchBackends struct {
 // What a fetched page prints in format: the terminal's text, or the page's JSON made terminal-safe.
 func daemonFetchOutput(page *FetchedPage, format string) (string, error) {
 	if format == DaemonFetchFormatJson {
-		encoded, err := json.Marshal(page)
-		if err != nil {
-			return "", err
-		}
-		return string(HarnessJsonTerminalSafe(encoded)) + "\n", nil
+		return FetchRenderJson(page)
 	}
 	return FetchRenderTerminal(page), nil
 }
