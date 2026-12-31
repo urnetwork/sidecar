@@ -103,6 +103,8 @@ type urSettings struct {
 	ScriptEnvironment map[string]string
 	ScriptZone        *time.Location
 	ScriptClock       sidecar.Clock
+	// Where such a script reads whether an agent started it, nil for the computer's processes.
+	ScriptProcesses sidecar.ProcessTable
 	// How long a script waits for the daemon to say the network's zone, one that has to be started included, before it goes
 	// by this device's own: 10 s.
 	ScriptZoneTimeout time.Duration

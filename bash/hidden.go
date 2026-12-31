@@ -102,6 +102,9 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		}
 		self.noteStarts[words[0]] = append(self.noteStarts[words[0]], time.Now())
 		return same
+	case readingName:
+		self.readNames(ctx, words[0], words[1:])
+		return same
 	case timesName:
 		self.noteLock.Lock()
 		starts := self.noteStarts[words[0]]

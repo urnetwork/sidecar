@@ -30,6 +30,8 @@ type note struct {
 	last bool
 	// A person typed it, and sees which line it is.
 	typed bool
+	// Its command may read the file that it writes, nil for none.
+	reading *readingPlace
 }
 
 // Set in the offset of a position to say that the rest of it is a note's number.
@@ -126,6 +128,8 @@ type preparer struct {
 	final *syntax.Stmt
 	// What has to run before the statement that is changed.
 	steps []*syntax.Stmt
+	// Statements of commands that may read the file they write.
+	readings map[*syntax.Stmt]*readingPlace
 }
 
 func (self *preparer) refuse(position syntax.Pos, text string) {
@@ -278,6 +282,7 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	outer := self.steps
 	self.steps = nil
 	defer func() { self.steps = outer }()
+	self.reading(statement)
 	switch command := statement.Cmd.(type) {
 	case *syntax.CallExpr:
 		self.call(statement, command)
@@ -439,7 +444,7 @@ func expands(words ...*syntax.Word) bool {
 
 func (self *preparer) call(statement *syntax.Stmt, call *syntax.CallExpr) {
 	made := self.note(call)
-	made.last = statement == self.final && len(statement.Redirs) == 0
+	made.last, made.reading = statement == self.final && len(statement.Redirs) == 0, self.readings[statement]
 	wide := len(call.Args) == 0 || expands(call.Args...)
 	for _, assign := range call.Assigns {
 		self.assign(assign)

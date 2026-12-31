@@ -97,26 +97,27 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			return Interfaces(view, nil), nil
 		}
 	}
+	say := func(text string) {
+		if script.Say != nil {
+			script.Say(text)
+		}
+	}
 	ownZone := func() (*time.Location, string) { return time.UTC, "" }
 	if script.Zone != nil {
 		ownZone = func() (*time.Location, string) { return script.Zone.Location, script.Zone.Text() }
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, Folders: folders,
+		Watch: watch, Say: script.Say, ReadsFirst: say, Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
 				reply := &sidecar.ScriptCopyReply{}
-				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId}, reply); err != nil {
+				if err := script.Files(ctx, sidecar.DaemonMethodScriptCopy, &sidecar.ScriptCopyParams{RepoId: repoId, Git: true}, reply); err != nil {
 					return err
 				}
 				return ErrorOf(reply.Refusal)
 			},
-			Say: func(text string) {
-				if script.Say != nil {
-					script.Say(text)
-				}
-			},
+			Say: say,
 			Ask: func(_ context.Context, count int) error {
 				return fmt.Errorf("this would replace or remove %d files, which is more than a script does without its person. Ask them first, or do it in smaller steps", count)
 			},

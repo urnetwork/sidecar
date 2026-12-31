@@ -340,6 +340,20 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "edit of nothing", said: tool("edit", `{"path":"NAME/on.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{name: "edit", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{name: "edit without its text", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
+		{name: "edit that adds a line", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"one","newText":"two"}]}`, ".")},
+		{name: "edit that adds where nothing stands", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"four","newText":"two"}]}`, ".")},
+		{name: "edit that adds where a line stands twice", said: func(t *testing.T, name string) string {
+			_, _, err := harnessApplyEdits("one\ntwo\none\n", []*harnessEditReplacement{{After: "one", NewText: "three"}}, name)
+			return err.Error()
+		}},
+		{name: "a heading that a script would take out", said: func(t *testing.T, name string) string {
+			const content = "# Boats\n\nrope\n"
+			form := harnessFormLineOf("/evs/shed/"+name+".md", content, "# Boats")
+			if form == nil {
+				t.Fatal("no heading")
+			}
+			return form.scriptText("/evs/shed/"+name+".md", "oil\n", true, settings)
+		}},
 		{name: "ls", said: tool("ls", `{"path":"."}`, ".")},
 		{name: "ls of a file", said: tool("ls", `{"path":"NAME/in.md"}`, ".")},
 		{name: "ls of nothing", said: tool("ls", `{"path":"NAME"}`, "")},

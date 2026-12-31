@@ -208,7 +208,8 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	ctx, cancel := context.WithTimeout(ctx, settings.Time)
 	defer cancel()
 	place := harnessShellPlace{repoId: plan.repoId, path: plan.path}
-	change := &harnessChange{path: plan.file, stood: plan.base != 0 || plan.baseQueued != nil, version: plan.base, removed: plan.remove}
+	edited := look.guard.call.edited
+	change := &harnessChange{path: plan.file, stood: plan.base != 0 || plan.baseQueued != nil, version: plan.base, removed: plan.remove, edited: edited}
 	if plan.standing != nil {
 		change.stood = plan.standing.isThere
 	}
@@ -248,6 +249,7 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
 		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
 	}
+	text = edited.after(text, look.guard.call.run.checkedText)
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
 		return ""

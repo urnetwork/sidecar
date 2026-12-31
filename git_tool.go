@@ -9,8 +9,9 @@
 //	worktrees  in the agent's workspace (§7.5), counted against its cap (newGitWorkspaceFileSystem): -C names one or a
 //	           folder in one, and /evs/<repository> is the run's own copy of that repository (git_tool_folder.go). With
 //	           none, the workspace's root where it is a worktree, else the one worktree that the run has, clone or copy, or
-//	           of several the one with changes that aren't pushed, which the answer names; else the answer names the
-//	           folders that there are, with the whole call. clone makes one and init takes -C's directory
+//	           of several the one with changes that aren't pushed, or where there is none yet the only Git repository that the
+//	           agent reaches, which the answer names; else the answer names the folders that there are, with the whole call.
+//	           clone makes one and init takes -C's directory
 //	evs        a remote's repo must be one evs_repos lists for this sidecar (held by the network's state, readable by
 //	           §8's local allow, never a repo the guard keeps from agents), through the network's evs client; a push
 //	           the agent's grants do not cover is refused by evs as any write is
@@ -520,10 +521,12 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		return nil, errGitToolNoWorkspace
 	}
 	worktree, prefix, err := self.worktreeOf(workspace, parsed)
-	isTaken := false
+	isTaken, isOnly := false, false
 	if errors.Is(err, errGitToolWhichWorktree) && parsed.Dir == "" {
 		if worktree = self.oneWorktree(ctx, workspace); worktree != "" {
 			prefix, err, isTaken = "", nil, true
+		} else if worktree = self.onlyRepository(ctx, call, args); worktree != "" {
+			prefix, err, isOnly = "", nil, true
 		}
 	}
 	if err != nil {
@@ -711,7 +714,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	succeeded = result.ExitCode == 0
-	return gitToolAnswer(ctx, result.ExitCode, stdout, stderr, notes, guidance, details, trust), nil
+	answer := gitToolAnswer(ctx, result.ExitCode, stdout, stderr, notes, guidance, details, trust)
+	if isOnly {
+		// before git's own words, since they are of a folder that the call didn't name
+		first := "[sidecar] in " + harnessShownName(dir) + ", the only Git repository here\n"
+		answer.Text, answer.own = first+answer.Text, append([]string{first}, answer.own...)
+	}
+	return answer, nil
 }
 
 // A command's answer, notes being what is ours and guidance what the repository's own files say. A script reads git's output

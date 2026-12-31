@@ -73,8 +73,12 @@ type script struct {
 	texts         map[string]string
 	pipeStatuses  map[string]map[int]int
 	loopStatuses  map[string]loopStatus
-	getopts       getoptsPlace
-	seconds       secondsBase
+	// What the words of a command came to that may read the file it writes, by its note, and the redirections of those that
+	// run, by theirs.
+	readings         map[int]*reading
+	readRedirections map[uint]*readRedirection
+	getopts          getoptsPlace
+	seconds          secondsBase
 
 	// The place the script is at.
 	current atomic.Pointer[note]
@@ -814,6 +818,7 @@ func (self *script) finish(ctx context.Context, end *scriptEnd) (int, error) {
 	if end.err != nil {
 		return end.status, end.err
 	}
+	self.settleLeft(ctx, end.status)
 	if text, set := self.trapText("EXIT"); set && text != "" && self.killed.Load() == 0 {
 		self.statusStep(ctx, end.status)
 		self.trapStatus.Store(0)
@@ -865,6 +870,16 @@ func (self *script) exec(ctx context.Context, args []string) error {
 			}
 		}()
 	}
+	if err := self.beginOutput(ctx, made); err != nil {
+		return err
+	}
+	err := self.runNamed(ctx, made, args)
+	self.noteElement(made.reading, name, err)
+	return err
+}
+
+func (self *script) runNamed(ctx context.Context, made *note, args []string) error {
+	name := args[0]
 	if command := self.builtins[name]; command != nil {
 		return self.runCommand(ctx, self.newCall(ctx, args), command)
 	}
@@ -872,6 +887,24 @@ func (self *script) exec(ctx context.Context, args []string) error {
 		return self.builtin(ctx, made, name, args[1:])
 	}
 	return self.program(ctx, made, args)
+}
+
+// Opens the file of the command's redirection where that waited for its words.
+func (self *script) beginOutput(ctx context.Context, made *note) error {
+	handler := interp.HandlerCtx(ctx)
+	output, _ := plainWriter(handler.Stdout).(*redirectedFile)
+	if output == nil {
+		return nil
+	}
+	late, ok := output.File.(*lateFile)
+	if !ok {
+		return nil
+	}
+	if _, isFirst, err := late.begin(); err != nil && isFirst {
+		self.complain(handler.Stderr, made.before()+output.shown+": "+errorText(err))
+		return interp.ExitStatus(1)
+	}
+	return nil
 }
 
 // The note of the command that runs, by its position, or else the last place the script said.
@@ -887,7 +920,7 @@ func (self *script) placeOf(ctx context.Context) *note {
 func (self *script) program(ctx context.Context, made *note, args []string) error {
 	name := args[0]
 	call := self.newCall(ctx, args)
-	call.last = made.last
+	call.last, call.reading = made.last, made.reading
 	if name := commandName(name); name == "env" || name == "printenv" {
 		// bash tells a program where it was found
 		call.environ = &changedEnviron{Environ: call.environ, nameValues: map[string]string{"_": path.Join(commandFolder, name)}}
@@ -933,7 +966,7 @@ func shownCommand(name string, bytes bool) string {
 func (self *script) runCommand(ctx context.Context, call *Call, command Command) error {
 	self.runningCount.Add(1)
 	defer self.runningCount.Add(-1)
-	files, save := self.files.forCommand()
+	files, save := self.files.forCommand(call)
 	call.Files = files
 	call.watchChanging()
 	if _, ok := call.Stdout.(*closedStream); ok && call.Name == "cat" {

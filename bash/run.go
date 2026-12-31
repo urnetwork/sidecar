@@ -62,7 +62,9 @@ type shell struct {
 // is closed. So each such error is said and noted, and the statement's checkSaved, which prepare adds, fails for it.
 type redirectedFile struct {
 	File
-	name    string
+	name string
+	// As the script names it.
+	shown   string
 	appends bool
 	written atomic.Bool
 	closed  func(err error)
@@ -81,6 +83,12 @@ func (self *redirectedFile) Close() error {
 		self.closed(err)
 	}
 	return err
+}
+
+// Whether the file still has what stood in it, and is written once the command has ended.
+func (self *redirectedFile) isHeld() bool {
+	_, ok := self.File.(*secondFile)
+	return ok
 }
 
 func (self *shell) noteUnsaved(place uint) {
@@ -290,6 +298,12 @@ func (self *outputBudget) take(count int) int {
 	taken := min(int64(count), self.leftByteCount)
 	self.leftByteCount -= taken
 	return int(taken)
+}
+
+func (self *outputBudget) left() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.leftByteCount
 }
 
 // Waits for a write that is on its way, and takes no other.

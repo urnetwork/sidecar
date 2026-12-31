@@ -298,8 +298,8 @@ func harnessPathForms(reader *harnessToolReader, object map[string]any) {
 	}
 }
 
-// edit: one replacement beside the path rather than in the list, and the names that other harnesses give its texts. The
-// texts themselves are never touched.
+// edit: one replacement or addition beside the path rather than in the list, and the names that other harnesses give its
+// texts. The texts themselves are never touched.
 func harnessEditForms(reader *harnessToolReader, object map[string]any) {
 	harnessPathForms(reader, object)
 	property := reader.tool.schema.properties["edits"]
@@ -307,7 +307,8 @@ func harnessEditForms(reader *harnessToolReader, object map[string]any) {
 		return
 	}
 	names := [][2]string{{"old_string", "oldText"}, {"new_string", "newText"}, {"old_text", "oldText"}, {"new_text", "newText"},
-		{"old_str", "oldText"}, {"new_str", "newText"}}
+		{"old_str", "oldText"}, {"new_str", "newText"}, {"insert_after", "after"}, {"insertAfter", "after"}, {"insert_before", "before"},
+		{"insertBefore", "before"}, {"at_end", "atEnd"}, {"insert_text", "newText"}, {"insertText", "newText"}}
 	list := []any{}
 	if object["edits"] != nil && !harnessToolEmpty(object["edits"]) {
 		list = reader.listed(object, "edits")
@@ -323,20 +324,39 @@ func harnessEditForms(reader *harnessToolReader, object map[string]any) {
 		}
 	}
 	replacement := map[string]any{}
-	for _, name := range append([][2]string{{"oldText", "oldText"}, {"newText", "newText"}}, names...) {
-		if text, ok := object[name[0]].(string); ok && replacement[name[1]] == nil {
-			replacement[name[1]] = text
-			delete(object, name[0])
+	for _, name := range append([][2]string{{"oldText", "oldText"}, {"newText", "newText"}, {"after", "after"}, {"before", "before"}, {"atEnd", "atEnd"}}, names...) {
+		switch value := object[name[0]].(type) {
+		case string, bool:
+			if _, isText := value.(string); isText != (name[1] == "atEnd") && replacement[name[1]] == nil {
+				replacement[name[1]] = value
+				delete(object, name[0])
+			}
 		}
 	}
 	if len(replacement) == 0 {
 		return
+	}
+	if only, ok := harnessOnlyNewText(list); ok && replacement["newText"] == nil {
+		// where it goes stands beside the path, and what goes there in the list
+		replacement["newText"], list = only, nil
 	}
 	if !slices.ContainsFunc(list, func(item any) bool { return reflect.DeepEqual(item, any(replacement)) }) {
 		list = append(list, replacement)
 	}
 	object["edits"] = list
 	reader.note(`the texts beside "path" as one of "edits"`)
+}
+
+// The newText of a list of one edit that has nothing else, false for any other list.
+func harnessOnlyNewText(list []any) (any, bool) {
+	if len(list) != 1 {
+		return nil, false
+	}
+	edit, ok := list[0].(map[string]any)
+	if !ok || len(edit) != 1 || edit["newText"] == nil {
+		return nil, false
+	}
+	return edit["newText"], true
 }
 
 // thread_file: a text that is longer than an open thread has room for is cut to it, its end shown by an ellipsis, and is one

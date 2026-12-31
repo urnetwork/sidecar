@@ -142,6 +142,21 @@ func TestShellPipesFilesAndCommands(t *testing.T) {
 	}
 }
 
+// SHL-24. The Harness's scripts are an agent's: a command reads the file that it writes, and a file that is empty is named.
+func TestShellReadsAFileBeforeItIsWritten(t *testing.T) {
+	run := &testRun{t: t, notesId: sidecar.NewId()}
+	end, err := run.run(`sort /evs/notes/a.txt > /evs/notes/a.txt; printf '2\n1\n' > /tmp/n; sort /tmp/n | tee /tmp/n; : > /tmp/none`)
+	if err != nil || end.Status != 0 || end.Stdout != "1\n2\n" || strings.Join(run.saved, ",") != "a.txt=lamp\nwick\n" {
+		t.Errorf("%+v, %v, saved %q", end, err, run.saved)
+	}
+	if _, err := run.run(`cat /tmp/none`); err != nil {
+		t.Error(err)
+	}
+	if got := strings.Join(run.said, "\n"); got != "read /evs/notes/a.txt and /tmp/n before writing them\n/tmp/none is empty" {
+		t.Errorf("said %s", got)
+	}
+}
+
 // A script has the network's clocks, unless it says another zone's. It is an evening in Chicago, and the next day in UTC.
 func TestShellHasTheNetworksZone(t *testing.T) {
 	chicago, err := timezone.Load("America/Chicago")

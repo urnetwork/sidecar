@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The git tool over the network of newGitTestFolderNetwork.
@@ -126,6 +128,73 @@ func TestGitRunsInTheOneClone(t *testing.T) {
 	if text, err := world.answer("", "commit", "-m", "both of them"); !errors.Is(err, errGitToolWhichWorktree) || !strings.Contains(err.Error(), "Your clones are lamp and second") ||
 		!strings.HasSuffix(err.Error(), "git -C lamp commit -m 'both of them'") {
 		t.Errorf("git commit beside two changed clones: %q, %v", text, err)
+	}
+}
+
+// SKL-19. Where the run has no worktree and the agent reaches one Git repository, git without a folder means that one, and says
+// first where it ran. With none, with more, from a script and in a workspace that is named, the answer is what there is.
+func TestGitRunsInTheOnlyRepository(t *testing.T) {
+	const only = "[sidecar] in /evs/plum, the only Git repository here\n"
+	newWorld := func() (*gitTestToolWorld, *testHarnessNamedNetwork) {
+		world, network := newGitTestFolderWorld(t)
+		network.names[network.repoNamed(t, "lantern")] = "plum"
+		return world, network
+	}
+	modes := func(network *testHarnessNamedNetwork, modes map[string]string) {
+		network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+			remotes := map[Id]EvsRepoRemote{}
+			for repoId := range kinds {
+				remotes[repoId] = EvsRepoRemote{RefMode: modes[network.names[repoId]]}
+			}
+			return remotes
+		}
+	}
+	for name, one := range map[string]struct {
+		modes  map[string]string
+		clone  bool
+		folder string
+		argv   []string
+		want   string
+		refuse string
+	}{
+		"none":                      {modes: map[string]string{"house": scriptRefModeFile, "plum": scriptRefModeFile}, argv: []string{"status"}, refuse: "Your person's files are in no Git repository"},
+		"one":                       {argv: []string{"status", "-s"}, want: only},
+		"one, by its words":         {argv: []string{"status"}, want: only + "On branch main\n"},
+		"two":                       {modes: map[string]string{"house": scriptRefModeGit, "plum": scriptRefModeGit}, argv: []string{"commit", "-m", "Tar"}, refuse: "git -C /evs/house commit -m Tar"},
+		"one that may be git's":     {modes: map[string]string{"house": scriptRefModeFile}, argv: []string{"status"}, refuse: "fatal: not a git repository"},
+		"one beside a clone":        {clone: true, argv: []string{"status", "-s"}, want: "?? a.txt\n"},
+		"the workspace by itself":   {argv: []string{"-C", "/tmp", "status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
+		"a script's own folder":     {folder: "/tmp", argv: []string{"status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
+		"a history of its own":      {argv: []string{"init", "shelf"}, want: "Initialized empty Git repository in "},
+		"a folder that isn't there": {argv: []string{"-C", "deep", "log"}, refuse: "deep"},
+		"what isn't there to pick":  {argv: []string{"add", "mast.txt"}, want: only + "fatal: pathspec 'mast.txt' did not match any files\n"},
+	} {
+		world, network := newWorld()
+		if one.modes != nil {
+			modes(network, one.modes)
+		}
+		if one.clone {
+			world.clone(network, "plum", "lamp")
+			world.write("lamp/a.txt", "one\n")
+		}
+		text, err := world.answer(one.folder, one.argv...)
+		if one.refuse != "" && (err == nil || !strings.Contains(err.Error(), one.refuse)) || one.refuse == "" && (err != nil || !strings.HasPrefix(text, one.want)) {
+			t.Errorf("%s: %q, %v", name, text, err)
+		}
+		if only := strings.HasPrefix(one.want, only); only != (len(harnessCopiesOf(world.workspace)) == 1) {
+			t.Errorf("%s: %d working copies", name, len(harnessCopiesOf(world.workspace)))
+		}
+	}
+	// from then on it is the run's one worktree, and a push is a write to each of the checks before it
+	world, _ := newWorld()
+	for _, want := range []string{only, "[sidecar] in /evs/plum\n"} {
+		if text, err := world.answer("", "status", "-s"); err != nil || text != want {
+			t.Errorf("git status: %q, %v; want %q", text, err, want)
+		}
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: HarnessToolGit, Workspace: world.workspace})
+	if tier := world.tool.RunTier(call, []byte(`{"args":["push"]}`)); tier != HarnessToolTierWrite {
+		t.Errorf("a push without a folder is of tier %s", tier)
 	}
 }
 

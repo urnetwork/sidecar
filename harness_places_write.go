@@ -36,6 +36,16 @@ type harnessPlaceWrite struct {
 	diff map[string]any
 	// what of the edit was read another way than it was written
 	readSo []string
+	// what the answer says beside the lines that changed (harness_edit_heading.go)
+	said *harnessEditSaid
+}
+
+// What the answer to the edit says beside its lines, nil for a call that is no edit.
+func (self *harnessPlaceWrite) edited() *harnessEditSaid {
+	if self == nil {
+		return nil
+	}
+	return self.said
 }
 
 // The place that a call of write or of edit names, with the edit; "" for one of any other tool, for a place of the
@@ -150,6 +160,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	}
 	placed := &harnessPlaceWrite{tool: write, spec: writeSpec}
 	if edit != nil {
+		edit.agent = self
 		edited, before, after, err := edit.apply(ctx, file, data)
 		if err != nil && looked.result.Trust == HarnessToolUntrusted {
 			err = harnessEditErrorOutside(err)
@@ -162,7 +173,9 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		}
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		next.Content, placed.diff = string(edited), map[string]any{"diff": diff, "firstChangedLine": firstChangedLine}
-		placed.readSo = edit.readSo
+		if placed.readSo, placed.said = edit.readSo, edit.said; looked.result.Trust == HarnessToolUntrusted {
+			placed.said = edit.said.outside()
+		}
 	}
 	if placed.args, err = json.Marshal(next); err != nil {
 		return nil, err

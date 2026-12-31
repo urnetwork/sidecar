@@ -68,6 +68,7 @@ func (self *Session) Run(ctx context.Context, text string) (status int, left boo
 		fmt.Fprintf(script.stderr, "%s: the command is longer than %d bytes\n", script.name, script.settings.ScriptByteCount)
 		return self.ends(ctx, StatusUsage), false, nil
 	}
+	leftByteCount := self.budget.left()
 	end, ends := script.runText(yielding(ctx), text, self.line, &scriptEnd{status: self.status})
 	self.line += uint(strings.Count(text, "\n"))
 	self.left = ends && script.runner.Exited()
@@ -81,6 +82,7 @@ func (self *Session) Run(ctx context.Context, text string) (status int, left boo
 		script.takeUnsaved()
 		return self.ends(ctx, StatusInterrupted), false, cause
 	}
+	script.sayUses(ctx, self.budget.left() == leftByteCount)
 	switch {
 	case end.err != nil:
 		// functions that call each other without an end

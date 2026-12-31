@@ -247,6 +247,7 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.stateDirectory = func(instance string) (string, error) { return filepath.Dir(socketPath), nil }
 	cli.spawnDaemon = func(args []string) error { return errors.New("nothing spawns in this test") }
 	cli.getenv = func(name string) string { return "" }
+	cli.settings.ScriptProcesses = &testCallerProcesses{pid: cli.pid, names: []string{"ur", "zsh", "terminal"}}
 	cli.settings.SpawnRetryInterval = time.Millisecond
 	cli.settings.MailReceivingWait = 0
 	cli.settings.MailReceivingInterval = time.Millisecond

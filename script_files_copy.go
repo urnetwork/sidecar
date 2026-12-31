@@ -39,6 +39,8 @@ const DaemonMethodScriptCopy = "files.script.copy"
 type ScriptCopyParams struct {
 	Network string `json:"network,omitempty"`
 	RepoId  Id     `json:"repo_id"`
+	// A save was answered with ScriptUncopied, so that git writes it, whatever is known of it by now.
+	Git bool `json:"git,omitempty"`
 }
 
 // Where the copy is, or what has to come first.
@@ -48,6 +50,8 @@ type ScriptCopyReply struct {
 	Directory string `json:"directory,omitempty"`
 	// Nothing is there yet: git.run's clone makes it, in the folder's parent under the folder's name.
 	Clone bool `json:"clone,omitempty"`
+	// Where what stood there before is now, for a repository of files that git writes since.
+	Kept string `json:"kept,omitempty"`
 	// It is a repo's history, which git only reads. Its files aren't written out yet where Reset says so.
 	History bool `json:"history,omitempty"`
 	Reset   bool `json:"reset,omitempty"`
@@ -197,8 +201,35 @@ func (self *scriptFiles) copyMade(ctx context.Context, repoId Id) (*ScriptCopyRe
 }
 
 func (self *scriptFiles) isGit(ctx context.Context, repoId Id) bool {
-	mode := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId].RefMode
-	return mode == scriptRefModeGit || mode == "" && harnessMadeForGit(ctx, self.network)[repoId]
+	return self.isGitOf(ctx, repoId, self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId].RefMode, func() map[Id]bool { return harnessMadeForGit(ctx, self.network) })
+}
+
+// Whether git writes a repository of that mode. "" is one whose mode isn't known now, and not one of files: the client knows
+// it only while it holds the newest version (EvsClient.HeldMainRefModes). A clone that stands says it then as well. made is
+// asked for those that were made for Git.
+func (self *scriptFiles) isGitOf(ctx context.Context, repoId Id, mode string, made func() map[Id]bool) bool {
+	return mode == scriptRefModeGit || mode == "" && (self.hasClone(ctx, repoId) || made()[repoId])
+}
+
+// Whether a repository's folder is a clone, which only one that git writes has. Nothing of it is opened for a caller here.
+func (self *scriptFiles) hasClone(ctx context.Context, repoId Id) bool {
+	if self.agentCopy != nil {
+		copied, err := self.agentCopy(ctx, repoId)
+		if copied != nil {
+			copied.Close()
+		}
+		// one that can't be opened says so where it is read
+		return copied != nil || err != nil
+	}
+	if self.copies == "" {
+		return false
+	}
+	directory := filepath.Join(self.copies, repoId.String(), scriptGitName)
+	if _, err := os.Lstat(directory); err != nil {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(directory, scriptHistoryName))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Whether a path is .git or below it.

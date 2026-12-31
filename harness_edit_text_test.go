@@ -30,7 +30,7 @@ func TestHarnessEditSaysWhatIsWrongWithItsText(t *testing.T) {
 		"other words":        {content: boat, edits: edit("sail is red and hangs", "sail is gone"), want: "Nothing was changed: oldText isn't in boat.md as it is written. The nearest is line 4:\nIts sail is blue and hangs dry."},
 		"nothing like it":    {content: boat, edits: edit("anchor of iron", "none"), want: "Nothing was changed: boat.md has no text like oldText"},
 		"an empty file":      {content: "\n", edits: edit("oak", "ash"), want: "Nothing was changed: boat.md is empty"},
-		"no text":            {content: boat, edits: edit("", "ash"), want: "Nothing was changed: oldText is empty. It is the text of boat.md that newText takes the place of"},
+		"no text":            {content: boat, edits: edit("", "ash"), want: "Nothing was changed: oldText is empty. It is the text of boat.md that newText takes the place of. To add newText and replace nothing, give after, before or atEnd"},
 		"twice there":        {content: boat, edits: edit("rope", "chain"), want: "Nothing was changed: oldText stands 2 times in boat.md, in lines 5 and 6. Give more of the text around the one that you mean"},
 		"two at once":        {content: boat, edits: edit("rope", "chain", "oak", "ash", "iron", "tin"), want: "Nothing was changed: edits[0].oldText stands 2 times in boat.md, in lines 5 and 6. Give more of the text around the one that you mean\nboat.md has no text like edits[2].oldText"},
 		"one over another":   {content: boat, edits: edit("wood: oak", "", "oak", "ash"), want: "Nothing was changed: edits[0] and edits[1] overlap in boat.md. Make one edit of them"},
