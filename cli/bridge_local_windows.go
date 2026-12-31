@@ -10,7 +10,8 @@
 //	resolvers   its DNS servers
 //
 // The watch is IP Helper's change notifications for unicast addresses, routes and interfaces of both families, each a
-// change; a resolver that changes with none of those is the tun's LocalPollInterval's to see.
+// change; a resolver that changes with none of those is the tun's LocalPollInterval's to see. A second one hears of routes
+// that go away (WatchExits).
 
 package cli
 
@@ -57,6 +58,8 @@ func (self *urTunWindowsSystem) LocalAddresses(name string, exclude []netip.Addr
 type urTunWindowsWatch struct {
 	token   *byte
 	changed func()
+	// whether it hears of what goes alone
+	goneOnly bool
 }
 
 // IP Helper's one callback, made once, since windows.NewCallback's are never freed, and the watches it calls.
@@ -72,7 +75,7 @@ func urTunWindowsNotifyCallback(callerContext uintptr, row uintptr, notification
 	urTunWindowsNotify.stateLock.Lock()
 	watch := urTunWindowsNotify.watches[callerContext]
 	urTunWindowsNotify.stateLock.Unlock()
-	if watch != nil {
+	if watch != nil && (!watch.goneOnly || uint32(notificationType) == windows.MibDeleteInstance) {
 		watch.changed()
 	}
 	return 0
@@ -81,11 +84,26 @@ func urTunWindowsNotifyCallback(callerContext uintptr, row uintptr, notification
 // Calls changed on each unicast address, route or interface notification of either family until ctx ends, and once as
 // soon as it watches, for whatever changed before.
 func (self *urTunWindowsSystem) WatchLocal(ctx context.Context, changed func()) error {
+	return urTunWindowsNotices(ctx, &urTunWindowsWatch{token: new(byte), changed: changed},
+		windows.NotifyUnicastIpAddressChange, windows.NotifyRouteChange2, windows.NotifyIpInterfaceChange)
+}
+
+// Calls lost as soon as a route goes that anybody may have taken off the adapter, or off another, until ctx ends
+// (urTunExitsWatchSystem).
+func (self *urTunWindowsSystem) WatchExits(ctx context.Context, lost func()) error {
+	return urTunWindowsNotices(ctx, &urTunWindowsWatch{token: new(byte), changed: lost, goneOnly: true}, windows.NotifyRouteChange2)
+}
+
+// One of IP Helper's calls that have a callback hear of changes.
+type urTunWindowsNotifyCall func(family uint16, callback uintptr, callerContext unsafe.Pointer, initialNotification bool,
+	notificationHandle *windows.Handle) error
+
+// Has watch hear of what notifies tell until ctx ends, and once as soon as it listens, for what went unheard.
+func urTunWindowsNotices(ctx context.Context, watch *urTunWindowsWatch, notifies ...urTunWindowsNotifyCall) error {
 	urTunWindowsNotify.once.Do(func() {
 		urTunWindowsNotify.callback = windows.NewCallback(urTunWindowsNotifyCallback)
 		urTunWindowsNotify.watches = map[uintptr]*urTunWindowsWatch{}
 	})
-	watch := &urTunWindowsWatch{token: new(byte), changed: changed}
 	key := uintptr(unsafe.Pointer(watch.token))
 	func() {
 		urTunWindowsNotify.stateLock.Lock()
@@ -102,12 +120,6 @@ func (self *urTunWindowsSystem) WatchLocal(ctx context.Context, changed func()) 
 		defer urTunWindowsNotify.stateLock.Unlock()
 		delete(urTunWindowsNotify.watches, key)
 	}()
-	notifies := []func(family uint16, callback uintptr, callerContext unsafe.Pointer, initialNotification bool,
-		notificationHandle *windows.Handle) error{
-		windows.NotifyUnicastIpAddressChange,
-		windows.NotifyRouteChange2,
-		windows.NotifyIpInterfaceChange,
-	}
 	for _, notify := range notifies {
 		var handle windows.Handle
 		if err := notify(windows.AF_UNSPEC, urTunWindowsNotify.callback, unsafe.Pointer(watch.token), false, &handle); err != nil {
@@ -115,7 +127,7 @@ func (self *urTunWindowsSystem) WatchLocal(ctx context.Context, changed func()) 
 		}
 		handles = append(handles, handle)
 	}
-	changed()
+	watch.changed()
 	<-ctx.Done()
 	return nil
 }

@@ -157,8 +157,3 @@ func urTunStandingHostRoutes(hostRoutes []urTunHostRoute, ipv4 bool, ipv6 bool) 
 	}
 	return standing
 }
-
-// The carve as the host routes follow it, both families: IPv4's addresses, then IPv6's (urTunCarvedAddrs).
-func urTunCarvedHostAddrs(addresses []netip.Addr) []netip.Addr {
-	return append(urTunCarvedAddrs(addresses, true), urTunCarvedAddrs(addresses, false)...)
-}

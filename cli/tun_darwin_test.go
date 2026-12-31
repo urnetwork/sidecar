@@ -21,6 +21,7 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -136,7 +137,7 @@ func TestTunDarwinRouteMessagesReadBack(t *testing.T) {
 
 // The kernel's calls as the device makes them, and a table to answer from. It refuses what xnu does (route.c's
 // ifa_ifwithroute_common_locked): a route through the utun while that has no address of the route's family. The utun's
-// own addresses (tun_own_address_darwin.go) count and are not among the calls.
+// own addresses (tun_own_address.go) count and are not among the calls.
 type testDarwinKernel struct {
 	stateLock sync.Mutex
 	calls     []string
@@ -150,6 +151,8 @@ type testDarwinKernel struct {
 	// what AddHostRoute and DeleteHostRoute answer for an address, nil for success
 	hostAddErrs    map[netip.Addr]error
 	hostDeleteErrs map[netip.Addr]error
+	// what Routes answers beside the routes, nil where they read
+	unreadable error
 }
 
 var _ urTunDarwinKernel = (*testDarwinKernel)(nil)
@@ -169,7 +172,7 @@ func (self *testDarwinKernel) AddAddress(name string, address netip.Addr) error 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addresses = append(self.addresses, address)
-	if address != urTunDarwinOwnIpv4 && address != urTunDarwinOwnIpv6 {
+	if address != urTunOwnIpv4 && address != urTunOwnIpv6 {
 		self.calls = append(self.calls, "add address "+address.String())
 	}
 	return nil
@@ -185,7 +188,7 @@ func (self *testDarwinKernel) DeleteAddress(name string, address netip.Addr) err
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addresses = slices.DeleteFunc(self.addresses, func(held netip.Addr) bool { return held == address })
-	if address != urTunDarwinOwnIpv4 {
+	if address != urTunOwnIpv4 {
 		self.calls = append(self.calls, "delete address "+address.String())
 	}
 	return nil
@@ -329,7 +332,11 @@ func (self *testDarwinKernel) replaceRoutes(match func(held urTunDarwinRoute) bo
 func (self *testDarwinKernel) Routes() ([]urTunDarwinRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Clone(self.table), nil
+	table := slices.Clone(self.table)
+	for prefix := range self.leans {
+		table = append(table, urTunDarwinRoute{dst: prefix, index: 99, flags: unix.RTF_UP | unix.RTF_STATIC})
+	}
+	return table, self.unreadable
 }
 
 // Takes the calls so far.
@@ -428,7 +435,7 @@ func newTestDarwinWorld(t *testing.T) *testDarwinWorld {
 			}
 			return 0, errors.New("no such interface")
 		},
-		ownAddresses:      func() (netip.Addr, netip.Addr) { return urTunDarwinOwnIpv4, urTunDarwinOwnIpv6 },
+		ownAddresses:      func() (netip.Addr, netip.Addr) { return urTunOwnIpv4, urTunOwnIpv6 },
 		resolverDirectory: filepath.Join(directory, "resolver"),
 		resolvConfPath:    filepath.Join(directory, "resolv.conf"),
 		setEgressInterface: func(index4 uint32, index6 uint32) {
@@ -567,9 +574,84 @@ func TestTunDarwinBoundSocketsKeepTheHostsRoute(t *testing.T) {
 	}
 }
 
+// The root cause of traffic beside the tun each time a Mac changes its network: between the two it has no default route,
+// the parts came off for that, and the next network carried the host's traffic until a sync. They stay on, the sockets
+// stay bound as they are, and follow to the next network's interface. A table that doesn't read takes nothing off either.
+func TestTunDarwinExitsHoldBetweenTwoNetworks(t *testing.T) {
+	world := newTestDarwinDualWorld(t)
+	iface := world.open(t)
+	requireInside := func(when string) {
+		t.Helper()
+		for _, text := range []string{"203.0.113.9", "2001:db8:9::9"} {
+			if way, err := world.kernel.way(netip.MustParseAddr(text), 0); way != 99 {
+				t.Errorf("%s, a program reaches %s by %d, %v", when, text, way, err)
+			}
+		}
+	}
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	<-world.bindings
+	<-world.kicks
+	world.kernel.take()
+	// an interface that goes down takes every route by it along
+	world.kernel.replaceRoutes(func(held urTunDarwinRoute) bool { return true })
+	requireInside("with no network")
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("with no network: %v, %v", on, err)
+	}
+	if calls := world.kernel.take(); 0 < len(calls)+len(world.bindings)+len(world.kicks) {
+		t.Fatalf("with no network: %v, %d bindings", calls, len(world.bindings))
+	}
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return false },
+		urTunDarwinRoute{dst: netip.MustParsePrefix("0.0.0.0/0"), index: 5, gateway: netip.MustParseAddr("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY},
+		urTunDarwinRoute{dst: netip.MustParsePrefix("::/0"), index: 5, gateway: netip.MustParseAddr("fe80::1"), flags: unix.RTF_UP | unix.RTF_GATEWAY})
+	requireInside("with the next network, before a sync")
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("on the next network: %v, %v", on, err)
+	}
+	if binding := <-world.bindings; binding != [2]uint32{5, 5} {
+		t.Fatalf("bound to %v", binding)
+	}
+	<-world.kicks
+	world.kernel.unreadable = unix.ENOBUFS
+	if on, err := iface.SetExits(true); !on || err == nil {
+		t.Fatalf("with a table that doesn't read: %v, %v", on, err)
+	}
+	world.kernel.unreadable = nil
+	if calls := world.kernel.take(); 0 < len(calls) {
+		t.Fatalf("nothing of ours was gone: %v", calls)
+	}
+	requireInside("after it")
+}
+
+// A part that another program took off goes on again, and nothing else.
+func TestTunDarwinExitsPutBackWhatIsTakenOff(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	iface := world.open(t)
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	<-world.bindings
+	<-world.kicks
+	world.kernel.take()
+	lost := urTunDarwinExitsParts()[3]
+	func() {
+		world.kernel.stateLock.Lock()
+		defer world.kernel.stateLock.Unlock()
+		delete(world.kernel.leans, lost)
+	}()
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatalf("%v, %v", on, err)
+	}
+	if calls := world.kernel.take(); !slices.Equal(calls, []string{"add route " + lost.String()}) || 0 < len(world.bindings)+len(world.kicks) {
+		t.Fatalf("%v, %d bindings, %d kicks", calls, len(world.bindings), len(world.kicks))
+	}
+}
+
 // Another VPN's half holds the exits before anything goes on, also the first one, which none of the parts equals.
 func TestTunDarwinExitsHoldBesideAnotherVpnsHalf(t *testing.T) {
-	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "2000::/3"} {
+	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "2000::/3", "192.0.0.0/2", "12.0.0.0/7", "c000::/3"} {
 		world := newTestDarwinDualWorld(t)
 		world.kernel.table = append(world.kernel.table, urTunDarwinRoute{dst: netip.MustParsePrefix(half), index: 8, flags: unix.RTF_UP})
 		iface := world.open(t)
@@ -1725,6 +1807,16 @@ func TestTunDarwinWatchesTheRoutingSocket(t *testing.T) {
 	}
 	if !urTunDarwinLocalChange([]byte{0, 0, 0, unix.RTM_NEWADDR}) || urTunDarwinLocalChange([]byte{0, 0, 0, unix.RTM_MISS}) {
 		t.Fatal("the change filter")
+	}
+	routeMessage := func(messageType byte, flags uint32) []byte {
+		message := make([]byte, unix.SizeofRtMsghdr)
+		message[3] = messageType
+		binary.NativeEndian.PutUint32(message[8:12], flags)
+		return message
+	}
+	if !urTunDarwinRouteGone(routeMessage(unix.RTM_DELETE, unix.RTF_STATIC)) || urTunDarwinRouteGone(routeMessage(unix.RTM_ADD, unix.RTF_STATIC)) ||
+		urTunDarwinRouteGone(routeMessage(unix.RTM_DELETE, unix.RTF_WASCLONED|unix.RTF_LLINFO)) {
+		t.Fatal("the filter for what goes")
 	}
 }
 

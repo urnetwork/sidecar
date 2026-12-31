@@ -117,7 +117,9 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		// without the table nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeTable, false, err)
-		if wanted.DefaultTraffic {
+		if self.carries() {
+			done.DefaultTraffic = tunhelper.DefaultOn
+		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
 		}
 		return done
@@ -140,21 +142,27 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	return done
 }
 
+// Whether the computer's default traffic goes into the tunnel now.
+func (self *tunnel) carries() bool {
+	return slices.Contains(self.routes, route{To: parts4[0], Index: self.index})
+}
+
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
 func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelper.Set, done *tunhelper.Done) {
 	default4, default6 := self.ownDefaults(held)
 	parts := []route{}
 	for _, part := range slices.Concat(parts4, parts6) {
-		if slices.ContainsFunc(held, func(other heldRoute) bool {
-			// another VPN's half, or any other that has the part or more
-			return other.usable() && other.Index != self.index && 0 < other.To.Bits() && other.To.Bits() <= part.Bits() &&
-				other.To.Contains(part.Addr())
-		}) {
-			done.DefaultTraffic = tunhelper.DefaultHalfInUse
-		}
 		parts = append(parts, route{To: part, Index: self.index})
 	}
-	if default4.Index == 0 {
+	// another VPN's half, or a part as narrow as this tunnel's or narrower: what it takes would go beside the tunnel
+	if slices.ContainsFunc(held, func(other heldRoute) bool {
+		return other.usable() && other.Index != self.index && tunhelper.PartOfDefault(other.To)
+	}) {
+		done.DefaultTraffic = tunhelper.DefaultHalfInUse
+	}
+	// a tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
+	// would leave beside the tunnel as soon as the next network is there
+	if default4.Index == 0 && !self.carries() {
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 	}
 	if done.DefaultTraffic == "" {

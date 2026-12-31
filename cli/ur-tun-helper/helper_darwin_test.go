@@ -44,6 +44,8 @@ type testKernel struct {
 	asked     []string
 	// what it refuses to put on or take off, nil for nothing
 	refuse func(route route, on bool) bool
+	// why its table doesn't read, nil where it does
+	unreadable error
 	// the end of the tunnel's pipe the test keeps
 	packets *os.File
 }
@@ -150,7 +152,7 @@ func (self *testKernel) stale() []route {
 }
 
 func (self *testKernel) table() ([]heldRoute, error) {
-	return slices.Clone(self.held), nil
+	return slices.Clone(self.held), self.unreadable
 }
 
 func (self *testKernel) has(to string) bool {
@@ -838,6 +840,56 @@ func TestRoutesLeanOnAnAddressThatStays(t *testing.T) {
 	}
 }
 
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
+func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
+	kernel := newTestKernel(testHeld("::/0", "fe80::1", 4, 0))
+	helper := newTestHelper(t, kernel)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic, wanted.Keep = true, []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	requireInside := func(when string) {
+		t.Helper()
+		for _, text := range []string{"203.0.113.9", "2001:db8::1"} {
+			if way, err := kernel.way(netip.MustParseAddr(text), 0); way != testTunnelIndex {
+				t.Errorf("%s, a program reaches %s by %d, %v", when, text, way, err)
+			}
+		}
+	}
+	set := func(when string, failedCount int) {
+		t.Helper()
+		if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != failedCount {
+			t.Fatalf("%s: done %+v", when, done)
+		}
+		requireInside(when)
+	}
+	set("on the first network", 0)
+	// an interface that goes down takes every route by it along (xnu's rip_ctlinput, PRC_IFDOWN)
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.Index == 4 })
+	requireInside("with no network")
+	set("after a set with no network", 0)
+	before := []heldRoute{testHeld("0.0.0.0/0", "192.0.2.1", 5, 0), testHeld("::/0", "fe80::1", 5, 0)}
+	kernel.held = append(kernel.held, before...)
+	requireInside("with the next network, before ur hears of it")
+	set("after ur's next set", 0)
+	if way, err := kernel.way(wanted.Keep[0], 0); way != 5 {
+		t.Errorf("the kept address goes by %d, %v", way, err)
+	}
+	kernel.unreadable = unix.ENOBUFS
+	set("with a table that doesn't read", 1)
+	kernel.unreadable = nil
+	wanted.DefaultTraffic = false
+	caller.set(wanted)
+	if way, err := kernel.way(netip.MustParseAddr("203.0.113.9"), 0); way != 5 {
+		t.Errorf("with default traffic off, a program goes by %d, %v", way, err)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, helper, before)
+}
+
 func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 	refuse := func(refused ...string) func(route route, on bool) bool {
 		return func(route route, on bool) bool { return on && slices.Contains(refused, route.To.String()) }
@@ -855,7 +907,13 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		"another VPN's half":       {more: []heldRoute{testHeld("128.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
 		"another VPN's IPv6 half":  {more: []heldRoute{testHeld("::/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
 		"another VPN's first half": {more: []heldRoute{testHeld("0.0.0.0/1", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
-		"a VPN of private IPv6":    {more: []heldRoute{testHeld("fc00::/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultOn},
+		// narrower than the tunnel's own part around it, so it wins
+		"a part of another VPN's":       {more: []heldRoute{testHeld("192.0.0.0/2", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a narrow part of another's":    {more: []heldRoute{testHeld("12.0.0.0/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"an IPv6 part of another's":     {more: []heldRoute{testHeld("c000::/3", "", 9, 0)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"a part for one interface":      {more: []heldRoute{testHeld("192.0.0.0/2", "", 9, unix.RTF_IFSCOPE)}, defaultTraffic: tunhelper.DefaultOn},
+		"multicast, which carries none": {more: []heldRoute{testHeld("224.0.0.0/4", "", 4, 0)}, defaultTraffic: tunhelper.DefaultOn},
+		"a VPN of private IPv6":         {more: []heldRoute{testHeld("fc00::/7", "", 9, 0)}, defaultTraffic: tunhelper.DefaultOn},
 		"a refused half": {
 			refuse: refuse("128.0.0.0/1"), defaultTraffic: tunhelper.DefaultRefused,
 			why: "IPv4's default route, 1: operation not permitted",
@@ -1005,6 +1063,18 @@ func TestRouteMessagesReadBack(t *testing.T) {
 	}
 }
 
+// The root cause of a computer whose default route could go into the tunnel and away with it: the route that a change means
+// may be gone, taken off by another program, and xnu then changes the default route instead. With the tunnel's scope it finds
+// none but the tunnel's.
+func TestAChangeStaysOnTheTunnel(t *testing.T) {
+	for _, to := range []string{"192.0.2.7/32", "100.72.0.0/16", "128.0.0.0/1"} {
+		message := leanMessage(route{To: netip.MustParsePrefix(to), Index: 4}, netip.MustParseAddr("100.72.3.7"), 77)
+		if message.Type != unix.RTM_CHANGE || message.Flags&unix.RTF_IFSCOPE == 0 || message.Index != 4 {
+			t.Errorf("%s: type %d, flags %#x, interface %d", to, message.Type, message.Flags, message.Index)
+		}
+	}
+}
+
 // What try-on-a-mac.sh shows of the helper's messages holds for a daemon that runs as root too: both write the same ones
 // (TestTunDarwinWritesTheHelpersMessages).
 func TestMessagesAreTheDaemonsToo(t *testing.T) {
@@ -1058,7 +1128,52 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	}
 }
 
-// What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
+// The root cause of a log without end: only the last reason was known, so that two that took turns had a line each time.
+func TestLogHasEachReasonOnce(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	caller := callTestHelper(t, newTestHelper(t, newTestKernel(testHeld("::/0", "fe80::1", 4, 0))))
+	caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	both := wanted.Addresses
+	for range 3 {
+		for _, addresses := range [][]netip.Addr{both[:1], both[1:]} {
+			caller.set(&tunhelper.Set{})
+			wanted.Addresses = addresses
+			caller.set(wanted)
+		}
+	}
+	caller.end()
+	if count := strings.Count(written.String(), "macOS refused "); count != 2 {
+		t.Fatalf("%d lines for two reasons: %s", count, written)
+	}
+}
+
+// The root cause of a log that grew for ever: every run added its lines to launchd's file, and nobody ended it.
+func TestLogBeginsAnewWhereItIsLong(t *testing.T) {
+	for _, c := range []struct {
+		byteCount int
+		want      int
+	}{{byteCount: logMaxByteCount, want: logMaxByteCount + 6}, {byteCount: logMaxByteCount + 1, want: 6}} {
+		path := filepath.Join(t.TempDir(), "log")
+		if err := os.WriteFile(path, bytes.Repeat([]byte("."), c.byteCount), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		boundLog(file)
+		file.WriteString("ended\n")
+		file.Close()
+		if after, err := os.ReadFile(path); err != nil || len(after) != c.want || !bytes.HasSuffix(after, []byte("ended\n")) {
+			t.Errorf("of %d bytes, %d are left, %v", c.byteCount, len(after), err)
+		}
+	}
+}
+
 // A person reads the log in the computer's own time, and sees which that is.
 func TestLogHasTheComputersTime(t *testing.T) {
 	before := time.Local
@@ -1073,13 +1188,14 @@ func TestLogHasTheComputersTime(t *testing.T) {
 	}
 }
 
+// What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
 func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
 		"bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "net", "net/netip", "os", "os/signal",
-		"path/filepath", "slices", "strconv", "strings", "syscall", "time", "unsafe",
+		"path/filepath", "slices", "strconv", "strings", "sync", "syscall", "time", "unsafe",
 		"golang.org/x/net/route", "golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
 	}
-	for _, pattern := range []string{"*.go", "../../tunhelper/*.go"} {
+	for _, pattern := range []string{"*_darwin.go", "../../tunhelper/*.go"} {
 		paths, _ := filepath.Glob(pattern)
 		if len(paths) == 0 {
 			t.Fatalf("no file at %s", pattern)

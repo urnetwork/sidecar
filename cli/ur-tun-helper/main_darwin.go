@@ -3,15 +3,16 @@
 // and writes the packets. This program never sees one.
 //
 //	start    launchd listens on a socket that only that person may open, and starts one of these for each connection,
-//	         with the connection as its standard input (install.sh's plist, cli/tun_helper_install_darwin.go)
+//	         with the connection as its standard input (the plist of cli/tun_helper_install_darwin.go)
 //	caller   that person's account, and an ur that we signed, asked of the kernel after each message (caller_darwin.go)
 //	ask      tunhelper.go: hello, then set as often as the tunnel changes. Each set is held to that file's bounds
 //	end      when the connection ends, for whatever reason, all that was set comes off and the program ends
 //	crash    the next one to start takes off what one that died left (left_darwin.go)
-//	log      starts, ends and why. Never an address, a range or a name (I-13)
+//	log      starts, ends and why, held so that no caller can fill the disk with it. Never an address, a range or a name
+//	         (I-13)
 //
-// It opens no network connection, starts no program, and reads nothing but the routing table, its own small files and
-// the files of names it wrote.
+// It opens no network connection, starts no program, and reads nothing but the routing table, its own small files, and the
+// first line of every file of names in /etc/resolver, by which it knows its own.
 
 package main
 
@@ -32,8 +33,12 @@ import (
 	"github.com/urnetwork/sidecar/tunhelper"
 )
 
-// How long the other end has for its hello.
-const helloTimeout = 10 * time.Second
+const (
+	// How long the other end has for its hello.
+	helloTimeout = 10 * time.Second
+	// The log's size at which the next run begins it anew. A run adds little (tunhelper's log.go), and 8 run at once.
+	logMaxByteCount = 1 << 20
+)
 
 // The word behind the person's number that lets a program we didn't sign call: one's own build of ur. It stands in the
 // plist, which only root writes, after the person's password.
@@ -44,13 +49,22 @@ var errNotOurs = errors.New("a program that URnetwork didn't sign called")
 func main() {
 	log.SetFlags(0)
 	log.SetOutput(&dated{to: os.Stderr})
+	boundLog(os.Stderr)
 	if err := run(os.Args[1:]); err != nil {
 		log.Fatalf("ended: %v", err)
 	}
 	log.Print("ended")
 }
 
-// Serves the connection launchd passed, for the person whose number root wrote into the plist.
+// Empties the log, launchd's file, where it is long. Another run's next line goes to its end then, wherever that is.
+func boundLog(file *os.File) {
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() <= logMaxByteCount {
+		return
+	}
+	unix.FcntlInt(file.Fd(), unix.F_SETFL, unix.O_APPEND)
+	file.Truncate(0)
+}
+
 // Puts the computer's time, with its offset, and the run's number before each line of the log, for a person to read.
 type dated struct {
 	to io.Writer
@@ -61,6 +75,7 @@ func (self *dated) Write(line []byte) (int, error) {
 	return len(line), err
 }
 
+// Serves the connection launchd passed, for the person whose number root wrote into the plist.
 func run(args []string) error {
 	if len(args) != 1 && (len(args) != 2 || args[1] != ownBuild) {
 		return errors.New("launchd starts this program, with a person's number")
@@ -143,7 +158,9 @@ func (self *helper) serve(conn *net.UnixConn) error {
 		return err
 	}
 	log.Print("a tunnel is open")
-	refused := ""
+	// each reason once, however often ur asks again
+	lines := tunhelper.NewLog(func(line string) { log.Print(line) }).Tunnel()
+	defer lines.End()
 	for {
 		wanted := &tunhelper.Set{}
 		if err := self.read(conn, wanted); errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
@@ -155,10 +172,8 @@ func (self *helper) serve(conn *net.UnixConn) error {
 			return err
 		}
 		done := tunnel.set(wanted)
-		// once for each reason, however often ur asks again
-		if why := done.Why(); why != "" && why != refused {
-			log.Printf("macOS refused %s", why)
-			refused = why
+		if why := done.Why(); why != "" {
+			lines.Print("macOS refused " + why)
 		}
 		if err := write(conn, done, nil); err != nil {
 			return err

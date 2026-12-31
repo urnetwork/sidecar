@@ -4,16 +4,17 @@
 // over Wintun, whose driver comes in wintun.dll, and everything set on it goes through IP Helper from the daemon
 // itself, never a spawned netsh or route:
 //
-//	driver     neither bundled nor fetched (owner decision 222): ur tun looks for wintun.dll beside ur.exe, then in
+//	driver     ur's zip brings wintun.dll (owner decision 1722): ur tun looks for it beside ur.exe, then in
 //	           the installed app's folder, and loads one only once its SHA-256 and its Authenticode signer match the
 //	           pins of windows/app/tools/fetch-deps.ps1's Wintun 0.14.1 (urWintunPins, tun_wintun.go), holding the
 //	           file against writes from the check through the load, since ur tun runs elevated and an unchecked DLL
-//	           there is a way into the system; else it says where to get one. fetch-deps.ps1 pins the release zip's
+//	           there is a way into the system. fetch-deps.ps1 pins the release zip's
 //	           hash, which a host cannot check, so each architecture's pin is the hash of its DLL in that zip, amd64's
 //	           and arm64's (QD-823); an architecture with none loads no DLL, the closed direction
 //	device     the adapter ur-<instance>, its MTU the settings'; creating one takes an elevated daemon, refused clearly
 //	           otherwise
-//	addresses  this host's overlay /32s on the adapter (CreateUnicastIpAddressEntry)
+//	addresses  this host's overlay /32s on the adapter (CreateUnicastIpAddressEntry), or the adapter's own
+//	           (tun_own_address.go) while it has claimed none
 //	routes     each of Bridge.Routes() on the adapter, on link (CreateIpForwardEntry2); a prefix another interface's
 //	           route holds keeps it, counted, since Windows would otherwise choose between them by metric
 //	resolver   bridge_dns_windows.go's
@@ -66,16 +67,16 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tunhelper"
 )
 
 func init() {
-	urTunPlatform = newUrTunWindowsSystem
+	urTunPlatform = newUrTunHelperSystem
 }
 
-// What a daemon that is not elevated reads: the right it lacks and the way to it.
-const urTunWindowsPrivilegeText = "ur tun on Windows needs an elevated daemon, since only an administrator may create " +
-	"its adapter: stop this daemon and run ur daemon from a terminal opened as administrator. ur bridge works " +
-	"without a tun over the userspace stack"
+// What a daemon that is not elevated reads where there is no helper either.
+const urTunWindowsPrivilegeText = "ur tun on Windows needs a small helper, since only an administrator may open a tunnel " +
+	"and ur runs as you: at a terminal, " + urTunHelperRefusal + ". ur bridge works without a tunnel"
 
 // The installed app's folder under Program Files, which carries wintun.dll beside its service.
 const urWintunAppFolderName = "URnetwork"
@@ -86,15 +87,8 @@ const urWintunDllName = "wintun.dll"
 // Why ur tun on Windows refuses or holds.
 var (
 	// No wintun.dll is where ur tun looks.
-	errUrWintunMissing = errors.New("ur tun on Windows needs Wintun 0.14.1's wintun.dll, signed by WireGuard LLC, " +
-		"which ur neither bundles nor fetches: install the URnetwork app, which carries it, or put the one from " +
-		"https://www.wintun.net/builds/wintun-0.14.1.zip for this machine's architecture beside ur.exe")
-	// No default route leaves by another interface, so the daemon's own transport would have no way out.
-	errUrTunWindowsExitsNoDefault = errors.New("no default route leaves this host by another interface for the " +
-		"daemon's own transport to keep")
-	// Another program's route holds one of IPv4's or IPv6's halves, as another VPN's does.
-	errUrTunWindowsExitsHalfInUse = errors.New("another program's route holds half of IPv4's or IPv6's space, as " +
-		"another VPN's does")
+	errUrWintunMissing = errors.New("wintun.dll isn't beside ur.exe: put the one of ur's zip there, whose driver ur tun " +
+		"opens its adapter with")
 	// A call of IP Helper's that this Windows does not have.
 	errUrTunWindowsCallMissing = errors.New("an IP Helper call is missing from this Windows")
 )
@@ -172,6 +166,8 @@ type urTunWindowsSystem struct {
 	create             func(name string, mtu int) (tun.Device, error)
 	setEgressInterface func(index4 uint32, index6 uint32)
 	networkChanged     func()
+	// The adapter's own addresses (tun_own_address.go).
+	ownAddresses func() (ipv4 netip.Addr, ipv6 netip.Addr)
 }
 
 var _ urTunSystem = (*urTunWindowsSystem)(nil)
@@ -197,6 +193,7 @@ func newUrTunWindowsSystem(settings *urTunSettings, log sidecar.Logger) urTunSys
 		create:             urTunWindowsCreate,
 		setEgressInterface: connect.SetEgressInterfaceIndex,
 		networkChanged:     connect.NetworkChanged,
+		ownAddresses:       urTunOwnAddresses,
 	}
 }
 
@@ -261,6 +258,11 @@ func (self *urTunWindowsSystem) Open(name string, mtu int) (urTunInterface, erro
 	if err := self.ipHelper.SetMtu(iface.luid, mtu); err != nil {
 		iface.Close()
 		return nil, fmt.Errorf("the adapter's MTU did not set (%w)", urTunWindowsError(err))
+	}
+	iface.ownIpv4, _ = self.ownAddresses()
+	if err := iface.SetAddresses(nil); err != nil {
+		iface.Close()
+		return nil, fmt.Errorf("the adapter took no address (%w)", err)
 	}
 	return iface, nil
 }
@@ -791,6 +793,9 @@ type urTunWindowsInterface struct {
 	luid       uint64
 	device     tun.Device
 	eventsDone chan struct{}
+	// the adapter's own address, for a device that has claimed none: without one Windows has every IPv4 program hear
+	// "unreachable host", though the routes are on. IPv6 goes in from the adapter's link-local address
+	ownIpv4 netip.Addr
 
 	stateLock sync.Mutex
 	// what it added, which Close and the next sets remove
@@ -832,6 +837,9 @@ func (self *urTunWindowsInterface) SetAddresses(addresses []netip.Addr) error {
 	defer self.stateLock.Unlock()
 	if self.closed {
 		return errUrTunClosed
+	}
+	if !slices.ContainsFunc(addresses, netip.Addr.Is4) {
+		addresses = []netip.Addr{self.ownIpv4}
 	}
 	ipHelper := self.system.ipHelper
 	var setErr error
@@ -952,7 +960,8 @@ func (self *urTunWindowsInterface) SetResolver(resolver netip.Addr, zones []stri
 // the carved addresses SetCarved last gave, of both families, by the default routes as they are now, so one that moved
 // takes them with it, then puts IPv4's halves on the adapter and IPv6's after them (QD-881), and has connect's
 // transports dial again where the binding is new or moved or a half went on, so no socket made before it stays in the
-// tun's way. It refuses, and leaves nothing on, where no default route leaves by another interface, another program's
+// tun's way. Once on they stay on while the host has no default route, as between two networks. It refuses, and leaves
+// nothing on, where they are not on yet and no default route leaves by another interface, where another program's
 // route holds a half of either family, or the host has an IPv6 default route and IPv6's halves will not go on; where it
 // has none, IPv4's halves stand alone, and no IPv6 address takes a host route. A host route that will not go on
 // refuses nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides
@@ -969,22 +978,32 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 			return false, 0 < len(self.exitsHalves), err
 		}
 		table, err := self.system.ipHelper.Routes()
-		if err != nil {
-			return false, false, errors.Join(fmt.Errorf("the routes did not read (%v)", err), self.clearExitsWithLock())
+		var adapters []urTunWindowsAdapter
+		if err == nil {
+			adapters, err = self.system.ipHelper.Adapters()
 		}
-		adapters, err := self.system.ipHelper.Adapters()
 		if err != nil {
-			return false, false, errors.Join(fmt.Errorf("the routes did not read (%v)", err), self.clearExitsWithLock())
+			err = fmt.Errorf("the routes did not read (%v)", err)
+			if self.ridesWithLock() {
+				// what is on stays, for the next sync
+				return false, true, err
+			}
+			return false, false, errors.Join(err, self.clearExitsWithLock())
 		}
+		self.restoreHalvesWithLock(table)
 		_, index4 := urTunWindowsDefaultRoute(table, adapters, self.luid, true)
 		_, index6 := urTunWindowsDefaultRoute(table, adapters, self.luid, false)
 		if index4 == 0 {
-			return false, false, errors.Join(errUrTunWindowsExitsNoDefault, self.clearExitsWithLock())
-		}
-		for _, half := range append(urTunExitsHalves(), urTunExitsIpv6Halves()...) {
-			if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool { return held.dst == half && held.luid != self.luid }) {
-				return false, false, errors.Join(errUrTunWindowsExitsHalfInUse, self.clearExitsWithLock())
+			if self.ridesWithLock() {
+				// between two networks: what is on stays, so that the next one finds the host's traffic held
+				return false, true, nil
 			}
+			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
+		}
+		if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool {
+			return held.luid != self.luid && tunhelper.PartOfDefault(held.dst)
+		}) {
+			return false, false, errors.Join(errUrTunExitsHalfInUse, self.clearExitsWithLock())
 		}
 		rebound := !self.exitsBound || self.boundIndex4 != index4 || self.boundIndex6 != index6
 		if rebound {
@@ -1036,6 +1055,22 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 		self.system.networkChanged()
 	}
 	return defaultRoute, err
+}
+
+// Whether the host's IPv4 default traffic rides the adapter: each of IPv4's halves is on.
+func (self *urTunWindowsInterface) ridesWithLock() bool {
+	return !slices.ContainsFunc(urTunExitsHalves(), func(half netip.Prefix) bool { return !slices.Contains(self.exitsHalves, half) })
+}
+
+// Puts each half on again that table no longer has, since another program took it off. One that will not go on is off.
+func (self *urTunWindowsInterface) restoreHalvesWithLock(table []urTunWindowsRoute) {
+	self.exitsHalves = slices.DeleteFunc(self.exitsHalves, func(half netip.Prefix) bool {
+		if slices.ContainsFunc(table, func(held urTunWindowsRoute) bool { return held.dst == half && held.luid == self.luid }) {
+			return false
+		}
+		err := self.system.ipHelper.AddRoute(self.luid, half, self.system.settings.RouteMetric)
+		return err != nil && !errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS)
+	})
 }
 
 // Sets the addresses the bridge carves (§17.4), of both families (QD-869, QD-971): while a half of a family is on, that

@@ -121,6 +121,17 @@ func TestRouteBounds(t *testing.T) {
 	}
 }
 
+func TestPartOfDefaultBounds(t *testing.T) {
+	for to, want := range map[string]bool{
+		"0.0.0.0/0": false, "0.0.0.0/1": true, "12.0.0.0/7": true, "10.0.0.0/8": false, "224.0.0.0/4": false,
+		"::/0": false, "8000::/1": true, "fa00::/7": true, "2600::/8": false, "ff00::/8": false, "fc00::/7": false,
+	} {
+		if part := PartOfDefault(netip.MustParsePrefix(to)); part != want {
+			t.Errorf("%s: %v", to, part)
+		}
+	}
+}
+
 func TestZoneBounds(t *testing.T) {
 	for zone, allowed := range map[string]bool{
 		"plum.ur.network": true, "k7q2m9.ur.network": true, "plum-home.ur.network": true, "72.100.in-addr.arpa": true,

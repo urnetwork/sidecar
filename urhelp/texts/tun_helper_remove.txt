@@ -2,19 +2,21 @@ ur tun helper remove: take the program that opens ur tun's tunnel off again
 
 A tunnel that is up ends, and its routes and names go. Other accounts of this
 computer keep theirs; with the last account's the program goes too. It asks
-first, and then sudo asks for your password. An agent can't remove it.
+first, and then sudo asks for your password, or Windows for permission. An
+agent can't remove it.
 
 Options:
   --for=<account>
       removes this account's
   --yes
-      doesn't ask. With no terminal it works only where sudo needs no password
+      doesn't ask. With no terminal it works only where sudo needs no password,
+      or as administrator
   --dry-run
-      shows each command that sudo would run, and changes nothing
+      shows each step as root or administrator, and changes nothing
 
 Examples:
   ur tun helper remove
-      removes yours, after your yes and your password
+      removes yours, after your yes and the system's own question
   ur tun helper remove --for=dana
       removes the account dana's
 
