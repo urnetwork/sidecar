@@ -8286,7 +8286,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 
 **The startup message** (DESIGN §16.4). The MCP server's instructions name the installed skills, their directory, where the rest are (the published set in `urnetwork/skill`) and that `sidecar` is read first. They are one paragraph whose first 512 characters stand alone, within 2,048 characters, for harnesses that read instructions in place of skills or beside them: Claude Code at session start, Gemini CLI in its first message, Grok Build 1.x as one line, Codex as its tool group's description, Copilot CLI only for servers it allowlists, and Antigravity as a file the agent reads.
 
-**Published** in `urnetwork/skill`, beside `sidecar` as it is now.
+**Published** in `urnetwork/skill`, beside its `urnetwork` skill: every skill above as `ur install` writes it, at `sidecar/skills/<name>/SKILL.md`. They stand apart, since a `skills/` folder at that repo's top would take the place of its own skill in its Claude Code plugin. `go run ./tools/skills` makes the copies again with each release, and with `-check` it names those that differ.
 
 ### 20.10 Tools
 
