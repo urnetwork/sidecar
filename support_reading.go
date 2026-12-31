@@ -203,8 +203,8 @@ func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) b
 // Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback
 // may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
 // A lock another step holds is tried again on the support client's clock, ScopeAttemptCount times in all, as a
-// capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses
-// ErrSupportUnavailable. A scope that moved since its capture refuses at once, and the callback runs once at most.
+// capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses ErrSupportBusy.
+// A scope that moved since its capture refuses ErrSupportUnavailable at once, and the callback runs once at most.
 func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
 	attemptCount, retryInterval, clock := 1, time.Duration(0), self.settings.ClockOrReal()
 	if client, err := self.Support(); err == nil {
@@ -227,7 +227,7 @@ func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *su
 			return supportUnavailable("the enrollment, its store or its config client changed meanwhile")
 		}
 		if attemptCount <= attempt {
-			return supportUnavailable("another step held the support store throughout")
+			return supportBusy()
 		}
 		select {
 		case <-ctx.Done():
@@ -334,7 +334,7 @@ func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected 
 			return nil, nil, err
 		}
 		if attemptCount <= attempt {
-			return nil, nil, ErrSupportUnavailable
+			return nil, nil, supportBusy()
 		}
 		select {
 		case <-ctx.Done():

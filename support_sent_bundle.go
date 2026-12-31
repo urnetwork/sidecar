@@ -81,8 +81,11 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 		document, err = SupportLogBundleOpen(compressed, client.settings.BundleDocumentMaxByteCount)
 		return err
 	})
-	if errors.Is(err, errSupportScopeBusy) {
+	if errors.Is(err, errSupportScopeMoved) {
 		return nil, ErrSupportUnavailable
+	}
+	if errors.Is(err, errSupportScopeBusy) {
+		return nil, supportBusy()
 	}
 	if err != nil {
 		return nil, err

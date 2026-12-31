@@ -142,7 +142,7 @@ type SupportSettings struct {
 	BundleDocumentMaxByteCount int64
 	// The times a page of the person's conversation or their read mark (support_reading.go), a Send or the outbox's
 	// pass (support_state.go's write owner), or a sent bundle's read takes its store's scope (support_sent_bundle.go)
-	// before it answers ErrSupportUnavailable: 40, a second in all, since a client generation's start takes these locks
+	// before it answers ErrSupportBusy: 40, a second in all, since a client generation's start takes these locks
 	// one after another and its writes may each wait for a slow disk. A scope refuses at once, without waiting, while
 	// an enrollment, keychain or document step holds one of its locks. A captured operation keeps that owner, and each
 	// later check of it, a write's rename among them, takes the same count of tries for a lock held; a non-positive

@@ -871,7 +871,7 @@ func TestSupportNamesATaggedSidecarsPlace(t *testing.T) {
 }
 
 // A scope a step holds is tried again on the client's clock, ScopeAttemptCount times in all, and then refused
-// ErrSupportUnavailable; a step that ends between two attempts lets the next answer.
+// ErrSupportBusy; a step that ends between two attempts lets the next answer.
 func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 	fixture := newSupportReadingFixture(t)
 	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
@@ -892,7 +892,7 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 	page, pageErr := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1})
 	markErr := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2)
 	fixture.running.enrollLock.Unlock()
-	if page != nil || !errors.Is(pageErr, ErrSupportUnavailable) || !errors.Is(markErr, ErrSupportUnavailable) {
+	if page != nil || !errors.Is(pageErr, ErrSupportBusy) || !errors.Is(markErr, ErrSupportBusy) {
 		t.Fatalf("a scope held throughout answered %+v, %v and %v", page, pageErr, markErr)
 	}
 	if waited := fixture.clock.waits.Load() - waits; waited != int64(2*(attemptCount-1)) {
@@ -902,7 +902,7 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 }
 
 // A client generation's start holds the scope's locks one after another, for longer than one keychain write: with the
-// settings a device runs, a page tries for half a second at least before it says that support is not available.
+// settings a device runs, a page tries for half a second at least before it says that it can't be read just now.
 func TestSupportPageWaitsOutAStartByDefault(t *testing.T) {
 	net, settings := newTestConfigNet(t), DefaultSupportSettings()
 	fixture := newSupportReadingFixtureWithAttempts(t, net, net.owner, time.Now(), settings.ScopeAttemptCount)
@@ -911,7 +911,7 @@ func TestSupportPageWaitsOutAStartByDefault(t *testing.T) {
 	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{Limit: 1})
 	waited := time.Duration(fixture.clock.waits.Load()-waits) * settings.ScopeRetryInterval
 	fixture.running.enrollLock.Unlock()
-	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if page != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("a scope held throughout answered %+v, %v", page, err)
 	}
 	if waited < 500*time.Millisecond {
@@ -920,7 +920,7 @@ func TestSupportPageWaitsOutAStartByDefault(t *testing.T) {
 }
 
 // A writer's scope is taken as a page's is: a step that ends between two attempts lets Send and the outbox's pass take
-// the signed member's owner, and a step held throughout refuses it ErrSupportUnavailable after ScopeAttemptCount
+// the signed member's owner, and a step held throughout refuses it ErrSupportBusy after ScopeAttemptCount
 // attempts, nothing written.
 func TestSupportWriteOwnerTriesABusyScopeAgain(t *testing.T) {
 	fixture := newSupportReadingFixture(t)
@@ -945,13 +945,91 @@ func TestSupportWriteOwnerTriesABusyScopeAgain(t *testing.T) {
 	waits := fixture.clock.waits.Load()
 	_, ownerErr := fixture.client.captureSupportWriteOwner(t.Context())
 	fixture.running.enrollLock.Unlock()
-	if !errors.Is(ownerErr, ErrSupportUnavailable) || errors.Is(ownerErr, errSupportScopeBusy) {
+	if !errors.Is(ownerErr, ErrSupportBusy) || errors.Is(ownerErr, errSupportScopeBusy) {
 		t.Fatalf("a writer's scope held throughout answered %v", ownerErr)
 	}
 	if waited := fixture.clock.waits.Load() - waits; waited != int64(attemptCount-1) {
 		t.Fatalf("waited %d times for a call of %d attempts", waited, attemptCount)
 	}
 	fixture.requireBadge(t, 1)
+}
+
+// A follow of the network's log holds its lock for as long as the log's holder takes to answer. Past the tries, the
+// person's message is refused support_busy, and an agent's message, a page, a read mark and the outbox say the same: try
+// again, never that this release has no support. Nothing is kept, so the same message goes once the follow ends.
+func TestSupportSaysTryAgainWhileAFollowHoldsItsLock(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	client, networkId := fixture.client, fixture.enrollment.networkId
+	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
+	client.SetSources(sources.all())
+	client.settings.ServiceEnabled = true
+	person := func() (*SupportSendAnswer, error) {
+		result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
+		return client.SendAnswer(SupportSurfacePerson, result, err)
+	}
+	agent := func() error {
+		_, err := client.Send(t.Context(), &SupportSendArgs{
+			Surface: SupportSurfaceHarness, Sender: &SupportSender{AgentName: "release-bot", Where: "this device"},
+			Run: &SupportRun{RunId: NewId(), ToolCallId: "call_1", MarksKnown: true}, Text: "Synthetic report.", Kind: "bug",
+		})
+		return err
+	}
+
+	fixture.config.followLock.Lock()
+	answer, answerErr := person()
+	agentErr := agent()
+	_, pageErr := fixture.running.SupportPageForNetwork(t.Context(), networkId, nil)
+	markErr := fixture.running.SupportMarkReadForNetwork(t.Context(), networkId, "100001", 2)
+	_, outboxErr := client.Outbox(t.Context())
+	fixture.config.followLock.Unlock()
+
+	want := `{"refusal":"support_busy","detail":"this device's settings couldn't be checked just now, so nothing was done: try again",` +
+		`"refused":{"code":"support_busy"}}`
+	if answerErr != nil || testSupportAnswerJson(t, answer) != want {
+		t.Errorf("the person's message: %s, %v", testSupportAnswerJson(t, answer), answerErr)
+	}
+	for name, err := range map[string]error{"an agent's message": agentErr, "a page": pageErr, "a read mark": markErr, "the outbox": outboxErr} {
+		if !errors.Is(err, ErrSupportBusy) || err.Error() != ErrSupportBusy.Error() || strings.Contains(err.Error(), "release") ||
+			supportUnavailableReason(err) != "another step held the support store throughout" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if items, err := client.outboxItems(); err != nil || len(items) != 0 {
+		t.Fatalf("the outbox holds %d messages, %v", len(items), err)
+	}
+	if answer, err := person(); err != nil || answer.Result == nil || answer.Result.Outcome != SupportOutcomeQueued {
+		t.Fatalf("the person's message after the follow: %+v, %v", answer, err)
+	}
+}
+
+// A follow that takes its lock once the message stands in the outbox leaves the message there, and a pass goes on with
+// it. So the call never says that nothing was done: "try again" would send it twice.
+func TestSupportHeldLockAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	client := fixture.client
+	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
+	client.SetSources(sources.all())
+	client.settings.ServiceEnabled = true
+	follow := func() { fixture.config.followLock.Lock() }
+	// the view's change, after the message's own file
+	fixture.backend.afterFileSync.Store(&follow)
+	result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
+	if fixture.backend.afterFileSync.Load() != nil {
+		t.Fatal("the follow never began")
+	}
+	fixture.config.followLock.Unlock()
+	if result != nil || !errors.Is(err, ErrSupportSendUncertain) || errors.Is(err, ErrSupportBusy) {
+		t.Fatalf("a message in the outbox: %+v, %v", result, err)
+	}
+	// no refusal, so an app looks for the message before the person sends it again
+	if answer, err := client.SendAnswer(SupportSurfacePerson, result, err); answer != nil || !errors.Is(err, ErrSupportSendUncertain) {
+		t.Fatalf("its answer: %+v, %v", answer, err)
+	}
+	if items, err := client.outboxItems(); err != nil || len(items) != 1 || items[0].State != supportOutboxPending {
+		t.Fatalf("the outbox holds %+v, %v", items, err)
+	}
 }
 
 // QD-1803: a device no verified config judges writes as its enrollment, so Send and the outbox's pass still work: the

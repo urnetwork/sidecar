@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -245,14 +246,16 @@ func TestHarnessSupportSendAnswersAtOnce(t *testing.T) {
 	}
 }
 
-// A support tool that cannot be reached tells the agent only that, and leaves one line in the device's log that names the
-// tool and the reason and nothing of the message.
+// A support tool that cannot be reached tells the agent only that, or what to do where another try or a look helps, and
+// leaves one line in the device's log that names the tool and the reason and nothing of the message.
 func TestHarnessSupportFailureLeavesOneLineInTheLog(t *testing.T) {
 	const text = "ur git push fails with exit 7"
 	for _, test := range []struct {
 		name   string
 		reason string
 		client func(support *testSupportWorld) (*SupportClient, error)
+		// what the agent reads, ErrSupportUnavailable for nil
+		shown error
 	}{
 		{name: "no client yet", reason: "the support client is not open",
 			client: func(*testSupportWorld) (*SupportClient, error) { return nil, nil }},
@@ -271,6 +274,18 @@ func TestHarnessSupportFailureLeavesOneLineInTheLog(t *testing.T) {
 				}
 				return support.client, nil
 			}},
+		{name: "a lock another step holds", reason: "another step held the support store throughout", shown: ErrSupportBusy,
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) { return supportReaderPair{}, supportBusy() }
+				return support.client, nil
+			}},
+		{name: "a message whose way isn't known", reason: ErrSupportSendUncertain.Error(), shown: errHarnessSupportUncertain,
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
+					return supportReaderPair{}, supportStoredError(supportBusy())
+				}
+				return support.client, nil
+			}},
 	} {
 		support, log := newTestSupportWorld(t), &capturingApiLogger{}
 		world := &harnessSupportTestWorld{support: support, harnessTestWorld: newHarnessTestWorld(t, nil, harnessSupportTestSpecs(), &HarnessArgs{
@@ -278,7 +293,7 @@ func TestHarnessSupportFailureLeavesOneLineInTheLog(t *testing.T) {
 		})}
 		agent := world.agent(t, &HarnessAgentSpec{Name: "release-bot"})
 		events := harnessSupportTurn(t, world, agent, harnessCollect(t, agent), "call_1", "support_send", `{"text":"`+text+`","kind":"bug"}`)
-		if failed := harnessToolResultOf(t, events, "call_1"); !failed.IsError() || failed.Text() != ErrSupportUnavailable.Error() {
+		if failed := harnessToolResultOf(t, events, "call_1"); !failed.IsError() || failed.Text() != cmp.Or(test.shown, ErrSupportUnavailable).Error() {
 			t.Errorf("%s: the agent reads %q", test.name, failed.Text())
 		}
 		log.stateLock.Lock()
