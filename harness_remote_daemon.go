@@ -141,6 +141,12 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
 		return nil, refusal
 	}
+	if err != nil && harnessKeyOperation(params.Operation) {
+		// the person asked for their own device's key, and can act on why it is refused
+		if message := harnessKeyRefusal(err); message != "" {
+			return nil, errors.New(message)
+		}
+	}
 	if err != nil {
 		return nil, sshEnclaveRefusalOf(err, ErrHarnessRpcRefused)
 	}

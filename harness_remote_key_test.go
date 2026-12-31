@@ -194,20 +194,21 @@ func TestHarnessRemoteDeviceKeyLostControl(t *testing.T) {
 	}
 }
 
-// Returns once the confirmation waits for a configuration its device was told of. An answer before that fails the test.
-func testAwaitHarnessKeyWait(t *testing.T, name string, confirmed <-chan error) {
+// Returns once asking, the function whose goroutine answers on answered, waits for a configuration its device was told
+// of. An answer before that fails the test.
+func testAwaitHarnessKeyWait(t *testing.T, name string, asking string, answered <-chan error) {
 	t.Helper()
 	stacks := make([]byte, 1024*1024)
 	for {
 		select {
-		case err := <-confirmed:
-			t.Fatalf("%s: the confirmation did not wait for the configuration: %v", name, err)
+		case err := <-answered:
+			t.Fatalf("%s: %s did not wait for the configuration: %v", name, asking, err)
 		case <-t.Context().Done():
 			t.Fatal(t.Context().Err())
 		default:
 		}
 		for _, stack := range bytes.Split(stacks[:runtime.Stack(stacks, true)], []byte("\n\n")) {
-			if bytes.Contains(stack, []byte("testHarnessConfirmKey(")) && bytes.Contains(stack, []byte(").waitApplied(")) {
+			if bytes.Contains(stack, []byte(asking+"(")) && bytes.Contains(stack, []byte(").waitApplied(")) {
 				return
 			}
 		}
@@ -268,7 +269,7 @@ func TestHarnessRemoteDeviceKeyFollowsConfig(t *testing.T) {
 		confirmed := make(chan error, 1)
 		go func() { confirmed <- testHarnessConfirmKey(t, control, preview, true) }()
 		if change.later && change.post != nil {
-			testAwaitHarnessKeyWait(t, change.name, confirmed)
+			testAwaitHarnessKeyWait(t, change.name, "testHarnessConfirmKey", confirmed)
 			follow()
 		}
 		posts := 1
